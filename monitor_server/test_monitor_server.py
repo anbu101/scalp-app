@@ -245,13 +245,18 @@ with store.conn() as c:
 check("TC-MONSRV-0021 acknowledge needs the form's CSRF token; it records who and the note, and keeps the filters",
       no.status_code == 403 and yes.status_code == 303 and yes.headers["location"] == "/alerts?days=7&unacked=1"
       and tuple(ack) == ("ravi", "called Ravi"), (no.status_code, yes.headers, ack))
-pv = viewer.post("/devices/KEY-RAVI/enabled", data={"csrf": csrf, "enabled": "0"})
+# ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) Pause is a License Admin action (internal API); the portal has no /devices route
 a_csrf = auth.session(admin.cookies.get(auth.COOKIE))["csrf"]
-pa = admin.post("/devices/KEY-RAVI/enabled", data={"csrf": a_csrf, "enabled": "0"})
+IH0 = {"X-Internal-Token": (TMP / "secrets" / "internal_token.txt").read_text().strip()}
+pv = admin.post("/devices/KEY-RAVI/enabled", data={"csrf": a_csrf, "enabled": "0"})
+pn = api.post("/internal/fleet/KEY-RAVI", json={"enabled": 0})
+pa = api.post("/internal/fleet/KEY-RAVI", headers=IH0, json={"enabled": 0})
 after = ingest("KEY-RAVI", "HW-RAVI").json()
-admin.post("/devices/KEY-RAVI/enabled", data={"csrf": a_csrf, "enabled": "1"})
-check("TC-MONSRV-0022 only an admin can pause an install; the install is told enabled=false on its next ingest",
-      pv.status_code == 403 and pa.status_code == 303 and after["enabled"] is False, (pv.status_code, pa.status_code, after))
+api.post("/internal/fleet/KEY-RAVI", headers=IH0, json={"enabled": 1})
+check("TC-MONSRV-0022 Pause is done from License Admin (internal API, token required) — the portal has no such route "
+      "even for an admin; the install is told enabled=false on its next ingest",
+      pv.status_code in (404, 405) and pn.status_code == 403 and pa.status_code == 200 and pa.json()["fleet"]["enabled"] == 0
+      and after["enabled"] is False, (pv.status_code, pn.status_code, pa.text, after))
 csv_txt = viewer.get(f"/trades.csv?from={today}&to={today}").text
 tr = viewer.get(f"/trades?from={today}&to={today}")
 check("TC-MONSRV-0023 Trades page + CSV show the legs; a cell starting with '=' is neutralised in the CSV",
@@ -460,16 +465,18 @@ for cl, nm, pw in ((vw, "relayview", "relay-view-pass-1"), (ad, "relayadmin", "r
                             "code": auth.totp_at(auth.get_user(nm)["totp_secret"], int(time.time() // 30))})
 vcs = auth.session(vw.cookies.get(auth.COOKIE))["csrf"]
 acs = auth.session(ad.cookies.get(auth.COOKIE))["csrf"]
-r_v = vw.post("/devices/KEY-ANBU/relay", data={"csrf": vcs, "relay": "0"})
-r_n = ad.post("/devices/KEY-ANBU/relay", data={"relay": "0"})
-r_a = ad.post("/devices/KEY-ANBU/relay", data={"csrf": acs, "relay": "0"})
+r_v = ad.post("/devices/KEY-ANBU/relay", data={"csrf": acs, "relay": "0"})       # ── FLEET_ADMIN_IN_LICENSE_20261130 ── no portal route
+r_n = api.post("/internal/fleet/KEY-ANBU", json={"relay": 0})
+r_a = api.post("/internal/fleet/KEY-ANBU", headers=IH, json={"relay": 0})
 card = ad.get("/machine/KEY-ANBU").text      # ── FLEET_PORTAL_REDESIGN_20261127 ── the switches live on the machine page
 vcard = vw.get("/machine/KEY-ANBU").text
-check("TC-MONSRV-0044 the machine's channel switch: viewer 403, no CSRF 403, admin turns it off; every viewer sees "
-      "'not sent to Telegram' (machine page and its Fleet row); only admins get the button",
-      r_v.status_code == 403 and r_n.status_code == 403 and r_a.status_code == 303
+check("TC-MONSRV-0044 the machine's channel switch is a License Admin action: no portal route (even for an admin), "
+      "the internal API needs its token and turns it off; everyone sees 'not sent to Telegram' (machine page and Fleet "
+      "row); no switch button on the portal",
+      r_v.status_code in (404, 405) and r_n.status_code == 403 and r_a.status_code == 200
       and store.device("KEY-ANBU")["relay"] == 0 and "not sent to Telegram" in vcard and "not sent to Telegram" in vw.get("/").text
-      and ">Send to Telegram<" in card and "Send to Telegram<" not in vcard and "Stop sending to" not in vcard, (r_v.status_code, r_n.status_code, r_a.status_code))
+      and "Send to Telegram<" not in card and "Stop sending to" not in card and "Send to Telegram<" not in vcard
+      and "Stop sending to" not in vcard, (r_v.status_code, r_n.status_code, r_a.status_code))
 old_db = TMP / "old.db"
 with sqlite3.connect(old_db) as c:
     c.execute("CREATE TABLE devices (key TEXT PRIMARY KEY, machine_id TEXT, label TEXT, tier TEXT, app_version TEXT,"
@@ -497,12 +504,13 @@ check("TC-MONSRV-0046 Online follows the machine's check-in cadence: market clos
 
 (TMP / "secrets" / "monitor.json").write_text('{"telegram_targets": [{"chat_id": "-100", "name": "Market Makers channel"}]}')
 named = ad.get("/machine/KEY-ANBU").text + ad.get("/machine/KEY-RAVI").text
+fl57 = api.get("/internal/fleet", headers=IH).json()
 (TMP / "secrets" / "monitor.json").unlink()
-check("TC-MONSRV-0057 the switch names where it sends: 'sent to / not sent to Market Makers channel', button "
-      "'Send to / Stop sending to Market Makers channel' (a portal switch, not the app's Telegram setting)",
+check("TC-MONSRV-0057 the switch names where it sends: the portal says 'sent to / not sent to Market Makers channel'; "
+      "License Admin gets the channel name and each machine's switch from the internal fleet list (── FLEET_ADMIN_IN_LICENSE_20261130 ──)",
       "not sent to Market Makers channel" in named and "sent to Market Makers channel" in named
-      and "Send to Market Makers channel<" in named and "Stop sending to Market Makers channel<" in named
-      and "Telegram alerts" not in named, named[:200])
+      and "Telegram alerts" not in named and fl57["channel"] == "Market Makers channel"
+      and fl57["fleet"]["KEY-ANBU"]["relay"] == 0 and fl57["fleet"]["KEY-RAVI"]["relay"] == 1, named[:200])
 
 chips = [pages.kite_chip(None, now), pages.kite_chip({"logged_in": True, "trade_ready": True, "checked_at": now}, now),
          pages.kite_chip({"logged_in": True, "trade_ready": False, "checked_at": now}, now),
@@ -877,34 +885,37 @@ check("TC-MONSRV-0066 a NEW install waits for approval: told to hold off (enable
 
 vw_page, ad_page = vw.get("/").text, ad.get("/").text
 pages_v = [vw.get(u).text for u in ("/alerts?days=1", f"/trades?from={today}&to={today}", f"/timeline?day={today}", "/day")]
-check("TC-MONSRV-0067 a waiting machine is on no viewer page (Fleet, Alerts, Trades, Timeline, Day); admins see it "
-      "under 'Waiting for approval' with Add to fleet / Don't add",
+fl67 = api.get("/internal/fleet", headers=IH).json()["fleet"]
+check("TC-MONSRV-0067 a waiting machine is on no portal page, for viewers AND admins (── FLEET_ADMIN_IN_LICENSE_20261130 ──: approving is a "
+      "License Admin action); License Admin's fleet list shows it as pending",
       "Newbie" not in vw_page and "Waiting for approval" not in vw_page and all("Newbie" not in t for t in pages_v)
-      and "Waiting for approval" in ad_page and "Newbie" in ad_page and "Add to fleet" in ad_page
-      and "Don&#x27;t add" in ad_page, ad_page[:300])
+      and "Newbie" not in ad_page and "Waiting for approval" not in ad_page and "Add to fleet" not in ad_page
+      and fl67["KEY-NEW"]["membership"] == "pending", ad_page[:300])
 
 vcs2 = auth.session(vw.cookies.get(auth.COOKIE))["csrf"]
 acs2 = auth.session(ad.cookies.get(auth.COOKIE))["csrf"]
-deny = vw.post("/devices/KEY-NEW/membership", data={"csrf": vcs2, "membership": "in"}).status_code
-nocsrf = ad.post("/devices/KEY-NEW/membership", data={"membership": "in"}).status_code
-okay = ad.post("/devices/KEY-NEW/membership", data={"csrf": acs2, "membership": "in"}).status_code
+deny = ad.post("/devices/KEY-NEW/membership", data={"csrf": acs2, "membership": "in"}).status_code   # ── FLEET_ADMIN_IN_LICENSE_20261130 ── gone
+nocsrf = api.post("/internal/fleet/KEY-NEW", json={"membership": "in"}).status_code
+okay = api.post("/internal/fleet/KEY-NEW", headers=IH, json={"membership": "in"}).status_code
 r_after = ingest("KEY-NEW", "HW-NEW", [ev(3, "CRITICAL", message="now counted")], snapshot=dict(snap, totals={"net": 777}))
-check("TC-MONSRV-0068 Add to fleet (admin only, CSRF): from its next report the machine is stored and shown",
-      deny == 403 and nocsrf == 403 and okay == 303 and store.device("KEY-NEW")["membership"] == "in"
+check("TC-MONSRV-0068 Add to fleet is a License Admin action (internal API, token required; no portal route): from "
+      "its next report the machine is stored and shown",
+      deny in (404, 405) and nocsrf == 403 and okay == 200 and store.device("KEY-NEW")["membership"] == "in"
       and r_after.json()["enabled"] is True and "Newbie" in vw.get("/").text
       and any(a["summary"] == "now counted" for a in store.alerts("KEY-NEW", False, now - 600)), (deny, nocsrf, okay, r_after.json()))
 
-ad.post("/devices/KEY-RAVI/membership", data={"csrf": acs2, "membership": "out"})
+api.post("/internal/fleet/KEY-RAVI", headers=IH, json={"membership": "out"})
 hidden_v = [vw.get(u).text for u in ("/", "/alerts?days=1", f"/trades?from={today}&to={today}", f"/timeline?day={today}", "/day")]
 r_out = ingest("KEY-RAVI", "HW-RAVI", [ev(9000, "CRITICAL", message="from a removed machine")])
 ad_out = ad.get("/").text
-check("TC-MONSRV-0069 Remove from fleet: the machine and its earlier data vanish from every page for everyone; it is "
-      "told to hold off and nothing new is kept; admins see it under 'Not in the fleet' with Add back",
+check("TC-MONSRV-0069 Remove from fleet (License Admin): the machine and its earlier data vanish from every page for "
+      "everyone (admins too); it is told to hold off and nothing new is kept; License Admin's list shows it as out",
       all("Ravi &lt;b&gt;" not in t for t in hidden_v) and r_out.json()["enabled"] is False
       and not any(a["summary"] == "from a removed machine" for a in store.alerts(None, False, now - 600))
-      and "Not in the fleet" in ad_out and "Add back" in ad_out and "Ravi &lt;b&gt;" in ad_out,
+      and "Ravi &lt;b&gt;" not in ad_out and "Not in the fleet" not in ad_out
+      and api.get("/internal/fleet", headers=IH).json()["fleet"]["KEY-RAVI"]["membership"] == "out",
       [("Ravi" in t) for t in hidden_v])
-ad.post("/devices/KEY-RAVI/membership", data={"csrf": acs2, "membership": "in"})
+api.post("/internal/fleet/KEY-RAVI", headers=IH, json={"membership": "in"})
 back = vw.get("/alerts?days=1").text
 check("TC-MONSRV-0070 Add back restores the machine with its earlier data; the channel watcher never counts a "
       "machine that is waiting or removed",
@@ -1039,10 +1050,10 @@ mp = vw.get("/machine/KEY-LIVE").text
 mpa = ad.get("/machine/KEY-LIVE").text
 anon2 = httpx.Client(base_url=BASE, timeout=10, follow_redirects=False)
 check("TC-MONSRV-0087 machine page: its numbers and day line, strategies, open positions (not the stale leg), today's "
-      "events; admins get Pause / channel / Remove, viewers don't; an unknown machine is 404; it needs a login",
+      "events; no Pause / channel / Remove for anyone (── FLEET_ADMIN_IN_LICENSE_20261130 ──: License Admin); an unknown machine is 404; it needs a login",
       "Livia" in mp and "STRATEGIES TODAY" in mp and "Icarus" in mp and "NIFTY OPEN CE" in mp and "NIFTY STALE PE" not in mp
       and "live boom" in mp and "<svg" in mp and "Pause sending" not in mp and "Remove from fleet" not in mp
-      and "Pause sending" in mpa and "Remove from fleet" in mpa and "Stop sending to" in mpa
+      and "Pause sending" not in mpa and "Remove from fleet" not in mpa and "Stop sending to" not in mpa
       and vw.get("/machine/NOPE").status_code == 404 and anon2.get("/machine/KEY-LIVE").status_code == 303, mp[:300])
 
 pages_all = [vw.get(u).text for u in ("/", "/machine/KEY-LIVE", "/alerts?days=7", f"/trades?from={today}&to={today}",
@@ -1114,6 +1125,28 @@ check("TC-MONSRV-0091 start-up undoes pre-approval (DEF-121): a never-reported p
       "K-NEVER" not in rows and rows["K-KARTHIK"]["membership"] == "pending" and rows["K-KARTHIK"]["first_seen"] == 1795000000
       and rows["K-ADDED"]["membership"] == "in" and again == {k: (r["membership"], r["first_seen"]) for k, r in rows.items()}
       and kept_first == 1794000000, {k: (r["membership"], r["first_seen"]) for k, r in rows.items()})
+
+# ── FLEET_ADMIN_IN_LICENSE_20261130 (TD-136): the portal has no admin controls; License Admin does them through the internal API ──
+acs92 = auth.session(ad.cookies.get(auth.COOKIE))["csrf"]
+routes92 = [ad.post(f"/devices/KEY-LIVE/{a}", data={"csrf": acs92, a: "0"}).status_code for a in ("enabled", "relay", "membership")]
+pages92 = [ad.get(u).text for u in ("/", "/machine/KEY-LIVE", "/alerts?days=7", f"/trades?from={today}&to={today}",
+                                    f"/timeline?day={today}", "/day")]
+two = api.post("/internal/fleet/KEY-LIVE", headers=IH, json={"relay": 0, "enabled": 0})
+bad = api.post("/internal/fleet/KEY-LIVE", headers=IH, json={"relay": "yes"})
+with sqlite3.connect(TMP / "licenses.db") as c:
+    c.execute("INSERT OR REPLACE INTO licenses VALUES ('KEY-SILENT', 'Never ran', 'STANDARD', 'HW-S', 0)")
+unrep = api.post("/internal/fleet/KEY-SILENT", headers=IH, json={"relay": 0})
+off = api.post("/internal/fleet/KEY-LIVE", headers=IH, json={"relay": 0})
+on = api.post("/internal/fleet/KEY-LIVE", headers=IH, json={"relay": 1})
+with store.conn() as c:
+    acts = [r[0] for r in c.execute("SELECT action FROM audit WHERE detail='KEY-LIVE' ORDER BY id DESC LIMIT 2")]
+check("TC-MONSRV-0092 the portal has no admin controls, even for an admin: no /devices routes, no form posting to them, "
+      "no approval list; License Admin's internal API takes ONE change per call (membership / relay / enabled), "
+      "refuses a machine that never reported, and audits each change (TD-136)",
+      all(c in (404, 405) for c in routes92) and all('action="/devices/' not in t and "Waiting for approval" not in t for t in pages92)
+      and two.status_code == 400 and bad.status_code == 400 and unrep.status_code == 409
+      and off.status_code == 200 and off.json()["fleet"]["relay"] == 0 and on.json()["fleet"]["relay"] == 1
+      and acts == ["relay_on", "relay_off"], (routes92, two.text, bad.text, unrep.text, acts))
 
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")

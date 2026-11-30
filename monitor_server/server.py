@@ -17,9 +17,8 @@ license server that every app depends on.
   GET  /trades  /trades.csv  LIVE legs from each machine's trade tables
   GET  /timeline           every event of a day, in order (investigation)
   GET  /day                daily summary per machine + fleet
-  POST /devices/{key}/enabled   admin: pause / resume an install's sending
-  POST /devices/{key}/relay     admin: that machine's criticals to Telegram on / off
-  POST /devices/{key}/membership  admin: in / out of the fleet (new installs wait for approval)   ── FLEET_MEMBERSHIP_20261127 ──   ── FLEET_RELAY_PER_MACHINE_20261127 ──
+  (── FLEET_ADMIN_IN_LICENSE_20261130 ── no admin routes on the portal: approve / remove / channel switch / pause are done on the
+   License Admin page, through the internal API below)
   GET/POST /setup/{token}  one-time link: the invited person sets password + authenticator
 
 ── PORTAL_USERS_ADMIN_20261127 ── accounts are managed from the License Admin page
@@ -30,7 +29,8 @@ license server that every app depends on.
   POST /internal/users/invite             {username, role} → {url, expires}
   POST /internal/users/{name}/{action}    reset | disable | enable | unlock | remove | cancel_invite
   GET  /internal/fleet                    every machine's fleet status by licence key   ── FLEET_FROM_LICENSE_ADMIN_20261127 ──
-  POST /internal/fleet/{key}             {membership: in|out} for a machine that has reported (── NO_PREAPPROVE_20261128 ── no pre-approval)
+  POST /internal/fleet/{key}             ONE of {membership: in|out} | {relay: 0|1} | {enabled: 0|1} for a machine that has
+                                         reported (── NO_PREAPPROVE_20261128 ── no pre-approval; ── FLEET_ADMIN_IN_LICENSE_20261130 ── relay / enabled)
 """
 
 from __future__ import annotations
@@ -259,10 +259,9 @@ def fleet(request: Request):
         return _to_login()
     now = time.time()
     today = pages.now_ist_day(now)
-    others = [d for d in store.devices(include_all=True) if d.get("membership") != "in"] if u["role"] == "admin" else []
     attention = store.alerts(None, True, now - 7 * 86400, limit=50)   # ── FLEET_PORTAL_REDESIGN_20261127 ── unacked, newest first
     return pages.fleet_page(u, store.devices(), store.snapshots(), store.unacked_counts(now - 7 * 86400),
-                            now, today, relay.target_label(), others,   # ── FLEET_MEMBERSHIP_20261127 ── others
+                            now, today, relay.target_label(),
                             attention=attention, series=store.mtm_series(today),
                             feed=store.events(today, None, store.KNOWN_KINDS, limit=12), partial=_partial(request))
 
@@ -405,7 +404,7 @@ async def internal_invite(request: Request):
 def internal_fleet(request: Request):
     if not _internal_ok(request):
         return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
-    return {"ok": True, "fleet": store.fleet_statuses()}
+    return {"ok": True, "fleet": store.fleet_statuses(), "channel": relay.target_label()}   # ── FLEET_ADMIN_IN_LICENSE_20261130 ── channel name
 
 
 @app.post("/internal/fleet/{key}")   # ── FLEET_FROM_LICENSE_ADMIN_20261127 ──
@@ -420,12 +419,31 @@ async def internal_fleet_set(request: Request, key: str):
         body = await request.json()
     except Exception:
         body = {}
-    why = store.set_fleet(key, str(body.get("membership") or ""))
-    if why:
-        return JSONResponse({"ok": False, "error": why},
-                            status_code=404 if why == "no such licence" else 409 if "not reported" in why else 400)
-    store.audit(_by(request), "fleet_add" if body.get("membership") == "in" else "fleet_remove", key)
-    return {"ok": True, "fleet": store.fleet_statuses().get(key)}
+    # ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) one change per call: membership, or the channel switch (relay), or Pause (enabled)
+    given = [k for k in ("membership", "relay", "enabled") if k in body]
+    if len(given) != 1:
+        return JSONResponse({"ok": False, "error": "send exactly one of membership / relay / enabled"}, status_code=400)
+    if given[0] == "membership":
+        why = store.set_fleet(key, str(body.get("membership") or ""))
+        if why:
+            return JSONResponse({"ok": False, "error": why},
+                                status_code=404 if why == "no such licence" else 409 if "not reported" in why else 400)
+        store.audit(_by(request), "fleet_add" if body.get("membership") == "in" else "fleet_remove", key)
+    else:
+        v = body.get(given[0])
+        if v not in (0, 1, True, False):
+            return JSONResponse({"ok": False, "error": f"{given[0]} must be 0 or 1"}, status_code=400)
+        d = store.device(key)
+        if not d or not d.get("last_seen"):
+            return JSONResponse({"ok": False, "error": "has not reported yet"}, status_code=409)
+        on = bool(v)
+        if given[0] == "relay":
+            store.set_relay(key, on)
+            store.audit(_by(request), "relay_on" if on else "relay_off", key)
+        else:
+            store.set_enabled(key, on)
+            store.audit(_by(request), "resume" if on else "pause", key)
+    return {"ok": True, "fleet": store.fleet_statuses().get(key), "channel": relay.target_label()}
 
 
 @app.post("/internal/users/{name}/{action}")
@@ -517,48 +535,7 @@ def day_summary(request: Request, day: str = ""):
                           badge=_badge(), partial=_partial(request), live=day == today)
 
 
-@app.post("/devices/{key}/membership")   # ── FLEET_MEMBERSHIP_20261127 ──
-async def device_membership(request: Request, key: str):
-    u = _user(request)
-    if not u:
-        return _to_login()
-    f = await _form(request)
-    if u["role"] != "admin" or not _csrf_ok(u, f):
-        return HTMLResponse("Not allowed.", status_code=403)
-    m = f.get("membership", "")
-    if m in ("in", "out") and store.set_membership(key, m):
-        store.audit(u["username"], "fleet_add" if m == "in" else "fleet_remove", key, client_ip(request))
-    return RedirectResponse("/", status_code=303)
-
-
-@app.post("/devices/{key}/relay")   # ── FLEET_RELAY_PER_MACHINE_20261127 ── (TD-117)
-async def device_relay(request: Request, key: str):
-    u = _user(request)
-    if not u:
-        return _to_login()
-    f = await _form(request)
-    if u["role"] != "admin" or not _csrf_ok(u, f):
-        return HTMLResponse("Not allowed.", status_code=403)
-    if store.device(key):
-        on = f.get("relay") == "1"
-        store.set_relay(key, on)
-        store.audit(u["username"], "relay_on" if on else "relay_off", key, client_ip(request))
-    return RedirectResponse(_back(request), status_code=303)
-
-
-@app.post("/devices/{key}/enabled")
-async def device_enabled(request: Request, key: str):
-    u = _user(request)
-    if not u:
-        return _to_login()
-    f = await _form(request)
-    if u["role"] != "admin" or not _csrf_ok(u, f):
-        return HTMLResponse("Not allowed.", status_code=403)
-    if store.device(key):
-        on = f.get("enabled") == "1"
-        store.set_enabled(key, on)
-        store.audit(u["username"], "resume" if on else "pause", key, client_ip(request))
-    return RedirectResponse(_back(request), status_code=303)
+# ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) POST /devices/{key}/membership | relay | enabled removed: the portal has no admin controls.
 
 
 if __name__ == "__main__":

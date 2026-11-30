@@ -379,14 +379,34 @@ check("TC-MON-0032 the full leg list is re-sent 60 s after the last one (a serve
 
 import app.jobs.broker_session_watch as BSW   # noqa: E402
 BSW.LAST.clear()
+_real_chip = snapshot._header_chip_status
+snapshot._header_chip_status = lambda: None          # ── KITE_STATUS_ANYTIME_20261130 ── no header chip either
+snapshot._CHIP.clear()
 none_yet = snapshot.broker_status(1_800_000_000)
 BSW.record_status(True, False, ts=1_800_000_000)
 fresh_b = snapshot.broker_status(1_800_000_000 + 120)
 stale_b = snapshot.broker_status(1_800_000_000 + 660)
 check("TC-MON-0029 the snapshot carries the Kite session the 2-minute broker watch last saw (logged in / trading on), "
-      "only while fresh (≤ 10 min); nothing before the first check",
+      "while fresh (≤ 10 min); nothing when neither the watch nor the header chip can say",
       none_yet is None and fresh_b == {"logged_in": True, "trade_ready": False, "checked_at": 1_800_000_000}
       and stale_b is None and '"broker": broker_status(' in (HERE.parent / "snapshot.py").read_text(), (none_yet, fresh_b, stale_b))
+
+# ── KITE_STATUS_ANYTIME_20261130 ── (TD-137) outside the watch's hours the header chip's own answer is sent (cached 30 s)
+_calls = []
+snapshot._header_chip_status = lambda: _calls.append(1) or {"logged_in": False, "trade_ready": False}
+snapshot._CHIP.clear()
+BSW.LAST.clear()
+early = snapshot.broker_status(1_800_100_000)                    # e.g. 07:16, no watch yet
+again = snapshot.broker_status(1_800_100_020)                    # 20 s later: cached
+later = snapshot.broker_status(1_800_100_040)                    # 40 s: asked again
+BSW.record_status(True, True, ts=1_800_100_050)
+watch_wins = snapshot.broker_status(1_800_100_060)
+snapshot._header_chip_status = _real_chip
+check("TC-MON-0033 before 08:30 / after the close (no fresh broker watch) the snapshot still says whether Kite is "
+      "logged in — the app header chip's own answer, asked at most every 30 s; a fresh watch answer wins (TD-137)",
+      early == {"logged_in": False, "trade_ready": False, "checked_at": 1_800_100_000} and again == early
+      and later["checked_at"] == 1_800_100_040 and len(_calls) == 2
+      and watch_wins == {"logged_in": True, "trade_ready": True, "checked_at": 1_800_100_050}, (early, again, later, watch_wins))
 
 
 class _FakeDT(BSW.datetime):
@@ -419,5 +439,5 @@ check("TC-MON-0027 api_server starts the ship loop under _supervise, next to the
       "monitor_ship_loop()" in src and '"fleet monitor"' in src)
 
 shutil.rmtree(TMP, ignore_errors=True)
-print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({32 - len(FAILS)}/32)")
+print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({33 - len(FAILS)}/33)")
 sys.exit(1 if FAILS else 0)

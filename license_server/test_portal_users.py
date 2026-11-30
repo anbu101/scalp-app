@@ -4,6 +4,7 @@
 # ── PORTAL_COPY_FIX_20261127 ── (DEF-111) TC-LICPU-0009
 # ── FLEET_FROM_LICENSE_ADMIN_20261127 ── TC-LICPU-0010…0011
 # ── NO_PREAPPROVE_20261128 ── TC-LICPU-0012
+# ── FLEET_ADMIN_IN_LICENSE_20261130 ── TC-LICPU-0013
 # The License Admin page manages Fleet Monitor portal accounts: the license
 # server forwards /admin/portal/* to the monitor's internal API with its token.
 # A fake monitor (http.server on a free port) records what it receives.
@@ -142,6 +143,20 @@ check("TC-LICPU-0010 fleet endpoints: admin secret required; the list and each c
       fr == [401, 401] and g[0] == 200 and bad_k[0] == 400 and bad_m[0] == 400 and ok_s[0] == 200
       and [x["path"] for x in SEEN[n0:]] == ["/internal/fleet", "/internal/fleet/SCLP-AB12"]
       and SEEN[-1]["body"] == {"membership": "in"} and SEEN[-1]["token"] == "T" * 43, (fr, g, bad_k, bad_m, ok_s, SEEN[n0:]))
+# ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) the channel switch and Pause are License Admin actions too
+n1 = len(SEEN)
+rel = status_of(lambda: server.admin_portal_fleet_set(server.PortalFleetRequest(key="SCLP-AB12", relay=False), x_admin_secret=A))
+ena = status_of(lambda: server.admin_portal_fleet_set(server.PortalFleetRequest(key="SCLP-AB12", enabled=True), x_admin_secret=A))
+both = status_of(lambda: server.admin_portal_fleet_set(server.PortalFleetRequest(key="SCLP-AB12", relay=True, enabled=True), x_admin_secret=A))
+none_ = status_of(lambda: server.admin_portal_fleet_set(server.PortalFleetRequest(key="SCLP-AB12"), x_admin_secret=A))
+check("TC-LICPU-0013 License Admin sends the channel switch and Pause / Resume to the monitor (relay 0/1, enabled 0/1), "
+      "one change per call (two or none → 400 here); the page shows Send to / Stop sending to <channel>, Pause / "
+      "Resume sending, and Add to fleet / Don't add for a machine waiting (TD-136)",
+      rel[0] == 200 and ena[0] == 200 and both[0] == 400 and none_[0] == 400
+      and [x["body"] for x in SEEN[n1:]] == [{"relay": 0}, {"enabled": 1}]
+      and all(t in (HERE / "admin_ui.html").read_text() for t in ("fleetSwitch(", "Stop sending to ", "Pause sending",
+                                                                  "Resume sending", "Don't add", "fleetChannel")),
+      (rel, ena, both, none_, SEEN[n1:]))
 mon.shutdown()
 mon.server_close()
 down = status_of(lambda: server.admin_portal_users(x_admin_secret=A))
@@ -177,7 +192,8 @@ check("TC-LICPU-0011 admin page: each licence row's Actions shows its Fleet stat
 # ── NO_PREAPPROVE_20261128 ── (DEF-121)
 check("TC-LICPU-0012 no pre-approval: a licence whose app never reported shows 'Not reported yet' with NO button; "
       "Add to fleet only for a machine waiting for approval or removed (DEF-121)",
-      '(m === "pending" || m === "out")' in fleet_js and "not reported yet\")" not in fleet_js
+      'let btn = "";' in fleet_js and 'if (m === "in")' in fleet_js and 'else if (m === "pending")' in fleet_js
+      and 'else if (m === "out")' in fleet_js and "not reported yet\")" not in fleet_js
       and "In fleet · not reported yet" not in ui and '"Not reported yet"' in fleet_js
       and "pre-approves" not in (HERE / "server.py").read_text(), fleet_js[:300])
 cp = ui[ui.index("function copyText"):ui.index("let toastT")]

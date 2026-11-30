@@ -28,18 +28,51 @@ MAX_LEGS = 400
 BROKER_FRESH_S = 600        # ── KITE_STATUS_PORTAL_20261127 ── older than this → not reported (job outside its window)
 
 
+_CHIP: Dict[str, Any] = {}
+CHIP_CACHE_S = 30
+
+
+def _header_chip_status() -> Dict[str, Any] | None:
+    """── KITE_STATUS_ANYTIME_20261130 ── (TD-137) the same answer as the app header's Zerodha / "No Broker" chip
+    (api/zerodha_routes.py /status: credentials saved AND zerodha_manager.is_trade_ready()). Local only — no call
+    to Kite. None when it cannot be read (e.g. broker modules not loaded)."""
+    try:
+        from app.api import zerodha_routes as ZR
+        creds = ZR.load_credentials()
+        ready = bool(creds) and bool(ZR.zerodha_manager.is_trade_ready())
+        logged_in = ready
+        if not ready and creds:
+            try:
+                from app.brokers.zerodha_auth import is_token_valid
+                logged_in = bool(is_token_valid())
+            except Exception:
+                logged_in = False
+        return {"logged_in": logged_in, "trade_ready": ready}
+    except Exception:
+        return None
+
+
 def broker_status(now: float) -> Dict[str, Any] | None:
     """── KITE_STATUS_PORTAL_20261127 ── (TD-112) this machine's Kite session as the 2-minute broker watch last
-    saw it: {"logged_in", "trade_ready", "checked_at"}, or None when there is no fresh answer."""
+    saw it: {"logged_in", "trade_ready", "checked_at"}.
+    ── KITE_STATUS_ANYTIME_20261130 ── (TD-137) the watch runs only 08:00–15:59 on weekdays, so before 08:30, after the close and at
+    weekends there was no answer and the portal showed nothing — Anbu, 30 Nov 07:16: two machines not logged in,
+    no sign of it. Now, when the watch has no fresh answer, the app header chip's own answer is sent (cached 30 s).
+    None only when neither can be read."""
     try:
         from app.jobs.broker_session_watch import LAST
         ts = float(LAST.get("ts") or 0)
-        if not ts or now - ts > BROKER_FRESH_S:
-            return None
-        return {"logged_in": bool(LAST.get("logged_in")), "trade_ready": bool(LAST.get("trade_ready")),
-                "checked_at": int(ts)}
+        if ts and now - ts <= BROKER_FRESH_S:
+            return {"logged_in": bool(LAST.get("logged_in")), "trade_ready": bool(LAST.get("trade_ready")),
+                    "checked_at": int(ts)}
     except Exception:
-        return None
+        pass
+    if not _CHIP or now - float(_CHIP.get("at") or 0) > CHIP_CACHE_S:
+        st = _header_chip_status()
+        _CHIP.clear()
+        _CHIP.update(at=now, st=st)
+    st = _CHIP.get("st")
+    return dict(st, checked_at=int(_CHIP["at"])) if st else None
 
 
 def _pick(d: Dict[str, Any], keys) -> Dict[str, Any]:

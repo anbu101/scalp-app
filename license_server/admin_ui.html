@@ -578,8 +578,9 @@ function render() {
 }
 /* ── FLEET_FROM_LICENSE_ADMIN_20261127 BEGIN ── Fleet Monitor in / out per licence */
 let fleetMap = null;   // null = monitor not reachable (no fleet buttons)
+let fleetChannel = "channel";   // ── FLEET_ADMIN_IN_LICENSE_20261130 ── the monitor's Telegram target name ("Market Makers channel")
 async function loadFleet() {
-  try { fleetMap = (await call("/admin/portal/fleet")).fleet || {}; }
+  try { const r = await call("/admin/portal/fleet"); fleetMap = r.fleet || {}; fleetChannel = r.channel || "channel"; }
   catch (e) { fleetMap = null; }
   render();
 }
@@ -591,16 +592,36 @@ function fleetCell(l) {
      "Waiting for approval" once it reports, and joins only when Anbu presses Add to fleet. */
   const label = m === "in" ? "In fleet" : m === "pending" ? "Waiting for approval" : m === "out" ? "Not in fleet" : "Not reported yet";
   const cls = m === "in" ? "b-active" : m === "pending" ? "b-expired" : "b-unact";
-  const btn = m === "in"
-    ? `<button class="small" data-k="${esc(l.key)}" onclick="fleetSet(this.dataset.k,'out')">Remove from fleet</button>`
-    : (m === "pending" || m === "out")
-    ? `<button class="small" data-k="${esc(l.key)}" onclick="fleetSet(this.dataset.k,'in')">Add to fleet</button>`
-    : "";
-  return `<div style="flex-basis:100%;margin-top:4px"><span class="badge ${cls}" title="Fleet Monitor">${esc(label)}</span></div>${btn}`;
+  /* ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) every fleet control lives here (the portal has none): Add / Don't add for a machine
+     waiting for approval; for one in the fleet: Remove, its channel switch and Pause / Resume. */
+  const k = `data-k="${esc(l.key)}"`;
+  let btn = "";
+  if (m === "in") {
+    const on = f.relay !== 0, live = f.enabled !== 0;
+    btn = `<button class="small" ${k} onclick="fleetSet(this.dataset.k,'out')">Remove from fleet</button>`
+        + `<button class="small" ${k} onclick="fleetSwitch(this.dataset.k,'relay',${on ? 0 : 1})">${on ? "Stop sending to " : "Send to "}${esc(fleetChannel)}</button>`
+        + `<button class="small" ${k} onclick="fleetSwitch(this.dataset.k,'enabled',${live ? 0 : 1})">${live ? "Pause sending" : "Resume sending"}</button>`;
+  } else if (m === "pending") {
+    btn = `<button class="small" ${k} onclick="fleetSet(this.dataset.k,'in')">Add to fleet</button>`
+        + `<button class="small" ${k} onclick="fleetSet(this.dataset.k,'out')">Don't add</button>`;
+  } else if (m === "out") {
+    btn = `<button class="small" ${k} onclick="fleetSet(this.dataset.k,'in')">Add to fleet</button>`;
+  }
+  const notes = m === "in" ? [f.relay === 0 ? "not sent to " + fleetChannel : "", f.enabled === 0 ? "paused" : ""].filter(Boolean) : [];
+  const note = notes.length ? ` <span style="color:var(--sec);font-size:11.5px">· ${esc(notes.join(" · "))}</span>` : "";
+  return `<div style="flex-basis:100%;margin-top:4px"><span class="badge ${cls}" title="Fleet Monitor">${esc(label)}</span>${note}</div>${btn}`;
+}
+async function fleetSwitch(key, what, value) {   // ── FLEET_ADMIN_IN_LICENSE_20261130 ──
+  const l = licenses.find(x => x.key === key) || {};
+  if (what === "enabled" && value === 0 && !confirm(`Pause ${l.label || key}?\n\nIts app stops sending to the Fleet Monitor until you press Resume.`)) return;
+  try { await call("/admin/portal/fleet", { key, [what]: value === 1 }); toast("Fleet ✓"); }
+  catch (e) { toast("Fleet: " + e.message); }
+  loadFleet();
 }
 async function fleetSet(key, membership) {
   const l = licenses.find(x => x.key === key) || {};
-  if (membership === "out" && !confirm(`Remove ${l.label || key} from the Fleet Monitor?\n\nIt disappears from the portal and the channel; its earlier data comes back if you add it again.`)) return;
+  const f = (fleetMap || {})[key] || {};
+  if (membership === "out" && f.membership === "in" && !confirm(`Remove ${l.label || key} from the Fleet Monitor?\n\nIt disappears from the portal and the channel; its earlier data comes back if you add it again.`)) return;
   try { await call("/admin/portal/fleet", { key, membership }); toast(membership === "in" ? "Added to fleet ✓" : "Removed from fleet ✓"); }
   catch (e) { toast("Fleet: " + e.message); }
   loadFleet();

@@ -19,7 +19,8 @@ GET  /admin/portal/users     Fleet Monitor portal accounts + pending links   ─
 POST /admin/portal/invite    {username, role} → one-time setup link (no password here)
 POST /admin/portal/action    {username, action: reset|disable|enable|unlock|remove|cancel_invite}
 GET  /admin/portal/fleet     each licence's Fleet Monitor status                ── FLEET_FROM_LICENSE_ADMIN_20261127 ──
-POST /admin/portal/fleet     {key, membership: in|out} for a machine that has reported (── NO_PREAPPROVE_20261128 ── no pre-approval)
+POST /admin/portal/fleet     {key, ONE of membership: in|out | relay: bool | enabled: bool} for a machine that has reported
+                             (── NO_PREAPPROVE_20261128 ── no pre-approval; ── FLEET_ADMIN_IN_LICENSE_20261130 ── the portal has no admin controls)
   GET  /admin/list            all licenses (admin)
   GET  /admin/ui              admin web dashboard
   GET  /min_version           PUBLIC - app self-update nudge (advisory only)
@@ -592,7 +593,9 @@ def admin_portal_action(req: PortalActionRequest, x_admin_secret: str | None = H
 # ── FLEET_FROM_LICENSE_ADMIN_20261127 ── fleet in / out per licence, from the licence row's Actions
 class PortalFleetRequest(BaseModel):
     key: str = Field(max_length=64)
-    membership: str = Field(max_length=8)
+    membership: str | None = Field(default=None, max_length=8)
+    relay: bool | None = None       # ── FLEET_ADMIN_IN_LICENSE_20261130 ── the machine's "Send to <channel>" switch
+    enabled: bool | None = None     # ── FLEET_ADMIN_IN_LICENSE_20261130 ── Pause / Resume its sending
 
 
 @app.get("/admin/portal/fleet")
@@ -607,9 +610,14 @@ def admin_portal_fleet_set(req: PortalFleetRequest, x_admin_secret: str | None =
     key = req.key.strip().upper()
     if not re.match(r"^[A-Z0-9-]{4,64}$", key):
         raise HTTPException(400, "bad licence key")
-    if req.membership not in ("in", "out"):
+    # ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) one change per call: membership, the channel switch, or Pause
+    given = {k: v for k, v in (("membership", req.membership), ("relay", req.relay), ("enabled", req.enabled)) if v is not None}
+    if len(given) != 1:
+        raise HTTPException(400, "send exactly one of membership / relay / enabled")
+    if "membership" in given and given["membership"] not in ("in", "out"):
         raise HTTPException(400, "membership must be in or out")
-    return _portal(portal_users.forward("POST", f"/internal/fleet/{key}", {"membership": req.membership}))
+    body = {k: (1 if v is True else 0 if v is False else v) for k, v in given.items()}
+    return _portal(portal_users.forward("POST", f"/internal/fleet/{key}", body))
 
 
 ADMIN_UI_FILE = Path(__file__).resolve().parent / "admin_ui.html"

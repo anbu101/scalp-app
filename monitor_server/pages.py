@@ -416,43 +416,8 @@ def _fleet_series(series: Dict[str, List[tuple]], keys: Iterable[str]) -> List[f
     return out
 
 
-def fleet_lists(user, others, now) -> tuple:
-    """── FLEET_MEMBERSHIP_20261127 ── admin-only lists: machines waiting for approval (top) and machines
-    not in the fleet (bottom), each with its button. Viewers never see them."""
-    if user.get("role") != "admin" or not others:
-        return "", ""
-
-    def row(d, label, value):
-        return (f'<tr><td>{e(d.get("label"))}</td><td class="muted">{e(d.get("tier") or "")} · '
-                f'v{e(d.get("app_version") or "?")}</td><td class="muted">seen {ago(d.get("last_seen"), now)}</td>'
-                f'<td><form class="inline" method="post" action="/devices/{e(d["key"])}/membership">'
-                f'<input type="hidden" name="csrf" value="{e(user["csrf"])}">'
-                f'<input type="hidden" name="membership" value="{value}"><button>{label}</button></form></td></tr>')
-    pending = [d for d in others if d.get("membership") == "pending"]
-    out = [d for d in others if d.get("membership") == "out"]
-    top = ""
-    if pending:
-        top = ('<div class="box att-wait"><h4>WAITING FOR APPROVAL <span class="badge b-warn">'
-               f'{len(pending)}</span></h4><p class="muted small pad">Waiting for approval: new installs. Nothing they send is '
-               'kept until you add them; after that they start within 10 min.</p><div class="tbl"><table>'
-               + "".join(_pending_row(d, user, now) for d in pending) + '</table></div></div>')
-    bottom = ""
-    if out:
-        bottom = ('<div class="box mt"><h4>NOT IN THE FLEET <span class="badge b-idle">'
-                  f'{len(out)}</span></h4><p class="muted small pad">Not in the fleet: hidden from every page and the '
-                  'channel; their earlier data comes back with Add back.</p><div class="tbl"><table>'
-                  + "".join(row(d, "Add back", "in") for d in out) + '</table></div></div>')
-    return top, bottom
-
-
-def _pending_row(d, user, now) -> str:
-    def btn(label, value):
-        return (f'<form class="inline" method="post" action="/devices/{e(d["key"])}/membership">'
-                f'<input type="hidden" name="csrf" value="{e(user["csrf"])}">'
-                f'<input type="hidden" name="membership" value="{value}"><button>{label}</button></form>')
-    return (f'<tr><td>{e(d.get("label"))}</td><td class="muted">{e(d.get("tier") or "")} · '
-            f'v{e(d.get("app_version") or "?")}</td><td class="muted">seen {ago(d.get("last_seen"), now)}</td>'
-            f'<td><div class="admin">{btn("Add to fleet", "in")}{btn("Don&#x27;t add", "out")}</div></td></tr>')
+# ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) the portal has no admin controls: approving machines, Remove / Add back, the channel
+# switch and Pause live on the License Admin page (:8443/admin/ui) only. (fleet_lists / _pending_row removed.)
 
 
 KIND_ICON = {"CRITICAL": "🚨", "ORDER_REJECTED": "🚫", "SYSTEM_ALERT": "⚠️", "TRADE_ENTRY": "➕", "GROUP_ENTRY": "➕",
@@ -487,7 +452,7 @@ def _machine_facts(d, s, today, now):
     return data, is_today, tot, rows, broker
 
 
-def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram", others=(),   # ── FLEET_SWITCH_LABEL_20261127 ── channel
+def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram",   # ── FLEET_SWITCH_LABEL_20261127 ── channel
                attention=(), series=None, feed=(), partial: bool = False) -> str:
     """── FLEET_PORTAL_REDESIGN_20261127 ── fleet boxes, Needs attention, machines × strategies, live feed."""
     series = series or {}
@@ -627,8 +592,7 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
                 + '</div></div>')
     else:
         grid = '<div class="box"><p class="empty">No machine is in the fleet yet.</p></div>'
-    pend, out = fleet_lists(user, others, now)   # ── FLEET_MEMBERSHIP_20261127 ──
-    body = (pend + hero + att + f'<div class="side">{grid}{_feed(feed, labels)}</div>' + out)
+    body = hero + att + f'<div class="side">{grid}{_feed(feed, labels)}</div>'   # ── FLEET_ADMIN_IN_LICENSE_20261130 ── no approval lists here
     return layout("Fleet", body, user, "/", live=True, badge=un_total, partial=partial)
 
 
@@ -681,19 +645,9 @@ def machine_page(user, d, s, now, today, channel, alerts, open_legs, events, ser
     legs_box = ('<div class="box"><h4>OPEN POSITIONS</h4><div class="tbl"><table><tr><th>Symbol</th><th>Side</th><th class="r">Qty</th>'
                 f'<th class="r">Entry</th><th>Strategy</th><th>Since</th></tr>{lrows}</table></div></div>'
                 if lrows else '<div class="box"><h4>OPEN POSITIONS</h4><p class="empty">No open positions.</p></div>')
-    admin = ""
-    if user["role"] == "admin":
-        def frm(action, field, value, label):
-            return (f'<form method="post" action="/devices/{e(key)}/{action}"><input type="hidden" name="csrf" value="{e(user["csrf"])}">'
-                    f'<input type="hidden" name="{field}" value="{value}"><button>{label}</button></form>')
-        admin = ('<div class="box mt"><h4>ADMIN</h4><div class="pad admin">'
-                 + frm("enabled", "enabled", 0 if d.get("enabled", 1) else 1, "Pause sending" if d.get("enabled", 1) else "Resume sending")
-                 + frm("relay", "relay", 0 if d.get("relay", 1) else 1,                                   # ── FLEET_RELAY_PER_MACHINE_20261127 ──
-                       ("Stop sending to " if d.get("relay", 1) else "Send to ") + e(channel))            # ── FLEET_SWITCH_LABEL_20261127 ──
-                 + frm("membership", "membership", "out", "Remove from fleet")                            # ── FLEET_MEMBERSHIP_20261127 ──
-                 + '</div></div>')
+    # ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) no admin box: Pause / channel switch / Remove are on License Admin
     feed = _feed(events, {key: d["label"]}, "", "TODAY ON THIS MACHINE")
-    body = (head + kp + note_html + f'<div class="grid2"><div>{strat}<div class="mt"></div>{legs_box}</div>{feed}</div>' + admin)
+    body = head + kp + note_html + f'<div class="grid2"><div>{strat}<div class="mt"></div>{legs_box}</div>{feed}</div>'
     return layout(d["label"], body, user, "/", live=True, badge=badge, partial=partial)
 
 
