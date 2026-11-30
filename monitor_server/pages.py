@@ -17,6 +17,7 @@ heat colours are fixed classes (h-p1…h-p4 / h-n1…h-n4).
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime
 from html import escape
@@ -169,7 +170,7 @@ b,strong{font-weight:650}
 .live.bad b{background:var(--amb);box-shadow:0 0 0 4px rgba(255,210,63,.2)}
 .who{display:flex;align-items:center;gap:8px;color:var(--dim);font-size:13px}.top .who{margin-left:12px}
 .top:not(:has(.live)) .who{margin-left:auto}
-main{padding:18px 22px 30px;max-width:1460px;margin:0 auto}
+main{padding:18px 22px 30px;margin:0 auto}
 h1{font:700 19px var(--disp);text-transform:uppercase;letter-spacing:.06em;margin:0 0 14px;text-shadow:0 0 14px rgba(255,60,172,.45)}h2,h3{font-family:var(--disp);text-transform:uppercase;letter-spacing:.06em}h2{font-size:16px;margin:0}
 button,.btn{font:inherit;font-size:12.5px;cursor:pointer;background:var(--panel2);color:#fff;border:1px solid var(--line2);
 border-radius:4px;padding:6px 12px;white-space:nowrap;display:inline-block}button:hover,.btn:hover{filter:brightness(1.12)}
@@ -261,6 +262,8 @@ form.inline{display:flex;gap:6px;margin:0}form.inline input{width:150px}
 .mt{margin-top:14px}.att-wait{margin-bottom:14px}.grid2>div{min-width:0}.tbl td.r{white-space:nowrap}.box>h4 a{white-space:nowrap}
 .tabs{display:none}
 .empty{color:var(--dim);padding:14px}
+/* ── FLEET_OUTDATED_WIDE_20261130 ── (TD-139) fill any screen: no width cap; big screens scale everything up a step */
+@media (min-width:1800px){html{zoom:1.1}}@media (min-width:2200px){html{zoom:1.25}}@media (min-width:2800px){html{zoom:1.5}}@media (min-width:3400px){html{zoom:1.8}}
 @media (max-width:1100px){.hero{grid-template-columns:1fr 1fr 1fr}.hero .k.big{grid-column:1/-1}.side,.grid2{grid-template-columns:1fr}
 .kgrid{grid-template-columns:repeat(2,1fr)}}
 @media (max-width:700px){.top{padding:9px 14px;gap:10px}.top .nav,.top .who{display:none}main{padding:12px 12px 90px}
@@ -361,6 +364,28 @@ def booked_net(t: Dict[str, Any]) -> Optional[float]:
         return None
 
 
+def out_of_date(ver: Optional[str], minimum: Optional[str]) -> bool:
+    """── FLEET_OUTDATED_WIDE_20261130 ── (TD-138) True when the app's version is older than the newest one, compared as
+    the app's own update check does (dotted numbers, padded); False when either is unknown or unreadable."""
+    try:
+        def parts(v):
+            return [int(re.match(r"\d+", x).group()) for x in str(v).strip().lstrip("vV").split(".")]   # junk → error → False
+        if not ver or not minimum:
+            return False
+        a, b = parts(ver), parts(minimum)
+        n = max(len(a), len(b))
+        return a + [0] * (n - len(a)) < b + [0] * (n - len(b))
+    except Exception:
+        return False
+
+
+def update_tag(ver: Optional[str], minimum: Optional[str]) -> str:
+    """── FLEET_OUTDATED_WIDE_20261130 ── the amber "Update" tag on a machine that runs an old version."""
+    if not out_of_date(ver, minimum):
+        return ""
+    return f'<span class="tag t-warn" title="latest is v{e(minimum)}">Update · v{e(ver)}</span>'
+
+
 def kite_chip(b: Optional[Dict[str, Any]], now: float) -> str:
     """── KITE_STATUS_PORTAL_20261127 ── (TD-112) the machine's Kite session from its last snapshot.
     None = no fresh answer (outside 08:30–15:30, or an app older than v12.0.26)."""
@@ -453,7 +478,8 @@ def _machine_facts(d, s, today, now):
 
 
 def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram",   # ── FLEET_SWITCH_LABEL_20261127 ── channel
-               attention=(), series=None, feed=(), partial: bool = False) -> str:
+               attention=(), series=None, feed=(), partial: bool = False,
+               min_version: Optional[str] = None) -> str:   # ── FLEET_OUTDATED_WIDE_20261130 ──
     """── FLEET_PORTAL_REDESIGN_20261127 ── fleet boxes, Needs attention, machines × strategies, live feed."""
     series = series or {}
     labels = {d["key"]: d["label"] for d in devs}
@@ -461,6 +487,7 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
     total_open = online = 0
     risk_known = False
     offline_names, items, mach = [], [], []
+    n_old = 0   # ── FLEET_OUTDATED_WIDE_20261130 ── machines on an old version
     strat_machines: Dict[str, int] = {}
     strat_tot: Dict[str, float] = {}
     for d in devs:
@@ -468,6 +495,7 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
         data, is_today, tot, rows, broker = _machine_facts(d, s, today, now)
         st_cls, st_txt = status(d, s, now)
         online += st_cls == "ok"
+        n_old += out_of_date(d.get("app_version"), min_version)
         if st_cls in ("bad", "warn", "idle"):
             offline_names.append(d["label"])
         total_mtm += float(tot.get("gross") or 0)   # ── FLEET_MTM_AND_SUMMARY_20261127 ── MTM, as the app's headline
@@ -510,7 +538,8 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
             + _kpi("Booked after charges", money(total_booked), "closed trades")
             + _kpi("Open legs", str(total_open), f"risk to stops {inr(total_risk)}" if risk_known and total_open else "across the fleet")
             + _kpi("Machines online", f'{online} <span class="muted">/ {len(devs)}</span>',
-                   e(", ".join(offline_names[:3]) + (" not reporting" if offline_names else "")) or "all reporting")
+                   " · ".join(x for x in (e(", ".join(offline_names[:3]) + (" not reporting" if offline_names else "")) or "all reporting",
+                                          f"{n_old} out of date" if n_old else "") if x))   # ── FLEET_OUTDATED_WIDE_20261130 ──
             + _kpi("Alerts to acknowledge", f'<span class="{"neg" if un_total else ""}">{un_total}</span>',
                    f"oldest {hm(oldest)}" if oldest else "none")
             + '</div>')
@@ -541,6 +570,7 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
         tags = ""
         if st_cls != "ok":
             tags += f'<span class="tag {"t-bad" if st_cls == "bad" else "t-warn"}">{st_txt}</span>'
+        tags += update_tag(d.get("app_version"), min_version)   # ── FLEET_OUTDATED_WIDE_20261130 ──
         kite = kite_chip(m["broker"], now) if (isinstance(m["broker"], dict) and not m["broker"].get("trade_ready")) else ""
         if m["n_un"]:
             tags += (f'<a href="/alerts?{urlencode({"device": key, "unacked": "1", "days": "7"})}">'
@@ -597,7 +627,7 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
 
 
 def machine_page(user, d, s, now, today, channel, alerts, open_legs, events, series, badge: int = 0,
-                 partial: bool = False) -> str:
+                 partial: bool = False, min_version: Optional[str] = None) -> str:   # ── FLEET_OUTDATED_WIDE_20261130 ──
     """── FLEET_PORTAL_REDESIGN_20261127 ── one machine: its numbers, strategies, open positions, today's events,
     and (admins) its switches."""
     data, is_today, tot, rows, broker = _machine_facts(d, s, today, now)
@@ -607,7 +637,7 @@ def machine_page(user, d, s, now, today, channel, alerts, open_legs, events, ser
     mtm = tot.get("gross")
     line = _series(series)
     head = (f'<div class="mhead"><div><a class="back" href="/">← Fleet</a><h1><span class="dot d-{st_cls}"></span>{e(d["label"])}'
-            f'<span class="badge b-{st_cls}">{st_txt}</span>{kite_chip(broker, now)}'
+            f'<span class="badge b-{st_cls}">{st_txt}</span>{kite_chip(broker, now)}{update_tag(d.get("app_version"), min_version)}'
             + (f'<a href="/alerts?{urlencode({"device": key, "unacked": "1", "days": "7"})}"><span class="tag t-bad">{n_un} unacknowledged</span></a>' if n_un else "")
             + f'</h1><div class="meta">seen {ago(d.get("last_seen"), now)} · v{e(d.get("app_version") or "?")} · {e(d.get("tier") or "")}'
             f' · {("sent to " if d.get("relay", 1) else "not sent to ") + e(channel)}'   # ── FLEET_SWITCH_LABEL_20261127 ──

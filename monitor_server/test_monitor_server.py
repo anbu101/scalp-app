@@ -34,6 +34,7 @@ TMP = Path(tempfile.mkdtemp(prefix="monsrv_"))
 os.environ.update(MONSRV_DB=str(TMP / "monitor.db"), MONSRV_LICENSE_DB=str(TMP / "licenses.db"),
                   MONSRV_SECRETS_DIR=str(TMP / "secrets"), MONSRV_LICENSE_TELEGRAM=str(TMP / "tg.json"),
                   MONSRV_INSECURE_COOKIE="1", MONSRV_NO_WATCHER="1",
+                  MONSRV_LATEST_URLS="",   # ── FLEET_OUTDATED_WIDE_20261130 ── no network: 0093 serves its own
                   MONSRV_NEW_MACHINES="auto")   # the older checks expect new machines straight in; 0065+ set "approval"
 sys.path.insert(0, str(HERE))
 FAILS, OK = [], [0]
@@ -1147,6 +1148,75 @@ check("TC-MONSRV-0092 the portal has no admin controls, even for an admin: no /d
       and two.status_code == 400 and bad.status_code == 400 and unrep.status_code == 409
       and off.status_code == 200 and off.json()["fleet"]["relay"] == 0 and on.json()["fleet"]["relay"] == 1
       and acts == ["relay_on", "relay_off"], (routes92, two.text, bad.text, unrep.text, acts))
+
+# ── FLEET_OUTDATED_WIDE_20261130 (TD-138): a machine on an old version shows an "Update" tag; the latest comes from the release ──
+import http.server   # noqa: E402
+_vers = {"/gh.json": b'{"version": "12.0.34", "platforms": {}}', "/min": b'{"min_version": "12.0.33"}'}
+
+
+class _VH(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = _vers.get(self.path)
+        self.send_response(200 if body else 404)
+        self.end_headers()
+        self.wfile.write(body or b"")
+
+    def log_message(self, *a):
+        pass
+
+
+_vs = http.server.HTTPServer(("127.0.0.1", 0), _VH)
+threading.Thread(target=_vs.serve_forever, daemon=True).start()
+_vb = f"http://127.0.0.1:{_vs.server_port}"
+_orig_urls, _orig_mv = server.LATEST_URLS, server._min_version
+server.LATEST_URLS = [f"{_vb}/gh.json", f"{_vb}/min"]
+server._latest_cache.update(at=0.0, v=None, ok=False)
+both = server._min_version(5000.0)
+_vers["/gh.json"] = b'{"version": "12.0.35"}'
+cached = server._min_version(5100.0)          # within 10 min: still the cached number
+fresh = server._min_version(5700.0)           # after 10 min: read again
+server.LATEST_URLS = [f"{_vb}/missing", f"{_vb}/min"]
+server._latest_cache.update(at=0.0, v=None, ok=False)
+only_min = server._min_version(5000.0)
+server.LATEST_URLS = [f"{_vb}/missing"]
+kept = server._min_version(5100.0)            # a failed read keeps the last good number
+server._latest_cache.update(at=0.0, v=None, ok=False)
+unknown = server._min_version(5000.0)
+server.LATEST_URLS = _orig_urls
+lv = store.device("KEY-LIVE")["app_version"]
+server._min_version = lambda now=None: "999.0.0"
+old_fleet, old_mach = ad.get("/").text, ad.get("/machine/KEY-LIVE").text
+server._min_version = lambda now=None: lv
+cur_fleet, cur_mach = ad.get("/").text, ad.get("/machine/KEY-LIVE").text
+server._min_version = lambda now=None: None
+none_fleet = ad.get("/").text
+server._min_version = _orig_mv
+cmp93 = [pages.out_of_date(a, b) for a, b in (("12.0.32", "12.0.33"), ("12.0.33", "12.0.33"), ("12.0.34", "12.0.33"),
+                                              ("12.0", "12.0.1"), ("12.0.9", "12.0.10"), ("v12.1", "12.0.99"),
+                                              (None, "12.0.1"), ("12.0.1", None), ("junk", "12.0.1"))]
+n_in = len(store.devices())
+check("TC-MONSRV-0093 a machine on an older app version than the latest release shows an amber 'Update · v…' tag on the "
+      "fleet (desktop and phone rows) and on its own page, and 'Machines online' counts how many are out of date; a "
+      "machine on the latest shows none; when the latest cannot be read nothing is marked; the latest is the higher of "
+      "the release manifest and the licence server's min_version, read at most every 10 min, keeping the last good one",
+      both == "12.0.34" and cached == "12.0.34" and fresh == "12.0.35" and only_min == "12.0.33" and kept == "12.0.33"
+      and unknown is None
+      and old_fleet.count(f"Update · v{lv}") >= 2 and f"Update · v{lv}" in old_mach and "out of date" in old_fleet
+      and f"{n_in} out of date" in old_fleet
+      and "Update · v" not in cur_fleet + cur_mach and "out of date" not in cur_fleet
+      and "Update · v" not in none_fleet and "out of date" not in none_fleet
+      and cmp93 == [True, False, False, True, True, False, False, False, False],
+      (both, cached, fresh, only_min, kept, unknown, lv, n_in, cmp93))
+
+# ── FLEET_OUTDATED_WIDE_20261130 (TD-139): the page fills wide screens and scales up on big ones ──
+css94 = ad.get(re.search(r'href="(/static/app\.css[^"]*)"', ad.get("/").text).group(1)).text
+zooms = re.findall(r"@media \(min-width:(\d+)px\)\{html\{zoom:([\d.]+)\}\}", css94)
+check("TC-MONSRV-0094 the portal fills the screen at any width (no max-width on the page body) and big screens scale "
+      "everything up in steps (1800 / 2200 / 2800 / 3400 px wide), so a 13-inch laptop and a 23 to 43-inch screen "
+      "both look full; the tablet and phone layouts below 1100 / 700 px are unchanged",
+      not re.search(r"main\{[^}]*max-width", css94)
+      and [(int(w), float(z)) for w, z in zooms] == [(1800, 1.1), (2200, 1.25), (2800, 1.5), (3400, 1.8)]
+      and "@media (max-width:1100px)" in css94 and "@media (max-width:700px)" in css94, zooms)
 
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")

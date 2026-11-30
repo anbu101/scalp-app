@@ -191,6 +191,42 @@ def _badge(now: Optional[float] = None) -> int:
     return sum(store.unacked_counts(now - 7 * 86400).values())
 
 
+# ── FLEET_OUTDATED_WIDE_20261130 ── (TD-138) the newest app version: the release the app's updater installs (the
+# "latest" manifest on GitHub), or the licence server's /min_version when that is higher or GitHub cannot be read.
+# Cached 10 min (1 min after a failed read, keeping the last good number); None = unknown, and then no machine is
+# marked out of date.
+LATEST_URLS = [u for u in os.environ.get(
+    "MONSRV_LATEST_URLS",
+    "https://github.com/anbu101/scalp-releases/releases/latest/download/latest-darwin-aarch64.json"
+    " http://127.0.0.1:9100/min_version").split() if u]
+_latest_cache = {"at": 0.0, "v": None, "ok": False}
+
+
+def _read_version(url: str) -> Optional[str]:
+    import json
+    import urllib.request
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "fleet-monitor"}), timeout=2.5) as r:
+            j = json.loads(r.read(65536).decode())
+        v = str(j.get("version") or j.get("min_version") or "").strip().lstrip("vV")
+        return v or None
+    except Exception:
+        return None
+
+
+def _min_version(now: Optional[float] = None) -> Optional[str]:
+    now = time.time() if now is None else now
+    if now - _latest_cache["at"] < (600 if _latest_cache["ok"] else 60):
+        return _latest_cache["v"]
+    found = [v for v in (_read_version(u) for u in LATEST_URLS) if v]
+    v = found[0] if found else None
+    for x in found[1:]:
+        if pages.out_of_date(v, x):
+            v = x
+    _latest_cache.update(at=now, v=v or _latest_cache["v"], ok=bool(v))
+    return _latest_cache["v"]
+
+
 def _back(request: Request, default: str = "/") -> str:
     """Where a form goes back to: the page it was sent from, when that is a portal page."""
     from urllib.parse import urlsplit
@@ -263,7 +299,8 @@ def fleet(request: Request):
     return pages.fleet_page(u, store.devices(), store.snapshots(), store.unacked_counts(now - 7 * 86400),
                             now, today, relay.target_label(),
                             attention=attention, series=store.mtm_series(today),
-                            feed=store.events(today, None, store.KNOWN_KINDS, limit=12), partial=_partial(request))
+                            feed=store.events(today, None, store.KNOWN_KINDS, limit=12), partial=_partial(request),
+                            min_version=_min_version(now))   # ── FLEET_OUTDATED_WIDE_20261130 ──
 
 
 @app.get("/machine/{key}", response_class=HTMLResponse)   # ── FLEET_PORTAL_REDESIGN_20261127 ── one machine
@@ -280,7 +317,8 @@ def machine(request: Request, key: str):
     return pages.machine_page(u, d, store.snapshots().get(d["key"]), now, today, relay.target_label(),
                               store.alerts(d["key"], False, now - 86400, limit=100), store.open_legs(d["key"]),
                               store.events(today, d["key"], store.KNOWN_KINDS, limit=40),
-                              store.mtm_series(today).get(d["key"], []), badge=_badge(now), partial=_partial(request))
+                              store.mtm_series(today).get(d["key"], []), badge=_badge(now), partial=_partial(request),
+                              min_version=_min_version(now))   # ── FLEET_OUTDATED_WIDE_20261130 ──
 
 
 @app.get("/alerts", response_class=HTMLResponse)
