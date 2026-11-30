@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { MARKET_START_MIN } from "../../marketSession";
 import { stratName } from "../../strategies/displayNames";
+import { stopsSummary } from "./readyStops";   // ── READY_HEDGE_STOPS_20261130 (DEF-122) ──
 import { C, T, SP, RADIUS } from "./calm";
 
 const DOT = { ok: C.up, warn: C.warn, bad: C.down, idle: C.muted };
@@ -114,18 +115,9 @@ export default function ReadyPanel({ nowMin, armed, isAdminUi = false, compact =
     : feed.state === "not_started" ? (zOk ? ["warn", "not started"] : ["idle", "starts after the Zerodha login"])
     : ["idle", "—"];
 
-  let stopsRow = null;
-  if (stops.length) {
-    const legs = stops.reduce((n, c) => n + (c.legs || 0), 0);
-    const unknown = stops.some((c) => c.armed == null);
-    const armedN = stops.reduce((n, c) => n + (c.armed || 0), 0);
-    const names = stops.map((c) => stratName(c.id, isAdminUi)).join(", ");
-    stopsRow = nowMin >= MARKET_START_MIN - 1
-      ? ["idle", "taken down at 09:14 for the 09:16 exit"]
-      : unknown ? ["warn", zOk ? "Kite list not readable yet" : "log in to Zerodha to check"]
-      : [armedN === legs ? "ok" : "bad", `${armedN} of ${legs} armed`];
-    stopsRow.push(names);
-  }
+  // ── READY_HEDGE_STOPS_20261130 (DEF-122) ── hedge wings with no stop are not counted as missing stops
+  const stopsRow = stopsSummary(stops, { takenDown: nowMin >= MARKET_START_MIN - 1, zOk });
+  if (stopsRow) stopsRow.push(stops.map((c) => stratName(c.id, isAdminUi)).join(", "));
 
   return (
     <section aria-label="Ready for the open" data-testid="ready-panel"

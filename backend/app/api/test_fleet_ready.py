@@ -21,8 +21,8 @@ class Eng:
 
 
 class Leg:
-    def __init__(self, lid, carried):
-        self.leg_id, self.carried = lid, carried
+    def __init__(self, lid, carried, action="SELL", sl=50.0, tp=0.0):
+        self.leg_id, self.carried, self.action, self.sl, self.tp = lid, carried, action, sl, tp
 
 
 class Core:
@@ -75,7 +75,7 @@ ex = Ex([{"id": 101, "status": "active"}, {"id": 102, "status": "active"}, {"id"
 fresh(); R._instances = lambda: [("IC_V2", GM(False, legs, rt, ex), {})]
 cs = R.carried_stops()
 check("TC-READY-0005 live carried legs, both GTTs active → 2 of 2 armed (today's leg not counted)",
-      cs == [{"id": "IC_V2", "legs": 2, "with_stop": 2, "armed": 2}], cs)
+      cs == [{"id": "IC_V2", "legs": 2, "with_stop": 2, "no_stop": 0, "armed": 2}], cs)
 ex2 = Ex([{"id": 101, "status": "active"}, {"id": 102, "status": "triggered"}])
 fresh(); R._instances = lambda: [("IC_V2", GM(False, legs, rt, ex2), {})]
 check("TC-READY-0006 one GTT triggered → 1 of 2 armed", R.carried_stops()[0]["armed"] == 1)
@@ -94,7 +94,7 @@ ex5 = Ex([])
 fresh(); R._instances = lambda: [("IC_V2", GM(False, legs[:2], rt2, ex5), {})]
 cs = R.carried_stops()
 check("TC-READY-0011 no GTT on record → 0 of 1, Kite not read; phantom leg ignored",
-      cs == [{"id": "IC_V2", "legs": 1, "with_stop": 0, "armed": 0}] and ex5.calls == 0, cs)
+      cs == [{"id": "IC_V2", "legs": 1, "with_stop": 0, "no_stop": 0, "armed": 0}] and ex5.calls == 0, cs)
 ex6 = Ex([{"id": 101, "status": "active"}, {"id": 102, "status": "active"}])
 fresh(); R._instances = lambda: [("IC_V2", GM(False, legs, rt, ex6), {}), ("IC_V1", GM(False, legs, rt, ex6), {})]
 R.carried_stops(); R.carried_stops()
@@ -113,6 +113,22 @@ fresh(); R._instances = lambda: [("IC_V1", Boom(), {}), ("IC_V2", GM(False, legs
 cs = R.carried_stops()
 check("TC-READY-0013 one broken instance never hides the other", len(cs) == 2 and cs[0].get("error") and cs[1]["armed"] == 2, cs)
 
+# ── READY_HEDGE_STOPS_20261130 (DEF-122): IC hedge wings carry no stop by design
+# Dhivakar 30 Nov: L1 SELL + L2A BUY (adjustment, SL/TP) with GTTs, L3/L4 BUY wings with none → "2 of 4 armed" in red
+ic = [Leg("L1", True), Leg("L2A", True, "BUY", 68.4, 195.5), Leg("L3", True, "BUY", 0.0, 0.0), Leg("L4", True, "BUY", None, None)]
+rt3 = {"L1": {"gtt_ids": [201]}, "L2A": {"gtt_ids": [202]}, "L3": {"gtt_ids": []}, "L4": {}}
+ex7 = Ex([{"id": 201, "status": "active"}, {"id": 202, "status": "active"}])
+fresh(); R._instances = lambda: [("IC_V2", GM(False, ic, rt3, ex7), {})]
+cs = R.carried_stops()
+check("TC-READY-0016 BUY wings with no SL / TP / GTT → no_stop 2; the 2 stops that exist are armed",
+      cs == [{"id": "IC_V2", "legs": 4, "with_stop": 2, "no_stop": 2, "armed": 2}], cs)
+ic2 = [Leg("L1", True), Leg("L2", True, "SELL", 0.0, 0.0), Leg("L2A", True, "BUY", 68.4, 195.5), Leg("L3", True, "BUY", 0.0, 0.0)]
+rt4 = {"L1": {"gtt_ids": [201]}, "L2": {"gtt_ids": []}, "L2A": {"gtt_ids": []}, "L3": {"phantom": True}}
+fresh(); R._instances = lambda: [("IC_V2", GM(False, ic2, rt4, ex7), {})]
+cs = R.carried_stops()
+check("TC-READY-0017 a SELL with no GTT, or a BUY with an SL but no GTT, is a missing stop (not no_stop); phantom wing ignored",
+      cs == [{"id": "IC_V2", "legs": 3, "with_stop": 1, "no_stop": 0, "armed": 1}], cs)
+
 # ── route
 R._ws_engines = lambda: [Eng(True, time.time())]
 fresh(); R._instances = lambda: [("IC_V2", GM(False, legs, rt, ex), {})]
@@ -124,5 +140,5 @@ import importlib
 out = F.get_fleet_ready()
 check("TC-READY-0015 route never raises", out.get("ok") is False and out["carried_stops"] == [], out)
 
-print(f"\n{'FAIL' if FAILS else 'OK'}: {15 - len(FAILS)}/15 checks")
+print(f"\n{'FAIL' if FAILS else 'OK'}: {17 - len(FAILS)}/17 checks")
 raise SystemExit(1 if FAILS else 0)

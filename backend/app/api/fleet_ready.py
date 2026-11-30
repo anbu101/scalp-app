@@ -11,6 +11,8 @@
 #                  how many have a stop GTT on record, and how many of those
 #                  Kite lists as ACTIVE right now (None = Kite not readable,
 #                  e.g. before the morning login). Paper books place no GTTs.
+#                  no_stop: carried BUY legs with no SL / TP and no GTT (IC hedge
+#                  wings) — they need no stop (READY_HEDGE_STOPS_20261130).
 #
 # READ-ONLY: never places, modifies or cancels anything; one kite.get_gtts()
 # call per executor at most once a minute, and only while a live carried leg
@@ -82,13 +84,19 @@ def carried_stops() -> List[dict]:
                 continue
             ids = [[str(g) for g in (rt.get("gtt_ids") or [])] for rt in rts]
             with_stop = sum(1 for g in ids if g)
+            # ── READY_HEDGE_STOPS_20261130 (DEF-122) ── a BUY hedge wing (IC L3/L4) carries no stop
+            # by design (sl 0, tp 0, no GTT): count it apart so the panel does not show it as a stop
+            # gone missing. A SELL, or any leg with an SL/TP set but no GTT, still counts as missing.
+            keep = [l for l in legs if not ((getattr(gm, "_rt", {}) or {}).get(l.leg_id) or {}).get("phantom")]
+            no_stop = sum(1 for l, g in zip(keep, ids) if not g and str(getattr(l, "action", "")).upper() == "BUY"
+                          and not getattr(l, "sl", None) and not getattr(l, "tp", None))
             armed = 0 if with_stop == 0 else None
             if with_stop:
                 lst = _gtt_list(getattr(gm, "executor", None))
                 if lst is not None:
                     active = {str(g.get("id")) for g in lst if str(g.get("status", "")).lower() == "active"}
                     armed = sum(1 for g in ids if any(x in active for x in g))
-            out.append({"id": sid, "legs": len(rts), "with_stop": with_stop, "armed": armed})
+            out.append({"id": sid, "legs": len(rts), "with_stop": with_stop, "no_stop": no_stop, "armed": armed})
         except Exception:
             out.append({"id": sid, "legs": None, "with_stop": None, "armed": None, "error": True})
     return out

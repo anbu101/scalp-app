@@ -137,6 +137,12 @@ with sync_playwright() as p:
     ctx, pg = open_dash(b, r=dict(R_OK, carried_stops=[{"id": "IC_V2", "legs": 2, "with_stop": 2, "armed": 1}]))
     rs = row(pg, "stops")
     check("TC-RDY-0012", rs and rs["state"] == "bad" and "1 of 2 armed" in rs["text"], f"one GTT gone → red, 1 of 2 ({rs})")
+    # ── READY_HEDGE_STOPS_20261130 (DEF-122): IC hedge wings carry no stop → not counted as missing
+    pg._st["r"] = dict(R_OK, carried_stops=[{"id": "IC_V2", "legs": 4, "with_stop": 2, "no_stop": 2, "armed": 2}])
+    pg.wait_for_timeout(16500)
+    rs = row(pg, "stops")
+    check("TC-RDY-0031", rs and rs["state"] == "ok" and "2 of 2 armed" in rs["text"] and "2 hedges need none" in rs["text"],
+          f"2 stops armed + 2 hedge wings → green, 2 of 2 armed ({rs})")
     pg._st["r"] = dict(R_OK, carried_stops=[])
     pg.wait_for_timeout(16500)
     check("TC-RDY-0013", row(pg, "stops") is None, "no live carried legs → no 'Carried stops' row (after the 15 s refresh)")
