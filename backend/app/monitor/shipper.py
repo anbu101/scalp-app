@@ -112,11 +112,14 @@ class Shipper:
     """One instance per process. step() does one cycle synchronously and
     returns the seconds to wait before the next; tests drive it directly."""
 
-    def __init__(self, clock=time.time, poster=None, snap=None, ident=None):
+    def __init__(self, clock=time.time, poster=None, snap=None, ident=None, broker=None):
         self.clock = clock
         self.poster = poster or post
         self.snap = snap or snapshot.build
         self.ident = ident or _identity
+        # ── KITE_CHANGE_NOW_20261130 ── (TD-141) the Kite status the server last got; a change sends a snapshot now
+        self.ready_now = broker or snapshot.trade_ready_now
+        self.ready_sent: Optional[bool] = None
         self.next_snap = 0.0
         self.market_open = False
         self.legs_hash: Optional[str] = None      # ── FLEET_LIVE_5S_20261127 ── last leg list the server stored
@@ -144,6 +147,17 @@ class Shipper:
                 pass
         events = outbox.pending(BATCH)
         snap_due = now >= self.next_snap
+        if not snap_due and self.ready_sent is not None:
+            # ── KITE_CHANGE_NOW_20261130 ── (TD-141) Anbu 30 Nov: logged in to Kite at 07:53, the portal showed it at 07:58
+            # (before 09:10 a snapshot goes every 5 min). A Kite login / logout now goes at the next tick, at any hour.
+            # Local and cheap: the broker watch's answer or the trade-ready flag; never a call to Kite.
+            try:
+                r = self.ready_now(now)
+                if r is not None and bool(r) != self.ready_sent:
+                    snap_due = True
+                    snapshot._CHIP.clear()   # the snapshot re-reads the header chip, not its 30-s-old answer
+            except Exception:
+                pass
         if not events and not snap_due:
             return TICK_S
         body: Dict[str, Any] = {**ident, "epoch": outbox.epoch(), "events": events,
@@ -182,6 +196,8 @@ class Shipper:
         if snap_due:
             s = body.get("snapshot") or {}
             self.market_open = bool(s.get("market_open"))
+            b = s.get("broker")   # ── KITE_CHANGE_NOW_20261130 ──
+            self.ready_sent = bool(b.get("trade_ready")) if isinstance(b, dict) else None
             fast = self.market_open or fast_window(now)          # ── FLEET_OPEN_CADENCE_20261127 ──
             self.next_snap = now + (SNAP_OPEN_S if fast else SNAP_CLOSED_S)
         if data.get("enabled") is False:

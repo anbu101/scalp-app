@@ -438,6 +438,70 @@ src = (HERE.parents[1] / "api_server.py").read_text(encoding="utf-8")
 check("TC-MON-0027 api_server starts the ship loop under _supervise, next to the liveness ping",
       "monitor_ship_loop()" in src and '"fleet monitor"' in src)
 
+# ── KITE_CHANGE_NOW_20261130 (TD-141): a Kite login / logout goes to the portal at the next tick, at any hour ──
+sent34 = []
+kite = [{"logged_in": False, "trade_ready": False}]
+asks = [0]
+
+
+def poster34(body):
+    sent34.append(body)
+    return R(200, {"ok": True, "acked": None, "enabled": True})
+
+
+def broker34(now):
+    return dict(kite[0], checked_at=int(now))
+
+
+def ready34(now):
+    asks[0] += 1
+    return kite[0]["trade_ready"]
+
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+import inspect  # noqa: E402
+clk = [datetime(2026, 11, 30, 7, 50, tzinfo=timezone(timedelta(hours=5, minutes=30))).timestamp()]
+sh34 = shipper.Shipper(clock=lambda: clk[0], poster=poster34, ident=lambda: dict(ident), broker=ready34,
+                       snap=lambda: {"market_open": False, "totals": {}, "broker": broker34(clk[0])})
+sh34.step()                                   # 07:50: first snapshot (not logged in); next one due 07:55
+n_first = len(sent34)
+clk[0] += 5
+sh34.step()                                   # 07:50:05 same status: nothing sent
+n_same = len(sent34)
+kite[0] = {"logged_in": True, "trade_ready": True}
+snapshot._CHIP.update(at=clk[0], st={"logged_in": False, "trade_ready": False})   # a 30-s-old chip answer
+clk[0] += 5
+sh34.step()                                   # 07:50:10 logged in: a snapshot goes now, not at 07:55
+chip_cleared = not snapshot._CHIP
+n_change = len(sent34)
+went = (sent34[-1].get("snapshot") or {}).get("broker") or {}
+clk[0] += 5
+sh34.step()                                   # same again: quiet
+n_after = len(sent34)
+kite[0] = {"logged_in": True, "trade_ready": False}
+clk[0] += 5
+sh34.step()                                   # trading switched off: goes now too
+n_off = len(sent34)
+asks_before = asks[0]
+clk[0] += 5
+sh34.step()                                   # unchanged again: asked, nothing sent
+n_quiet2, asked_each_tick = len(sent34), asks[0] == asks_before + 1
+sh_none = shipper.Shipper(clock=lambda: clk[0], poster=poster34, ident=lambda: dict(ident),
+                          broker=lambda now: (_ for _ in ()).throw(RuntimeError("no broker")),
+                          snap=lambda: {"market_open": False, "totals": {}, "broker": None})
+sh_none.step()
+clk[0] += 5
+quiet = sh_none.step()                        # no status was ever sent: the broker is never asked, nothing raises
+check("TC-MON-0034 before 09:10 (snapshot every 5 min), a Kite login / logout / trading-off goes to the portal at the "
+      "next 5 s tick instead of waiting for the 5-min snapshot; an unchanged status sends nothing extra; a machine "
+      "with no Kite status never asks again and never raises; the per-tick check is the local trade-ready answer, "
+      "never a token check with Kite (TD-141)",
+      (n_first, n_same, n_change, n_after, n_off, n_quiet2) == (1, 1, 2, 2, 3, 3) and asked_each_tick and chip_cleared
+      and "is_token_valid" not in inspect.getsource(snapshot.trade_ready_now)
+      and shipper.Shipper().ready_now is snapshot.trade_ready_now and went.get("logged_in") is True
+      and went.get("trade_ready") is True and quiet == shipper.TICK_S and len(sent34) == 4,
+      (n_first, n_same, n_change, n_after, n_off, went, quiet, len(sent34)))
+
 shutil.rmtree(TMP, ignore_errors=True)
-print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({33 - len(FAILS)}/33)")
+print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({34 - len(FAILS)}/34)")
 sys.exit(1 if FAILS else 0)

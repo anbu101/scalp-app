@@ -75,6 +75,24 @@ def broker_status(now: float) -> Dict[str, Any] | None:
     return dict(st, checked_at=int(_CHIP["at"])) if st else None
 
 
+def trade_ready_now(now: float) -> bool | None:
+    """── KITE_CHANGE_NOW_20261130 ── (TD-141) just "can this machine trade on Kite now?", asked every 5 s by the
+    shipper to spot a login / logout: the broker watch's fresh answer, else saved credentials AND the manager's
+    trade-ready flag. Local only — unlike broker_status() it never validates the token with Kite. None = unknown."""
+    try:
+        from app.jobs.broker_session_watch import LAST
+        ts = float(LAST.get("ts") or 0)
+        if ts and now - ts <= BROKER_FRESH_S:
+            return bool(LAST.get("trade_ready"))
+    except Exception:
+        pass
+    try:
+        from app.api import zerodha_routes as ZR
+        return bool(ZR.load_credentials()) and bool(ZR.zerodha_manager.is_trade_ready())
+    except Exception:
+        return None
+
+
 def _pick(d: Dict[str, Any], keys) -> Dict[str, Any]:
     return {k: d.get(k) for k in keys}
 
