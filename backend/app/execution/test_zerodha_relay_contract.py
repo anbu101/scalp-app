@@ -18,6 +18,7 @@
 #   TC-EXEC-0290  broker reads: positions, GTT list / status, session refresh
 #   TC-EXEC-0291  every GTT builder: exact refusals, lot check, last price, direct path, answer shapes
 #   TC-EXEC-0292  an unclear failure: looked up first, then watched (relay and direct)
+#   TC-EXEC-0303  a GTT never goes out on an old stored price (DAY2_FEED_20261201)
 #
 # Run: python3 test_zerodha_relay_contract.py
 import http.server
@@ -247,6 +248,15 @@ def executor(ready=True):
     ex._ensure_trading_enabled = lambda: None
     ex._get_lot_size = lambda kite, symbol, qty=None: LOTS.append((kite, symbol, qty)) or 65
     return ex
+
+
+# ── DAY2_FEED_20261201 ── a GTT reads the stored price only while it is fresh:
+# tests that hand the executor a stored price give it a fresh timestamp
+def _store(monkeypatch, fn, age=0.0):
+    import time as _t
+    monkeypatch.setattr(ZE.LTPStore, "get", classmethod(fn))
+    monkeypatch.setattr(ZE.LTPStore, "get_with_timestamp", classmethod(
+        lambda cls, s: None if fn(cls, s) is None else (fn(cls, s), _t.time() - age)))
 
 
 def r05(x):
@@ -499,7 +509,7 @@ def test_0283_sl_only_long():
     ((130, 100, 100), "Invalid SL-GTT-LONG band LAST=100 !> SL=100.0"),
 ])
 def test_0283_sl_only_long_refusals(args, msg, monkeypatch):
-    monkeypatch.setattr(ZE.LTPStore, "get", classmethod(lambda cls, s: None))
+    _store(monkeypatch, lambda cls, s: None)
     qty, sl, last = args
     with pytest.raises(RuntimeError) as e:
         executor().place_gtt_sl_only_long(SYM, qty, sl, last_price=last)
@@ -579,10 +589,10 @@ def test_0284_oco_refusals(kw, msg):
 
 
 def test_0284_oco_no_ltp_and_not_ready(monkeypatch):
-    monkeypatch.setattr(ZE.LTPStore, "get", classmethod(lambda cls, s: None))
+    _store(monkeypatch, lambda cls, s: None)
     _raises(lambda: executor().place_gtt_oco(SYM, 130, 80, 130), "LTP unavailable for GTT")
     _raises(lambda: executor(ready=False).place_gtt_oco(SYM, 130, 80, 130, last_price=100), "BROKER_NOT_READY_FOR_GTT")
-    monkeypatch.setattr(ZE.LTPStore, "get", classmethod(lambda cls, s: 100.0))
+    _store(monkeypatch, lambda cls, s: 100.0)
     assert executor().place_gtt_oco(SYM, 130, 80, 130) == "901"
 
 
@@ -937,14 +947,14 @@ def test_0291_gtt_builder_contract(name, monkeypatch):
     _raises(lambda: call(qty=100), msg["lot"])
     _raises(lambda: call(executor(ready=False)), msg["not_ready"])
     _raises(lambda: call(**{pkw: 0}), msg["bad"])
-    monkeypatch.setattr(ZE.LTPStore, "get", classmethod(lambda cls, s: 100.0 if s == SYM else None))
+    _store(monkeypatch, lambda cls, s: 100.0 if s == SYM else None)
     _raises(lambda: call(last_price=-1), msg["no_ltp"])
-    monkeypatch.setattr(ZE.LTPStore, "get", classmethod(lambda cls, s: None))
+    _store(monkeypatch, lambda cls, s: None)
     _raises(lambda: call(last_price=None), msg["no_ltp"])
-    monkeypatch.setattr(ZE.LTPStore, "get", classmethod(lambda cls, s: 0.0))
+    _store(monkeypatch, lambda cls, s: 0.0)
     _raises(lambda: call(last_price=None), msg["no_ltp"])        # a 0 tick is no price
     assert A.reqs == []
-    monkeypatch.setattr(ZE.LTPStore, "get", classmethod(lambda cls, s: 100.0151 if s == SYM else None))
+    _store(monkeypatch, lambda cls, s: 100.0151 if s == SYM else None)
     LOTS.clear(); LOG.clear()
     assert call(last_price=None) == "901"                       # last price from the symbol's tick
     assert LOTS == [(K, SYM, 130)]
@@ -974,7 +984,7 @@ def test_0291_gtt_lost_answer_found(name, monkeypatch):
 def test_0291_oco_contract(monkeypatch):
     _raises(lambda: executor().place_gtt_oco(SYM, 130, 142, 0, last_price=100, direction="SHORT"),
             "SHORT GTT requires a valid tp_price")
-    monkeypatch.setattr(ZE.LTPStore, "get", classmethod(lambda cls, s: 100.0151 if s == SYM else None))
+    _store(monkeypatch, lambda cls, s: 100.0151 if s == SYM else None)
     LOTS.clear()
     assert executor().place_gtt_oco(SYM, 130, 80, 130) == "901"
     assert LOTS == [(K, SYM, 130)] and A.reqs[-1]["body"]["last_price"] == 100.02
@@ -1171,6 +1181,54 @@ def test_0292_tag_fallback_without_instance_guard(monkeypatch):
     assert ZE._tag_params(p) == "ST7930000001230006" == p["tag"] and ZE._TAG_N == [6]
     ZE._TAG_N[0] = 1295
     assert ZE._tag_params({}) == "ST7930000001230000"            # the counter wraps at 1296
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# TC-EXEC-0303 — DAY2_FEED_20261201: a GTT never goes out on an old stored price
+# 2026-12-01: the store held 30 Nov's 15:30 prices; IC_V2 L1 read 162.4 (live ~86)
+# and got no GTT, L2's GTT went out with last=78.1 (live ~101).
+# ════════════════════════════════════════════════════════════════════════════
+@pytest.mark.parametrize("name", list(GTTS))
+def test_0303_gtt_stale_store_asks_kite(name, monkeypatch):
+    meth, pkw, price, last, op, msg, _ = GTTS[name]
+    asked = []
+    K.ltp = lambda k: asked.append(k) or {k: {"last_price": 101.0}}
+    _store(monkeypatch, lambda cls, s: 162.4 if s == SYM else None, age=17 * 3600)
+    LOG.clear()
+    assert getattr(executor(), meth)(SYM, 130, **{pkw: price}) == "901"
+    assert asked == [f"NFO:{SYM}"]                                   # Kite was asked
+    assert A.reqs[-1]["body"]["last_price"] == 101.0                 # the live price went out
+    assert any(m.startswith(f"[ZERODHA][GTT_LTP] {SYM}: stored price 162.4 is ") and "using live 101.0" in m
+               for m in LOG), LOG
+
+
+@pytest.mark.parametrize("name", list(GTTS))
+def test_0303_gtt_stale_store_no_live_price_refuses(name, monkeypatch):
+    meth, pkw, price, last, op, msg, _ = GTTS[name]
+
+    def _down(k):
+        raise RuntimeError("kite down")
+    K.ltp = _down
+    _store(monkeypatch, lambda cls, s: 162.4 if s == SYM else None, age=600)
+    LOG.clear()
+    _raises(lambda: getattr(executor(), meth)(SYM, 130, **{pkw: price}), msg["no_ltp"])
+    assert A.reqs == []                                              # nothing sent on the old price
+    assert any("no live price, GTT not placed" in m for m in LOG), LOG
+
+
+def test_0303_gtt_fresh_store_and_caller_price_need_no_kite_call(monkeypatch):
+    asked = []
+    K.ltp = lambda k: asked.append(k) or {k: {"last_price": 1.0}}
+    _store(monkeypatch, lambda cls, s: 100.0 if s == SYM else None, age=2)   # 2 s old: fresh
+    assert executor().place_gtt_sl_only_short(SYM, 130, 142) == "901"
+    assert A.reqs[-1]["body"]["last_price"] == 100.0 and asked == []
+    _store(monkeypatch, lambda cls, s: 162.4 if s == SYM else None, age=600)
+    assert executor().place_gtt_sl_only_short(SYM, 130, 142, last_price=99) == "901"
+    assert A.reqs[-1]["body"]["last_price"] == 99 and asked == []    # caller's price wins
+    _store(monkeypatch, lambda cls, s: 162.4 if s == SYM else None, age=600)
+    K.ltp = lambda k: asked.append(k) or {k: {"last_price": 86.0}}
+    assert executor().place_gtt_oco(SYM, 130, 80, 130) == "901"      # OCO path too
+    assert A.reqs[-1]["body"]["last_price"] == 86.0 and asked == [f"NFO:{SYM}"]
 
 
 if __name__ == "__main__":

@@ -201,6 +201,14 @@ class ICGTTMonitor:
             self._unattrib_paged.clear()
             return
 
+        # ── DAY2_FEED_20261201 ── a short whose SL GTT failed gets it re-placed
+        retry = getattr(self.gm, "retry_failed_protection", None)
+        if retry is not None:
+            try:
+                retry()
+            except Exception as e:
+                write_audit_log(f"[IC_GTT_MONITOR][{self.sid}] GTT retry error {e!r}")
+
         # one broker fetch per sweep. STRICT: unreadable → touch NOTHING.
         gtts = _bt().read_gtts(self.executor)
         if gtts is None:

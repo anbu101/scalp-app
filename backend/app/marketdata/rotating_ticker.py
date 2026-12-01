@@ -38,6 +38,7 @@
 #   * If the token has NOT changed, this class is behaviourally
 #     identical to KiteTicker (URL untouched, super() called).
 
+import threading
 from typing import Callable, Optional
 
 from kiteconnect import KiteTicker
@@ -116,7 +117,61 @@ class RotatingKiteTicker(KiteTicker):
         except Exception as e:
             write_audit_log(f"[WS][TOKEN_ROTATE][WARN] connect-time "
                             f"rotation skipped ERR={e}")
-        return super().connect(**kwargs)
+        return self._dr_connect(**kwargs)    # ── DAY2_FEED_20261201 ──
+
+    # ── DAY2_FEED_20261201 BEGIN ─────────────────────────────────────
+    # 2026-12-01 (Dhivakar, app left running from 30 Nov): every KiteTicker
+    # shares ONE twisted reactor, started by the first connect(threaded=True)
+    # and never stopped. Day 1's sockets closed at 15:30 and the reactor sat
+    # idle. Day 2's 09:13 connect() called connectWS from the engine's own
+    # thread: twisted is not thread-safe, the dial was queued but nothing woke
+    # the idle reactor, so it never ran: no "connected", no error, no retry.
+    # Velvet + TMA_V2 had no candles from 09:13 until a restart at 09:22, and
+    # their stale prices reached IC_V2's GTT placement.
+    # Fix: when the reactor already runs and we are not its thread, the whole
+    # connect() runs ON the reactor thread via callFromThread (which wakes it).
+    # reactor.running is then True inside, so KiteTicker starts no 2nd reactor.
+    DR_HANDOFF_WAIT_S = 15.0
+
+    @staticmethod
+    def _dr_reactor():
+        from twisted.internet import reactor
+        return reactor
+
+    @staticmethod
+    def _dr_in_reactor_thread() -> bool:
+        try:
+            from twisted.python import threadable
+            return bool(threadable.isInIOThread())
+        except Exception:
+            return False
+
+    def _dr_connect(self, **kwargs):
+        reactor = self._dr_reactor()
+        if not getattr(reactor, "running", False) or self._dr_in_reactor_thread():
+            return KiteTicker.connect(self, **kwargs)   # day 1, or already on it: as before
+        done, box = threading.Event(), {}
+
+        def _dial():
+            try:
+                box["r"] = KiteTicker.connect(self, **kwargs)
+            except Exception as e:
+                box["e"] = e
+            finally:
+                done.set()
+
+        write_audit_log(f"[WS][REACTOR] kind={self._rk_kind} reactor already running "
+                        f"(an earlier socket started it) — dial handed to the reactor thread")
+        reactor.callFromThread(_dial)
+        if not done.wait(self.DR_HANDOFF_WAIT_S):
+            write_audit_log(f"[WS][REACTOR][WARN] kind={self._rk_kind} reactor did not take "
+                            f"the dial within {self.DR_HANDOFF_WAIT_S:.0f}s — the engine "
+                            f"feed alerts will report it")
+            return None
+        if "e" in box:
+            raise box["e"]
+        return box.get("r")
+    # ── DAY2_FEED_20261201 END ───────────────────────────────────────
 
     def _on_reconnect(self, attempts_count):
         """Factory fires this BEFORE scheduling the next retry — the one

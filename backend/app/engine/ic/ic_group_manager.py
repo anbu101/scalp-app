@@ -963,13 +963,98 @@ class ICGroupManager:
                         limit_buffer=buf,
                     )
             except Exception as e:
-                write_audit_log(f"[IC][{self.strategy_id}][GTT_FAIL][{leg.leg_id}] {e} — tick monitor is sole protection")
+                write_audit_log(f"[IC][{self.strategy_id}][GTT_FAIL][{leg.leg_id}] {e} — tick monitor is sole protection"
+                                f" until the retry places it (every {self.GTT_RETRY_S}s)")   # ── DAY2_FEED_20261201 ──
                 record_alert("IC_GTT_FAIL",
-                             f"{leg.symbol} SL GTT failed — tick-monitor only",
+                             f"{leg.symbol} SL GTT failed — tick-monitor only, retrying every "
+                             f"{self.GTT_RETRY_S}s",
                              severity="error", strategy_id=self.strategy_id,
                              symbol=leg.symbol, mode="live")
+                rt.setdefault("gtt_retry", []).append(chunk)   # ── DAY2_FEED_20261201 ──
             if gid:
                 rt["gtt_ids"].append(str(gid))
+
+    # ── DAY2_FEED_20261201 BEGIN ─────────────────────────────────────
+    # 2026-12-01: L1's SL GTT failed at entry (a stale stored price read
+    # "already through the stop") and nothing tried again: the leg rode on
+    # the tick check alone until its stop hit. The GTT monitor now calls this
+    # every sweep; a failed slice is re-placed at most every GTT_RETRY_S.
+    # Never for carried legs (their GTTs are cleared pre-market on purpose),
+    # never while the leg is exiting; a GTT that lands after the leg started
+    # closing is cancelled at once (kill list if the cancel is unproven).
+    GTT_RETRY_S = 60
+
+    def retry_failed_protection(self) -> int:
+        core = self._core
+        if core is None or self._paper or self.executor is None:
+            return 0
+        placed_n = 0
+        for leg in list(core.open_legs()):
+            if not leg.is_short or leg.carried or not leg.sl:
+                continue
+            now = self._clock()
+            with self._mutex:
+                rt = self._rt.get(leg.leg_id)
+                if rt is None or rt.get("phantom") or rt.get("_exiting") or leg.state != L_OPEN:
+                    continue
+                todo = list(rt.get("gtt_retry") or [])
+                if not todo or now - float(rt.get("_gtt_retry_ts") or 0) < self.GTT_RETRY_S:
+                    continue
+                rt["_gtt_retry_ts"] = now
+            buf = self._gtt_buffer(self._cfg())
+            left, err = [], None
+            for chunk in todo:
+                gid = None
+                try:
+                    if leg.tp and leg.tp > 0:
+                        gid = self._place_oco(symbol=leg.symbol, qty=chunk, sl_price=leg.sl,
+                                              tp_price=leg.tp, direction="SHORT", limit_buffer=buf)
+                    else:
+                        gid = self.executor.place_gtt_sl_only_short(
+                            symbol=leg.symbol, qty=chunk, sl_price=leg.sl, limit_buffer=buf)
+                except Exception as e:
+                    err = e
+                if not gid:
+                    left.append(chunk)
+                    continue
+                with self._mutex:
+                    keep = leg.state == L_OPEN and not rt.get("_exiting")
+                    if keep:
+                        rt.setdefault("gtt_ids", []).append(str(gid))
+                if not keep:
+                    self._retry_gtt_unwanted(leg, gid)
+                    return placed_n
+                placed_n += 1
+                write_audit_log(f"[IC][{self.strategy_id}][GTT_RETRY][OK][{leg.leg_id}] {leg.symbol} "
+                                f"qty={chunk} SL={leg.sl} gtt={gid}")
+            with self._mutex:
+                rt["gtt_retry"] = left
+            self._persist_session()
+            if left:
+                write_audit_log(f"[IC][{self.strategy_id}][GTT_RETRY][FAIL][{leg.leg_id}] {leg.symbol} "
+                                f"{len(left)} slice(s) still without a GTT: {err} — tick monitor guards it, "
+                                f"next try in {self.GTT_RETRY_S}s")
+            else:
+                record_alert("IC_GTT_RETRY_OK",
+                             f"{leg.symbol} SL GTT placed on retry (SL {leg.sl}) — broker stop armed",
+                             severity="info", strategy_id=self.strategy_id,
+                             symbol=leg.symbol, mode="live")
+        return placed_n
+
+    def _retry_gtt_unwanted(self, leg: LegCore, gid) -> None:
+        gone = False
+        try:
+            gone = bool(self.executor.cancel_gtt_verified(gid))
+        except Exception as e:
+            write_audit_log(f"[IC][{self.strategy_id}][GTT_RETRY][CANCEL_ERR] gtt={gid} {e!r}")
+        write_audit_log(f"[IC][{self.strategy_id}][GTT_RETRY][LATE] {leg.symbol} gtt={gid} landed while "
+                        f"{leg.leg_id} was closing — " + ("cancelled" if gone else "kept for kill retry"))
+        if not gone:
+            kl = getattr(self, "_gtt_kill", None)
+            if kl is not None:
+                kl.add(gid, leg.symbol, f"{leg.leg_id} closing, retry GTT not confirmed cancelled")
+                self._gtt_kill_retry()
+    # ── DAY2_FEED_20261201 END ───────────────────────────────────────
 
     def _protect_adjust_long(self, leg: LegCore):
         """SL/TP protection for an ·ADJ long. Sell-side GTT(s)."""
@@ -1297,6 +1382,7 @@ class ICGroupManager:
             return
 
         rt["gtt_ids"] = placed
+        rt["gtt_retry"] = []          # ── DAY2_FEED_20261201 ── every slice re-pinned
         core.confirm_repin(partner_id)
         self._persist_session()   # IC_RESTART
         write_audit_log(f"[IC][{self.strategy_id}][MTC][LIVE] {partner.symbol} SL re-pinned to cost {cost_stop} "
@@ -1842,6 +1928,7 @@ class ICGroupManager:
                 "token": rt.get("token", 0),
                 "slices": list(rt.get("slices") or []),
                 "gtt_ids": list(rt.get("gtt_ids") or []),
+                "gtt_retry": list(rt.get("gtt_retry") or []),   # ── DAY2_FEED_20261201 ──
                 "db_id": rt.get("db_id"),
                 "phantom": bool(rt.get("phantom")),
                 # ── FILL_TRUTH_20261102 ── survive a restart: exit-fill scoping
@@ -1890,6 +1977,7 @@ class ICGroupManager:
                         "slices": list(r.get("slices") or []),
                         "order_ids": [str(x) for x in (r.get("order_ids") or [])],   # ── FILL_TRUTH_20261102 ──
                         "gtt_ids": [str(g) for g in (r.get("gtt_ids") or [])],
+                        "gtt_retry": [int(q) for q in (r.get("gtt_retry") or [])],   # ── DAY2_FEED_20261201 ──
                         "db_id": r.get("db_id"),
                         "paper": bool(payload.get("paper", True)),
                         "phantom": bool(r.get("phantom")),

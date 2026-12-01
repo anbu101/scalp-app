@@ -1017,7 +1017,8 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         return self._resolve_ltp(symbol, attempts=attempts, stop_when_slow=True)
 
     def _resolve_ltp(self, symbol: str, attempts: int = 3,
-                     stop_when_slow: bool = False) -> Optional[float]:
+                     stop_when_slow: bool = False,
+                     store_fallback: bool = True) -> Optional[float]:   # ── DAY2_FEED_20261201 ──
         """REST-primary LTP fetch (for order placement), retrying."""
         ltp = None
         # ── ORDER_LTP_RETRY_20260911 ── up to 3 REST attempts, rate-limit
@@ -1050,13 +1051,44 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
             if attempt < attempts:
                 time.sleep(0.4)
 
-        if not ltp or ltp <= 0:
+        if (not ltp or ltp <= 0) and store_fallback:   # ── DAY2_FEED_20261201 ──
             ltp = LTPStore.get(symbol)
             if ltp and ltp > 0:
                 write_audit_log(f"[ZERODHA][LTP_RETRY] {symbol}: REST exhausted, "
                                 f"using LTPStore {ltp}")
 
         return ltp
+
+    # ── DAY2_FEED_20261201 BEGIN ─────────────────────────────────────
+    # A GTT's trigger is checked against the price we send as last_price.
+    # On 2026-12-01 the LTPStore still held 30 Nov's 15:30 prices (the sockets
+    # feeding it never reconnected): IC_V2 L1 (25950 CE, live ~86) read 162.4,
+    # "already through the stop", and was left with no GTT; L2's GTT went out
+    # with last=78.1 against a live ~101. A stored price is used only when it
+    # is fresh; otherwise Kite is asked (REST), and with no answer the GTT
+    # fails loudly rather than going out on an old price.
+    GTT_TICK_FRESH_S = 5.0
+
+    def _gtt_ltp(self, symbol: str, last_price=None) -> Optional[float]:
+        if last_price:
+            return last_price                            # the caller's own price, as before
+        stored = None
+        try:
+            stored = LTPStore.get_with_timestamp(symbol)
+            if (stored and stored[0] and float(stored[0]) > 0
+                    and (time.time() - float(stored[1])) <= self.GTT_TICK_FRESH_S):
+                return float(stored[0])
+        except Exception:
+            stored = None
+        own = self.__dict__.get("_resolve_ltp")          # replaced on this object (tests)
+        ltp = own(symbol) if own is not None else self._resolve_ltp(
+            symbol, attempts=2, store_fallback=False)
+        if stored and stored[0]:
+            age = int(time.time() - float(stored[1] or 0))
+            write_audit_log(f"[ZERODHA][GTT_LTP] {symbol}: stored price {stored[0]} is {age}s old — "
+                            + (f"using live {ltp}" if ltp and ltp > 0 else "no live price, GTT not placed"))
+        return float(ltp) if ltp and ltp > 0 else None
+    # ── DAY2_FEED_20261201 END ───────────────────────────────────────
 
     # ── BUY entry (LONG - existing behaviour) ─────────
 
@@ -1381,7 +1413,7 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                 f"GTT_INVALID_QTY qty={qty} lot_size={lot_size} SYMBOL={symbol}"
             )
 
-        ltp = last_price or LTPStore.get(symbol)
+        ltp = self._gtt_ltp(symbol, last_price)   # ── DAY2_FEED_20261201 ──
         if ltp is None:
             raise RuntimeError("LTP unavailable for GTT")
 
@@ -1567,7 +1599,7 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                 f"TP_GTT_INVALID_QTY qty={qty} lot_size={lot_size} SYMBOL={symbol}"
             )
 
-        ltp = last_price or LTPStore.get(symbol)
+        ltp = self._gtt_ltp(symbol, last_price)   # ── DAY2_FEED_20261201 ──
         if ltp is None or ltp <= 0:
             raise RuntimeError("LTP unavailable for TP GTT")
 
@@ -1669,7 +1701,7 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                 f"SL_GTT_INVALID_QTY qty={qty} lot_size={lot_size} SYMBOL={symbol}"
             )
 
-        ltp = last_price or LTPStore.get(symbol)
+        ltp = self._gtt_ltp(symbol, last_price)   # ── DAY2_FEED_20261201 ──
         if ltp is None or ltp <= 0:
             raise RuntimeError("LTP unavailable for SL GTT")
 
@@ -1775,7 +1807,7 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                 f"SL_GTT_LONG_INVALID_QTY qty={qty} lot_size={lot_size} SYMBOL={symbol}"
             )
 
-        ltp = last_price or LTPStore.get(symbol)
+        ltp = self._gtt_ltp(symbol, last_price)   # ── DAY2_FEED_20261201 ──
         if ltp is None or ltp <= 0:
             raise RuntimeError("LTP unavailable for SL GTT (long)")
 
