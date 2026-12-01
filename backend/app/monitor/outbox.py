@@ -123,6 +123,22 @@ def mark_sent(upto_seq: int) -> int:
             c.close()
 
 
+# ── BELL_TO_PORTAL_20261201 ── take back ONE row not shipped yet (a forwarded
+# bell alert replaced by the same event's notify_critical). Sent rows stay.
+def discard(seq: int) -> bool:
+    try:
+        with _lock:
+            c = _conn()
+            try:
+                n = c.execute("DELETE FROM outbox WHERE seq=? AND sent_at IS NULL", (int(seq),)).rowcount
+                c.commit()
+                return n > 0
+            finally:
+                c.close()
+    except Exception:
+        return False
+
+
 def unsent_count() -> int:
     with _lock:
         c = _conn()

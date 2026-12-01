@@ -241,6 +241,11 @@ def record_alert(
         code=code,
         message=message,
     )
+    try:                                   # ── BELL_TO_PORTAL_20261201 ── LIVE error / critical
+        from app.monitor import tap as _mt  # → Fleet Monitor (deduped against notify_critical)
+        _mt.bell(code, message, severity, strategy_id, symbol, mode)
+    except Exception:
+        pass
 
 
 def record_alert_once(

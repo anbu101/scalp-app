@@ -17,7 +17,9 @@
 # Never raises.
 from __future__ import annotations
 
-from typing import Any, Optional
+import threading
+import time
+from typing import Any, Dict, Optional, Tuple
 
 from app.monitor import outbox
 
@@ -108,6 +110,8 @@ def alert(kind: str, data: dict, mode: Optional[str] = None) -> Optional[int]:
         if kind == "CRITICAL" and str(mode or "").upper() == "PAPER":
             return None
         sid = _s(d.get("strategy_id"), 40)
+        if kind == "CRITICAL":
+            _paired_critical(sid)                 # ── BELL_TO_PORTAL_20261201 ──
         msg = d.get("message")
         if kind == "ORDER_REJECTED":
             msg = d.get("status_message") or msg or "Order rejected by broker"
@@ -120,3 +124,94 @@ def alert(kind: str, data: dict, mode: Optional[str] = None) -> Optional[int]:
         })
     except Exception:
         return None
+
+
+# ── BELL_TO_PORTAL_20261201 BEGIN ────────────────────────────────────────
+# 1 Dec 2026: IC_V2 L1's stop GTT failed at entry (record_alert "IC_GTT_FAIL",
+# severity error): the bell rang on Dhivakar's Mac, the Fleet Monitor never
+# heard of it. 34 error-level alerts (GTT failures, dead entries, partial
+# fills, relay down, kill …) reached only the bell; only notify_critical /
+# order-rejected / system alerts were shipped. Now every LIVE error / critical
+# in-app alert is shipped as a CRITICAL too (the portal relays it to Telegram).
+#   * one event, one row: a site that calls BOTH record_alert and
+#     notify_critical (either order, within PAIR_S for the same strategy)
+#     ships notify_critical's row only — an unsent bell row is taken back;
+#   * the same (code, strategy, symbol) ships at most once per REPEAT_S (an
+#     alert raised on a loop cannot flood the portal or the channel);
+#   * LIVE only: mode "paper", or a strategy configured PAPER, stays home.
+PAIR_S = 3.0
+REPEAT_S = 600.0
+_bell_lock = threading.Lock()
+_last_crit: Dict[str, float] = {}               # strategy -> last notify_critical CRITICAL
+_last_bell: Dict[str, Tuple[float, int]] = {}   # strategy -> (ts, seq) last forwarded bell row
+_last_key: Dict[Tuple[str, str, str], float] = {}
+
+
+def _clock() -> float:
+    return time.time()
+
+
+def _configured_paper(sid: str) -> bool:
+    if not sid:
+        return False
+    try:
+        from app.config.strategy_loader import load_strategy_config
+        return str((load_strategy_config(sid) or {}).get("trade_execution_mode") or "").upper() == "PAPER"
+    except Exception:
+        return False                             # unreadable → ship (fail loud)
+
+
+def _paired_critical(sid: Optional[str]) -> None:
+    """notify_critical is shipping a CRITICAL for sid: take back a bell row
+    forwarded for the same event a moment ago (not shipped yet)."""
+    try:
+        now, k = _clock(), sid or ""
+        with _bell_lock:
+            _last_crit[k] = now
+            b = _last_bell.pop(k, None)
+        if b and now - b[0] < PAIR_S:
+            outbox.discard(b[1])
+    except Exception:
+        pass
+
+
+def bell(code: str, message: str, severity: Any, strategy_id: Any = "",
+         symbol: Any = "", mode: Any = "live") -> Optional[int]:
+    """record_alert's forward to the portal. Never raises."""
+    try:
+        if str(severity or "").lower() not in ("error", "critical"):
+            return None
+        if str(mode or "live").strip().lower() != "live":
+            return None
+        sid = _s(strategy_id, 40) or ""
+        if _configured_paper(sid):
+            return None
+        now = _clock()
+        key = (str(code or ""), sid, str(symbol or ""))
+        with _bell_lock:
+            if now - _last_crit.get(sid, -1e18) < PAIR_S:
+                return None                      # notify_critical just shipped this event
+            if now - _last_key.get(key, -1e18) < REPEAT_S:
+                return None
+            _last_key[key] = now
+            if len(_last_key) > 2000:            # bounded memory
+                for kk in [kk for kk, t in _last_key.items() if now - t >= REPEAT_S]:
+                    _last_key.pop(kk, None)
+        seq = outbox.enqueue("CRITICAL", {
+            "strategy_id": sid or None, "codename": _codename(sid),
+            "severity": _s(str(severity).lower(), 10), "title": _s(code, 60),
+            "message": _s(message, _TXT), "symbol": _s(symbol, 60) or None,
+            "order_id": None, "mode": "live",
+        })
+        if seq is not None:
+            with _bell_lock:
+                _last_bell[sid] = (now, seq)
+        return seq
+    except Exception:
+        return None
+
+
+def _reset_bell_for_tests() -> None:
+    with _bell_lock:
+        _last_crit.clear(); _last_bell.clear(); _last_key.clear()
+# ── BELL_TO_PORTAL_20261201 END ──────────────────────────────────────────
