@@ -23,6 +23,7 @@
 import { createContext, useContext, useEffect, useRef, useState, useMemo } from "react";
 import { getTodayPositions } from "../api";
 import { getApiBase } from "../api/base";
+import { livePnl as openLegPnl } from "./positionPnl";   // ── POS_BLEND_20261201 ──
 
 const safeNum = (v) => (typeof v === "number" && !isNaN(v) ? v : 0);
 const normalizeSymbol = (s) => (s || "").replace(/\s+/g, "").toUpperCase();
@@ -125,9 +126,7 @@ export function MarketDataProvider({ children }) {
     const liveOpen = open.map((p) => {
       const sym = normalizeSymbol(p.tradingsymbol);
       const ltp = ltpMap[sym];
-      const livePnl = ltp != null
-        ? (ltp - safeNum(p.average_price)) * safeNum(p.quantity)
-        : safeNum(p.pnl);
+      const livePnl = openLegPnl(p, ltp);   // ── POS_BLEND_20261201 ── the open leg's own price
       unrealised += livePnl;
       return { ...p, pnl: livePnl };
     });

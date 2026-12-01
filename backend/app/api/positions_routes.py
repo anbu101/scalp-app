@@ -44,6 +44,7 @@ def positions_today():
     # --------------------------------------------------
     raw_open   = []   # rows with a live open leg (quantity != 0)
     raw_closed = []   # synthetic realised-leg rows (one per symbol w/ matched qty)
+    realised_by_sym = {}   # ── POS_BLEND_20261201 ── realised leg per symbol (open rows)
 
     for p in positions:
         p = dict(p)
@@ -69,6 +70,7 @@ def positions_today():
             closed_row["realised"] = realised_leg
             closed_row["pnl"]      = realised_leg
             raw_closed.append(closed_row)
+            realised_by_sym[p.get("tradingsymbol")] = realised_leg   # ── POS_BLEND_20261201 ──
 
         elif qty == 0 and (day_buy_qty > 0 or day_sell_qty > 0):
             # Fully-closed row where matched_qty is 0 only if one side is 0,
@@ -121,8 +123,10 @@ def positions_today():
     # --------------------------------------------------
     for p in raw_open:
         sym       = p["tradingsymbol"]
-        avg_price = float(p.get("average_price") or 0)
         qty       = int(p["quantity"])
+        # ── POS_BLEND_20261201 ── the open leg's own price, not Kite's blend
+        avg_price = _open_leg_avg(p, realised_by_sym.get(sym, 0.0))
+        p["pnl_avg"] = avg_price
         ltp       = live_ltps.get(sym)
 
         if ltp is not None and ltp > 0:
@@ -180,6 +184,36 @@ def positions_today():
         "partial": _acc2_partial,   # ── ACC2_FNO_SCOPE_20261106 ──
         # ACC2_D9 END
     }
+
+
+# ── POS_BLEND_20261201 BEGIN ─────────────────────────────────────────
+# 1 Dec 2026 (Dhivakar): the header's Today P&L read ₹3,157 below the
+# Dashboard MTM. TMA_V2 carried a short NIFTY 26000 PE sold at 198.80; that
+# morning IC_V2 sold and bought back the same contract (101.95 / 102.35).
+# Kite keeps ONE row per contract and its average_price blends every sell:
+# (198.80 + 101.95) / 2 = 150.375. The open short was priced at 150.375, the
+# day round trip was also booked as realised, and (198.80 − 150.375) × 65 was
+# lost. Kite's `value` (sell_value − buy_value, overnight leg at its own price)
+# is exact: the open leg's credit is value − the realised leg already booked,
+# so its price is −open_value / (quantity × multiplier) — 198.80 here. Then
+# realised + unrealised = value + quantity × LTP for every row.
+def _open_leg_avg(p: dict, realised_leg: float) -> float:
+    kite_avg = float(p.get("average_price") or 0)
+    try:
+        qty = int(p.get("quantity") or 0)
+        mult = float(p.get("multiplier") or 1) or 1.0
+        if qty == 0:
+            return kite_avg
+        if p.get("value") is not None:
+            value = float(p["value"])
+        elif p.get("sell_value") is not None and p.get("buy_value") is not None:
+            value = float(p["sell_value"]) - float(p["buy_value"])
+        else:
+            return kite_avg                       # no values: Kite's average, as before
+        return round(-(value - float(realised_leg or 0)) / (qty * mult), 4)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return kite_avg
+# ── POS_BLEND_20261201 END ───────────────────────────────────────────
 
 
 # ============================================================
