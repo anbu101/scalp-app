@@ -58,6 +58,17 @@
 #   On the synthetic corpus the same omission moves Ember's entries by 1–5
 #   minutes and can drop a trade. The pack now carries every option bar of
 #   the OPT_WARM_DAYS calendar days before the replay start as well.
+#
+# ── PARITY_RECHECK_20261202 ── (IC_V2 on Dhivakar's Mac, 16 Nov–1 Dec 2026):
+#   * DEF-126 a replay spanning days uses each day's own opening config
+#     (16 Nov was replayed with 13 Nov's 3 lots although it opened on 1)
+#   * DEF-127 the daily job re-runs a stored result of the last LOOKBACK_DAYS
+#     when the app legs it compared have changed since (leg_fp): 16 Nov kept
+#     "1 missed" for weeks after its phantom BROKER_EXIT row was corrected
+#   * DEF-128 the daily job also compares earlier sessions that have a final
+#     pull but no result (23 Nov's final pull landed on 25 Nov)
+#   * app_legs reads a past day as of its END: a leg closed on a later day is
+#     open on d (a re-run of a past day no longer reads its carry as "missed")
 
 from __future__ import annotations
 
@@ -387,12 +398,17 @@ def norm_bt(t) -> dict:
 # ─────────────────────────────────────────────────────────────────────
 # 4. app trades
 # ─────────────────────────────────────────────────────────────────────
-def app_legs(sid: str, d: date) -> Tuple[List[dict], List[str]]:
+def app_legs(sid: str, d: date, raw: Optional[List[dict]] = None) -> Tuple[List[dict], List[str]]:
     """Legs that EXITED on day d (entered that day or carried in) + legs still
-    OPEN that were entered on or before d (flagged open=True)."""
-    from app.api import fleet_today_routes as F
+    OPEN at the END of day d that were entered on or before d (open=True).
+    `raw` = the store's legs already read (PARITY_RECHECK_20261202: one read
+    per strategy when many days are re-checked)."""
     warns: list = []
-    legs = F._legs_for(sid, warns)
+    if raw is None:
+        from app.api import fleet_today_routes as F
+        legs = F._legs_for(sid, warns)
+    else:
+        legs = raw
     ds, de = day_start(d), day_start(d) + 86400
     out = []
     stale = []                                             # ── PARITY_STALE_20261107 ──
@@ -408,7 +424,10 @@ def app_legs(sid: str, d: date) -> Tuple[List[dict], List[str]]:
             if et and ds - MAX_CARRY_DAYS * 86400 <= et < de:   # recent ones only, or the note never ends
                 stale.append(l)
             continue
-        is_open = bool(l.get("open"))
+        # ── PARITY_RECHECK_20261202 ── a leg closed AFTER day d was still open at
+        # its end. Re-running a past day used to drop it (its exit is not on d),
+        # so 27 Nov's carried condor would read "missed" once it closed on 30 Nov.
+        is_open = bool(l.get("open")) or bool(xt and xt >= de)
         if is_open:
             if not (et and et < de):
                 continue
@@ -784,12 +803,88 @@ def _bt_open(b: dict) -> bool:
     return str(b.get("reason") or "").upper() in OPEN_REASONS or not b.get("exit_ts")
 
 
+# ── PARITY_RECHECK_20261202 BEGIN ── helpers (DEF-126, DEF-127) ───────────────
+def leg_fp(legs: List[dict]) -> str:
+    """Fingerprint of the app legs a comparison was made against: contract,
+    side, size, times, prices, reason, open. A trade row corrected later (a
+    tradebook recon, a fill fixed) changes it, and the stored result is
+    re-run (DEF-127)."""
+    import hashlib
+    import json
+    items = sorted([str(l.get("symbol") or ""), str(l.get("side") or ""), int(l.get("qty") or 0),
+                    int(l.get("entry_ts") or 0), int(l["exit_ts"]) if l.get("exit_ts") else 0,
+                    round(float(l.get("entry") or 0), 2),
+                    round(float(l["exit"]), 2) if l.get("exit") is not None else None,
+                    str(l.get("reason") or ""), bool(l.get("open"))] for l in (legs or []))
+    return hashlib.sha1(json.dumps(items, default=str).encode()).hexdigest()[:16]
+
+
+def stored_fp(res: dict) -> Optional[str]:
+    """The fingerprint of a stored result: its own app_fp, else (results stored
+    before PARITY_RECHECK) rebuilt from the app side of its rows. None = cannot
+    tell (an error result from before PARITY_RECHECK)."""
+    if res.get("app_fp"):
+        return str(res["app_fp"])
+    if not res.get("ok"):
+        return None
+    return leg_fp([r["app"] for r in res.get("rows") or [] if r.get("app")])
+
+
+def _cfg_key(cfg: dict) -> str:
+    import json
+    return json.dumps(cfg, sort_keys=True, default=str)
+
+
+def _day_variants(sid: str, cfg_day: date, d: date, cfg_raw: dict, cfg0: dict,
+                  notes: List[str]) -> Tuple[List[dict], dict]:
+    """Runner configs for a replay from cfg_day to d: [cfg0, …] and
+    {day ISO: index} for the sessions after cfg_day (cfg_day itself and any
+    earlier warm-up session use index 0). A day with no snapshot keeps the
+    config of the day before it."""
+    variants, keys, day_var = [cfg0], [_cfg_key(cfg0)], {}
+    if d <= cfg_day:
+        return variants, day_var
+    raw = cfg_raw
+    for iso in session_calendar(cfg_day, d):
+        e = date.fromisoformat(iso)
+        if not (cfg_day < e <= d):
+            continue
+        try:
+            got, enotes = config_for(e, sid)
+        except Exception:
+            got, enotes = None, []
+        if got is not None:
+            raw = got
+            # saves during a session are already listed by cfg_day's note (it spans to d)
+            notes += [f"{iso}: {n}" for n in enotes if "saved after the open" not in n]
+        try:
+            ce, tn = to_runner_config(sid, raw, e)
+        except Exception:
+            continue
+        k = _cfg_key(ce)
+        if k not in keys:
+            keys.append(k)
+            variants.append(ce)
+            notes += [n for n in tn if n not in notes]
+        day_var[iso] = keys.index(k)
+    return variants, day_var
+
+
+def _variant_of(b: dict, day_var: dict) -> int:
+    ts = int(b.get("entry_ts") or 0)
+    if not ts:
+        return 0
+    return int(day_var.get(datetime.fromtimestamp(ts, IST).date().isoformat(), 0))
+# ── PARITY_RECHECK_20261202 END ──
+
+
 def run_day(sid: str, d: date, book: str = "PAPER", main_path=None) -> dict:
     t0 = time.time()
     if sid not in SUPPORTED:
         return {"ok": False, "error": f"{sid} has no parity support (backtest runner missing or not wired)"}
     legs, anotes = app_legs(sid, d)
     legs = [l for l in legs if l["book"] == book]
+    fp = leg_fp(legs)                                      # ── PARITY_RECHECK_20261202 ── what was compared
     # replay from the day the oldest position carried into d was entered
     first = min([datetime.fromtimestamp(l["entry_ts"], IST).date() for l in legs if l["entry_ts"]] + [d])
     d_from = max(first, d - timedelta(days=MAX_CARRY_DAYS))
@@ -808,9 +903,23 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None) -> dict:
     cfg, cnotes = config_for(cfg_day, sid, until=d)        # ── PARITY_CFG_FALLBACK_20261102 ──
     notes += cnotes
     if cfg is None:
-        return {"ok": False, "error": f"no saved config for {sid} on {d_from} — the recorder captures it at 09:14", "notes": notes}
+        return {"ok": False, "error": f"no saved config for {sid} on {d_from} — the recorder captures it at 09:14",
+                "notes": notes, "app_fp": fp}
+    cfg_raw = cfg
     cfg, tnotes = to_runner_config(sid, cfg, d_from)
     notes += tnotes
+    # ── PARITY_RECHECK_20261202 ── (DEF-126) a replay that spans days used the
+    # FIRST day's config for every day: 16 Nov 2026 Icarus was replayed from 13
+    # Nov (3 lots) although 16 Nov opened on 1 lot. Each later day now gets its
+    # own opening config; one replay per distinct config, and each leg is taken
+    # from the replay whose config was in force on the day it was entered.
+    variants, day_var = _day_variants(sid, cfg_day, d, cfg_raw, cfg, notes)
+    if len(variants) > 1:
+        notes[:] = [n.replace(f"the replay uses {cfg_day.isoformat()}'s opening config throughout",
+                              "each day is replayed with its own opening config") for n in notes]
+        changed = sorted(k for k, v in day_var.items() if v)
+        notes.append(f"Settings differ between the replayed days: legs entered on {', '.join(changed)} are "
+                     f"replayed with that day's own opening config ({len(variants)} replays)")
     pack, pinfo = build_pack(d, main_path, d_from=d_from)
     summ: dict = {}
     vidx = None                                            # ── VET_NEAR_OBS_20261106 ──
@@ -823,6 +932,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None) -> dict:
             if sid in HISTORY_ONLY_SIDS:
                 if sp:
                     cfg = dict(cfg, history_only_days=sp)
+                    variants = [dict(v, history_only_days=sp) for v in variants]   # ── PARITY_RECHECK_20261202 ──
                 notes.append(f"special session(s) {', '.join(pinfo['special_days'])} included as indicator history "
                              f"only — live warm-up includes them; nothing is traded on them")
             else:
@@ -830,15 +940,29 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None) -> dict:
         if pinfo["day_spot_bars"] < 300:
             notes.append(f"only {pinfo['day_spot_bars']} spot bars that day — the replay may be incomplete")
         if not pinfo["option_rows"]:
-            return {"ok": False, "error": f"no option data recorded for {d}", "pack": pinfo, "notes": notes}
-        bt = replay(sid, d, pack, cfg, d_from=d_from, summary_out=summ)
+            return {"ok": False, "error": f"no option data recorded for {d}", "pack": pinfo, "notes": notes,
+                    "app_fp": fp}
+        if len(variants) == 1:
+            bt = replay(sid, d, pack, cfg, d_from=d_from, summary_out=summ)
+        else:                                              # ── PARITY_RECHECK_20261202 ── (DEF-126)
+            v_d = day_var.get(d.isoformat(), 0)
+            bt = []
+            for i, v in enumerate(variants):
+                s_i: dict = summ if i == v_d else {}
+                legs_i = replay(sid, d, pack, v, d_from=d_from, summary_out=s_i)
+                if i != v_d and s_i.get("_aborted_reason"):
+                    summ.setdefault("_aborted_reason", s_i["_aborted_reason"])
+                bt += [b for b in legs_i if _variant_of(b, day_var) == i]
+            bt.sort(key=lambda b: int(b.get("entry_ts") or 0))
+            cfg = variants[v_d]
         if sid == "VET_V1":                                # ── VET_NEAR_OBS_20261106 ── bars while the pack exists
             try:
                 vidx = vet_bar_index(pack, cfg, d_from, d)
             except Exception as _ve:
                 notes.append(f"near-threshold check unavailable: {type(_ve).__name__}: {_ve}")
     except Exception as e:
-        return {"ok": False, "error": f"replay failed: {type(e).__name__}: {e}", "pack": pinfo, "notes": notes}
+        return {"ok": False, "error": f"replay failed: {type(e).__name__}: {e}", "pack": pinfo, "notes": notes,
+                "app_fp": fp}
     finally:
         try:
             os.unlink(pack)
@@ -868,7 +992,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None) -> dict:
         notes.append("the backtest took no trade" + (": " + ", ".join(sk) if sk else " (no skip reason reported)"))
     return {"ok": True, "strategy_id": sid, "name": SUPPORTED[sid], "day": d.isoformat(), "book": book,
             "replayed_from": d_from.isoformat(), "summary": summarise(rows), "rows": rows, "pack": pinfo,
-            "notes": notes + anotes, "took_s": round(time.time() - t0, 1)}
+            "notes": notes + anotes, "took_s": round(time.time() - t0, 1), "app_fp": fp}
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -1075,28 +1199,125 @@ def parity_daily_job(now: Optional[int] = None) -> Optional[List[str]]:
             done = c.execute("SELECT 1 FROM parity_results WHERE day=? AND source='daily' LIMIT 1", (d.isoformat(),)).fetchone()
         finally:
             c.close()
-        if done or not st or not st[0]:
-            return None
-        try:                                               # ── PARITY_CARD_20261031 ── today's live fills first
-            from app.slippage.slip_store import slip_fill_job
-            slip_fill_job()
-        except Exception:
-            pass
-        lines = daily_run(d, "daily")
-        if lines:
-            sent = False
-            try:                                           # the picture; the text lines only as a fallback
-                from app.parity.parity_card import send_card
-                sent = send_card(d, lines)
+        lines: List[str] = []
+        if not done and st and st[0]:
+            try:                                           # ── PARITY_CARD_20261031 ── today's live fills first
+                from app.slippage.slip_store import slip_fill_job
+                slip_fill_job()
             except Exception:
+                pass
+            lines = daily_run(d, "daily")
+            if lines:
                 sent = False
-            if not sent:
-                _notify(f"🧪 Parity · {d.strftime('%d %b')}\n" + "\n".join(lines))
-        try:
-            from app.event_bus.audit_logger import write_audit_log
-            write_audit_log("[PARITY] daily: " + " · ".join(lines))
-        except Exception:
-            pass
-        return lines
+                try:                                       # the picture; the text lines only as a fallback
+                    from app.parity.parity_card import send_card
+                    sent = send_card(d, lines)
+                except Exception:
+                    sent = False
+                if not sent:
+                    _notify(f"🧪 Parity · {d.strftime('%d %b')}\n" + "\n".join(lines))
+            try:
+                from app.event_bus.audit_logger import write_audit_log
+                write_audit_log("[PARITY] daily: " + " · ".join(lines))
+            except Exception:
+                pass
+        # ── PARITY_RECHECK_20261202 ── earlier days: never compared (DEF-128) or
+        # compared against trade rows that have since been corrected (DEF-127)
+        extra = catch_up(d) + recheck(d)
+        if extra:
+            _notify("🧪 Parity · earlier days\n" + "\n".join(extra))
+            try:
+                from app.event_bus.audit_logger import write_audit_log
+                write_audit_log("[PARITY] earlier days: " + " · ".join(extra))
+            except Exception:
+                pass
+        return (lines + extra) or None
     except Exception:
         return None
+
+
+# ── PARITY_RECHECK_20261202 BEGIN ── earlier days (DEF-127, DEF-128) ───────────
+LOOKBACK_DAYS = 10          # calendar days before today that are caught up / re-checked
+MAX_RECHECKS = 12           # replays per job run (each takes seconds to a minute)
+
+
+def _earlier_days(d: date) -> List[date]:
+    cal = set(session_calendar(d - timedelta(days=LOOKBACK_DAYS), d))
+    return [d - timedelta(days=k) for k in range(LOOKBACK_DAYS, 0, -1)
+            if (d - timedelta(days=k)).isoformat() in cal]
+
+
+def catch_up(d: date) -> List[str]:
+    """DEF-128: a session whose recorder 'final' pull landed after 16:10 (23 Nov
+    2026: on 25 Nov 07:32) was never compared — the job only looked at today.
+    Any of the last LOOKBACK_DAYS sessions with a final pull and no stored
+    result is compared now (source 'catchup')."""
+    out: List[str] = []
+    try:
+        c = _res_conn()
+        try:
+            todo = []
+            for e in _earlier_days(d):
+                st = c.execute("SELECT final_at FROM day_status WHERE day=?", (e.isoformat(),)).fetchone()
+                has = c.execute("SELECT 1 FROM parity_results WHERE day=? LIMIT 1", (e.isoformat(),)).fetchone()
+                if st and st[0] and not has:
+                    todo.append(e)
+        finally:
+            c.close()
+        for e in todo:
+            out += [f"{e.strftime('%d %b')} · {ln}" for ln in daily_run(e, "catchup")]
+    except Exception:
+        pass
+    return out
+
+
+def recheck(d: date) -> List[str]:
+    """DEF-127: a stored result is re-run when the app legs it was compared
+    against have changed since (a tradebook recon, a corrected fill). 16 Nov
+    2026 Icarus read '1 missed' for weeks after the leg's phantom BROKER_EXIT
+    was corrected to its real NEXT_OPEN exit (+₹15,132). Source 'recheck'."""
+    import json
+    out: List[str] = []
+    try:
+        days = [e.isoformat() for e in _earlier_days(d)]
+        if not days:
+            return out
+        c = _res_conn()
+        try:
+            stored = c.execute("SELECT day, strategy_id, book, result_json FROM parity_results "
+                               f"WHERE day IN ({','.join('?' * len(days))}) ORDER BY day", days).fetchall()
+        finally:
+            c.close()
+        raw: dict = {}
+        n = 0
+        for day, sid, book, rj in stored:
+            if sid not in SUPPORTED or n >= MAX_RECHECKS:
+                continue
+            try:
+                was = stored_fp(json.loads(rj))
+                if was is None:
+                    continue
+                if sid not in raw:
+                    from app.api import fleet_today_routes as F
+                    raw[sid] = F._legs_for(sid, [])
+                e = date.fromisoformat(day)
+                legs, _ = app_legs(sid, e, raw=raw[sid])
+                if leg_fp([l for l in legs if l["book"] == book]) == was:
+                    continue
+            except Exception:
+                continue                                   # cannot tell → keep what is stored
+            n += 1
+            try:
+                res = run_day(sid, e, book)
+            except Exception as ex:
+                res = {"ok": False, "error": f"{type(ex).__name__}: {ex}"}
+            res.setdefault("strategy_id", sid)
+            res.setdefault("name", SUPPORTED[sid])
+            res.setdefault("day", day)
+            res.setdefault("book", book)
+            store(res, "recheck")
+            out.append(f"{date.fromisoformat(day).strftime('%d %b')} · {line_for(res)} (trades corrected, re-run)")
+    except Exception:
+        pass
+    return out
+# ── PARITY_RECHECK_20261202 END ──
