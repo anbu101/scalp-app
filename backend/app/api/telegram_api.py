@@ -27,7 +27,7 @@ NEW CONFIG SHAPE
         "dailySummary":    true,
         "criticalAlerts":  true    # system alerts + order rejections
       },
-      "schedule": { "enabled": false, "start": "09:15", "end": "15:45" }
+      "schedule": { "enabled": false, "start": "09:15", "end": "15:50" }
     },
     { ... channel_2 ... }
   ]
@@ -55,9 +55,9 @@ A channel receives an alert iff ALL hold:
 SCHEDULE
 --------
 Strict cutoff: start <= now < end. NOTHING bypasses the window (per product
-decision) — the daily summary fires at 15:40 (── CAS_2026 ──; was 15:30 before
-the FNO close moved), so a channel that wants it must set its window end AFTER
-15:40 (the 15:45 default still works). The UI hints this.
+decision) — the daily summary fires at 15:45 (CAS_DEC2026_20261204; 15:40 from
+Aug 2026, 15:30 before), so a channel that wants it must set its window end
+AFTER 15:45 (the 15:50 default works). The UI hints this.
 
 HEARTBEAT
 ---------
@@ -137,7 +137,7 @@ _DEFAULT_NOTIFICATIONS = {
     NOTIF_PERSONAL_ALERTS:  False,           # ── TG_PERSONAL_ALERTS_20261027 ── (derived from chat_id on migrate)
 }
 
-_DEFAULT_SCHEDULE = {"enabled": False, "start": "09:15", "end": "15:45"}
+_DEFAULT_SCHEDULE = {"enabled": False, "start": "09:15", "end": "15:50"}   # CAS_DEC2026_20261204: after the 15:45 summary
 
 
 # ═══════════════════════════════════════════════════════════
@@ -155,7 +155,7 @@ class ChannelNotifications(BaseModel):
 class ChannelSchedule(BaseModel):
     enabled: bool = False
     start:   str  = "09:15"   # "HH:MM" 24h
-    end:     str  = "15:45"   # "HH:MM" 24h, STRICT < end
+    end:     str  = "15:50"   # "HH:MM" 24h, STRICT < end (CAS_DEC2026_20261204: was 15:45)
 
 
 class TelegramChannel(BaseModel):
@@ -496,7 +496,7 @@ def _is_market_hours() -> bool:
     if now.weekday() >= 5:
         return False
     t = now.hour * 60 + now.minute
-    return 555 <= t < 940   # 09:15 → 15:40
+    return 555 <= t < 945   # 09:15 → 15:45  (CAS_DEC2026_20261204: NFO close, was 15:40)
 
 
 # ═══════════════════════════════════════════════════════════

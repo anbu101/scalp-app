@@ -440,8 +440,11 @@ def test_et8_next_open_session_end():
     assert not gm.committed                   # CAS_2026: commit moved to
                                               # 15:40:30 — 15:31 is too early
     e._step(T("15:41"))
-    assert gm.committed                       # carry committed post-15:40:30
-    e._step(T("15:42"))
+    assert not gm.committed                   # CAS_DEC2026_20261204: NFO trades to
+                                              # 15:45 — 15:41 is too early
+    e._step(T("15:46"))
+    assert gm.committed                       # carry committed post-15:45:30
+    e._step(T("15:47"))
     assert gm.committed                       # idempotent (carry_committed gate)
 
 

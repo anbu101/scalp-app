@@ -42,8 +42,10 @@ class TelegramScheduler:
     # FNO session now runs to 15:40, so a 15:30 card cut off the last ten
     # minutes of live trading. Named constants (not inline literals) so the
     # scheduler, the audit line and the tests all read the same value.
+    # ── CAS_DEC2026_20261204 ── NFO closes 15:45 from 2026-12-07: the daily card and
+    # the expiry card move from 15:40 to 15:45 (Anbu, 4 Dec).
     SUMMARY_HOUR   = 15
-    SUMMARY_MINUTE = 40
+    SUMMARY_MINUTE = 45
 
     def __init__(self):
         self._thread = None
@@ -96,9 +98,9 @@ class TelegramScheduler:
     # reused across channels.
     #
     # The fire still happens once/day, now at SUMMARY_HOUR:SUMMARY_MINUTE
-    # (15:40 post-CAS). NOTE: schedule is a strict start <= now < end window,
-    # so a channel that wants the summary must set its window end AFTER 15:40
-    # (the 15:45 default still works; the UI hints this).
+    # (15:45 from 2026-12-07, CAS_DEC2026_20261204). NOTE: schedule is a strict
+    # start <= now < end window, so a channel that wants the summary must set
+    # its window end AFTER 15:45 (the 15:50 default works; the UI hints this).
     # ==========================================================
 
     def _handle_daily_summary(self, now: datetime):

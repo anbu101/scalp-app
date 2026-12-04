@@ -93,7 +93,7 @@ HIDE_IDLE_BOOK = False
 
 # Session bounds in minute-of-day IST (mirror fleet_today_routes).
 SESSION_OPEN_MIN  = 9 * 60 + 15
-SESSION_CLOSE_MIN = 15 * 60 + 40
+SESSION_CLOSE_MIN = 15 * 60 + 45   # CAS_DEC2026_20261204: NFO closes 15:45 (was 15:40)
 
 
 def _inr(n: float) -> str:

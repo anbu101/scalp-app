@@ -75,7 +75,7 @@ function summary(status) {
   }
   if (status.fetchError) return { color: colors.warning, label: "Broker check unreachable", title: status.fetchError };
   if (!last || istDay(last.ts) !== istDay(Date.now() / 1000)) {
-    return { color: colors.text.muted, label: "Broker check idle", title: "No check yet today — runs every 45 s, 09:10–15:40 on trading days" };
+    return { color: colors.text.muted, label: "Broker check idle", title: "No check yet today — runs every 45 s, 09:10–15:45 on trading days" };   // CAS_DEC2026_20261204: NFO close 15:45
   }
   if (!last.ok) return { color: colors.warning, label: "Broker check failed", title: `${hhmmss(last.ts)}: ${last.error || "error"}` };
   return { color: colors.success, label: "Broker in sync", title: `Matches Zerodha · last check ${hhmmss(last.ts)}` };

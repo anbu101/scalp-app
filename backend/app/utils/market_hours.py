@@ -26,6 +26,23 @@
 # NFO options only. Callers that need the spot/index view must use
 # is_spot_continuous_session() instead — do not reuse is_market_open() for it.
 # ── CAS_2026 END ────────────────────────────────────────────────────────────
+#
+# ── CAS_DEC2026_20261204 BEGIN ─────────────────────────────────────────────────────
+# SEBI / NSE change to the Closing Auction Session, effective 2026-12-07
+# (Zerodha Z-Connect, 2 Dec 2026, "Changes to closing auction session"):
+#   * Index and stock F&O trade until 15:45 (was 15:40). Contracts EXPIRING
+#     that day stop at 15:30; later expiries trade on to 15:45.
+#   * Every cash stock, CAS stocks included, trades continuously to 15:30
+#     (was 15:15 for CAS stocks), so NIFTY is a traded index until 15:30.
+#   * The closing auction runs 15:31 → a random close between 15:38 and
+#     15:40, then matches; the index is indicative in that window and
+#     stops updating once it ends.
+#   * Expiring F&O settle on the 15:00–15:30 VWAP (index: the constituents'
+#     VWAPs), no longer on the CAS closing price — see
+#     app/trading/expired_settle.py.
+# The two-clock doctrine above is unchanged; only the times move. The text
+# above describes the 2026-08-03 → 2026-12-04 regime.
+# ── CAS_DEC2026_20261204 END ───────────────────────────────────────────────────────
 
 from datetime import datetime, time
 import pytz
@@ -36,10 +53,12 @@ UTC = pytz.utc
 MARKET_OPEN = time(9, 15)
 
 # ── CAS_2026 BEGIN ── session boundaries (single source of truth)
-FNO_CLOSE  = time(15, 40)   # equity derivatives close (from 2026-08-03)
-CASH_CLOSE = time(15, 30)   # non-CAS cash close; also the pre-CAS legacy close
-CAS_START  = time(15, 15)   # continuous trading stops for F&O-underlying cash
-CAS_END    = time(15, 35)   # auction matching complete; official close fixed
+# ── CAS_DEC2026_20261204 ── 15:40 → 15:45, CAS 15:15–15:35 → 15:30–15:40 (from 2026-12-07)
+FNO_CLOSE  = time(15, 45)   # equity derivatives close (from 2026-12-07; was 15:40)
+FNO_EXPIRY_CLOSE = time(15, 30)   # contracts expiring TODAY stop here (from 2026-12-07)
+CASH_CLOSE = time(15, 30)   # every cash stock's continuous-trading close
+CAS_START  = time(15, 30)   # continuous trading ends; the auction starts 15:31
+CAS_END    = time(15, 40)   # auction closes at random 15:38–15:40; close fixed
 
 # Retained for backward compatibility with any caller that imported it.
 # NOTE: this is the CASH close, NOT the derivatives close. New code should
@@ -64,8 +83,9 @@ def _is_weekday(now: datetime) -> bool:
 
 def is_market_open() -> bool:
     """
-    True while the EQUITY DERIVATIVES (NFO) segment is open: 09:15 → 15:40 IST
-    on weekdays. This is the correct gate for option/futures LTP-driven logic.
+    True while the EQUITY DERIVATIVES (NFO) segment is open: 09:15 → 15:45 IST
+    on weekdays (CAS_DEC2026_20261204: was 15:40). A contract expiring today
+    stops at FNO_EXPIRY_CLOSE (15:30). This is the correct gate for option/futures LTP-driven logic.
 
     Upper bound is EXCLUSIVE (was inclusive pre-CAS_2026; 15:40:00 itself is
     past the close).
@@ -84,7 +104,8 @@ def is_market_open() -> bool:
 def is_spot_continuous_session() -> bool:
     """
     True while the NIFTY/BANKNIFTY INDEX is being computed from CONTINUOUSLY
-    TRADED constituents: 09:15 → 15:15 IST on weekdays.
+    TRADED constituents: 09:15 → 15:30 IST on weekdays (CAS_DEC2026_20261204:
+    was 15:15).
 
     Use this — never is_market_open() — for any check of the form "the spot
     candle stream has gone quiet, something is wrong". From 15:15 the index is
@@ -108,7 +129,8 @@ def is_cash_session() -> bool:
 
 def is_in_cas_window() -> bool:
     """
-    True 15:15 → 15:35 IST on weekdays — the closing auction is in progress,
+    True 15:30 → 15:40 IST on weekdays (CAS_DEC2026_20261204: was
+    15:15 → 15:35) — the closing auction is in progress,
     the index is indicative, and cash trading in F&O-underlying stocks is
     halted. NFO options continue to trade normally throughout.
     """

@@ -108,7 +108,7 @@ check("ok, nothing traded → no strategy rows", o["ok"] and o["strategies"] == 
 check("every allowed strategy listed idle once", sorted(x["id"] for x in o["idle"]) == sorted(F.FLEET_IDS))
 check(f"fleet {len(F.FLEET_IDS)}, active 0", o["fleet"] == len(F.FLEET_IDS) and o["active"] == 0)   # ── INDEX_PATH_20261117 ── DEF-040: was a fixed 14 (EMC_V1, LVB_V1 joined)
 check("per-book totals present and zero", o["totals"]["LIVE"]["gross"] == 0 and o["totals"]["PAPER"]["gross"] == 0)
-check("session bounds 09:15 → 15:40", o["session"]["open_min"] == 555 and o["session"]["close_min"] == 940)
+check("session bounds 09:15 → 15:45", o["session"]["open_min"] == 555 and o["session"]["close_min"] == 945)   # CAS_DEC2026_20261204
 
 print("── 2. TSG_V1 paper strangle: 4 open legs, live marks")
 E = DAY0 + 9 * 3600 + 16 * 60                         # 09:16 today

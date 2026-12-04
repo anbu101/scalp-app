@@ -30,19 +30,26 @@
  * backend (which emits UTC) must use the ist* helpers below instead.
  * ─────────────────────────────────────────────────────────────────────────── */
 
+/* ── CAS_DEC2026_20261204 ── from 2026-12-07 (SEBI change to the closing auction):
+ *   NFO closes 15:45 (was 15:40); contracts expiring that day stop at 15:30.
+ *   Every cash stock trades to 15:30; the auction runs 15:31 → a random close
+ *   15:38–15:40. The header above describes the Aug–Dec 2026 regime; the
+ *   two-clock rule is unchanged. Backend mirror: app/utils/market_hours.py. */
+
 /* ── Session boundaries (minute-of-day, IST) ── */
 export const MARKET_START_MIN = 9 * 60 + 15;   // 555 — 09:15, unchanged
-export const FNO_END_MIN      = 15 * 60 + 40;  // 940 — 15:40 NFO close
-export const CASH_END_MIN     = 15 * 60 + 30;  // 930 — 15:30 non-CAS cash close
-export const CAS_START_MIN    = 15 * 60 + 15;  // 915 — 15:15 auction begins
-export const CAS_END_MIN      = 15 * 60 + 35;  // 935 — 15:35 close price fixed
+export const FNO_END_MIN      = 15 * 60 + 45;  // 945 — 15:45 NFO close (was 15:40)
+export const FNO_EXPIRY_END_MIN = 15 * 60 + 30; // 930 — expiring contracts stop
+export const CASH_END_MIN     = 15 * 60 + 30;  // 930 — 15:30 cash close
+export const CAS_START_MIN    = 15 * 60 + 30;  // 930 — 15:30 auction begins (was 15:15)
+export const CAS_END_MIN      = 15 * 60 + 40;  // 940 — 15:40 close price fixed (was 15:35)
 
 /* Length of the tradable derivatives session, for progress bars. */
 export const MARKET_DURATION_MIN = FNO_END_MIN - MARKET_START_MIN; // 385
 
 /* String forms for <input type="time"> min/max and config defaults. */
 export const MARKET_START_HM = "09:15";
-export const FNO_END_HM      = "15:40";
+export const FNO_END_HM      = "15:45";   // CAS_DEC2026_20261204 (was "15:40")
 export const CASH_END_HM     = "15:30";
 
 /* IST is UTC+5:30, fixed — no DST. */

@@ -99,7 +99,10 @@ ENTRY_GRACE_S  = 120                      # config-overridable: entry_late_grace
 # monitor and act in. Note the NIFTY INDEX by contrast freezes at 15:15:01 —
 # that is why spot-derived logic keeps its own earlier bound; see
 # app/utils/market_hours.py (is_spot_continuous_session vs is_market_open).
-CARRY_COMMIT_HM_S = (15, 40, 30)
+# ── CAS_DEC2026_20261204 ── NFO closes 15:45 from 2026-12-07, so the commit moves to
+# 15:45:30 for the same two reasons (last candle 15:44; price watch runs to
+# the close). Was (15, 40, 30).
+CARRY_COMMIT_HM_S = (15, 45, 30)
 # ── CAS_2026 END ────────────────────────────────────────────────────────────
 
 # Morning-close stuck-alert cadence (DA2)
@@ -358,7 +361,7 @@ class ICEngine:
             record_alert("IC_SESSION_ADOPTED",
                          f"{self.sid}: adopted a {entry_date_s} session that "
                          f"never carry-committed (app died before the "
-                         f"15:40:30 commit) — "
+                         f"15:45:30 commit) — "
                          f"treating as overnight carry; closes at the next "
                          f"open window.",
                          severity="error", strategy_id=self.sid)

@@ -59,7 +59,7 @@ from typing import Dict, List, Optional, Tuple
 FENCE = "BROKER_RECON_20261029"
 IST = timezone(timedelta(hours=5, minutes=30))
 POLL_S = 45
-WINDOW_FROM, WINDOW_TO = 9 * 60 + 10, 15 * 60 + 40       # IST minutes
+WINDOW_FROM, WINDOW_TO = 9 * 60 + 10, 15 * 60 + 45       # IST minutes (CAS_DEC2026_20261204: NFO close 15:45)
 BURST_FROM, BURST_TO = 9 * 60 + 15, 9 * 60 + 18          # never call Kite here
 SETTLE_S = 20
 CONFIRM_POLLS = 2

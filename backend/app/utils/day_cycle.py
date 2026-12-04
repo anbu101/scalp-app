@@ -47,8 +47,9 @@ def _is_trading_day_safe(d) -> bool:
 
 ARM_START_MIN = 8 * 60 + 30     # 08:30 IST — earliest daily arm
 BOOT_CUTOFF_MIN = 15 * 60       # 15:00 IST — existing boot-cutoff doctrine
-TEARDOWN_MIN = 15 * 60 + 45     # 15:45 IST — after the 15:25/15:28 EOD
-                                # crons and the 15:40 NFO close (CAS_NOTE)
+TEARDOWN_MIN = 15 * 60 + 50     # 15:50 IST — after the 15:25/15:28 EOD
+                                # crons and the 15:45 NFO close
+                                # (CAS_DEC2026_20261204: was 15:45, the old 15:40 close + 5)
 
 _POLL_S = 30
 

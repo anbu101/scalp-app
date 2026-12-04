@@ -7,7 +7,7 @@
 #              dashboard's own window functions; baskets, approx, truncation,
 #              cells, positive days, one failing strategy does not blank the card
 #   sender     caption / fallback text, expiry-day gate, photo-fail -> text
-#   scheduler  fires once at 15:40 on an expiry day, never on other days,
+#   scheduler  fires once at 15:45 on an expiry day, never on other days,   (CAS_DEC2026_20261204: was 15:40)
 #              skips when the calendar is unavailable
 #
 #   cd backend && PYTHONPATH=$PWD python3 app/tests/test_expiry_card.py
@@ -288,7 +288,7 @@ def test_scheduler():
         sch._handle_expiry_summary(at.replace(hour=10))
         check("not the summary minute \u2192 nothing", calls == [])
         sch._handle_expiry_summary(at)
-        check("15:40 on an expiry day \u2192 one send per channel", len(calls) == 2 and {c["chat_id"] for c in calls} == {"chat1", "chat2"})
+        check("15:45 on an expiry day \u2192 one send per channel", len(calls) == 2 and {c["chat_id"] for c in calls} == {"chat1", "chat2"})
         sch._handle_expiry_summary(at.replace(second=35))
         check("same day, next tick \u2192 not again", len(calls) == 2)
         check("data built once and shared", calls[0]["data"] is calls[1]["data"])

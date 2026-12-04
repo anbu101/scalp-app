@@ -33,6 +33,7 @@ def check(name, cond, detail=""):
 
 IST = timezone(timedelta(hours=5, minutes=30))
 AT_1540 = datetime(2026, 10, 28, 15, 40, 27, tzinfo=IST)     # real clock, the miss
+AT_1545 = datetime(2026, 10, 28, 15, 45, 27, tzinfo=IST)     # CAS_DEC2026_20261204: the summary minute from 7 Dec
 AT_2000 = datetime(2026, 10, 28, 20, 0, 0, tzinfo=IST)       # manual curl later
 
 GROUP, ME, LIVEONLY = "-1003971039466", "605541748", "-1009999999999"
@@ -52,7 +53,7 @@ def set_cfg(*channels):
     TG.TELEGRAM_CONFIG.update(TG._normalize_config({"bot_token": "T", "channels": list(channels)}))
 
 
-def targets(key, mode=None, now=AT_1540, sid=None):
+def targets(key, mode=None, now=AT_1545, sid=None):
     return sorted(c for _t, c, _ch in TG._iter_active_channels(key, mode=mode, now=now,
                                                                strategy_id=sid))
 
@@ -64,7 +65,7 @@ set_cfg(chan(1, GROUP, mode="paper", positionUpdates=True),
         chan(2, ME, mode="all", sched={"enabled": False, "start": "09:15", "end": "10:00"},
              tradeActivity=False, dailySummary=False, criticalAlerts=False,
              personalAlerts=True))
-check("today: Paper group receives the daily summary at 15:40",
+check("today: Paper group receives the daily summary at 15:45",
       targets(DS) == [GROUP], repr(targets(DS)))
 check("today: manual trigger at 20:00 also reaches the group",
       targets(DS, now=AT_2000) == [GROUP], repr(targets(DS, now=AT_2000)))
@@ -83,12 +84,14 @@ set_cfg(chan(1, GROUP, mode="paper", dailySummary=False), chan(2, ME, mode="live
 check("summary OFF on group -> group skipped", targets(DS) == [ME], repr(targets(DS)))
 set_cfg(chan(1, GROUP, mode="paper", enabled=False), chan(2, ME, dailySummary=False))
 check("disabled channel -> skipped", targets(DS) == [])
-set_cfg(chan(1, GROUP, mode="paper", sched={"enabled": True, "start": "09:15", "end": "15:40"}),
-        chan(2, ME, dailySummary=False))
-check("schedule window ending 15:40 still excludes the 15:40 summary", targets(DS) == [])
 set_cfg(chan(1, GROUP, mode="paper", sched={"enabled": True, "start": "09:15", "end": "15:45"}),
         chan(2, ME, dailySummary=False))
-check("schedule window to 15:45 includes it", targets(DS) == [GROUP])
+check("schedule window ending 15:45 still excludes the 15:45 summary", targets(DS) == [])
+set_cfg(chan(1, GROUP, mode="paper", sched={"enabled": True, "start": "09:15", "end": "15:50"}),
+        chan(2, ME, dailySummary=False))
+check("schedule window to 15:50 (the new default end) includes it", targets(DS) == [GROUP])
+check("the default schedule window ends 15:50, after the summary",
+      TG._DEFAULT_SCHEDULE["end"] == "15:50" and TG.ChannelSchedule().end == "15:50")
 
 # ── 4) everything else keeps the mode filter (no behaviour change) ──────────
 set_cfg(chan(1, GROUP, mode="paper"), chan(2, LIVEONLY, mode="live"))
@@ -117,11 +120,13 @@ set_cfg(chan(1, GROUP, mode="paper"),
              personalAlerts=True))
 s = TS.TelegramScheduler()
 s._handle_daily_summary(AT_1540)
-check("scheduler @15:40: card sent to the Paper group", SENT_CARD == [GROUP], repr(SENT_CARD))
-s._handle_daily_summary(AT_1540)
-check("scheduler @15:40: second tick does not resend", SENT_CARD == [GROUP], repr(SENT_CARD))
-s._handle_expiry_summary(AT_1540)
-check("scheduler @15:40 expiry day: expiry card to the Paper group",
+check("scheduler @15:40: nothing yet (the summary moved to 15:45)", SENT_CARD == [], repr(SENT_CARD))
+s._handle_daily_summary(AT_1545)
+check("scheduler @15:45: card sent to the Paper group", SENT_CARD == [GROUP], repr(SENT_CARD))
+s._handle_daily_summary(AT_1545)
+check("scheduler @15:45: second tick does not resend", SENT_CARD == [GROUP], repr(SENT_CARD))
+s._handle_expiry_summary(AT_1545)
+check("scheduler @15:45 expiry day: expiry card to the Paper group",
       SENT_EXP == [GROUP], repr(SENT_EXP))
 SENT_CARD.clear()
 s.run_daily_summary_now()

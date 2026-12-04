@@ -79,7 +79,7 @@ const NOTIFICATION_TYPES = [
   { key: "positionUpdates", title: "Position Updates",
     desc: "Open-position P&L snapshot every 30 min" },
   { key: "dailySummary",    title: "Daily Summary",
-    desc: "End-of-day P&L card at 15:40 — sent whatever the Mode filter" },   /* ── CAS_2026 ── ── TG_SUMMARY_ALL_MODES_20261028 ── */
+    desc: "End-of-day P&L card at 15:45 — sent whatever the Mode filter" },   /* CAS_DEC2026_20261204 */   /* ── CAS_2026 ── ── TG_SUMMARY_ALL_MODES_20261028 ── */
   { key: "criticalAlerts",  title: "Critical Alerts",
     desc: "Order rejections, GTT failures, relay/system issues" },
   /* ── TG_PERSONAL_ALERTS_20261027 ── */
@@ -95,7 +95,7 @@ const DEFAULT_NOTIFICATIONS = {
   personalAlerts:  false,   /* ── TG_PERSONAL_ALERTS_20261027 ── */
 };
 
-const DEFAULT_SCHEDULE = { enabled: false, start: "09:15", end: "15:45" };
+const DEFAULT_SCHEDULE = { enabled: false, start: "09:15", end: "15:50" };   // CAS_DEC2026_20261204: after the 15:45 summary
 
 function emptyChannel(idx) {
   return {
@@ -718,7 +718,7 @@ function ChannelCard({ channel, index, allowedStrategies, onChange }) {
             }}>
               <span>⏱</span>
               Alerts fire only when triggered at or after Start and before End.
-              The daily summary fires at 15:40 — set End after 15:40 (e.g. 15:45) to receive it.
+              The daily summary fires at 15:45 — set End after 15:45 (e.g. 15:50) to receive it.{/* CAS_DEC2026_20261204 */}
             </div>
           </div>
         )}

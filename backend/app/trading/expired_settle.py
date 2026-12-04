@@ -21,6 +21,13 @@
 # (never adopted, never priced by invention) and the user is alerted to
 # review — the existing "never invent an exit" doctrine.
 #
+# ── CAS_DEC2026_20261204 ── from the 2026-12-07 expiry the exchange settles expiring
+# index F&O on the 15:00–15:30 VWAPs of the index constituents, no longer on
+# the official (closing-auction) close. The index itself has no volume, so
+# the settlement is approximated by the mean of NIFTY's 15:00–15:29 one-minute
+# closes; if those minutes cannot be read the official close is used and the
+# message says so. Expiries before 2026-12-07 keep the official close.
+#
 # Strategy-independent by construction: each caller passes its own repo
 # callbacks; nothing here depends on another strategy running.
 # ============================================================================
@@ -125,6 +132,62 @@ def nifty_close_on(kite, d: date) -> Optional[float]:
     return None
 
 
+# ── CAS_DEC2026_20261204 BEGIN ── settlement reference per expiry date
+VWAP_SETTLE_FROM = date(2026, 12, 7)     # first expiry settled on the 15:00–15:30 VWAP
+VWAP_MIN_BARS = 20                       # of the 30 one-minute bars 15:00–15:29
+
+
+def settle_basis(d: date) -> str:
+    """How the exchange settles an index contract expiring on d."""
+    return "vwap" if d >= VWAP_SETTLE_FROM else "close"
+
+
+def nifty_vwap_proxy_on(kite, d: date) -> Optional[float]:
+    """Mean of NIFTY 50's 15:00–15:29 one-minute closes on d (the index has
+    no volume of its own); None when fewer than VWAP_MIN_BARS bars come back."""
+    if kite is None:
+        return None
+    try:
+        frm = datetime(d.year, d.month, d.day, 15, 0)
+        to = datetime(d.year, d.month, d.day, 15, 29, 59)
+        rows = kite.historical_data(NIFTY_INDEX_TOKEN, frm, to, "minute") or []
+    except Exception as e:
+        write_audit_log(f"[EXPIRED_SETTLE] NIFTY 15:00-15:30 fetch for {d} failed: {e!r}")
+        return None
+    vals = []
+    for r in rows:
+        t = r.get("date")
+        try:
+            if hasattr(t, "hour"):
+                if getattr(t, "tzinfo", None) is not None:
+                    t = t.astimezone(IST)
+                hm, rd = t.hour * 60 + t.minute, t.date()
+            else:
+                s = str(t)
+                rd, hm = date.fromisoformat(s[:10]), int(s[11:13]) * 60 + int(s[14:16])
+        except Exception:
+            continue
+        if rd == d and 15 * 60 <= hm < 15 * 60 + 30 and r.get("close"):
+            vals.append(float(r["close"]))
+    if len(vals) < VWAP_MIN_BARS:
+        write_audit_log(f"[EXPIRED_SETTLE] NIFTY 15:00-15:30 for {d}: only "
+                        f"{len(vals)} bar(s) — not used")
+        return None
+    return round(sum(vals) / len(vals), 2)
+
+
+def nifty_settle_on(kite, d: date) -> Tuple[Optional[float], str]:
+    """(settlement reference, label) for an index contract expiring on d."""
+    if settle_basis(d) == "vwap":
+        v = nifty_vwap_proxy_on(kite, d)
+        if v is not None:
+            return v, "15:00–15:30 average"
+        c = nifty_close_on(kite, d)
+        return c, "close (15:00–15:30 average unavailable — approximate)"
+    return nifty_close_on(kite, d), "close"
+# ── CAS_DEC2026_20261204 END ──
+
+
 def _leg_money(row: Dict, settle_px: float) -> Tuple[float, float, float]:
     entry = float(row["entry_price"])
     qty = int(row["qty"])
@@ -163,8 +226,14 @@ def settle_open_rows(*, sid: str, rows: List[Dict], kite,
     expired, rest = split_expired(rows, today)
     if not expired:
         return rest
-    lookup = close_lookup or (lambda d: nifty_close_on(kite, d))
+    # ── CAS_DEC2026_20261204 ── a caller's close_lookup keeps the old meaning (a
+    # price, labelled "close"); the default follows the exchange's basis.
+    if close_lookup is not None:
+        lookup = lambda d: (close_lookup(d), "close")
+    else:
+        lookup = lambda d: nifty_settle_on(kite, d)
     closes: Dict[date, Optional[float]] = {}
+    labels: Dict[date, str] = {}
     groups: Dict[str, List[Dict]] = {}
     for r in expired:
         groups.setdefault(str(r.get("group_id") or r.get("id")), []).append(r)
@@ -173,7 +242,7 @@ def settle_open_rows(*, sid: str, rows: List[Dict], kite,
         exp = expiry_date(legs[0])
         mode = str(legs[0].get("mode") or "PAPER").upper()
         if exp not in closes:
-            closes[exp] = lookup(exp)
+            closes[exp], labels[exp] = lookup(exp)
         spot = closes[exp]
         syms = " + ".join(str(l.get("tradingsymbol")) for l in legs)
 
@@ -187,7 +256,7 @@ def settle_open_rows(*, sid: str, rows: List[Dict], kite,
                 priced.append((l, round(intrinsic(t, k, spot), 2)))
 
         if spot is None or priced is None:
-            why = ("NIFTY settlement close unavailable" if spot is None
+            why = ("NIFTY settlement price unavailable" if spot is None
                    else "strike/type unreadable")
             for l in legs:
                 try:
@@ -218,7 +287,7 @@ def settle_open_rows(*, sid: str, rows: List[Dict], kite,
             parts.append(f"{l.get('tradingsymbol')} "
                          f"{'S' if _is_short(l) else 'B'}@{px:.2f}")
         msg = (f"{sid}: carried {mode} position expired on {exp} while the app "
-               f"was not running — settled at NIFTY close {spot:,.2f}: "
+               f"was not running — settled at NIFTY {labels[exp]} {spot:,.2f}: "
                f"{', '.join(parts)} · net ₹{net_total:,.0f}"
                + (" · no orders placed (exchange already settled it)"
                   if mode == "LIVE" else ""))
