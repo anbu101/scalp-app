@@ -196,8 +196,8 @@ def run_start(req: RunRequest):
     # surface. ── PST_REMOVAL_20260909 ── PST_SELL / PST_HEDGE retired too; the whole
     # pst_v1_engine signal stack is gone (pst_indicators stays: TMA/VET use it).
     # ── HA_SELL_REMOVAL_20260922 ── HA_SELL retired (never used); backtest_ha_sell_runner.py deleted.
-    if req.strategy_id not in ("SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "TSG_V1", "GC_V1", "TMA_V1", "TMA_V2", "VAP_V1", "VET_V1", "BB_V1", "BB_V2", "CBO_V1", "BRK_V1", "ORV_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1"):   # ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
-        raise HTTPException(400, "Supported: SCALP_V1, SCALP_V3, SCALP_V5, HA_V1, IC_V1, IC_V2, TSG_V1, GC_V1, TMA_V1, TMA_V2, VAP_V1, VET_V1, BB_V1, BB_V2, CBO_V1, BRK_V1, ORV_V1, ORB_V1, STFC_V1, FVG_V1, EMC_V1")
+    if req.strategy_id not in ("SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V3", "TSG_V1", "GC_V1", "TMA_V1", "TMA_V2", "VAP_V1", "VET_V1", "BB_V1", "BB_V2", "CBO_V1", "BRK_V1", "ORV_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1"):   # ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──   # ── IC3_BACKTEST_20261205 ──
+        raise HTTPException(400, "Supported: SCALP_V1, SCALP_V3, SCALP_V5, HA_V1, IC_V1, IC_V2, IC_V3, TSG_V1, GC_V1, TMA_V1, TMA_V2, VAP_V1, VET_V1, BB_V1, BB_V2, CBO_V1, BRK_V1, ORV_V1, ORB_V1, STFC_V1, FVG_V1, EMC_V1")
     try:
         df = datetime.strptime(req.date_from, "%Y-%m-%d").date()
         dt = datetime.strptime(req.date_to, "%Y-%m-%d").date()
@@ -647,6 +647,24 @@ def run_start(req: RunRequest):
                         "aborted": gc.get("aborted"), "reason": gc.get("reason"),
                     }
                     # ── GC_V1 END ──
+                elif req.strategy_id == "IC_V3":
+                    # ── IC3_BACKTEST_20261205 ── IC_V3 ("Ionic"), backtest only.
+                    # Keep in sync with queue_worker._dispatch_run_impl.
+                    from app.utils.app_paths import APP_HOME
+                    from app.backtest.ic3.backtest_ic3_runner import run_ic3_backtest
+                    db = APP_HOME / "backtest" / "backtest.db"
+                    ic3 = run_ic3_backtest(
+                        db_path=str(db), strategy_id=req.strategy_id,
+                        underlying=req.underlying, date_from=df, date_to=dt,
+                        config_override=(req.config_override or {}), progress_cb=_cb,
+                        cancel_cb=lambda: _JOBS.run.get("cancel", False),
+                    )
+                    result = {
+                        "run_id": ic3["run_id"], "summary": ic3["summary"],
+                        "config": ic3.get("config", (req.config_override or {})),
+                        "trades": ic3["trades"], "strategy_id": req.strategy_id,
+                        "aborted": ic3.get("aborted"), "reason": ic3.get("reason"),
+                    }
                 elif req.strategy_id in ("IC_V1", "IC_V2"):
                     # IC_V1: iron condor — decision logic in ic_v1_engine
                     # (pure, unit-tested); runner does corpus/charges/DIAG.

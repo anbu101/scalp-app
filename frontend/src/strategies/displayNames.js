@@ -21,6 +21,7 @@
  *     IC_V2     → Icarus     (I-C…, the incumbent name stays with the
  *                             incumbent BEHAVIOUR — every "Icarus" trade
  *                             in history was V2 semantics)
+ *     IC_V3     → Ionic      (I…C, ends 'c' = V3, SCALP rule)
  *     TSG_V1    → Tigris     (T…S, G in the tail)
  *     BB_V1     → Bobbin     (B-o-B…, ends short = V1)
  *     BB_V2     → Baobab     (B…B, the "other" B word = V2)
@@ -42,6 +43,7 @@ export const STRATEGY_DISPLAY = {
   SCALP_V5:  { real: "Scalp V5",      code: "Scribe",   sub: "NIFTY options" },
   IC_V1:     { real: "Iron Condor V1", code: "Indica",   sub: "NIFTY weekly" },
   IC_V2:     { real: "Iron Condor V2", code: "Icarus",   sub: "NIFTY weekly" },
+  IC_V3:     { real: "Iron Condor V3", code: "Ionic",    sub: "NIFTY weekly" },   // ── IC3_BACKTEST_20261205 ── backtest only
   TSG_V1:    { real: "Time Strangle", code: "Tigris",   sub: "NIFTY weekly" },
   GC_V1:     { real: "GC V1",         code: "Glacier",  sub: "NIFTY options" },
   BB_V1:     { real: "BB V1",         code: "Bobbin",   sub: "BANKNIFTY options" },

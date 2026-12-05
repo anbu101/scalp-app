@@ -343,6 +343,19 @@ def _dispatch_run_impl(*, strategy_id, underlying, df, dt, config, progress_cb, 
                 # (uncovered range) surfaced as the generic fallback reason.
                 "aborted": ic.get("aborted"), "reason": ic.get("reason")}
 
+    if strategy_id == "IC_V3":
+        # ── IC3_BACKTEST_20261205 ── IC_V3 ("Ionic"), backtest only: CE + PE
+        # sold on the first 3 days after expiry, losers closed at 15:15 daily,
+        # everything closed on expiry day. Keep in sync with backtest_routes.
+        from app.backtest.ic3.backtest_ic3_runner import run_ic3_backtest
+        ic3 = run_ic3_backtest(db_path=str(db), strategy_id=strategy_id, underlying=underlying,
+                               date_from=df, date_to=dt, config_override=(config or {}),
+                               progress_cb=progress_cb, cancel_cb=cancel_cb)
+        return {"run_id": ic3["run_id"], "summary": ic3["summary"],
+                "config": ic3.get("config", (config or {})), "trades": ic3["trades"],
+                "strategy_id": strategy_id,
+                "aborted": ic3.get("aborted"), "reason": ic3.get("reason")}
+
     if strategy_id == "VAP_V1":
         # ── VAP_V1 ── anchored VWAP on the OPTION premium (5m signals);
         # BUY the signal side, or SELL the opposite side + same-side hedge.

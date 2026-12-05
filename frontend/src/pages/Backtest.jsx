@@ -739,6 +739,12 @@ export function describeConfig(cfg) {
   else if (Number(cfg.iv_sl_pct) > 0) add("IV SL", `${cfg.iv_sl_pct}% (shorts)`);   // ── TSG_IV_SL ──
   if (cfg.short_skew_mult != null && Number(cfg.short_skew_mult) !== 1) add("Short skew", cfg.short_skew_mult);
   if (cfg.wing_mode && cfg.wing_mode !== "real_fallback") add("Wings", cfg.wing_mode === "synthetic" ? `synthetic ×${cfg.skew_mult ?? 1}` : "skip");
+  // ── IC3_BACKTEST_20261205 ── IC_V3 (entry_days + check_time are unique to it)
+  if (cfg.entry_days != null && cfg.check_time) {
+    add("Entries", `first ${cfg.entry_days} trading days after expiry @ ${cfg.entry_time || "09:18"}`);
+    add("Loss check", `${cfg.check_time} daily — close every leg in loss`);
+    add("Expiry close", `all legs @ ${cfg.expiry_exit_time || cfg.check_time}`);
+  }
   if (Array.isArray(cfg.legs)) {
     cfg.legs.filter((l) => Number(l.lots) > 0).forEach((l) => {
       add(l.id, `${l.action === "SELL" ? "S" : "B"}·${l.opt_type} <${l.premium_max}${l.sl_val ? ` ${fmtIcSl(l.sl_val, l.sl_mode)}` : ""}${l.tp_val ? ` TP${l.tp_val}${l.tp_mode === "pts" ? "p" : "%"}` : ""}${l.mtc_other_on_sl ? " MTC" : ""} ${l.lots}L`);   /* ── IC_IV_SL ── */
@@ -1056,7 +1062,7 @@ function csvEscape(v) {
 // the strategy diag block, the run's OWN date range in the file name), one
 // file per run. Used by the Queue and Compare Runs tabs (per row + selected).
 const runDiagOf = (s) => s?.diag_cbo || s?.diag_brk || s?.diag_stfc || s?.diag_fvg
-  || s?.diag_emc || s?.diag_vet || s?.diag_tma2;
+  || s?.diag_emc || s?.diag_vet || s?.diag_tma2 || s?.diag_ic3;   // ── IC3_BACKTEST_20261205 ──
 export async function downloadRunCsvFiles(apiCall, runIds, onProgress) {
   const safe = (x) => String(x || "").replace(/[^0-9A-Za-z_-]/g, "");
   const ids = [...new Set((runIds || []).filter(Boolean))];
@@ -1281,6 +1287,14 @@ function loadEmcParams() {
   try { return JSON.parse(localStorage.getItem(EMC_LS_KEY)) || {}; } catch { return {}; }
 }
 // ── EMC_V1_20261011 END ──
+// ── IC3_BACKTEST_20261205 BEGIN ── IC_V3 ("Ionic"), backtest only. Own LS key.
+const IC3_LS_KEY = "scalp_backtest_ic3";
+const IC3_DEFAULTS = { entryTime: "09:18", checkTime: "15:15", expiryExitTime: "15:15", entryDays: 3,
+  ceCap: 85, ceLots: 24, ceSl: 120, peCap: 85, peLots: 24, peSl: 120, slMode: "pct" };
+function loadIc3Params() {
+  try { return { ...IC3_DEFAULTS, ...(JSON.parse(localStorage.getItem(IC3_LS_KEY)) || {}) }; } catch { return { ...IC3_DEFAULTS }; }
+}
+// ── IC3_BACKTEST_20261205 END ──
 // ── ORB_V1_UI_20260903 BEGIN ── static ORB breakout (ORB_V1). Own LS key.
 // ── FVG_V1_20260916 BEGIN ── FVG/IFVG retest (FVG_V1). Own LS key.
 const FVG_LS_KEY = "scalp_backtest_fvg_v1";
@@ -1330,6 +1344,7 @@ export default function Backtest() {
   const stfcSaved = loadStfcParams();   // ── STFC_OPT_20260913 ──
   const fvgSaved = loadFvgParams();     // ── FVG_V1_20260916 ──
   const emcSaved = loadEmcParams();     // ── EMC_V1_20261011 ──
+  const ic3Saved = loadIc3Params();     // ── IC3_BACKTEST_20261205 ──
   const tsgSaved = loadTsgParams();   // ── TSG_V1 ──
   const gcSaved = loadGcParams();   // ── GC_V1 ──
 
@@ -1337,7 +1352,7 @@ export default function Backtest() {
   const [strategyId, setStrategyId] = useState(
      // ── WICK_PST_V1_REMOVAL ── WICK_V1 / PST_V1 dropped; a stale saved id
      // now falls through to SCALP_V1 instead of selecting a dead strategy.
-     ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "TSG_V1", "GC_V1", "TMA_V1", "TMA_V2", "VET_V1", "CBO_V1", "BRK_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1"].includes(saved.strategyId) /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 removed: stale saved selection falls back to SCALP_V1 */ ? saved.strategyId : "SCALP_V1"
+     ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "TSG_V1", "GC_V1", "TMA_V1", "TMA_V2", "VET_V1", "CBO_V1", "BRK_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1", "IC_V3"].includes(saved.strategyId) /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 removed: stale saved selection falls back to SCALP_V1 */ ? saved.strategyId : "SCALP_V1"
   );
   const isHedge = strategyId === "SCALP_V3";
   const isV3 = strategyId === "SCALP_V3";   // ── V3_RISK_LIMITS ──
@@ -1910,6 +1925,14 @@ export default function Backtest() {
     try { localStorage.setItem(EMC_LS_KEY, JSON.stringify({ spotTf: emcSpotTf, optTf: emcOptTf, fast: emcFast, slow: emcSlow, optCheck: emcOptCheck, dir: emcDir, selMin: emcSelMin, selMax: emcSelMax, selPick: emcSelPick, fill: emcFill, optMinBars: emcOptMinBars, optWarm: emcOptWarm, sl: emcSl, tp: emcTp, trailOn: emcTrailOn, trailTrig: emcTrailTrig, trailGap: emcTrailGap, xover: emcXover, cutoff: emcCutoff, eod: emcEod, maxDay: emcMaxDay, maxLoss: emcMaxLoss, lots: emcLots, lotSize: emcLotSize, skipExpiry: emcSkipExpiry, dteMult: emcDteMult, gapCross: emcGapCross, skipFrom: emcSkipFrom, skipTo: emcSkipTo, carry: emcCarry, leg: emcLeg, hedgeOn: emcHedgeOn, hedgeMax: emcHedgeMax, hedgeSynth: emcHedgeSynth })); } catch { /* ignore */ }
   }, [emcSpotTf, emcOptTf, emcFast, emcSlow, emcOptCheck, emcDir, emcSelMin, emcSelMax, emcSelPick, emcFill, emcOptMinBars, emcOptWarm, emcSl, emcTp, emcTrailOn, emcTrailTrig, emcTrailGap, emcXover, emcCutoff, emcEod, emcMaxDay, emcMaxLoss, emcLots, emcLotSize, emcSkipExpiry, emcDteMult, emcGapCross, emcSkipFrom, emcSkipTo, emcCarry, emcLeg, emcHedgeOn, emcHedgeMax, emcHedgeSynth]);   /* ── EMC_SELL_20261012 ── */   // ── EMC_V1_BLACKOUT_20261011 ── ── EMC_CARRY_20261012 ──   // ── EMC_V1_FIX1_20261011 ──
   // ── EMC_V1_20261011 END ──
+  // ── IC3_BACKTEST_20261205 BEGIN ── one state object (buildConfig dep: ic3)
+  const isIC3 = strategyId === "IC_V3";
+  const [ic3, setIc3] = useState(ic3Saved);
+  const setIc3F = useCallback((k, v) => setIc3((p) => ({ ...p, [k]: v })), []);
+  useEffect(() => {
+    try { localStorage.setItem(IC3_LS_KEY, JSON.stringify(ic3)); } catch { /* ignore */ }
+  }, [ic3]);
+  // ── IC3_BACKTEST_20261205 END ──
   const [orbOrbMin, setOrbOrbMin] = useState(orbSaved.orbMin ?? 90);
   // ── FVG_V1_20260916 BEGIN ── Fair Value Gap / Inverse FVG ("Fissure").
   // 5m SPOT displacement gaps, 1m rejection-close retest entry, ATM weekly
@@ -2285,6 +2308,18 @@ export default function Backtest() {
         lots: Number(stfcLots) || 1, lot_size: Number(stfcLotSize) || 0,
         skip_expiry_day: !!stfcSkipExpiry,
         dte_lot_mult: stfcDteMult || "",
+      };
+    }
+    if (sid === "IC_V3") {
+      // ── IC3_BACKTEST_20261205 ── entry_days + check_time = describeConfig key
+      const leg = (id, opt, cap, lots, sl) => ({ id, action: "SELL", opt_type: opt,
+        lots: Number(lots) || 0, premium_max: Number(cap) || 0, sl_val: Number(sl) || 0,
+        sl_mode: ic3.slMode === "pts" ? "pts" : "pct" });
+      return {
+        entry_time: ic3.entryTime, check_time: ic3.checkTime,
+        expiry_exit_time: ic3.expiryExitTime || ic3.checkTime,
+        entry_days: Math.max(1, Number(ic3.entryDays) || 3),
+        legs: [leg("L1", "CE", ic3.ceCap, ic3.ceLots, ic3.ceSl), leg("L2", "PE", ic3.peCap, ic3.peLots, ic3.peSl)],
       };
     }
     if (sid === "EMC_V1") {
@@ -2791,6 +2826,7 @@ export default function Backtest() {
       haTargetOverride, haTargetPoints, haMaxTradesPerSide, tpHoldExtra, haConds,
       maxTradesDay,   // ── HA_DAILY_CAP ── stale-closure rule
       icEntryTime, icExitTime, icLegs, icWingMode, icSkewMult,
+      ic3,   // ── IC3_BACKTEST_20261205 ── stale-closure rule
       icNextOpenTime, icExpiryExitTime, icAdjustOn, icAdjustDelay, icAdjust, icAdjustOnly,   // ── IC_V2 ──
       icWorkers, icMinEntryIv, icShortTpSkipExp, icAdjFill, icExpiryContract, icHedgeFlat,   // ── IC2_HEDGE_FLAT_20261117 ── ── IC2_EXPIRY_NEXT_20261103 ── ── IC_PARALLEL / IC_MIN_ENTRY_IV / IC2_SHORT_TP_SKIP_EXP_20261015 / IC_ADJ_FILL_OPEN_20261101 ── stale-closure rule: buildConfig reads them, so they land here
       tsgBankTarget, tsgBankMode, tsgBankMax, tsgBankCutoff, tsgDteMult,   // ── TSG_BANK_20260911 / DTE_LOT_MULT_20260911 ── stale-closure rule
@@ -3154,7 +3190,7 @@ export default function Backtest() {
     if (!trades.length) { setCsvMsg({ kind: "err", text: "Nothing to export yet — run a backtest first." }); return; }
     setCsvMsg({ kind: "info", text: "Preparing CSV…" });
     try {
-      const csv = buildCsv(trades, summary, metrics, resultStrategy, resultConfig, summary?.diag_cbo || summary?.diag_brk || summary?.diag_stfc || summary?.diag_fvg || summary?.diag_emc || summary?.diag_vet || summary?.diag_tma2);   /* TMA_V2 diag in the CSV — kept by TMA2_EXPERIMENTS_REVERT_20261016 */   /* ── VET_HEDGE_FIX_20261012 ── VET diag (wing counters) in the CSV */   // ── EMC_V1_20261011 ──   // ── CBO_PARAMS_EXPORT_20260830 ── ── BRK_V1_UI_20260830 ── ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ──
+      const csv = buildCsv(trades, summary, metrics, resultStrategy, resultConfig, summary?.diag_cbo || summary?.diag_brk || summary?.diag_stfc || summary?.diag_fvg || summary?.diag_emc || summary?.diag_vet || summary?.diag_tma2 || summary?.diag_ic3);   /* ── IC3_BACKTEST_20261205 ── */   /* TMA_V2 diag in the CSV — kept by TMA2_EXPERIMENTS_REVERT_20261016 */   /* ── VET_HEDGE_FIX_20261012 ── VET diag (wing counters) in the CSV */   // ── EMC_V1_20261011 ──   // ── CBO_PARAMS_EXPORT_20260830 ── ── BRK_V1_UI_20260830 ── ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ──
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const safe = (x) => String(x || "").replace(/[^0-9A-Za-z_-]/g, "");
@@ -3238,7 +3274,9 @@ export default function Backtest() {
       <h1 style={{ margin: 0, fontSize: 26, fontWeight: 700 }}>Backtest</h1>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
         <p style={{ margin: "4px 0 16px", fontSize: 12, color: colors.text.muted }}>
-            { isEMC   /* ── EMC_V1_20261011 ── */
+            { isIC3   /* ── IC3_BACKTEST_20261205 ── */
+            ? `IC_V3 · NIFTY · SHORT STRANGLE BUILT OVER THE CYCLE (backtest only) · sell CE ≤₹${ic3.ceCap} + PE ≤₹${ic3.peCap} at ${ic3.entryTime} on the first ${ic3.entryDays} trading days after expiry · SL +${ic3.ceSl}${ic3.slMode === "pts" ? " pts" : "%"} · ${ic3.checkTime} daily: close every leg in loss · expiry day: close all at ${ic3.expiryExitTime}`
+            : isEMC   /* ── EMC_V1_20261011 ── */
             ? `EMC_V1${emcLeg === "SELL" ? ` · SELL ${emcHedgeOn ? `+ wing ≤₹${emcHedgeMax}` : "(naked)"} — up sells PE, down sells CE` : ""} · NIFTY spot ${emcSpotTf}m EMA${emcFast}/${emcSlow} cross (candle close) → weekly ${emcDir === "BOTH" ? "CE/PE" : emcDir} ₹${emcSelMin}–₹${emcSelMax} (${emcSelPick}) → bought on its own ${emcOptTf}m EMA${emcFast}/${emcSlow} alignment (${emcOptCheck === "intrabar" ? "intrabar" : "candle close"}) · SL ${Number(emcSl) > 0 ? emcSl : "off"} / TP ${Number(emcTp) > 0 ? emcTp : "off"} pts${emcTrailOn ? ` · trail ${emcTrailGap}` : ""}${emcXover ? " · opposite-cross exit" : ""}${emcGapCross ? "" : " · gap crosses ignored"}${emcSkipFrom && emcSkipTo ? ` · no arming ${emcSkipFrom}–${emcSkipTo}` : ""} · entries < ${emcCutoff} · ${emcCarry ? "carry overnight (EOD only on expiry day)" : `EOD ${emcEod}`}`
             : isVET
             ? `VET_V1 · ${vetUnderlying} spot signals @ ${vetTf}m (EMA${vetEma1}/${vetEma2} + SMA${vetTrendLen} ± ATR${vetTrendLen}×${vetRangeLen} regime channel; inside the channel the trend reads FLAT and an open position is HELD, not closed) · option BUYING ${vetStrikeSel === "premium" ? `highest premium <${vetPremMax}` : `ATM${Number(vetAtmOffset) ? (Number(vetAtmOffset) > 0 ? `+${vetAtmOffset}` : vetAtmOffset) : ""}`} · ${vetDir === "BOTH" ? "long CE on up-trend, long PE on down-trend" : vetDir === "LONG" ? "CE only" : "PE only"} · ${vetEodSquare ? `squared daily at ${vetExitTime}` : "CARRIES OVERNIGHT"} · ${vetRollover ? `rolls at ${vetRollTime} on expiry day` : "exits on expiry day"}${Number(vetSlPct) > 0 ? ` · SL ${vetSlPct}%` : ""}${Number(vetTpPct) > 0 ? ` · TP ${vetTpPct}%` : ""}`
@@ -3519,6 +3557,7 @@ export default function Backtest() {
           { id: "HA_V1", label: "HA V1", sub: "heikin ashi" },
           { id: "IC_V1", label: "IC V1", sub: "iron condor" },
           { id: "IC_V2", label: "IC V2", sub: "condor + adj" },   // ── IC_V2 ──
+          { id: "IC_V3", label: "IC V3", sub: "3-day strangle" },   // ── IC3_BACKTEST_20261205 ──
           { id: "TSG_V1", label: "TSG V1", sub: "time strangle" },   // ── TSG_V1 ──
           { id: "GC_V1", label: "GC V1", sub: "first-candle retest" },   // ── GC_V1 ──
           { id: "TMA_V1", label: "TMA V1", sub: "3-EMA cross" },   // ── TMA_V1 ──
@@ -3562,13 +3601,13 @@ export default function Backtest() {
               full-width sub-section at the bottom of this grid */}
           {/* ── IC_V1 ── hidden for IC (and TSG): the premium caps live PER
               LEG in the grid below; a shared band here would be a dead knob */}
-          {!isIC && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
+          {!isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
             <>
               <Field label="Premium min"><input type="number" style={inputStyle} value={premiumMin} onChange={(e) => setPremiumMin(e.target.value)} /></Field>
               <Field label="Premium max"><input type="number" style={inputStyle} value={premiumMax} onChange={(e) => setPremiumMax(e.target.value)} /></Field>
             </>
           )}
-          {!isV5 && !isHA && !isIC && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
+          {!isV5 && !isHA && !isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
             <>
               <Field label="Risk:Reward"><input type="number" step="0.1" style={inputStyle} value={rr} onChange={(e) => setRr(e.target.value)} /></Field>
               <Field label="Min SL pts"><input type="number" style={inputStyle} value={minSl} onChange={(e) => setMinSl(e.target.value)} /></Field>
@@ -5035,6 +5074,48 @@ export default function Backtest() {
             </div>
             /* ── EMC_V1_20261011 END ── */
           )}
+          {isIC3 && (
+            /* ── IC3_BACKTEST_20261205 BEGIN ── IC_V3 ("Ionic"), backtest only */
+            <div style={{ gridColumn: "1 / -1", marginTop: 8 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: spacing.md, marginBottom: spacing.md }}>
+                <Field label="Entry time"><input type="text" style={inputStyle} value={ic3.entryTime} onChange={(e) => setIc3F("entryTime", e.target.value)} title="HH:MM. Fills at the close of the candle ending at this time (09:18 = the 09:17 close), as IC V1/V2." /></Field>
+                <Field label="Entry days after expiry"><input type="number" min="1" max="5" style={inputStyle} value={ic3.entryDays} onChange={(e) => setIc3F("entryDays", Number(e.target.value))} title="Trading days counted from the day after the weekly expiry. 3 with a Tuesday expiry = Wed, Thu, Fri. Never on the expiry day." /></Field>
+                <Field label="Daily loss check"><input type="text" style={inputStyle} value={ic3.checkTime} onChange={(e) => setIc3F("checkTime", e.target.value)} title="HH:MM. Every trading day, each open leg whose premium is above its own entry (in loss) is closed at this minute's mark (close of the candle before it)." /></Field>
+                <Field label="Expiry-day close"><input type="text" style={inputStyle} value={ic3.expiryExitTime} onChange={(e) => setIc3F("expiryExitTime", e.target.value)} title="HH:MM. On the expiry day every open leg is closed here, winners too." /></Field>
+                <Field label="SL unit">
+                  <select style={inputStyle} value={ic3.slMode} onChange={(e) => setIc3F("slMode", e.target.value)}>
+                    <option value="pct">% of entry</option>
+                    <option value="pts">points</option>
+                  </select>
+                </Field>
+              </div>
+              <table style={{ borderCollapse: "collapse", fontSize: 12 }}>
+                <thead>
+                  <tr>
+                    {["Leg", "Lots", "Premium ≤", "SL"].map((h) => (
+                      <th key={h} style={{ padding: "4px 8px", textAlign: "left", fontSize: 10, color: colors.text.muted, textTransform: "uppercase", letterSpacing: 0.4 }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {[["L1 SELL CE", "ce"], ["L2 SELL PE", "pe"]].map(([lbl, k]) => (
+                    <tr key={k}>
+                      <td style={{ padding: "3px 8px", fontWeight: 700, color: colors.loss, whiteSpace: "nowrap" }}>{lbl}</td>
+                      <td style={{ padding: "3px 8px" }}><input type="number" min="0" style={{ ...inputStyle, width: 64 }} value={ic3[k + "Lots"]} onChange={(e) => setIc3F(k + "Lots", Number(e.target.value))} /></td>
+                      <td style={{ padding: "3px 8px" }}><input type="number" min="0" style={{ ...inputStyle, width: 76 }} value={ic3[k + "Cap"]} onChange={(e) => setIc3F(k + "Cap", Number(e.target.value))} /></td>
+                      <td style={{ padding: "3px 8px" }}><input type="number" min="0" style={{ ...inputStyle, width: 70 }} value={ic3[k + "Sl"]} onChange={(e) => setIc3F(k + "Sl", Number(e.target.value))} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div style={{ marginTop: 8, fontSize: 11, color: colors.text.muted, lineHeight: 1.5, maxWidth: 760 }}>
+                Each entry day sells a fresh CE and PE (tagged D1·, D2·, D3·) at the highest premium ≤ the cap; earlier legs keep running.
+                A stop closes only that leg and nothing re-opens. At the daily check every leg in loss against its own entry is closed;
+                the rest carry overnight with their stops live. Real candles only: a day with no strike ≤ cap enters nothing.
+              </div>
+            </div>
+            /* ── IC3_BACKTEST_20261205 END ── */
+          )}
           {isFVG && (
             /* ── FVG_V1_20260916 BEGIN ── FVG / IFVG retest ("Fissure").
                Shared premium/RR/session/lots fields are HIDDEN for FVG —
@@ -5458,7 +5539,7 @@ export default function Backtest() {
               ONLY strategies that don't. Historical note: these were once
               wrongly wrapped in isWick, and the hidden fields kept feeding
               stale localStorage values into every other config. */}
-          {!isIC && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
+          {!isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
             <>
               <Field label="Session start"><input type="text" style={inputStyle} value={sessStart} onChange={(e) => setSessStart(e.target.value)} /></Field>
               <Field label="Session end"><input type="text" style={inputStyle} value={sessEnd} onChange={(e) => setSessEnd(e.target.value)} /></Field>
