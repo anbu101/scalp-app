@@ -24,18 +24,30 @@
 #                      (the nearest listed strike at least that far).
 #           "premium": the highest premium <= hedge_premium_max further OTM.
 #   EXIT    the expiry session of that weekly at exit_time, or earlier on the
-#           optional SL / TP on the NET spread value (sold - hedge), checked
-#           on 1-minute closes:
-#             SL  value >= credit + sl_val      (pts)  or credit x (1 + sl/100) (pct)
-#             TP  value <= credit - tp_val      (pts)  or credit x (1 - tp/100) (pct)
+#           optional SL / TP — ── EXS_IC2_SLTP_20261205 ── IC2 style, on the
+#           SOLD leg's own premium (ic_v1_engine.sl_price / tp_price):
+#             SL  entry + sl_val (pts)  or entry x (1 + sl/100) (pct)
+#             TP  entry - tp_val (pts)  or entry x (1 - tp/100) (pct), floor 0.05
+#           triggered on the 1-minute HIGH (SL) / LOW (TP) and filled AT the
+#           level (ic_v1_engine._eval_candle); a candle that opens beyond the
+#           level after the entry session (overnight gap) fills at its OPEN, as
+#           IC2's carried legs. SL and TP in one candle → SL, flagged ambiguous.
+#           The hedge is then sold at the next minute's OPEN (IC2 HEDGE_FLAT).
 #
-# PURE MODULE: no app imports, no DB, no I/O (test_exs_engine.py).
+# PURE MODULE: no DB, no I/O (test_exs_engine.py); the only import is IC's
+# pure ic_v1_engine, so the SL / TP rules are IC2's own code.
 # Candle convention (IC): a candle stamped ts covers [ts, ts+60); the price
 # "at HH:MM" is the close of the candle stamped HH:MM-1.
 
 from __future__ import annotations
 
+import math
 from typing import Dict, List, Optional, Tuple
+
+try:   # ── EXS_IC2_SLTP_20261205 ──
+    from app.backtest.ic.ic_v1_engine import sl_price, tp_price, _eval_candle
+except ImportError:  # standalone test harness
+    from ic_v1_engine import sl_price, tp_price, _eval_candle  # type: ignore
 
 PRICE_FLOOR = 0.05
 MODES = ("red_ce", "always_ce", "red_ce_green_pe", "green_pe", "always_pe")
@@ -116,17 +128,45 @@ def pick_hedge(ladder: List[Tuple[float, str, float]], side: str, sell_strike: f
     return min(need, key=lambda x: (abs(x[0] - sell_strike), x[1]))
 
 
-def levels(credit: float, sl_val: float, sl_mode: str, tp_val: float,
-           tp_mode: str) -> Tuple[Optional[float], Optional[float]]:
-    """(sl_value, tp_value) on the net spread value. 0 / None = off."""
-    sl = tp = None
-    if sl_val and sl_val > 0:
-        sl = credit * (1 + sl_val / 100.0) if sl_mode == "pct" else credit + sl_val
-    if tp_val and tp_val > 0:
-        tp = credit * (1 - tp_val / 100.0) if tp_mode == "pct" else credit - tp_val
-        if tp < 0:
-            tp = None          # a target below zero can never be reached
-    return sl, tp
+# ── EXS_SYNTH_HEDGE_20261205 ── where a points-mode wing sits when the corpus
+# has no strike that far out: exactly `width` beyond the sold strike, pushed
+# outward onto the strike grid.
+def points_wing_strike(side: str, sell_strike: float, width: float,
+                       step: float = 50.0) -> float:
+    if side == "CE":
+        return math.ceil((float(sell_strike) + float(width)) / step - 1e-9) * step
+    return math.floor((float(sell_strike) - float(width)) / step + 1e-9) * step
+
+
+def short_levels(entry: float, sl_val: float, sl_mode: str, tp_val: float,
+                 tp_mode: str) -> Tuple[Optional[float], Optional[float]]:
+    """── EXS_IC2_SLTP_20261205 ── (sl, tp) premium levels for the SOLD leg,
+    IC2's own sl_price / tp_price. 0 / None = off."""
+    return (sl_price("SELL", float(entry), float(sl_val or 0), sl_mode),
+            tp_price("SELL", float(entry), float(tp_val or 0), tp_mode))
+
+
+def scan_short(candles: List[dict], start_ts: int, end_ts: int, sl: Optional[float],
+               tp: Optional[float], gap_from_ts: int) -> Optional[dict]:
+    """── EXS_IC2_SLTP_20261205 ── first candle (start_ts <= ts < end_ts) whose
+    HIGH reaches sl or LOW reaches tp, judged by IC2's _eval_candle. Candles
+    from gap_from_ts on may fill at their OPEN when they open beyond the level
+    (IC2's carried-leg gap rule). → {"hit", "ts", "fill", "ambiguous", "gap"}
+    or None. SL outranks TP in the same candle (ambiguous = True), as IC2."""
+    if sl is None and tp is None:
+        return None
+    for cd in sorted(candles, key=lambda c: int(c["ts"])):
+        ts = int(cd["ts"])
+        if ts < start_ts or ts >= end_ts:
+            continue
+        hit_sl, sl_fill, hit_tp, tp_fill = _eval_candle("SELL", cd, sl, tp, ts >= gap_from_ts)
+        if hit_sl:
+            return {"hit": "SL", "ts": ts, "fill": float(sl_fill), "ambiguous": bool(hit_tp),
+                    "gap": float(sl_fill) != float(sl)}
+        if hit_tp:
+            return {"hit": "TP", "ts": ts, "fill": float(tp_fill), "ambiguous": False,
+                    "gap": float(tp_fill) != float(tp)}
+    return None
 
 
 def bounded(value: float, width: float) -> float:

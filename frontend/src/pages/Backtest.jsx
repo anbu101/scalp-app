@@ -750,10 +750,11 @@ export function describeConfig(cfg) {
     const M = { red_ce: "A RED→CE", always_ce: "B every week CE", red_ce_green_pe: "C RED→CE, GREEN→PE", green_pe: "D GREEN→PE", always_pe: "E every week PE" };
     add("Mode", M[cfg.mode] || cfg.mode);
     add("Sell", cfg.strike_selection === "premium" ? `highest premium ≤${cfg.premium_max}` : `ATM${Number(cfg.atm_offset) > 0 ? "+" : ""}${Number(cfg.atm_offset) ? cfg.atm_offset : ""}`);
-    add("Hedge", cfg.hedge_mode === "premium" ? `≤₹${cfg.hedge_premium_max} further OTM` : `${cfg.hedge_width} pts further OTM`);
+    add("Hedge", (cfg.hedge_mode === "premium" ? `≤₹${cfg.hedge_premium_max} further OTM` : `${cfg.hedge_width} pts further OTM`)
+      + (cfg.hedge_synth_enabled === false ? " (real only)" : ""));   // ── EXS_SYNTH_HEDGE_20261205 ──
     add("Exit", `expiry day ${cfg.exit_time || "15:15"}`);
-    if (Number(cfg.sl_val) > 0) add("SL", `${cfg.sl_val}${cfg.sl_mode === "pct" ? "% of credit" : " pts"} (spread)`);
-    if (Number(cfg.tp_val) > 0) add("TP", `${cfg.tp_val}${cfg.tp_mode === "pct" ? "% of credit" : " pts"} (spread)`);
+    if (Number(cfg.sl_val) > 0) add("SL", `${cfg.sl_val}${cfg.sl_mode === "pct" ? "%" : " pts"} (sold leg)`);   // ── EXS_IC2_SLTP_20261205 ──
+    if (Number(cfg.tp_val) > 0) add("TP", `${cfg.tp_val}${cfg.tp_mode === "pct" ? "%" : " pts"} (sold leg)`);
     if (cfg.signal_source === "1m") add("Signal", "1m corpus open/close");
   }
   if (Array.isArray(cfg.legs)) {
@@ -1309,8 +1310,8 @@ function loadIc3Params() {
 // ── EXS_BACKTEST_20261205 BEGIN ── EXS_V1 ("Exodus"), backtest only. Own LS key.
 const EXS_LS_KEY = "scalp_backtest_exs";
 const EXS_DEFAULTS = { mode: "red_ce", entryTime: "09:18", exitTime: "15:15", strikeSel: "atm", atmOffset: 2,
-  premiumMax: 100, hedgeMode: "points", hedgeWidth: 300, hedgePremiumMax: 20, slVal: 0, slMode: "pts",
-  tpVal: 0, tpMode: "pts", lots: 1, signalSource: "official" };
+  premiumMax: 100, hedgeMode: "points", hedgeWidth: 300, hedgePremiumMax: 20, slVal: 0, slMode: "pct",
+  tpVal: 0, tpMode: "pct", lots: 1, signalSource: "official", hedgeSynth: true };   // ── EXS_SYNTH_HEDGE_20261205 ──
 function loadExsParams() {
   try { return { ...EXS_DEFAULTS, ...(JSON.parse(localStorage.getItem(EXS_LS_KEY)) || {}) }; } catch { return { ...EXS_DEFAULTS }; }
 }
@@ -2347,6 +2348,7 @@ export default function Backtest() {
         atm_offset: Number(exs.atmOffset) || 0, premium_max: Number(exs.premiumMax) || 0,
         hedge_mode: exs.hedgeMode === "premium" ? "premium" : "points",
         hedge_width: Number(exs.hedgeWidth) || 0, hedge_premium_max: Number(exs.hedgePremiumMax) || 0,
+        hedge_synth_enabled: exs.hedgeSynth !== false,   // ── EXS_SYNTH_HEDGE_20261205 ──
         sl_val: Number(exs.slVal) || 0, sl_mode: exs.slMode === "pct" ? "pct" : "pts",
         tp_val: Number(exs.tpVal) || 0, tp_mode: exs.tpMode === "pct" ? "pct" : "pts",
         lots: Math.max(1, Number(exs.lots) || 1),
@@ -3319,7 +3321,7 @@ export default function Backtest() {
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
         <p style={{ margin: "4px 0 16px", fontSize: 12, color: colors.text.muted }}>
             { isEXS   /* ── EXS_BACKTEST_20261205 ── */
-            ? `EXS_V1 · NIFTY · EXPIRY-SIGNAL CREDIT SPREAD (backtest only) · mode ${({ red_ce: "A: RED expiry → sell CE", always_ce: "B: sell CE every week", red_ce_green_pe: "C: RED → CE, GREEN → PE", green_pe: "D: GREEN expiry → sell PE", always_pe: "E: sell PE every week" })[exs.mode] || exs.mode} · next day ${exs.entryTime}: sell ${exs.strikeSel === "premium" ? `highest premium ≤₹${exs.premiumMax}` : `ATM${Number(exs.atmOffset) > 0 ? "+" : ""}${Number(exs.atmOffset) ? exs.atmOffset : ""}`} + buy hedge ${exs.hedgeMode === "premium" ? `≤₹${exs.hedgePremiumMax}` : `${exs.hedgeWidth} pts`} further OTM · hold to the next expiry ${exs.exitTime}${Number(exs.slVal) > 0 ? ` · SL ${exs.slVal}${exs.slMode === "pct" ? "% of credit" : " pts"}` : ""}${Number(exs.tpVal) > 0 ? ` · TP ${exs.tpVal}${exs.tpMode === "pct" ? "% of credit" : " pts"}` : ""}`
+            ? `EXS_V1 · NIFTY · EXPIRY-SIGNAL CREDIT SPREAD (backtest only) · mode ${({ red_ce: "A: RED expiry → sell CE", always_ce: "B: sell CE every week", red_ce_green_pe: "C: RED → CE, GREEN → PE", green_pe: "D: GREEN expiry → sell PE", always_pe: "E: sell PE every week" })[exs.mode] || exs.mode} · next day ${exs.entryTime}: sell ${exs.strikeSel === "premium" ? `highest premium ≤₹${exs.premiumMax}` : `ATM${Number(exs.atmOffset) > 0 ? "+" : ""}${Number(exs.atmOffset) ? exs.atmOffset : ""}`} + buy hedge ${exs.hedgeMode === "premium" ? `≤₹${exs.hedgePremiumMax}` : `${exs.hedgeWidth} pts`} further OTM${exs.hedgeSynth === false ? " (real only)" : " (model-priced if none real)"} · hold to the next expiry ${exs.exitTime}${Number(exs.slVal) > 0 ? ` · SL ${exs.slVal}${exs.slMode === "pct" ? "% of the sold premium" : " pts on the sold premium"}` : ""}${Number(exs.tpVal) > 0 ? ` · TP ${exs.tpVal}${exs.tpMode === "pct" ? "% of the sold premium" : " pts on the sold premium"}` : ""}`
             : isIC3   /* ── IC3_BACKTEST_20261205 ── */
             ? `IC_V3 · NIFTY · SHORT STRANGLE BUILT OVER THE CYCLE (backtest only) · sell CE ≤₹${ic3.ceCap} + PE ≤₹${ic3.peCap} at ${ic3.entryTime} on the first ${ic3.entryDays} trading days after expiry · SL +${ic3.ceSl}${ic3.slMode === "pts" ? " pts" : "%"} · ${ic3.checkTime} daily: close every leg in loss · expiry day: close all at ${ic3.expiryExitTime}`
             : isEMC   /* ── EMC_V1_20261011 ── */
@@ -5203,29 +5205,34 @@ export default function Backtest() {
                   </select>
                 </Field>
                 {exs.hedgeMode === "premium"
-                  ? <Field label="Hedge premium ≤"><input type="number" min="0" style={inputStyle} value={exs.hedgePremiumMax} onChange={(e) => setExsF("hedgePremiumMax", Number(e.target.value))} title="The highest premium at or below this among strikes further OTM than the sold one." /></Field>
-                  : <Field label="Hedge width (pts)"><input type="number" min="50" step="50" style={inputStyle} value={exs.hedgeWidth} onChange={(e) => setExsF("hedgeWidth", Number(e.target.value))} title="The nearest listed strike at least this far further OTM than the sold one. The corpus stores about ATM ±500, so keep sell offset + width within that." /></Field>}
+                  ? <Field label="Hedge premium ≤"><input type="number" min="0" style={inputStyle} value={exs.hedgePremiumMax} onChange={(e) => setExsF("hedgePremiumMax", Number(e.target.value))} title="The dearest strike at or below this further OTM than the sold one (as VET). The corpus stores about ATM ±500, so a cheap wing is often not in it: see Model-priced wing." /></Field>
+                  : <Field label="Hedge width (pts)"><input type="number" min="50" step="50" style={inputStyle} value={exs.hedgeWidth} onChange={(e) => setExsF("hedgeWidth", Number(e.target.value))} title="The nearest listed strike at least this far further OTM than the sold one. Past the corpus (about ATM ±500) the wing is model-priced at exactly this width when Model-priced wing is on." /></Field>}
+                <Field label="Model-priced wing">
+                  <select style={inputStyle} value={exs.hedgeSynth === false ? "0" : "1"} onChange={(e) => setExsF("hedgeSynth", e.target.value === "1")} title="As VET / TMA V2 / IC: when no real strike fits, price the wing with Black–Scholes at the IV implied off the cheapest real strike (rows SYN-, flagged synthetic; diag hedge_synth_pnl_gross shows the modelled share). off = no real hedge → that week is skipped.">
+                    <option value="1">on (VET / TMA convention)</option><option value="0">off (real prints only)</option>
+                  </select>
+                </Field>
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: spacing.md, marginBottom: spacing.md }}>
-                <Field label="SL (0 = off)"><input type="number" min="0" style={inputStyle} value={exs.slVal} onChange={(e) => setExsF("slVal", Number(e.target.value))} title="On the NET spread (sold − hedge), checked on 1-minute closes: exit when it rises this much above the credit." /></Field>
+                <Field label="SL (0 = off)"><input type="number" min="0" style={inputStyle} value={exs.slVal} onChange={(e) => setExsF("slVal", Number(e.target.value))} title="IC2 style, on the SOLD leg's premium: exit when its 1-minute high reaches entry + SL (points, or % of the entry premium). Fills at the level; a candle that opens beyond it after an overnight gap fills at the open. The hedge is sold at the next minute's open." /></Field>
                 <Field label="SL unit">
                   <select style={inputStyle} value={exs.slMode} onChange={(e) => setExsF("slMode", e.target.value)}>
                     <option value="pts">points</option>
-                    <option value="pct">% of credit</option>
+                    <option value="pct">% of premium</option>
                   </select>
                 </Field>
-                <Field label="TP (0 = off)"><input type="number" min="0" style={inputStyle} value={exs.tpVal} onChange={(e) => setExsF("tpVal", Number(e.target.value))} title="On the NET spread: exit when it falls this much below the credit." /></Field>
+                <Field label="TP (0 = off)"><input type="number" min="0" style={inputStyle} value={exs.tpVal} onChange={(e) => setExsF("tpVal", Number(e.target.value))} title="IC2 style, on the SOLD leg's premium: exit when its 1-minute low reaches entry − TP (points, or % of the entry premium). SL wins if one candle touches both (flagged ambiguous)." /></Field>
                 <Field label="TP unit">
                   <select style={inputStyle} value={exs.tpMode} onChange={(e) => setExsF("tpMode", e.target.value)}>
                     <option value="pts">points</option>
-                    <option value="pct">% of credit</option>
+                    <option value="pct">% of premium</option>
                   </select>
                 </Field>
               </div>
               <div style={{ fontSize: 11, color: colors.text.muted, lineHeight: 1.5, maxWidth: 760 }}>
                 One spread per weekly cycle. The signal is NIFTY&apos;s close vs open on the expiry day (RED / GREEN). The next trading day at the entry time
                 it sells the chosen strike of the next weekly and buys the hedge further OTM on the same side, then holds to that weekly&apos;s expiry day.
-                Trades show as two rows (tags A·RED·S and A·RED·H); the summary counts spreads. Real candles only: a cycle with no strike or hedge enters nothing.
+                Trades show as two rows (tags A·RED·S and A·RED·H); the summary counts spreads. SL / TP work as IC2: on the sold leg&apos;s premium, and the hedge is sold at the next minute&apos;s open when the sold leg exits.
               </div>
             </div>
             /* ── EXS_BACKTEST_20261205 END ── */

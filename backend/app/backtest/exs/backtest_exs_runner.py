@@ -11,12 +11,32 @@
 #   * Signal = the OFFICIAL NIFTY open/close of the expiry session
 #     (exs_daily_ohlc.py). A day missing there falls back to the 1m SPOT corpus
 #     (09:15 open, last close) and is counted (signal_from_1m).
-#   * Real candles only. A cycle whose sold or hedge strike has no price at the
-#     entry minute enters nothing (counted).
+#   * The sold leg is always a real print; a cycle whose sold strike has no
+#     price at the entry minute enters nothing (counted).
+#   * ── EXS_SYNTH_HEDGE_20261205 ── the hedge follows the VET / TMA V2 / IC
+#     convention: a REAL strike first (premium mode: the dearest further-OTM
+#     strike at or under the cap; points mode: the nearest listed strike at
+#     least `width` out). When the corpus has none — a cheap wing is exactly the
+#     contract that is not stored — a wing is MODEL-PRICED with the IC synthetic
+#     primitives (ic_synth_wing): IV implied off the cheapest real strike on that
+#     side at the entry minute, strikes walked out from beyond the real band
+#     (premium mode) or set at sold ± width (points mode). It is marked every
+#     minute off the 1m SPOT close at that entry IV (TMA V2's convention) so the
+#     net-spread SL / TP still sees it. Rows carry a SYN- symbol and
+#     synthetic=True; diag hedge_synth / hedge_synth_pnl_gross show how much of a
+#     run is modelled. hedge_synth_enabled = False restores "no real hedge → no
+#     trade" (counted skipped_no_hedge).
 #   * The corpus holds about ATM ±500 points. A leg that drifts out of it goes
 #     dark: SL/TP checks carry its last close, and the spread value is held in
 #     0..width. At the expiry exit a leg with no print in the last
 #     stale_minutes is valued at intrinsic off the NIFTY spot (dark_marks).
+#   * ── EXS_IC2_SLTP_20261205 ── SL / TP are IC2's, on the SOLD leg's premium
+#     (exs_engine.short_levels / scan_short → ic_v1_engine): touched on the 1m
+#     high / low, filled at the level (an overnight-gap open fills at the
+#     open), SL before TP in one candle (ambiguous). The hedge is then sold at
+#     the next minute's OPEN (reason HEDGE_FLAT); a real hedge with no candle
+#     left before the exit window ends is booked at its last close
+#     (hedge_flat_stale), a modelled one is priced off spot at that minute.
 #   * Lot size is fixed (default 65) as IC V1/V2/V3; lot compounding (Backtest
 #     form) sizes each new spread.
 
@@ -30,14 +50,16 @@ from typing import Callable, Dict, List, Optional
 try:
     from app.backtest.exs.exs_engine import (
         MODES, MODE_LETTER, signal_of, side_for, pick_atm, pick_premium,
-        pick_hedge, levels, walk, settle_pair, intrinsic, short_pnl, long_pnl,
+        pick_hedge, short_levels, scan_short, walk, settle_pair, intrinsic, short_pnl, long_pnl,
+        points_wing_strike,
     )
     from app.backtest.exs.exs_daily_ohlc import OFFICIAL_OC
     from app.backtest.ic3.ic3_engine import cycle_position, expiry_session, entry_close
 except ImportError:  # standalone test harness
     from exs_engine import (  # type: ignore
         MODES, MODE_LETTER, signal_of, side_for, pick_atm, pick_premium,
-        pick_hedge, levels, walk, settle_pair, intrinsic, short_pnl, long_pnl,
+        pick_hedge, short_levels, scan_short, walk, settle_pair, intrinsic, short_pnl, long_pnl,
+        points_wing_strike,
     )
     from exs_daily_ohlc import OFFICIAL_OC  # type: ignore
     from ic3_engine import cycle_position, expiry_session, entry_close  # type: ignore
@@ -55,8 +77,10 @@ DEFAULTS = {
     "hedge_mode": "points",        # points | premium
     "hedge_width": 300.0,          # points mode: at least this far further OTM
     "hedge_premium_max": 20.0,     # premium mode: highest premium <= this, further OTM
-    "sl_val": 0.0, "sl_mode": "pts",   # on the net spread; 0 = off
-    "tp_val": 0.0, "tp_mode": "pts",
+    "hedge_synth_enabled": True,   # no real hedge → model-priced wing (VET / TMA V2 / IC)
+    "hedge_skew_mult": 1.0,        # × the modelled wing premium (IC's skew knob)
+    "sl_val": 0.0, "sl_mode": "pct",   # IC2: on the SOLD leg's premium; 0 = off
+    "tp_val": 0.0, "tp_mode": "pct",
     "lots": 1, "lot_size": 65,
     "signal_source": "official",   # official (falls back to 1m per day) | 1m
     "stale_minutes": 15,
@@ -93,6 +117,9 @@ def merge_cfg(cfg: Optional[dict]) -> dict:
         out[k] = int(float(out[k]))
     for k in ("premium_max", "hedge_width", "hedge_premium_max", "sl_val", "tp_val"):
         out[k] = float(out[k])
+    out["hedge_synth_enabled"] = str(out["hedge_synth_enabled"]).strip().lower() not in (
+        "false", "0", "off", "no")
+    out["hedge_skew_mult"] = max(0.1, float(out["hedge_skew_mult"] or 1.0))
     out["entry_time"], out["exit_time"] = str(out["entry_time"]), str(out["exit_time"])
     return out
 
@@ -124,7 +151,7 @@ def summarize(spreads: List[dict], diag: dict) -> dict:
         "total_charges": round(sum(sp["charges"] for sp in spreads), 2),
         "net_pnl": round(sum(nets), 2),
         "max_drawdown": round(mdd, 2),
-        "ambiguous_fills": 0,
+        "ambiguous_fills": sum(1 for sp in spreads if sp.get("ambiguous")),
         "legs": 2 * len(spreads),
         "diag_exs": diag,
     }
@@ -138,6 +165,9 @@ def run_exs_backtest(*, db_path: str, strategy_id: str = STRATEGY_ID,
     """config keys: see DEFAULTS (all optional)."""
     from app.backtest.data.candle_source import CandleSource
     from app.backtest.ic.backtest_ic_runner import ICTrade, _resolve_charges
+    from app.backtest.ic.backtest_ic_runner import (   # ── EXS_SYNTH_HEDGE_20261205 ──
+        _minute_ladder, _anchor_iv, _spot_from_ladder, STRIKE_STEP)
+    from app.backtest.ic import ic_synth_wing as SW
     try:
         from app.backtest.engine.expiry_calendar import expected_expiry_for_day
     except ImportError:
@@ -221,6 +251,9 @@ def run_exs_backtest(*, db_path: str, strategy_id: str = STRATEGY_ID,
             "skipped_no_hedge": 0, "skipped_no_credit": 0,
             "sl_exits": 0, "tp_exits": 0, "expiry_exits": 0, "eor_exits": 0,
             "dark_marks": 0, "dark_no_spot": 0, "pair_adjusted": 0, "clamped_minutes": 0,
+            "hedge_real": 0, "hedge_synth": 0, "hedge_synth_fail": 0,
+            "hedge_synth_pnl_gross": 0.0, "hedge_synth_enabled": cfg["hedge_synth_enabled"],
+            "ambiguous": 0, "gap_fills": 0, "hedge_flat_closes": 0, "hedge_flat_stale": 0,
         }
         trades: List = []
         spreads: List[dict] = []
@@ -238,8 +271,50 @@ def run_exs_backtest(*, db_path: str, strategy_id: str = STRATEGY_ID,
                     ladder.append((float(c.get("strike") or 0), c["tradingsymbol"], float(ec[1]), ec[0]))
             return ladder
 
+        def _model_wing(day_start: int, entry_ts: int, exp_ts: int, want: str, side: str,
+                        sell_k: float, spot: Optional[float]):
+            """── EXS_SYNTH_HEDGE_20261205 ── a model-priced wing when the corpus
+            has no real one. → ((strike, symbol, price), iv) | (None, reason)."""
+            week = [c for c in (src.contracts_active_on_day(underlying, day_start, expiry=want) or [])
+                    if c.get("expiry") == want]
+            meta = {c["tradingsymbol"]: {"strike": c.get("strike")} for c in week}
+            lad = _minute_ladder(src, week, day_start, entry_ts - 60)   # the 09:17 close, as the real picks
+            tau = SW.tau_years(entry_ts, exp_ts)
+            sp = spot if spot else _spot_from_ladder(lad, meta, tau)
+            if not sp or sp <= 0:
+                return None, "spot"
+            anch = _anchor_iv(lad, meta, side, sp, tau)
+            if anch is None:
+                return None, "iv"
+            iv = anch[0]
+            is_call = side == "CE"
+            if cfg["hedge_mode"] == "premium":
+                ks = [float((meta.get(sym) or {}).get("strike") or 0) for sym, _px in lad.get(side, [])]
+                ks = [k_ for k_ in ks if k_ > 0] + [float(sell_k)]
+                start = (max(ks) + STRIKE_STEP) if is_call else (min(ks) - STRIKE_STEP)
+                sol = SW.solve_wing_strike(is_call, sp, tau, iv, target_premium=cfg["hedge_premium_max"],
+                                           strike_step=STRIKE_STEP, start_strike=start,
+                                           skew_mult=cfg["hedge_skew_mult"])
+                if sol is None:
+                    return None, "solve"
+                k_, px = sol
+            else:
+                k_ = points_wing_strike(side, sell_k, cfg["hedge_width"], STRIKE_STEP)
+                px = SW.price_wing(is_call, sp, k_, tau, iv, skew_mult=cfg["hedge_skew_mult"])
+            return (k_, SW.synth_symbol(underlying, want, k_, is_call), px), iv
+
+        def _wing_marks(k_: float, iv: float, is_call: bool, t0: int, t1: int, exp_ts: int):
+            """Minute 'candles' for a modelled wing: BS off each 1m SPOT close at the
+            entry IV, priced at the end of that minute (ts + 60)."""
+            rows_ = cur.execute(
+                "SELECT ts, close FROM backtest_candles_1m WHERE underlying=? AND "
+                "instrument_type='SPOT' AND ts>=? AND ts<? ORDER BY ts", (underlying, t0, t1)).fetchall()
+            return [{"ts": int(t_), "close": SW.price_wing(is_call, float(c_), k_, SW.tau_years(int(t_) + 60, exp_ts),
+                                                           iv, skew_mult=cfg["hedge_skew_mult"])}
+                    for t_, c_ in rows_ if c_]
+
         def _leg_row(sym, side, strike, exp_iso, direction, qty, e_ts, e_px, x_ts, x_px, reason, tag,
-                     mae=None, mfe=None):
+                     mae=None, mfe=None, synth_kind=None, sl=None, tp=None, ambiguous=False):
             fn = charges_short if direction == "SELL" else charges_long
             gross = (short_pnl if direction == "SELL" else long_pnl)(e_px, x_px, qty)
             charges = 0.0
@@ -253,11 +328,14 @@ def run_exs_backtest(*, db_path: str, strategy_id: str = STRATEGY_ID,
             t = ICTrade(
                 tradingsymbol=sym, symbol=sym, instrument_type=side, strike=strike,
                 expiry=exp_iso, direction=direction, entry_ts=e_ts,
-                entry_price=round(e_px, 2), sl=None, tp=None, exit_ts=x_ts,
+                entry_price=round(e_px, 2), sl=(round(sl, 2) if sl is not None else None),
+                tp=(round(tp, 2) if tp is not None else None), exit_ts=x_ts,
                 exit_price=round(x_px, 2), exit_reason=reason, qty=qty, condition=tag,
+                ambiguous_fill=bool(ambiguous), ambiguous=bool(ambiguous),
                 pnl=round(gross, 2), charges=round(charges, 2),
                 net_pnl=round(gross - charges, 2), gross=round(gross, 2),
-                net=round(gross - charges, 2), max_adverse=mae, max_favorable=mfe)
+                net=round(gross - charges, 2), max_adverse=mae, max_favorable=mfe,
+                synthetic=bool(synth_kind), synth_kind=synth_kind)
             trades.append(t)
             return t
 
@@ -317,6 +395,19 @@ def run_exs_backtest(*, db_path: str, strategy_id: str = STRATEGY_ID,
                 continue
             hedge = pick_hedge(lad3, side, sell[0], cfg["hedge_mode"], cfg["hedge_width"],
                                cfg["hedge_premium_max"])
+            exp_ts = _day_start_epoch(exp_sess) + (15 * 60 + 30) * 60
+            h_iv = None                     # ── EXS_SYNTH_HEDGE_20261205 ── set when modelled
+            if hedge is None and cfg["hedge_synth_enabled"]:
+                try:
+                    hedge, why = _model_wing(day_start, entry_ts, exp_ts, want, side, sell[0], spot)
+                except Exception:
+                    hedge, why = None, "error"
+                if hedge is None:
+                    diag["hedge_synth_fail"] += 1
+                    fr = diag.setdefault("hedge_synth_fail_reasons", {})
+                    fr[why or "?"] = fr.get(why or "?", 0) + 1
+                else:
+                    h_iv = why
             if hedge is None:
                 diag["skipped_no_hedge"] += 1
                 continue
@@ -325,9 +416,10 @@ def run_exs_backtest(*, db_path: str, strategy_id: str = STRATEGY_ID,
                 diag["skipped_no_credit"] += 1
                 continue
             width = abs(hedge[0] - sell[0])
-            sl, tp = levels(credit, cfg["sl_val"], cfg["sl_mode"], cfg["tp_val"], cfg["tp_mode"])
+            sl, tp = short_levels(sell[2], cfg["sl_val"], cfg["sl_mode"], cfg["tp_val"], cfg["tp_mode"])
             e_ts = next(t_ for k_, s_, p_, t_ in ladder if s_ == sell[1]) + 60
-            h_ts = next(t_ for k_, s_, p_, t_ in ladder if s_ == hedge[1]) + 60
+            h_ts = (entry_ts if h_iv is not None
+                    else next(t_ for k_, s_, p_, t_ in ladder if s_ == hedge[1]) + 60)
             lots = _comp.scale_lots(cfg["lots"], d) if _comp.on else cfg["lots"]
             qty = int(lots) * lot_size
 
@@ -335,16 +427,40 @@ def run_exs_backtest(*, db_path: str, strategy_id: str = STRATEGY_ID,
             in_range = exp_sess <= date_to and exp_sess in corpus_set
             end_day = exp_sess if in_range else max(x for x in corpus_days if x <= date_to)
             end_ts = _day_start_epoch(end_day) + (exit_min if in_range else 15 * 60 + 30) * 60
-            sc = [{"ts": x.ts, "close": x.close}
+            sc = [{"ts": x.ts, "open": x.open, "high": x.high, "low": x.low, "close": x.close}
                   for x in src.candles_1m_for_symbol_range(sell[1], entry_ts, end_ts)]
-            hc = [{"ts": x.ts, "close": x.close}
-                  for x in src.candles_1m_for_symbol_range(hedge[1], entry_ts, end_ts)]
-            w = walk(sc, hc, entry_ts, end_ts, sell[2], hedge[2], width, sl, tp)
+            if h_iv is not None:
+                hc = _wing_marks(hedge[0], h_iv, side == "CE", entry_ts, end_ts, exp_ts)
+            else:
+                hc = [{"ts": x.ts, "open": x.open, "close": x.close}
+                      for x in src.candles_1m_for_symbol_range(hedge[1], entry_ts, end_ts)]
+            # ── EXS_IC2_SLTP_20261205 ── IC2 stop / target on the sold leg
+            hit = scan_short(sc, entry_ts, end_ts, sl, tp, day_start + 86400)
+            w = walk(sc, hc, entry_ts, (hit["ts"] + 60) if hit else end_ts,
+                     sell[2], hedge[2], width, None, None)
             diag["clamped_minutes"] += w["clamped"]
-            if w["hit"]:
-                x_ts, reason = w["exit_ts"], w["hit"]
-                xs, xh = w["sell"], w["hedge"]
+            hx_ts, h_reason, amb = None, None, False
+            if hit:
+                x_ts, reason, xs = hit["ts"], hit["hit"], hit["fill"]
+                amb = hit["ambiguous"]
                 diag["sl_exits" if reason == "SL" else "tp_exits"] += 1
+                diag["ambiguous"] += 1 if amb else 0
+                diag["gap_fills"] += 1 if hit["gap"] else 0
+                # the hedge goes at the next minute's OPEN (IC2 HEDGE_FLAT)
+                hx_ts, h_reason = x_ts + 60, "HEDGE_FLAT"
+                diag["hedge_flat_closes"] += 1
+                if h_iv is not None:
+                    sp_ = src.spot_at(underlying, hx_ts)
+                    xh = (SW.price_wing(side == "CE", sp_, hedge[0], SW.tau_years(hx_ts, exp_ts), h_iv,
+                                        skew_mult=cfg["hedge_skew_mult"]) if sp_ else w["hedge"])
+                else:
+                    nxt = next((c_ for c_ in sorted(hc, key=lambda c_: c_["ts"])
+                                if hx_ts <= c_["ts"] < end_ts), None)
+                    if nxt is not None:
+                        hx_ts, xh = int(nxt["ts"]), float(nxt["open"])
+                    else:
+                        xh = w["hedge"]
+                        diag["hedge_flat_stale"] += 1
             elif in_range:
                 x_ts, reason = end_ts, "EXPIRY"
                 diag["expiry_exits"] += 1
@@ -368,16 +484,22 @@ def run_exs_backtest(*, db_path: str, strategy_id: str = STRATEGY_ID,
                 x_ts, reason = end_ts, "EOR"
                 diag["eor_exits"] += 1
                 xs, xh = w["sell"], w["hedge"]
-            xs, xh, adj = settle_pair(side, sell[0], hedge[0], xs, xh)
-            diag["pair_adjusted"] += 1 if adj else 0
+            if not hit:          # IC2 fills are real prints; only a carried pair is pulled into 0..width
+                xs, xh, adj = settle_pair(side, sell[0], hedge[0], xs, xh)
+                diag["pair_adjusted"] += 1 if adj else 0
             tag = f"{letter}·{sig}"
             mae = round(w["worst"] - credit, 2)
             mfe = round(credit - w["best"], 2)
             a = _leg_row(sell[1], side, sell[0], want, "SELL", qty, e_ts, sell[2], x_ts, xs,
-                         reason, tag + "·S", mae, mfe)
-            b = _leg_row(hedge[1], side, hedge[0], want, "BUY", qty, h_ts, hedge[2], x_ts, xh,
-                         reason, tag + "·H")
-            spreads.append({"entry_ts": e_ts, "exit_ts": x_ts,
+                         reason, tag + "·S", mae, mfe, sl=sl, tp=tp, ambiguous=amb)
+            b = _leg_row(hedge[1], side, hedge[0], want, "BUY", qty, h_ts, hedge[2], hx_ts or x_ts, xh,
+                         h_reason or reason, tag + "·H", synth_kind=("wing" if h_iv is not None else None))
+            if h_iv is not None:
+                diag["hedge_synth"] += 1
+                diag["hedge_synth_pnl_gross"] = round(diag["hedge_synth_pnl_gross"] + b.pnl, 2)
+            else:
+                diag["hedge_real"] += 1
+            spreads.append({"entry_ts": e_ts, "exit_ts": hx_ts or x_ts, "ambiguous": amb,
                             "gross": a.pnl + b.pnl, "charges": a.charges + b.charges,
                             "net": a.net_pnl + b.net_pnl})
             diag["entries"] += 1
@@ -399,6 +521,7 @@ def run_exs_backtest(*, db_path: str, strategy_id: str = STRATEGY_ID,
         f"{diag['entries']} spreads of {diag['cycles_seen']} cycles, net {summary['net_pnl']}, "
         f"SL {diag['sl_exits']} TP {diag['tp_exits']} expiry {diag['expiry_exits']}, "
         f"skips uncovered {diag['skipped_uncovered']} / strike {diag['skipped_no_strike']} / "
-        f"hedge {diag['skipped_no_hedge']}, dark {diag['dark_marks']}")
+        f"hedge {diag['skipped_no_hedge']}, dark {diag['dark_marks']}, "
+        f"wings real {diag['hedge_real']} / modelled {diag['hedge_synth']}")
     return {"run_id": str(uuid.uuid4()), "summary": summary, "config": cfg,
             "trades": trades, "strategy_id": strategy_id}

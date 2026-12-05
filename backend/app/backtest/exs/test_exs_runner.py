@@ -7,8 +7,11 @@
 #   TC-EXS-0021  held to the expiry session's exit time; a dark hedge closes at intrinsic (0.05)
 #   TC-EXS-0022  two rows per spread: SELL + BUY, tags A·RED·S / A·RED·H, qty = lots × 65
 #   TC-EXS-0023  gross P&L = hand value (credit 85 → 55.05 pts × 65)
-#   TC-EXS-0024  SL 50 pts on the net spread → closed Thu 11:01 at 160 / 25 (−50 pts)
-#   TC-EXS-0025  TP 50 pts → closed Fri 10:01 at 40 / 5 (+50 pts)
+#   ── EXS_IC2_SLTP_20261205 ── SL / TP are IC2's, on the SOLD leg's premium (entry 100)
+#   TC-EXS-0024  SL 50 pts (150): Thu 11:00 opens at 160 after the entry session → gap fill at the open 160;
+#                hedge sold at the next minute's open (Thu 11:01, 15, HEDGE_FLAT) → −60 pts
+#   TC-EXS-0025  TP 50 pts (50): Wed 12:00 low 55 misses; Fri 10:00 opens at 40 → fill 40; hedge Fri 10:01
+#                at 15 → +60 pts
 #   TC-EXS-0026  RED + mode D (GREEN→PE): no trade, counted no_trade_by_mode
 #   TC-EXS-0027  mode E: sells PE ATM+2 (24900) + buys 24600; hand P&L
 #   TC-EXS-0028  premium selection: CE ≤ ₹90 → 25150 @80; hedge by premium ≤ ₹13 → 25450 @12
@@ -17,6 +20,21 @@
 #   TC-EXS-0031  summary counts spreads (1 trade, 2 legs); config defaults filled in
 #   TC-EXS-0032  no option data in range → aborted with a reason; lots 0 → aborted
 #   TC-EXS-0033  lot compounding sizes the spread (Backtest form: all strategies)
+#   ── EXS_SYNTH_HEDGE_20261205 ── hedges as VET / TMA V2 / IC: real first, else model-priced
+#   TC-EXS-0034  premium cap ₹5 (no real CE that cheap) → a modelled wing beyond the band: SYN- symbol,
+#                strike past 25450 on the 50 grid, premium ≤ ₹5, row flagged synthetic / wing
+#   TC-EXS-0035  the wing's entry premium = Black–Scholes at the IV implied off the cheapest real CE
+#                (25450 @12) at 09:17, spot 25010, expiry Tue 10 Feb 15:30
+#   TC-EXS-0036  the wing is marked off spot to the expiry exit (Tue 15:15 → 0.05); diag counts it and
+#                hedge_synth_pnl_gross = the wing's P&L
+#   TC-EXS-0037  hedge_synth_enabled off → no real hedge, no trade (skipped_no_hedge), as before
+#   TC-EXS-0039  SL 20 % (120) on the entry session: Wed 12:00 high 140 → filled AT the level 120 (no gap
+#                fill on the entry day); hedge Wed 12:01 at 15; −20 pts; the row carries SL 120
+#   TC-EXS-0040  SL 20 % + TP 40 % (60): Wed 12:00 touches both (high 140, low 55) → SL, flagged ambiguous,
+#                summary ambiguous_fills 1
+#   TC-EXS-0041  a modelled wing after an SL is priced off spot at the next minute (HEDGE_FLAT, Wed 12:01)
+#   TC-EXS-0038  points mode past the corpus (width 600) → modelled wing at exactly 25700; a real
+#                300-point hedge stays real (hedge_real)
 # Synthetic data only; never touches backtest.db.
 # Run: cd backend && python3 app/backtest/exs/test_exs_runner.py
 from __future__ import annotations
@@ -75,6 +93,7 @@ CE = {25000: 150, 25050: 120, 25100: 100, 25150: 80, 25200: 60, 25300: 30, 25400
 PE = {25000: 150, 24950: 120, 24900: 100, 24800: 50, 24600: 15}
 # per (day, sym): (base close for the day, {(h, m): close})
 PLAN = {
+    (WED, "C25100"): (100, {(12, 0): (100, 140, 55, 100)}),   # one wide candle (EXS_IC2_SLTP_20261205)
     (THU, "C25100"): (100, {(11, 0): 160}),
     (THU, "C25400"): (15, {(11, 0): 25}),
     (FRI, "C25100"): (100, {(10, 0): 40}),
@@ -98,7 +117,8 @@ def build_corpus(path):
             cl = over.get((mm // 60, mm % 60), base)
             if first is not None and mm == 9 * 60 + 15:
                 cl = first
-            rows.append((ds(d) + mm * 60, sym, "NIFTY", typ, strike, expiry, cl, cl, cl, cl))
+            o, h, lo, cl = cl if isinstance(cl, tuple) else (cl, cl, cl, cl)
+            rows.append((ds(d) + mm * 60, sym, "NIFTY", typ, strike, expiry, o, h, lo, cl))
 
     day_rows(TUE0, "NIFTY", "SPOT", None, None, 25000, {}, first=25100)      # RED: 25100 → 25000
     for d in (WED, THU, FRI, MON, TUE):
@@ -125,6 +145,7 @@ build_corpus(DB)
 
 from app.backtest.exs import backtest_exs_runner as R   # noqa: E402
 from app.backtest.exs import exs_daily_ohlc as OC        # noqa: E402
+from app.backtest.ic import ic_synth_wing as SW          # noqa: E402
 
 OC.OFFICIAL_OC.pop("2026-02-03", None)        # the 1m corpus decides unless a test sets it
 R.OFFICIAL_OC = OC.OFFICIAL_OC
@@ -138,6 +159,51 @@ def rows(r):
     s = [t for t in r["trades"] if t.direction == "SELL"]
     b = [t for t in r["trades"] if t.direction == "BUY"]
     return s, b
+
+
+def synth_tests():   # ── EXS_SYNTH_HEDGE_20261205 ──
+    print("model-priced hedge")
+    r = run({"mode": "red_ce", "hedge_mode": "premium", "hedge_premium_max": 5})
+    s, b = rows(r)
+    d = r["summary"]["diag_exs"]
+    check("TC-EXS-0034 one spread with a modelled wing", len(s) == 1 and len(b) == 1, d)
+    if not (s and b):
+        return
+    s, b = s[0], b[0]
+    check("TC-EXS-0034 SYN- symbol, strike past 25450 on the grid, premium ≤ 5, flagged",
+          b.tradingsymbol.startswith("SYN-NIFTY-20260210-") and b.strike > 25450 and b.strike % 50 == 0
+          and 0 < b.entry_price <= 5 and b.synthetic and b.synth_kind == "wing" and not s.synthetic,
+          (b.tradingsymbol, b.strike, b.entry_price, b.synthetic))
+    tau = SW.tau_years(ts(WED, 9, 18), ts(TUE, 15, 30))
+    iv = SW.implied_vol(12, True, 25010, 25450, tau)
+    want = SW.price_wing(True, 25010, b.strike, tau, iv)
+    check("TC-EXS-0035 entry premium = BS at the anchored IV", iv and abs(b.entry_price - want) < 0.01
+          and SW.price_wing(True, 25010, b.strike - 50, tau, iv) > 5, (b.entry_price, want))
+    check("TC-EXS-0035 sold leg real (25100 @100), both legs in at 09:18",
+          (s.strike, s.entry_price, s.entry_ts, b.entry_ts) == (25100, 100, ts(WED, 9, 18), ts(WED, 9, 18)))
+    check("TC-EXS-0036 wing out at Tue 15:15 EXPIRY at 0.05", (b.exit_ts, b.exit_reason, b.exit_price)
+          == (ts(TUE, 15, 15), "EXPIRY", 0.05), (b.exit_ts, b.exit_reason, b.exit_price))
+    check("TC-EXS-0036 diag: 1 modelled, 0 real, no skip, model P&L share",
+          (d["hedge_synth"], d["hedge_real"], d["skipped_no_hedge"]) == (1, 0, 0)
+          and abs(d["hedge_synth_pnl_gross"] - b.pnl) < 0.01, d)
+    r = run({"mode": "red_ce", "hedge_mode": "premium", "hedge_premium_max": 5, "sl_val": 20, "sl_mode": "pct"})
+    s2, b2 = rows(r)
+    if b2:
+        tau2 = SW.tau_years(ts(WED, 12, 1), ts(TUE, 15, 30))
+        want2 = SW.price_wing(True, 25010, b2[0].strike, tau2, iv)
+    check("TC-EXS-0041 modelled wing after SL: HEDGE_FLAT Wed 12:01, priced off spot", b2 and (b2[0].exit_reason,
+          b2[0].exit_ts) == ("HEDGE_FLAT", ts(WED, 12, 1)) and abs(b2[0].exit_price - want2) < 0.01
+          and s2[0].exit_reason == "SL", b2 and (b2[0].exit_reason, b2[0].exit_price))
+    r = run({"mode": "red_ce", "hedge_mode": "premium", "hedge_premium_max": 5, "hedge_synth_enabled": False})
+    d = r["summary"]["diag_exs"]
+    check("TC-EXS-0037 synth off → no trade, skipped_no_hedge", not r["trades"]
+          and (d["skipped_no_hedge"], d["hedge_synth"]) == (1, 0), d)
+    r = run({"mode": "red_ce", "hedge_width": 600})
+    s, b = rows(r)
+    check("TC-EXS-0038 width 600 → modelled 25700", b and (b[0].strike, b[0].synthetic,
+          b[0].tradingsymbol) == (25700, True, "SYN-NIFTY-20260210-25700CE"), b and b[0].strike)
+    d = run({"mode": "red_ce"})["summary"]["diag_exs"]
+    check("TC-EXS-0038 width 300 stays real", (d["hedge_real"], d["hedge_synth"]) == (1, 0), d)
 
 
 def main():
@@ -169,15 +235,33 @@ def main():
           cfg["atm_offset"], cfg["hedge_mode"], cfg["hedge_width"], cfg["lots"], cfg["lot_size"],
           cfg["sl_val"], cfg["tp_val"]) == ("09:18", "15:15", "atm", 2, "points", 300.0, 1, 65, 0.0, 0.0), cfg)
 
-    print("SL / TP")
-    s, b = rows(run({"mode": "red_ce", "sl_val": 50}))
-    check("TC-EXS-0024 SL Thu 11:01 at 160 / 25", s and (s[0].exit_reason, s[0].exit_ts, s[0].exit_price,
-          b[0].exit_price) == ("SL", ts(THU, 11, 1), 160, 25), s and (s[0].exit_reason, s[0].exit_ts))
-    check("TC-EXS-0024 −50 pts", s and abs((s[0].pnl + b[0].pnl) + 50 * 65) < 0.01)
-    s, b = rows(run({"mode": "red_ce", "tp_val": 50}))
-    check("TC-EXS-0025 TP Fri 10:01 at 40 / 5", s and (s[0].exit_reason, s[0].exit_ts, s[0].exit_price,
-          b[0].exit_price) == ("TP", ts(FRI, 10, 1), 40, 5), s and (s[0].exit_reason, s[0].exit_ts))
-    check("TC-EXS-0025 +50 pts", s and abs((s[0].pnl + b[0].pnl) - 50 * 65) < 0.01)
+    print("SL / TP (IC2, sold leg)")
+    r = run({"mode": "red_ce", "sl_val": 50, "sl_mode": "pts"})
+    s, b = rows(r)
+    check("TC-EXS-0024 SL gap fill Thu 11:00 at the open 160", s and (s[0].exit_reason, s[0].exit_ts,
+          s[0].exit_price, s[0].sl) == ("SL", ts(THU, 11, 0), 160, 150), s and (s[0].exit_reason, s[0].exit_ts,
+          s[0].exit_price, s[0].sl))
+    check("TC-EXS-0024 hedge HEDGE_FLAT Thu 11:01 at 15", b and (b[0].exit_reason, b[0].exit_ts, b[0].exit_price)
+          == ("HEDGE_FLAT", ts(THU, 11, 1), 15), b and (b[0].exit_reason, b[0].exit_ts, b[0].exit_price))
+    check("TC-EXS-0024 −60 pts, 1 gap fill", s and abs((s[0].pnl + b[0].pnl) + 60 * 65) < 0.01
+          and r["summary"]["diag_exs"]["gap_fills"] == 1, s and s[0].pnl + b[0].pnl)
+    s, b = rows(run({"mode": "red_ce", "tp_val": 50, "tp_mode": "pts"}))
+    check("TC-EXS-0025 TP Fri 10:00 at 40, hedge Fri 10:01 at 15", s and (s[0].exit_reason, s[0].exit_ts,
+          s[0].exit_price, b[0].exit_ts, b[0].exit_price) == ("TP", ts(FRI, 10, 0), 40, ts(FRI, 10, 1), 15),
+          s and (s[0].exit_reason, s[0].exit_ts, s[0].exit_price))
+    check("TC-EXS-0025 +60 pts", s and abs((s[0].pnl + b[0].pnl) - 60 * 65) < 0.01)
+    r = run({"mode": "red_ce", "sl_val": 20, "sl_mode": "pct"})
+    s, b = rows(r)
+    check("TC-EXS-0039 SL 20 % filled at the level 120, Wed 12:00, no gap", s and (s[0].exit_reason,
+          s[0].exit_ts, s[0].exit_price, s[0].sl, s[0].ambiguous) == ("SL", ts(WED, 12, 0), 120, 120, False)
+          and r["summary"]["diag_exs"]["gap_fills"] == 0, s and (s[0].exit_ts, s[0].exit_price))
+    check("TC-EXS-0039 hedge Wed 12:01 at 15, −20 pts", b and (b[0].exit_ts, b[0].exit_price) ==
+          (ts(WED, 12, 1), 15) and abs((s[0].pnl + b[0].pnl) + 20 * 65) < 0.01, b and b[0].exit_ts)
+    r = run({"mode": "red_ce", "sl_val": 20, "sl_mode": "pct", "tp_val": 40, "tp_mode": "pct"})
+    s, b = rows(r)
+    check("TC-EXS-0040 SL + TP in one candle → SL at 120, ambiguous", s and (s[0].exit_reason, s[0].exit_price,
+          s[0].ambiguous, s[0].tp) == ("SL", 120, True, 60) and r["summary"]["ambiguous_fills"] == 1
+          and r["summary"]["diag_exs"]["ambiguous"] == 1, s and (s[0].exit_reason, s[0].ambiguous))
 
     print("other modes")
     r = run({"mode": "green_pe"})
@@ -215,6 +299,7 @@ def main():
     check("TC-EXS-0033 +1 lot a month from 1 Dec → 4 lots on 4 Feb (qty 260, both legs)",
           s and (s[0].qty, b[0].qty) == (260, 260), s and (s[0].qty, b[0].qty))
 
+    synth_tests()
     print(f"\n{OK[0]} passed, {len(FAILS)} failed")
     if FAILS:
         for f in FAILS:
