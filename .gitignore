@@ -58,7 +58,10 @@ data/
 app_debug.db
 react-scripts/
 scalp-frontend@*/
-tools/
+# ── TRACK_BT_TOOLS_20261206 ── (DEF-135) was `tools/`, which matched EVERY tools/ folder and kept
+# backend/app/backtest/tools/ (the corpus sanitizer) out of git, so CI releases shipped without it.
+/tools/
+backend/app/tools/
 # ── PRECOMMIT_20261117 ── apply-script backups and staging copies stay out of git
 *.bak-*
 *.staging-*

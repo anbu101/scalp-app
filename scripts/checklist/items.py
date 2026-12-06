@@ -7,6 +7,7 @@
 #                              ── MONITOR_DEPLOY_FILES_20261127 ── CL-20 (DEF-110)
 #                              ── RELEASE_STAMP_GUARD_20261127 ── CL-21 (DEF-112)
 #                              ── TEST_HOME_GUARD_20261127 ── CL-22 (DEF-113)
+#                              ── TRACK_BT_TOOLS_20261206 ── CL-23 (DEF-135)
 #
 # The reliability checklist. Each item has
 #   trigger  — something you can read from the staged diff (paths + added lines)
@@ -494,6 +495,43 @@ def cl22(ctx):
                   f"fake Zerodha key / Telegram config into the real ~/.scalp-app (DEF-113)"
                   for f in fs if not HOME_SET.search(f.new_text())], ""
 
+# ── CL-23 an imported app.* module is in git ── TRACK_BT_TOOLS_20261206 ── (DEF-135)
+APP_IMPORT = re.compile(r"^\s*(?:from\s+(app(?:\.\w+)*)\s+import\s+(.+)|import\s+(app(?:\.\w+)*))")
+
+
+def _git_tracked(path):
+    import subprocess
+    r = subprocess.run(["git", "ls-files", "--error-unmatch", "--", path], capture_output=True, text=True)
+    return r.returncode == 0
+
+
+def cl23(ctx):
+    import os
+    hits = added(ctx, lambda p: p.startswith("backend/app/") and p.endswith(".py"), APP_IMPORT)
+    if not hits:
+        return False, [], ""
+    in_change = {f.path for f in ctx.files if f.status != "D"}
+    out, seen = [], set()
+    for p, n, s in hits:
+        m = APP_IMPORT.match(s)
+        mod = m.group(1) or m.group(3)
+        mods = [mod]
+        if m.group(1):
+            names = m.group(2).strip().strip("()").split(",")
+            mods += [mod + "." + x.split(" as ")[0].strip() for x in names if re.fullmatch(r"\w+", x.split(" as ")[0].strip())]
+        for md in mods:
+            base = "backend/" + md.replace(".", "/")
+            for f in (base + ".py", base + "/__init__.py"):
+                if (p, f) in seen or not os.path.isfile(f):
+                    continue
+                seen.add((p, f))
+                if f in in_change or _git_tracked(f):
+                    continue
+                out.append(f"{p}:{n}: imports {md}, but {f} is on disk and NOT in git (untracked or .gitignored) — "
+                           f"it works here and is missing from every CI release, which builds from git (DEF-135). "
+                           f"git add it (narrow the ignore rule: `git check-ignore -v {f}`).")
+    return True, out, f"{len(hits)} app.* import line(s) checked"
+
 ITEMS = [
     dict(id="CL-01", kind="auto", title="No hard-coded credentials", fn=cl01,
          trigger="an added line assigns a 16+ character literal to a key / secret / token / password name",
@@ -596,4 +634,11 @@ ITEMS = [
          check="the tests' env points HOME at a temp folder (env[\"HOME\"] = tempfile.mkdtemp(…)), never the caller's",
          incidents="DEF-113 (27 Nov: apply_fleet_monitor.py ran test_tg_personal_alerts.py with the real HOME; "
                    "~/.scalp-app/zerodha/credentials.json became api_key 'k1' and the next Kite login failed)"),
+    dict(id="CL-23", kind="auto", title="An imported app.* module is in git", fn=cl23,
+         trigger="an added `import app.…` / `from app.… import` line in backend/app (lazy ones too)",
+         check="the module's file is tracked, or added in the same commit — not only on this disk "
+               "(untracked, or caught by a .gitignore rule): CI builds every release from git",
+         incidents="DEF-135 (6 Dec: `tools/` in .gitignore kept backend/app/backtest/tools/ out of git "
+                   "from 2 Aug; every CI release lacked the corpus sanitizer), f71ddf50 (29 Jun: "
+                   "candle_source.py itself had never been committed)"),
 ]

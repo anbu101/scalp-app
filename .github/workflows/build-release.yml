@@ -234,6 +234,11 @@ jobs:
         with:
           python-version: '3.10'
 
+      # ── TRACK_BT_TOOLS_20261206 ── (DEF-135) a module only on a dev disk is absent from this build
+      - name: Import targets are in git — HARD FAIL
+        shell: bash
+        run: python scripts/check_import_targets.py
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -311,6 +316,7 @@ jobs:
           TOC=build/scalp-backend/Analysis-00.toc
           REQUIRED="
             app.backtest.data.candle_source
+            app.backtest.tools.corpus_sanitizer
             app.backtest.engine.backtest_selector
             app.backtest.charges.charges_model
             app.backtest.scalpv5.backtest_scalpv5_runner
@@ -533,6 +539,11 @@ jobs:
         with:
           python-version: '3.10'
 
+      # ── TRACK_BT_TOOLS_20261206 ── (DEF-135) a module only on a dev disk is absent from this build
+      - name: Import targets are in git — HARD FAIL
+        shell: bash
+        run: python scripts/check_import_targets.py
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -609,6 +620,7 @@ jobs:
           TOC=build/scalp-backend/Analysis-00.toc
           REQUIRED="
             app.backtest.data.candle_source
+            app.backtest.tools.corpus_sanitizer
             app.backtest.engine.backtest_selector
             app.backtest.charges.charges_model
             app.backtest.scalpv5.backtest_scalpv5_runner
@@ -832,6 +844,11 @@ jobs:
         with:
           python-version: '3.10'
 
+      # ── TRACK_BT_TOOLS_20261206 ── (DEF-135) a module only on a dev disk is absent from this build
+      - name: Import targets are in git — HARD FAIL
+        shell: bash
+        run: python scripts/check_import_targets.py
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
@@ -933,6 +950,7 @@ jobs:
           echo "=== Asserting the runtime-critical modules are present ==="
           REQUIRED="
             app.backtest.data.candle_source
+            app.backtest.tools.corpus_sanitizer
             app.backtest.engine.backtest_selector
             app.backtest.charges.charges_model
             app.backtest.scalpv5.backtest_scalpv5_runner

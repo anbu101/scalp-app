@@ -8,6 +8,7 @@
 #                                     ── MONITOR_DEPLOY_FILES_20261127 ── (DEF-110) TC-GATE-0068…0071 (CL-20); 0038/0040 count 20 items
 #                                     ── RELEASE_STAMP_GUARD_20261127 ── (DEF-112) TC-GATE-0072…0076 (CL-21, retired release script); 0038/0040 count 21 items
 #                                     ── TEST_HOME_GUARD_20261127 ── (DEF-113) TC-GATE-0077…0079 (CL-22); 0038/0040 count 22 items
+#                                     ── TRACK_BT_TOOLS_20261206 ── (DEF-135) TC-GATE-0082…0085 (CL-23); 0038/0040 count 23 items
 #
 # Checks of the diff-triggered checklist (scripts/checklist/items.py) and the commit gate
 # (scripts/hooks/reliability_checklist.py) in throw-away git repos — never this repo's index.
@@ -367,8 +368,8 @@ git(d, "commit", "-qm", "c1", "--no-verify")
 rc, out = cli("--range", "HEAD~1..HEAD")
 chk("TC-GATE-0037", "--range A..B replays a past commit", rc == 1 and "CL-02 fail" in out, out)
 rc, out = cli("--list")
-chk("TC-GATE-0038", "--list shows 22 items, each with trigger, check and incidents",
-    "22 items" in out and out.count("incidents:") == 22 and out.count("trigger:") == 22, out[:300])
+chk("TC-GATE-0038", "--list shows 23 items, each with trigger, check and incidents",
+    "23 items" in out and out.count("incidents:") == 23 and out.count("trigger:") == 23, out[:300])
 commit(d, "x")
 rc, out = cli("--report")
 chk("TC-GATE-0039", "--report summarises the log", rc == 0 and "commits logged" in out, out)
@@ -385,12 +386,35 @@ chk("TC-GATE-0081", "…the same lines in any other file still fail CL-01 and CL
     status_of(fin, "CL-01") == "fail" and status_of(fin, "CL-10") == "fail", fin)
 shutil.rmtree(d, ignore_errors=True)
 
+# ── TRACK_BT_TOOLS_20261206 ── CL-23: an imported app.* module is in git (DEF-135) ──
+d = repo()
+put(d, ".gitignore", "tools/\n")
+put(d, "backend/app/bt/tools/__init__.py", "")
+put(d, "backend/app/bt/tools/san.py", "def ensure():\n    return 1\n")
+git(d, "add", "-A")
+git(d, "commit", "-qm", "ignored tools")
+rc, out, fin = one(d, "backend/app/bt/data/src.py",
+                   "def load():\n    try:\n        from app.bt.tools.san import ensure\n    except Exception:\n"
+                   "        ensure = None\n    return ensure\n")
+chk("TC-GATE-0082", "CL-23: a lazy import of a module that .gitignore keeps out of git fails (DEF-135)",
+    status_of(fin, "CL-23") == "fail" and "backend/app/bt/tools/san.py is on disk and NOT in git" in out, (fin, out[-400:]))
+git(d, "add", "-f", "backend/app/bt/tools")
+git(d, "commit", "-qm", "track tools")
+rc, out, fin = one(d, "backend/app/bt/data/src2.py", "from app.bt.tools import san\n")
+chk("TC-GATE-0083", "CL-23: once the module is tracked the same kind of import passes", status_of(fin, "CL-23") == "pass", fin)
+put(d, "backend/app/bt/newmod.py", "X = 1\n")
+rc, out, fin = one(d, "backend/app/bt/data/src3.py", "import app.bt.newmod\n")
+chk("TC-GATE-0084", "CL-23: a new module committed together with its first import passes", status_of(fin, "CL-23") == "pass", fin)
+rc, out, fin = one(d, "scripts/tool_x.py", "from app.bt.tools.san import ensure\n")
+chk("TC-GATE-0085", "CL-23: an app.* import outside backend/app does not trigger it", status_of(fin, "CL-23") is None, fin)
+shutil.rmtree(d, ignore_errors=True)
+
 # ── items.py itself ──────────────────────────────────────────────────
 ns = {}
 exec(compile(open(ITEMS).read(), ITEMS, "exec"), ns)
 ids = [i["id"] for i in ns["ITEMS"]]
-chk("TC-GATE-0040", "items: unique ids CL-01…CL-22, kind auto|ack, every item names its incidents",
-    ids == [f"CL-{n:02d}" for n in range(1, 23)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
+chk("TC-GATE-0040", "items: unique ids CL-01…CL-23, kind auto|ack, every item names its incidents",
+    ids == [f"CL-{n:02d}" for n in range(1, 24)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
                                                          and i["trigger"] and i["check"] for i in ns["ITEMS"]), ids)
 
 print("\n" + ("ALL RELIABILITY CHECKLIST CHECKS PASSED" if F == 0 else f"{F} FAILURES"))

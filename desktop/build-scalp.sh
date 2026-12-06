@@ -311,6 +311,11 @@ echo "Checking for untracked __init__.py (disk-vs-git divergence)..."
       git ls-files --error-unmatch "$d/__init__.py" >/dev/null 2>&1 || echo "  WARN untracked: $d/__init__.py"
     fi
   done )
+# ── TRACK_BT_TOOLS_20261206 ── (DEF-135) every app.* module that tracked code imports must be in git:
+# CI builds releases from git, so a module only on this disk is missing from the release.
+if ! python3 "$PROJECT_ROOT/scripts/check_import_targets.py" --repo "$PROJECT_ROOT"; then
+  warn "IMPORT TARGETS NOT IN GIT (listed above): this local build has them, a CI release would NOT. Commit them before releasing."
+fi
 
 # --- Step 6: Clean previous Tauri build (ARM64 native) ---
 # ARM-ONLY: universal-apple-darwin target removed — this machine and this
