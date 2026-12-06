@@ -33,6 +33,27 @@
 #   TC-EXS-0040  SL 20 % + TP 40 % (60): Wed 12:00 touches both (high 140, low 55) → SL, flagged ambiguous,
 #                summary ambiguous_fills 1
 #   TC-EXS-0041  a modelled wing after an SL is priced off spot at the next minute (HEDGE_FLAT, Wed 12:01)
+#   ── EXS_ADD_LEG_20261206 ── optional additional leg; spot 25010 from Wed, one spike Thu 10:00 = 25300 (+290)
+#   TC-EXS-0042  off by default: no add_ keys in the config or the diag, one spread
+#   TC-EXS-0043  on, 250 pts against a sold CE: triggers on the Thu 10:00 close, sells ATM 25300 @30 at 10:01 with
+#                a 100-pt hedge 25400 @15 (tags A·RED·ADD·S / ·H, main lots); diag add_triggered / add_entries
+#   TC-EXS-0044  the additional spread exits at the expiry exit like the main one (Tue 15:15; dark hedge at
+#                intrinsic 0.05) → −14.95 pts; summary counts 2 spreads
+#   TC-EXS-0045  threshold: 300 pts or 1.2 % (300.1) not reached → add_not_triggered; 1 % (250.1) triggers
+#   TC-EXS-0046  only while the main sold leg is open: main SL on Wed 12:00 → no additional leg
+#   TC-EXS-0047  'against' follows the side: a sold PE (mode E) does not add when spot rises
+#   TC-EXS-0048  the additional leg uses its own settings and counters: premium ≤ 20 → 25400; real-only hedge
+#                100 pts away (25500 not stored) → add_skipped_no_hedge, main spread untouched
+#   TC-EXS-0049  spot rows outside the session (Fri 09:05 pre-open, Sat 7 Feb 11:00) at 25400 (+390) never trigger:
+#                a 350-pt move (above Thu's +290) leaves the add untriggered
+#   ── EXS_HEDGE_OFF_20261206 ── hedge "off": the leg is sold naked
+#   TC-EXS-0050  main hedge off (mode A): one SELL row 25100 @100, no BUY row; Tue 15:15 EXPIRY at 30 → +70 pts;
+#                summary 1 spread, 1 leg; diag hedge_off 1, no hedge_real / hedge_synth
+#   TC-EXS-0051  naked + SL 50 pts: Thu 11:00 gap fill at the open 160 → −60 pts; no HEDGE_FLAT row or count
+#   TC-EXS-0052  naked ignores the hedge fields: hedge_width 0 does not abort; "OFF" is read as off,
+#                an unknown hedge mode falls back to points
+#   TC-EXS-0053  additional leg hedge off, main hedged: Thu 10:01 sells 25300 @30 naked (A·RED·ADD·S only),
+#                Tue 15:15 at 30 → 0 pts; add_hedge_off 1; summary 2 spreads, 3 legs
 #   TC-EXS-0038  points mode past the corpus (width 600) → modelled wing at exactly 25700; a real
 #                300-point hedge stays real (hedge_real)
 # Synthetic data only; never touches backtest.db.
@@ -104,7 +125,8 @@ PLAN = {
     (TUE, "P24900"): (20, {}),
     (TUE, "P24600"): (2, {}),
 }
-DARK = {(TUE, "C25400")}          # the CE hedge prints nothing on expiry day
+DARK = {(TUE, "C25400")}
+SPOT_SPIKE = {THU: {(10, 0): 25300}}    # +290 for one minute (EXS_ADD_LEG_20261206)          # the CE hedge prints nothing on expiry day
 
 
 def build_corpus(path):
@@ -122,7 +144,7 @@ def build_corpus(path):
 
     day_rows(TUE0, "NIFTY", "SPOT", None, None, 25000, {}, first=25100)      # RED: 25100 → 25000
     for d in (WED, THU, FRI, MON, TUE):
-        day_rows(d, "NIFTY", "SPOT", None, None, 25010, {})
+        day_rows(d, "NIFTY", "SPOT", None, None, 25010, SPOT_SPIKE.get(d, {}))
     day_rows(TUE0, "NIFTY26FEB03X25000CE", "CE", 25000, "2026-02-03", 10, {})   # last cycle's expiry
     for d in (WED, THU, FRI, MON, TUE):
         for typ, book in (("CE", CE), ("PE", PE)):
@@ -132,6 +154,8 @@ def build_corpus(path):
                     continue
                 b, over = PLAN.get((d, sym), (base, {}))
                 day_rows(d, sym, typ, float(k), EXP, b, over)
+    for t_ in (ts(FRI, 9, 5), ts(date(2026, 2, 7), 11, 0)):   # off-session spot rows (EXS_ADD_LEG_20261206)
+        rows.append((t_, "NIFTY", "NIFTY", "SPOT", None, None, 25400, 25400, 25400, 25400))
     c.executemany("INSERT INTO backtest_candles_1m(ts,tradingsymbol,underlying,instrument_type,strike,expiry,"
                   "open,high,low,close) VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
     c.commit()
@@ -159,6 +183,89 @@ def rows(r):
     s = [t for t in r["trades"] if t.direction == "SELL"]
     b = [t for t in r["trades"] if t.direction == "BUY"]
     return s, b
+
+
+ADD = {"add_enabled": True, "add_move_val": 250, "add_move_mode": "pts", "add_strike_selection": "atm",
+       "add_atm_offset": 0, "add_hedge_mode": "points", "add_hedge_width": 100}
+
+
+def add_tests():   # ── EXS_ADD_LEG_20261206 ──
+    print("additional leg")
+    r = run({"mode": "red_ce"})
+    check("TC-EXS-0042 off: no add_ keys, one spread", not any(k.startswith("add_") for k in r["config"])
+          and not any(k.startswith("add_") for k in r["summary"]["diag_exs"]) and r["summary"]["total_trades"] == 1)
+    r = run({"mode": "red_ce", **ADD})
+    add = [t for t in r["trades"] if "·ADD·" in t.condition]
+    s = [t for t in add if t.direction == "SELL"]
+    b = [t for t in add if t.direction == "BUY"]
+    d = r["summary"]["diag_exs"]
+    check("TC-EXS-0043 sells 25300 @30 + buys 25400 @15 at Thu 10:01", s and b and (s[0].strike, s[0].entry_price,
+          s[0].entry_ts, b[0].strike, b[0].entry_price, b[0].entry_ts) == (25300, 30, ts(THU, 10, 1), 25400, 15,
+          ts(THU, 10, 1)), add and [(t.strike, t.entry_price, t.entry_ts) for t in add])
+    check("TC-EXS-0043 tags, main lots, counters", s and (s[0].condition, b[0].condition, s[0].qty) ==
+          ("A·RED·ADD·S", "A·RED·ADD·H", 65) and (d.get("add_triggered"), d.get("add_entries"), d["entries"]) == (1, 1, 1), d)
+    check("TC-EXS-0044 expiry exit Tue 15:15, −14.95 pts", s and (s[0].exit_reason, s[0].exit_ts, s[0].exit_price,
+          b[0].exit_price) == ("EXPIRY", ts(TUE, 15, 15), 30, 0.05) and abs((s[0].pnl + b[0].pnl) + 14.95 * 65) < 0.01,
+          s and (s[0].exit_reason, s[0].exit_price, b[0].exit_price))
+    check("TC-EXS-0044 summary counts 2 spreads", r["summary"]["total_trades"] == 2 and len(r["trades"]) == 4)
+    for mv, mode, fired in ((300, "pts", False), (1.2, "pct", False), (1, "pct", True)):
+        d = run({"mode": "red_ce", **ADD, "add_move_val": mv, "add_move_mode": mode})["summary"]["diag_exs"]
+        check(f"TC-EXS-0045 {mv} {mode} → {'add' if fired else 'no add'}",
+              (d.get("add_triggered", 0), d.get("add_not_triggered", 0)) == ((1, 0) if fired else (0, 1)), d)
+    r = run({"mode": "red_ce", **ADD, "sl_val": 20, "sl_mode": "pct"})
+    d = r["summary"]["diag_exs"]
+    check("TC-EXS-0046 main stopped out Wed 12:00 → no additional leg", d.get("add_not_triggered") == 1
+          and not any("·ADD·" in t.condition for t in r["trades"]), d)
+    d = run({"mode": "red_ce", **ADD, "add_move_val": 350})["summary"]["diag_exs"]
+    check("TC-EXS-0049 pre-open / Saturday spot rows never trigger", (d.get("add_triggered", 0),
+          d.get("add_not_triggered")) == (0, 1), d)
+    r = run({"mode": "always_pe", **ADD})
+    d = r["summary"]["diag_exs"]
+    check("TC-EXS-0047 sold PE + spot up → no add", d.get("add_not_triggered") == 1
+          and not any("·ADD·" in t.condition for t in r["trades"]), d)
+    r = run({"mode": "red_ce", **ADD, "add_strike_selection": "premium", "add_premium_max": 20,
+             "add_hedge_synth_enabled": False})
+    d = r["summary"]["diag_exs"]
+    check("TC-EXS-0048 own settings + prefixed counters, main untouched", (d.get("add_triggered"),
+          d.get("add_skipped_no_hedge"), d.get("add_entries"), d["entries"], d["skipped_no_hedge"]) == (1, 1, None, 1, 0)
+          and len(r["trades"]) == 2, d)
+
+
+def hedge_off_tests():   # ── EXS_HEDGE_OFF_20261206 ──
+    print("hedge off (naked)")
+    r = run({"mode": "red_ce", "hedge_mode": "off"})
+    s, b = rows(r)
+    d = r["summary"]["diag_exs"]
+    check("TC-EXS-0050 one SELL row 25100 @100, no BUY row", len(s) == 1 and not b and (s[0].strike,
+          s[0].entry_price, s[0].entry_ts, s[0].condition) == (25100, 100, ts(WED, 9, 18), "A·RED·S"),
+          [(t.direction, t.strike) for t in r["trades"]])
+    check("TC-EXS-0050 Tue 15:15 EXPIRY at 30 → +70 pts", s and (s[0].exit_reason, s[0].exit_ts, s[0].exit_price)
+          == ("EXPIRY", ts(TUE, 15, 15), 30) and abs(s[0].pnl - 70 * 65) < 0.01, s and (s[0].exit_price, s[0].pnl))
+    check("TC-EXS-0050 summary 1 spread / 1 leg, diag hedge_off", (r["summary"]["total_trades"], r["summary"]["legs"],
+          d.get("hedge_off"), d.get("hedge_real", 0), d.get("hedge_synth", 0), d["skipped_no_hedge"])
+          == (1, 1, 1, 0, 0, 0) and r["config"]["hedge_mode"] == "off", (r["summary"]["legs"], d))
+    r = run({"mode": "red_ce", "hedge_mode": "off", "sl_val": 50, "sl_mode": "pts"})
+    s, b = rows(r)
+    d = r["summary"]["diag_exs"]
+    check("TC-EXS-0051 naked SL gap fill Thu 11:00 at 160, −60 pts, no HEDGE_FLAT", len(s) == 1 and not b
+          and (s[0].exit_reason, s[0].exit_ts, s[0].exit_price) == ("SL", ts(THU, 11, 0), 160)
+          and abs(s[0].pnl + 60 * 65) < 0.01 and d.get("hedge_flat_closes", 0) == 0, s and (s[0].exit_price, d))
+    r = run({"mode": "red_ce", "hedge_mode": "OFF", "hedge_width": 0})
+    check("TC-EXS-0052 width 0 + 'OFF' → runs naked", not r.get("aborted") and r["config"]["hedge_mode"] == "off"
+          and len(r["trades"]) == 1, r.get("reason"))
+    r = run({"mode": "red_ce", "hedge_mode": "weird"})
+    check("TC-EXS-0052 unknown mode → points", r["config"]["hedge_mode"] == "points" and len(r["trades"]) == 2)
+    r = run({"mode": "red_ce", **ADD, "add_hedge_mode": "off", "add_hedge_width": 0})
+    add = [t for t in r["trades"] if "·ADD·" in t.condition]
+    d = r["summary"]["diag_exs"]
+    check("TC-EXS-0053 add leg naked: one ADD·S row 25300 @30 Thu 10:01", [(t.condition, t.direction, t.strike,
+          t.entry_price, t.entry_ts) for t in add] == [("A·RED·ADD·S", "SELL", 25300, 30, ts(THU, 10, 1))],
+          [(t.condition, t.strike) for t in add])
+    check("TC-EXS-0053 add exits Tue 15:15 at 30 (0 pts); main still hedged", add and (add[0].exit_ts,
+          add[0].exit_price) == (ts(TUE, 15, 15), 30) and abs(add[0].pnl) < 0.01
+          and (d.get("add_hedge_off"), d.get("hedge_off", 0), d["hedge_real"]) == (1, 0, 1), d)
+    check("TC-EXS-0053 summary 2 spreads, 3 legs", (r["summary"]["total_trades"], r["summary"]["legs"],
+          len(r["trades"])) == (2, 3, 3), r["summary"]["legs"])
 
 
 def synth_tests():   # ── EXS_SYNTH_HEDGE_20261205 ──
@@ -300,6 +407,8 @@ def main():
           s and (s[0].qty, b[0].qty) == (260, 260), s and (s[0].qty, b[0].qty))
 
     synth_tests()
+    add_tests()
+    hedge_off_tests()
     print(f"\n{OK[0]} passed, {len(FAILS)} failed")
     if FAILS:
         for f in FAILS:
