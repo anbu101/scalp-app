@@ -14,7 +14,7 @@
 # A bare `import kill_switch` (a suite next to its module) is loaded from the
 # mutated file under its package name, or mutmut would never see the hit.
 # The fork exits as soon as this process is gone (a mutmut timeout kills it),
-# and is killed after max(60 s, 10 × its clean run time) — a mutant that makes
+# and is killed after max(180 s, 10 × its clean run time) [WEEKLY_JOBS_PRIORITY_20261206: was 60 s] — a mutant that makes
 # an exit loop spin (sleeps, never returns) fails its suite in a minute or two,
 # not after mutmut's own whole-test-set timeout.
 import importlib.abc
@@ -181,9 +181,9 @@ def _no_mutant_active() -> bool:
 @pytest.mark.parametrize("rel,kind,secs", [(s["path"], s["kind"], s.get("secs", 30.0)) for s in CFG["suites"]],
                          ids=[s["path"].replace("/", "__") for s in CFG["suites"]])
 def test_suite(rel, kind, secs):
-    rc = run_suite(rel, kind, limit_s=max(60.0, 10.0 * secs))
+    rc = run_suite(rel, kind, limit_s=max(180.0, 10.0 * secs))
     if rc != 0 and _no_mutant_active():
         print(f"[MUT_FLAKY_RETRY_20261126] {rel}: exited {rc} with no mutant active (clean / stats pass) "
               f"— running it once more", flush=True)
-        rc = run_suite(rel, kind, limit_s=max(60.0, 10.0 * secs))
+        rc = run_suite(rel, kind, limit_s=max(180.0, 10.0 * secs))
     assert rc == 0, f"{rel} exited {rc}"

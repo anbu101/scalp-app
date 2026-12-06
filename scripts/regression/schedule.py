@@ -60,7 +60,7 @@ def build_plist(weekday, hour, minute, out, python=sys.executable, path_env=None
         "EnvironmentVariables": env,
         "StandardOutPath": os.path.join(out, "launchd.log"),
         "StandardErrorPath": os.path.join(out, "launchd.log"),
-        "ProcessType": "Background",
+        "ProcessType": "Standard",     # WEEKLY_JOBS_PRIORITY_20261206: Background = efficiency cores, 6-7x slower (DEF-129)
         "LowPriorityIO": True,
         "Nice": 5,
         "RunAtLoad": False,

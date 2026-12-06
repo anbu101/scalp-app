@@ -157,10 +157,10 @@ wd, hh, mm = W.parse_when(W.defaults()["--day"], W.defaults()["--time"])
 pl = W.build_plist(wd, hh, mm, "/w", "/o", python="/py", path_env="/bin")
 pa = pl["ProgramArguments"]
 chk("TC-MUT-0021", "the default job is Saturday 10:00 local time (IST on the Macs), kept awake by caffeinate, "
-    "at background priority, logging to <out>/launchd.log",
+    "at normal CPU priority (Nice 5, not Background), logging to <out>/launchd.log",
     pl["Label"] == "com.scalp.weekly-mutation" and pl["StartCalendarInterval"] == {"Weekday": 6, "Hour": 10, "Minute": 0}
     and pa[:3] == ["/usr/bin/caffeinate", "-i", "/py"] and pa[3].endswith("scripts/mutation/weekly.py")
-    and pa[4:] == ["run", "--notify", "--work", "/w", "--out", "/o"] and pl["ProcessType"] == "Background"
+    and pa[4:] == ["run", "--notify", "--work", "/w", "--out", "/o"] and pl["ProcessType"] == "Standard" and pl["Nice"] == 5 and pl["LowPriorityIO"] is True
     and pl["StandardOutPath"] == "/o/launchd.log" and pl["RunAtLoad"] is False, pl)
 agents_before = os.path.exists(W.AGENTS) and sorted(os.listdir(W.AGENTS))
 r = subprocess.run([sys.executable, os.path.join(HERE, "weekly.py"), "install", "--print", "--day", "sun",

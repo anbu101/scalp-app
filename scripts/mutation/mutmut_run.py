@@ -244,13 +244,13 @@ def free_gb(path, usage=None):
 
 
 def sweep_age_s(ws):
-    """Older than the longest a suite may run under the shim (max(60, 10 x its preflight time))."""
+    """Older than the longest a suite may run under the shim (max(180, 10 x its preflight time))."""
     try:
         with open(os.path.join(ws, "tests", "suites.json"), encoding="utf-8") as f:
             secs = [float(s.get("secs") or 30.0) for s in json.load(f)["suites"]]
     except (OSError, ValueError, KeyError):
         secs = []
-    return max([900.0] + [max(60.0, 10.0 * x) + 120.0 for x in secs])
+    return max([900.0] + [max(180.0, 10.0 * x) + 120.0 for x in secs])
 
 
 def clean_env(work, base=None, mod=None):

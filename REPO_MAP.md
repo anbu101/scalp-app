@@ -31,7 +31,7 @@ Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core
 
 ## Tests — 191 backend scripts (exit code) + 24 pytest files
 - Failures + summary only: `python3 scripts/run_suites.py PATH...` — runs each suite its own way: scripts from backend/; pytest files (E/ic, backend/app/config, backend/app/db, backend/app/execution) via `-m pytest` from their folder; 2 BRK suites from the root. A pytest file run as a plain script exits 0 untested.
-- 242 suites (under backend/app/ unless shown): api/ 17 · backtest/ 60 · db/ 3 · engine/ 67 · execution/ 20 · jobs/ 4 · license/ 3 · marketdata/ 5 · parity/ 9 · tests/ 4 · utils/ 6 · frontend/uitest/ 15 · license_server/ 4 · scripts/ 5 · 20 more in 13 small folders
+- 243 suites (under backend/app/ unless shown): api/ 17 · backtest/ 60 · db/ 3 · engine/ 67 · execution/ 20 · jobs/ 4 · license/ 3 · marketdata/ 5 · parity/ 9 · tests/ 4 · utils/ 6 · frontend/uitest/ 15 · license_server/ 4 · scripts/ 6 · 20 more in 13 small folders
 - Fleet, one fake Kite account: `python3 scripts/run_suites.py E/test_fleet_adversarial.py E/test_fleet_live.py E/test_safety_layers.py`
 - Before a release: `python3 scripts/run_suites.py backend/app/execution/test_execution_router_contract.py` (E/ B/ A/ J/ prefixes work).
 - UI (Playwright, app closed): `cd frontend && CI=false npm run build && PYTHONPATH=../backend python3 uitest/test_ui_<name>.py` (frontend/uitest/README.md).
