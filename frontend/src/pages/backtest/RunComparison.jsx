@@ -154,6 +154,7 @@ const PARAM_DEFS = [
   { key: "vet_max_dte",  label: "VET max DTE", get: (r) => (r.config?.trend_len != null && r.config?.range_len != null && Number(r.config?.max_entry_dte) > 0) ? r.config.max_entry_dte : null },
   { key: "vet_minvol",   label: "VET min volume", get: (r) => (r.config?.trend_len != null && r.config?.range_len != null && Number(r.config?.min_entry_volume) > 0) ? r.config.min_entry_volume : null },
   { key: "vet_cap",      label: "VET trades/day", get: (r) => (r.config?.trend_len != null && r.config?.range_len != null && Number(r.config?.max_trades_per_day) > 0) ? r.config.max_trades_per_day : null },
+  { key: "vet_flipguard", label: "VET flip guard", get: (r) => (r.config?.trend_len != null && r.config?.range_len != null && r.config?.flip_guard_enabled) ? `${r.config.flip_guard_start}–${r.config.flip_guard_end}` : null },   // ── VET_FLIP_GUARD_20261207 ──
   { key: "vet_daycap",   label: "VET daily MTM stop", get: (r) => (r.config?.trend_len != null && r.config?.range_len != null && Number(r.config?.max_daily_mtm_loss) > 0) ? `₹${Number(r.config.max_daily_mtm_loss).toLocaleString("en-IN")}` : null },
   // ── GC_V1 ── sl_lookback + signal_mode is unique to GC configs; exit_time
   // renders via the shared EOD row.

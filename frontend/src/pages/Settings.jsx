@@ -248,7 +248,22 @@ const DEFAULT_VET_CONFIG = {
   max_trades_per_day: 0,
   quantity: { lot_size: 65, lots: 10 },
   dte_lot_mult: {},   // ── VET_DTE_LIVE_20261005 ── off
+  // ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163), off in the sealed config
+  flip_guard_enabled: false,
+  flip_guard_start: "09:30",
+  flip_guard_end: "10:00",
 };
+// ── VET_FLIP_GUARD_20261207 ── same rule as the backend (vet_v1_engine.flip_guard_window_from_cfg):
+// HH:MM, start < end, both inside the 09:15–15:30 session. "" = valid.
+function vetFlipGuardError(c) {
+  if (!c || !c.flip_guard_enabled) return "";
+  const hm = (v) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(v || "").trim()); if (!m) return null;
+    const h = +m[1], mi = +m[2]; return h < 24 && mi < 60 ? h * 60 + mi : null; };
+  const a = hm(c.flip_guard_start), b = hm(c.flip_guard_end);
+  if (a === null || b === null) return "Times must be HH:MM";
+  if (!(555 <= a && a < b && b <= 930)) return "Start must be before end, both inside 09:15–15:30";
+  return "";
+}
 // ── VET_V1 END ──
 
 // ── TSG_V1 BEGIN ──
@@ -1287,6 +1302,8 @@ function AdminSettings() {
     setVetConfig(u);
   }
   async function saveVET() {
+    // ── VET_FLIP_GUARD_20261207 ── never save a window the engine would refuse
+    if (vetFlipGuardError(vetConfig)) { setVetStatus("error"); setTimeout(() => setVetStatus(""), 3000); return; }
     setVetSaving(true);
     try {
       // ── VET_HEDGE_FIX_20261012 ── hedge_enabled is DERIVED from what the form
@@ -2550,6 +2567,29 @@ function AdminSettings() {
                   <Input type="number" min="10" value={vetConfig.trend_len}
                     onChange={(e) => updateVET(["trend_len"], Math.max(10, Number(e.target.value)))}
                     style={{ maxWidth: 90 }} />
+                </Field>
+                {/* ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163) */}
+                <Field label="Opening flip guard" helper="Off in the sealed config. On: a flip signal on a 5-minute bar that STARTS inside the window is ignored and the position held before it carries on; from the window's end VET follows the signal again (it may flip right then). Exits to flat are never held. Study 7 Dec 2026 (2020–Aug 2026, 10 lots, 09:30–10:00): net ₹72.1L vs ₹66.0L, max DD ₹6.9L vs ₹7.9L, better in 6 of 7 years — but the window was found on that same history, so expect less live. Changing it mid-session applies from the next bar.">
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <Select value={vetConfig.flip_guard_enabled ? "ON" : "OFF"}
+                      onChange={(e) => updateVET(["flip_guard_enabled"], e.target.value === "ON")}
+                      style={{ maxWidth: 100 }}>
+                      <option value="OFF">Off</option>
+                      <option value="ON">On</option>
+                    </Select>
+                    <Input value={vetConfig.flip_guard_start ?? "09:30"} disabled={!vetConfig.flip_guard_enabled}
+                      onChange={(e) => updateVET(["flip_guard_start"], e.target.value)}
+                      style={{ maxWidth: 80 }} />
+                    <span style={{ opacity: 0.7 }}>to</span>
+                    <Input value={vetConfig.flip_guard_end ?? "10:00"} disabled={!vetConfig.flip_guard_enabled}
+                      onChange={(e) => updateVET(["flip_guard_end"], e.target.value)}
+                      style={{ maxWidth: 80 }} />
+                  </div>
+                  {vetFlipGuardError(vetConfig) && (
+                    <div style={{ color: "#f87171", fontSize: 11.5, fontWeight: 600, marginTop: 6 }}>
+                      ⚠ {vetFlipGuardError(vetConfig)} — not saved
+                    </div>
+                  )}
                 </Field>
                 <Field label="ATM Offset (strikes)" helper="Negative = in-the-money. Sealed: −1 (one strike ITM). −2 earns ≈ ₹12L more over six years at 10 lots but with a worse worst month and larger drawdowns. Positive = out-of-the-money.">
                   <Input type="number" value={vetConfig.atm_offset}

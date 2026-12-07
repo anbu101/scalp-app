@@ -1772,13 +1772,17 @@ export default function Backtest() {
   const [vetExitTime, setVetExitTime] = useState(vetSaved.exitTime ?? "15:15");
   const [vetEntryCutoff, setVetEntryCutoff] = useState(vetSaved.entryCutoff ?? "15:30");
   const [vetMaxTrades, setVetMaxTrades] = useState(vetSaved.maxTrades ?? 0);
+  // ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163), off by default
+  const [vetFlipGuard, setVetFlipGuard] = useState(vetSaved.flipGuard ?? false);
+  const [vetFlipStart, setVetFlipStart] = useState(vetSaved.flipStart ?? "09:30");
+  const [vetFlipEnd, setVetFlipEnd] = useState(vetSaved.flipEnd ?? "10:00");
   const [vetDayCap, setVetDayCap] = useState(vetSaved.dayCap ?? 0);   // ── DAILY_MTM_CAP ──
   const [vetReenterForced, setVetReenterForced] = useState(vetSaved.reenterForced ?? true);
   const [vetReenterSltp, setVetReenterSltp] = useState(vetSaved.reenterSltp ?? false);
   const [vetDteMult, setVetDteMult] = useState(vetSaved.dteMult ?? "");   // ── VET_DTE_LOTS_20261005 ──
   useEffect(() => {
-    try { localStorage.setItem(VET_LS_KEY, JSON.stringify({ tf: vetTf, ema1: vetEma1, ema2: vetEma2, trendLen: vetTrendLen, rangeLen: vetRangeLen, dir: vetDir, warmup: vetWarmup, startState: vetStartState, underlying: vetUnderlying, lotSize: vetLotSize, lots: vetLots, legAction: vetLegAction, hedgeMax: vetHedgeMax, strikeSel: vetStrikeSel, atmOffset: vetAtmOffset, atmOffsetPct: vetAtmOffsetPct, premPctMin: vetPremPctMin, premPctMax: vetPremPctMax, maxDte: vetMaxDte, premMin: vetPremMin, premMax: vetPremMax, minVol: vetMinVol, scrOn: vetScrOn, scrEmaFast: vetScrEmaFast, scrEmaSlow: vetScrEmaSlow, scrSmaTrend: vetScrSmaTrend, scrVolSma: vetScrVolSma, scrMinVolume: vetScrMinVolume, scrWindow: vetScrWindow, rollover: vetRollover, rollTime: vetRollTime, minDte: vetMinDte, slPct: vetSlPct, tpPct: vetTpPct, eodSquare: vetEodSquare, exitTime: vetExitTime, entryCutoff: vetEntryCutoff, maxTrades: vetMaxTrades, dayCap: vetDayCap, reenterForced: vetReenterForced, reenterSltp: vetReenterSltp, dteMult: vetDteMult })); } catch { /* ignore */ }
-  }, [vetTf, vetEma1, vetEma2, vetTrendLen, vetRangeLen, vetDir, vetWarmup, vetStartState, vetUnderlying, vetLotSize, vetLots, vetLegAction, vetHedgeMax, vetStrikeSel, vetAtmOffset, vetAtmOffsetPct, vetPremPctMin, vetPremPctMax, vetMaxDte, vetPremMin, vetPremMax, vetMinVol, vetRollover, vetRollTime, vetMinDte, vetSlPct, vetTpPct, vetEodSquare, vetExitTime, vetEntryCutoff, vetMaxTrades, vetDayCap, vetReenterForced, vetReenterSltp, vetDteMult, vetScrOn, vetScrEmaFast, vetScrEmaSlow, vetScrSmaTrend, vetScrVolSma, vetScrMinVolume, vetScrWindow]);
+    try { localStorage.setItem(VET_LS_KEY, JSON.stringify({ tf: vetTf, ema1: vetEma1, ema2: vetEma2, trendLen: vetTrendLen, rangeLen: vetRangeLen, dir: vetDir, warmup: vetWarmup, startState: vetStartState, underlying: vetUnderlying, lotSize: vetLotSize, lots: vetLots, legAction: vetLegAction, hedgeMax: vetHedgeMax, strikeSel: vetStrikeSel, atmOffset: vetAtmOffset, atmOffsetPct: vetAtmOffsetPct, premPctMin: vetPremPctMin, premPctMax: vetPremPctMax, maxDte: vetMaxDte, premMin: vetPremMin, premMax: vetPremMax, minVol: vetMinVol, scrOn: vetScrOn, scrEmaFast: vetScrEmaFast, scrEmaSlow: vetScrEmaSlow, scrSmaTrend: vetScrSmaTrend, scrVolSma: vetScrVolSma, scrMinVolume: vetScrMinVolume, scrWindow: vetScrWindow, rollover: vetRollover, rollTime: vetRollTime, minDte: vetMinDte, slPct: vetSlPct, tpPct: vetTpPct, eodSquare: vetEodSquare, exitTime: vetExitTime, entryCutoff: vetEntryCutoff, maxTrades: vetMaxTrades, dayCap: vetDayCap, reenterForced: vetReenterForced, reenterSltp: vetReenterSltp, dteMult: vetDteMult, flipGuard: vetFlipGuard, flipStart: vetFlipStart, flipEnd: vetFlipEnd })); } catch { /* ignore */ }
+  }, [vetFlipGuard, vetFlipStart, vetFlipEnd, vetTf, vetEma1, vetEma2, vetTrendLen, vetRangeLen, vetDir, vetWarmup, vetStartState, vetUnderlying, vetLotSize, vetLots, vetLegAction, vetHedgeMax, vetStrikeSel, vetAtmOffset, vetAtmOffsetPct, vetPremPctMin, vetPremPctMax, vetMaxDte, vetPremMin, vetPremMax, vetMinVol, vetRollover, vetRollTime, vetMinDte, vetSlPct, vetTpPct, vetEodSquare, vetExitTime, vetEntryCutoff, vetMaxTrades, vetDayCap, vetReenterForced, vetReenterSltp, vetDteMult, vetScrOn, vetScrEmaFast, vetScrEmaSlow, vetScrSmaTrend, vetScrVolSma, vetScrMinVolume, vetScrWindow]);
   // ── VET_V1 END ──
 
   // ── CBO_V1_UI_20260829 BEGIN ── previous-candle breakout on index SPOT.
@@ -2597,6 +2601,9 @@ export default function Backtest() {
         exit_time: vetExitTime,
         entry_cutoff_time: vetEntryCutoff,
         max_trades_per_day: Number(vetMaxTrades) || 0,
+        flip_guard_enabled: !!vetFlipGuard,          // ── VET_FLIP_GUARD_20261207 ──
+        flip_guard_start: String(vetFlipStart || "09:30").trim(),
+        flip_guard_end: String(vetFlipEnd || "10:00").trim(),
         max_daily_mtm_loss: Math.abs(Number(vetDayCap) || 0),
         reenter_after_forced_exit: !!vetReenterForced,
         reenter_after_sltp: !!vetReenterSltp,
@@ -2902,6 +2909,7 @@ export default function Backtest() {
       vapMode, vapSigPrem, vapMinPrem, vapSelTime, vapBothSides, vapArmFirst, vapBuffer, vapSlMode, vapSlPct, vapAtrPeriod, vapAtrMult, vapMaxSl, vapTpMode, vapRr, vapTpPct, vapSessStart, vapSessEnd, vapExitTime, vapMain, vapHedge, vapMaxDay, vapWingMode, vapGrace, vapGraceDis,
       vapEmaPeriod, vapEmaBasis, vapVolMult, vapVolLookback,
       vetTf, vetEma1, vetEma2, vetTrendLen, vetRangeLen, vetDir, vetWarmup, vetStartState, vetUnderlying, vetLotSize, vetLots, vetLegAction, vetHedgeMax, vetStrikeSel, vetAtmOffset, vetAtmOffsetPct, vetPremPctMin, vetPremPctMax, vetMaxDte, vetPremMin, vetPremMax, vetMinVol, vetRollover, vetRollTime, vetMinDte, vetSlPct, vetTpPct, vetEodSquare, vetExitTime, vetEntryCutoff, vetMaxTrades, vetDayCap, vetReenterForced, vetReenterSltp, vetDteMult,   // ── VET_DTE_LOTS_20261005 ── stale-closure rule
+      vetFlipGuard, vetFlipStart, vetFlipEnd,   // ── VET_FLIP_GUARD_20261207 ──
     // ── STOCK_SCREENER_UI_20260828 ── buildConfig reads these, so they land
     // in the dep array in the SAME commit (stale-closure rule).
     vetScrOn, vetScrEmaFast, vetScrEmaSlow, vetScrSmaTrend, vetScrVolSma, vetScrMinVolume, vetScrWindow,   // ── VET_V1 ── stale-closure rule: buildConfig reads them, so they land here in the SAME commit
@@ -5701,6 +5709,13 @@ export default function Backtest() {
                 </label>
                 <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }} title="ON (default): if the trend is ALREADY up or down on the first tradable bar, enter there. OFF: stay flat until a fresh transition occurs inside the date range — cleaner attribution, but it discards whatever move was already running.">
                   <input type="checkbox" checked={vetStartState} onChange={(e) => setVetStartState(e.target.checked)} /> Enter an already-open trend at range start
+                </label>
+                {/* ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163) */}
+                <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }} title="OFF (default) = the sealed engine. ON: a flip signal on a bar that STARTS inside the window is ignored and the position held before it carries on; from the window's end the run follows the signal again (it may flip right then). Exits to flat are never held. An invalid window aborts the run. Read flip_guard_held_edges in the run diag. Study 7 Dec 2026 (2020–Aug 2026, 10 lots, 09:30–10:00): net ₹72.1L vs ₹66.0L, max DD ₹6.9L vs ₹7.9L.">
+                  <input type="checkbox" checked={vetFlipGuard} onChange={(e) => setVetFlipGuard(e.target.checked)} /> Opening flip guard
+                  <input type="text" style={{ ...inputStyle, width: 64 }} value={vetFlipStart} disabled={!vetFlipGuard} onChange={(e) => setVetFlipStart(e.target.value)} />
+                  to
+                  <input type="text" style={{ ...inputStyle, width: 64 }} value={vetFlipEnd} disabled={!vetFlipGuard} onChange={(e) => setVetFlipEnd(e.target.value)} />
                 </label>
               </div>
               {/* ── STOCK_SCREENER_UI_20260828 ── optional daily equity

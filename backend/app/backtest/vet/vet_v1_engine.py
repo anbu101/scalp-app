@@ -77,6 +77,11 @@ class VetBarState:
     dir_trend: int              # −1 | 0 | +1 ; 0 while invalid
     condition: int              # −1 | 0 | +1 ; the Pine f_condition
     valid: bool                 # sma_t and atr both available (P7)
+    # ── VET_FLIP_GUARD_20261207 ── the engine's own condition before the
+    # opening flip guard, and whether the guard held this bar. Without a
+    # window: raw_condition == condition, guard_held False.
+    raw_condition: Optional[int] = None
+    guard_held: bool = False
 
 
 def ema_series(vals: Sequence[float], period: int) -> List[float]:
@@ -144,6 +149,87 @@ def atr_series(bars: Sequence, period: int) -> List[Optional[float]]:
     return rma_series(trs, period)
 
 
+# ── VET_FLIP_GUARD_20261207 BEGIN ── opening flip guard (TD-163)
+# Study 7 Dec 2026 (real engine, 2020–Aug 2026, 10 lots): ignoring flips on
+# bars that START 09:30–09:55 and following the engine again from 10:00 gave
+# net ₹72.1L vs ₹66.0L, max DD ₹6.9L vs ₹7.9L, better in 6 of 7 years. The
+# 5-minute SMA/ATR treat the overnight gap as one ordinary bar, so flips just
+# after the open are often gap noise. Off by default: the sealed config is
+# unchanged unless a user switches it on.
+#
+# Lives HERE, in the pure engine, so the backtest runner and the live signal
+# engine (which re-runs vet_states every bar) apply the identical rule —
+# parity by construction, not by porting.
+SESSION_OPEN_MINUTE = 9 * 60 + 15
+SESSION_CLOSE_MINUTE = 15 * 60 + 30
+FLIP_GUARD_START_DEFAULT = "09:30"
+FLIP_GUARD_END_DEFAULT = "10:00"
+_IST_OFFSET_S = 19800
+
+
+def _hm(s) -> Optional[int]:
+    try:
+        hh, mm = str(s).strip().split(":")[:2]
+        h, m = int(hh), int(mm)
+    except (TypeError, ValueError):
+        return None
+    if not (0 <= h < 24 and 0 <= m < 60):
+        return None
+    return h * 60 + m
+
+
+def flip_guard_window_from_cfg(cfg: Optional[dict]
+                               ) -> Tuple[Optional[Tuple[int, int]], Optional[str]]:
+    """→ ((start_min, end_min), None) when the guard is on and valid,
+    (None, None) when it is off, (None, reason) when on but invalid.
+    Keys (same names live and in the backtest): flip_guard_enabled,
+    flip_guard_start, flip_guard_end ("HH:MM" IST, start inclusive, end
+    exclusive, both inside the 09:15–15:30 session)."""
+    c = cfg or {}
+    if not bool(c.get("flip_guard_enabled", False)):
+        return None, None
+    s_raw = c.get("flip_guard_start") or FLIP_GUARD_START_DEFAULT
+    e_raw = c.get("flip_guard_end") or FLIP_GUARD_END_DEFAULT
+    s, e = _hm(s_raw), _hm(e_raw)
+    if s is None or e is None:
+        return None, f"flip guard window {s_raw!r}–{e_raw!r} is not HH:MM"
+    if not (SESSION_OPEN_MINUTE <= s < e <= SESSION_CLOSE_MINUTE):
+        return None, (f"flip guard window {s_raw}–{e_raw} must have start < end, "
+                      f"both inside 09:15–15:30")
+    return (s, e), None
+
+
+def apply_flip_guard(raw: Sequence[int], bar_minutes: Sequence[int],
+                     window: Optional[Tuple[int, int]]
+                     ) -> Tuple[List[int], List[bool]]:
+    """Guard a condition chain. `bar_minutes[i]` = IST minute of day at which
+    bar i STARTS. Inside [start, end) an edge to a NEW SIDE (+1/−1) is
+    ignored and the previous condition carries; an edge to 0 (close) always
+    passes. On the first bar outside the window the chain re-joins the
+    engine's condition (which may flip right there). Causal: output i reads
+    raw[0..i] only, so it is prefix-stable like vet_states itself.
+    Returns (guarded chain, held flags)."""
+    raw = [int(x) for x in raw]
+    if window is None or not raw:
+        return list(raw), [False] * len(raw)
+    a, b = window
+    out: List[int] = []
+    held: List[bool] = []
+    cur = raw[0]
+    for i, r in enumerate(raw):
+        in_win = a <= int(bar_minutes[i]) < b
+        edge = i > 0 and r != raw[i - 1]
+        if edge:
+            if r == 0 or not in_win:
+                cur = r
+        elif cur != r and not in_win:
+            cur = r                        # window over: follow the engine again
+        out.append(cur)
+        held.append(cur != r)
+    return out, held
+# ── VET_FLIP_GUARD_20261207 END ──
+
+
 def vet_states(
     bars: Sequence,
     *,
@@ -151,10 +237,15 @@ def vet_states(
     ema_fast2: int = EMA_FAST2_DEFAULT,
     trend_len: int = TREND_LEN_DEFAULT,
     range_len: float = RANGE_LEN_DEFAULT,
+    flip_guard_window: Optional[Tuple[int, int]] = None,
 ) -> List[VetBarState]:
     """One pass over `bars` (need .open/.high/.low/.close), returning the
     full per-bar state chain. Deterministic, allocation-light, no lookahead:
-    state at index i uses bars[0..i] only."""
+    state at index i uses bars[0..i] only.
+
+    flip_guard_window (IST minutes, from flip_guard_window_from_cfg): apply
+    the opening flip guard to `condition`; bars then also need `.ts` (epoch
+    seconds of the bar's start). None = the Pine chain untouched."""
     closes = [float(b.close) for b in bars]
     e1 = ema_series(closes, int(ema_fast1))
     e2 = ema_series(closes, int(ema_fast2))
@@ -197,6 +288,18 @@ def vet_states(
             idx=i, ema_f1=e1[i], ema_f2=e2[i], sma_t=sma_t, atr=atr,
             ch_top=top, ch_bot=bot, in_range=in_range, dir_trend=dir_trend,
             condition=cond, valid=True))
+    # ── VET_FLIP_GUARD_20261207 ──
+    for s in out:
+        s.raw_condition = s.condition
+    if flip_guard_window is not None and out:
+        try:
+            mins = [((int(b.ts) + _IST_OFFSET_S) % 86400) // 60 for b in bars]
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError("flip_guard_window needs bars with .ts (epoch seconds)")
+        guarded, held = apply_flip_guard([s.condition for s in out], mins,
+                                         flip_guard_window)
+        for s, g, h in zip(out, guarded, held):
+            s.condition, s.guard_held = g, h
     return out
 
 

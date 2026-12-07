@@ -103,7 +103,8 @@ try:
     from app.backtest.gc.gc_v1_engine import TFCandle, resample_spot
     from app.backtest.ic.backtest_ic_runner import (
         _minute_ladder, _synth_leg_at, _synth_mark_at)
-    from app.backtest.vet.vet_v1_engine import vet_states
+    from app.backtest.vet.vet_v1_engine import (                    # ── VET_FLIP_GUARD_20261207 ──
+        flip_guard_window_from_cfg, vet_states)
 except ImportError:  # standalone test harness
     from ic_v1_engine import select_strike                        # type: ignore
     from backtest_ic_runner import (                              # type: ignore
@@ -115,7 +116,7 @@ except ImportError:  # standalone test harness
     from gc_v1_engine import TFCandle, resample_spot              # type: ignore
     from backtest_ic_runner import (                             # type: ignore
         _minute_ladder, _synth_leg_at, _synth_mark_at)
-    from vet_v1_engine import vet_states                          # type: ignore
+    from vet_v1_engine import flip_guard_window_from_cfg, vet_states   # type: ignore
 
 # ── STOCK_LOT_AUTO_20260828 ── auto lot resolution. Stock lots come from the Dhan scrip-master
 # cache (weekly refresh, stale-tolerant, offline-safe); indexes keep LOT_SIZE.
@@ -418,6 +419,20 @@ def _run_vet_backtest_impl(
                     "reason": f"{underlying}: {_fb}",
                     "trades": [], "summary": _empty_summary(),
                     "config": cfg, "strategy_id": strategy_id}
+    # ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163). cfg is a
+    # whitelist, so the raw keys are read (as dte_lot_mult): flip_guard_enabled,
+    # flip_guard_start, flip_guard_end — the live config's names. Echoed into
+    # cfg ONLY when on, so an OFF run's config stays key-for-key identical.
+    # A bad window aborts (never run unguarded while the form says guarded).
+    flip_window, flip_err = flip_guard_window_from_cfg(config_override or {})
+    if flip_window is not None:
+        cfg["flip_guard_enabled"] = True
+        cfg["flip_guard_start"] = "%02d:%02d" % divmod(flip_window[0], 60)
+        cfg["flip_guard_end"] = "%02d:%02d" % divmod(flip_window[1], 60)
+    if flip_err:
+        return {"run_id": None, "aborted": True, "reason": flip_err,
+                "trades": [], "summary": _empty_summary(),
+                "config": cfg, "strategy_id": strategy_id}
     if cfg["lots"] <= 0:
         return {"run_id": None, "aborted": True, "reason": "lots must be > 0",
                 "trades": [], "summary": _empty_summary(),
@@ -511,7 +526,8 @@ def _run_vet_backtest_impl(
     states = vet_states(bars, ema_fast1=cfg["ema_fast1"],
                         ema_fast2=cfg["ema_fast2"],
                         trend_len=cfg["trend_len"],
-                        range_len=cfg["range_len"])
+                        range_len=cfg["range_len"],
+                        flip_guard_window=flip_window)   # ── VET_FLIP_GUARD_20261207 ──
 
     diag = {
         "days_total": len(range_days), "days_traded": 0,
@@ -561,6 +577,15 @@ def _run_vet_backtest_impl(
         "roll_time": cfg["roll_time"], "min_entry_dte": cfg["min_entry_dte"],
     }
     trades: List[ICTrade] = []
+    # ── VET_FLIP_GUARD_20261207 ── diag keys only when the guard is on, so an
+    # OFF run's diag stays key-for-key identical. held_edges = engine flips to
+    # a new side inside the tradable range that the guard ignored.
+    if flip_window is not None:
+        diag["flip_guard_window"] = f"{cfg['flip_guard_start']}-{cfg['flip_guard_end']}"
+        diag["flip_guard_held_edges"] = sum(
+            1 for i in range(max(1, tradable_from), len(states))
+            if states[i].raw_condition != states[i - 1].raw_condition
+            and states[i].raw_condition != 0 and states[i].guard_held)
 
     # ── VET_DTE_LOTS_20261005 ── keys only when the knob is set, so an OFF
     # run's diag AND echoed config stay key-for-key identical.

@@ -25,6 +25,10 @@
 // No backend changes: combos go through POST /api/backtest/queue/enqueue.
 
 import React, { useEffect, useState, useMemo, useCallback } from "react";
+import {   // ── VET_FG_SWEEP_20261207 ── flip-guard window axes (TD-164)
+  parseFgWindow, parseFgTime, applyFgWindow, applyFgStart, applyFgEnd,
+  fmtFgWindow, fmtFgStart, fmtFgEnd, dropBadFgCombos,
+} from "./vetFlipGuardSweep";
 
 const OAT_MAX = 12;
 const GRID_MAX = 30;
@@ -468,6 +472,19 @@ const AXES = [
     },
     apply: (c, v) => { c.dte_lot_mult = v; },
     fmt: (v) => { const k = Object.keys(v).sort((a, b) => a - b); return k.length ? k.map((d) => `${d}DTE×${v[d]}`).join(" ") : "dteOFF"; } },
+  // ── VET_FG_SWEEP_20261207 ── opening flip guard (TD-164). Window = whole
+  // windows (OAT over up to 12, OFF = baseline); start / end = a grid, each
+  // turns the guard on and keeps the other end from the form. Grid combos
+  // with start ≥ end are skipped (listed in the warnings), not run.
+  { key: "vet_fg_window", label: "VET flip guard window (OFF or HH:MM-HH:MM)", strategies: [VET],
+    hint: "OFF, 09:15-09:45, 09:30-10:00, 09:30-10:15, 09:45-10:15", parse: parseFgWindow,
+    apply: applyFgWindow, fmt: fmtFgWindow },
+  { key: "vet_fg_start", label: "VET flip guard start (turns it on)", strategies: [VET],
+    hint: "09:15, 09:20, 09:25, 09:30, 09:35, 09:45", parse: parseFgTime,
+    apply: applyFgStart, fmt: fmtFgStart },
+  { key: "vet_fg_end", label: "VET flip guard end (turns it on)", strategies: [VET],
+    hint: "09:45, 10:00, 10:15, 10:30, 11:00", parse: parseFgTime,
+    apply: applyFgEnd, fmt: fmtFgEnd },
   // ── TSG_V1 — entry time and the MTM target ARE the strategy; caps apply
   // per action across both legs of that action (config legs carry action).
   { key: "tsg_entry", label: "Entry time", strategies: [TSG],
@@ -1091,6 +1108,18 @@ export default function SweepBuilder({
     const usingTgt = [axis1, axis2].some((a) => a?.key === "target_pts");
     if (usingTgt) warnings.push("Fixed-target sweeps force target ON per run, regardless of the form toggle.");
     [axis1, axis2].forEach((a) => { if (a?.note && a.key !== "target_pts") warnings.push(`${a.label}: ${a.note}`); });
+
+    // ── VET_FG_SWEEP_20261207 ── a window the engine would refuse (start ≥ end)
+    // would only queue an aborted run: skip those combos and say which.
+    if (strategyId === VET && combos.length && [axis1, axis2].some((a) => a?.key?.startsWith("vet_fg_"))) {
+      const { kept, skipped } = dropBadFgCombos(baseline, combos,
+        (ov) => ov.map(([a, v]) => a.fmt(v)).join(" · "));
+      if (skipped.length) {
+        if (!kept.length) errors.push(`Every flip-guard window here has start at or after end (${skipped.length} combos) — nothing to run.`);
+        else warnings.push(`Skipping ${skipped.length} flip-guard combo(s) with start at or after end: ${skipped.slice(0, 6).join(", ")}${skipped.length > 6 ? ", …" : ""}`);
+      }
+      combos = kept;
+    }
 
     if (!dateFrom || !dateTo) errors.push("Set the date range in the Run form first.");
     return { combos: errors.length ? [] : combos, errors, warnings };

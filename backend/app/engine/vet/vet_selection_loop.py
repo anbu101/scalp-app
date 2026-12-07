@@ -481,6 +481,9 @@ async def _vet_selection_loop_inner(zerodha_manager):
                 what = a + (f" {decision.get('side')}" if a != HOLD and decision.get("side") else "")
             up, dn = float(sig.get("to_up", 0.0)), float(sig.get("to_down", 0.0))
             near = " NEAR" if min(abs(up), abs(dn)) < NEAR_PTS else ""
+            # ── VET_FLIP_GUARD_20261207 ── say when the opening flip guard held the engine's reading
+            if sig.get("guard_held"):
+                near += f" FLIP_GUARD_HELD(engine {int(sig.get('raw_condition', 0)):+d})"
             write_audit_log(
                 f"[VET][BAR] {hhmm} O {float(sig.get('open', sig['spot'])):.2f} C {float(sig.get('close', sig['spot'])):.2f} "
                 f"channel {float(sig.get('ch_bot', 0)):.2f}/{float(sig.get('ch_top', 0)):.2f} "

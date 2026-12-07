@@ -53,13 +53,13 @@ try:
     from app.backtest.gc.gc_v1_engine import resample_spot
     from app.backtest.vet.vet_v1_engine import (
         EMA_FAST1_DEFAULT, EMA_FAST2_DEFAULT, RANGE_LEN_DEFAULT,
-        TREND_LEN_DEFAULT, vet_states)
+        TREND_LEN_DEFAULT, flip_guard_window_from_cfg, vet_states)
     from app.engine.vet.vet_live_core import HOLD, PrefixGuard, plan
 except ImportError:                                        # standalone tests
     from gc_v1_engine import resample_spot                  # type: ignore
     from vet_v1_engine import (                             # type: ignore
         EMA_FAST1_DEFAULT, EMA_FAST2_DEFAULT, RANGE_LEN_DEFAULT,
-        TREND_LEN_DEFAULT, vet_states)
+        TREND_LEN_DEFAULT, flip_guard_window_from_cfg, vet_states)
     from vet_live_core import HOLD, PrefixGuard, plan       # type: ignore
 
 IST_OFFSET = 19800
@@ -123,6 +123,17 @@ class VetLiveSignalEngine:
         self.tf_min = int(c.get("signal_tf") or 5)
         self.leg_action = str(c.get("leg_action") or "BUY").upper()
         self.warmup_sessions = int(c.get("warmup_sessions") or 10)
+        # ── VET_FLIP_GUARD_20261207 ── the opening flip guard runs INSIDE
+        # vet_states (pure engine), exactly as the backtest runs it. A bad
+        # window is refused loudly and the sealed (unguarded) chain is used —
+        # the backtest form aborts such a run; Settings validates it before save.
+        self.flip_guard_window, self.flip_guard_error = flip_guard_window_from_cfg(c)
+        if self.flip_guard_error:
+            _log(f"[VET][SIG][FLIP_GUARD] {self.flip_guard_error} — guard OFF for this session")
+        elif self.flip_guard_window:
+            a, b = self.flip_guard_window
+            _log(f"[VET][SIG][FLIP_GUARD] on: flips on bars starting {a // 60:02d}:{a % 60:02d}"
+                 f"–{b // 60:02d}:{b % 60:02d} are held")
 
         # warmup 1m candles from PRIOR sessions, oldest first
         self.warmup_1m: List[Dict] = [dict(r) for r in (warmup_1m or [])]
@@ -221,7 +232,8 @@ class VetLiveSignalEngine:
         states = vet_states(bars, ema_fast1=self.ema_fast1,
                             ema_fast2=self.ema_fast2,
                             trend_len=self.trend_len,
-                            range_len=self.range_len)
+                            range_len=self.range_len,
+                            flip_guard_window=self.flip_guard_window)   # ── VET_FLIP_GUARD_20261207 ──
         self._states_cache = states
         if not self.guard.check([b.ts for b in bars],
                                 [s.condition for s in states]):
@@ -247,6 +259,9 @@ class VetLiveSignalEngine:
             "warmup_ok": self.warmup_ok(),
             # ── VET_NEAR_OBS_20261106 ── what the bar looked like, for the per-bar log line
             "prev_condition": int(states[-2].condition) if len(states) >= 2 else 0,
+            # ── VET_FLIP_GUARD_20261207 ── the engine's own reading, and whether the guard held it
+            "raw_condition": int(st.raw_condition if st.raw_condition is not None else st.condition),
+            "guard_held": bool(st.guard_held),
             **bar_margins(last, st),
         }
         return self._last_signal
@@ -285,4 +300,10 @@ class VetLiveSignalEngine:
                 "gap_closes": self.gap_closes,          # ── VET_GAP_CLOSE_20261102 ──
                 "recoveries": getattr(self, "recoveries", 0),   # ── FEED_RECOVERY_20261103 ──
                 "last_bar_ts": self._last_bar_ts,
-                "leg_action": self.leg_action}
+                "leg_action": self.leg_action,
+                # ── VET_FLIP_GUARD_20261207 ──
+                "flip_guard": (None if not self.flip_guard_window else
+                               "{:02d}:{:02d}-{:02d}:{:02d}".format(
+                                   self.flip_guard_window[0] // 60, self.flip_guard_window[0] % 60,
+                                   self.flip_guard_window[1] // 60, self.flip_guard_window[1] % 60)),
+                "flip_guard_error": self.flip_guard_error}
