@@ -70,6 +70,14 @@ export function applyFgEnd(c, v) {
   if (!c.flip_guard_start) c.flip_guard_start = FG_START_DEFAULT;
 }
 
+// ── VET_FG_DISPLAY_20261207 ── the window a run used, for the Queue row and
+// the Run page's parameter chips (TD-165): "09:15–09:45", or "" when the
+// guard is off (or the config predates it).
+export function fgWindowLabel(c) {
+  if (!c || !c.flip_guard_enabled) return "";
+  return `${c.flip_guard_start || FG_START_DEFAULT}–${c.flip_guard_end || FG_END_DEFAULT}`;
+}
+
 export const fmtFgWindow = (v) => (v.on ? `FG ${v.start}–${v.end}` : "FG off");
 export const fmtFgStart = (v) => `FG from ${v}`;
 export const fmtFgEnd = (v) => `FG to ${v}`;

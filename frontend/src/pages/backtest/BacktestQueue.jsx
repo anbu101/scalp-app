@@ -21,6 +21,7 @@
 
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import SweepBuilder from "./SweepBuilder";   // ── SWEEP_BUILDER ──
+import { fgWindowLabel } from "./vetFlipGuardSweep";   // ── VET_FG_DISPLAY_20261207 ──
 import { lotCompChip } from "./lotCompounding";   // ── LOT_COMP_20260924 ──
 import { fmtIcSl, cboParamSummary, brkParamSummary, orvParamSummary, orbParamSummary, stfcParamSummary, fvgParamSummary, emcParamSummary } from "./paramFormat";   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── IC_IV_SL ── ── CBO_PARAMS_EXPORT_20260830 ──
 
@@ -72,7 +73,7 @@ function _fmtConds(arr) {
 }
 
 // ── LOT_COMP_20260924 ── compounding tag leads the line for every strategy
-function paramLine(cfg) {
+export function paramLine(cfg) {   // ── VET_FG_DISPLAY_20261207 ── exported for test_vet_fg_display.py
   const base = paramLineBase(cfg);
   const chip = lotCompChip(cfg);
   return chip ? `Compound ${chip} · ${base}` : base;
@@ -194,6 +195,7 @@ function paramLineBase(cfg) {
     if (Number(cfg.min_entry_dte) > 0) p.push(`dte≥${cfg.min_entry_dte}`);
     if (Number(cfg.max_trades_per_day) > 0) p.push(`cap${cfg.max_trades_per_day}/day`);
     if (Number(cfg.max_daily_mtm_loss) > 0) p.push(`day≤₹${Math.round(Number(cfg.max_daily_mtm_loss) / 1000)}k`);
+    if (fgWindowLabel(cfg)) p.push(`FG ${fgWindowLabel(cfg)}`);   // ── VET_FG_DISPLAY_20261207 ── tells sweep rows apart
     return p.join(" · ");
   }
   // ── GC_V1 ── (sl_lookback + signal_mode is unique to GC configs). TOP-

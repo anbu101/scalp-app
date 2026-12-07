@@ -23,6 +23,7 @@ import { getApiBase } from "../api/base";
 import { colors, spacing, typography, pnlStyle } from "../tokens";
 import RunComparison from "./backtest/RunComparison";
 import BacktestQueue from "./backtest/BacktestQueue";
+import { fgWindowLabel } from "./backtest/vetFlipGuardSweep";   // ── VET_FG_DISPLAY_20261207 ──
 import Portfolio from "./backtest/Portfolio";   // ── PORTFOLIO_VIEW ──
 import TradeReplay from "../components/replay/TradeReplay";   // ── TRADE_REPLAY_20260928 ──
 import RecorderPanel from "./backtest/RecorderPanel";   // ── CHECKS_LAYOUT_20261029 ──
@@ -655,6 +656,7 @@ export function describeConfig(cfg) {
     if (Number(cfg.min_entry_volume) > 0) add("Min vol", cfg.min_entry_volume);
     add("Carry", cfg.eod_square ? `squared @${cfg.exit_time}` : "overnight");
     add("Rollover", cfg.rollover_enabled ? `@${cfg.roll_time}` : "OFF (exit on expiry day)");
+    if (fgWindowLabel(cfg)) add("Flip guard", `${fgWindowLabel(cfg)} (flips held)`);   // ── VET_FG_DISPLAY_20261207 ──
     if (Number(cfg.min_entry_dte) > 0) add("Min DTE", cfg.min_entry_dte);
     if (Number(cfg.sl_pct) > 0) add("SL", `${cfg.sl_pct}% of entry premium`);
     if (Number(cfg.tp_pct) > 0) add("TP", `${cfg.tp_pct}% of entry premium`);
