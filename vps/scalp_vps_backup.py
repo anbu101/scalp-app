@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # vps/scalp_vps_backup.py — ── VPS_PIN_BACKUP_20261208 ── (TD-174)
+#                           ── VPS_OFFSITE_BACKUP_20261208 ── (TD-175) slim copy uploaded to the licence droplet
 """
 Nightly backup of the app's data on a VPS (scalp-backup.timer, 16:30 IST, after
 the market closes; a missed run catches up at boot).
@@ -12,7 +13,18 @@ runs is consistent, and each copy is checked (quick_check). Keeps the newest
 KEEP archives. Runs as the `scalp` user with the system python3 (stdlib only).
 ROOT = /home/scalp (SCALP_VPS_ROOT overrides).
 
-  scalp-backup run      make one now
+Off-server copy (VPS_OFFSITE_BACKUP_20261208): after each run a SLIM copy goes
+to the licence droplet (POST /backup/upload, HTTPS, the licence key and this
+machine's id). Slim = an allow-list (OFFSITE_DIRS / OFFSITE_FILES): trades,
+positions, strategy and app settings, the licence. Never broker credentials
+(zerodha/, angelone/, relay_config.json, telegram_config.json), logs, captures
+or instrument history. The droplet keeps the latest and a weekly copy per
+licence. An upload that fails leaves the local backup in place and is recorded
+in backup-status.json ("offsite"); the droplet alerts the admin after 36 h
+without one. SCALP_BACKUP_OFFSITE=0 turns it off.
+
+  scalp-backup run      make one now (and upload the slim copy)
+  scalp-backup upload   upload the slim copy of the newest local backup again
   scalp-backup list     the archives, newest first
   scalp-backup status   the last run (also in ROOT/.scalp-app/vps/backup-status.json)
 
@@ -24,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import shutil
@@ -32,6 +45,8 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 FENCE = "VPS_PIN_BACKUP_20261208"
@@ -41,6 +56,13 @@ SKIP_SUFFIXES = ("-wal", "-shm", "-journal")     # covered by SQLite's backup
 SQLITE_MAGIC = b"SQLite format 3\x00"
 PREFIX = "scalp-data-"
 MIN_FREE = 500 * 1024 * 1024
+# ── VPS_OFFSITE_BACKUP_20261208 ── what the droplet copy may hold (allow-list)
+OFFSITE_URL = os.environ.get("SCALP_BACKUP_SERVER", "https://139-59-8-202.sslip.io:8443").rstrip("/")
+OFFSITE_DIRS = {"data", "state", "strategies", "config", "recon", "slippage", "license", "trade_intents", "exports"}
+OFFSITE_FILES = {"app_settings.json", "global_config.json", "strategy_config.json", "VERSION"}
+NEVER_OFFSITE = {"zerodha", "angelone", "relay_config.json", "telegram_config.json"}
+OFFSITE_TRIES = 3
+OFFSITE_RETRY_S = float(os.environ.get("SCALP_BACKUP_RETRY_S", "60"))
 
 
 class BackupError(RuntimeError):
@@ -122,7 +144,14 @@ def archives() -> list[Path]:
     d = backups_dir()
     if not d.is_dir():
         return []
-    return sorted((p for p in d.glob(PREFIX + "*.tar.gz") if p.is_file()), key=lambda p: p.name, reverse=True)
+    return sorted((p for p in d.glob(PREFIX + "*.tar.gz") if p.is_file()), key=_order, reverse=True)
+
+
+def _order(p: Path):
+    """scalp-data-<date>-<time>[-n].tar.gz → (date, time, n): -2 comes after the first of that second."""
+    parts = p.name[len(PREFIX):-len(".tar.gz")].split("-")
+    n = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1
+    return (parts[0], parts[1] if len(parts) > 1 else "", n)
 
 
 def prune(keep: int = KEEP) -> list[str]:
@@ -146,7 +175,11 @@ def run_backup(now: float | None = None) -> Path:
     free = shutil.disk_usage(dest).free
     if free < need:
         raise BackupError(f"not enough free disk ({free >> 20} MB free, {need >> 20} MB needed)")
-    name = f"{PREFIX}{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}.tar.gz"
+    stamp = time.strftime('%Y%m%d-%H%M%S', time.localtime(now))
+    name, n = f"{PREFIX}{stamp}.tar.gz", 1
+    while (dest / name).exists():                    # two runs in one second: keep both
+        n += 1
+        name = f"{PREFIX}{stamp}-{n}.tar.gz"
     stage = Path(tempfile.mkdtemp(prefix=".stage-", dir=str(dest)))
     n_files = n_db = 0
     try:
@@ -191,10 +224,130 @@ def run_backup(now: float | None = None) -> Path:
     return final
 
 
+# ── VPS_OFFSITE_BACKUP_20261208: the slim copy for the licence droplet ──
+def keep_offsite(name: str) -> bool:
+    parts = Path(name).parts
+    if not parts or parts[0] != ".scalp-app" or ".." in parts:
+        return False
+    if len(parts) == 1:
+        return True
+    top, leaf = parts[1], parts[-1]
+    if top in NEVER_OFFSITE:
+        return False
+    if ".bak" in leaf or leaf.endswith(".backup"):
+        return False
+    if top in OFFSITE_DIRS:
+        return not (top == "state" and len(parts) > 2 and parts[2] == "instruments_history")
+    return len(parts) == 2 and (top in OFFSITE_FILES or top.endswith(".db"))
+
+
+def make_slim(local: Path, out: Path) -> int:
+    """Copy the allowed members of a local backup into `out`. Returns the file count."""
+    n = 0
+    with tarfile.open(local, "r:gz") as src, tarfile.open(out, "w:gz") as dst:
+        for m in src:
+            if not keep_offsite(m.name) or not (m.isfile() or m.isdir()):
+                continue
+            if m.isfile():
+                dst.addfile(m, src.extractfile(m))
+                n += 1
+            else:
+                dst.addfile(m)
+    os.chmod(out, 0o600)
+    return n
+
+
+def machine_id() -> str:
+    """The id the licence is bound to on this machine (app.license.machine_id.hardware_id)."""
+    try:
+        u = Path(os.environ.get("SCALP_MACHINE_ID_FILE", "/etc/machine-id")).read_text().strip().lower()
+        if len(u) >= 16:
+            import platform
+            return hashlib.sha256(f"scalp-mid-v2|{platform.system()}|{u}".encode("utf-8")).hexdigest()
+    except OSError:
+        pass
+    try:
+        return (app_dir() / "license" / "hardware_id.txt").read_text().strip()
+    except OSError:
+        return ""
+
+
+def _post(url: str, path: Path, headers: dict) -> dict:
+    size = path.stat().st_size
+    with open(path, "rb") as f:
+        req = urllib.request.Request(url, data=f, method="POST", headers={
+            **headers, "Content-Type": "application/gzip", "Content-Length": str(size),
+            "User-Agent": "scalp-vps-backup"})
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                return json.loads(r.read(1 << 16) or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                body = json.loads(e.read(1 << 16) or b"{}")
+            except Exception:
+                body = {}
+            raise BackupError(f"HTTP {e.code}: {body.get('error') or body.get('message') or e.reason}")
+
+
+post = _post                                        # test seam
+
+
+def upload_offsite(local: Path) -> dict:
+    """Upload the slim copy of `local`. Returns the 'offsite' status; never raises."""
+    at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    if os.environ.get("SCALP_BACKUP_OFFSITE", "1") == "0":
+        return {"state": "off", "at": at}
+    try:
+        key = (app_dir() / "license" / "license_key.txt").read_text().strip()
+    except OSError:
+        key = ""
+    mid = machine_id()
+    if not key or not mid:
+        log("off-server copy skipped: no licence key or machine id on this server")
+        return {"state": "skipped", "message": "no licence key or machine id", "at": at}
+    if not OFFSITE_URL.startswith("https://"):
+        return {"state": "failed", "message": "the backup server must be HTTPS", "at": at}
+    slim = backups_dir() / f".tmp-offsite-{local.name}"
+    err = ""
+    try:
+        files = make_slim(local, slim)
+        size = slim.stat().st_size
+        for i in range(OFFSITE_TRIES):
+            try:
+                out = post(OFFSITE_URL + "/backup/upload", slim,
+                           {"X-Scalp-Key": key, "X-Scalp-Machine": mid})
+                log(f"off-server copy ok: {size >> 10} KB, {files} files")
+                return {"state": "ok", "size_bytes": size, "files": files, "at": at,
+                        "weekly_at": out.get("weekly_at")}
+            except Exception as e:
+                err = f"{type(e).__name__}: {e}"[:300]
+                log(f"off-server copy try {i + 1}/{OFFSITE_TRIES} failed: {err}")
+                if isinstance(e, BackupError) and str(e).startswith(("HTTP 400", "HTTP 403", "HTTP 413")):
+                    break                                   # refused: trying again will not help
+                if i + 1 < OFFSITE_TRIES:
+                    time.sleep(OFFSITE_RETRY_S * (i + 1))
+    except Exception as e:
+        err = f"{type(e).__name__}: {e}"[:300]
+        log(f"off-server copy failed: {err}")
+    finally:
+        slim.unlink(missing_ok=True)
+    return {"state": "failed", "message": err, "at": at}
+
+
+def _record_offsite(off: dict) -> None:
+    try:
+        st = json.loads((vps_dir() / "backup-status.json").read_text())
+    except Exception:
+        st = {}
+    st["offsite"] = off
+    write_status(st)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="scalp-backup", description="Scalp Terminal VPS data backup")
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("run")
+    sub.add_parser("upload")
     sub.add_parser("list")
     sub.add_parser("status")
     a = ap.parse_args(argv)
@@ -206,7 +359,8 @@ def main(argv=None) -> int:
                     fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except OSError:
                     raise BackupError("another backup is already running")
-                run_backup()
+                final = run_backup()
+                _record_offsite(upload_offsite(final))   # VPS_OFFSITE_BACKUP_20261208
             return 0
         except Exception as e:
             msg = f"{type(e).__name__}: {e}"[:400]
@@ -216,6 +370,15 @@ def main(argv=None) -> int:
                 pass
             log(f"backup FAILED: {msg}")
             return 1
+    if a.cmd == "upload":
+        arcs = archives()
+        if not arcs:
+            print("no local backup yet: scalp-backup run")
+            return 1
+        off = upload_offsite(arcs[0])
+        _record_offsite(off)
+        print(json.dumps(off))
+        return 0 if off["state"] in ("ok", "off") else 1
     if a.cmd == "list":
         for p in archives():
             st = p.stat()

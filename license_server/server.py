@@ -23,6 +23,9 @@ POST /admin/portal/fleet     {key, ONE of membership: in|out | relay: bool | ena
                              (── NO_PREAPPROVE_20261128 ── no pre-approval; ── FLEET_ADMIN_IN_LICENSE_20261130 ── the portal has no admin controls)
   POST /engine_lease          key + machine_id + account hash -> one LIVE engine per broker account
                               (── ENGINE_LEASE_20261208 ── TD-172; GET /admin/engine_leases lists them)
+  POST /backup/upload         a VPS's nightly backup (slim, no broker credentials), HTTPS only
+                              (── VPS_OFFSITE_BACKUP_20261208 ── TD-175; vps_backups.py,
+                              GET /admin/vps_backups, GET /admin/vps_backups/{id}/{latest|weekly})
   GET  /admin/list            all licenses (admin)
   GET  /admin/ui              admin web dashboard
   GET  /min_version           PUBLIC - app self-update nudge (advisory only)
@@ -44,6 +47,7 @@ set, Telegram ping); /liveness accepts either. Requests without the field
 (clients before 12.0.8) behave exactly as before.
 """
 
+import asyncio   # ── VPS_OFFSITE_BACKUP_20261208 ──
 import hmac
 import json   # ── CFG_OVERRIDE ── size validation
 import os
@@ -52,13 +56,14 @@ import time
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 import db
 import engine_lease     # ── ENGINE_LEASE_20261208 ──
 import update_pin       # ── UPDATE_PIN_20261208 ──
+import vps_backups      # ── VPS_OFFSITE_BACKUP_20261208 ──
 import liveness_watch   # ── LIVENESS 2026-09-01 ──
 import notify
 import portal_users   # ── PORTAL_USERS_ADMIN_20261127 ──
@@ -83,6 +88,7 @@ db.init_db()
 server_meta.init_meta()
 notify.start_expiry_watcher(db.list_licenses)
 liveness_watch.start_watcher()   # ── LIVENESS 2026-09-01 ── dead-man's switch
+vps_backups.start_watcher(notify.send)   # ── VPS_OFFSITE_BACKUP_20261208 ── overdue alert
 
 app = FastAPI(title="Scalp License Server", docs_url=None, redoc_url=None)
 
@@ -94,7 +100,8 @@ app = FastAPI(title="Scalp License Server", docs_url=None, redoc_url=None)
 # "http" even if it forges that header. The apps never call /admin; their
 # activate / heartbeat / liveness / min_version keep working on :9100 (fallback).
 def _admin_allowed(path: str, scheme: str) -> bool:
-    return not path.startswith("/admin") or scheme == "https"
+    # ── VPS_OFFSITE_BACKUP_20261208 ── user backups never cross in clear either
+    return not path.startswith(("/admin", "/backup")) or scheme == "https"
 
 
 @app.middleware("http")
@@ -429,6 +436,62 @@ def admin_engine_leases(x_admin_secret: str = Header(default="")):
     if not hmac.compare_digest(x_admin_secret, ADMIN_SECRET):
         raise HTTPException(403, "forbidden")
     return engine_lease.snapshot()
+
+
+# ── VPS_OFFSITE_BACKUP_20261208 ── (TD-175) a VPS's nightly slim backup (vps_backups.py).
+# Body: the .tar.gz itself. Headers: X-Scalp-Key, X-Scalp-Machine (the machine the
+# licence is bound to), X-Scalp-Label. HTTPS only (middleware); Caddy allows 1 GB here.
+@app.post("/backup/upload")
+async def backup_upload(request: Request, x_scalp_key: str = Header(default=""),
+                        x_scalp_machine: str = Header(default=""), x_scalp_label: str = Header(default=""),
+                        content_length: int = Header(default=0)):
+    lic = db.get_license(x_scalp_key.strip().upper()) if x_scalp_key else None
+    denial = _validate_common(lic)
+    if denial:
+        return JSONResponse(status_code=403, content=denial)
+    if not lic["machine_id"] or lic["machine_id"] != x_scalp_machine.strip():
+        return JSONResponse(status_code=403, content=_denied("machine_mismatch", "License is bound to a different machine"))
+    try:
+        vps_backups.precheck(content_length)
+    except vps_backups.Refused as e:
+        return JSONResponse(status_code=e.code, content={"ok": False, "error": str(e)})
+    path, f = vps_backups.incoming_file()
+    got = 0
+    try:
+        with f:
+            async for chunk in request.stream():
+                got += len(chunk)
+                if got > min(content_length, vps_backups.MAX_BYTES):
+                    raise vps_backups.Refused(413, "more data than Content-Length")
+                f.write(chunk)
+        if got != content_length:
+            raise vps_backups.Refused(400, f"upload incomplete ({got} of {content_length} bytes)")
+        out = await asyncio.to_thread(vps_backups.store, lic["key"], lic["machine_id"],
+                                      (x_scalp_label or lic["label"] or "")[:64], path, None, notify.send)
+        return out
+    except vps_backups.Refused as e:
+        path.unlink(missing_ok=True)
+        return JSONResponse(status_code=e.code, content={"ok": False, "error": str(e)})
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+
+
+@app.get("/admin/vps_backups")
+def admin_vps_backups(x_admin_secret: str = Header(default="")):
+    if not hmac.compare_digest(x_admin_secret, ADMIN_SECRET):
+        raise HTTPException(403, "forbidden")
+    return vps_backups.snapshot()
+
+
+@app.get("/admin/vps_backups/{slot}/{which}")
+def admin_vps_backup_file(slot: str, which: str, x_admin_secret: str = Header(default="")):
+    if not hmac.compare_digest(x_admin_secret, ADMIN_SECRET):
+        raise HTTPException(403, "forbidden")
+    p = vps_backups.file_for(slot, which)
+    if p is None:
+        raise HTTPException(404, "no such backup")
+    return FileResponse(p, media_type="application/gzip", filename=f"scalp-vps-{slot}-{which}.tar.gz")
 
 
 @app.get("/admin/liveness")

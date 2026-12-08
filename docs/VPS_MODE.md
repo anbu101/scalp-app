@@ -40,7 +40,8 @@ Tailscale. Their Mac no longer has to stay awake and online during market hours.
 | Read the code paths that matter on a VPS (section 6) | Phases 4–6 (section 10) |
 | Wrote this plan and TD-135 | Desktop "Remote mode" (section 10, phase 4) |
 | **8 Dec:** one-engine guard built (phase 4, ENGINE_LEASE_20261208); licence server deployed | Desktop "Remote mode" (phase 4); migration tool (phase 5) |
-| **8 Dec:** updates pinned to Min App Ver (TD-173, TD-174); nightly backups (phase 6, section 10b) | Fleet Monitor alert when a VPS backup fails or the VPS goes silent |
+| **8 Dec:** updates pinned to Min App Ver (TD-173, TD-174); nightly backups (phase 6, section 10b) | Fleet Monitor alert when a VPS goes silent (the backup alert is built, 10c) |
+| **8 Dec:** off-server copy of each VPS's backup on the licence droplet, overdue alert (10c, TD-175) | |
 | **8 Dec:** bought a KVM 2 in India for Dhivakar; set it up by hand; licence activated, Kite login and live feed work on Linux (section 2a) | Cut-over of Dhivakar from his Mac (section 11) |
 | **8 Dec:** phases 1–3 built: installer, restart under systemd, signed updates with rollback (section 10a) | Deleting the pilot's `*.legacy-20261208` folders once it has run well for a few days |
 | **8 Dec 15:32:** pilot moved onto the installer (v12.0.52, section 2a) | |
@@ -368,6 +369,47 @@ Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--ro
 - Hostinger's weekly snapshot of the whole server stays as the second layer.
 - Tests `vps/test_vps_pin_backup.py` (TC-VPS-0027…0031).
 
+### 10c. Off-server copy on the licence droplet (VPS_OFFSITE_BACKUP_20261208, TD-175)
+
+<!-- ── VPS_OFFSITE_BACKUP_20261208 ── -->
+- After each nightly backup the VPS uploads a **slim copy** to the licence droplet
+  (`POST https://139-59-8-202.sslip.io:8443/backup/upload`, its licence key + the machine the licence
+  is bound to). HTTPS only: the plain port answers 404. Caddy allows 1 GB on that path only.
+- **Slim = an allow-list** (`OFFSITE_DIRS` / `OFFSITE_FILES` in `vps/scalp_vps_backup.py`): `data/`
+  (trades database), `state/` (without `instruments_history/`), `strategies/`, `config/`, `recon/`,
+  `slippage/`, `license/`, `trade_intents/`, `exports/`, `app_settings.json`, `global_config.json`,
+  `strategy_config.json`, `VERSION`, top-level `*.db`. **Never broker credentials** (`zerodha/`,
+  `angelone/`, `relay_config.json`, `telegram_config.json`); the droplet also refuses an archive
+  that has them. No logs, captures or `.bak` copies. After a restore from the droplet the user
+  enters their Kite API key and secret again and logs in.
+- **Size:** the pilot 2.5 MB; a desktop with 7 weeks of history about 140 MB; plan on up to
+  250 MB per copy within a year.
+- **The droplet keeps two per licence:** `latest` (each upload replaces it) and `weekly` (the latest
+  when the weekly one is 7 days old, so 7–14 days old; a hard link, no extra space until the next
+  upload). In `/opt/scalp-license/data/vps_backups/<id>/`. 10 users ≈ 5 GB of the droplet's 19 GB
+  free. An upload that would leave less than 3 GB free is refused (507); the VPS keeps its own 14
+  nights either way.
+- **Alert:** a licence that has uploaded before and has not for 36 h gets one admin Telegram alert,
+  and a "resumed" note on its next upload.
+- **On the VPS:** the upload is tried 3 times (1 and 2 minutes apart); a refusal is not retried; a
+  failure never touches the local backup and is recorded under `offsite` in `backup-status.json`.
+  `sudo scalp-backup upload` sends it again. `SCALP_BACKUP_OFFSITE=0` turns it off.
+- **Admin** (on the droplet):
+  ```bash
+  S=$(cat /opt/scalp-license/secrets/admin_secret.txt)
+  curl -s -H "X-Admin-Secret: $S" https://139-59-8-202.sslip.io:8443/admin/vps_backups
+  curl -s -H "X-Admin-Secret: $S" -o latest.tar.gz https://139-59-8-202.sslip.io:8443/admin/vps_backups/<id>/latest
+  ```
+  The list shows each licence's label, last upload, sizes and whether it is overdue (no keys).
+- **Restore from the droplet** (VPS lost): new VPS through the installer, copy the archive to it,
+  then the restore steps in 10b; move the licence to the new machine (admin rebind); the user enters
+  the Kite API key and secret and logs in.
+- **Deploy order:** licence server (`deploy-license-server.command`) and the Caddyfile
+  (`monitor_server/deploy-monitor.command`) before a VPS runs a release that uploads; until then
+  the upload fails (recorded) and the local backups carry on.
+- Tests `license_server/test_vps_backups.py` (TC-VBK-0001…0010), `vps/test_vps_offsite_backup.py`
+  (TC-VPS-0036…0041).
+
 ### Phase 4: Desktop "Remote mode" + one-engine guard
 - Settings in the desktop app: "Run on this computer" (today) or "Connect to my server" (VPS address).
 - Remote: the shell starts no backend, does not kill port 47321, injects the VPS address, skips Funnel setup.
@@ -395,7 +437,7 @@ Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--ro
 - Import on the VPS; move the licence; Anbu adds the VPS to the fleet (DEF-121).
 - Checklist in section 11; user guide in INSTALLATION.md.
 
-### Phase 6: Backups and monitoring — backups built (10b); monitoring alert not yet
+### Phase 6: Backups and monitoring — backups built (10b), off-server copy and its alert (10c); VPS-silent alert not yet
 - Nightly copy of the database and `state/` on the VPS (kept 7–14 days), on top of Hostinger's weekly backups.
 - Fleet Monitor shows VPS machines like any other; alert if the VPS stops reporting.
 
