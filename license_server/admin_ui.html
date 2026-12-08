@@ -681,6 +681,7 @@ function openCreate() {
   document.getElementById("formTitle").textContent = "New License";
   document.getElementById("formSub").textContent = "Key is generated on create — copy and send it.";
   document.getElementById("formGo").textContent = "Create";
+  document.getElementById("formGo").style.display = "";   /* ── ADMIN_SAVE_BTN_20261208 ── DEF-137: a create hid the button; show it again */
   document.getElementById("fLabel").value = "";
   document.getElementById("fPhone").value = "";   /* ── CONTACT_INFO ── */
   document.getElementById("fEmail").value = "";
@@ -705,6 +706,7 @@ function openEdit(key) {
   document.getElementById("formSub").textContent =
     key + " · changes reach their app at the next heartbeat (≤6h); strategy launches change at next restart.";
   document.getElementById("formGo").textContent = "Save";
+  document.getElementById("formGo").style.display = "";   /* ── ADMIN_SAVE_BTN_20261208 ── DEF-137: a create hid the button; show it again */
   document.getElementById("fLabel").value = l.label;
   document.getElementById("fPhone").value = l.phone || "";   /* ── CONTACT_INFO ── */
   document.getElementById("fEmail").value = l.email || "";
