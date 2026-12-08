@@ -8,6 +8,7 @@
 #                              ── RELEASE_STAMP_GUARD_20261127 ── CL-21 (DEF-112)
 #                              ── TEST_HOME_GUARD_20261127 ── CL-22 (DEF-113)
 #                              ── TRACK_BT_TOOLS_20261206 ── CL-23 (DEF-135)
+#                              ── VPS_LINUX_SIGN_20261208 ── CL-24 (DEF-140)
 #
 # The reliability checklist. Each item has
 #   trigger  — something you can read from the staged diff (paths + added lines)
@@ -532,6 +533,34 @@ def cl23(ctx):
                            f"git add it (narrow the ignore rule: `git check-ignore -v {f}`).")
     return True, out, f"{len(hits)} app.* import line(s) checked"
 
+# ── CL-24 a CI tool fetched with npx is pinned (DEF-140) ──────────────
+NPX = re.compile(r"\bnpx\b(.*)")
+NPX_PINNED = re.compile(r"^(@[\w.-]+/)?[\w.-]+@\d+\.\d+\.\d+$")
+ENV_DROPPED = "-u TAURI_SIGNING_PRIVATE_KEY"
+
+
+def workflow(p):
+    return p.startswith(".github/workflows/") and p.endswith((".yml", ".yaml"))
+
+
+def cl24(ctx):
+    hits = added(ctx, workflow, NPX)
+    if not hits:
+        return False, [], ""
+    lines = {(f.path, n): t for f in ctx.files if workflow(f.path) for n, t in f.added}
+    out = []
+    for p, n, _ in hits:
+        t = lines[(p, n)]
+        args = [a for a in NPX.search(t).group(1).split() if not a.startswith("-")]
+        pkg = args[0] if args else ""
+        if not NPX_PINNED.match(pkg):
+            out.append(f"{p}:{n} npx runs '{pkg or '?'}' without an exact version (pkg@x.y.z): CI gets whatever "
+                       f"was published last (DEF-140: @tauri-apps/cli@2 became 2.13 and refused the release key)")
+        if "signer sign" in t and ENV_DROPPED not in t and ENV_DROPPED not in lines.get((p, n - 1), ""):
+            out.append(f"{p}:{n} `tauri signer sign` with a key file: drop the TAURI_SIGNING_* env for the call "
+                       f"(env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD …)")
+    return True, out, f"{len(hits)} npx line(s) checked"
+
 ITEMS = [
     dict(id="CL-01", kind="auto", title="No hard-coded credentials", fn=cl01,
          trigger="an added line assigns a 16+ character literal to a key / secret / token / password name",
@@ -641,4 +670,10 @@ ITEMS = [
          incidents="DEF-135 (6 Dec: `tools/` in .gitignore kept backend/app/backtest/tools/ out of git "
                    "from 2 Aug; every CI release lacked the corpus sanitizer), f71ddf50 (29 Jun: "
                    "candle_source.py itself had never been committed)"),
+    dict(id="CL-24", kind="auto", title="A CI tool fetched with npx is pinned to an exact version", fn=cl24,
+         trigger="an added line in .github/workflows/*.yml runs `npx`",
+         check="the package carries an exact version (pkg@x.y.z); a `tauri signer sign` call drops the "
+               "TAURI_SIGNING_* env (env -u …) because it passes the key with -f",
+         incidents="DEF-140 (8 Dec: v12.0.51's Linux job ran npx @tauri-apps/cli@2, by then 2.13, which refused "
+                   "-f together with the TAURI_SIGNING_PRIVATE_KEY env; no Linux package was published)"),
 ]

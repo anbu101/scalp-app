@@ -1260,7 +1260,11 @@ jobs:
           fi
           KEYFILE="$(mktemp)"
           printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" > "$KEYFILE"
-          npx --yes @tauri-apps/cli@2 signer sign -f "$KEYFILE" -p "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" "$PWD/dist-linux/${FILE}"
+          # ── VPS_LINUX_SIGN_20261208 ── (DEF-140) CLI pinned to the desktop's 2.9.6, and the
+          # TAURI_SIGNING_* env dropped for this call: tauri-cli 2.13 reads the env as --private-key
+          # and refuses it together with -f ("cannot be used with"); v12.0.51's Linux job failed so.
+          env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
+            npx --yes @tauri-apps/cli@2.9.6 signer sign -f "$KEYFILE" -p "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" "$PWD/dist-linux/${FILE}"
           rm -f "$KEYFILE"
           test -s "dist-linux/${FILE}.sig" || { echo "ERROR: signature not produced"; exit 1; }
           # the server checks it with the same code before installing

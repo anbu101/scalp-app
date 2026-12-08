@@ -9,6 +9,7 @@
 #                                     ── RELEASE_STAMP_GUARD_20261127 ── (DEF-112) TC-GATE-0072…0076 (CL-21, retired release script); 0038/0040 count 21 items
 #                                     ── TEST_HOME_GUARD_20261127 ── (DEF-113) TC-GATE-0077…0079 (CL-22); 0038/0040 count 22 items
 #                                     ── TRACK_BT_TOOLS_20261206 ── (DEF-135) TC-GATE-0082…0085 (CL-23); 0038/0040 count 23 items
+#                                     ── VPS_LINUX_SIGN_20261208 ── (DEF-140) TC-GATE-0086…0088 (CL-24); 0038/0040 count 24 items
 #
 # Checks of the diff-triggered checklist (scripts/checklist/items.py) and the commit gate
 # (scripts/hooks/reliability_checklist.py) in throw-away git repos — never this repo's index.
@@ -368,8 +369,8 @@ git(d, "commit", "-qm", "c1", "--no-verify")
 rc, out = cli("--range", "HEAD~1..HEAD")
 chk("TC-GATE-0037", "--range A..B replays a past commit", rc == 1 and "CL-02 fail" in out, out)
 rc, out = cli("--list")
-chk("TC-GATE-0038", "--list shows 23 items, each with trigger, check and incidents",
-    "23 items" in out and out.count("incidents:") == 23 and out.count("trigger:") == 23, out[:300])
+chk("TC-GATE-0038", "--list shows 24 items, each with trigger, check and incidents",
+    "24 items" in out and out.count("incidents:") == 24 and out.count("trigger:") == 24, out[:300])
 commit(d, "x")
 rc, out = cli("--report")
 chk("TC-GATE-0039", "--report summarises the log", rc == 0 and "commits logged" in out, out)
@@ -409,12 +410,27 @@ rc, out, fin = one(d, "scripts/tool_x.py", "from app.bt.tools.san import ensure\
 chk("TC-GATE-0085", "CL-23: an app.* import outside backend/app does not trigger it", status_of(fin, "CL-23") is None, fin)
 shutil.rmtree(d, ignore_errors=True)
 
+# ── VPS_LINUX_SIGN_20261208 ── CL-24: a CI tool fetched with npx is pinned (DEF-140) ──
+d = repo()
+WF = ".github/workflows/build.yml"
+HEAD_WF = "jobs:\n  x:\n    steps:\n      - run: |\n"
+rc, out, fin = one(d, WF, HEAD_WF + "          npx --yes @tauri-apps/cli@2 signer sign -f k -p p f.tar.gz\n")
+chk("TC-GATE-0086", "CL-24: npx @tauri-apps/cli@2 signer sign with the env left set fails on both counts (DEF-140)",
+    status_of(fin, "CL-24") == "fail" and "without an exact version" in out and "env -u" in out, (fin, out[-500:]))
+rc, out, fin = one(d, WF, HEAD_WF + "          env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD \\\n"
+                   "            npx --yes @tauri-apps/cli@2.9.6 signer sign -f k -p p f.tar.gz\n")
+chk("TC-GATE-0087", "CL-24: pinned to 2.9.6 with the env dropped (on the line before) passes",
+    status_of(fin, "CL-24") == "pass", (fin, out[-500:]))
+rc, out, fin = one(d, "scripts/build.sh", "npx eslint .\n")
+chk("TC-GATE-0088", "CL-24: npx outside .github/workflows does not trigger it", status_of(fin, "CL-24") is None, fin)
+shutil.rmtree(d, ignore_errors=True)
+
 # ── items.py itself ──────────────────────────────────────────────────
 ns = {}
 exec(compile(open(ITEMS).read(), ITEMS, "exec"), ns)
 ids = [i["id"] for i in ns["ITEMS"]]
-chk("TC-GATE-0040", "items: unique ids CL-01…CL-23, kind auto|ack, every item names its incidents",
-    ids == [f"CL-{n:02d}" for n in range(1, 24)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
+chk("TC-GATE-0040", "items: unique ids CL-01…CL-24, kind auto|ack, every item names its incidents",
+    ids == [f"CL-{n:02d}" for n in range(1, 25)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
                                                          and i["trigger"] and i["check"] for i in ns["ITEMS"]), ids)
 
 print("\n" + ("ALL RELIABILITY CHECKLIST CHECKS PASSED" if F == 0 else f"{F} FAILURES"))
