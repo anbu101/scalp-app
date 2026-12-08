@@ -6,6 +6,8 @@
 **Phases 1–3 built 8 Dec 2026** (VPS_UPDATER_20261208, TD-171): one-command installer, Restart App
 under systemd, one-click signed updates with rollback (section 10a). The first Linux package comes
 with the next release built with the `[linux]` marker; the pilot then moves onto the installer.
+**── VPS_PILOT_INSTALLER_20261208 ── 8 Dec 15:32 IST: v12.0.52 carried the first Linux package and the
+pilot moved onto the installer** (section 2a, "Moved onto the installer").
 **One-engine guard built 8 Dec 2026** (ENGINE_LEASE_20261208, TD-172): one LIVE engine per Zerodha
 account, through the licence server (section 10, phase 4). Works once the licence server is deployed.
 This file holds everything found so far, so the work can resume from here.
@@ -36,7 +38,8 @@ Tailscale. Their Mac no longer has to stay awake and online during market hours.
 | Wrote this plan and TD-135 | Desktop "Remote mode" (section 10, phase 4) |
 | **8 Dec:** one-engine guard built (phase 4, ENGINE_LEASE_20261208) | Deploying it on the licence server |
 | **8 Dec:** bought a KVM 2 in India for Dhivakar; set it up by hand; licence activated, Kite login and live feed work on Linux (section 2a) | Cut-over of Dhivakar from his Mac (section 11) |
-| **8 Dec:** phases 1–3 built: installer, restart under systemd, signed updates with rollback (section 10a) | Moving the pilot onto the installer (after the first `[linux]` release, after 15:30) |
+| **8 Dec:** phases 1–3 built: installer, restart under systemd, signed updates with rollback (section 10a) | Deleting the pilot's `*.legacy-20261208` folders once it has run well for a few days |
+| **8 Dec 15:32:** pilot moved onto the installer (v12.0.52, section 2a) | |
 
 **Next step when we resume:** finish the Phase 0 pilot (section 2a): compare a week of VPS PAPER
 with his Mac, then decide on the weekend cut-over.
@@ -101,8 +104,25 @@ SCALP_V1 was removed from it (DEF-137 had hidden the Save button; fixed and depl
   only act on their own strategy state, so the PAPER VPS does not touch the Mac's trades.
 - **Resources (11:15, strategies running, market open):** app about 455 MB RSS, 0.8 GB used of 7.9 GB,
   load 0.07 on 2 vCPU.
-- **Updates** are by hand until the pilot moves onto the installer (section 10a): build the UI on a
-  Mac, rsync `backend/` and `frontend/build`, `systemctl restart scalp`.
+- **Updates** were by hand (rsync + `systemctl restart scalp`) until 8 Dec 15:32; now through the
+  installer's updater (below).
+
+**Moved onto the installer (8 Dec 2026, 15:32 IST, after market close):**
+- Ran the released v12.0.52 `install-scalp-vps.sh --version 12.0.52` (checksum matched the committed
+  copy). It found the hand-made install and moved it aside: `/home/scalp/app.legacy-20261208` and
+  `/home/scalp/venv.legacy-20261208`. The old unit was saved first as
+  `/root/scalp.service.pre-installer-20261208`. Log: `/root/install-20261208.log`. Took about a minute.
+- Now: `/home/scalp/releases/12.0.52` with `current` pointing at it, the installer's
+  `scalp.service` (`SCALP_SUPERVISED=systemd`) and `scalp-updater.path`, and `scalp-update`.
+- Checked: `/health` ok, `/system/version` 12.0.52, licence VALID with the same strategies as before
+  (IC_V2, TMA_V2, VET_V1, TSG_V1 in PAPER), Kite session restored by itself, UI over Tailscale, Funnel
+  answers only the callback, public 47321 closed, `/api/vps/update` says supervised, `scalp-update
+  status` / `check` agree (latest 12.0.52). Data in `~/.scalp-app` untouched.
+- Rollback, if ever needed: `systemctl stop scalp`, move the two `*.legacy-20261208` folders back to
+  `app` / `venv`, put the saved unit back in `/etc/systemd/system/scalp.service`, `systemctl
+  daemon-reload && systemctl start scalp`.
+- Found: `/status` and the log's BOOT_BANNER still say version "unknown" on a source run (DEF-142,
+  cosmetic: `app.utils.version` does not read `version_stamp.txt`).
 
 **Still to do in the pilot:**
 1. Dhivakar sets the VPS strategy modes and lots to match his Mac (PAPER), with Telegram off on the VPS
