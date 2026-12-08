@@ -162,7 +162,14 @@ class ZerodhaManager:
                 kite_trade.set_access_token(trade_token)
 
                 # 🔒 Validate ONCE here only
-                kite_trade.profile()
+                _prof = kite_trade.profile()
+                # ── ENGINE_LEASE_20261208 ── whose account this is (hashed
+                # before it leaves the machine): one LIVE engine per account.
+                try:
+                    from app.execution import engine_lease as _EL
+                    _EL.set_account("ZERODHA", (_prof or {}).get("user_id"))
+                except Exception:
+                    pass
 
                 self._kite_trade = kite_trade
                 self._broker_certain = True

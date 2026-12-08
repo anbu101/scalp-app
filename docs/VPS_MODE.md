@@ -6,6 +6,8 @@
 **Phases 1–3 built 8 Dec 2026** (VPS_UPDATER_20261208, TD-171): one-command installer, Restart App
 under systemd, one-click signed updates with rollback (section 10a). The first Linux package comes
 with the next release built with the `[linux]` marker; the pilot then moves onto the installer.
+**One-engine guard built 8 Dec 2026** (ENGINE_LEASE_20261208, TD-172): one LIVE engine per Zerodha
+account, through the licence server (section 10, phase 4). Works once the licence server is deployed.
 This file holds everything found so far, so the work can resume from here.
 A plain-language version for users is in `docs/vps/Scalp_Terminal_on_a_VPS.pdf`. Its source is
 `docs/vps/vps_explainer.html`. To rebuild the PDF after editing it:
@@ -31,7 +33,8 @@ Tailscale. Their Mac no longer has to stay awake and online during market hours.
 | Read Hostinger's VPS plans (section 3) | Orders from the VPS (the pilot is PAPER only) |
 | Built and booted the app on Ubuntu 24.04 x86_64 in a local container from clean git HEAD (section 5) | A full trading day's CPU/RAM; a week of PAPER compared with the Mac |
 | Read the code paths that matter on a VPS (section 6) | Phases 4–6 (section 10) |
-| Wrote this plan and TD-135 | The one-engine guard (section 10, phase 4) |
+| Wrote this plan and TD-135 | Desktop "Remote mode" (section 10, phase 4) |
+| **8 Dec:** one-engine guard built (phase 4, ENGINE_LEASE_20261208) | Deploying it on the licence server |
 | **8 Dec:** bought a KVM 2 in India for Dhivakar; set it up by hand; licence activated, Kite login and live feed work on Linux (section 2a) | Cut-over of Dhivakar from his Mac (section 11) |
 | **8 Dec:** phases 1–3 built: installer, restart under systemd, signed updates with rollback (section 10a) | Moving the pilot onto the installer (after the first `[linux]` release, after 15:30) |
 
@@ -312,6 +315,22 @@ Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--ro
 - Remote: the shell starts no backend, does not kill port 47321, injects the VPS address, skips Funnel setup.
 - **One-engine guard:** two backends must never trade the same Kite account. The licence being tied to one machine may already stop the old Mac copy from trading; **confirm in phase 0**. If not, add an explicit guard (e.g. the licence server allows one live engine per account).
 - Test: remote mode never spawns a backend; the guard refuses a second engine.
+- **One-engine guard — built 8 Dec 2026** (ENGINE_LEASE_20261208, TD-172):
+  - While any Zerodha strategy is LIVE or PAPER_LIVE, the app claims its account on the licence
+    server every 60 s (`POST /engine_lease`, on the liveness ping's beat). The account is sent as a
+    hash of broker + client id; the client id never leaves the machine.
+  - The holder is a licence key plus its bound machine. A second machine is refused until the
+    holder releases it (no strategy LIVE any more) or has been silent for 3 minutes (app closed).
+  - Refused: new short entries are refused through the instance guard's gate (exits never), with
+    a critical page every 10 minutes. A PAPER-only engine (the pilot VPS) claims nothing.
+  - **Fail-open** (Anbu's call): no answer, an old server or a licence problem means carry on.
+    A refusal fades 5 minutes after the server last said so. INSTANCE_GUARD_20261115 (order tags)
+    still catches a second engine after its first order if the server was down.
+  - Handing over (Mac → VPS): set the Mac's strategies off LIVE (frees it at once) or quit the
+    app (frees it after 3 minutes), then set the VPS LIVE.
+  - Server: `license_server/engine_lease.py` (`engine_leases.json`), `GET /admin/engine_leases`.
+    App: `backend/app/execution/engine_lease.py`. Tests TC-LEASE-0001…0012 (app),
+    TC-LEASE-0101…0110 (server). Deploy with `license_server/deploy-license-server.command`.
 
 ### Phase 5: Migration tool + guide
 - Export on the Mac: `~/.scalp-app` without `backtest/` (≈2 GB), only when flat and outside market hours.
@@ -347,6 +366,7 @@ Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--ro
 - ~~Does the licence binding already stop a second machine from trading the same account?~~
   **No.** Each machine gets its own licence key, and nothing ties a key to a Kite account, so two
   machines with two keys can both trade one account. The phase 4 one-engine guard is needed.
+  **Built 8 Dec** (ENGINE_LEASE_20261208, section 10 phase 4).
 - Kite's IP whitelist: how many IPs per app, and how quickly a change takes effect?
 - Who looks after each user's VPS (each user, or Anbu for all)? Who pays?
 - Linux release build: PyInstaller binary or source + venv?
@@ -358,7 +378,7 @@ Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--ro
 
 | Risk | Mitigation |
 |---|---|
-| Two engines on one Kite account (Mac and VPS) → double orders | The licence does **not** prevent it (section 12); explicit guard in phase 4; migration step 11; during the pilot: VPS PAPER only, separate Kite app with no IP whitelist |
+| Two engines on one Kite account (Mac and VPS) → double orders | The licence does **not** prevent it (section 12); one-engine guard built (phase 4, ENGINE_LEASE_20261208); migration step 11; during the pilot: VPS PAPER only, separate Kite app with no IP whitelist |
 | Port 47321 open to the internet | Bind to Tailscale IP; `ufw`; installer checks |
 | VPS down during market hours | systemd restart; Fleet Monitor alert; Hostinger status; kill-switch via phone still needs the VPS |
 | A slow update or bad release | Phase 3 rollback to the previous version |

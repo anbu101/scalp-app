@@ -165,7 +165,13 @@ def blocked(now: Optional[float] = None) -> Optional[str]:
     with _LOCK:
         live = sorted(k for k, t in _FOREIGN.items() if now - t < BLOCK_S)
     if not live:
-        return None
+        # ── ENGINE_LEASE_20261208 ── (TD-172) the licence server says another
+        # machine is LIVE on this account: refused before it ever trades here.
+        try:
+            from app.execution import engine_lease as _EL
+            return _EL.blocked(now)
+        except Exception:
+            return None
     return (f"ANOTHER SCALP TERMINAL ({', '.join(live)}) is placing orders on this "
             f"Zerodha account — new entries refused on this one ({iid()}); exits continue")
 

@@ -130,4 +130,11 @@ async def liveness_ping_loop() -> None:
                         "during market hours the droplet will alert you")
         except Exception as e:                       # belt: never die
             write_audit_log(f"[LIVENESS] loop error swallowed: {e!r}")
+        # ── ENGINE_LEASE_20261208 ── (TD-172) one LIVE engine per Zerodha
+        # account: claim / release on the same 60 s beat. Never raises.
+        try:
+            from app.execution import engine_lease as _EL
+            await asyncio.get_event_loop().run_in_executor(None, _EL.tick)
+        except Exception as e:
+            write_audit_log(f"[LIVENESS] engine lease error swallowed: {e!r}")
         await asyncio.sleep(PING_EVERY_S)

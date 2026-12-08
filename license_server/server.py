@@ -21,6 +21,8 @@ POST /admin/portal/action    {username, action: reset|disable|enable|unlock|remo
 GET  /admin/portal/fleet     each licence's Fleet Monitor status                ── FLEET_FROM_LICENSE_ADMIN_20261127 ──
 POST /admin/portal/fleet     {key, ONE of membership: in|out | relay: bool | enabled: bool} for a machine that has reported
                              (── NO_PREAPPROVE_20261128 ── no pre-approval; ── FLEET_ADMIN_IN_LICENSE_20261130 ── the portal has no admin controls)
+  POST /engine_lease          key + machine_id + account hash -> one LIVE engine per broker account
+                              (── ENGINE_LEASE_20261208 ── TD-172; GET /admin/engine_leases lists them)
   GET  /admin/list            all licenses (admin)
   GET  /admin/ui              admin web dashboard
   GET  /min_version           PUBLIC - app self-update nudge (advisory only)
@@ -52,6 +54,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 import db
+import engine_lease     # ── ENGINE_LEASE_20261208 ──
 import liveness_watch   # ── LIVENESS 2026-09-01 ──
 import notify
 import portal_users   # ── PORTAL_USERS_ADMIN_20261127 ──
@@ -120,6 +123,16 @@ class LivenessRequest(StrictModel):
     ts: int = 0
     telegram: dict | None = None
     holidays: list = Field(default_factory=list)
+
+
+# ── ENGINE_LEASE_20261208 ── account = first 32 hex of sha256("ZERODHA:<client id>")
+class EngineLeaseRequest(StrictModel):
+    key: str = Field(min_length=8, max_length=64)
+    machine_id: str = Field(min_length=8, max_length=128)
+    legacy_machine_id: str | None = Field(default=None, min_length=8, max_length=128)
+    label: str = Field(default="", max_length=64)
+    account: str = Field(min_length=32, max_length=32)
+    action: str = Field(default="claim", max_length=16)
 
 
 class CreateRequest(StrictModel):
@@ -384,6 +397,34 @@ def liveness(req: LivenessRequest):
     liveness_watch.record(req.key.strip().upper(), req.machine_id,
                           req.label, tg, [str(h)[:10] for h in req.holidays][:120])
     return {"ok": True}
+
+
+# ── ENGINE_LEASE_20261208 ── (TD-172) one LIVE engine per broker account.
+# Same key/machine validation as /liveness; the holder is the licence key and
+# the machine it is bound to. Answers {ok, granted, holder, ...} (engine_lease.py).
+_HEX32 = re.compile(r"^[0-9a-f]{32}$")
+
+
+@app.post("/engine_lease")
+def engine_lease_route(req: EngineLeaseRequest):
+    lic = db.get_license(req.key.strip().upper())
+    denial = _validate_common(lic)
+    if denial:
+        return denial
+    if not lic["machine_id"] or lic["machine_id"] not in (req.machine_id, req.legacy_machine_id):
+        return _denied("machine_mismatch", "License is bound to a different machine")
+    if not _HEX32.match(req.account) or req.action not in ("claim", "release"):
+        raise HTTPException(400, "account must be 32 hex characters; action claim or release")
+    if req.action == "release":
+        return engine_lease.release(req.account, lic["key"], lic["machine_id"])
+    return engine_lease.claim(req.account, lic["key"], lic["machine_id"], req.label or lic["label"])
+
+
+@app.get("/admin/engine_leases")
+def admin_engine_leases(x_admin_secret: str = Header(default="")):
+    if not hmac.compare_digest(x_admin_secret, ADMIN_SECRET):
+        raise HTTPException(403, "forbidden")
+    return engine_lease.snapshot()
 
 
 @app.get("/admin/liveness")
