@@ -22,7 +22,6 @@
  *                             incumbent BEHAVIOUR — every "Icarus" trade
  *                             in history was V2 semantics)
  *     IC_V3     → Ionic      (I…C, ends 'c' = V3, SCALP rule)
- *     EXS_V1    → Exodus     (E-X…S, the expiry signal)
  *     TSG_V1    → Tigris     (T…S, G in the tail)
  *     BB_V1     → Bobbin     (B-o-B…, ends short = V1)
  *     BB_V2     → Baobab     (B…B, the "other" B word = V2)
@@ -45,7 +44,7 @@ export const STRATEGY_DISPLAY = {
   IC_V1:     { real: "Iron Condor V1", code: "Indica",   sub: "NIFTY weekly" },
   IC_V2:     { real: "Iron Condor V2", code: "Icarus",   sub: "NIFTY weekly" },
   IC_V3:     { real: "Iron Condor V3", code: "Ionic",    sub: "NIFTY weekly" },   // ── IC3_BACKTEST_20261205 ── backtest only
-  EXS_V1:    { real: "Expiry Signal", code: "Exodus",   sub: "NIFTY weekly" },   // ── EXS_BACKTEST_20261205 ── backtest only
+  // ── EXS_REMOVE_20261208 ── EXS_V1 "Exodus" removed from the app (TD-169)
   TSG_V1:    { real: "Time Strangle", code: "Tigris",   sub: "NIFTY weekly" },
   GC_V1:     { real: "GC V1",         code: "Glacier",  sub: "NIFTY options" },
   BB_V1:     { real: "BB V1",         code: "Bobbin",   sub: "BANKNIFTY options" },

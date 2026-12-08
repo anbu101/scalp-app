@@ -57,7 +57,7 @@ const PF_LABEL_PREFIX = "PF:";
 const ACCENT = {
   SCALP_V1: "#f59e0b", SCALP_V3: "#ec4899",
   SCALP_V5: "#06b6d4", HA_V1: "#14b8a6", HA_SELL: "#2dd4bf",
-  WICK_V1: "#a3e635", IC_V1: "#6366f1", IC_V2: "#818cf8", IC_V3: "#a5b4fc" /* ── IC3_BACKTEST_20261205 ── */, EXS_V1: "#e879f9" /* ── EXS_BACKTEST_20261205 ── */, PST_V1: "#f43f5e", PST_SELL: "#fb7185", PST_HEDGE: "#be123c", BB_V1: "#3b82f6", BB_V2: "#60a5fa",
+  WICK_V1: "#a3e635", IC_V1: "#6366f1", IC_V2: "#818cf8", IC_V3: "#a5b4fc" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "#f43f5e", PST_SELL: "#fb7185", PST_HEDGE: "#be123c", BB_V1: "#3b82f6", BB_V2: "#60a5fa",
   TMA_V1: "#8b5cf6",   // ── TMA_V1 ── violet-500 (distinct from every accent above)
   TMA_V2: "#c084fc",   // ── TMA_V2 ── purple-400 (distinct from every accent above)
   TSG_V1: "#d946ef",   // ── TSG_V1 ── fuchsia-500 (distinct from every accent above)
@@ -68,7 +68,7 @@ const ACCENT = {
 };
 const STRAT_LABEL = {
   SCALP_V1: "V1", SCALP_V3: "V3", SCALP_V5: "V5",
-  HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, EXS_V1: "EXS" /* ── EXS_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", BB_V1: "BB1", BB_V2: "BB2",
+  HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", BB_V1: "BB1", BB_V2: "BB2",
   TMA_V1: "TMA",   // ── TMA_V1 ──
   TMA_V2: "TMA2",  // ── TMA_V2 ──
   TSG_V1: "TSG",   // ── TSG_V1 ──

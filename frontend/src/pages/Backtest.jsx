@@ -747,22 +747,6 @@ export function describeConfig(cfg) {
     add("Loss check", `${cfg.check_time} daily — close every leg in loss`);
     add("Expiry close", `all legs @ ${cfg.expiry_exit_time || cfg.check_time}`);
   }
-  // ── EXS_BACKTEST_20261205 ── EXS_V1 (signal_source + hedge_width are unique to it)
-  if (cfg.signal_source && cfg.hedge_width != null) {
-    const M = { red_ce: "A RED→CE", always_ce: "B every week CE", red_ce_green_pe: "C RED→CE, GREEN→PE", green_pe: "D GREEN→PE", always_pe: "E every week PE" };
-    add("Mode", M[cfg.mode] || cfg.mode);
-    add("Sell", cfg.strike_selection === "premium" ? `highest premium ≤${cfg.premium_max}` : `ATM${Number(cfg.atm_offset) > 0 ? "+" : ""}${Number(cfg.atm_offset) ? cfg.atm_offset : ""}`);
-    add("Hedge", cfg.hedge_mode === "off" ? "off (naked)"   // ── EXS_HEDGE_OFF_20261206 ──
-      : (cfg.hedge_mode === "premium" ? `≤₹${cfg.hedge_premium_max} further OTM` : `${cfg.hedge_width} pts further OTM`)
-      + (cfg.hedge_synth_enabled === false ? " (real only)" : ""));   // ── EXS_SYNTH_HEDGE_20261205 ──
-    add("Exit", `expiry day ${cfg.exit_time || "15:15"}`);
-    if (Number(cfg.sl_val) > 0) add("SL", `${cfg.sl_val}${cfg.sl_mode === "pct" ? "%" : " pts"} (sold leg)`);   // ── EXS_IC2_SLTP_20261205 ──
-    if (Number(cfg.tp_val) > 0) add("TP", `${cfg.tp_val}${cfg.tp_mode === "pct" ? "%" : " pts"} (sold leg)`);
-    if (cfg.signal_source === "1m") add("Signal", "1m corpus open/close");
-    if (cfg.add_enabled) {   // ── EXS_ADD_LEG_20261206 ──
-      add("Add leg", `spot ${cfg.add_move_val}${cfg.add_move_mode === "pct" ? "%" : " pts"} against → sell ${cfg.add_strike_selection === "premium" ? `≤${cfg.add_premium_max}` : `ATM${Number(cfg.add_atm_offset) > 0 ? "+" : ""}${Number(cfg.add_atm_offset) ? cfg.add_atm_offset : ""}`}, ${cfg.add_hedge_mode === "off" ? "naked" : `hedge ${cfg.add_hedge_mode === "premium" ? `≤₹${cfg.add_hedge_premium_max}` : `${cfg.add_hedge_width} pts`}${cfg.add_hedge_synth_enabled === false ? " (real only)" : ""}`}${Number(cfg.add_sl_val) > 0 ? `, SL ${cfg.add_sl_val}${cfg.add_sl_mode === "pct" ? "%" : " pts"}` : ""}${Number(cfg.add_tp_val) > 0 ? `, TP ${cfg.add_tp_val}${cfg.add_tp_mode === "pct" ? "%" : " pts"}` : ""}`);
-    }
-  }
   if (Array.isArray(cfg.legs)) {
     cfg.legs.filter((l) => Number(l.lots) > 0).forEach((l) => {
       add(l.id, `${l.action === "SELL" ? "S" : "B"}·${l.opt_type} <${l.premium_max}${l.sl_val ? ` ${fmtIcSl(l.sl_val, l.sl_mode)}` : ""}${l.tp_val ? ` TP${l.tp_val}${l.tp_mode === "pts" ? "p" : "%"}` : ""}${l.mtc_other_on_sl ? " MTC" : ""} ${l.lots}L`);   /* ── IC_IV_SL ── */
@@ -1080,7 +1064,7 @@ function csvEscape(v) {
 // the strategy diag block, the run's OWN date range in the file name), one
 // file per run. Used by the Queue and Compare Runs tabs (per row + selected).
 const runDiagOf = (s) => s?.diag_cbo || s?.diag_brk || s?.diag_stfc || s?.diag_fvg
-  || s?.diag_emc || s?.diag_vet || s?.diag_tma2 || s?.diag_ic3 || s?.diag_exs;   // ── IC3_BACKTEST_20261205 ── ── EXS_BACKTEST_20261205 ──
+  || s?.diag_emc || s?.diag_vet || s?.diag_tma2 || s?.diag_ic3;   // ── IC3_BACKTEST_20261205 ──
 export async function downloadRunCsvFiles(apiCall, runIds, onProgress) {
   const safe = (x) => String(x || "").replace(/[^0-9A-Za-z_-]/g, "");
   const ids = [...new Set((runIds || []).filter(Boolean))];
@@ -1313,19 +1297,6 @@ function loadIc3Params() {
   try { return { ...IC3_DEFAULTS, ...(JSON.parse(localStorage.getItem(IC3_LS_KEY)) || {}) }; } catch { return { ...IC3_DEFAULTS }; }
 }
 // ── IC3_BACKTEST_20261205 END ──
-// ── EXS_BACKTEST_20261205 BEGIN ── EXS_V1 ("Exodus"), backtest only. Own LS key.
-const EXS_LS_KEY = "scalp_backtest_exs";
-const EXS_DEFAULTS = { mode: "red_ce", entryTime: "09:18", exitTime: "15:15", strikeSel: "atm", atmOffset: 2,
-  premiumMax: 100, hedgeMode: "points", hedgeWidth: 300, hedgePremiumMax: 20, slVal: 0, slMode: "pct",
-  tpVal: 0, tpMode: "pct", lots: 1, signalSource: "official", hedgeSynth: true,   // ── EXS_SYNTH_HEDGE_20261205 ──
-  // ── EXS_ADD_LEG_20261206 ── optional additional leg (off by default)
-  addOn: false, addMoveVal: 250, addMoveMode: "pts", addStrikeSel: "atm", addAtmOffset: 0, addPremiumMax: 100,
-  addHedgeMode: "points", addHedgeWidth: 300, addHedgePremiumMax: 20, addHedgeSynth: true,
-  addSlVal: 0, addSlMode: "pct", addTpVal: 0, addTpMode: "pct" };
-function loadExsParams() {
-  try { return { ...EXS_DEFAULTS, ...(JSON.parse(localStorage.getItem(EXS_LS_KEY)) || {}) }; } catch { return { ...EXS_DEFAULTS }; }
-}
-// ── EXS_BACKTEST_20261205 END ──
 // ── ORB_V1_UI_20260903 BEGIN ── static ORB breakout (ORB_V1). Own LS key.
 // ── FVG_V1_20260916 BEGIN ── FVG/IFVG retest (FVG_V1). Own LS key.
 const FVG_LS_KEY = "scalp_backtest_fvg_v1";
@@ -1376,7 +1347,6 @@ export default function Backtest() {
   const fvgSaved = loadFvgParams();     // ── FVG_V1_20260916 ──
   const emcSaved = loadEmcParams();     // ── EMC_V1_20261011 ──
   const ic3Saved = loadIc3Params();     // ── IC3_BACKTEST_20261205 ──
-  const exsSaved = loadExsParams();     // ── EXS_BACKTEST_20261205 ──
   const tsgSaved = loadTsgParams();   // ── TSG_V1 ──
   const gcSaved = loadGcParams();   // ── GC_V1 ──
 
@@ -1384,7 +1354,7 @@ export default function Backtest() {
   const [strategyId, setStrategyId] = useState(
      // ── WICK_PST_V1_REMOVAL ── WICK_V1 / PST_V1 dropped; a stale saved id
      // now falls through to SCALP_V1 instead of selecting a dead strategy.
-     ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "TSG_V1", "GC_V1", "TMA_V1", "TMA_V2", "VET_V1", "CBO_V1", "BRK_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1", "IC_V3", "EXS_V1"].includes(saved.strategyId) /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 removed: stale saved selection falls back to SCALP_V1 */ ? saved.strategyId : "SCALP_V1"
+     ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "TSG_V1", "GC_V1", "TMA_V1", "TMA_V2", "VET_V1", "CBO_V1", "BRK_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1", "IC_V3"].includes(saved.strategyId) /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 removed: stale saved selection falls back to SCALP_V1 */ ? saved.strategyId : "SCALP_V1"
   );
   const isHedge = strategyId === "SCALP_V3";
   const isV3 = strategyId === "SCALP_V3";   // ── V3_RISK_LIMITS ──
@@ -1969,14 +1939,6 @@ export default function Backtest() {
     try { localStorage.setItem(IC3_LS_KEY, JSON.stringify(ic3)); } catch { /* ignore */ }
   }, [ic3]);
   // ── IC3_BACKTEST_20261205 END ──
-  // ── EXS_BACKTEST_20261205 BEGIN ── one state object (buildConfig dep: exs)
-  const isEXS = strategyId === "EXS_V1";
-  const [exs, setExs] = useState(exsSaved);
-  const setExsF = useCallback((k, v) => setExs((p) => ({ ...p, [k]: v })), []);
-  useEffect(() => {
-    try { localStorage.setItem(EXS_LS_KEY, JSON.stringify(exs)); } catch { /* ignore */ }
-  }, [exs]);
-  // ── EXS_BACKTEST_20261205 END ──
   const [orbOrbMin, setOrbOrbMin] = useState(orbSaved.orbMin ?? 90);
   // ── FVG_V1_20260916 BEGIN ── Fair Value Gap / Inverse FVG ("Fissure").
   // 5m SPOT displacement gaps, 1m rejection-close retest entry, ATM weekly
@@ -2352,32 +2314,6 @@ export default function Backtest() {
         lots: Number(stfcLots) || 1, lot_size: Number(stfcLotSize) || 0,
         skip_expiry_day: !!stfcSkipExpiry,
         dte_lot_mult: stfcDteMult || "",
-      };
-    }
-    if (sid === "EXS_V1") {
-      // ── EXS_BACKTEST_20261205 ── signal_source + hedge_width = describeConfig key
-      return {
-        mode: exs.mode, entry_time: exs.entryTime, exit_time: exs.exitTime,
-        strike_selection: exs.strikeSel === "premium" ? "premium" : "atm",
-        atm_offset: Number(exs.atmOffset) || 0, premium_max: Number(exs.premiumMax) || 0,
-        hedge_mode: ["premium", "off"].includes(exs.hedgeMode) ? exs.hedgeMode : "points",   // ── EXS_HEDGE_OFF_20261206 ──
-        hedge_width: Number(exs.hedgeWidth) || 0, hedge_premium_max: Number(exs.hedgePremiumMax) || 0,
-        hedge_synth_enabled: exs.hedgeSynth !== false,   // ── EXS_SYNTH_HEDGE_20261205 ──
-        sl_val: Number(exs.slVal) || 0, sl_mode: exs.slMode === "pct" ? "pct" : "pts",
-        tp_val: Number(exs.tpVal) || 0, tp_mode: exs.tpMode === "pct" ? "pct" : "pts",
-        lots: Math.max(1, Number(exs.lots) || 1),
-        signal_source: exs.signalSource === "1m" ? "1m" : "official",
-        // ── EXS_ADD_LEG_20261206 ── keys only when ON: runs without it keep the same config
-        ...(exs.addOn ? {
-          add_enabled: true, add_move_val: Math.abs(Number(exs.addMoveVal) || 0), add_move_mode: exs.addMoveMode === "pct" ? "pct" : "pts",
-          add_strike_selection: exs.addStrikeSel === "premium" ? "premium" : "atm",
-          add_atm_offset: Number(exs.addAtmOffset) || 0, add_premium_max: Number(exs.addPremiumMax) || 0,
-          add_hedge_mode: ["premium", "off"].includes(exs.addHedgeMode) ? exs.addHedgeMode : "points",
-          add_hedge_width: Number(exs.addHedgeWidth) || 0, add_hedge_premium_max: Number(exs.addHedgePremiumMax) || 0,
-          add_hedge_synth_enabled: exs.addHedgeSynth !== false,
-          add_sl_val: Number(exs.addSlVal) || 0, add_sl_mode: exs.addSlMode === "pct" ? "pct" : "pts",
-          add_tp_val: Number(exs.addTpVal) || 0, add_tp_mode: exs.addTpMode === "pct" ? "pct" : "pts",
-        } : {}),
       };
     }
     if (sid === "IC_V3") {
@@ -2900,7 +2836,6 @@ export default function Backtest() {
       maxTradesDay,   // ── HA_DAILY_CAP ── stale-closure rule
       icEntryTime, icExitTime, icLegs, icWingMode, icSkewMult,
       ic3,   // ── IC3_BACKTEST_20261205 ── stale-closure rule
-      exs,   // ── EXS_BACKTEST_20261205 ── stale-closure rule
       icNextOpenTime, icExpiryExitTime, icAdjustOn, icAdjustDelay, icAdjust, icAdjustOnly,   // ── IC_V2 ──
       icWorkers, icMinEntryIv, icShortTpSkipExp, icAdjFill, icExpiryContract, icHedgeFlat,   // ── IC2_HEDGE_FLAT_20261117 ── ── IC2_EXPIRY_NEXT_20261103 ── ── IC_PARALLEL / IC_MIN_ENTRY_IV / IC2_SHORT_TP_SKIP_EXP_20261015 / IC_ADJ_FILL_OPEN_20261101 ── stale-closure rule: buildConfig reads them, so they land here
       tsgBankTarget, tsgBankMode, tsgBankMax, tsgBankCutoff, tsgDteMult,   // ── TSG_BANK_20260911 / DTE_LOT_MULT_20260911 ── stale-closure rule
@@ -3265,7 +3200,7 @@ export default function Backtest() {
     if (!trades.length) { setCsvMsg({ kind: "err", text: "Nothing to export yet — run a backtest first." }); return; }
     setCsvMsg({ kind: "info", text: "Preparing CSV…" });
     try {
-      const csv = buildCsv(trades, summary, metrics, resultStrategy, resultConfig, summary?.diag_cbo || summary?.diag_brk || summary?.diag_stfc || summary?.diag_fvg || summary?.diag_emc || summary?.diag_vet || summary?.diag_tma2 || summary?.diag_ic3 || summary?.diag_exs);   /* ── IC3_BACKTEST_20261205 ── ── EXS_BACKTEST_20261205 ── */   /* TMA_V2 diag in the CSV — kept by TMA2_EXPERIMENTS_REVERT_20261016 */   /* ── VET_HEDGE_FIX_20261012 ── VET diag (wing counters) in the CSV */   // ── EMC_V1_20261011 ──   // ── CBO_PARAMS_EXPORT_20260830 ── ── BRK_V1_UI_20260830 ── ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ──
+      const csv = buildCsv(trades, summary, metrics, resultStrategy, resultConfig, summary?.diag_cbo || summary?.diag_brk || summary?.diag_stfc || summary?.diag_fvg || summary?.diag_emc || summary?.diag_vet || summary?.diag_tma2 || summary?.diag_ic3);   /* ── IC3_BACKTEST_20261205 ── */   /* TMA_V2 diag in the CSV — kept by TMA2_EXPERIMENTS_REVERT_20261016 */   /* ── VET_HEDGE_FIX_20261012 ── VET diag (wing counters) in the CSV */   // ── EMC_V1_20261011 ──   // ── CBO_PARAMS_EXPORT_20260830 ── ── BRK_V1_UI_20260830 ── ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ──
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const safe = (x) => String(x || "").replace(/[^0-9A-Za-z_-]/g, "");
@@ -3349,9 +3284,7 @@ export default function Backtest() {
       <h1 style={{ margin: 0, fontSize: 26, fontWeight: 700 }}>Backtest</h1>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
         <p style={{ margin: "4px 0 16px", fontSize: 12, color: colors.text.muted }}>
-            { isEXS   /* ── EXS_BACKTEST_20261205 ── */
-            ? `EXS_V1 · NIFTY · EXPIRY-SIGNAL CREDIT SPREAD (backtest only) · mode ${({ red_ce: "A: RED expiry → sell CE", always_ce: "B: sell CE every week", red_ce_green_pe: "C: RED → CE, GREEN → PE", green_pe: "D: GREEN expiry → sell PE", always_pe: "E: sell PE every week" })[exs.mode] || exs.mode} · next day ${exs.entryTime}: sell ${exs.strikeSel === "premium" ? `highest premium ≤₹${exs.premiumMax}` : `ATM${Number(exs.atmOffset) > 0 ? "+" : ""}${Number(exs.atmOffset) ? exs.atmOffset : ""}`}${exs.hedgeMode === "off" ? " naked (no hedge)" : ` + buy hedge ${exs.hedgeMode === "premium" ? `≤₹${exs.hedgePremiumMax}` : `${exs.hedgeWidth} pts`} further OTM${exs.hedgeSynth === false ? " (real only)" : " (model-priced if none real)"}`} · hold to the next expiry ${exs.exitTime}${Number(exs.slVal) > 0 ? ` · SL ${exs.slVal}${exs.slMode === "pct" ? "% of the sold premium" : " pts on the sold premium"}` : ""}${Number(exs.tpVal) > 0 ? ` · TP ${exs.tpVal}${exs.tpMode === "pct" ? "% of the sold premium" : " pts on the sold premium"}` : ""}${exs.addOn ? ` · + additional leg when spot moves ${exs.addMoveVal}${exs.addMoveMode === "pct" ? "%" : " pts"} against` : ""}`
-            : isIC3   /* ── IC3_BACKTEST_20261205 ── */
+            { isIC3   /* ── IC3_BACKTEST_20261205 ── */
             ? `IC_V3 · NIFTY · SHORT STRANGLE BUILT OVER THE CYCLE (backtest only) · sell CE ≤₹${ic3.ceCap} + PE ≤₹${ic3.peCap} at ${ic3.entryTime} on the first ${ic3.entryDays} trading days after expiry · SL +${ic3.ceSl}${ic3.slMode === "pts" ? " pts" : "%"} · ${ic3.checkTime} daily: close every leg in loss · expiry day: close all at ${ic3.expiryExitTime}`
             : isEMC   /* ── EMC_V1_20261011 ── */
             ? `EMC_V1${emcLeg === "SELL" ? ` · SELL ${emcHedgeOn ? `+ wing ≤₹${emcHedgeMax}` : "(naked)"} — up sells PE, down sells CE` : ""} · NIFTY spot ${emcSpotTf}m EMA${emcFast}/${emcSlow} cross (candle close) → weekly ${emcDir === "BOTH" ? "CE/PE" : emcDir} ₹${emcSelMin}–₹${emcSelMax} (${emcSelPick}) → bought on its own ${emcOptTf}m EMA${emcFast}/${emcSlow} alignment (${emcOptCheck === "intrabar" ? "intrabar" : "candle close"}) · SL ${Number(emcSl) > 0 ? emcSl : "off"} / TP ${Number(emcTp) > 0 ? emcTp : "off"} pts${emcTrailOn ? ` · trail ${emcTrailGap}` : ""}${emcXover ? " · opposite-cross exit" : ""}${emcGapCross ? "" : " · gap crosses ignored"}${emcSkipFrom && emcSkipTo ? ` · no arming ${emcSkipFrom}–${emcSkipTo}` : ""} · entries < ${emcCutoff} · ${emcCarry ? "carry overnight (EOD only on expiry day)" : `EOD ${emcEod}`}`
@@ -3635,7 +3568,6 @@ export default function Backtest() {
           { id: "IC_V1", label: "IC V1", sub: "iron condor" },
           { id: "IC_V2", label: "IC V2", sub: "condor + adj" },   // ── IC_V2 ──
           { id: "IC_V3", label: "IC V3", sub: "3-day strangle" },   // ── IC3_BACKTEST_20261205 ──
-          { id: "EXS_V1", label: "EXS V1", sub: "expiry signal" },   // ── EXS_BACKTEST_20261205 ──
           { id: "TSG_V1", label: "TSG V1", sub: "time strangle" },   // ── TSG_V1 ──
           { id: "GC_V1", label: "GC V1", sub: "first-candle retest" },   // ── GC_V1 ──
           { id: "TMA_V1", label: "TMA V1", sub: "3-EMA cross" },   // ── TMA_V1 ──
@@ -3679,13 +3611,13 @@ export default function Backtest() {
               full-width sub-section at the bottom of this grid */}
           {/* ── IC_V1 ── hidden for IC (and TSG): the premium caps live PER
               LEG in the grid below; a shared band here would be a dead knob */}
-          {!isIC && !isIC3 && !isEXS && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
+          {!isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
             <>
               <Field label="Premium min"><input type="number" style={inputStyle} value={premiumMin} onChange={(e) => setPremiumMin(e.target.value)} /></Field>
               <Field label="Premium max"><input type="number" style={inputStyle} value={premiumMax} onChange={(e) => setPremiumMax(e.target.value)} /></Field>
             </>
           )}
-          {!isV5 && !isHA && !isIC && !isIC3 && !isEXS && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
+          {!isV5 && !isHA && !isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
             <>
               <Field label="Risk:Reward"><input type="number" step="0.1" style={inputStyle} value={rr} onChange={(e) => setRr(e.target.value)} /></Field>
               <Field label="Min SL pts"><input type="number" style={inputStyle} value={minSl} onChange={(e) => setMinSl(e.target.value)} /></Field>
@@ -5194,141 +5126,6 @@ export default function Backtest() {
             </div>
             /* ── IC3_BACKTEST_20261205 END ── */
           )}
-          {isEXS && (
-            /* ── EXS_BACKTEST_20261205 BEGIN ── EXS_V1 ("Exodus"), backtest only */
-            <div style={{ gridColumn: "1 / -1", marginTop: 8 }}>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: spacing.md, marginBottom: spacing.md }}>
-                <Field label="Mode">
-                  <select style={inputStyle} value={exs.mode} onChange={(e) => setExsF("mode", e.target.value)} title="Which side the expiry-day candle (NIFTY official close vs open) trades. FLAT trades only in B and E.">
-                    <option value="red_ce">A · RED expiry → sell CE</option>
-                    <option value="always_ce">B · sell CE every week</option>
-                    <option value="red_ce_green_pe">C · RED → CE, GREEN → PE</option>
-                    <option value="green_pe">D · GREEN expiry → sell PE</option>
-                    <option value="always_pe">E · sell PE every week</option>
-                  </select>
-                </Field>
-                <Field label="Entry time"><input type="text" style={inputStyle} value={exs.entryTime} onChange={(e) => setExsF("entryTime", e.target.value)} title="HH:MM on the first trading day after the expiry. Fills at the close of the candle ending at this time (09:18 = the 09:17 close)." /></Field>
-                <Field label="Exit time (expiry day)"><input type="text" style={inputStyle} value={exs.exitTime} onChange={(e) => setExsF("exitTime", e.target.value)} title="HH:MM on the next weekly's expiry day. Both legs close at the mark (close of the candle before). A leg with no print in the last 15 minutes is valued at intrinsic off spot." /></Field>
-                <Field label="Lots"><input type="number" min="1" style={inputStyle} value={exs.lots} onChange={(e) => setExsF("lots", Number(e.target.value))} title="Lots on each leg (sell and hedge). Lot size 65." /></Field>
-                <Field label="Signal">
-                  <select style={inputStyle} value={exs.signalSource} onChange={(e) => setExsF("signalSource", e.target.value)} title="Official = NSE daily open/close bundled with the app (a missing day falls back to the 1m corpus). 1m = the corpus's 09:15 open and last close.">
-                    <option value="official">official close</option>
-                    <option value="1m">1m corpus</option>
-                  </select>
-                </Field>
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: spacing.md, marginBottom: spacing.md }}>
-                <Field label="Sell strike">
-                  <select style={inputStyle} value={exs.strikeSel} onChange={(e) => setExsF("strikeSel", e.target.value)}>
-                    <option value="atm">ATM ± strikes</option>
-                    <option value="premium">by premium</option>
-                  </select>
-                </Field>
-                {exs.strikeSel === "premium"
-                  ? <Field label="Premium ≤"><input type="number" min="0" style={inputStyle} value={exs.premiumMax} onChange={(e) => setExsF("premiumMax", Number(e.target.value))} title="The highest premium at or below this, at the entry minute (as IC V2)." /></Field>
-                  : <Field label="ATM offset (strikes)"><input type="number" style={inputStyle} value={exs.atmOffset} onChange={(e) => setExsF("atmOffset", Number(e.target.value))} title="Strikes from the one nearest spot: + = OTM (CE up, PE down), − = ITM, 0 = ATM. NIFTY strikes are 50 apart." /></Field>}
-                <Field label="Hedge">
-                  <select style={inputStyle} value={exs.hedgeMode} onChange={(e) => setExsF("hedgeMode", e.target.value)} title="off = sold naked: no wing is bought, the P&L is the sold leg's alone (EXS_HEDGE_OFF_20261206).">
-                    <option value="points">points away</option>
-                    <option value="premium">by premium</option>
-                    <option value="off">off (naked)</option>
-                  </select>
-                </Field>
-                {exs.hedgeMode !== "off" && (exs.hedgeMode === "premium"
-                  ? <Field label="Hedge premium ≤"><input type="number" min="0" style={inputStyle} value={exs.hedgePremiumMax} onChange={(e) => setExsF("hedgePremiumMax", Number(e.target.value))} title="The dearest strike at or below this further OTM than the sold one (as VET). The corpus stores about ATM ±500, so a cheap wing is often not in it: see Model-priced wing." /></Field>
-                  : <Field label="Hedge width (pts)"><input type="number" min="50" step="50" style={inputStyle} value={exs.hedgeWidth} onChange={(e) => setExsF("hedgeWidth", Number(e.target.value))} title="The nearest listed strike at least this far further OTM than the sold one. Past the corpus (about ATM ±500) the wing is model-priced at exactly this width when Model-priced wing is on." /></Field>)}
-                {exs.hedgeMode !== "off" && <Field label="Model-priced wing">
-                  <select style={inputStyle} value={exs.hedgeSynth === false ? "0" : "1"} onChange={(e) => setExsF("hedgeSynth", e.target.value === "1")} title="As VET / TMA V2 / IC: when no real strike fits, price the wing with Black–Scholes at the IV implied off the cheapest real strike (rows SYN-, flagged synthetic; diag hedge_synth_pnl_gross shows the modelled share). off = no real hedge → that week is skipped.">
-                    <option value="1">on (VET / TMA convention)</option><option value="0">off (real prints only)</option>
-                  </select>
-                </Field>}
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: spacing.md, marginBottom: spacing.md }}>
-                <Field label="SL (0 = off)"><input type="number" min="0" style={inputStyle} value={exs.slVal} onChange={(e) => setExsF("slVal", Number(e.target.value))} title="IC2 style, on the SOLD leg's premium: exit when its 1-minute high reaches entry + SL (points, or % of the entry premium). Fills at the level; a candle that opens beyond it after an overnight gap fills at the open. The hedge is sold at the next minute's open." /></Field>
-                <Field label="SL unit">
-                  <select style={inputStyle} value={exs.slMode} onChange={(e) => setExsF("slMode", e.target.value)}>
-                    <option value="pts">points</option>
-                    <option value="pct">% of premium</option>
-                  </select>
-                </Field>
-                <Field label="TP (0 = off)"><input type="number" min="0" style={inputStyle} value={exs.tpVal} onChange={(e) => setExsF("tpVal", Number(e.target.value))} title="IC2 style, on the SOLD leg's premium: exit when its 1-minute low reaches entry − TP (points, or % of the entry premium). SL wins if one candle touches both (flagged ambiguous)." /></Field>
-                <Field label="TP unit">
-                  <select style={inputStyle} value={exs.tpMode} onChange={(e) => setExsF("tpMode", e.target.value)}>
-                    <option value="pts">points</option>
-                    <option value="pct">% of premium</option>
-                  </select>
-                </Field>
-              </div>
-              {/* ── EXS_ADD_LEG_20261206 BEGIN ── optional additional leg */}
-              <div style={{ fontSize: 11, fontWeight: 700, color: colors.text.muted, margin: "2px 0 6px", letterSpacing: 0.4 }}>ADDITIONAL LEG</div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: spacing.md, marginBottom: spacing.md }}>
-                <Field label="Additional leg">
-                  <select style={inputStyle} value={exs.addOn ? "1" : "0"} onChange={(e) => setExsF("addOn", e.target.value === "1")} title="Optional. While the main sold leg is open, NIFTY spot is watched from the main entry minute (the day after expiry). The first 1-minute close that has moved this far AGAINST the position (down for a sold PE, up for a sold CE) sells one more spread on the same side and weekly at the next minute, with the settings below and the main lots.">
-                    <option value="0">off</option><option value="1">on</option>
-                  </select>
-                </Field>
-                <Field label="Spot move against"><input type="number" min="0" style={inputStyle} value={exs.addMoveVal} disabled={!exs.addOn} onChange={(e) => setExsF("addMoveVal", Number(e.target.value))} title="Measured from NIFTY spot at the main entry (e.g. 09:18 the day after expiry), on 1-minute closes." /></Field>
-                <Field label="Move unit">
-                  <select style={inputStyle} value={exs.addMoveMode} disabled={!exs.addOn} onChange={(e) => setExsF("addMoveMode", e.target.value)}>
-                    <option value="pts">points</option>
-                    <option value="pct">% of spot</option>
-                  </select>
-                </Field>
-              </div>
-              {exs.addOn && (<>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: spacing.md, marginBottom: spacing.md }}>
-                <Field label="Sell strike">
-                  <select style={inputStyle} value={exs.addStrikeSel} onChange={(e) => setExsF("addStrikeSel", e.target.value)}>
-                    <option value="atm">ATM ± strikes</option>
-                    <option value="premium">by premium</option>
-                  </select>
-                </Field>
-                {exs.addStrikeSel === "premium"
-                  ? <Field label="Premium ≤"><input type="number" min="0" style={inputStyle} value={exs.addPremiumMax} onChange={(e) => setExsF("addPremiumMax", Number(e.target.value))} title="The highest premium at or below this, at the additional entry minute." /></Field>
-                  : <Field label="ATM offset (strikes)"><input type="number" style={inputStyle} value={exs.addAtmOffset} onChange={(e) => setExsF("addAtmOffset", Number(e.target.value))} title="Strikes from the one nearest spot AT THE ADDITIONAL ENTRY: + = OTM, − = ITM, 0 = ATM." /></Field>}
-                <Field label="Hedge">
-                  <select style={inputStyle} value={exs.addHedgeMode} onChange={(e) => setExsF("addHedgeMode", e.target.value)} title="off = sold naked: no wing is bought, the P&L is the sold leg's alone (EXS_HEDGE_OFF_20261206).">
-                    <option value="points">points away</option>
-                    <option value="premium">by premium</option>
-                    <option value="off">off (naked)</option>
-                  </select>
-                </Field>
-                {exs.addHedgeMode !== "off" && (exs.addHedgeMode === "premium"
-                  ? <Field label="Hedge premium ≤"><input type="number" min="0" style={inputStyle} value={exs.addHedgePremiumMax} onChange={(e) => setExsF("addHedgePremiumMax", Number(e.target.value))} title="The dearest strike at or below this further OTM than the additional sold strike." /></Field>
-                  : <Field label="Hedge width (pts)"><input type="number" min="50" step="50" style={inputStyle} value={exs.addHedgeWidth} onChange={(e) => setExsF("addHedgeWidth", Number(e.target.value))} title="The nearest listed strike at least this far further OTM than the additional sold strike." /></Field>)}
-                {exs.addHedgeMode !== "off" && <Field label="Model-priced wing">
-                  <select style={inputStyle} value={exs.addHedgeSynth === false ? "0" : "1"} onChange={(e) => setExsF("addHedgeSynth", e.target.value === "1")} title="As the main leg: when no real strike fits, a Black–Scholes wing (SYN-). off = no real hedge → no additional leg.">
-                    <option value="1">on (VET / TMA convention)</option><option value="0">off (real prints only)</option>
-                  </select>
-                </Field>}
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: spacing.md, marginBottom: spacing.md }}>
-                <Field label="SL (0 = off)"><input type="number" min="0" style={inputStyle} value={exs.addSlVal} onChange={(e) => setExsF("addSlVal", Number(e.target.value))} title="IC2 style, on the additional SOLD leg's premium; its hedge is sold at the next minute's open." /></Field>
-                <Field label="SL unit">
-                  <select style={inputStyle} value={exs.addSlMode} onChange={(e) => setExsF("addSlMode", e.target.value)}>
-                    <option value="pts">points</option>
-                    <option value="pct">% of premium</option>
-                  </select>
-                </Field>
-                <Field label="TP (0 = off)"><input type="number" min="0" style={inputStyle} value={exs.addTpVal} onChange={(e) => setExsF("addTpVal", Number(e.target.value))} title="IC2 style, on the additional SOLD leg's premium." /></Field>
-                <Field label="TP unit">
-                  <select style={inputStyle} value={exs.addTpMode} onChange={(e) => setExsF("addTpMode", e.target.value)}>
-                    <option value="pts">points</option>
-                    <option value="pct">% of premium</option>
-                  </select>
-                </Field>
-              </div>
-              </>)}
-              {/* ── EXS_ADD_LEG_20261206 END ── */}
-              <div style={{ fontSize: 11, color: colors.text.muted, lineHeight: 1.5, maxWidth: 760 }}>
-                One spread per weekly cycle. The signal is NIFTY&apos;s close vs open on the expiry day (RED / GREEN). The next trading day at the entry time
-                it sells the chosen strike of the next weekly and buys the hedge further OTM on the same side, then holds to that weekly&apos;s expiry day.
-                Trades show as two rows (tags A·RED·S and A·RED·H); the summary counts spreads. SL / TP work as IC2: on the sold leg&apos;s premium, and the hedge is sold at the next minute&apos;s open when the sold leg exits.
-                The optional additional leg sells one more spread (tags ·ADD·S / ·ADD·H) once spot moves the set amount against the open position; it exits at the same expiry exit or on its own SL / TP.
-              </div>
-            </div>
-            /* ── EXS_BACKTEST_20261205 END ── */
-          )}
           {isFVG && (
             /* ── FVG_V1_20260916 BEGIN ── FVG / IFVG retest ("Fissure").
                Shared premium/RR/session/lots fields are HIDDEN for FVG —
@@ -5759,7 +5556,7 @@ export default function Backtest() {
               ONLY strategies that don't. Historical note: these were once
               wrongly wrapped in isWick, and the hidden fields kept feeding
               stale localStorage values into every other config. */}
-          {!isIC && !isIC3 && !isEXS && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
+          {!isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
             <>
               <Field label="Session start"><input type="text" style={inputStyle} value={sessStart} onChange={(e) => setSessStart(e.target.value)} /></Field>
               <Field label="Session end"><input type="text" style={inputStyle} value={sessEnd} onChange={(e) => setSessEnd(e.target.value)} /></Field>

@@ -356,19 +356,6 @@ def _dispatch_run_impl(*, strategy_id, underlying, df, dt, config, progress_cb, 
                 "strategy_id": strategy_id,
                 "aborted": ic3.get("aborted"), "reason": ic3.get("reason")}
 
-    if strategy_id == "EXS_V1":
-        # ── EXS_BACKTEST_20261205 ── EXS_V1 ("Exodus"), backtest only: a credit
-        # spread per weekly cycle chosen by the expiry-day candle colour (modes
-        # A–E). Keep in sync with backtest_routes.
-        from app.backtest.exs.backtest_exs_runner import run_exs_backtest
-        exs = run_exs_backtest(db_path=str(db), strategy_id=strategy_id, underlying=underlying,
-                               date_from=df, date_to=dt, config_override=(config or {}),
-                               progress_cb=progress_cb, cancel_cb=cancel_cb)
-        return {"run_id": exs["run_id"], "summary": exs["summary"],
-                "config": exs.get("config", (config or {})), "trades": exs["trades"],
-                "strategy_id": strategy_id,
-                "aborted": exs.get("aborted"), "reason": exs.get("reason")}
-
     if strategy_id == "VAP_V1":
         # ── VAP_V1 ── anchored VWAP on the OPTION premium (5m signals);
         # BUY the signal side, or SELL the opposite side + same-side hedge.
