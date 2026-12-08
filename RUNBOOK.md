@@ -51,7 +51,7 @@ Publishing a release (`./deploy-scalp.command`) changes nothing for users. **Min
 So: release, test it on your own machine (download it from the release page), then raise
 Min App Ver to that version when it should reach users. Lowering Min App Ver hides the banner again.
 
-Not covered by the pin: a fresh install from the release page or the VPS installer gets the newest
-published release; `scalp-update install` on a VPS (admin, over SSH) installs the newest unless
-given `--version`. Apps (desktop and VPS) on 12.0.54 or older still install GitHub's "latest" when
+Not covered by the pin: a fresh desktop install from the release page gets the newest published
+release. On a VPS the installer and `scalp-update install` follow Min App Ver too
+(<!-- ── VPS_PIN_BACKUP_20261208 ── --> TD-174; `--version V` installs V on purpose). Apps (desktop and VPS) on 12.0.54 or older still install GitHub's "latest" when
 their banner shows, until they move to a build with the pinned updater (the release after 12.0.54).

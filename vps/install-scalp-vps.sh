@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # vps/install-scalp-vps.sh — ── VPS_UPDATER_20261208 ── (TD-171)
 #                            ── VPS_SSH_FALLBACK_20261208 ── (DEF-141) SSH check failure restores the old file
+#                            ── VPS_PIN_BACKUP_20261208 ── (TD-174) Min App Ver release; nightly backups
 # Installs Scalp Terminal on a fresh Ubuntu 22.04 / 24.04 VPS (x86_64), or
 # repairs / migrates an existing install. Safe to run again.
 #
@@ -11,12 +12,14 @@
 #   Asia/Kolkata, user `scalp`; security: unattended security updates with
 #   automatic reboot OFF, ufw (SSH open; app port 47321 only on tailscale0),
 #   key-only SSH (only when a key is already installed); Tailscale (asks you to
-#   sign in), Funnel for the Kite callback only; the latest signed release in
+#   sign in), Funnel for the Kite callback only; the signed Min App Ver release
+#   (read from the licence server; a re-run keeps a newer one) in
 #   /home/scalp/releases/<version>, `current` symlink, systemd units scalp.service
-#   + scalp-updater.path/.service, the `scalp-update` command.
+#   + scalp-updater.path/.service, the `scalp-update` command; nightly data
+#   backups (scalp-backup.timer, 16:30 IST, /home/scalp/backups, newest 14 kept).
 #
 # Options:
-#   --version V            install release V instead of the latest
+#   --version V            install release V instead of the Min App Ver release
 #   --tarball F --sig F    install a local release file (testing); --pubkey F for a test key
 #   --no-harden            skip ufw / SSH / unattended-upgrades changes
 #   --no-tailscale         skip Tailscale and Funnel (the UI is then unreachable until you add it)
@@ -63,15 +66,18 @@ if [ -n "$TARBALL" ] && [ -z "$SIG" ]; then die "--tarball needs --sig"; fi
 # ── uninstall ─────────────────────────────────────────────────────────
 if [ "$UNINSTALL" = 1 ]; then
   say "Removing Scalp Terminal (data in ${HOME_DIR}/.scalp-app is kept)"
-  systemctl disable --now scalp-updater.path scalp.service 2>/dev/null || true
+  systemctl disable --now scalp-updater.path scalp.service scalp-backup.timer 2>/dev/null || true
   rm -f /etc/systemd/system/scalp.service /etc/systemd/system/scalp-updater.service \
-        /etc/systemd/system/scalp-updater.path /usr/local/bin/scalp-update
+        /etc/systemd/system/scalp-updater.path /usr/local/bin/scalp-update \
+        /etc/systemd/system/scalp-backup.service /etc/systemd/system/scalp-backup.timer \
+        /usr/local/bin/scalp-backup
   systemctl daemon-reload
   if command -v tailscale >/dev/null 2>&1; then
     tailscale funnel --https=443 --set-path=/zerodha/callback off >/dev/null 2>&1 || true
   fi
   rm -rf "${HOME_DIR}/releases" "${HOME_DIR}/venvs" "${HOME_DIR}/current"
   ok "removed. To delete the data too: rm -rf ${HOME_DIR}/.scalp-app (licence, Kite login, trades)"
+  ok "nightly backups kept in ${HOME_DIR}/backups"
   exit 0
 fi
 
@@ -191,6 +197,27 @@ if [ -d "${HOME_DIR}/app/backend" ] && [ ! -L "${HOME_DIR}/current" ]; then
   warn "found a hand-made install in ${HOME_DIR}/app — moving it to the managed layout"
 fi
 
+# >>> min-app-ver (VPS_PIN_BACKUP_20261208, TD-174): no --version = the Min App Ver release,
+# never simply the newest published one; a re-run keeps an install already at or above it.
+if [ -z "$VERSION" ] && [ -z "$TARBALL" ]; then
+  MINV=""
+  for u in ${SCALP_LICENSE_SERVER:-https://139-59-8-202.sslip.io:8443 http://139.59.8.202:9100}; do
+    MINV="$(curl -fsS --max-time 15 "${u%/}/min_version" 2>/dev/null \
+      | python3 -c 'import sys,json; print(str(json.load(sys.stdin).get("min_version") or "").strip().lstrip("v"))' \
+      2>/dev/null)" || MINV=""
+    [ -n "$MINV" ] && break
+  done
+  [ -n "$MINV" ] || die "could not read Min App Ver from the licence server (or it is not set): try again, or pass --version V"
+  CURV=""
+  if [ -L "${HOME_DIR}/current" ]; then CURV="$(basename "$(readlink -f "${HOME_DIR}/current")")"; fi
+  if [ -n "$CURV" ] && [ "$(printf '%s\n%s\n' "$MINV" "$CURV" | sort -V | tail -1)" = "$CURV" ]; then
+    VERSION="$CURV"; ok "keeping v${CURV} (Min App Ver is v${MINV})"
+  else
+    VERSION="$MINV"; ok "Min App Ver: v${VERSION}"
+  fi
+fi
+# <<< min-app-ver
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /nonexistent)"
 UPD="$(mktemp -d)/scalp_vps_update.py"
 if [ -f "${HERE}/scalp_vps_update.py" ]; then
@@ -278,12 +305,57 @@ fi
 exec python3 ${HOME_DIR}/current/vps/scalp_vps_update.py "\$@"
 EOF
 chmod 755 /usr/local/bin/scalp-update
+# ── VPS_PIN_BACKUP_20261208: nightly data backup after the close (TD-174) ──
+cat > /etc/systemd/system/scalp-backup.service <<EOF
+# ${FENCE} / VPS_PIN_BACKUP_20261208: copies ~/.scalp-app (without backtest/) to ~/backups
+[Unit]
+Description=Scalp Terminal data backup
+
+[Service]
+Type=oneshot
+User=${APP_USER}
+Group=${APP_USER}
+Environment=HOME=${HOME_DIR}
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/bin/python3 ${HOME_DIR}/current/vps/scalp_vps_backup.py run
+TimeoutStartSec=30min
+EOF
+cat > /etc/systemd/system/scalp-backup.timer <<EOF
+# ${FENCE} / VPS_PIN_BACKUP_20261208: every evening after the market closes (missed runs catch up at boot)
+[Unit]
+Description=Scalp Terminal nightly data backup
+
+[Timer]
+OnCalendar=*-*-* 16:30:00 Asia/Kolkata
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+cat > /usr/local/bin/scalp-backup <<EOF
+#!/bin/sh
+# VPS_PIN_BACKUP_20261208: scalp-backup run | list | status
+if [ "\$(id -u)" -eq 0 ]; then
+  exec runuser -u ${APP_USER} -- env HOME=${HOME_DIR} python3 ${HOME_DIR}/current/vps/scalp_vps_backup.py "\$@"
+fi
+exec python3 ${HOME_DIR}/current/vps/scalp_vps_backup.py "\$@"
+EOF
+chmod 755 /usr/local/bin/scalp-backup
+install -d -m 700 -o "$APP_USER" -g "$APP_USER" "${HOME_DIR}/backups"
 install -d -o "$APP_USER" -g "$APP_USER" "${HOME_DIR}/.scalp-app" "${HOME_DIR}/.scalp-app/vps"
 systemctl daemon-reload
 systemctl enable scalp.service scalp-updater.path >/dev/null 2>&1
+systemctl enable --now scalp-backup.timer >/dev/null 2>&1
 systemctl restart scalp-updater.path
 systemctl restart scalp.service
 ok "scalp.service (re)started on v${CUR}"
+if [ -f "${HOME_DIR}/current/vps/scalp_vps_backup.py" ]; then
+  ok "nightly backups at 16:30 IST into ${HOME_DIR}/backups (newest 14 kept)"
+else
+  warn "v${CUR} has no backup script yet: nightly backups start once it is updated to a later release"
+fi
 
 if [ "$LEGACY" = 1 ]; then
   STAMP="$(date +%Y%m%d)"
@@ -313,4 +385,5 @@ say "Done"
 [ -n "$TS_NAME" ] && echo "   Kite redirect URL:     https://${TS_NAME}/zerodha/callback"
 echo "   Kite IP whitelist:     ${IP:-<the server public IP>}   (only when this server places LIVE orders)"
 echo "   Updates:               the app's banner (Update & Restart), or: sudo scalp-update install"
+echo "   Backups:               nightly 16:30 IST in ${HOME_DIR}/backups   ·   sudo scalp-backup list"
 echo "   Logs:                  journalctl -u scalp -f   ·   ${HOME_DIR}/.scalp-app/logs/"

@@ -10,6 +10,9 @@ with the next release built with the `[linux]` marker; the pilot then moves onto
 pilot moved onto the installer** (section 2a, "Moved onto the installer").
 **One-engine guard built 8 Dec 2026** (ENGINE_LEASE_20261208, TD-172): one LIVE engine per Zerodha
 account, through the licence server (section 10, phase 4). Works once the licence server is deployed.
+**── VPS_PIN_BACKUP_20261208 ── (TD-174) Updates pinned and nightly backups built 8 Dec 2026:** the
+installer, `scalp-update install` and the banner all install the **Min App Ver** release, never simply
+the newest published one (section 10a); the data is backed up every evening (section 10b, phase 6).
 This file holds everything found so far, so the work can resume from here.
 A plain-language version for users is in `docs/vps/Scalp_Terminal_on_a_VPS.pdf`. Its source is
 `docs/vps/vps_explainer.html`. To rebuild the PDF after editing it:
@@ -36,7 +39,8 @@ Tailscale. Their Mac no longer has to stay awake and online during market hours.
 | Built and booted the app on Ubuntu 24.04 x86_64 in a local container from clean git HEAD (section 5) | A full trading day's CPU/RAM; a week of PAPER compared with the Mac |
 | Read the code paths that matter on a VPS (section 6) | Phases 4–6 (section 10) |
 | Wrote this plan and TD-135 | Desktop "Remote mode" (section 10, phase 4) |
-| **8 Dec:** one-engine guard built (phase 4, ENGINE_LEASE_20261208) | Deploying it on the licence server |
+| **8 Dec:** one-engine guard built (phase 4, ENGINE_LEASE_20261208); licence server deployed | Desktop "Remote mode" (phase 4); migration tool (phase 5) |
+| **8 Dec:** updates pinned to Min App Ver (TD-173, TD-174); nightly backups (phase 6, section 10b) | Fleet Monitor alert when a VPS backup fails or the VPS goes silent |
 | **8 Dec:** bought a KVM 2 in India for Dhivakar; set it up by hand; licence activated, Kite login and live feed work on Linux (section 2a) | Cut-over of Dhivakar from his Mac (section 11) |
 | **8 Dec:** phases 1–3 built: installer, restart under systemd, signed updates with rollback (section 10a) | Deleting the pilot's `*.legacy-20261208` folders once it has run well for a few days |
 | **8 Dec 15:32:** pilot moved onto the installer (v12.0.52, section 2a) | |
@@ -329,6 +333,40 @@ Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--ro
   could not tell it was out of date. It now reads `backend/app/version_stamp.txt`.
 - Tests: `vps/test_vps_update.py` (TC-VPS-0001…0015), `backend/app/api/test_vps_update_routes.py`
   (TC-VPS-0101…0110).
+- **Which version (TD-173, TD-174).** The banner, `scalp-update install` and the installer, when not
+  given `--version`, install the **Min App Ver** release (licence server: `/update/linux/x86_64/<v>`
+  for the banner, `/min_version` for the other two; HTTPS, then the plain port). At or above Min App
+  Ver they do nothing, and they never go back to an older version. Licence server unreachable or Min
+  App Ver not set: they stop with a message (pass `--version V`). `scalp-update check` shows the
+  running version, Min App Ver and the newest published one. A re-run of the installer keeps a
+  version already at or above Min App Ver. Tests `vps/test_vps_pin_backup.py` (TC-VPS-0020…0026).
+
+### 10b. Nightly backups (phase 6, VPS_PIN_BACKUP_20261208, TD-174)
+
+- `scalp-backup.timer` runs `vps/scalp_vps_backup.py run` as `scalp` every day at **16:30 IST**
+  (after the close; a missed run catches up at boot), at low CPU/disk priority.
+- It copies `~/.scalp-app` **without `backtest/`** (recordings, hundreds of MB, not needed to trade)
+  into `/home/scalp/backups/scalp-data-<date-time>.tar.gz` (folder 700, files 600). SQLite
+  databases are copied with SQLite's online backup, so a copy taken while the app runs is
+  consistent, and each copy passes `PRAGMA quick_check`. The newest **14** are kept. On the pilot:
+  about 3.7 MB per night.
+- `sudo scalp-backup run | list | status`; last result in `~/.scalp-app/vps/backup-status.json`,
+  history in `~/.scalp-app/vps/backup.log`. A run that cannot finish (disk nearly full, data
+  missing) writes no archive and records `failed`.
+- **Restore** (app stopped; outside market hours):
+  ```bash
+  sudo systemctl stop scalp
+  sudo -u scalp mv /home/scalp/.scalp-app /home/scalp/.scalp-app.before-restore
+  sudo -u scalp tar -xzf /home/scalp/backups/scalp-data-<date-time>.tar.gz -C /home/scalp
+  sudo -u scalp mv /home/scalp/.scalp-app.before-restore/backtest /home/scalp/.scalp-app/
+  sudo systemctl start scalp
+  ```
+- An existing VPS gets the timer when the installer is run again (`sudo bash install-scalp-vps.sh`,
+  keeps its version); an update through the banner alone does not add systemd units.
+- Releases before the one that brought this (after 12.0.54) carry no `scalp_vps_backup.py`; the
+  installer says so, and backups start once the VPS runs a later release.
+- Hostinger's weekly snapshot of the whole server stays as the second layer.
+- Tests `vps/test_vps_pin_backup.py` (TC-VPS-0027…0031).
 
 ### Phase 4: Desktop "Remote mode" + one-engine guard
 - Settings in the desktop app: "Run on this computer" (today) or "Connect to my server" (VPS address).
@@ -357,7 +395,7 @@ Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--ro
 - Import on the VPS; move the licence; Anbu adds the VPS to the fleet (DEF-121).
 - Checklist in section 11; user guide in INSTALLATION.md.
 
-### Phase 6: Backups and monitoring
+### Phase 6: Backups and monitoring — backups built (10b); monitoring alert not yet
 - Nightly copy of the database and `state/` on the VPS (kept 7–14 days), on top of Hostinger's weekly backups.
 - Fleet Monitor shows VPS machines like any other; alert if the VPS stops reporting.
 

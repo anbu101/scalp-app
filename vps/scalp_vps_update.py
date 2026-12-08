@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # vps/scalp_vps_update.py — ── VPS_UPDATER_20261208 ── (TD-171)
+#                            ── VPS_PIN_BACKUP_20261208 ── (TD-174) no --version = the Min App Ver release
 """
 Install and update Scalp Terminal on a Linux VPS, with a check of the
 release's signature and an automatic roll-back if the new version does not
@@ -18,9 +19,12 @@ Layout (ROOT = /home/scalp; SCALP_VPS_ROOT overrides):
                                    update-state.json, update.log
 
 Commands:
-  check                     current and latest version
+  check                     current version, Min App Ver and the newest published one
   install [--version V]     download, verify, install, switch, restart, health-check;
-                            roll back to the previous version if it fails
+                            roll back to the previous version if it fails. Without
+                            --version: the Min App Ver release (licence server), never
+                            simply the newest published one; nothing when already at
+                            or above it
   install --tarball F --sig F [--pubkey F]   install a local file (testing)
   rollback                  back to the previous version
   serve-request             what scalp-updater.service runs when the app asks
@@ -59,6 +63,9 @@ PORT = int(os.environ.get("SCALP_PORT", "47321"))
 HEALTH_TIMEOUT_S = float(os.environ.get("SCALP_VPS_HEALTH_TIMEOUT", "240"))
 KEEP_RELEASES = 2                        # current + previous
 MAX_DOWNLOAD = 600 * 1024 * 1024
+# ── VPS_PIN_BACKUP_20261208 ── where Min App Ver is read (as the app: HTTPS, then the plain port)
+LICENSE_URLS = (os.environ["SCALP_LICENSE_SERVER"].split() if os.environ.get("SCALP_LICENSE_SERVER")
+                else ["https://139-59-8-202.sslip.io:8443", "http://139.59.8.202:9100"])
 
 
 class UpdateError(RuntimeError):
@@ -230,6 +237,26 @@ def fetch_manifest(version=None) -> dict:
         raise UpdateError(f"release URL outside {RELEASES_REPO}: {p['url']}")
     parse_version(m["version"])
     return {"version": m["version"].lstrip("v"), "url": p["url"], "signature": p["signature"]}
+
+
+def fetch_min_version() -> str:
+    """Min App Ver from the licence server. Raises UpdateError when it cannot be
+    read or is not set: an install without --version then does nothing rather
+    than fall back to the newest published release."""
+    errs = []
+    for base in LICENSE_URLS:
+        try:
+            with _urlopen(base.rstrip("/") + "/min_version", timeout=15) as r:
+                mv = str(json.loads(r.read(1 << 16)).get("min_version") or "").strip().lstrip("v")
+        except Exception as e:
+            errs.append(f"{base}: {type(e).__name__}")
+            continue
+        if not mv:
+            raise UpdateError("Min App Ver is not set on the licence server; pass --version V")
+        parse_version(mv)
+        return mv
+    raise UpdateError("cannot read Min App Ver from the licence server (" + "; ".join(errs)
+                      + "); try again, or pass --version V")
 
 
 def download(url: str, dest: Path) -> None:
@@ -471,7 +498,20 @@ def install(version=None, tarball=None, sig=None, pubkey=None, restart=True, for
             tar = Path(tarball)
             sig_text = Path(sig).read_text()
         else:
+            pinned = not version
+            if pinned:                       # VPS_PIN_BACKUP_20261208: the Min App Ver release
+                mv = fetch_min_version()
+                if before and not is_newer(mv, before):
+                    status("done", f"v{before} is at or above Min App Ver (v{mv}); nothing to install.",
+                           to_version=before)
+                    return before
+                version = mv
+                log(f"Min App Ver: v{mv}")
             m = fetch_manifest(version)
+            if pinned and before and not is_newer(m["version"], before):
+                status("done", f"the Min App Ver release carries v{m['version']} for this server; "
+                               f"v{before} stays.", to_version=before)
+                return before
             version = m["version"]
             if before == version and not force:
                 status("done", f"Already on v{version}.", to_version=version)
@@ -582,7 +622,7 @@ def serve_request() -> int:
         log("serve-request: no request file")
         return 0
     v = req.get("version") or None
-    log(f"update requested from the app: {v or 'latest'} (at {req.get('requested_at')})")
+    log(f"update requested from the app: {v or 'Min App Ver'} (at {req.get('requested_at')})")
     try:
         install(version=v)
         return 0
@@ -614,9 +654,13 @@ def main(argv=None) -> int:
     try:
         if a.cmd == "check":
             cur = current_version()
-            m = fetch_manifest()
-            print(json.dumps({"current": cur, "latest": m["version"],
-                              "update_available": is_newer(m["version"], cur or "")}))
+            mv = fetch_min_version()
+            try:
+                newest = fetch_manifest()["version"]
+            except Exception:
+                newest = None
+            print(json.dumps({"current": cur, "min_app_ver": mv, "newest_published": newest,
+                              "update_available": is_newer(mv, cur or "")}))
             return 0
         if a.cmd == "status":
             print(json.dumps(read_json(data_dir() / "update-status.json", {}), indent=2))
