@@ -31,8 +31,10 @@ from app.event_bus.audit_logger import write_audit_log
 
 router = APIRouter()
 
-MANIFEST_URL = ("https://github.com/anbu101/scalp-releases/releases/latest/download/"
-                "latest-linux-x86_64.json")
+# ── UPDATE_PIN_20261208 ── (TD-173) the offered version is the licence server's answer for
+# Min App Ver (GET /update/linux/x86_64/<current>), no longer GitHub's "latest": publishing a
+# release changes nothing here until Min App Ver names it. 204 / an old server = no update.
+UPDATE_PATH = "/update/linux/x86_64/{current}"
 CONFIRM_WORD = "UPDATE"
 LATEST_TTL_S = 15 * 60
 RUNNING_STATES = {"starting", "downloading", "verifying", "installing", "switching", "restarting"}
@@ -69,9 +71,14 @@ def current_version() -> Optional[str]:
 
 
 def _default_fetch_manifest() -> dict:
-    import httpx
-    r = httpx.get(MANIFEST_URL, timeout=10, follow_redirects=True,
-                  headers={"User-Agent": "scalp-vps"})
+    """{"version": ...} offered by the licence server, or {} for no update."""
+    from app.license.license_client import license_request
+    cur = current_version()
+    if _vtuple(cur) is None:
+        return {}
+    r = license_request("GET", UPDATE_PATH.format(current=cur), timeout=10)
+    if r.status_code in (204, 404):          # no update / a licence server from before the pin
+        return {}
     r.raise_for_status()
     return r.json()
 
@@ -128,6 +135,11 @@ def request_install(payload: Optional[dict]):
     version = payload.get("version")
     if version is not None and _vtuple(str(version)) is None:
         return 400, {"success": False, "error": f"not a version: {version!r}"}
+    # ── UPDATE_PIN_20261208 ── no version named: the offered (Min App Ver) one, never "latest"
+    if version is None:
+        version = latest_version()
+        if version is None:
+            return 409, {"success": False, "error": "no update is offered (Min App Ver)"}
     with _lock:
         req = vps_dir() / "update-request.json"
         if req.exists() or read_status().get("state") in RUNNING_STATES:

@@ -37,3 +37,21 @@ while another machine on the same Wi-Fi is fine. Every socket on that machine go
 3. Find the other device: `curl http://<IP>:8008/ssdp/device-desc.xml` (TVs / Chromecasts) or the router's device list.
 4. Fix: give the trading machine a different address (Wi-Fi → Details → TCP/IP → "Using DHCP with manual address", high in the range, e.g. 192.168.1.250), or move the other device's static IP out of the router's DHCP pool.
 Full write-up: docs/INCIDENT_2026-11-20_FEED_STALLS_IP_CLASH.md
+
+## Releasing to users (Min App Ver)
+<!-- ── UPDATE_PIN_20261208 ── (TD-173) -->
+Publishing a release (`./deploy-scalp.command`) changes nothing for users. **Min App Ver**
+(licence admin UI) decides both:
+- **who** sees the update banner: apps below Min App Ver (re-checked every 15 minutes, DEF-143;
+  an open window shows it within 30 more minutes, or at once on reload);
+- **what** the banner installs: exactly the Min App Ver release. The desktop updater and the VPS
+  updater ask the licence server (`GET /update/<target>/<arch>/<current>`), which answers with that
+  release's own manifest, or 204 for "no update".
+
+So: release, test it on your own machine (download it from the release page), then raise
+Min App Ver to that version when it should reach users. Lowering Min App Ver hides the banner again.
+
+Not covered by the pin: a fresh install from the release page or the VPS installer gets the newest
+published release; `scalp-update install` on a VPS (admin, over SSH) installs the newest unless
+given `--version`. Apps (desktop and VPS) on 12.0.54 or older still install GitHub's "latest" when
+their banner shows, until they move to a build with the pinned updater (the release after 12.0.54).

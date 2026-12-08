@@ -26,6 +26,9 @@ POST /admin/portal/fleet     {key, ONE of membership: in|out | relay: bool | ena
   GET  /admin/list            all licenses (admin)
   GET  /admin/ui              admin web dashboard
   GET  /min_version           PUBLIC - app self-update nudge (advisory only)
+  GET  /update/{target}/{arch}/{current_version}
+                              PUBLIC - the Min App Ver release's update, or 204 (── UPDATE_PIN_20261208 ── TD-173;
+                              the desktop updater endpoint and the VPS updater ask this)
   GET  /health                uptime check
 
 Admin endpoints require header:  X-Admin-Secret: <secrets/admin_secret.txt>
@@ -55,6 +58,7 @@ from pydantic import BaseModel, Field
 
 import db
 import engine_lease     # ── ENGINE_LEASE_20261208 ──
+import update_pin       # ── UPDATE_PIN_20261208 ──
 import liveness_watch   # ── LIVENESS 2026-09-01 ──
 import notify
 import portal_users   # ── PORTAL_USERS_ADMIN_20261127 ──
@@ -686,6 +690,18 @@ def admin_ui():
 @app.get("/min_version")
 def min_version():
     return {"min_version": server_meta.get_min_version()}
+
+
+# ── UPDATE_PIN_20261208 ── (TD-173) PUBLIC: what the updater installs. An app below Min App Ver
+# gets the Min App Ver release's update (Tauri dynamic-server format); anything else is 204.
+# Publishing a release changes nothing for users until Min App Ver names it.
+@app.get("/update/{target}/{arch}/{current_version}")
+def update_pin_route(target: str, arch: str, current_version: str):
+    from fastapi.responses import Response
+    code, body = update_pin.answer(target, arch, current_version, server_meta.get_min_version())
+    if code == 204:
+        return Response(status_code=204)
+    return JSONResponse(status_code=code, content=body)
 
 
 # --------------------------------------------------
