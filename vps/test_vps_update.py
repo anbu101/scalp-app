@@ -1,5 +1,6 @@
 # vps/test_vps_update.py
 # ── VPS_UPDATER_20261208 ── (TD-171) TC-VPS-0001…0015
+# ── VPS_SSH_FALLBACK_20261208 ── (DEF-141) TC-VPS-0016…0019 installer SSH block
 # The VPS updater (vps/scalp_vps_update.py): signature check, install beside the
 # running version, venv reuse, switch, restart, health check, roll-back, pruning.
 # Hermetic: a temp ROOT, releases signed with a throw-away key, restart and health
@@ -308,6 +309,54 @@ U._urlopen = real_open
 check("TC-VPS-0015 a manifest whose download URL is outside anbu101/scalp-releases is refused; a normal one is read",
       outside and m["version"] == "2.0.0" and U.manifest_url() .endswith("/latest/download/latest-linux-x86_64.json")
       and U.manifest_url("12.0.51").endswith("/download/v12.0.51/latest-linux-x86_64.json"))
+
+# ── VPS_SSH_FALLBACK_20261208: the installer's SSH block, run with stub sshd / systemctl ──
+SSH_SRC = (HERE / "install-scalp-vps.sh").read_text()
+SSH_BLOCK = SSH_SRC[SSH_SRC.index("  # >>> ssh-hardening"):SSH_SRC.index("  # <<< ssh-hardening")]
+
+
+def run_ssh_block(prev=None, sshd_ok=True, key=True):
+    t = Path(tempfile.mkdtemp(prefix="vps_ssh_"))
+    (t / "bin").mkdir()
+    (t / "sshd.d").mkdir()
+    for name, body in (("sshd", f"exit {0 if sshd_ok else 1}"), ("systemctl", f'echo "$*" >> {t}/systemctl.log')):
+        (t / "bin" / name).write_text("#!/bin/sh\n" + body + "\n")
+        (t / "bin" / name).chmod(0o755)
+    if prev is not None:
+        (t / "sshd.d" / "00-scalp-hardening.conf").write_text(prev)
+    (t / "keys").write_text("ssh-ed25519 AAAAC3Nz test\n" if key else "")
+    script = ("set -euo pipefail\nok() { echo \"OK $*\"; }\nwarn() { echo \"WARN $*\"; }\n"
+              + SSH_BLOCK + "\necho END\n")
+    env = dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"], SCALP_SSHD_DIR=str(t / "sshd.d"),
+               SCALP_SSH_KEY_FILES=str(t / "keys"))
+    r = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+    conf = t / "sshd.d" / "00-scalp-hardening.conf"
+    log = (t / "systemctl.log").read_text() if (t / "systemctl.log").exists() else ""
+    return r, (conf.read_text() if conf.exists() else None), log
+
+
+OLD_CONF = "# hand-made\nPasswordAuthentication no\nPermitRootLogin prohibit-password\n"
+r, conf, log = run_ssh_block(prev=OLD_CONF, sshd_ok=False)
+check("TC-VPS-0016 installer: when `sshd -t` fails, the hardening file that was there before is put back "
+      "unchanged (not deleted, so cloud-init's PasswordAuthentication yes cannot win), SSH is not reloaded",
+      r.returncode == 0 and "END" in r.stdout and conf == OLD_CONF and "reload" not in log
+      and "put the previous" in r.stdout, (r.returncode, r.stdout, r.stderr, conf, log))
+
+r, conf, log = run_ssh_block(prev=None, sshd_ok=False)
+check("TC-VPS-0017 installer: when `sshd -t` fails and there was no hardening file, the new one is removed and SSH is not reloaded",
+      r.returncode == 0 and "END" in r.stdout and conf is None and "reload" not in log
+      and "left SSH unchanged" in r.stdout, (r.returncode, r.stdout, r.stderr, conf, log))
+
+r, conf, log = run_ssh_block(prev=OLD_CONF, sshd_ok=True)
+check("TC-VPS-0018 installer: when `sshd -t` passes, the key-only file is written and SSH reloaded",
+      r.returncode == 0 and conf is not None and "PasswordAuthentication no" in conf
+      and "KbdInteractiveAuthentication no" in conf and "reload ssh" in log and "OK SSH: keys only" in r.stdout,
+      (r.returncode, r.stdout, r.stderr, conf, log))
+
+r, conf, log = run_ssh_block(prev=OLD_CONF, sshd_ok=True, key=False)
+check("TC-VPS-0019 installer: with no SSH key installed, SSH settings are left alone and it warns",
+      r.returncode == 0 and conf == OLD_CONF and log == "" and "password login left ON" in r.stdout,
+      (r.returncode, r.stdout, r.stderr, conf, log))
 
 print(f"\n{OK[0]} passed, {len(FAILS)} failed")
 sys.exit(1 if FAILS else 0)

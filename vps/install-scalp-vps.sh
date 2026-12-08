@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # vps/install-scalp-vps.sh — ── VPS_UPDATER_20261208 ── (TD-171)
+#                            ── VPS_SSH_FALLBACK_20261208 ── (DEF-141) SSH check failure restores the old file
 # Installs Scalp Terminal on a fresh Ubuntu 22.04 / 24.04 VPS (x86_64), or
 # repairs / migrates an existing install. Safe to run again.
 #
@@ -127,12 +128,22 @@ EOF
   ufw --force enable >/dev/null
   ok "firewall: SSH open; port ${PORT} only over Tailscale"
 
+  # >>> ssh-hardening — VPS_SSH_FALLBACK_20261208 (DEF-141); vps/test_vps_update.py runs this block
+  # If `sshd -t` fails, put back the hardening file that was there before. Deleting it would let
+  # 50-cloud-init.conf's "PasswordAuthentication yes" win again (sshd takes the first value it reads).
+  SSHD_DIR="${SCALP_SSHD_DIR:-/etc/ssh/sshd_config.d}"
   KEYS=0
-  for f in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do
-    [ -s "$f" ] && grep -qE '^(ssh-|ecdsa-|sk-)' "$f" && KEYS=1
+  for f in ${SCALP_SSH_KEY_FILES:-/root/.ssh/authorized_keys /home/*/.ssh/authorized_keys}; do
+    if [ -s "$f" ] && grep -qE '^(ssh-|ecdsa-|sk-)' "$f"; then KEYS=1; fi
   done
   if [ "$KEYS" = 1 ]; then
-    cat > /etc/ssh/sshd_config.d/00-scalp-hardening.conf <<'EOF'
+    HARDEN_CONF="${SSHD_DIR}/00-scalp-hardening.conf"
+    HARDEN_PREV=""
+    if [ -e "$HARDEN_CONF" ]; then
+      HARDEN_PREV="$(mktemp)"
+      cp -p "$HARDEN_CONF" "$HARDEN_PREV"
+    fi
+    cat > "$HARDEN_CONF" <<'EOF'
 # Scalp: key-only SSH
 PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -141,13 +152,18 @@ EOF
     if sshd -t 2>/dev/null; then
       systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
       ok "SSH: keys only"
+    elif [ -n "$HARDEN_PREV" ]; then
+      cp -p "$HARDEN_PREV" "$HARDEN_CONF"
+      warn "SSH config test failed — put the previous ${HARDEN_CONF} back; SSH unchanged. See: sshd -t"
     else
-      rm -f /etc/ssh/sshd_config.d/00-scalp-hardening.conf
-      warn "SSH config test failed — left SSH unchanged"
+      rm -f "$HARDEN_CONF"
+      warn "SSH config test failed — left SSH unchanged (password login may be on). See: sshd -t"
     fi
+    if [ -n "$HARDEN_PREV" ]; then rm -f "$HARDEN_PREV"; fi
   else
     warn "no SSH key installed yet — password login left ON. Add your key, then run this again."
   fi
+  # <<< ssh-hardening
 fi
 
 # ── Tailscale ─────────────────────────────────────────────────────────
