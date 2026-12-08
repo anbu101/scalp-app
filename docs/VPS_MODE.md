@@ -1,0 +1,330 @@
+<!-- VPS_MODE_DOC_20261129 -->
+# VPS mode: running Scalp Terminal on a Linux VPS
+
+**Status (8 Dec 2026): Phase 0 pilot running** on Dhivakar's VPS, in PAPER, beside his LIVE Mac
+(section 2a). Researched and container-tested 29 Nov. QA Register **TD-135**.
+This file holds everything found so far, so the work can resume from here.
+A plain-language version for users is in `docs/vps/Scalp_Terminal_on_a_VPS.pdf`. Its source is
+`docs/vps/vps_explainer.html`. To rebuild the PDF after editing it:
+`"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --no-pdf-header-footer --print-to-pdf=docs/vps/Scalp_Terminal_on_a_VPS.pdf "file://$PWD/docs/vps/vps_explainer.html"`.
+Keep the two in step with this file when facts change.
+
+---
+
+## 1. The idea in one paragraph
+
+Today each user runs Scalp Terminal on their own Mac or Windows PC, and orders reach Kite
+through a relay droplet that has the static IP SEBI requires. In "VPS mode" the whole app
+(backend, engines, UI) runs on a rented Linux server in a data centre instead. That server has
+its own fixed IP, so it needs no relay. The user opens the UI from their Mac, PC or phone over
+Tailscale. Their Mac no longer has to stay awake and online during market hours.
+
+---
+
+## 2. Where we stopped
+
+| Done | Not done |
+|---|---|
+| Read Hostinger's VPS plans (section 3) | Orders from the VPS (the pilot is PAPER only) |
+| Built and booted the app on Ubuntu 24.04 x86_64 in a local container from clean git HEAD (section 5) | A full trading day's CPU/RAM; a week of PAPER compared with the Mac |
+| Read the code paths that matter on a VPS (section 6) | Any code change (phases 1–6, section 10) |
+| Wrote this plan and TD-135 | The one-engine guard (section 10, phase 4) |
+| **8 Dec:** bought a KVM 2 in India for Dhivakar; set it up by hand; licence activated, Kite login and live feed work on Linux (section 2a) | Cut-over of Dhivakar from his Mac (section 11) |
+
+**Next step when we resume:** finish the Phase 0 pilot (section 2a): compare a week of VPS PAPER
+with his Mac, then decide on the weekend cut-over.
+
+---
+
+## 2a. Phase 0 pilot log: Dhivakar's VPS (started 8 Dec 2026)
+
+**Why him first:** his Mac on home Wi-Fi has had feed stalls (router IP clash, antivirus).
+**Rule for the whole pilot:** his Mac stays LIVE and untouched. The VPS runs PAPER only, so two
+engines never place orders on the same Kite account.
+
+**Server.** Hostinger KVM 2, India data centre, 12 months, about ₹13,155 with tax.
+Ubuntu 24.04.5, 2 vCPU (AMD EPYC), 7.8 GB RAM, 96 GB disk. No Hostinger extras (no Monarx,
+no Docker manager, no domain). The public IP and SSH details are in Anbu's notes, not in git.
+
+**Hardening (by hand, over SSH as root):**
+- Key-only SSH: `/etc/ssh/sshd_config.d/00-scalp-hardening.conf` (no passwords, root by key only).
+  Anbu's and Dhivakar's keys only.
+- `ufw`: deny incoming; allow SSH; allow 47321/tcp **on `tailscale0` only**.
+- Security updates: `unattended-upgrades`, with automatic reboot **off**
+  (`/etc/apt/apt.conf.d/52scalp-unattended`), so the server never restarts by itself in market hours.
+- Timezone Asia/Kolkata.
+- Tailscale on **Dhivakar's** tailnet as `scalp-vps` (MagicDNS `scalp-vps.<tailnet>.ts.net`).
+  No exit node. Anbu's Mac is not on that tailnet, so Anbu reaches the server by SSH to its
+  public IP.
+
+**App (v12.0.50, fresh install: no data copied from his Mac, no `relay_config.json`):**
+- User `scalp`; code in `/home/scalp/app` (`backend/` and a `frontend/build` made on Anbu's Mac
+  from a clean `main`, copied with rsync); Python 3.10 venv in `/home/scalp/venv` (deadsnakes PPA);
+  data in `/home/scalp/.scalp-app`.
+- systemd `/etc/systemd/system/scalp.service`: `User=scalp`, `WorkingDirectory=/home/scalp/app`,
+  `SCALP_ENV=desktop`, `SCALP_HOST=0.0.0.0`, `SCALP_PORT=47321`, `TZ=Asia/Kolkata`,
+  `ExecStart=/home/scalp/venv/bin/python backend/main.py`, `Restart=always`, `RestartSec=5`,
+  `LimitNOFILE=8192`, after `tailscaled`. Survived a reboot test.
+  `Restart=always` is there so the in-app Restart button comes back up (phase 2); not yet tried from the UI.
+- Funnel publishes only the Kite callback:
+  `tailscale funnel --bg --https=443 --set-path=/zerodha/callback http://127.0.0.1:47321/zerodha/callback`.
+  Checked from the internet: the callback answers, every other path is 404, public 47321 is closed.
+- Dhivakar opens the UI at `http://scalp-vps:47321` from any device on his tailnet.
+
+**Kite.** A **separate** Kite Connect app "Scalp-vps" (₹500 of credits) with redirect
+`https://scalp-vps.<tailnet>.ts.net/zerodha/callback` and **no IP whitelist**. His existing app,
+redirect and whitelist are untouched, so his LIVE Mac carries on as before. Having no whitelist is a
+safety net: Kite refuses orders from the VPS even if a mode were set to LIVE by mistake.
+
+**Licence and fleet.** Its own ADMIN licence ("Dhivakar VPS"), not his Mac's key; added to the fleet.
+SCALP_V1 was removed from it (DEF-137 had hidden the Save button; fixed and deployed 8 Dec).
+
+**What we learnt on day 1:**
+- **India latency:** Kite ticker connects in about 3.5 ms from the VPS, against 60–130 ms from
+  Anbu's home; the Kite API answers in about 2 ms against about 76 ms.
+- **Activate the licence before relying on strategies:** strategies launch only at app start, so ones
+  not licensed at boot are skipped until a restart. On day 1 the app started before activation and
+  showed "TSG engine down" until it was restarted.
+- **A licence change needs two restarts:** at boot the app launches strategies from the licence it has
+  saved on disk, and fetches the new one from the server just afterwards. After changing a licence's
+  strategies: restart, wait a minute, restart again.
+- **Fleet Monitor stays idle until the licence is activated;** then the VPS reports like any machine.
+- **Footer MTM is per account:** the VPS footer showed his Mac's LIVE P&L, because both read the same
+  Kite account's positions. Broker-touching jobs (EOD square-off, GTT reconciler, TMA2 GTT sweep)
+  only act on their own strategy state, so the PAPER VPS does not touch the Mac's trades.
+- **Resources (11:15, strategies running, market open):** app about 455 MB RSS, 0.8 GB used of 7.9 GB,
+  load 0.07 on 2 vCPU.
+- **Updates** are by hand until phase 3: build the UI on a Mac, rsync `backend/` and `frontend/build`,
+  `systemctl restart scalp`.
+
+**Still to do in the pilot:**
+1. Dhivakar sets the VPS strategy modes and lots to match his Mac (PAPER), with Telegram off on the VPS
+   so he gets no double alerts.
+2. For about a week: compare VPS PAPER entries/exits with his Mac LIVE trades; watch reconnects, CPU,
+   RAM and `/health`.
+3. Go/no-go written here. If go: cut-over on a weekend (section 11), using his main Kite app with the
+   VPS IP whitelisted. **Never copy his Mac's data or `relay_config.json` to the VPS before that
+   weekend:** LIVE modes plus a whitelisted relay would mean two engines trading one account.
+
+---
+
+## 3. Hostinger VPS plans (read 29 Nov 2026, Black Friday prices)
+
+Source: https://www.hostinger.com/pricing/vps-hosting (24-month term, the only one shown; paid upfront).
+
+| Plan | vCPU | RAM | NVMe | Bandwidth | Intro | Renewal |
+|---|---|---|---|---|---|---|
+| KVM 1 | 1 | 4 GB | 50 GB | 4 TB | $6.49/mo ($155.76) | $11.99/mo |
+| KVM 2 | 2 | 8 GB | 100 GB | 8 TB | $8.79/mo ($210.96) | $14.99/mo |
+| KVM 4 | 4 | 16 GB | 200 GB | 16 TB | $12.99/mo ($311.76) | $28.99/mo |
+| KVM 8 | 8 | 32 GB | 400 GB | 32 TB | $25.99/mo ($623.76) | $49.99/mo |
+
+- Every KVM plan: **dedicated IPv4**, full **root** access, free **weekly backups**. Plans can be upgraded later.
+- Linux only (no Windows offered). Distros are not listed on the page; Ubuntu is the usual choice.
+- The page says only "data centers worldwide". **Check at checkout that an India location is offered**; otherwise tick latency and feed stability will be worse than at home.
+- Prices are promotional and will change.
+
+### Which plan
+
+- **RAM is not the limit.** Measured idle: ~240 MB (no licence, no feed, no strategies). Live use will be more, but should fit in 4 GB. Not yet measured live.
+- **CPU is the limit.** Feed, every strategy loop, schedulers and the OS share the cores. On 1 vCPU a backtest or a big pandas job would slow the live loop.
+- **Disk:** Anbu's `~/.scalp-app` is 21 GB, of which 19 GB is `backtest/`. Live use needs about 2 GB.
+- **Recommendation: KVM 2** ($8.79 → $14.99). KVM 1 is possible for live-only use with no backtests on the server.
+
+---
+
+## 4. Static IP and the relay droplet
+
+- SEBI requires Kite API orders to come from a registered static IP (`INSTALLATION.md`, "Setting Up Your Static IP").
+- Today: the app sends order calls to the user's relay droplet (Connections → "Static IP — Order Relay", port 8001), whose IP is whitelisted at developers.kite.trade.
+- On a VPS the server's own IP is the static IP. **No relay is needed:** with no relay configured the executor calls Kite directly. The "no direct calls when relays are set" rule is in `backend/app/execution/zerodha_executor.py` (RELAY_REJECT_PASSTHRU_20260915; escape hatch `relay_config.json` → `"allow_direct_fallback": true`).
+- **One VPS per person.** The guide already says not to share a server or IP.
+- **Never set a Tailscale exit node on the VPS**: Kite traffic must leave from the whitelisted public IP.
+- **Users who stay on their Mac/PC still need the relay droplet.**
+- **Anbu's own droplet stays**: it runs the licence server and Fleet Monitor for the whole fleet.
+- The optional secondary relay loses its point: if the VPS is down, the whole app is down.
+
+---
+
+## 5. The Linux test (29 Nov 2026)
+
+**Setup:** Colima (Apple Virtualization + Rosetta) on Anbu's Mac; image `linux/amd64`, Ubuntu 24.04 with Python 3.10 (deadsnakes PPA), the same as a Hostinger KVM. Source from `git archive HEAD backend frontend`: no data, no credentials. Recipe: `docs/vps/Dockerfile`. Colima and the image were removed afterwards.
+
+**Safety during the test:**
+- `SCALP_LICENSE_SERVER=http://127.0.0.1:9` and `SCALP_MONITOR_URL=http://127.0.0.1:9` so the container never reached the real licence server or Fleet Monitor (it would have shown up as a new machine).
+- Port mapped to the host only while Scalp was not running (checked with `lsof`). **Never run it while the app is up**: it takes port 47321.
+
+**Results:**
+
+| Check | Result |
+|---|---|
+| Frontend build (`npm ci`, `react-scripts build`) | OK |
+| `pip install -r backend/requirements.txt` on Python 3.10 | OK, no changes |
+| Boot | Up in ~15 s; no ERROR/CRITICAL in `backend.log` or the audit log |
+| FD limit block | soft 1024 → 8192 |
+| `/health` | `{"status":"ok","db":"ok"}` |
+| Audit log | "No credentials found", "Status=UNACTIVATED", every strategy "not licensed — skipping", version check ConnectError (expected: blocked) |
+| UI at `http://127.0.0.1:47321/` | Loads: status bar Connected / Engine idle / No Broker / Weekend / IST clock; stops at "Activate Scalp Terminal" (expected) |
+| Memory | ~240 MB idle |
+
+**Not covered:** licence activation, Kite login, ticks, orders without a relay, a full trading day's CPU/RAM, India latency.
+
+**To rerun** (needs a container runtime, e.g. `brew install colima docker && colima start --vm-type vz --vz-rosetta`):
+
+```bash
+mkdir -p /tmp/vps-ctx/src && git archive HEAD backend frontend | tar -x -C /tmp/vps-ctx/src
+docker build -t scalp-vps-test -f docs/vps/Dockerfile /tmp/vps-ctx
+docker run -d --name scalp-vps -p 127.0.0.1:47321:47321 scalp-vps-test   # only while Scalp is NOT running
+curl -s http://127.0.0.1:47321/health
+docker rm -f scalp-vps
+```
+
+---
+
+## 6. What the code does today that matters on a VPS
+
+| Area | Today | On a VPS | File |
+|---|---|---|---|
+| Backend address | `SCALP_HOST` (default `127.0.0.1`), `SCALP_PORT` (47321) | Set `SCALP_HOST` to the Tailscale `100.x` IP (or `0.0.0.0` behind a firewall) | `backend/main.py` |
+| UI files | Served by the backend from `frontend/build` | Works as is | `backend/app/api_server.py` (SCALP_UI_SERVE) |
+| UI → API address | Desktop: injected `127.0.0.1:47321`. Browser: `http://<page hostname>:47321` | Browser over Tailscale works with no change. An HTTPS proxy on 443 does **not** (port and http are fixed) | `frontend/src/api.js`, `frontend/src/api/base.js` |
+| Desktop shell | Always starts a local backend and injects `127.0.0.1` | Needs a "Remote mode" (phase 4) | `desktop/src-tauri/src/main.rs`, `runtime.rs` |
+| Licence | Tied to one machine (macOS IOPlatformUUID, Windows MachineGuid, Linux `/etc/machine-id`); a copied licence shows "bound to another machine" | The licence moves to the VPS; the Mac copy becomes invalid | `backend/app/license/machine_id.py`, `license_client.py` |
+| Fleet membership | Anbu adds every machine (DEF-121) | Add the VPS as a new machine | Fleet Monitor |
+| Kite login | Redirect to `/zerodha/callback`, published by **Tailscale Funnel**, which the **desktop shell** sets up at each launch (TS_FUNNEL_SCOPE_20261017). Backend `funnel_guard.py` lets only that path through Funnel | The installer must set up Funnel itself (`tailscale funnel` for `/zerodha/callback` only), and the user's Kite redirect URL must change to the VPS's `*.ts.net` name | `desktop/src-tauri/src/runtime.rs`, `backend/app/utils/funnel_guard.py`, `backend/app/api/zerodha_routes.py` |
+| Updates | Desktop: Tauri updater (download, verify, install, relaunch). Browser: advisory banner only | No installed updates at all; needs phase 3 | `frontend/src/components/UpdateBanner.jsx` |
+| Restart App | Desktop: Tauri relaunch. Browser: `POST /api/system/restart` starts a relauncher (`Popen`, new session), then `os._exit(0)` | Under systemd, the relauncher is in the service's cgroup and is killed when the main process exits, and `Restart=always` would start a second copy. Needs phase 2 | `backend/app/api/system_restart_routes.py`, `frontend/src/components/RestartAppButton.jsx` |
+| Crash restart | Desktop shell watchdog (WATCHDOG_RESTART_20261126) | systemd `Restart=on-failure` | `desktop/src-tauri/src/runtime.rs` |
+| Open files limit | Raised at boot to min(hard, 8192) | Works (tested) | `backend/main.py` (FD_SOFT_LIMIT) |
+| Old Dockerfile | Port 8000, `python:3.10-slim`, uvicorn on `0.0.0.0` | Out of date; do not use. Use `docs/vps/Dockerfile` as the reference | `backend/Dockerfile` |
+
+---
+
+## 7. Networking and security
+
+- **Tailscale on the VPS** (official Linux install). Works on Hostinger KVM.
+- Bind the app to the Tailscale IP, or `0.0.0.0` with `ufw` denying 47321 on the public interface. **Never open 47321 to the internet**: the API has no login of its own.
+- **Funnel publishes only `/zerodha/callback`** (as on the Mac today).
+- **SSH**: key-only, no password login; optionally SSH only over Tailscale.
+- **No exit node** on the VPS (section 4).
+- Alternative without Tailscale: SSH tunnel `ssh -L 47321:localhost:47321 user@vps`. Works, but phone access is harder and Kite's redirect still needs a public HTTPS callback.
+
+---
+
+## 8. How the user sees the app
+
+**Today, no code change:** install Tailscale on the Mac/PC/phone, open `http://<vps-tailscale-ip>:47321`. Make it app-like with Chrome/Edge "Install page as app" or Safari File → "Add to Dock" (own window, own Dock/taskbar icon). The screens are the same as the desktop app.
+
+Differences from the desktop app: the update banner only says an update exists; Restart App uses the browser path; Kite login opens a tab and returns to the VPS; Telegram alerts unchanged.
+
+**Later (phase 4): desktop "Remote mode".** The installed app asks once for the VPS address, starts no local backend and connects to the VPS. To the user it looks exactly like today.
+
+---
+
+## 9. What changes for a user moving from a Mac
+
+**Easier:**
+- The Mac can sleep, travel, restart or update during market hours; trading carries on.
+- Home problems stop mattering: Wi-Fi drops, a router IP clash (see `docs/INCIDENT_2026-11-20_FEED_STALLS_IP_CLASH.md`), antivirus dropping the feed, power cuts, surprise OS restarts.
+- One server instead of Mac + relay droplet: one less way for orders to fail.
+- Phone access the same as today.
+
+**Harder or different:**
+- No one-click updates until phase 3.
+- A browser window instead of the app until phase 4.
+- Kite redirect URL changes once.
+- Someone must look after a Linux server (auto-start, security updates, backups) until phase 1 automates it.
+- Moving over takes one careful session (section 11).
+- Costs more than a small droplet (KVM 2 ≈ $9–15/month).
+
+**Verdict:** easier day to day, but only worth offering to non-technical users once phases 1–4 exist.
+Without them a user swaps "keep my Mac awake" for "look after a Linux server".
+
+---
+
+## 10. The plan
+
+Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--rollback`), with tests and QA Register rows.
+
+### Phase 0: Manual pilot (no code)
+- One KVM 2 in India (if offered), Ubuntu 24.04, set up by hand following `docs/vps/Dockerfile` steps directly on the host (venv in `/home/scalp/venv`, app in `/home/scalp/app`) or in Docker.
+- A plain systemd unit (`Restart=on-failure`, `User=scalp`, `LimitNOFILE=8192`, `Environment=SCALP_HOST=<tailscale ip>`).
+- Tailscale + Funnel for `/zerodha/callback` by hand; new Kite app redirect URL; whitelist the VPS IP.
+- Anbu adds the VPS to the fleet; activate a licence (a spare/test key, not a user's live key).
+- One week PAPER, then LIVE with 1 lot.
+- **Measure:** RAM/CPU through a full day, tick latency vs Anbu's Mac, reconnects, `/health` uptime, order round-trip without a relay.
+- **Exit:** a written go/no-go in this file.
+
+### Phase 1: Installer
+- One command (`curl … | bash` or a downloaded script): creates user `scalp`, installs Python 3.10 + venv, unpacks a release (backend + built frontend), writes the systemd unit, installs Tailscale and sets up Funnel for the callback only, `ufw` (allow SSH, deny 47321 publicly), `unattended-upgrades`, timezone Asia/Kolkata, time sync.
+- Idempotent; a re-run repairs. `--uninstall`.
+- Release artifact: a Linux tarball added to the release pipeline (`deploy-scalp.command`), next to arm/intel/win.
+
+### Phase 2: Restart under systemd
+- Detect systemd (`INVOCATION_ID` env or an explicit `SCALP_SUPERVISED=systemd`).
+- In that mode `/api/system/restart` starts no relauncher; it exits and systemd starts a fresh copy (`Restart=always` or a non-zero exit code with `Restart=on-failure`).
+- Test: the restart handler picks the right path in each mode; boot-id changes after restart.
+
+### Phase 3: Updates on a VPS
+- An "Install update" button in the browser update banner when the backend says it is supervised.
+- Backend downloads the Linux release, checks its signature/sha, unpacks beside the current one, switches a `current` symlink, exits; systemd starts the new version. Keeps the previous version for rollback.
+- Keeps the market-hours warning (installing during market hours is the user's call, as today).
+- Test: bad signature refused; failed boot rolls back to the previous version.
+
+### Phase 4: Desktop "Remote mode" + one-engine guard
+- Settings in the desktop app: "Run on this computer" (today) or "Connect to my server" (VPS address).
+- Remote: the shell starts no backend, does not kill port 47321, injects the VPS address, skips Funnel setup.
+- **One-engine guard:** two backends must never trade the same Kite account. The licence being tied to one machine may already stop the old Mac copy from trading; **confirm in phase 0**. If not, add an explicit guard (e.g. the licence server allows one live engine per account).
+- Test: remote mode never spawns a backend; the guard refuses a second engine.
+
+### Phase 5: Migration tool + guide
+- Export on the Mac: `~/.scalp-app` without `backtest/` (≈2 GB), only when flat and outside market hours.
+- Import on the VPS; move the licence; Anbu adds the VPS to the fleet (DEF-121).
+- Checklist in section 11; user guide in INSTALLATION.md.
+
+### Phase 6: Backups and monitoring
+- Nightly copy of the database and `state/` on the VPS (kept 7–14 days), on top of Hostinger's weekly backups.
+- Fleet Monitor shows VPS machines like any other; alert if the VPS stops reporting.
+
+---
+
+## 11. Migration checklist (per user)
+
+1. Non-trading day, all strategies flat, app closed on the Mac.
+2. VPS ready (phase 1 installer, or phase 0 by hand). Tailscale signed in to the user's tailnet.
+3. Whitelist the VPS IP at developers.kite.trade (IP whitelist).
+4. Change the Kite app's redirect URL to `https://<vps-name>.<tailnet>.ts.net/zerodha/callback`.
+5. Copy `~/.scalp-app` without `backtest/` to the VPS.
+6. Move the licence to the VPS; Anbu adds the VPS to the fleet.
+7. Start the app; check `/health`, the UI over Tailscale, Kite login, ticks.
+8. Remove the relay in Connections (or leave none configured).
+9. PAPER for a day, then LIVE.
+10. Shut down the user's relay droplet once LIVE has run cleanly for a few days.
+11. Tell the user: do not open the old Mac app in "Run on this computer" mode.
+
+---
+
+## 12. Open questions
+
+- ~~Does Hostinger offer an India data centre for VPS, and what is the latency to Kite?~~
+  **Yes** (8 Dec): India is offered; Kite ticker connects in about 3.5 ms (section 2a).
+- ~~Does the licence binding already stop a second machine from trading the same account?~~
+  **No.** Each machine gets its own licence key, and nothing ties a key to a Kite account, so two
+  machines with two keys can both trade one account. The phase 4 one-engine guard is needed.
+- Kite's IP whitelist: how many IPs per app, and how quickly a change takes effect?
+- Who looks after each user's VPS (each user, or Anbu for all)? Who pays?
+- Linux release build: PyInstaller binary or source + venv?
+- Should Remote mode also work from Windows (yes, if the shell change is shared)?
+
+---
+
+## 13. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Two engines on one Kite account (Mac and VPS) → double orders | The licence does **not** prevent it (section 12); explicit guard in phase 4; migration step 11; during the pilot: VPS PAPER only, separate Kite app with no IP whitelist |
+| Port 47321 open to the internet | Bind to Tailscale IP; `ufw`; installer checks |
+| VPS down during market hours | systemd restart; Fleet Monitor alert; Hostinger status; kill-switch via phone still needs the VPS |
+| A slow update or bad release | Phase 3 rollback to the previous version |
+| 1 vCPU starving the live loop | KVM 2 minimum; no backtests on the VPS |
+| Exit node or proxy changing the outbound IP | Installer refuses an exit node; documented |

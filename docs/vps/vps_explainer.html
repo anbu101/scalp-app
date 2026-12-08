@@ -1,0 +1,312 @@
+<!-- VPS_MODE_DOC_20261129 · source of docs/vps/Scalp_Terminal_on_a_VPS.pdf (see docs/VPS_MODE.md) -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Scalp Terminal on a VPS</title>
+<style>
+  @page { size: A4; margin: 16mm 16mm 18mm 16mm; }
+  :root {
+    --ink: #1d1b2e; --muted: #5d5a73; --line: #e3e0ee; --soft: #f5f3fb;
+    --accent: #5b3fd1; --accent-soft: #ece7ff; --good: #127a4b; --good-soft: #e5f5ec;
+    --bad: #b3261e; --bad-soft: #fdeceb; --warn: #8a5a00; --warn-soft: #fff4dc;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; color: var(--ink);
+         font-size: 10.5pt; line-height: 1.5; margin: 0; }
+  h1 { font-size: 26pt; line-height: 1.15; margin: 0 0 6px; letter-spacing: -0.3px; }
+  h2 { font-size: 15pt; margin: 22px 0 8px; color: var(--accent); break-after: avoid; }
+  h3 { font-size: 11.5pt; margin: 14px 0 4px; break-after: avoid; }
+  p { margin: 0 0 8px; }
+  ul, ol { margin: 0 0 8px; padding-left: 26px; }
+  li { margin: 0 0 4px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 9pt; }
+  .page { break-after: page; }
+  .keep { break-inside: avoid; }
+
+  .cover { padding-top: 30mm; }
+  .kicker { text-transform: uppercase; letter-spacing: 1.5px; font-size: 9pt; color: var(--accent); font-weight: 700; }
+  .subtitle { font-size: 13pt; color: var(--muted); margin-bottom: 18px; }
+  .status { display: inline-block; background: var(--warn-soft); color: var(--warn); border-radius: 999px;
+            padding: 4px 12px; font-weight: 600; font-size: 9.5pt; margin-bottom: 18px; }
+
+  .box { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 10px 0; break-inside: avoid; }
+  .box.accent { background: var(--accent-soft); border-color: #d6ccff; }
+  .box.good { background: var(--good-soft); border-color: #bfe5cf; }
+  .box.bad { background: var(--bad-soft); border-color: #f4c7c3; }
+  .box.warn { background: var(--warn-soft); border-color: #f1d9a4; }
+  .box h3 { margin-top: 0; }
+
+  .cols { display: flex; gap: 12px; }
+  .cols > div { flex: 1; }
+
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 9.6pt; break-inside: avoid; }
+  th, td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  th { background: var(--soft); font-weight: 600; }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  tr.pick td { background: var(--accent-soft); font-weight: 600; }
+
+  .tag { display: inline-block; font-size: 8.5pt; font-weight: 600; padding: 1px 8px; border-radius: 999px; }
+  .tag.ok { background: var(--good-soft); color: var(--good); }
+  .tag.no { background: var(--bad-soft); color: var(--bad); }
+  .tag.todo { background: var(--warn-soft); color: var(--warn); }
+
+  .phase { display: flex; gap: 10px; margin: 0 0 10px; break-inside: avoid; }
+  .phase .n { flex: 0 0 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff;
+              font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: 10pt; }
+  .phase .body { flex: 1; }
+  .phase .body b { display: block; }
+
+  .diagram { margin: 8px 0 4px; }
+  .faq b { display: block; margin-top: 8px; }
+  .endnote { margin-top: 18px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 8.5pt; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<!-- ───────────── COVER ───────────── -->
+<section class="page cover">
+  <div class="kicker">Scalp Terminal · for users</div>
+  <h1>Running Scalp Terminal on a VPS</h1>
+  <div class="subtitle">What it is, what gets better, what gets harder, and what we'd have to build first</div>
+  <div class="status">Idea stage · nothing has changed yet · 29 November 2026</div>
+
+  <div class="box accent">
+    <h3>The short version</h3>
+    <p>Today Scalp Terminal runs on <b>your own Mac or PC</b>, which has to stay awake and online all market day. Your orders reach Zerodha through a small <b>relay server</b>, because SEBI requires orders to come from a fixed (static) internet address.</p>
+    <p>A <b>VPS</b> is a small computer you rent in a data centre. The idea is to run the whole app there instead. It has its own fixed address, so <b>no relay is needed</b>, and your Mac becomes just a screen you can close whenever you like.</p>
+    <p style="margin:0">We have tested that the app starts and works on such a server. It is <b>not ready for you yet</b>: a few pieces need building first so it's as easy as today (installing, updating, opening the app). This document explains all of it.</p>
+  </div>
+
+  <h3>In this document</h3>
+  <ol class="muted">
+    <li>What a VPS is, and how things would work</li>
+    <li>Advantages</li>
+    <li>Disadvantages and trade-offs</li>
+    <li>Your day, before and after</li>
+    <li>How you'd see the app on your Mac, PC or phone</li>
+    <li>Cost and which plan</li>
+    <li>What we tested so far</li>
+    <li>What we need to build</li>
+    <li>What changes in the process (moving over)</li>
+    <li>Questions still open, and FAQ</li>
+  </ol>
+</section>
+
+<!-- ───────────── 1. WHAT ───────────── -->
+<section>
+  <h2>1. What a VPS is, and how things would work</h2>
+  <p>A <b>VPS (Virtual Private Server)</b> is a computer in a professional data centre that you rent by the month. It's always on, has a steady internet connection, has backup power, and has its own fixed internet address. You never see it. You reach it over the internet.</p>
+  <p>We looked at <b>Hostinger's</b> VPS plans. Any similar provider would work the same way.</p>
+
+  <h3>Today</h3>
+  <div class="diagram">
+  <svg viewBox="0 0 680 120" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica Neue, Arial" font-size="12">
+    <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5d5a73"/></marker></defs>
+    <rect x="10" y="20" width="200" height="80" rx="10" fill="#ece7ff" stroke="#b9a9ff"/>
+    <text x="110" y="48" text-anchor="middle" font-weight="700" fill="#1d1b2e">Your Mac / PC at home</text>
+    <text x="110" y="66" text-anchor="middle" fill="#5d5a73">runs the whole app</text>
+    <text x="110" y="83" text-anchor="middle" fill="#5d5a73">must stay on all day</text>
+    <line x1="212" y1="60" x2="268" y2="60" stroke="#5d5a73" stroke-width="1.6" marker-end="url(#a)"/>
+    <rect x="270" y="20" width="180" height="80" rx="10" fill="#fff4dc" stroke="#f1d9a4"/>
+    <text x="360" y="48" text-anchor="middle" font-weight="700" fill="#1d1b2e">Relay server</text>
+    <text x="360" y="66" text-anchor="middle" fill="#5d5a73">(droplet)</text>
+    <text x="360" y="83" text-anchor="middle" fill="#5d5a73">has the static IP</text>
+    <line x1="452" y1="60" x2="508" y2="60" stroke="#5d5a73" stroke-width="1.6" marker-end="url(#a)"/>
+    <rect x="510" y="20" width="160" height="80" rx="10" fill="#e5f5ec" stroke="#bfe5cf"/>
+    <text x="590" y="55" text-anchor="middle" font-weight="700" fill="#1d1b2e">Zerodha</text>
+    <text x="590" y="73" text-anchor="middle" fill="#5d5a73">orders + prices</text>
+  </svg>
+  </div>
+
+  <h3>With a VPS</h3>
+  <div class="diagram">
+  <svg viewBox="0 0 680 120" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Helvetica Neue, Arial" font-size="12">
+    <defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5d5a73"/></marker></defs>
+    <rect x="10" y="20" width="200" height="80" rx="10" fill="#f5f3fb" stroke="#d9d5e8"/>
+    <text x="110" y="48" text-anchor="middle" font-weight="700" fill="#1d1b2e">Your Mac / PC / phone</text>
+    <text x="110" y="66" text-anchor="middle" fill="#5d5a73">just the screen</text>
+    <text x="110" y="83" text-anchor="middle" fill="#5d5a73">can be closed any time</text>
+    <line x1="212" y1="60" x2="268" y2="60" stroke="#5d5a73" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#b)"/>
+    <text x="240" y="50" text-anchor="middle" fill="#5d5a73" font-size="10">Tailscale</text>
+    <rect x="270" y="20" width="180" height="80" rx="10" fill="#ece7ff" stroke="#b9a9ff"/>
+    <text x="360" y="48" text-anchor="middle" font-weight="700" fill="#1d1b2e">Your VPS</text>
+    <text x="360" y="66" text-anchor="middle" fill="#5d5a73">runs the whole app</text>
+    <text x="360" y="83" text-anchor="middle" fill="#5d5a73">has its own static IP</text>
+    <line x1="452" y1="60" x2="508" y2="60" stroke="#5d5a73" stroke-width="1.6" marker-end="url(#b)"/>
+    <rect x="510" y="20" width="160" height="80" rx="10" fill="#e5f5ec" stroke="#bfe5cf"/>
+    <text x="590" y="55" text-anchor="middle" font-weight="700" fill="#1d1b2e">Zerodha</text>
+    <text x="590" y="73" text-anchor="middle" fill="#5d5a73">orders + prices</text>
+  </svg>
+  </div>
+  <p class="small muted"><b>Tailscale</b> is the private network many of you already use to open the app on your phone. It connects your devices to the VPS privately, so the app is never open to the public internet.</p>
+  <p><b>Nothing about the strategies changes.</b> Same app, same settings, same Telegram alerts, same screens. Only <i>where</i> it runs changes.</p>
+</section>
+
+<!-- ───────────── 2. ADVANTAGES ───────────── -->
+<section>
+  <h2>2. Advantages</h2>
+  <div class="box good">
+    <ul style="margin:0">
+      <li><b>Your Mac or PC is free.</b> Close the lid, let it sleep, travel, restart it or install updates during market hours. Trading carries on.</li>
+      <li><b>Home problems stop mattering.</b> Wi-Fi drops, router trouble, power cuts, antivirus software cutting the price feed, surprise system restarts. We've had real cases of each on users' machines.</li>
+      <li><b>A steadier connection.</b> Data centres have better internet and backup power than homes.</li>
+      <li><b>No relay server.</b> The VPS has its own fixed address, so the separate relay droplet goes away. That's one less thing to set up and one less way for orders to fail.</li>
+      <li><b>Watch from anywhere.</b> Open the app from your Mac, PC or phone, as you can on your phone today.</li>
+      <li><b>Weekly backups</b> of the whole server are included with the plans we looked at.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ───────────── 3. DISADVANTAGES ───────────── -->
+<section>
+  <h2>3. Disadvantages and trade-offs</h2>
+  <div class="box bad">
+    <ul style="margin:0">
+      <li><b>No one-click updates yet.</b> On your Mac the app updates itself from the banner. On a VPS that doesn't work today. We need to build it (section 8).</li>
+      <li><b>A browser window instead of the app, at first.</b> It looks the same, but it opens from a bookmark or a browser "app" icon. A proper "connect to my server" option in the desktop app needs building.</li>
+      <li><b>A server someone has to look after.</b> Starting the app after a reboot, security updates, backups. We plan to automate this, but until then it needs someone technical.</li>
+      <li><b>A few settings change, once.</b> Your Zerodha login page and allowed address (IP) settings need updating once.</li>
+      <li><b>Moving over takes one careful session,</b> on a non-trading day, with no open positions.</li>
+      <li><b>If the VPS has a problem, everything stops</b>, not just orders. That's rare in a data centre, but you can't fix it by restarting your own computer.</li>
+      <li><b>It costs a bit more</b> than a small relay server (see section 6).</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ───────────── 4. YOUR DAY ───────────── -->
+<section class="keep">
+  <h2>4. Your day, before and after</h2>
+  <table>
+    <tr><th style="width:22%">Moment</th><th style="width:39%">Today (app on your Mac/PC)</th><th>With a VPS</th></tr>
+    <tr><td><b>Morning</b></td><td>Wake the Mac, open the app, log in to Zerodha.</td><td>Open the app window or browser, log in to Zerodha. Same daily login as today.</td></tr>
+    <tr><td><b>During market</b></td><td>The Mac must stay awake, online and on charge.</td><td>The Mac can do anything. Even closed, trading continues.</td></tr>
+    <tr><td><b>Leaving home</b></td><td>Leave the Mac running at home and check from the phone.</td><td>Check from the phone or any computer. Nothing at home needs to be on.</td></tr>
+    <tr><td><b>Wi-Fi / power cut at home</b></td><td>Feed stops; orders can fail; the app may need a restart.</td><td>No effect on trading. Only your screen loses the connection.</td></tr>
+    <tr><td><b>App update</b></td><td>Click the banner; it installs and restarts.</td><td>Today: done by hand. After we build it: click the banner, as now.</td></tr>
+    <tr><td><b>Telegram alerts</b></td><td>As today.</td><td>Unchanged.</td></tr>
+    <tr><td><b>Something looks wrong</b></td><td>Restart the app or the Mac.</td><td>The "Restart App" button works. A server restart is a few clicks in the provider's panel.</td></tr>
+  </table>
+</section>
+
+<!-- ───────────── 5. HOW YOU SEE IT ───────────── -->
+<section class="keep">
+  <h2>5. How you'd see the app on your Mac, PC or phone</h2>
+  <div class="cols">
+    <div class="box">
+      <h3>Option A: works today</h3>
+      <ol style="margin-bottom:6px">
+        <li>Install <b>Tailscale</b> on your Mac/PC (and phone) and sign in.</li>
+        <li>Open your VPS address in Chrome, Edge or Safari.</li>
+        <li>Make it feel like an app: in Chrome/Edge choose <b>"Install page as app"</b>, or in Safari <b>File → "Add to Dock"</b>. It then opens in its own window with its own icon.</li>
+      </ol>
+      <p class="small muted" style="margin:0">It shows the same screens as the app you use now. In our test it showed the usual status bar (Connected, IST clock and so on).</p>
+    </div>
+    <div class="box">
+      <h3>Option B: to be built</h3>
+      <p>Keep the <b>Scalp Terminal app</b> you already have installed. In Settings you'd choose <b>"Connect to my server"</b> and type the VPS address once.</p>
+      <p style="margin:0">From then on the app opens exactly as today, but it shows the VPS instead of running anything on your computer. To you it would look and feel the same as now.</p>
+    </div>
+  </div>
+  <div class="box warn small"><b>One rule:</b> once you're on a VPS, the app must never also be running on your Mac for the same Zerodha account. Two copies would place every order twice. We'll build a safety check for this (section 8).</div>
+</section>
+
+<!-- ───────────── 6. COST ───────────── -->
+<section class="keep">
+  <h2>6. Cost and which plan</h2>
+  <p>Hostinger prices on 29 Nov 2026 (Black Friday offer, 24-month plan paid upfront, in US dollars). The first price is the offer price; after the offer period it renews at the second.</p>
+  <table>
+    <tr><th>Plan</th><th>Processor</th><th>Memory</th><th>Storage</th><th class="num">Offer price</th><th class="num">Renews at</th></tr>
+    <tr><td>KVM 1</td><td>1 core</td><td>4 GB</td><td>50 GB</td><td class="num">$6.49 / month</td><td class="num">$11.99 / month</td></tr>
+    <tr class="pick"><td>KVM 2 · recommended</td><td>2 cores</td><td>8 GB</td><td>100 GB</td><td class="num">$8.79 / month</td><td class="num">$14.99 / month</td></tr>
+    <tr><td>KVM 4</td><td>4 cores</td><td>16 GB</td><td>200 GB</td><td class="num">$12.99 / month</td><td class="num">$28.99 / month</td></tr>
+  </table>
+  <ul>
+    <li><b>Why KVM 2:</b> memory isn't the problem (the app used about 0.25 GB when idle in our test). The <b>processor</b> is. With only 1 core, everything shares it: the price feed, every strategy and the system. A busy moment could slow your trading. A second core is cheap insurance.</li>
+    <li><b>KVM 1 can work</b> for live trading only, if you never run backtests on the server.</li>
+    <li>All plans include a dedicated fixed IP address, full control and weekly backups. You can upgrade later.</li>
+    <li><b>You'd stop paying for the relay droplet,</b> because the VPS replaces it.</li>
+    <li><b>Location matters:</b> pick an India data centre if one is offered, close to Zerodha. We still need to confirm one is available.</li>
+  </ul>
+</section>
+
+<!-- ───────────── 7. TESTED ───────────── -->
+<section class="keep">
+  <h2>7. What we tested so far</h2>
+  <p>We built the app on the same kind of system a VPS runs (Ubuntu Linux) from a clean copy, with no personal data, and started it.</p>
+  <table>
+    <tr><th style="width:60%">Check</th><th>Result</th></tr>
+    <tr><td>The app installs on Linux without any changes</td><td><span class="tag ok">Works</span></td></tr>
+    <tr><td>It starts up (about 15 seconds) with no errors</td><td><span class="tag ok">Works</span></td></tr>
+    <tr><td>The screens load in a browser and connect</td><td><span class="tag ok">Works</span></td></tr>
+    <tr><td>Memory use at rest (about 0.25 GB)</td><td><span class="tag ok">Fine</span></td></tr>
+    <tr><td>Licence activation on the server</td><td><span class="tag todo">Not tested yet</span></td></tr>
+    <tr><td>Zerodha login and live prices</td><td><span class="tag todo">Not tested yet</span></td></tr>
+    <tr><td>Placing orders directly, without a relay</td><td><span class="tag todo">Not tested yet</span></td></tr>
+    <tr><td>Speed from an Indian data centre, over a full trading day</td><td><span class="tag todo">Not tested yet</span></td></tr>
+  </table>
+  <p class="small muted">We kept the test away from the real licence server and the fleet on purpose, so it wouldn't show up as a new machine. The untested items are what the pilot (step 0 below) is for.</p>
+</section>
+
+<!-- ───────────── 8. BUILD ───────────── -->
+<section>
+  <h2>8. What we need to build</h2>
+  <p>Each step ships and is tested on its own, the same careful way every app update is today.</p>
+
+  <div class="phase"><div class="n">0</div><div class="body"><b>A trial run (no new code)</b>One real VPS, set up by hand. A week of paper trading, then live with 1 lot. We measure speed, stability and memory over full days and decide go or no-go.</div></div>
+  <div class="phase"><div class="n">1</div><div class="body"><b>One-command installer</b>A single command sets up everything on a fresh VPS: the app, auto-start when the server boots, auto-restart if the app ever crashes, Tailscale, a firewall, automatic security updates and India time. Running it again repairs anything that's broken.</div></div>
+  <div class="phase"><div class="n">2</div><div class="body"><b>"Restart App" that works on a server</b>The button restarts the app in a slightly different way today, which doesn't suit a server. A small change.</div></div>
+  <div class="phase"><div class="n">3</div><div class="body"><b>Updates from the banner</b>An "Install update" button that downloads the new version, checks it, switches to it and restarts. It keeps the old version so it can step back if something goes wrong. Same market-hours warning as today.</div></div>
+  <div class="phase"><div class="n">4</div><div class="body"><b>"Connect to my server" in the desktop app, plus a double-trading guard</b>Your installed app connects to the VPS instead of running locally (Option B above). A safety check makes sure only one copy of the app can trade your Zerodha account.</div></div>
+  <div class="phase"><div class="n">5</div><div class="body"><b>Moving-over tool and guide</b>Copies your settings and history from your Mac to the VPS and walks you through the one-time changes in section 9.</div></div>
+  <div class="phase"><div class="n">6</div><div class="body"><b>Nightly backups and monitoring</b>A nightly copy of your data on the server, on top of the provider's weekly backups. The Fleet Monitor raises an alert if a VPS goes quiet.</div></div>
+</section>
+
+<!-- ───────────── 9. PROCESS ───────────── -->
+<section class="keep">
+  <h2>9. What changes in the process (moving over)</h2>
+  <p>A one-time session per person, on a non-trading day, with every strategy flat:</p>
+  <ol>
+    <li><b>Rent the VPS</b> (an India location if offered) and run the installer.</li>
+    <li><b>Zerodha, allowed IP:</b> on developers.kite.trade, add the VPS's address to your IP whitelist.</li>
+    <li><b>Zerodha, login page:</b> change your Kite app's "Redirect URL" to the VPS's Tailscale address.</li>
+    <li><b>Copy your app data</b> from the Mac to the VPS (about 2 GB; old backtest files stay on the Mac).</li>
+    <li><b>Move your licence</b> to the VPS. A licence works on one machine at a time. Anbu adds the VPS to the fleet.</li>
+    <li><b>Check it:</b> open the app over Tailscale, log in to Zerodha, see live prices.</li>
+    <li><b>Paper-trade for a day,</b> then switch to live.</li>
+    <li><b>Turn off your relay droplet</b> after a few clean live days.</li>
+    <li><b>From then on, don't run the app on your Mac</b> for the same account (or only in "Connect to my server" mode).</li>
+  </ol>
+  <p class="small muted">Going back to your Mac is the same steps in reverse: move the licence back, put the relay and the old Zerodha settings back.</p>
+</section>
+
+<!-- ───────────── 10. OPEN + FAQ ───────────── -->
+<section>
+  <h2>10. Questions still open</h2>
+  <ul>
+    <li>Does Hostinger offer an India data centre for VPS, and how fast is it to Zerodha?</li>
+    <li>Who looks after each VPS: each of us, or one person for everyone? Who pays?</li>
+    <li>Does the licence's one-machine rule already stop double trading, or do we need the extra guard?</li>
+    <li>How many IP addresses does Zerodha allow per app, and how quickly does a change take effect?</li>
+  </ul>
+
+  <h2>Frequently asked</h2>
+  <div class="faq">
+    <b>Will my strategies or results change?</b>
+    <p>No. It's the same app with the same settings, running on a different computer.</p>
+    <b>Do I still need the relay droplet?</b>
+    <p>Not if the app runs on a VPS: the VPS has its own fixed address. If you stay on your Mac or PC, you still need it.</p>
+    <b>Is it safe? Can strangers reach my app?</b>
+    <p>The app is only reachable over your private Tailscale network, with a firewall on top. Only the Zerodha login page is public, the same as today.</p>
+    <b>Do I have to switch?</b>
+    <p>No. Running on your Mac or PC stays fully supported. A VPS is an option for those who want it, once the pieces above exist.</p>
+    <b>When can I move?</b>
+    <p>Not yet. First the trial run (step 0); then, if it goes well, the installer and update steps. We'll share an update when there's something to try.</p>
+  </div>
+</section>
+
+
+</body>
+</html>
