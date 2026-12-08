@@ -15,6 +15,8 @@ import { useEffect, useState } from "react";
 import { useMarketData } from "../context/MarketDataContext";
 import { useEntitlements } from "../hooks/useEntitlements";
 import { getVersion } from "@tauri-apps/api/app";
+import { getSystemVersion } from "../api";                  // VPS_VERSION_LABEL_20261208
+import { resolveAppVersion } from "../utils/appVersion";    // VPS_VERSION_LABEL_20261208
 // ── CAS_2026 ── single source of truth for session boundaries
 import { MARKET_START_MIN, FNO_END_MIN } from "../marketSession";
 
@@ -176,10 +178,11 @@ export default function StatusBar({ health = {} }) {
     expDays == null ? MUTED : expDays < 0 ? DANGER : expDays <= 7 ? WARNING : MUTED;
 
 
-  // App version from tauri.conf.json (baked in at build time by deploy-scalp.command)
+  // App version: the desktop shell's (tauri.conf.json); in a browser (VPS) the
+  // backend's. ── VPS_VERSION_LABEL_20261208 ── (DEF-144: hidden on a VPS before)
   const [appVersion, setAppVersion] = useState(null);
   useEffect(() => {
-    getVersion().then(setAppVersion).catch(() => setAppVersion(null));
+    resolveAppVersion(getVersion, getSystemVersion).then(setAppVersion);
   }, []);
 
   useEffect(() => {
@@ -277,7 +280,7 @@ export default function StatusBar({ health = {} }) {
       )}
       <Seg dot color={tradingColor} value={tradingLabel} dimmed={!engineRunning} />
 
-      {/* App version — read from tauri.conf.json at build time */}
+      {/* App version — desktop shell's, or the backend's in a browser (VPS) */}
       {appVersion && (
         <div style={{
           display:      "flex",
