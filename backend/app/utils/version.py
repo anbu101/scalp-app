@@ -17,6 +17,17 @@ def _read_tauri_version() -> str:
     if env_v:
         return env_v
 
+    # ── VERSION_STAMP_20261208 ── (DEF-142) the build stamp (version_stamp.txt, written by
+    # deploy-scalp.command / CI) through the one reader DEF-139 fixed. Neither a bundle nor a
+    # VPS source run has tauri.conf.json beside it, so /status and the boot banner said "unknown".
+    try:
+        from app.license.version_check import _read_current_version
+        stamp_v = _read_current_version()
+        if stamp_v:
+            return stamp_v
+    except Exception:
+        pass
+
     # 2. Look for tauri.conf.json relative to the bundled backend / source tree
     candidates = [
         Path(__file__).resolve().parents[3] / "desktop" / "src-tauri" / "tauri.conf.json",

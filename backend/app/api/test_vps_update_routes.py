@@ -1,5 +1,6 @@
 # backend/app/api/test_vps_update_routes.py
 # ── VPS_UPDATER_20261208 ── (TD-171) TC-VPS-0101…0108
+# ── VERSION_STAMP_20261208 ── (DEF-142) TC-VPS-0111…0112 /status and the boot banner version
 # GET /api/vps/update, POST /api/vps/update/install and Restart App under
 # systemd. Hermetic: HOME is a temp folder, the GitHub manifest fetch and the
 # restart launcher / exit are replaced by recorders.
@@ -152,6 +153,37 @@ got = VC._read_current_version()
 os.environ["SCALP_APP_VERSION"] = "12.0.50"
 check("TC-VPS-0110 run from source (as on a VPS), the app reads its version from backend/app/version_stamp.txt",
       bool(stamp) and got == stamp, (got, stamp))
+
+# ── 0111 / 0112: /status and the boot banner read the build stamp too (DEF-142) ──
+from app.utils import version as UV                # noqa: E402
+os.environ.pop("SCALP_APP_VERSION", None)
+os.environ.pop("SCALP_VERSION", None)
+UV.VERSION_FILE = Path(os.environ["HOME"]) / ".scalp-app" / "VERSION"
+UV.VERSION_FILE.parent.mkdir(parents=True, exist_ok=True)
+UV.VERSION_FILE.write_text("app = scalp-app\nversion = unknown\n")   # what every machine had
+# as on a VPS or in a bundle: no desktop/src-tauri/tauri.conf.json anywhere near the module
+real_file = UV.__file__
+UV.__file__ = str(Path(tempfile.mkdtemp(prefix="no_tauri_")) / "a" / "b" / "c" / "version.py")
+UV.write_version_file()
+got_file = UV.get_version().get("version")
+from app.api import status_routes as SR            # noqa: E402
+got_status = SR.get_status()["version"]["version"]
+UV.__file__ = real_file
+check("TC-VPS-0111 at startup ~/.scalp-app/VERSION is rewritten with the build stamp, so /status (and the "
+      "boot banner) show this build's version, not \"unknown\"",
+      got_file == stamp and got_status == stamp, (got_file, got_status, stamp))
+
+conf_v = json.loads((BACKEND.parent / "desktop" / "src-tauri" / "tauri.conf.json").read_text())["version"]
+os.environ["SCALP_VERSION"] = "9.9.9"
+env_first = UV._read_tauri_version()
+os.environ.pop("SCALP_VERSION")
+real_reader = VC._read_current_version
+VC._read_current_version = lambda: None
+no_stamp = UV._read_tauri_version()
+VC._read_current_version = real_reader
+os.environ["SCALP_APP_VERSION"] = "12.0.50"
+check("TC-VPS-0112 SCALP_VERSION still wins; with no stamp it falls back to tauri.conf.json as before",
+      env_first == "9.9.9" and no_stamp == conf_v, (env_first, no_stamp, conf_v))
 
 print(f"\n{OK[0]} passed, {len(FAILS)} failed")
 sys.exit(1 if FAILS else 0)
