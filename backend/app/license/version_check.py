@@ -59,6 +59,14 @@ class _VersionState:
 
 version_state = _VersionState()
 
+# ── MIN_VERSION_RECHECK_20261208 ── (DEF-143) the check used to run once, at start-up, so a
+# Min App Ver raised on the licence server never reached an app that was already running (a
+# VPS runs for weeks). recheck_loop() repeats it every RECHECK_S. After one good answer a
+# failed re-check keeps that answer (the banner does not blink while offline); before any
+# good answer a failure is "no update" exactly as before.
+RECHECK_S = 15 * 60
+_RECHECK = {"answered": False, "failing": False, "advised": None}
+
 
 # --------------------------------------------------
 # VERSION HELPERS
@@ -227,17 +235,39 @@ def check_for_update(timeout: float = 5.0):
                 f"A newer version is available (you have v{current}, "
                 f"latest is v{minimum}). Please update when convenient."
             )
-            write_audit_log(
-                f"[VERSION] Update advised: current=v{current} < min=v{minimum}"
-            )
+            # ── MIN_VERSION_RECHECK_20261208 ── logged once per minimum, not every re-check
+            if _RECHECK["advised"] != (current, minimum):
+                write_audit_log(
+                    f"[VERSION] Update advised: current=v{current} < min=v{minimum}"
+                )
+            _RECHECK["advised"] = (current, minimum)
         else:
             version_state.UPDATE_AVAILABLE = False
             version_state.MESSAGE = ""
+            _RECHECK["advised"] = None
+        _RECHECK.update(answered=True, failing=False)
     except Exception as e:
         # Fail OPEN — never let a version check disturb anything.
-        version_state.UPDATE_AVAILABLE = False
-        version_state.MESSAGE = ""
-        write_audit_log(f"[VERSION] Advisory check skipped ({type(e).__name__})")
+        # ── MIN_VERSION_RECHECK_20261208 ── a re-check that fails keeps the last good answer.
+        if not _RECHECK["answered"]:
+            version_state.UPDATE_AVAILABLE = False
+            version_state.MESSAGE = ""
+        if not _RECHECK["failing"]:
+            write_audit_log(f"[VERSION] Advisory check skipped ({type(e).__name__})")
+        _RECHECK["failing"] = True
+
+
+async def recheck_loop(interval_s: float = RECHECK_S) -> None:
+    """── MIN_VERSION_RECHECK_20261208 ── (DEF-143) the advisory check at start-up and then
+    every interval_s, so raising Min App Ver reaches running apps (the UI banner polls every
+    30 minutes). Perpetual; never raises."""
+    import asyncio
+    while True:
+        try:
+            await asyncio.to_thread(check_for_update)
+        except Exception:
+            pass
+        await asyncio.sleep(interval_s)
 
 
 def snapshot() -> dict:

@@ -1449,9 +1449,10 @@ async def on_startup():
     # Advisory app-version check (non-blocking, fail-open). Never gates
     # trading; only sets a flag the UI reads for a soft update banner.
     from app.license import version_check
-    _supervise(asyncio.create_task(
-        asyncio.to_thread(version_check.check_for_update)),
-        "version check", perpetual=False)   # ACC2_TASKGUARD
+    # ── MIN_VERSION_RECHECK_20261208 ── (DEF-143) at start-up and every 15 minutes, so a raised
+    # Min App Ver reaches an app that is already running (it ran once before).
+    _supervise(asyncio.create_task(version_check.recheck_loop()),
+               "version check")   # perpetual; ACC2_TASKGUARD
     write_audit_log("[VERSION] Advisory update check dispatched")
 # --------------------------------------------------
 # ENTRYPOINT
