@@ -78,6 +78,7 @@ jobs:
       include_arm: ${{ steps.flags.outputs.include_arm }}
       include_intel: ${{ steps.flags.outputs.include_intel }}
       include_windows: ${{ steps.flags.outputs.include_windows }}
+      include_linux: ${{ steps.flags.outputs.include_linux }}   # VPS_UPDATER_20261208
     steps:
       - name: Checkout (with tags)
         uses: actions/checkout@v4
@@ -117,20 +118,23 @@ jobs:
           has_arm=false;   echo "$MSG" | grep -qi '\[arm\]'   && has_arm=true
           has_intel=false; echo "$MSG" | grep -qi '\[intel\]' && has_intel=true
           has_win=false;   echo "$MSG" | grep -qi '\[win\]'   && has_win=true
+          # VPS_UPDATER_20261208: [linux] -> the VPS (Linux x86_64) package
+          has_linux=false; echo "$MSG" | grep -qi '\[linux\]' && has_linux=true
 
-          if ! $has_arm && ! $has_intel && ! $has_win; then
-            echo "No build markers found — building ALL THREE (arm + intel + windows)."
-            inc_arm=true; inc_intel=true; inc_win=true
+          if ! $has_arm && ! $has_intel && ! $has_win && ! $has_linux; then
+            echo "No build markers found — building ALL (arm + intel + windows + linux)."
+            inc_arm=true; inc_intel=true; inc_win=true; inc_linux=true
           else
             echo "Build markers present — building ONLY the marked targets."
-            inc_arm=$has_arm; inc_intel=$has_intel; inc_win=$has_win
+            inc_arm=$has_arm; inc_intel=$has_intel; inc_win=$has_win; inc_linux=$has_linux
           fi
 
           echo "include_arm=${inc_arm}"        >> "$GITHUB_OUTPUT"
           echo "include_intel=${inc_intel}"    >> "$GITHUB_OUTPUT"
           echo "include_windows=${inc_win}"    >> "$GITHUB_OUTPUT"
+          echo "include_linux=${inc_linux}"    >> "$GITHUB_OUTPUT"
 
-          echo "Resolved -> arm=${inc_arm}  intel=${inc_intel}  windows=${inc_win}"
+          echo "Resolved -> arm=${inc_arm}  intel=${inc_intel}  windows=${inc_win}  linux=${inc_linux}"
       # BUILD_SELECTION END
 
       # >>> AUTO_UPDATER_20260821 BEGIN (pubkey guard) <<<
@@ -1183,6 +1187,122 @@ jobs:
             desktop/src-tauri/target/release/bundle/nsis/*.exe
 
   # >>> AUTO_UPDATER_20260821 BEGIN (manifest copy-forward, D2-b) <<<
+  # >>> VPS_UPDATER_20261208 BEGIN (Linux / VPS package) <<<
+  # Source + built UI as a signed tarball for vps/install-scalp-vps.sh and
+  # vps/scalp_vps_update.py (no PyInstaller: the server builds a venv). A smoke
+  # test boots it on Python 3.10 before anything is published.
+  build-linux:
+    needs: [check-flags, create-releases]
+    if: needs.check-flags.outputs.include_linux == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Import targets are in git — HARD FAIL
+        shell: bash
+        run: python scripts/check_import_targets.py
+
+      - name: Build Frontend
+        run: |
+          cd frontend
+          npm install
+          npm run build
+
+      - name: Pack the Linux release
+        run: bash vps/build_linux_release.sh "${GITHUB_REF_NAME#v}" dist-linux
+
+      - name: Smoke test — install and boot the tarball on Python 3.10
+        run: |
+          set -euo pipefail
+          T="$(mktemp -d)"
+          tar -xzf dist-linux/Scalp-${GITHUB_REF_NAME}-linux-x86_64.tar.gz -C "$T"
+          D="$T/scalp-${GITHUB_REF_NAME#v}"
+          python -m venv "$T/venv"
+          "$T/venv/bin/python" -m pip install -q -r "$D/backend/requirements.txt"
+          cd "$D"
+          export HOME="$T/home"; mkdir -p "$HOME"
+          SCALP_PORT=47399 SCALP_LICENSE_SERVER=http://127.0.0.1:9 SCALP_MONITOR_URL=http://127.0.0.1:9 \
+            "$T/venv/bin/python" backend/main.py > "$T/boot.log" 2>&1 &
+          APP_PID=$!
+          for i in $(seq 1 60); do
+            if curl -fs http://127.0.0.1:47399/health >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          curl -fs http://127.0.0.1:47399/health
+          V="$(curl -fs http://127.0.0.1:47399/system/version | python -c 'import json,sys;print(json.load(sys.stdin).get("current_version"))')"
+          echo "running version: $V"
+          test "$V" = "${GITHUB_REF_NAME#v}" || { tail -50 "$T/boot.log"; exit 1; }
+          curl -fs http://127.0.0.1:47399/ | grep -qi "<html" || { echo "UI not served"; exit 1; }
+          kill "$APP_PID" || true
+
+      - name: Sign + build manifest (linux-x86_64)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          FILE="Scalp-${TAG}-linux-x86_64.tar.gz"
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "ERROR: TAURI_SIGNING_PRIVATE_KEY secret is empty or not set on scalp-app."
+            exit 1
+          fi
+          KEYFILE="$(mktemp)"
+          printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" > "$KEYFILE"
+          npx --yes @tauri-apps/cli@2 signer sign -f "$KEYFILE" -p "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" "$PWD/dist-linux/${FILE}"
+          rm -f "$KEYFILE"
+          test -s "dist-linux/${FILE}.sig" || { echo "ERROR: signature not produced"; exit 1; }
+          # the server checks it with the same code before installing
+          python -m pip install -q cryptography
+          python - <<PY
+          import sys; sys.path.insert(0, "vps")
+          import scalp_vps_update as U
+          print("signature ok:", U.verify_file("dist-linux/${FILE}", open("dist-linux/${FILE}.sig").read()))
+          PY
+          SIG="$(cat "dist-linux/${FILE}.sig")"
+          URL="https://github.com/anbu101/scalp-releases/releases/download/${TAG}/${FILE}"
+          DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          jq -n --arg v "${TAG#v}" --arg d "$DATE" --arg u "$URL" --arg s "$SIG" \
+            '{version:$v, pub_date:$d, platforms:{"linux-x86_64":{url:$u, signature:$s}}}' \
+            > dist-linux/latest-linux-x86_64.json
+          cp vps/install-scalp-vps.sh vps/scalp_vps_update.py dist-linux/
+          cat dist-linux/latest-linux-x86_64.json
+
+      - name: Publish Linux package to scalp-releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release upload "${GITHUB_REF_NAME}" -R anbu101/scalp-releases --clobber \
+            dist-linux/Scalp-${GITHUB_REF_NAME}-linux-x86_64.tar.gz \
+            dist-linux/Scalp-${GITHUB_REF_NAME}-linux-x86_64.tar.gz.sig \
+            dist-linux/latest-linux-x86_64.json \
+            dist-linux/install-scalp-vps.sh \
+            dist-linux/scalp_vps_update.py
+
+      - name: Publish Linux package to scalp-app release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: |
+            dist-linux/*.tar.gz
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  # >>> VPS_UPDATER_20261208 END <<<
+
   # Per-platform manifest files let each platform's updater version advance
   # independently. For any platform NOT built in this release (skipped by
   # markers, or Intel failed non-blocking), copy its manifest forward from
@@ -1190,7 +1310,7 @@ jobs:
   # never 404s and its users stay on their last shipped build. Manifest URLs
   # are tag-pinned, so copied manifests keep pointing at valid old assets.
   publish-manifests-copyforward:
-    needs: [check-flags, create-releases, build-macos, build-macos-intel, build-windows]
+    needs: [check-flags, create-releases, build-macos, build-macos-intel, build-windows, build-linux]
     if: always() && needs.create-releases.result == 'success'
     runs-on: ubuntu-latest
     env:
@@ -1201,7 +1321,9 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          MANIFESTS="latest-darwin-aarch64.json latest-darwin-x86_64.json latest-windows-x86_64.json"
+          # VPS_UPDATER_20261208: the Linux manifest, installer and updater carry forward too,
+          # so releases/latest/download/install-scalp-vps.sh never 404s.
+          MANIFESTS="latest-darwin-aarch64.json latest-darwin-x86_64.json latest-windows-x86_64.json latest-linux-x86_64.json install-scalp-vps.sh scalp_vps_update.py"
 
           NEW_ASSETS="$(gh release view "$TAG" -R "$REPO" --json assets -q '.assets[].name' || true)"
           echo "Assets on ${TAG}:"; echo "$NEW_ASSETS"

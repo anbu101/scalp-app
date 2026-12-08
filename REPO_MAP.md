@@ -29,9 +29,9 @@ Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core
 ## Dual tree
 - `backend/` ↔ `desktop/src-tauri/backend/`, `frontend/` ↔ `desktop/src-tauri/frontend/`: the copies are git-ignored, re-synced by `./desktop/build-scalp.sh frontend|backend|both`. Edit the source; apply scripts also write the copy when it exists (`BUILD_COPIES`).
 
-## Tests — 193 backend scripts (exit code) + 24 pytest files
+## Tests — 194 backend scripts (exit code) + 24 pytest files
 - Failures + summary only: `python3 scripts/run_suites.py PATH...` — runs each suite its own way: scripts from backend/; pytest files (E/ic, backend/app/config, backend/app/db, backend/app/execution) via `-m pytest` from their folder; 2 BRK suites from the root. A pytest file run as a plain script exits 0 untested.
-- 247 suites (under backend/app/ unless shown): api/ 17 · backtest/ 61 · db/ 3 · engine/ 68 · execution/ 20 · jobs/ 4 · license/ 3 · marketdata/ 5 · parity/ 9 · tests/ 4 · utils/ 6 · frontend/uitest/ 15 · license_server/ 5 · scripts/ 7 · 20 more in 13 small folders
+- 249 suites (under backend/app/ unless shown): api/ 18 · backtest/ 61 · db/ 3 · engine/ 68 · execution/ 20 · jobs/ 4 · license/ 3 · marketdata/ 5 · parity/ 9 · tests/ 4 · utils/ 6 · frontend/uitest/ 15 · license_server/ 5 · scripts/ 7 · 21 more in 14 small folders
 - Fleet, one fake Kite account: `python3 scripts/run_suites.py E/test_fleet_adversarial.py E/test_fleet_live.py E/test_safety_layers.py`
 - Before a release: `python3 scripts/run_suites.py backend/app/execution/test_execution_router_contract.py` (E/ B/ A/ J/ prefixes work).
 - UI (Playwright, app closed): `cd frontend && CI=false npm run build && PYTHONPATH=../backend python3 uitest/test_ui_<name>.py` (frontend/uitest/README.md).
@@ -45,7 +45,7 @@ Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core
 - `execution/broker_truth.py` LEDGER:487 — strict reads (BrokerUnreadable, never [] = flat); LEDGER = who holds what on a shared contract
 - `execution/kill_switch.py` — per-strategy kill: close, cancel GTTs, verify flat
 - `api/telegram_api.py` notify_critical:1707 — critical alerts: bell always, Telegram never for PAPER
-- `api_server.py` BackgroundScheduler:869 — routes, launches (_boot_guard), APScheduler (misfire 3600, coalesce); jobs/scheduler_observability.py
+- `api_server.py` BackgroundScheduler:871 — routes, launches (_boot_guard), APScheduler (misfire 3600, coalesce); jobs/scheduler_observability.py
 - `risk/execution_modes.py` — OFF/PAPER/LIVE/PAPER_LIVE; paper twin trading/shadow_book.py
 - `parity/parity_core.py` — parity ledger (recorded day via real runner vs app); recon/ = broker reconciliation
 - `marketdata/zerodha_tick_engine.py` ZerodhaTickEngine:55 — SCALP_V1 engine + shared Kite tick spine; open no new socket

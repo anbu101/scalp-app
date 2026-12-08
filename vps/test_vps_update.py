@@ -1,0 +1,313 @@
+# vps/test_vps_update.py
+# ── VPS_UPDATER_20261208 ── (TD-171) TC-VPS-0001…0015
+# The VPS updater (vps/scalp_vps_update.py): signature check, install beside the
+# running version, venv reuse, switch, restart, health check, roll-back, pruning.
+# Hermetic: a temp ROOT, releases signed with a throw-away key, restart and health
+# replaced by shell hooks, venvs built with this Python from an empty requirements.
+#   python3 vps/test_vps_update.py      (Run from repo root)
+import base64
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+ROOT = Path(tempfile.mkdtemp(prefix="vpsupd_root_"))
+os.environ.update(SCALP_VPS_ROOT=str(ROOT), SCALP_VPS_PYTHON=sys.executable,
+                  SCALP_VPS_SMOKE_IMPORTS="", SCALP_VPS_HEALTH_TIMEOUT="2",
+                  SCALP_VPS_RESTART_CMD=f"echo restart >> {ROOT}/restarts.log")
+sys.path.insert(0, str(HERE))
+import scalp_vps_update as U   # noqa: E402
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey   # noqa: E402
+
+OK, FAILS = [0], []
+
+
+def check(n, c, d=""):
+    if c:
+        OK[0] += 1
+        print(f"  PASS  {n}")
+    else:
+        FAILS.append(n)
+        print(f"  FAIL  {n}  [{str(d)[:400]}]")
+
+
+# ── a throw-away minisign key, in Tauri's encoding ──────────────────
+def make_key():
+    sk = Ed25519PrivateKey.generate()
+    from cryptography.hazmat.primitives import serialization as ser
+    pk = sk.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw)
+    kid = os.urandom(8)
+    pub_text = "untrusted comment: test key\n" + base64.b64encode(b"Ed" + kid + pk).decode() + "\n"
+    return sk, kid, base64.b64encode(pub_text.encode()).decode()
+
+
+def sign(sk, kid, data: bytes, trusted="timestamp:1\tfile:x", alg=b"ED"):
+    msg = hashlib.blake2b(data, digest_size=64).digest() if alg == b"ED" else data
+    sig = sk.sign(msg)
+    glob = sk.sign(sig + trusted.encode())
+    text = ("untrusted comment: signature from tauri secret key\n"
+            + base64.b64encode(alg + kid + sig).decode() + "\n"
+            + "trusted comment: " + trusted + "\n" + base64.b64encode(glob).decode() + "\n")
+    return base64.b64encode(text.encode()).decode()
+
+
+SK, KID, PUB = make_key()
+SK2, KID2, PUB2 = make_key()
+OUT = Path(tempfile.mkdtemp(prefix="vpsupd_out_"))
+
+
+def make_release(version, requirements="# none\n", extra=None, top=None):
+    """A release tarball + its signature file; returns (tar, sig)."""
+    top = top or f"scalp-{version}"
+    files = {
+        "backend/main.py": "print('hi')\n",
+        "backend/requirements.txt": requirements,
+        "backend/app/version_stamp.txt": version + "\n",
+        "frontend/build/index.html": "<html></html>\n",
+        "vps/scalp_vps_update.py": "# updater\n",
+        "RELEASE.json": json.dumps({"version": version}),
+    }
+    files.update(extra or {})
+    tar = OUT / f"Scalp-v{version}-{time.time_ns()}.tar.gz"
+    with tarfile.open(tar, "w:gz") as t:
+        for name, body in files.items():
+            b = body.encode()
+            ti = tarfile.TarInfo(f"{top}/{name}" if not name.startswith(("/", "..")) else name)
+            ti.size = len(b)
+            ti.mode = 0o644
+            t.addfile(ti, io.BytesIO(b))
+    sig = tar.with_suffix(".sig")
+    sig.write_text(sign(SK, KID, tar.read_bytes()))
+    return tar, sig
+
+
+def restarts():
+    p = ROOT / "restarts.log"
+    return len(p.read_text().splitlines()) if p.exists() else 0
+
+
+def inst(v, tar, sig, **kw):
+    with U.Lock():
+        return U.install(tarball=str(tar), sig=str(sig), pubkey=PUB, **kw)
+
+
+def st():
+    return U.read_json(U.data_dir() / "update-status.json", {})
+
+
+# ── 0001–0003: signatures ───────────────────────────────────────────
+f = OUT / "blob.bin"
+f.write_bytes(os.urandom(5000))
+good = sign(SK, KID, f.read_bytes())
+try:
+    U.verify_file(f, good, PUB)
+    ok1 = True
+except U.SignatureError as e:
+    ok1 = str(e)
+legacy_ok = True
+try:
+    U.verify_file(f, sign(SK, KID, f.read_bytes(), alg=b"Ed"), PUB)
+except U.SignatureError:
+    legacy_ok = False
+check("TC-VPS-0001 a release file signed with the updater key passes the check (Tauri prehashed and legacy)",
+      ok1 is True and legacy_ok, ok1)
+
+
+def rejects(path, sig, pub):
+    try:
+        U.verify_file(path, sig, pub)
+        return False
+    except U.SignatureError:
+        return True
+
+
+bad = OUT / "blob2.bin"
+bad.write_bytes(f.read_bytes()[:-1] + b"X")
+raw = base64.b64decode(good).decode().splitlines()
+raw[2] = "trusted comment: timestamp:2\tfile:x"
+forged_comment = base64.b64encode(("\n".join(raw) + "\n").encode()).decode()
+check("TC-VPS-0002 a changed file, a different key, or an edited trusted comment fails the check",
+      rejects(bad, good, PUB) and rejects(f, good, PUB2) and rejects(f, sign(SK2, KID2, f.read_bytes()), PUB)
+      and rejects(f, forged_comment, PUB) and rejects(f, "garbage", PUB))
+
+tauri_pub = json.loads((REPO / "desktop/src-tauri/tauri.conf.json").read_text())["plugins"]["updater"]["pubkey"]
+kid_real, _ = U.parse_pubkey(U.PUBKEY_B64)
+check("TC-VPS-0003 the updater's built-in key is the desktop updater key (tauri.conf.json), id 83EE1ADCEB135193",
+      U.PUBKEY_B64 == tauri_pub and kid_real[::-1].hex().upper() == "83EE1ADCEB135193",
+      (U.PUBKEY_B64 == tauri_pub, kid_real[::-1].hex().upper()))
+
+# ── 0004: first install ─────────────────────────────────────────────
+t100, s100 = make_release("1.0.0")
+v = inst("1.0.0", t100, s100, restart=False)
+cur = U.current_link()
+venv_link = U.releases_dir() / "1.0.0" / "venv"
+check("TC-VPS-0004 first install: release in releases/1.0.0, `current` points at it, venv linked, no restart",
+      v == "1.0.0" and cur.is_symlink() and os.readlink(cur) == "releases/1.0.0"
+      and venv_link.is_symlink() and (venv_link / "bin" / "python").exists()
+      and (venv_link.resolve() / ".complete").exists() and restarts() == 0 and st().get("state") == "done",
+      (v, os.readlink(cur) if cur.is_symlink() else None, st()))
+
+# ── 0005: update, same requirements → venv reused, restart + health ─
+os.environ["SCALP_VPS_HEALTH_CMD"] = "true"
+venvs_before = sorted(p.name for p in U.venvs_dir().iterdir())
+t101, s101 = make_release("1.0.1")
+v = inst("1.0.1", t101, s101)
+venvs_after = sorted(p.name for p in U.venvs_dir().iterdir())
+state = U.read_json(U.state_path(), {})
+check("TC-VPS-0005 update with unchanged requirements: venv reused, switched, restarted once, healthy, previous recorded",
+      v == "1.0.1" and venvs_before == venvs_after and U.current_version() == "1.0.1" and restarts() == 1
+      and state.get("previous") == "1.0.0" and st().get("state") == "done"
+      and st().get("from_version") == "1.0.0", (v, venvs_before, venvs_after, state, st()))
+
+# ── 0006: changed requirements → new venv; pruning keeps current + previous
+t102, s102 = make_release("1.0.2", requirements="# changed\n")
+v = inst("1.0.2", t102, s102)
+rels = sorted(p.name for p in U.releases_dir().iterdir() if not p.name.startswith("."))
+venvs = sorted(p.name for p in U.venvs_dir().iterdir())
+check("TC-VPS-0006 changed requirements build a new venv; afterwards only current + previous releases and their venvs remain",
+      v == "1.0.2" and rels == ["1.0.1", "1.0.2"] and len(venvs) == 2
+      and U.read_json(U.state_path(), {}).get("previous") == "1.0.1", (rels, venvs))
+
+# ── 0007: bad signature → nothing changes ───────────────────────────
+t103, s103 = make_release("1.0.3")
+s103.write_text(sign(SK2, KID2, t103.read_bytes()))
+n0 = restarts()
+try:
+    inst("1.0.3", t103, s103)
+    raised = False
+except U.UpdateError:
+    raised = True
+check("TC-VPS-0007 a release with a bad signature is refused before anything is unpacked: same version, no restart",
+      raised and U.current_version() == "1.0.2" and not (U.releases_dir() / "1.0.3").exists()
+      and restarts() == n0 and st().get("state") == "failed", st())
+
+# ── 0008: new version unhealthy → automatic roll-back ───────────────
+os.environ["SCALP_VPS_HEALTH_CMD"] = f'test "$(basename "$(readlink -f {ROOT}/current)")" = "1.0.2"'
+t104, s104 = make_release("1.0.4")
+n0 = restarts()
+try:
+    inst("1.0.4", t104, s104)
+    raised = False
+except U.UpdateError:
+    raised = True
+state = U.read_json(U.state_path(), {})
+check("TC-VPS-0008 a new version that never turns healthy is rolled back: old version running again, status rolled_back",
+      raised and U.current_version() == "1.0.2" and restarts() == n0 + 2 and st().get("state") == "rolled_back"
+      and "1.0.2" in st().get("message", "") and state.get("current") == "1.0.2"
+      and state.get("previous") == "1.0.1", (st(), state))
+os.environ["SCALP_VPS_HEALTH_CMD"] = "true"
+
+# ── 0009: unsafe tarballs ───────────────────────────────────────────
+def unsafe(kind):
+    tar = OUT / f"unsafe-{kind}.tar.gz"
+    with tarfile.open(tar, "w:gz") as t:
+        if kind == "dotdot":
+            ti = tarfile.TarInfo("scalp-9.9.9/../../evil.txt"); b = b"x"; ti.size = 1
+            t.addfile(ti, io.BytesIO(b))
+        elif kind == "symlink":
+            ti = tarfile.TarInfo("scalp-9.9.9/backend"); ti.type = tarfile.SYMTYPE; ti.linkname = "/etc"
+            t.addfile(ti)
+        else:
+            for top in ("a", "b"):
+                ti = tarfile.TarInfo(f"{top}/x"); ti.size = 1; t.addfile(ti, io.BytesIO(b"x"))
+    sig = tar.with_suffix(".sig")
+    sig.write_text(sign(SK, KID, tar.read_bytes()))
+    try:
+        inst("9.9.9", tar, sig)
+        return False
+    except U.UpdateError:
+        return U.current_version() == "1.0.2" and not (ROOT.parent / "evil.txt").exists()
+
+
+check("TC-VPS-0009 a signed tarball with ../ paths, a symlink, or two top folders is refused",
+      unsafe("dotdot") and unsafe("symlink") and unsafe("twotops"))
+
+# ── 0010: requested version must match the file ─────────────────────
+t105, s105 = make_release("1.0.5")
+try:
+    with U.Lock():
+        U.install(version="1.0.9", tarball=str(t105), sig=str(s105), pubkey=PUB)
+    raised = False
+except U.UpdateError as e:
+    raised = "not v1.0.9" in str(e)
+check("TC-VPS-0010 asking for v1.0.9 but getting a file that holds v1.0.5 is refused",
+      raised and U.current_version() == "1.0.2")
+
+# ── 0011: same version again / --force ──────────────────────────────
+n0 = restarts()
+t102b, s102b = make_release("1.0.2", requirements="# changed\n")
+v = inst("1.0.2", t102b, s102b)
+same_ok = v == "1.0.2" and restarts() == n0 and "Already on" in st().get("message", "")
+v = inst("1.0.2", t102b, s102b, force=True)
+check("TC-VPS-0011 installing the running version again does nothing; --force reinstalls it and restarts",
+      same_ok and v == "1.0.2" and restarts() == n0 + 1 and U.current_version() == "1.0.2"
+      and not list(U.releases_dir().glob(".replaced-*")), (same_ok, st()))
+
+# ── 0012: serve-request (what the app's button triggers) ────────────
+t106, s106 = make_release("1.0.6")
+real_fetch, real_download = U.fetch_manifest, U.download
+U.fetch_manifest = lambda version=None: {"version": "1.0.6", "url": t106.as_uri(),
+                                         "signature": s106.read_text()}
+U.download = lambda url, dest: Path(dest).write_bytes(t106.read_bytes())
+real_pub = U.PUBKEY_B64
+U.PUBKEY_B64 = PUB
+req = U.data_dir() / "update-request.json"
+req.parent.mkdir(parents=True, exist_ok=True)
+req.write_text(json.dumps({"version": "1.0.6", "requested_at": "now"}))
+rc = U.main(["serve-request"])
+check("TC-VPS-0012 serve-request removes the request file, installs the requested version and reports done",
+      rc == 0 and not req.exists() and U.current_version() == "1.0.6" and st().get("state") == "done", (rc, st()))
+U.fetch_manifest, U.download, U.PUBKEY_B64 = real_fetch, real_download, real_pub
+
+# ── 0013: one update at a time ──────────────────────────────────────
+with U.Lock():
+    r = subprocess.run([sys.executable, str(HERE / "scalp_vps_update.py"), "rollback", "--no-restart"],
+                       capture_output=True, text=True, env=dict(os.environ))
+check("TC-VPS-0013 a second update while one is running is refused ('another update is already running')",
+      r.returncode == 1 and "already running" in r.stderr, r.stderr[-300:])
+
+# ── 0014: rollback command ──────────────────────────────────────────
+rc = U.main(["rollback"])
+check("TC-VPS-0014 `scalp-update rollback` switches back to the previous version and restarts",
+      rc == 0 and U.current_version() == "1.0.2"
+      and U.read_json(U.state_path(), {}).get("previous") == "1.0.6", U.read_json(U.state_path(), {}))
+
+# ── 0015: manifest pointing outside the releases repo ───────────────
+class FakeResp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def fake_open(manifest):
+    return lambda url, timeout=60: FakeResp(json.dumps(manifest).encode())
+
+
+real_open = U._urlopen
+U._urlopen = fake_open({"version": "2.0.0", "platforms": {"linux-x86_64": {
+    "url": "https://evil.example/Scalp.tar.gz", "signature": "x"}}})
+try:
+    U.fetch_manifest()
+    outside = False
+except U.UpdateError:
+    outside = True
+U._urlopen = fake_open({"version": "2.0.0", "platforms": {"linux-x86_64": {
+    "url": U.RELEASES_REPO + "/download/v2.0.0/Scalp-v2.0.0-linux-x86_64.tar.gz", "signature": "x"}}})
+m = U.fetch_manifest()
+U._urlopen = real_open
+check("TC-VPS-0015 a manifest whose download URL is outside anbu101/scalp-releases is refused; a normal one is read",
+      outside and m["version"] == "2.0.0" and U.manifest_url() .endswith("/latest/download/latest-linux-x86_64.json")
+      and U.manifest_url("12.0.51").endswith("/download/v12.0.51/latest-linux-x86_64.json"))
+
+print(f"\n{OK[0]} passed, {len(FAILS)} failed")
+sys.exit(1 if FAILS else 0)

@@ -414,3 +414,11 @@ export const killStrategy = (strategyId) =>
 
 export const getSystemVersion = () =>
   api("/system/version");
+
+// ── VPS_UPDATER_20261208 ── update an app that runs on a Linux VPS (systemd)
+export const getVpsUpdate = () => api("/api/vps/update");
+export const installVpsUpdate = (version) =>
+  api("/api/vps/update/install", {
+    method: "POST",
+    body: JSON.stringify({ confirm: "UPDATE", version: version || null }),
+  });

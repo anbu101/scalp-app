@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# vps/install-scalp-vps.sh — ── VPS_UPDATER_20261208 ── (TD-171)
+# Installs Scalp Terminal on a fresh Ubuntu 22.04 / 24.04 VPS (x86_64), or
+# repairs / migrates an existing install. Safe to run again.
+#
+#   curl -fsSL https://github.com/anbu101/scalp-releases/releases/latest/download/install-scalp-vps.sh | sudo bash
+#
+# What it does (each step is skipped when already done):
+#   packages (python3.10 via deadsnakes, python3-cryptography, ufw, …), timezone
+#   Asia/Kolkata, user `scalp`; security: unattended security updates with
+#   automatic reboot OFF, ufw (SSH open; app port 47321 only on tailscale0),
+#   key-only SSH (only when a key is already installed); Tailscale (asks you to
+#   sign in), Funnel for the Kite callback only; the latest signed release in
+#   /home/scalp/releases/<version>, `current` symlink, systemd units scalp.service
+#   + scalp-updater.path/.service, the `scalp-update` command.
+#
+# Options:
+#   --version V            install release V instead of the latest
+#   --tarball F --sig F    install a local release file (testing); --pubkey F for a test key
+#   --no-harden            skip ufw / SSH / unattended-upgrades changes
+#   --no-tailscale         skip Tailscale and Funnel (the UI is then unreachable until you add it)
+#   --uninstall            remove the service, units, releases and command (keeps ~/.scalp-app data)
+set -euo pipefail
+
+FENCE="VPS_UPDATER_20261208"
+REPO="https://github.com/anbu101/scalp-releases/releases"
+APP_USER="scalp"
+HOME_DIR="/home/${APP_USER}"
+PORT=47321
+VERSION=""; TARBALL=""; SIG=""; PUBKEY=""; HARDEN=1; TAILSCALE=1; UNINSTALL=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version) VERSION="${2#v}"; shift 2 ;;
+    --tarball) TARBALL="$(readlink -f "$2")"; shift 2 ;;
+    --sig) SIG="$(readlink -f "$2")"; shift 2 ;;
+    --pubkey) PUBKEY="$(readlink -f "$2")"; shift 2 ;;
+    --no-harden) HARDEN=0; shift ;;
+    --no-tailscale) TAILSCALE=0; shift ;;
+    --uninstall) UNINSTALL=1; shift ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+
+say()  { printf '\n\033[1m== %s\033[0m\n' "$*"; }
+ok()   { printf '   \033[32m✓\033[0m %s\n' "$*"; }
+warn() { printf '   \033[33m!\033[0m %s\n' "$*"; }
+die()  { printf '\n\033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "run as root (sudo bash install-scalp-vps.sh)"
+[ "$(uname -m)" = "x86_64" ] || die "only x86_64 servers are supported"
+# read os-release in a subshell: it defines VERSION, which is our --version
+OS_ID="$(. /etc/os-release && echo "${ID:-}")"
+OS_VER="$(. /etc/os-release && echo "${VERSION_ID:-}")"
+case "${OS_ID}:${OS_VER}" in
+  ubuntu:22.04|ubuntu:24.04) ;;
+  *) warn "tested on Ubuntu 22.04 / 24.04; this is ${OS_ID} ${OS_VER}" ;;
+esac
+if [ -n "$TARBALL" ] && [ -z "$SIG" ]; then die "--tarball needs --sig"; fi
+
+# ── uninstall ─────────────────────────────────────────────────────────
+if [ "$UNINSTALL" = 1 ]; then
+  say "Removing Scalp Terminal (data in ${HOME_DIR}/.scalp-app is kept)"
+  systemctl disable --now scalp-updater.path scalp.service 2>/dev/null || true
+  rm -f /etc/systemd/system/scalp.service /etc/systemd/system/scalp-updater.service \
+        /etc/systemd/system/scalp-updater.path /usr/local/bin/scalp-update
+  systemctl daemon-reload
+  if command -v tailscale >/dev/null 2>&1; then
+    tailscale funnel --https=443 --set-path=/zerodha/callback off >/dev/null 2>&1 || true
+  fi
+  rm -rf "${HOME_DIR}/releases" "${HOME_DIR}/venvs" "${HOME_DIR}/current"
+  ok "removed. To delete the data too: rm -rf ${HOME_DIR}/.scalp-app (licence, Kite login, trades)"
+  exit 0
+fi
+
+# ── packages ──────────────────────────────────────────────────────────
+say "Packages"
+export DEBIAN_FRONTEND=noninteractive
+NEED=""
+for p in curl ca-certificates python3 python3-cryptography lsof ufw unattended-upgrades; do
+  dpkg -s "$p" >/dev/null 2>&1 || NEED="$NEED $p"
+done
+if ! command -v python3.10 >/dev/null 2>&1 || ! dpkg -s python3.10-venv >/dev/null 2>&1; then
+  if [ "${OS_VER}" != "22.04" ] && ! grep -rqs deadsnakes /etc/apt/sources.list.d/; then
+    apt-get update -q
+    apt-get install -y -q software-properties-common
+    add-apt-repository -y ppa:deadsnakes/ppa
+  fi
+  NEED="$NEED python3.10 python3.10-venv"
+fi
+if [ -n "$NEED" ]; then
+  apt-get update -q
+  # shellcheck disable=SC2086
+  apt-get install -y -q $NEED
+fi
+ok "python3.10 $(python3.10 -c 'import sys;print(sys.version.split()[0])'), system python3 with cryptography"
+
+timedatectl set-timezone Asia/Kolkata 2>/dev/null || true
+timedatectl set-ntp true 2>/dev/null || true
+ok "timezone $(timedatectl show -p Timezone --value 2>/dev/null || echo '?')"
+
+if ! id "$APP_USER" >/dev/null 2>&1; then
+  adduser --disabled-password --gecos "" "$APP_USER" >/dev/null
+  ok "user ${APP_USER} created"
+else
+  ok "user ${APP_USER} exists"
+fi
+
+# ── security ──────────────────────────────────────────────────────────
+if [ "$HARDEN" = 1 ]; then
+  say "Security"
+  cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+EOF
+  cat > /etc/apt/apt.conf.d/52scalp-unattended <<'EOF'
+// Scalp: security updates on, but never reboot by itself (it could land in market hours).
+Unattended-Upgrade::Automatic-Reboot "false";
+EOF
+  ok "security updates on, automatic reboot off"
+
+  ufw default deny incoming >/dev/null
+  ufw default allow outgoing >/dev/null
+  ufw allow OpenSSH >/dev/null
+  ufw allow in on tailscale0 to any port "$PORT" proto tcp >/dev/null
+  ufw --force enable >/dev/null
+  ok "firewall: SSH open; port ${PORT} only over Tailscale"
+
+  KEYS=0
+  for f in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys; do
+    [ -s "$f" ] && grep -qE '^(ssh-|ecdsa-|sk-)' "$f" && KEYS=1
+  done
+  if [ "$KEYS" = 1 ]; then
+    cat > /etc/ssh/sshd_config.d/00-scalp-hardening.conf <<'EOF'
+# Scalp: key-only SSH
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+EOF
+    if sshd -t 2>/dev/null; then
+      systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
+      ok "SSH: keys only"
+    else
+      rm -f /etc/ssh/sshd_config.d/00-scalp-hardening.conf
+      warn "SSH config test failed — left SSH unchanged"
+    fi
+  else
+    warn "no SSH key installed yet — password login left ON. Add your key, then run this again."
+  fi
+fi
+
+# ── Tailscale ─────────────────────────────────────────────────────────
+TS_NAME=""
+if [ "$TAILSCALE" = 1 ]; then
+  say "Tailscale"
+  if ! command -v tailscale >/dev/null 2>&1; then
+    curl -fsSL https://tailscale.com/install.sh | sh
+  fi
+  if ! tailscale status >/dev/null 2>&1; then
+    echo "   Sign this server in to YOUR tailnet: open the link below on your Mac/phone."
+    tailscale up
+  fi
+  EXIT_NODE="$(tailscale status --json | python3 -c 'import json,sys;d=json.load(sys.stdin);print((d.get("ExitNodeStatus") or {}).get("ID",""))')"
+  [ -z "$EXIT_NODE" ] || die "this server uses a Tailscale exit node: Kite would see the wrong IP. Turn it off: tailscale set --exit-node="
+  TS_NAME="$(tailscale status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')"
+  ok "on the tailnet as ${TS_NAME}"
+fi
+
+# ── the release ───────────────────────────────────────────────────────
+say "Scalp Terminal release"
+LEGACY=0
+if [ -d "${HOME_DIR}/app/backend" ] && [ ! -L "${HOME_DIR}/current" ]; then
+  LEGACY=1
+  warn "found a hand-made install in ${HOME_DIR}/app — moving it to the managed layout"
+fi
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /nonexistent)"
+UPD="$(mktemp -d)/scalp_vps_update.py"
+if [ -f "${HERE}/scalp_vps_update.py" ]; then
+  cp "${HERE}/scalp_vps_update.py" "$UPD"
+elif [ -n "$VERSION" ]; then
+  curl -fsSL "${REPO}/download/v${VERSION}/scalp_vps_update.py" -o "$UPD"
+else
+  curl -fsSL "${REPO}/latest/download/scalp_vps_update.py" -o "$UPD"
+fi
+chmod 755 "$(dirname "$UPD")"; chmod 644 "$UPD"
+
+ARGS=(install --no-restart)
+[ -n "$VERSION" ] && ARGS+=(--version "$VERSION")
+if [ -n "$TARBALL" ]; then
+  cp "$TARBALL" "$(dirname "$UPD")/release.tar.gz"; cp "$SIG" "$(dirname "$UPD")/release.sig"
+  ARGS+=(--tarball "$(dirname "$UPD")/release.tar.gz" --sig "$(dirname "$UPD")/release.sig")
+  if [ -n "$PUBKEY" ]; then cp "$PUBKEY" "$(dirname "$UPD")/pubkey"; ARGS+=(--pubkey "$(dirname "$UPD")/pubkey"); fi
+  chmod 644 "$(dirname "$UPD")"/release.* "$(dirname "$UPD")"/pubkey 2>/dev/null || true
+fi
+runuser -u "$APP_USER" -- env HOME="$HOME_DIR" python3 "$UPD" "${ARGS[@]}"
+rm -rf "$(dirname "$UPD")"
+CUR="$(basename "$(readlink -f "${HOME_DIR}/current")")"
+ok "v${CUR} in ${HOME_DIR}/releases/${CUR}"
+
+# ── systemd ───────────────────────────────────────────────────────────
+say "Service"
+cat > /etc/systemd/system/scalp.service <<EOF
+# ${FENCE}: written by install-scalp-vps.sh
+[Unit]
+Description=Scalp Terminal
+Wants=network-online.target
+After=network-online.target tailscaled.service
+
+[Service]
+User=${APP_USER}
+Group=${APP_USER}
+WorkingDirectory=${HOME_DIR}/current
+Environment=SCALP_ENV=desktop
+Environment=SCALP_HOST=0.0.0.0
+Environment=SCALP_PORT=${PORT}
+Environment=SCALP_SUPERVISED=systemd
+Environment=TZ=Asia/Kolkata
+Environment=PYTHONUNBUFFERED=1
+ExecStart=${HOME_DIR}/current/venv/bin/python backend/main.py
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/scalp-updater.service <<EOF
+# ${FENCE}: runs one update the app asked for (Install update in the banner)
+[Unit]
+Description=Scalp Terminal updater
+
+[Service]
+Type=oneshot
+User=${APP_USER}
+Group=${APP_USER}
+Environment=HOME=${HOME_DIR}
+Environment=SCALP_PORT=${PORT}
+ExecStart=/usr/bin/python3 ${HOME_DIR}/current/vps/scalp_vps_update.py serve-request
+TimeoutStartSec=45min
+EOF
+cat > /etc/systemd/system/scalp-updater.path <<EOF
+# ${FENCE}: the app writes this file to ask for an update
+[Unit]
+Description=Scalp Terminal update requests
+
+[Path]
+PathExists=${HOME_DIR}/.scalp-app/vps/update-request.json
+Unit=scalp-updater.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /usr/local/bin/scalp-update <<EOF
+#!/bin/sh
+# ${FENCE}: scalp-update check | install [--version V] | rollback | status
+if [ "\$(id -u)" -eq 0 ]; then
+  exec runuser -u ${APP_USER} -- env HOME=${HOME_DIR} python3 ${HOME_DIR}/current/vps/scalp_vps_update.py "\$@"
+fi
+exec python3 ${HOME_DIR}/current/vps/scalp_vps_update.py "\$@"
+EOF
+chmod 755 /usr/local/bin/scalp-update
+install -d -o "$APP_USER" -g "$APP_USER" "${HOME_DIR}/.scalp-app" "${HOME_DIR}/.scalp-app/vps"
+systemctl daemon-reload
+systemctl enable scalp.service scalp-updater.path >/dev/null 2>&1
+systemctl restart scalp-updater.path
+systemctl restart scalp.service
+ok "scalp.service (re)started on v${CUR}"
+
+if [ "$LEGACY" = 1 ]; then
+  STAMP="$(date +%Y%m%d)"
+  mv "${HOME_DIR}/app" "${HOME_DIR}/app.legacy-${STAMP}"
+  [ -d "${HOME_DIR}/venv" ] && mv "${HOME_DIR}/venv" "${HOME_DIR}/venv.legacy-${STAMP}"
+  ok "old install kept as ${HOME_DIR}/app.legacy-${STAMP} (delete it once the new one has run well)"
+fi
+
+# ── Funnel: the Kite callback only ────────────────────────────────────
+if [ "$TAILSCALE" = 1 ]; then
+  tailscale funnel --bg --https=443 --set-path=/zerodha/callback \
+    "http://127.0.0.1:${PORT}/zerodha/callback" >/dev/null
+  ok "Funnel publishes only /zerodha/callback"
+fi
+
+say "Waiting for the app to answer"
+if runuser -u "$APP_USER" -- env HOME="$HOME_DIR" python3 "${HOME_DIR}/current/vps/scalp_vps_update.py" \
+     wait-healthy --version "$CUR" --timeout 180 >/dev/null; then
+  ok "healthy on v${CUR}"
+else
+  warn "not answering yet — look at: journalctl -u scalp -n 50"
+fi
+
+IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')"
+say "Done"
+[ -n "$TS_NAME" ] && echo "   Open the app:          http://${TS_NAME%%.*}:${PORT}   (any device on your tailnet)"
+[ -n "$TS_NAME" ] && echo "   Kite redirect URL:     https://${TS_NAME}/zerodha/callback"
+echo "   Kite IP whitelist:     ${IP:-<the server public IP>}   (only when this server places LIVE orders)"
+echo "   Updates:               the app's banner (Update & Restart), or: sudo scalp-update install"
+echo "   Logs:                  journalctl -u scalp -f   ·   ${HOME_DIR}/.scalp-app/logs/"

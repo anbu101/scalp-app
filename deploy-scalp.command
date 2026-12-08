@@ -6,7 +6,7 @@
 #  - Shows current version from tauri.conf.json
 #  - Prompts for the new version
 #  - Prompts which TARGETS to build this release (ARM / Windows / Intel)
-#    via explicit [arm] [intel] [win] markers
+#    via explicit [arm] [intel] [win] [linux] markers
 #  - Updates tauri.conf.json + writes the version stamp (both trees)
 #  - Commits ALL changes (git add -A) + pushes to main
 #  - Handles tag re-use (offers to overwrite a failed build)
@@ -103,7 +103,7 @@ fi
 TAG="v${NEW_VERSION}"
 
 # --- Prompt: which targets to build this release? ---------------------
-# The workflow understands three opt-in markers: [arm] [intel] [win].
+# The workflow understands opt-in markers: [arm] [intel] [win] [linux] (VPS_UPDATER_20261208).
 # RULE in the workflow: NO markers => builds ALL THREE. So this script must
 # ALWAYS emit explicit markers for the chosen targets — never rely on the
 # bare default, or "ARM only" would silently become "all three".
@@ -142,8 +142,13 @@ case "$TARGET_CHOICE" in
      ;;
 esac
 
+# ── VPS_UPDATER_20261208 ── the Linux package for VPS installs (cheap: ~5 Linux CI minutes)
+BUILD_LINUX=0
+read -r -p "$(echo -e "Also build the ${BOLD}Linux (VPS)${NC} package? [Y/n]: ")" L
+[[ ! "$L" =~ ^[Nn]$ ]] && BUILD_LINUX=1
+
 # At least one target is required, else the release would be empty.
-if [[ "$BUILD_ARM" == "0" && "$BUILD_INTEL" == "0" && "$BUILD_WIN" == "0" ]]; then
+if [[ "$BUILD_ARM" == "0" && "$BUILD_INTEL" == "0" && "$BUILD_WIN" == "0" && "$BUILD_LINUX" == "0" ]]; then
   err "No build targets selected — that would produce an empty release. Aborting."
   exit 1
 fi
@@ -154,12 +159,13 @@ MARKERS=""
 [[ "$BUILD_ARM"   == "1" ]] && MARKERS="${MARKERS} [arm]"
 [[ "$BUILD_INTEL" == "1" ]] && MARKERS="${MARKERS} [intel]"
 [[ "$BUILD_WIN"   == "1" ]] && MARKERS="${MARKERS} [win]"
+[[ "$BUILD_LINUX" == "1" ]] && MARKERS="${MARKERS} [linux]"
 MARKERS="${MARKERS# }"   # trim leading space
 
 # Keep INCLUDE_INTEL for the existing summary/footer logic below.
 INCLUDE_INTEL=$BUILD_INTEL
 
-ok "Targets: ARM=$([[ $BUILD_ARM == 1 ]] && echo yes || echo no)  Windows=$([[ $BUILD_WIN == 1 ]] && echo yes || echo no)  Intel=$([[ $BUILD_INTEL == 1 ]] && echo yes || echo no)"
+ok "Targets: ARM=$([[ $BUILD_ARM == 1 ]] && echo yes || echo no)  Windows=$([[ $BUILD_WIN == 1 ]] && echo yes || echo no)  Intel=$([[ $BUILD_INTEL == 1 ]] && echo yes || echo no)  Linux=$([[ $BUILD_LINUX == 1 ]] && echo yes || echo no)"
 warn "Markers to embed: ${MARKERS}"
 
 # --- Prompt for an optional commit description ------------------------
@@ -186,6 +192,7 @@ echo -e "Commit message:   ${BOLD}${COMMIT_MSG}${NC}"
 echo -e "ARM build:        $([[ $BUILD_ARM   == 1 ]] && echo -e "${BOLD}${GREEN}INCLUDED${NC}" || echo -e "${BOLD}${YELLOW}skipped${NC}")"
 echo -e "Windows build:    $([[ $BUILD_WIN   == 1 ]] && echo -e "${BOLD}${GREEN}INCLUDED${NC}" || echo -e "${BOLD}${YELLOW}skipped${NC}")"
 echo -e "Intel build:      $([[ $BUILD_INTEL == 1 ]] && echo -e "${BOLD}${GREEN}INCLUDED${NC}" || echo -e "${BOLD}${YELLOW}skipped${NC}")"
+echo -e "Linux (VPS):      $([[ $BUILD_LINUX == 1 ]] && echo -e "${BOLD}${GREEN}INCLUDED${NC}" || echo -e "${BOLD}${YELLOW}skipped${NC}")"
 read -r -p "$(echo -e "Proceed? [y/N]: ")" CONFIRM
 if [[ ! "$CONFIRM" =~ ^[Yy]$ ]]; then
   warn "Cancelled. No changes made."

@@ -20,7 +20,7 @@
 //     never disturb the app.
 
 import { useEffect, useState, useRef } from "react";
-import { getSystemVersion } from "../api";
+import { getSystemVersion, getVpsUpdate, installVpsUpdate } from "../api";
 import { colors } from "../tokens";
 
 const FAST_RETRY_MS = 3000;
@@ -42,6 +42,22 @@ const NATIVE_GAP_RETRY_MAX = 25;
 // >>> NATIVE_GAP_RETRY_20260827 END <<<
 
 const RELEASES_URL = "https://github.com/anbu101/scalp-releases/releases/latest";
+
+// >>> VPS_UPDATER_20261208 BEGIN (constants) <<<
+// An app on a Linux VPS (systemd) updates through its backend: the server's
+// updater downloads, checks the signature, switches, restarts and rolls back
+// on failure. The page polls the status and reloads on the new version.
+const VPS_POLL_MS = 3000;
+const VPS_GIVE_UP_MS = 45 * 60 * 1000;
+const VPS_STEP_TEXT = {
+  starting: "Starting the update…",
+  downloading: "Downloading…",
+  verifying: "Checking the signature…",
+  installing: "Installing (Python packages can take a few minutes)…",
+  switching: "Switching versions…",
+  restarting: "Restarting the app…",
+};
+// >>> VPS_UPDATER_20261208 END <<<
 
 function nativeUpdater() {
   try {
@@ -118,6 +134,11 @@ export default function UpdateBanner() {
   const gotFirstRef = useRef(false);
   const gapRetryRef = useRef(0); // NATIVE_GAP_RETRY_20260827
   const confirmBusyRef = useRef(false); // UPDATE_CONFIRM_FIX_20261116
+  // >>> VPS_UPDATER_20261208 BEGIN (state) <<<
+  const [vps, setVps] = useState(null); // /api/vps/update snapshot (supervised only)
+  const [vpsStep, setVpsStep] = useState("");
+  const vpsPollRef = useRef(null);
+  // >>> VPS_UPDATER_20261208 END <<<
 
   // phase mirror for the polling closure (stale-closure guard)
   const phaseRef = useRef(phase);
@@ -173,6 +194,19 @@ export default function UpdateBanner() {
         }
       }
 
+      // >>> VPS_UPDATER_20261208 BEGIN (check) <<<
+      // No native updater: ask the backend whether it is a VPS install.
+      if (!upd && phaseRef.current !== "downloading" && phaseRef.current !== "installing") {
+        try {
+          const v = await getVpsUpdate();
+          if (cancelled) return;
+          setVps(v && v.supervised ? v : null);
+        } catch (e) {
+          if (cancelled) return; // older backend without the route: advisory only
+        }
+      }
+      // >>> VPS_UPDATER_20261208 END <<<
+
       // >>> NATIVE_GAP_RETRY_20260827 BEGIN (schedule) <<<
       let nextDelay = advisoryOk || gotFirstRef.current ? SLOW_POLL_MS : FAST_RETRY_MS;
       if (nativeFound) {
@@ -196,6 +230,7 @@ export default function UpdateBanner() {
       cancelled = true;
       clearTimeout(timerRef.current);
       clearTimeout(armTimerRef.current);
+      clearTimeout(vpsPollRef.current); // VPS_UPDATER_20261208
     };
   }, []);
 
@@ -285,6 +320,60 @@ export default function UpdateBanner() {
     }
   };
   // >>> UPDATE_CONFIRM_FIX_20261116 END <<<
+
+  // >>> VPS_UPDATER_20261208 BEGIN (onConfirmVps) <<<
+  // Ask the server to update, then follow its status. The backend goes away
+  // for a while during the restart; failed polls just keep polling.
+  const onConfirmVps = async () => {
+    clearTimeout(armTimerRef.current);
+    if (confirmBusyRef.current || !vps) return;
+    confirmBusyRef.current = true;
+    const target = vps.latest_version;
+    const fromV = vps.current_version;
+    setErrorMsg("");
+    setVpsStep(VPS_STEP_TEXT.starting);
+    setPhase("installing");
+    try {
+      await installVpsUpdate(target);
+    } catch (e) {
+      confirmBusyRef.current = false;
+      setPhase("error");
+      setErrorMsg("Could not start the update (" + String((e && e.message) || e).slice(0, 200) + ").");
+      return;
+    }
+    const startedAt = Date.now();
+    const poll = async () => {
+      let v = null;
+      try {
+        v = await getVpsUpdate();
+      } catch (e) {
+        v = null; // restarting
+      }
+      const st = (v && v.status) || {};
+      if (v && v.current_version && v.current_version !== fromV && st.state === "done") {
+        window.location.reload();
+        return;
+      }
+      if (st.state === "rolled_back" || st.state === "failed") {
+        confirmBusyRef.current = false;
+        setPhase("error");
+        setErrorMsg(st.message || "The update did not finish.");
+        setVps(v);
+        return;
+      }
+      if (st.state && VPS_STEP_TEXT[st.state]) setVpsStep(st.message || VPS_STEP_TEXT[st.state]);
+      if (!v) setVpsStep(VPS_STEP_TEXT.restarting);
+      if (Date.now() - startedAt > VPS_GIVE_UP_MS) {
+        confirmBusyRef.current = false;
+        setPhase("error");
+        setErrorMsg("The update is taking too long. Reload the page; ask your admin to check the server.");
+        return;
+      }
+      vpsPollRef.current = setTimeout(poll, VPS_POLL_MS);
+    };
+    vpsPollRef.current = setTimeout(poll, VPS_POLL_MS);
+  };
+  // >>> VPS_UPDATER_20261208 END <<<
 
   if (dismissed) return null;
 
@@ -416,6 +505,60 @@ export default function UpdateBanner() {
       </div>
     );
   }
+
+  // >>> VPS_UPDATER_20261208 BEGIN (render) <<<
+  // ---- VPS (Linux server under systemd) rendering ----
+  if (vps && (vps.update_available || installing || phase === "error")) {
+    const vMsg =
+      "Scalp v" + vps.latest_version + " is available" +
+      (vps.current_version ? " (this server runs v" + vps.current_version + ")." : ".");
+    return (
+      <div style={wrapStyle}>
+        {phase === "idle" && (
+          <>
+            <span style={{ color: colors.text.secondary }}>{vMsg}</span>
+            <button onClick={onArm} style={btnStyle}>
+              Update &amp; Restart
+            </button>
+          </>
+        )}
+        {phase === "armed" && (
+          <>
+            <span style={{ color: marketHours ? colors.warning : colors.text.secondary }}>
+              {marketHours
+                ? "\u26A0 MARKET HOURS — updating restarts the app and its strategies. Only proceed if you are flat / accept the restart."
+                : "Restart Scalp on the server now to install v" + vps.latest_version + "?"}
+            </span>
+            <button onClick={onConfirmVps} style={btnStyle}>
+              {marketHours ? "Yes, update during market hours" : "Confirm update"}
+            </button>
+            <button onClick={disarm} style={{ ...btnStyle, background: "transparent", border: "1px solid " + colors.text.muted, fontWeight: 500 }}>
+              Cancel
+            </button>
+          </>
+        )}
+        {installing && (
+          <span style={{ color: colors.text.secondary }}>
+            Updating the server to v{vps.latest_version}: {vpsStep || "…"} This page reloads when it is done.
+          </span>
+        )}
+        {phase === "error" && (
+          <>
+            <span style={{ color: colors.warning }}>{errorMsg}</span>
+            <button onClick={() => setDismissed(true)} title="Dismiss until next launch" style={dismissStyle}>
+              X
+            </button>
+          </>
+        )}
+        {(phase === "idle" || phase === "armed") && (
+          <button onClick={() => setDismissed(true)} title="Dismiss until next launch" style={dismissStyle}>
+            X
+          </button>
+        )}
+      </div>
+    );
+  }
+  // >>> VPS_UPDATER_20261208 END <<<
 
   // ---- Advisory fallback (browser / mobile / updater unavailable) ----
   return (

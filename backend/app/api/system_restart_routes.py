@@ -124,6 +124,11 @@ def spawn_relauncher(os_name: Optional[str] = None) -> int:
     return proc.pid
 
 
+def _systemd_supervised() -> bool:
+    """── VPS_UPDATER_20261208 ── set by vps/install-scalp-vps.sh in scalp.service."""
+    return os.getenv("SCALP_SUPERVISED", "").strip().lower() == "systemd"
+
+
 def _default_schedule_exit(delay_s: float) -> None:
     def _go():
         write_audit_log(f"[SYSTEM][RESTART] exiting pid={os.getpid()} for restart")
@@ -146,14 +151,16 @@ def request_restart(payload: Optional[dict]):
             return 409, {"success": False, "error": "a restart is already in progress",
                          "boot_id": BOOT_ID}
         try:
-            pid = spawn_relauncher()
+            # ── VPS_UPDATER_20261208 ── under systemd (Restart=always) the exit alone
+            # restarts the app; a relauncher would start a second copy.
+            pid = None if _systemd_supervised() else spawn_relauncher()
         except Exception as e:                       # never exit without a launcher
             write_audit_log(f"[SYSTEM][RESTART][ERROR] launcher failed: {e!r} — not restarting")
             return 500, {"success": False,
                          "error": f"could not start the relauncher ({e}); the app keeps running"}
         _restarting["on"] = True
         write_audit_log(f"[SYSTEM][RESTART] requested from the UI; boot {BOOT_ID} exits "
-                        f"in {EXIT_DELAY_S}s")
+                        f"in {EXIT_DELAY_S}s" + ("; systemd starts it again" if pid is None else ""))
         _schedule_exit(EXIT_DELAY_S)
     return 200, {"success": True, "restarting": True, "boot_id": BOOT_ID,
                  "launcher_pid": pid}

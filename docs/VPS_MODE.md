@@ -3,6 +3,9 @@
 
 **Status (8 Dec 2026): Phase 0 pilot running** on Dhivakar's VPS, in PAPER, beside his LIVE Mac
 (section 2a). Researched and container-tested 29 Nov. QA Register **TD-135**.
+**Phases 1–3 built 8 Dec 2026** (VPS_UPDATER_20261208, TD-171): one-command installer, Restart App
+under systemd, one-click signed updates with rollback (section 10a). The first Linux package comes
+with the next release built with the `[linux]` marker; the pilot then moves onto the installer.
 This file holds everything found so far, so the work can resume from here.
 A plain-language version for users is in `docs/vps/Scalp_Terminal_on_a_VPS.pdf`. Its source is
 `docs/vps/vps_explainer.html`. To rebuild the PDF after editing it:
@@ -27,9 +30,10 @@ Tailscale. Their Mac no longer has to stay awake and online during market hours.
 |---|---|
 | Read Hostinger's VPS plans (section 3) | Orders from the VPS (the pilot is PAPER only) |
 | Built and booted the app on Ubuntu 24.04 x86_64 in a local container from clean git HEAD (section 5) | A full trading day's CPU/RAM; a week of PAPER compared with the Mac |
-| Read the code paths that matter on a VPS (section 6) | Any code change (phases 1–6, section 10) |
+| Read the code paths that matter on a VPS (section 6) | Phases 4–6 (section 10) |
 | Wrote this plan and TD-135 | The one-engine guard (section 10, phase 4) |
 | **8 Dec:** bought a KVM 2 in India for Dhivakar; set it up by hand; licence activated, Kite login and live feed work on Linux (section 2a) | Cut-over of Dhivakar from his Mac (section 11) |
+| **8 Dec:** phases 1–3 built: installer, restart under systemd, signed updates with rollback (section 10a) | Moving the pilot onto the installer (after the first `[linux]` release, after 15:30) |
 
 **Next step when we resume:** finish the Phase 0 pilot (section 2a): compare a week of VPS PAPER
 with his Mac, then decide on the weekend cut-over.
@@ -94,8 +98,8 @@ SCALP_V1 was removed from it (DEF-137 had hidden the Save button; fixed and depl
   only act on their own strategy state, so the PAPER VPS does not touch the Mac's trades.
 - **Resources (11:15, strategies running, market open):** app about 455 MB RSS, 0.8 GB used of 7.9 GB,
   load 0.07 on 2 vCPU.
-- **Updates** are by hand until phase 3: build the UI on a Mac, rsync `backend/` and `frontend/build`,
-  `systemctl restart scalp`.
+- **Updates** are by hand until the pilot moves onto the installer (section 10a): build the UI on a
+  Mac, rsync `backend/` and `frontend/build`, `systemctl restart scalp`.
 
 **Still to do in the pilot:**
 1. Dhivakar sets the VPS strategy modes and lots to match his Mac (PAPER), with Telegram off on the VPS
@@ -192,8 +196,8 @@ docker rm -f scalp-vps
 | Licence | Tied to one machine (macOS IOPlatformUUID, Windows MachineGuid, Linux `/etc/machine-id`); a copied licence shows "bound to another machine" | The licence moves to the VPS; the Mac copy becomes invalid | `backend/app/license/machine_id.py`, `license_client.py` |
 | Fleet membership | Anbu adds every machine (DEF-121) | Add the VPS as a new machine | Fleet Monitor |
 | Kite login | Redirect to `/zerodha/callback`, published by **Tailscale Funnel**, which the **desktop shell** sets up at each launch (TS_FUNNEL_SCOPE_20261017). Backend `funnel_guard.py` lets only that path through Funnel | The installer must set up Funnel itself (`tailscale funnel` for `/zerodha/callback` only), and the user's Kite redirect URL must change to the VPS's `*.ts.net` name | `desktop/src-tauri/src/runtime.rs`, `backend/app/utils/funnel_guard.py`, `backend/app/api/zerodha_routes.py` |
-| Updates | Desktop: Tauri updater (download, verify, install, relaunch). Browser: advisory banner only | No installed updates at all; needs phase 3 | `frontend/src/components/UpdateBanner.jsx` |
-| Restart App | Desktop: Tauri relaunch. Browser: `POST /api/system/restart` starts a relauncher (`Popen`, new session), then `os._exit(0)` | Under systemd, the relauncher is in the service's cgroup and is killed when the main process exits, and `Restart=always` would start a second copy. Needs phase 2 | `backend/app/api/system_restart_routes.py`, `frontend/src/components/RestartAppButton.jsx` |
+| Updates | Desktop: Tauri updater (download, verify, install, relaunch). Browser: advisory banner only | Built (phase 3, section 10a): the banner shows **Update & Restart**; `scalp-update` on the server | `frontend/src/components/UpdateBanner.jsx` |
+| Restart App | Desktop: Tauri relaunch. Browser: `POST /api/system/restart` starts a relauncher (`Popen`, new session), then `os._exit(0)` | Under systemd, the relauncher is in the service's cgroup and is killed when the main process exits, and `Restart=always` would start a second copy. Built (phase 2): under `SCALP_SUPERVISED=systemd` it only exits and systemd starts it again | `backend/app/api/system_restart_routes.py`, `frontend/src/components/RestartAppButton.jsx` |
 | Crash restart | Desktop shell watchdog (WATCHDOG_RESTART_20261126) | systemd `Restart=on-failure` | `desktop/src-tauri/src/runtime.rs` |
 | Open files limit | Raised at boot to min(hard, 8192) | Works (tested) | `backend/main.py` (FD_SOFT_LIMIT) |
 | Old Dockerfile | Port 8000, `python:3.10-slim`, uvicorn on `0.0.0.0` | Out of date; do not use. Use `docs/vps/Dockerfile` as the reference | `backend/Dockerfile` |
@@ -230,10 +234,10 @@ Differences from the desktop app: the update banner only says an update exists; 
 - Phone access the same as today.
 
 **Harder or different:**
-- No one-click updates until phase 3.
+- Updates are one click in the browser banner (section 10a), but take 1–3 minutes with the app down.
 - A browser window instead of the app until phase 4.
 - Kite redirect URL changes once.
-- Someone must look after a Linux server (auto-start, security updates, backups) until phase 1 automates it.
+- Someone must look after a Linux server. The installer sets up auto-start, security updates and the firewall; backups wait for phase 6.
 - Moving over takes one careful session (section 11).
 - Costs more than a small droplet (KVM 2 ≈ $9–15/month).
 
@@ -255,21 +259,53 @@ Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--ro
 - **Measure:** RAM/CPU through a full day, tick latency vs Anbu's Mac, reconnects, `/health` uptime, order round-trip without a relay.
 - **Exit:** a written go/no-go in this file.
 
-### Phase 1: Installer
+### Phase 1: Installer — built (10a)
 - One command (`curl … | bash` or a downloaded script): creates user `scalp`, installs Python 3.10 + venv, unpacks a release (backend + built frontend), writes the systemd unit, installs Tailscale and sets up Funnel for the callback only, `ufw` (allow SSH, deny 47321 publicly), `unattended-upgrades`, timezone Asia/Kolkata, time sync.
 - Idempotent; a re-run repairs. `--uninstall`.
 - Release artifact: a Linux tarball added to the release pipeline (`deploy-scalp.command`), next to arm/intel/win.
 
-### Phase 2: Restart under systemd
+### Phase 2: Restart under systemd — built (10a)
 - Detect systemd (`INVOCATION_ID` env or an explicit `SCALP_SUPERVISED=systemd`).
 - In that mode `/api/system/restart` starts no relauncher; it exits and systemd starts a fresh copy (`Restart=always` or a non-zero exit code with `Restart=on-failure`).
 - Test: the restart handler picks the right path in each mode; boot-id changes after restart.
 
-### Phase 3: Updates on a VPS
+### Phase 3: Updates on a VPS — built (10a)
 - An "Install update" button in the browser update banner when the backend says it is supervised.
 - Backend downloads the Linux release, checks its signature/sha, unpacks beside the current one, switches a `current` symlink, exits; systemd starts the new version. Keeps the previous version for rollback.
 - Keeps the market-hours warning (installing during market hours is the user's call, as today).
 - Test: bad signature refused; failed boot rolls back to the previous version.
+
+### 10a. What phases 1–3 built (VPS_UPDATER_20261208, TD-171)
+
+- **Release package.** CI job `build-linux` (marker `[linux]`; `deploy-scalp.command` asks
+  "Also build the Linux (VPS) package?") packs `Scalp-v<v>-linux-x86_64.tar.gz` (backend from git,
+  built UI, `vps/`), boots it once on Python 3.10, signs it with the **same key as the desktop
+  updater** and publishes it to `scalp-releases` with `latest-linux-x86_64.json`,
+  `install-scalp-vps.sh` and `scalp_vps_update.py`. Built by `vps/build_linux_release.sh`.
+- **Installer** `vps/install-scalp-vps.sh` (as root; re-run repairs):
+  `curl -fsSL https://github.com/anbu101/scalp-releases/releases/latest/download/install-scalp-vps.sh | sudo bash`.
+  Python 3.10, user `scalp`, Asia/Kolkata, unattended security updates with **no auto-reboot**,
+  `ufw` (SSH open, 47321 on `tailscale0` only), key-only SSH when a key is present, Tailscale
+  (refuses an exit node) + Funnel for `/zerodha/callback` only, the systemd units, `scalp-update`.
+  It moves a hand-made `/home/scalp/app` + `venv` aside as `*.legacy-YYYYMMDD` (data in
+  `~/.scalp-app` is kept). Options: `--version`, `--no-harden`, `--no-tailscale`, `--uninstall`.
+- **Layout.** `/home/scalp/releases/<v>/` (each with `venv` → a shared `venvs/<hash>`, rebuilt only
+  when requirements change), `/home/scalp/current` → the running one. `scalp.service` runs
+  `current/venv/bin/python backend/main.py` with `SCALP_SUPERVISED=systemd`, `Restart=always`.
+- **Updater** `vps/scalp_vps_update.py` (`scalp-update check|status|install|rollback`): downloads,
+  checks the signature (refuses anything unsigned, tampered or from outside `scalp-releases`),
+  unpacks safely beside the running version, builds or reuses the venv, switches `current`,
+  restarts, waits for `/health` and the new version (4 min), and **switches back** if it does not
+  come up. Keeps the current and previous versions.
+- **From the UI.** The banner calls `GET /api/vps/update`; **Update & Restart** (two taps, the
+  market-hours warning) posts `/api/vps/update/install`, which only writes
+  `~/.scalp-app/vps/update-request.json`. systemd's `scalp-updater.path` starts the updater as
+  user `scalp`; the page shows the steps and reloads on the new version. Log:
+  `~/.scalp-app/vps/update.log`.
+- **DEF-139.** Run from source, the app read no version (`/system/version` gave null), so a VPS
+  could not tell it was out of date. It now reads `backend/app/version_stamp.txt`.
+- Tests: `vps/test_vps_update.py` (TC-VPS-0001…0015), `backend/app/api/test_vps_update_routes.py`
+  (TC-VPS-0101…0110).
 
 ### Phase 4: Desktop "Remote mode" + one-engine guard
 - Settings in the desktop app: "Run on this computer" (today) or "Connect to my server" (VPS address).

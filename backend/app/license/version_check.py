@@ -118,6 +118,9 @@ def _read_current_version() -> str | None:
     stamp_candidates = []
     try:
         stamp_candidates.append(Path(__file__).resolve().parent / "version_stamp.txt")
+        # ── VPS_UPDATER_20261208 ── (DEF-139) a source run (Linux VPS) has the stamp in
+        # backend/app/, one level up from this module; without this it read None.
+        stamp_candidates.append(Path(__file__).resolve().parents[1] / "version_stamp.txt")
     except Exception:
         pass
     meipass = getattr(sys, "_MEIPASS", None)
