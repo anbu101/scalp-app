@@ -162,8 +162,8 @@ def atr_series(bars: Sequence, period: int) -> List[Optional[float]]:
 # parity by construction, not by porting.
 SESSION_OPEN_MINUTE = 9 * 60 + 15
 SESSION_CLOSE_MINUTE = 15 * 60 + 30
-FLIP_GUARD_START_DEFAULT = "09:30"
-FLIP_GUARD_END_DEFAULT = "10:00"
+FLIP_GUARD_START_DEFAULT = "09:25"   # ── VET_FG_LIVE_20261209 ── (was 09:30)
+FLIP_GUARD_END_DEFAULT = "11:00"     # ── VET_FG_LIVE_20261209 ── (was 10:00)
 _IST_OFFSET_S = 19800
 
 

@@ -5,33 +5,33 @@ Open the file named here first. Line numbers are hints: `grep -n` to confirm, th
 
 ## Strategies — live · backtest · SL/ST/BT lines · panel (F/strategies/<id>/) · test suites
 Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core = fleet-wide live changes cover it.
-- **Icarus IC_V2** (+Indica IC_V1) core — E/ic/ (ic_group_manager, ic_live_core, ic_runtime) · B/ic/backtest_ic_runner.py QW:324 · SL:496–562 ST:2965–3174 BT:4464–4695 · ICPanel.jsx · tests E/ic 19, B/ic 4
-- **Timberwolf TMA_V2** core — E/tma2/ (tma2_live_core, tma2_selection_loop, tma2_trade_manager) · B/tma/backtest_tma_v2_runner.py QW:280 · SL:839–866 ST:2621–2765 BT:4004–4250 · TMA2Panel.jsx · tests E/tma2 9, B/tma 5
-- **Tigris TSG_V1** core — E/tsg/ (tsg_live_core, tsg_manager, tsg_runtime) · B/tsg/backtest_tsg_runner.py QW:295 · SL:874–895 ST:2867–2963 BT:4696–4759 · TSGV1Panel.jsx A/tsg_v1_state_routes.py · tests E/tsg 5, B/tsg 1
-- **Velvet VET_V1** core — E/vet/ (vet_live_core, vet_manager, vet_selection_loop) · B/vet/backtest_vet_runner.py QW:487 · SL:786–837 ST:2488–2620 BT:5444–5549 · VETPanel.jsx · tests E/vet 12, B/vet 11
-- **Ember EMC_V1** — E/emc/ · B/emc/backtest_emc_runner.py QW:404 · SL:733–754 ST:2453–2487 BT:4973–5086 · EMCPanel.jsx · tests E/emc 1, B/emc 1
-- **Tripwire LVB_V1** — E/lvb/ · SL:759–761 ST:2438–2452 · F/pages/LevelBreak.jsx A/lvb_routes.py · tests E/lvb 1
-- **Outrider ORB_V1** — E/orb/ · B/orb/backtest_orb_runner.py QW:434 · SL:693–721 ST:2397–2437 BT:5211–5293 · ORBPanel.jsx · tests E/orb 2, B/orb 1
-- **Breaker BRK_V1** — E/brk/ · B/brk/backtest_brk_runner.py QW:374 · SL:639–674 ST:2351–2396 BT:4824–4888 · BRKPanel.jsx A/brk_v1_state_routes.py · tests E/brk 2, B/brk 1
-- **Harbor HA_V1** — E/ha_options/ · B/ha/backtest_ha_runner.py QW:248 · SL:246–284 ST:2018–2212 BT:3815–3875 · HAPanel.jsx
-- **Bobbin BB_V1** — E/bb_options/ · B/bb/backtest_bb_runner.py QW:217 · SL:199–221 ST:1743–1935 · BBPanel.jsx
-- **Baobab BB_V2** — E/bb_v2/ · B/bb/backtest_bb_runner.py QW:217 · SL:226–241 ST:1936–2017 · BBV2Panel.jsx
-- **Glacier GC_V1** — E/gc/ · B/gc/backtest_gc_runner.py QW:309 · BT:4760–4823 · A/gc_v1_state_routes.py · tests E/gc 1, B/gc 1
-- **Tomahawk TMA_V1** — E/tma/ · B/tma/backtest_tma_runner.py QW:269 · SL:578–599 ST:2213–2350 BT:3876–4003 · TMAPanel.jsx · tests E/tma 3, B/tma 1
-- **Scala SCALP_V1** — backend/app/marketdata/zerodha_tick_engine.py + E/scalp_common/ · SL:92–194 ST:1566–1742 BT:3632–3730 · ScalpPanel.jsx A/scalp_v1_state.py
-- **Scenic SCALP_V3** — E/scalp_v3/ · B/runner/backtest_hedge_runner.py QW:228 · SL:320–365 ST:2766–2866 BT:3737–3779 · ScalpV3Panel.jsx
-- **Scribe SCALP_V5** — E/scalpv5/ · B/scalpv5/backtest_scalpv5_runner.py QW:236 · SL:392–433 ST:3175–3274 BT:3781–3814 · ScalpV5Panel.jsx
+- **Icarus IC_V2** (+Indica IC_V1) core — E/ic/ (ic_group_manager, ic_live_core, ic_runtime) · B/ic/backtest_ic_runner.py QW:324 · SL:496–562 ST:2966–3175 BT:4465–4696 · ICPanel.jsx · tests E/ic 19, B/ic 4
+- **Timberwolf TMA_V2** core — E/tma2/ (tma2_live_core, tma2_selection_loop, tma2_trade_manager) · B/tma/backtest_tma_v2_runner.py QW:280 · SL:842–869 ST:2622–2766 BT:4005–4251 · TMA2Panel.jsx · tests E/tma2 9, B/tma 5
+- **Tigris TSG_V1** core — E/tsg/ (tsg_live_core, tsg_manager, tsg_runtime) · B/tsg/backtest_tsg_runner.py QW:295 · SL:877–898 ST:2868–2964 BT:4697–4760 · TSGV1Panel.jsx A/tsg_v1_state_routes.py · tests E/tsg 5, B/tsg 1
+- **Velvet VET_V1** core — E/vet/ (vet_live_core, vet_manager, vet_selection_loop) · B/vet/backtest_vet_runner.py QW:487 · SL:786–840 ST:2489–2621 BT:5445–5550 · VETPanel.jsx · tests E/vet 13, B/vet 11
+- **Ember EMC_V1** — E/emc/ · B/emc/backtest_emc_runner.py QW:404 · SL:733–754 ST:2454–2488 BT:4974–5087 · EMCPanel.jsx · tests E/emc 1, B/emc 1
+- **Tripwire LVB_V1** — E/lvb/ · SL:759–761 ST:2439–2453 · F/pages/LevelBreak.jsx A/lvb_routes.py · tests E/lvb 1
+- **Outrider ORB_V1** — E/orb/ · B/orb/backtest_orb_runner.py QW:434 · SL:693–721 ST:2398–2438 BT:5212–5294 · ORBPanel.jsx · tests E/orb 2, B/orb 1
+- **Breaker BRK_V1** — E/brk/ · B/brk/backtest_brk_runner.py QW:374 · SL:639–674 ST:2352–2397 BT:4825–4889 · BRKPanel.jsx A/brk_v1_state_routes.py · tests E/brk 2, B/brk 1
+- **Harbor HA_V1** — E/ha_options/ · B/ha/backtest_ha_runner.py QW:248 · SL:246–284 ST:2019–2213 BT:3816–3876 · HAPanel.jsx
+- **Bobbin BB_V1** — E/bb_options/ · B/bb/backtest_bb_runner.py QW:217 · SL:199–221 ST:1744–1936 · BBPanel.jsx
+- **Baobab BB_V2** — E/bb_v2/ · B/bb/backtest_bb_runner.py QW:217 · SL:226–241 ST:1937–2018 · BBV2Panel.jsx
+- **Glacier GC_V1** — E/gc/ · B/gc/backtest_gc_runner.py QW:309 · BT:4761–4824 · A/gc_v1_state_routes.py · tests E/gc 1, B/gc 1
+- **Tomahawk TMA_V1** — E/tma/ · B/tma/backtest_tma_runner.py QW:269 · SL:578–599 ST:2214–2351 BT:3877–4004 · TMAPanel.jsx · tests E/tma 3, B/tma 1
+- **Scala SCALP_V1** — backend/app/marketdata/zerodha_tick_engine.py + E/scalp_common/ · SL:92–194 ST:1567–1743 BT:3633–3731 · ScalpPanel.jsx A/scalp_v1_state.py
+- **Scenic SCALP_V3** — E/scalp_v3/ · B/runner/backtest_hedge_runner.py QW:228 · SL:320–365 ST:2767–2867 BT:3738–3780 · ScalpV3Panel.jsx
+- **Scribe SCALP_V5** — E/scalpv5/ · B/scalpv5/backtest_scalpv5_runner.py QW:236 · SL:392–433 ST:3176–3275 BT:3782–3815 · ScalpV5Panel.jsx
 - **TVX_V1** (TradingView alerts, paper) — E/tvx/ · F/pages/TvAlerts.jsx A/tvx_routes.py · tests E/tvx 1
-- Backtest-only: CBO_V1 B/cbo/backtest_cbo_runner.py BT:5294–5443 · Fissure FVG_V1 B/fvg/backtest_fvg_runner.py BT:5129–5210 · Ionic IC_V3 B/ic3/backtest_ic3_runner.py BT:5087–5128 · ORV_V1 B/orv/backtest_orv_runner.py · Sabre STFC_V1 B/stfc/backtest_stfc_runner.py BT:4889–4972 · VAP_V1 B/vap/backtest_vap_runner.py BT:4251–4463
+- Backtest-only: CBO_V1 B/cbo/backtest_cbo_runner.py BT:5295–5444 · Fissure FVG_V1 B/fvg/backtest_fvg_runner.py BT:5130–5211 · Ionic IC_V3 B/ic3/backtest_ic3_runner.py BT:5088–5129 · ORV_V1 B/orv/backtest_orv_runner.py · Sabre STFC_V1 B/stfc/backtest_stfc_runner.py BT:4890–4973 · VAP_V1 B/vap/backtest_vap_runner.py BT:4252–4464
 - SCALP_V1 backtest = fall-through B/runner/backtest_runner.py QW:503.
 - Shared engine folders: E/pst/. Codenames: F/strategies/displayNames.js = backend/app/config/strategy_display.py; docs use codenames only.
 
 ## Dual tree
 - `backend/` ↔ `desktop/src-tauri/backend/`, `frontend/` ↔ `desktop/src-tauri/frontend/`: the copies are git-ignored, re-synced by `./desktop/build-scalp.sh frontend|backend|both`. Edit the source; apply scripts also write the copy when it exists (`BUILD_COPIES`).
 
-## Tests — 198 backend scripts (exit code) + 24 pytest files
+## Tests — 199 backend scripts (exit code) + 24 pytest files
 - Failures + summary only: `python3 scripts/run_suites.py PATH...` — runs each suite its own way: scripts from backend/; pytest files (E/ic, backend/app/config, backend/app/db, backend/app/execution) via `-m pytest` from their folder; 2 BRK suites from the root. A pytest file run as a plain script exits 0 untested.
-- 259 suites (under backend/app/ unless shown): api/ 20 · backtest/ 61 · db/ 3 · engine/ 68 · execution/ 21 · jobs/ 4 · license/ 4 · marketdata/ 5 · parity/ 9 · tests/ 4 · utils/ 6 · frontend/uitest/ 15 · license_server/ 8 · scripts/ 7 · vps/ 4 · 20 more in 13 small folders
+- 260 suites (under backend/app/ unless shown): api/ 20 · backtest/ 61 · db/ 3 · engine/ 69 · execution/ 21 · jobs/ 4 · license/ 4 · marketdata/ 5 · parity/ 9 · tests/ 4 · utils/ 6 · frontend/uitest/ 15 · license_server/ 8 · scripts/ 7 · vps/ 4 · 20 more in 13 small folders
 - Fleet, one fake Kite account: `python3 scripts/run_suites.py E/test_fleet_adversarial.py E/test_fleet_live.py E/test_safety_layers.py`
 - Before a release: `python3 scripts/run_suites.py backend/app/execution/test_execution_router_contract.py` (E/ B/ A/ J/ prefixes work).
 - UI (Playwright, app closed): `cd frontend && CI=false npm run build && PYTHONPATH=../backend python3 uitest/test_ui_<name>.py` (frontend/uitest/README.md).

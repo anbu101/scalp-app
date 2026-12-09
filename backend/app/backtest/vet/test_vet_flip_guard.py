@@ -137,8 +137,8 @@ except ValueError:
 chk("TC-VET-0356 off / missing → (None, None)",
     flip_guard_window_from_cfg({}) == (None, None)
     and flip_guard_window_from_cfg({"flip_guard_enabled": False, "flip_guard_start": "x"}) == (None, None))
-chk("TC-VET-0356 on, defaults → 09:30–10:00",
-    flip_guard_window_from_cfg({"flip_guard_enabled": True}) == ((570, 600), None))
+chk("TC-VET-0356 on, defaults → 09:25–11:00",   # ── VET_FG_LIVE_20261209 ── (was 09:30–10:00)
+    flip_guard_window_from_cfg({"flip_guard_enabled": True}) == ((565, 660), None))
 chk("TC-VET-0356 on, 09:25 / 10:15 → (565, 615)",
     flip_guard_window_from_cfg({"flip_guard_enabled": True, "flip_guard_start": "09:25",
                                 "flip_guard_end": "10:15"}) == ((565, 615), None))
@@ -225,7 +225,7 @@ in_window_base = [t for t in base["trades"] if 570 + 4 <= ist_min(t.entry_ts) < 
 chk("TC-VET-0357 (fixture) the chop corpus does flip inside 09:30–10:00 without the guard",
     len(in_window_base) > 0, len(in_window_base))
 
-on = go(flip_guard_enabled=True)
+on = go(flip_guard_enabled=True, flip_guard_start="09:30", flip_guard_end="10:00")   # ── VET_FG_LIVE_20261209 ── explicit: the default is now 09:25–11:00
 ons = on["summary"]
 dg = ons["diag_vet"]
 in_window_on = [t for t in on["trades"] if 570 + 4 <= ist_min(t.entry_ts) < 600 + 4]

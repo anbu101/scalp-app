@@ -248,10 +248,11 @@ const DEFAULT_VET_CONFIG = {
   max_trades_per_day: 0,
   quantity: { lot_size: 65, lots: 10 },
   dte_lot_mult: {},   // ── VET_DTE_LIVE_20261005 ── off
-  // ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163), off in the sealed config
-  flip_guard_enabled: false,
-  flip_guard_start: "09:30",
-  flip_guard_end: "10:00",
+  // ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163)
+  // ── VET_FG_LIVE_20261209 ── on 09:25–11:00 by default (Bible Edition 3; was off 09:30–10:00)
+  flip_guard_enabled: true,
+  flip_guard_start: "09:25",
+  flip_guard_end: "11:00",
 };
 // ── VET_FLIP_GUARD_20261207 ── same rule as the backend (vet_v1_engine.flip_guard_window_from_cfg):
 // HH:MM, start < end, both inside the 09:15–15:30 session. "" = valid.
@@ -2569,7 +2570,7 @@ function AdminSettings() {
                     style={{ maxWidth: 90 }} />
                 </Field>
                 {/* ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163) */}
-                <Field label="Opening flip guard" helper="Off in the sealed config. On: a flip signal on a 5-minute bar that STARTS inside the window is ignored and the position held before it carries on; from the window's end VET follows the signal again (it may flip right then). Exits to flat are never held. Study 7 Dec 2026 (2020–Aug 2026, 10 lots, 09:30–10:00): net ₹72.1L vs ₹66.0L, max DD ₹6.9L vs ₹7.9L, better in 6 of 7 years — but the window was found on that same history, so expect less live. Changing it mid-session applies from the next bar.">
+                <Field label="Opening flip guard" helper="On by default, 09:25 to 11:00 (Bible Edition 3). A flip signal on a 5-minute bar that STARTS inside the window is ignored and the position held before it carries on; from the window's end VET follows the signal again (it may flip right then). Exits to flat are never held. Study 7–8 Dec 2026 (2020–Aug 2026, 10 lots): net ₹121.6L vs ₹92.5L with the guard off, max DD ₹4.7L vs ₹6.8L — but the window was found on that same history, so expect less live. Changing it mid-session applies from the next 5-minute bar: today's bars are re-read with the new window, as a restart would.">
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <Select value={vetConfig.flip_guard_enabled ? "ON" : "OFF"}
                       onChange={(e) => updateVET(["flip_guard_enabled"], e.target.value === "ON")}
@@ -2577,11 +2578,11 @@ function AdminSettings() {
                       <option value="OFF">Off</option>
                       <option value="ON">On</option>
                     </Select>
-                    <Input value={vetConfig.flip_guard_start ?? "09:30"} disabled={!vetConfig.flip_guard_enabled}
+                    <Input value={vetConfig.flip_guard_start ?? "09:25"} disabled={!vetConfig.flip_guard_enabled}
                       onChange={(e) => updateVET(["flip_guard_start"], e.target.value)}
                       style={{ maxWidth: 80 }} />
                     <span style={{ opacity: 0.7 }}>to</span>
-                    <Input value={vetConfig.flip_guard_end ?? "10:00"} disabled={!vetConfig.flip_guard_enabled}
+                    <Input value={vetConfig.flip_guard_end ?? "11:00"} disabled={!vetConfig.flip_guard_enabled}
                       onChange={(e) => updateVET(["flip_guard_end"], e.target.value)}
                       style={{ maxWidth: 80 }} />
                   </div>

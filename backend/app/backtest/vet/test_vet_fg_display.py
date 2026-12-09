@@ -76,7 +76,7 @@ o = json.loads(r.stdout)
 # ── TC-VET-0370 ──
 chk("TC-VET-0370 on → 09:15–09:45", o["lab_on"] == "09:15–09:45", o["lab_on"])
 chk("TC-VET-0370 off / old config → empty", o["lab_off"] == "" and o["lab_old"] == "", (o["lab_off"], o["lab_old"]))
-chk("TC-VET-0370 missing end → default 10:00", o["lab_default"] == "09:20–10:00", o["lab_default"])
+chk("TC-VET-0370 missing end → default 11:00", o["lab_default"] == "09:20–11:00", o["lab_default"])   # ── VET_FG_LIVE_20261209 ──
 
 # ── TC-VET-0371 ──
 chk("TC-VET-0371 Queue params end with FG 09:15–09:45 when on", o["q_on"].endswith(" · FG 09:15–09:45"), o["q_on"])

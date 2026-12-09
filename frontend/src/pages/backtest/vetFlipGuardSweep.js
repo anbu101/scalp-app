@@ -5,8 +5,8 @@
 // 09:15–15:30, start inclusive, end exclusive.
 export const FG_OPEN = 555;     // 09:15
 export const FG_CLOSE = 930;    // 15:30
-export const FG_START_DEFAULT = "09:30";
-export const FG_END_DEFAULT = "10:00";
+export const FG_START_DEFAULT = "09:25";   // ── VET_FG_LIVE_20261209 ── (was 09:30)
+export const FG_END_DEFAULT = "11:00";     // ── VET_FG_LIVE_20261209 ── (was 10:00)
 
 // "9:30" / "09:30" → 570; anything else → null
 export function fgMinutes(t) {

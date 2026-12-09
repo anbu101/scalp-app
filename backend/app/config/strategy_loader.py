@@ -795,12 +795,15 @@ DEFAULT_STRATEGY_CONFIGS = {
         "ema_fast2": 20,
         "warmup_sessions": 10,      # MUST equal the backtest's or signals
                                     # diverge silently at each day's start
-        # ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163), OFF in the
-        # sealed config: flips on 5m bars STARTING in [start, end) IST are held;
-        # from `end` VET follows the engine again. Same keys as the backtest.
-        "flip_guard_enabled": False,
-        "flip_guard_start": "09:30",
-        "flip_guard_end": "10:00",
+        # ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163): flips on 5m
+        # bars STARTING in [start, end) IST are held; from `end` VET follows the
+        # engine again. Same keys as the backtest.
+        # ── VET_FG_LIVE_20261209 ── ON 09:25–11:00 by default (Bible Edition 3
+        # seal; was OFF 09:30–10:00). A saved VET_V1.json that has these keys
+        # keeps its own values; one without them picks this default up.
+        "flip_guard_enabled": True,
+        "flip_guard_start": "09:25",
+        "flip_guard_end": "11:00",
 
         # ── expression: the four modes live here ──
         "leg_action": "SELL",       # BUY | SELL   ── VET_SELL_SEAL_20261016 ── (was BUY)

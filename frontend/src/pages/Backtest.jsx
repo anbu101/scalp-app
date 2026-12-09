@@ -1744,10 +1744,11 @@ export default function Backtest() {
   const [vetExitTime, setVetExitTime] = useState(vetSaved.exitTime ?? "15:15");
   const [vetEntryCutoff, setVetEntryCutoff] = useState(vetSaved.entryCutoff ?? "15:30");
   const [vetMaxTrades, setVetMaxTrades] = useState(vetSaved.maxTrades ?? 0);
-  // ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163), off by default
-  const [vetFlipGuard, setVetFlipGuard] = useState(vetSaved.flipGuard ?? false);
-  const [vetFlipStart, setVetFlipStart] = useState(vetSaved.flipStart ?? "09:30");
-  const [vetFlipEnd, setVetFlipEnd] = useState(vetSaved.flipEnd ?? "10:00");
+  // ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163)
+  // ── VET_FG_LIVE_20261209 ── on 09:25–11:00 unless this form saved another choice
+  const [vetFlipGuard, setVetFlipGuard] = useState(vetSaved.flipGuard ?? true);
+  const [vetFlipStart, setVetFlipStart] = useState(vetSaved.flipStart ?? "09:25");
+  const [vetFlipEnd, setVetFlipEnd] = useState(vetSaved.flipEnd ?? "11:00");
   const [vetDayCap, setVetDayCap] = useState(vetSaved.dayCap ?? 0);   // ── DAILY_MTM_CAP ──
   const [vetReenterForced, setVetReenterForced] = useState(vetSaved.reenterForced ?? true);
   const [vetReenterSltp, setVetReenterSltp] = useState(vetSaved.reenterSltp ?? false);
@@ -2540,8 +2541,8 @@ export default function Backtest() {
         entry_cutoff_time: vetEntryCutoff,
         max_trades_per_day: Number(vetMaxTrades) || 0,
         flip_guard_enabled: !!vetFlipGuard,          // ── VET_FLIP_GUARD_20261207 ──
-        flip_guard_start: String(vetFlipStart || "09:30").trim(),
-        flip_guard_end: String(vetFlipEnd || "10:00").trim(),
+        flip_guard_start: String(vetFlipStart || "09:25").trim(),   // ── VET_FG_LIVE_20261209 ──
+        flip_guard_end: String(vetFlipEnd || "11:00").trim(),
         max_daily_mtm_loss: Math.abs(Number(vetDayCap) || 0),
         reenter_after_forced_exit: !!vetReenterForced,
         reenter_after_sltp: !!vetReenterSltp,
@@ -5510,7 +5511,7 @@ export default function Backtest() {
                   <input type="checkbox" checked={vetStartState} onChange={(e) => setVetStartState(e.target.checked)} /> Enter an already-open trend at range start
                 </label>
                 {/* ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163) */}
-                <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }} title="OFF (default) = the sealed engine. ON: a flip signal on a bar that STARTS inside the window is ignored and the position held before it carries on; from the window's end the run follows the signal again (it may flip right then). Exits to flat are never held. An invalid window aborts the run. Read flip_guard_held_edges in the run diag. Study 7 Dec 2026 (2020–Aug 2026, 10 lots, 09:30–10:00): net ₹72.1L vs ₹66.0L, max DD ₹6.9L vs ₹7.9L.">
+                <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }} title="ON 09:25–11:00 by default (Bible Edition 3); OFF = the engine unguarded. ON: a flip signal on a bar that STARTS inside the window is ignored and the position held before it carries on; from the window's end the run follows the signal again (it may flip right then). Exits to flat are never held. An invalid window aborts the run. Read flip_guard_held_edges in the run diag. Study 7–8 Dec 2026 (2020–Aug 2026, 10 lots): 09:25–11:00 net ₹121.6L vs ₹92.5L off, max DD ₹4.7L vs ₹6.8L.">
                   <input type="checkbox" checked={vetFlipGuard} onChange={(e) => setVetFlipGuard(e.target.checked)} /> Opening flip guard
                   <input type="text" style={{ ...inputStyle, width: 64 }} value={vetFlipStart} disabled={!vetFlipGuard} onChange={(e) => setVetFlipStart(e.target.value)} />
                   to

@@ -144,6 +144,46 @@ class VetLiveSignalEngine:
         self._states_cache: List = []
         self.gap_closes = 0                   # ── VET_GAP_CLOSE_20261102 ──
 
+    # ── VET_FG_LIVE_20261209 BEGIN ── follow a Settings change mid-session
+    def flip_guard_label(self) -> Optional[str]:
+        """'HH:MM-HH:MM' while the guard is on, else None."""
+        if not self.flip_guard_window:
+            return None
+        a, b = self.flip_guard_window
+        return "{:02d}:{:02d}-{:02d}:{:02d}".format(a // 60, a % 60, b // 60, b % 60)
+
+    def set_flip_guard(self, cfg: Optional[Dict]) -> Optional[Dict]:
+        """Apply the flip-guard keys of `cfg` (Settings as saved now).
+
+        Returns None when they mean the same window (and error) as before.
+        Otherwise the new window is in force and today's 1m candles are
+        replayed with it, so the condition chain and the prefix guard are the
+        ones a restart with the new Settings would build. Decisions from the
+        replay are discarded: the next COMPLETED 5m bar decides, as after a
+        restart. A frozen engine is not replayed (a Settings change must never
+        clear a freeze); its new window is recorded and used from the next start.
+        → {"old", "new", "error", "replayed"} ("old"/"new" are labels or None)."""
+        win, err = flip_guard_window_from_cfg(cfg or {})
+        if win == self.flip_guard_window and err == self.flip_guard_error:
+            return None
+        old = self.flip_guard_label()
+        self.flip_guard_window, self.flip_guard_error = win, err
+        replayed = False
+        if self.today_1m and not self.guard.frozen:
+            candles = list(self.today_1m)
+            gap_closes = self.gap_closes
+            self.today_1m = []
+            self.guard = PrefixGuard()
+            self._last_bar_ts = None
+            self._last_signal = None
+            self._states_cache = []
+            for c in candles:
+                self.on_minute(c)
+            self.gap_closes = gap_closes      # the replay is not a new gap
+            replayed = True
+        return {"old": old, "new": self.flip_guard_label(), "error": err, "replayed": replayed}
+    # ── VET_FG_LIVE_20261209 END ──
+
     # ── FEED_RECOVERY_20261103 BEGIN ── repair a spot-candle hole while running
     def last_candle_ts(self) -> Optional[int]:
         return int(self.today_1m[-1]["ts"]) if self.today_1m else None

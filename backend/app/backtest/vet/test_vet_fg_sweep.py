@@ -6,7 +6,7 @@ against the backend's own window rule (vet_v1_engine.flip_guard_window_from_cfg)
   TC-VET-0364  window axis tokens: OFF, HH:MM-HH:MM (normalised), bad ones refused
   TC-VET-0365  start / end axis tokens: inside 09:15–15:30 only, normalised to HH:MM
   TC-VET-0366  apply(): window sets / clears the guard; start / end turn it on and
-               keep the other end from the form (or the 09:30 / 10:00 default)
+               keep the other end from the form (or the 09:25 / 11:00 default)
   TC-VET-0367  start × end grid: combos with start ≥ end are skipped and named,
                the rest kept in order
   TC-VET-0368  every config the sweep can queue is one the backend accepts, and
@@ -133,8 +133,8 @@ chk("TC-VET-0366 start axis turns it on and keeps the form's end",
     (r[2]["flip_guard_enabled"], r[2]["flip_guard_start"], r[2]["flip_guard_end"]) == (True, "09:45", "10:00"), r[2])
 chk("TC-VET-0366 end axis turns it on and keeps the form's start",
     (r[3]["flip_guard_enabled"], r[3]["flip_guard_start"], r[3]["flip_guard_end"]) == (True, "09:30", "10:30"), r[3])
-chk("TC-VET-0366 no form values → the other end defaults to 10:00 / 09:30",
-    (r[4]["flip_guard_end"], r[5]["flip_guard_start"]) == ("10:00", "09:30"), (r[4], r[5]))
+chk("TC-VET-0366 no form values → the other end defaults to 11:00 / 09:25",   # ── VET_FG_LIVE_20261209 ──
+    (r[4]["flip_guard_end"], r[5]["flip_guard_start"]) == ("11:00", "09:25"), (r[4], r[5]))
 chk("TC-VET-0366 other keys untouched", r[0]["trend_len"] == 36 and r[4]["trend_len"] == 36)
 
 # ── TC-VET-0367 ── grid drops start ≥ end ──

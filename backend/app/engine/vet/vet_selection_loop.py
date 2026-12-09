@@ -98,6 +98,37 @@ def _ist_day(ts: int) -> date:
     return datetime.utcfromtimestamp(int(ts) + IST).date()
 
 
+# ── VET_FG_LIVE_20261209 BEGIN ── the opening flip guard follows Settings
+# mid-session. It used to be read once, when the loop armed (~08:40), so a change
+# saved during the day only took effect at the next start although Settings said
+# "applies from the next bar" (DEF-146).
+def _read_vet_cfg_ex():
+    """(Settings as saved now, degraded?) — a degraded read is the in-memory default."""
+    from app.config.strategy_loader import load_strategy_config_ex
+    return load_strategy_config_ex(STRATEGY_ID)
+
+
+def sync_flip_guard(engine, read_cfg_ex=_read_vet_cfg_ex) -> Optional[Dict]:
+    """Re-read Settings and hand the flip-guard keys to the running engine.
+
+    → None when nothing changed (or Settings could not be read), else the
+    engine's change dict. A DEGRADED read is ignored: it carries the default
+    window, not the user's, so it must never switch the guard. Never raises."""
+    try:
+        cfg, degraded = read_cfg_ex()
+    except Exception as e:
+        write_audit_log(f"[VET][SIG][FLIP_GUARD] Settings re-read failed ({e!r}) — window unchanged")
+        return None
+    if degraded or not isinstance(cfg, dict):
+        return None
+    try:
+        return engine.set_flip_guard(cfg)
+    except Exception as e:
+        write_audit_log(f"[VET][SIG][FLIP_GUARD] applying the new Settings failed ({e!r})")
+        return None
+# ── VET_FG_LIVE_20261209 END ──
+
+
 # ── VET_NEAR_OBS_20261106 BEGIN ── observability: per-bar log, freeze / feed / restart alerts,
 # live spot candles kept for parity. Nothing here changes a trading decision.
 NEAR_PTS = 3.0              # a bar this close to either trend test is flagged NEAR
@@ -534,8 +565,46 @@ async def _vet_selection_loop_inner(zerodha_manager):
         except Exception as e:
             write_audit_log(f"[VET] on_minute FAILED at {ts}: {e!r}")
 
+    # ── VET_FG_LIVE_20261209 ── say a flip-guard change once, and whether the
+    # re-read bars now disagree with the position held (acted on at the next bar)
+    def _flip_guard_follow() -> None:
+        ch = sync_flip_guard(engine)
+        if not ch:
+            return
+        old, new = ch.get("old") or "off", ch.get("new") or "off"
+        msg = f"VET_V1 flip guard changed in Settings: {old} → {new}"
+        if ch.get("error"):
+            msg += f" ({ch['error']} — guard OFF)"
+        msg += (" — today's bars re-read with it; it applies from the next 5-minute bar"
+                if ch.get("replayed") else
+                (" — the signal engine is frozen today; it applies from the next start"
+                 if engine.guard.frozen else " — applies from the first 5-minute bar"))
+        write_audit_log(f"[VET][SIG][FLIP_GUARD] {msg}")
+        _alert(msg, "info")
+        if not ch.get("replayed"):
+            return
+        d = engine.decide(manager.pos["side"] if manager.pos else None)
+        sig = engine.latest_signal()
+        if sig:
+            _bar_log(sig, d, note="last bar re-read with the new flip guard")
+        if d.get("blocked") or d.get("action", HOLD) == HOLD:
+            write_audit_log("[VET][SIG][FLIP_GUARD] the re-read bars agree with the position held")
+            return
+        hhmm = (datetime.utcfromtimestamp(int(d["bar_ts"]) + IST).strftime("%H:%M")
+                if d.get("bar_ts") else "?")
+        warn = (f"VET_V1: with the new flip guard the last bar ({hhmm}, condition "
+                f"{int(d.get('condition') or 0):+d}) says {d.get('action')} {d.get('side') or ''} "
+                f"while the app is {_held()}. Velvet acts on it at the next completed 5-minute bar "
+                f"unless that bar reads otherwise.")
+        write_audit_log(f"[VET][SIG][FLIP_GUARD] {warn}")
+        _alert(warn, "warning")
+
     def _on_minute_inner(ts: int, spot_candle: Optional[dict]) -> None:
         now_min = _ist_min(ts)
+        try:
+            _flip_guard_follow()                      # ── VET_FG_LIVE_20261209 ──
+        except Exception as _fge:
+            write_audit_log(f"[VET][SIG][FLIP_GUARD] follow failed: {_fge!r}")
 
         # 0 ── VET_LIVE_CONFIRM_20261026 ── a LIVE exit that could not be
         # confirmed is re-driven every minute (nothing new is decided while it
