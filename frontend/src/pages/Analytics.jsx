@@ -401,6 +401,12 @@ function computeMetrics(allTrades) {
   const lossPnls= pnls.filter(p => p < 0);
 
   const totalPnL     = pnls.reduce((a, b) => a + b, 0);
+  // ── ANALYTICS_GROSS_PNL_20261209 ── (DEF-145) totalPnL is BEFORE charges for
+  // every strategy (= Kite's Realized P&L). Charges come per row from the
+  // backend (booked, or the Zerodha model when chargesEst) and stay apart.
+  const totalCharges = closed.reduce((a, t) => a + (safeNum(t.total_charges) || 0), 0);
+  const chargesEst   = closed.some(t => t.charges_est || t.total_charges == null);
+  const netAfterCharges = totalPnL - totalCharges;
   const wins         = winPnls.length;
   const losses       = lossPnls.length;
   const winRate      = (wins / closed.length) * 100;
@@ -479,6 +485,7 @@ function computeMetrics(allTrades) {
     openTrades:  open.length,
     wins, losses, winRate,
     totalPnL, avgWin, avgLoss, grossProfit, grossLoss,
+    totalCharges, chargesEst, netAfterCharges,   // ── ANALYTICS_GROSS_PNL_20261209 ──
     profitFactor, maxProfit, maxLoss, riskPerTrade,
     bestWinStreak: bestW, bestLossStreak: bestL, currentStreak,
     maxDrawdown: maxDD, maxDrawdownDays: maxDDDays,
@@ -1727,7 +1734,7 @@ export default function Analytics() {
               </span>
             )}
             {metrics
-              ? `${metrics.totalTrades} closed · Net P&L: ${metrics.totalPnL >= 0 ? "+" : ""}${fmtInr(metrics.totalPnL)}`
+              ? `${metrics.totalTrades} closed · P&L before charges: ${metrics.totalPnL >= 0 ? "+" : "−"}${fmtInr(metrics.totalPnL)} · after charges: ${metrics.netAfterCharges >= 0 ? "+" : "−"}${fmtInr(metrics.netAfterCharges)}`   /* ── ANALYTICS_GROSS_PNL_20261209 ── */
               : "Select a date range to analyse your performance"}
           </p>
         </div>
@@ -1751,6 +1758,9 @@ export default function Analytics() {
               Exit:        t.exit_price,
               Qty:         t.qty,
               PnL:         computePnl(t),
+              Charges:     t.total_charges ?? "",   // ── ANALYTICS_GROSS_PNL_20261209 ── booked, or modelled when Charges Est = Y
+              "Net PnL":   t.net_pnl ?? "",
+              "Charges Est": t.charges_est ? "Y" : "",
               Reason:      t.exit_reason,
               "Entry Time": t.entry_time ? fmtDateTime(t.entry_time) : "",
               "Exit Time":  t.exit_time  ? fmtDateTime(t.exit_time)  : "",
@@ -1892,9 +1902,9 @@ export default function Analytics() {
                 right={{ label: "Worst Trade", value: fmtInr(Math.abs(metrics.maxLoss)), color: C.red  }}
               />
               <KpiCard
-                label="Net P&L"
-                value={`${metrics.totalPnL >= 0 ? "+" : ""}${fmtInr(metrics.totalPnL)}`}
-                sub={`Gross +${fmtInr(metrics.grossProfit)}  /  -${fmtInr(metrics.grossLoss)}`}
+                label="P&L before charges"
+                value={`${metrics.totalPnL >= 0 ? "+" : "−"}${fmtInr(metrics.totalPnL)}`}
+                sub={`Charges ${metrics.chargesEst ? "≈" : ""}${fmtInr(metrics.totalCharges)} · After ${metrics.netAfterCharges >= 0 ? "+" : "−"}${fmtInr(metrics.netAfterCharges)}`}
                 color={metrics.totalPnL >= 0 ? C.green : C.red}
               />
             </div>

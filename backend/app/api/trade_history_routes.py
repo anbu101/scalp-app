@@ -505,14 +505,18 @@ def _query_tma_live(from_ts, to_ts, table="tma_trades", strategy_id="TMA_V1"):
         # SELL = tma legs · vet_trades already stores LONG/SHORT (2026-08-29)
         direction = ("SHORT" if d.get("direction") in ("SELL", "SHORT") else "LONG")
         entry, exitp, qty = d.get("entry_price"), d.get("exit_price"), d.get("qty")
-        npnl = d.get("net_pnl")
-        if npnl is not None:
-            pnl_value = round(float(npnl), 2)
-        elif entry is not None and exitp is not None and qty is not None:
+        # ── ANALYTICS_GROSS_PNL_20261209 ── (DEF-145) pnl_value is GROSS, as
+        # for every other strategy (and Kite's "Realized P&L"). It used to be
+        # the stored net_pnl, so Analytics mixed after-charges VET/TMA legs
+        # with before-charges IC/TSG legs. Charges + net travel separately.
+        if entry is not None and exitp is not None and qty is not None:
             sgn = -1 if direction == "SHORT" else 1
             pnl_value = round(sgn * (float(exitp) - float(entry)) * int(qty), 2)
+        elif d.get("pnl") is not None:
+            pnl_value = round(float(d["pnl"]), 2)
         else:
             pnl_value = None
+        _ch, _np = d.get("charges"), d.get("net_pnl")
         sym = d.get("tradingsymbol") or ""
         trade = {
             "trade_id":        f"{table}:{d.get('id')}",
@@ -531,6 +535,8 @@ def _query_tma_live(from_ts, to_ts, table="tma_trades", strategy_id="TMA_V1"):
             "trade_class":     d.get("direction"),   # SELL | BUY (leg role)
             "sl_order_id":     d.get("sell_gtt_id"),
             "pnl_value":       pnl_value,
+            "total_charges":   (round(float(_ch), 2) if _ch is not None else None),   # ── ANALYTICS_GROSS_PNL_20261209 ──
+            "net_pnl":         (round(float(_np), 2) if _np is not None else None),   # ── ANALYTICS_GROSS_PNL_20261209 ──
             "exit_reason":     d.get("exit_reason"),
             "entry_time":      d.get("entry_ts"),
             "exit_time":       d.get("exit_ts"),
@@ -565,4 +571,31 @@ def get_trade_history(
     to_ts:       Optional[int] = Query(None, description="Unix timestamp end (exclusive)"),
     strategy_id: Optional[str] = Query(None, description="BB_V1 | BB_V2 | HA_V1 | SCALP_V3 | SCALP_V5 | omit for all"),
 ):
-    return _query_trades(from_ts, to_ts, strategy_id)
+    return _with_charges(_query_trades(from_ts, to_ts, strategy_id))
+
+
+# ── ANALYTICS_GROSS_PNL_20261209 ── (DEF-145) every closed row carries
+# total_charges + net_pnl next to the gross pnl_value: the strategy's own
+# booked charges where it stored them, else the Zerodha charges model
+# (charges_est=True). Analytics shows gross, charges and after-charges apart.
+def _with_charges(rows):
+    from app.api.closed_recent_routes import _model_charges
+    for d in rows:
+        if d.get("state") != "CLOSED" or d.get("pnl_value") is None:
+            continue
+        if d.get("total_charges") is not None:
+            d["total_charges"] = round(float(d["total_charges"]), 2)
+            d["net_pnl"] = round(float(d["pnl_value"]) - d["total_charges"], 2)
+            d["charges_est"] = False
+            continue
+        ent, ext, qty = d.get("entry_price"), d.get("exit_price"), d.get("qty")
+        if ent is None or ext is None or not qty:
+            continue
+        short = str(d.get("trade_direction") or "LONG").upper() == "SHORT"
+        ch, ok = _model_charges(short, ent, ext, qty)
+        if not ok:
+            continue
+        d["total_charges"] = round(ch, 2)
+        d["net_pnl"] = round(float(d["pnl_value"]) - ch, 2)
+        d["charges_est"] = True
+    return rows
