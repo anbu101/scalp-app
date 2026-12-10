@@ -389,6 +389,13 @@ def _run_vet_backtest_impl(
     tf = cfg["timeframe_minutes"]
     roll_min = _hm_to_min(cfg["roll_time"], 15 * 60)
     exit_min = _hm_to_min(cfg["exit_time"], 15 * 60 + 15)
+    # ── VET_EXPIRY_EXIT_20261210 ── (DEF-147) with rollover OFF the expiring
+    # contract is closed at exit_time (capped 15:20), as the live loop does
+    # (vet_selection_loop: expiry_exit_min = min(exit_min, 15:20)), filled at
+    # the 1m print ending at that minute (the EOD sweep's rule). It used to
+    # close at roll_time (15:00, filled 15:04), ~15 minutes before live on
+    # every expiry day. Rollover ON is unchanged: it rolls at roll_time.
+    exp_exit_min = min(exit_min, 15 * 60 + 20)
     cutoff_min = _hm_to_min(cfg["entry_cutoff_time"], 15 * 60 + 30)
 
     # ── STOCK_LOT_AUTO_20260828 ── lot: explicit config > index constant > live scrip
@@ -453,6 +460,22 @@ def _run_vet_backtest_impl(
     from app.backtest.engine.dte_lots import (
         parse_dte_lot_mult as _parse_dlm, lots_for_day as _lots_for_day)
     dte_lot_mult = _parse_dlm((config_override or {}).get("dte_lot_mult"))
+    # ── VET_STRIKE_DTE_20261210 ── strike offset by CALENDAR days to expiry
+    # (TD-179). Raw key (cfg is a whitelist), same as the live config. A bad
+    # map aborts: never run plain offsets while the form says otherwise.
+    from app.backtest.engine.dte_offset import (
+        parse_offset_by_dte as _parse_obd, offset_for_dte as _off_for_dte,
+        describe as _obd_describe)
+    off_by_dte, _obd_err = _parse_obd((config_override or {}).get("atm_offset_by_dte"))
+    if not _obd_err and off_by_dte and (cfg["strike_selection"] != "atm"
+                                        or cfg["atm_offset_pct"] != 0.0):
+        _obd_err = ("it needs Strike selection = ATM ± offset and ATM offset % of "
+                    "spot = 0 (it changes the offset in strikes)")
+    if _obd_err:
+        return {"run_id": None, "aborted": True,
+                "reason": f"ATM offset by days to expiry: {_obd_err}",
+                "trades": [], "summary": _empty_summary(),
+                "config": cfg, "strategy_id": strategy_id}
 
     import os as _os
     if is_stock and not _os.path.exists(db_path):
@@ -591,6 +614,12 @@ def _run_vet_backtest_impl(
     # run's diag AND echoed config stay key-for-key identical.
     _dte_cal: List[str] = []
     _s2e = None
+    # ── VET_STRIKE_DTE_20261210 ── echoed only when set, so an OFF run's
+    # config and diag stay key-for-key identical
+    if off_by_dte:
+        cfg["atm_offset_by_dte"] = dict(off_by_dte)
+        diag["atm_offset_by_dte"] = _obd_describe(off_by_dte, cfg["atm_offset"])
+        diag["strike_offset_picks"] = {}     # offset → strike selections made with it
     if dte_lot_mult:
         cfg["dte_lot_mult"] = {str(k): v for k, v in sorted(dte_lot_mult.items())}
         diag["dte_lot_mult"] = dict(cfg["dte_lot_mult"])
@@ -894,8 +923,12 @@ def _run_vet_backtest_impl(
         else:
             ai = min(range(len(ladder)),
                      key=lambda i: abs(ladder[i][0] - spot_px))
-            ti = ai + (cfg["atm_offset"] if side == "CE"
-                       else -cfg["atm_offset"])
+            _off = cfg["atm_offset"]
+            if off_by_dte:      # ── VET_STRIKE_DTE_20261210 ── calendar days
+                _off = _off_for_dte(off_by_dte, (expiry - d).days, _off)
+                _sp = diag["strike_offset_picks"]
+                _sp[str(_off)] = _sp.get(str(_off), 0) + 1
+            ti = ai + (_off if side == "CE" else -_off)
         if not (0 <= ti < len(ladder)):
             diag["no_strike_entries"] += 1
             return None
@@ -1048,7 +1081,8 @@ def _run_vet_backtest_impl(
         if pos.expiry_date <= d:
             # roll path missed (data gap / roll_min past session) — the
             # position must NOT survive its own expiry date.
-            m = ds + roll_min * 60
+            m = (ds + roll_min * 60 if cfg["rollover_enabled"]
+                 else ds + exp_exit_min * 60 - 60)      # ── VET_EXPIRY_EXIT_20261210 ──
             px = _fill_at(pos.symbol, d, m, allow_stale=True)
             if px is None:
                 px = pos.last_mark
@@ -1153,8 +1187,14 @@ def _run_vet_backtest_impl(
                     pos.hedge_last_mark = hm
 
             # 1a. expiry-day roll boundary
-            if pos.expiry_date == d and minute_min >= roll_min:
-                px = _fill_at(pos.symbol, d, m, allow_stale=True) or mark
+            # ── VET_EXPIRY_EXIT_20261210 ── rollover OFF: the bar holding the
+            # print that ends at exit_time (15:14 for 15:15) closes the
+            # position at THAT print, whatever the timeframe; ON: roll_time.
+            _exp_at = (roll_min if cfg["rollover_enabled"] else exp_exit_min - 1)
+            if pos.expiry_date == d and minute_min >= _exp_at:
+                _xm = (m if cfg["rollover_enabled"]
+                       else min(m, _day_start_epoch(d) + exp_exit_min * 60 - 60))
+                px = _fill_at(pos.symbol, d, _xm, allow_stale=True) or mark
                 rolled = False
                 _ok_ce = "PE" if is_sell else "CE"
                 _ok_pe = "CE" if is_sell else "PE"
@@ -1199,7 +1239,7 @@ def _run_vet_backtest_impl(
                     else:
                         diag["rolls_no_next_expiry"] += 1
                 if not rolled:
-                    _emit(pos, m, px, "ROLL" if cfg["rollover_enabled"]
+                    _emit(pos, _xm, px, "ROLL" if cfg["rollover_enabled"]
                           else "EXPIRY_EXIT")
                     diag["roll_exits"] += 1
                     pos = None

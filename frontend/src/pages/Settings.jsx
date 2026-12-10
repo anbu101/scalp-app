@@ -237,10 +237,11 @@ const DEFAULT_VET_CONFIG = {
   trade_execution_mode: "PAPER",
   leg_action: "SELL",      // ── VET_SELL_SEAL_20261016 ── (was BUY)
   eod_square: false,       // carry overnight (was intraday)
-  hedge_enabled: true,     // wing ≤ ₹3 on (was off)
-  hedge_max_premium: 3,
+  hedge_enabled: true,     // wing on (was off)
+  hedge_max_premium: 4,    // ── VET_DEFAULTS_ED3_20261210 ── = the backend default (Bible Ed. 3, 10 Dec; was 5)
   trend_len: 36,
   atm_offset: -1,
+  atm_offset_by_dte: { "0": 0, "4+": -3 },   // ── VET_DEFAULTS_ED3_20261210 ── Suggested is the default (was {} = off)
   entry_cutoff: "15:00",
   exit_time: "15:15",
   sl_pct: 0,
@@ -264,6 +265,46 @@ function vetFlipGuardError(c) {
   if (a === null || b === null) return "Times must be HH:MM";
   if (!(555 <= a && a < b && b <= 930)) return "Start must be before end, both inside 09:15–15:30";
   return "";
+}
+// ── VET_STRIKE_DTE_20261210 ── ATM offset by CALENDAR days to expiry (TD-179).
+// Same rule as backend/app/backtest/engine/dte_offset.py: keys N, A-B or N+;
+// whole-strike offsets within ±10; days no key covers use the plain ATM offset.
+const VET_OFFSET_DTE_SUGGESTED = { "0": 0, "4+": -3 };
+function parseOffsetByDte(text) {
+  const out = {};
+  const parts = String(text || "").replace(/;/g, ",").split(",").map((p) => p.trim()).filter(Boolean);
+  for (const p of parts) {
+    const m = /^(\d{1,3})\s*(?:(-)\s*(\d{1,3})|(\+))?\s*:\s*([+-]?\d+(?:\.0+)?)$/.exec(p);
+    if (!m) return { map: {}, error: `"${p}" is not DAYS:OFFSET (e.g. 0:0, 1-3:-1, 4+:-3)` };
+    const a = Number(m[1]);
+    if (m[2] && Number(m[3]) < a) return { map: {}, error: `range ${m[1]}-${m[3]} runs backwards` };
+    const key = m[2] ? `${a}-${Number(m[3])}` : m[4] ? `${a}+` : String(a);
+    const off = Math.trunc(Number(m[5]));
+    if (Math.abs(off) > 10) return { map: {}, error: `offset ${off} for ${key} is beyond ±10 strikes` };
+    if (key in out) return { map: {}, error: `day ${key} is given twice` };
+    out[key] = off;
+  }
+  return { map: out, error: "" };
+}
+function fmtOffsetByDte(v) {
+  if (typeof v === "string") return v;            // an unparsed entry is shown as typed
+  if (!v || typeof v !== "object") return "";
+  const start = (k) => parseInt(k, 10);
+  return Object.keys(v).sort((a, b) => start(a) - start(b)).map((k) => `${k}:${Number(v[k])}`).join(", ");
+}
+function vetOffsetDteError(c) {
+  const v = c && c.atm_offset_by_dte;
+  if (typeof v !== "string") return "";
+  return parseOffsetByDte(v).error;
+}
+function OffsetByDteInput({ value, onCommit, style }) {
+  const [text, setText] = useState(fmtOffsetByDte(value));
+  useEffect(() => { setText(fmtOffsetByDte(value)); }, [JSON.stringify(value ?? {})]);
+  return (
+    <input type="text" value={text} placeholder="off — e.g. 0:0, 4+:-3" style={style}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => { const r = parseOffsetByDte(text); onCommit(r.error ? text : r.map); }} />
+  );
 }
 // ── VET_V1 END ──
 
@@ -1305,6 +1346,8 @@ function AdminSettings() {
   async function saveVET() {
     // ── VET_FLIP_GUARD_20261207 ── never save a window the engine would refuse
     if (vetFlipGuardError(vetConfig)) { setVetStatus("error"); setTimeout(() => setVetStatus(""), 3000); return; }
+    // ── VET_STRIKE_DTE_20261210 ── never save a days-to-expiry map the engine would ignore
+    if (vetOffsetDteError(vetConfig)) { setVetStatus("error"); setTimeout(() => setVetStatus(""), 3000); return; }
     setVetSaving(true);
     try {
       // ── VET_HEDGE_FIX_20261012 ── hedge_enabled is DERIVED from what the form
@@ -2513,7 +2556,7 @@ function AdminSettings() {
                     <option value="POSITIONAL">POSITIONAL — carry overnight</option>
                   </Select>
                 </Field>
-                <Field label="Hedge Wing Max ₹ (SELL only, 0 = naked)" helper="Protective long option of the same type & expiry, dearest REAL contract at or under this. No real wing under the cap → the entry is SKIPPED, never taken bare. Backtests priced some wings synthetically; live never does — expect fewer sell entries than the study at tight caps.">
+                <Field label="Hedge Wing Max ₹ (SELL only, 0 = naked)" helper="Protective long option of the same type & expiry, dearest REAL contract at or under this. No real wing under the cap → the entry is SKIPPED, never taken bare. Default ₹4 (Bible Edition 3, 10 Dec; was ₹5). Backtests priced some wings synthetically; live never does — expect fewer sell entries than the study at tight caps.">
                   <Input type="number" min="0" step="0.5"
                     disabled={vetConfig.leg_action !== "SELL"}
                     value={vetConfig.hedge_max_premium}
@@ -2596,6 +2639,29 @@ function AdminSettings() {
                   <Input type="number" value={vetConfig.atm_offset}
                     onChange={(e) => updateVET(["atm_offset"], Number(e.target.value))}
                     style={{ maxWidth: 90 }} />
+                </Field>
+                {/* ── VET_STRIKE_DTE_20261210 ── ATM offset by calendar days to expiry (TD-179) */}
+                <Field label="ATM offset by days to expiry"
+                  helper={"Default 0:0, 4+:−3 (Bible Edition 3, 10 Dec). Blank or Off = the ATM Offset above every day. DAYS:OFFSET, days = CALENDAR days from today to the expiry of the contract entered (Friday before a Tuesday expiry = 4). Keys N, A-B or N+; days not listed use the ATM Offset above. Suggested (10 Dec study, with ATM Offset −1): 0:0, 4+:−3 → ATM on expiry day, −1 at 1–3 days, −3 at 4+ days; with the ₹4 wing ₹134.3L / ₹4.23L drawdown at 10 lots vs ₹122.8L / ₹4.52L without it, about ₹1.5–2.5k more margin per lot on 4+ day entries. Applies to the next entry, also mid-session; an open position keeps its strike."}
+                  error={vetOffsetDteError(vetConfig) ? `${vetOffsetDteError(vetConfig)} — not saved` : ""}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <OffsetByDteInput value={vetConfig.atm_offset_by_dte}
+                      onCommit={(v) => updateVET(["atm_offset_by_dte"], v)}
+                      style={{ maxWidth: 200, padding: "5px 9px", borderRadius: 5, fontSize: 12,
+                               border: `1px solid ${colors.border.medium}`, background: colors.bg.input,
+                               color: colors.text.primary, outline: "none" }} />
+                    <button type="button" onClick={() => updateVET(["atm_offset_by_dte"], { ...VET_OFFSET_DTE_SUGGESTED })}
+                      title="0:0, 4+:-3 — with ATM Offset −1 this is the study's Suggested setup"
+                      style={{ padding: "4px 10px", borderRadius: 5, fontSize: 11.5, cursor: "pointer",
+                               border: `1px solid ${colors.border.medium}`, background: "transparent", color: colors.text.secondary }}>
+                      Use Suggested
+                    </button>
+                    <button type="button" onClick={() => updateVET(["atm_offset_by_dte"], {})}
+                      style={{ padding: "4px 10px", borderRadius: 5, fontSize: 11.5, cursor: "pointer",
+                               border: `1px solid ${colors.border.medium}`, background: "transparent", color: colors.text.secondary }}>
+                      Off
+                    </button>
+                  </div>
                 </Field>
                 {/* ── VET_SLTP_LIVE_20261015 ── SL/TP now applied live (backtest parity) */}
                 <Field label="SL % of entry premium (0 = off)" helper="⚠ The sealed config runs 0 — the exit IS the signal. SL 40 / 60 / 100% was tested under SELL (Bible Edition 2) and none improved the result. Non-zero here leaves the sealed config. Live: checked at each 5-minute close on the option's last 1-minute close (as the backtest), stamped on the position at entry; after an SL/TP exit, no re-entry until the trend changes.">

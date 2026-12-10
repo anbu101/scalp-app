@@ -332,7 +332,7 @@ class VetManager:
             return None
         ai = min(range(len(ladder)),
                  key=lambda i: abs(float(ladder[i]["strike"]) - float(spot)))
-        off = int(self.cfg.get("atm_offset") or 0)
+        off = self._strike_offset(ladder[ai], ts)    # ── VET_STRIKE_DTE_20261210 ──
         ti = ai + (off if side == "CE" else -off)
         if not (0 <= ti < len(ladder)):
             write_audit_log(f"[VET][MGR] offset {off} walks off the {side} "
@@ -368,6 +368,42 @@ class VetManager:
                             f"outside [{pmin},{pmax}] — no entry")
             return None
         return pick
+
+    # ── VET_STRIKE_DTE_20261210 BEGIN ── strike offset by CALENDAR days to the
+    # expiry of the contract entered (TD-179), the backtest's rule
+    # (app.backtest.engine.dte_offset). {} / absent = atm_offset every day. A
+    # map that does not parse, or a chain row with no expiry, falls back to the
+    # plain atm_offset and says so in the log: the sealed offset, never a guess.
+    def _strike_offset(self, atm_row: Dict, ts: int) -> int:
+        base = int(self.cfg.get("atm_offset") or 0)
+        raw = self.cfg.get("atm_offset_by_dte")
+        if not raw:
+            return base
+        try:
+            from app.backtest.engine.dte_offset import (
+                parse_offset_by_dte, offset_for_dte, describe)
+        except ImportError as e:
+            write_audit_log(f"[VET][MGR] strike-by-DTE unavailable ({e!r}) — offset {base}")
+            return base
+        mp, err = parse_offset_by_dte(raw)
+        if err:
+            write_audit_log(f"[VET][MGR] ATM offset by days to expiry ignored ({err}) "
+                            f"— plain offset {base}")
+            return base
+        exp = str((atm_row or {}).get("expiry") or "")[:10]
+        try:
+            from datetime import date as _date, timedelta as _td
+            day = _date(1970, 1, 1) + _td(days=(int(ts) + 19800) // 86400)
+            cal = (_date.fromisoformat(exp) - day).days
+        except (TypeError, ValueError):
+            write_audit_log(f"[VET][MGR] strike-by-DTE: no expiry on the chain row "
+                            f"({exp!r}) — plain offset {base}")
+            return base
+        off = offset_for_dte(mp, cal, base)
+        write_audit_log(f"[VET][MGR] strike offset {off:+d} — {cal} calendar day(s) to "
+                        f"{exp} ({describe(mp, base)})")
+        return off
+    # ── VET_STRIKE_DTE_20261210 END ──
 
     def _select_wing(self, side: str, ts: int, main_sym: str,
                      expiry: Optional[str]) -> Optional[Dict]:

@@ -71,7 +71,10 @@ for d in exp:
                     new_late += 1
             if r.get("reason") == "EXPIRY_EXIT" and r.get("exit_ts"):
                 ex.add(hm(r["exit_ts"]))
-check("untranslated: expiry exits at 15:04 (runner default roll_time 15:00)", raw_exit == {"15:04"}, raw_exit)
+# ── VET_DEFAULTS_ED3_20261210 ── since DEF-147 (VET_EXPIRY_EXIT_20261210) the runner
+# itself closes a roll-off expiry at exit_time, so even the untranslated replay
+# exits at 15:14 (it used to be 15:04, the roll_time 15:00 print).
+check("untranslated: expiry exits at 15:14 too — the runner follows exit_time (DEF-147)", raw_exit == {"15:14"}, raw_exit)
 check("translated: expiry exits at 15:14 — the live 15:15 square-off minute", new_exit == {"15:14"}, new_exit)
 check("translated: no entry at/after the 15:00 cutoff", new_late == 0, new_late)
 check("(untranslated entered after 15:00 on some days — the missing cutoff)", raw_late >= 1, raw_late)

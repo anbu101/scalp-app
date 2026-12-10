@@ -809,8 +809,16 @@ DEFAULT_STRATEGY_CONFIGS = {
         "leg_action": "SELL",       # BUY | SELL   ── VET_SELL_SEAL_20261016 ── (was BUY)
         "strike_selection": "atm",
         "atm_offset": -1,           # negative = in-the-money   ── VET_SELL_SEAL_20261016 ── (was -2)
+        # ── VET_STRIKE_DTE_20261210 ── offset by CALENDAR days to expiry
+        # (TD-179); {} = OFF, atm_offset every day. The 10 Dec 2026 study's
+        # "Suggested" is {"0": 0, "4+": -3} with atm_offset -1 (expiry day ATM,
+        # 1-3 days -1, 4+ days -3). Keys N / A-B / N+. Same key as the backtest.
+        # ── VET_DEFAULTS_ED3_20261210 ── Suggested is the default (Bible Ed. 3,
+        # 10 Dec: ₹134.3L / DD ₹4.23L with the ₹4 wing; was {} = off). A saved
+        # VET_V1.json that has the key keeps its own value.
+        "atm_offset_by_dte": {"0": 0, "4+": -3},
         "hedge_enabled": True,      # SELL only; wing budget below   ── VET_SELL_SEAL_20261016 ── (was False)
-        "hedge_max_premium": 5.0,
+        "hedge_max_premium": 4.0,   # ── VET_DEFAULTS_ED3_20261210 ── (was 5.0; Bible Ed. 3, 10 Dec)
         "wing_mode": "real_fallback",   # real_fallback | skip — NEVER synthetic live
 
         # ── session / lifecycle ──

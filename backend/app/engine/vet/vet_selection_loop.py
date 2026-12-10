@@ -129,6 +129,48 @@ def sync_flip_guard(engine, read_cfg_ex=_read_vet_cfg_ex) -> Optional[Dict]:
 # ── VET_FG_LIVE_20261209 END ──
 
 
+# ── VET_STRIKE_DTE_20261210 BEGIN ── the strike offset follows Settings too:
+# atm_offset and atm_offset_by_dte (TD-179) are copied into the running manager
+# when they change, so the next ENTRY uses them. An open position keeps its
+# strike. A degraded read is ignored (it carries defaults, not the user's).
+STRIKE_KEYS = ("atm_offset", "atm_offset_by_dte")
+
+
+def _strike_label(cfg: Dict) -> str:
+    base = int(cfg.get("atm_offset") or 0)
+    raw = cfg.get("atm_offset_by_dte") or {}
+    try:
+        from app.backtest.engine.dte_offset import parse_offset_by_dte, describe
+        mp, err = parse_offset_by_dte(raw)
+        if err:
+            return f"offset {base:+d} (days-to-expiry map ignored: {err})"
+        return describe(mp, base) if mp else f"offset {base:+d} every day"
+    except Exception as e:                      # never let a label break the loop
+        return f"offset {base:+d} ({e!r})"
+
+
+def sync_strike_offsets(manager, read_cfg_ex=_read_vet_cfg_ex) -> Optional[str]:
+    """Copy the strike keys from Settings into manager.cfg.
+    → "old → new" when something changed, else None. Never raises."""
+    try:
+        cfg, degraded = read_cfg_ex()
+    except Exception as e:
+        write_audit_log(f"[VET][MGR] Settings re-read failed ({e!r}) — strike setting unchanged")
+        return None
+    if degraded or not isinstance(cfg, dict):
+        return None
+    old = {k: manager.cfg.get(k) for k in STRIKE_KEYS}
+    new = {"atm_offset": cfg.get("atm_offset", old["atm_offset"]),
+           "atm_offset_by_dte": cfg.get("atm_offset_by_dte") or {}}
+    if (int(old["atm_offset"] or 0) == int(new["atm_offset"] or 0)
+            and (old["atm_offset_by_dte"] or {}) == new["atm_offset_by_dte"]):
+        return None
+    was = _strike_label(old)
+    manager.cfg.update(new)
+    return f"{was} → {_strike_label(new)}"
+# ── VET_STRIKE_DTE_20261210 END ──
+
+
 # ── VET_NEAR_OBS_20261106 BEGIN ── observability: per-bar log, freeze / feed / restart alerts,
 # live spot candles kept for parity. Nothing here changes a trading decision.
 NEAR_PTS = 3.0              # a bar this close to either trend test is flagged NEAR
@@ -599,12 +641,26 @@ async def _vet_selection_loop_inner(zerodha_manager):
         write_audit_log(f"[VET][SIG][FLIP_GUARD] {warn}")
         _alert(warn, "warning")
 
+    # ── VET_STRIKE_DTE_20261210 ── say a strike-setting change once
+    def _strike_follow() -> None:
+        ch = sync_strike_offsets(manager)
+        if not ch:
+            return
+        msg = (f"VET_V1 strike setting changed in Settings: {ch} — it applies to the "
+               f"next entry; an open position keeps its strike")
+        write_audit_log(f"[VET][MGR] {msg}")
+        _alert(msg, "info")
+
     def _on_minute_inner(ts: int, spot_candle: Optional[dict]) -> None:
         now_min = _ist_min(ts)
         try:
             _flip_guard_follow()                      # ── VET_FG_LIVE_20261209 ──
         except Exception as _fge:
             write_audit_log(f"[VET][SIG][FLIP_GUARD] follow failed: {_fge!r}")
+        try:
+            _strike_follow()                          # ── VET_STRIKE_DTE_20261210 ──
+        except Exception as _sfe:
+            write_audit_log(f"[VET][MGR] strike follow failed: {_sfe!r}")
 
         # 0 ── VET_LIVE_CONFIRM_20261026 ── a LIVE exit that could not be
         # confirmed is re-driven every minute (nothing new is decided while it
