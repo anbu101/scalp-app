@@ -457,6 +457,81 @@ Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--ro
 10. Shut down the user's relay droplet once LIVE has run cleanly for a few days.
 11. Tell the user: do not open the old Mac app in "Run on this computer" mode.
 
+### 11a. Onboarding a new user (design, not built yet; TD-176)
+
+<!-- ── VPS_ONBOARDING_DESIGN_20261208 ── -->
+
+Written 8 Dec 2026, to be built **after Dhivakar's cut-over**. Sections 11 and 2a are the
+migration of an existing user. This section is for the next people: most will be **new users**
+(no old Mac app, no data), **not technical**, and may have **no laptop**, only a phone.
+
+#### Today: about 12 manual steps
+
+Buy a VPS, SSH in, run the installer, sign the server in to Tailscale (the installer stops at
+`tailscale up` and waits for someone to open a link), create a licence, enter the key in the app,
+add the machine to Fleet Monitor, give the user Tailscale access, create a Kite app, set its
+redirect URL and IP whitelist, enter the API key and secret, log in to Kite, set up Telegram,
+turn on strategies. Anbu does most of it; the user has to do the Kite parts from their own Kite
+account.
+
+#### The design: Anbu runs one command, the user follows one screen
+
+**1. `./onboard-vps.command <name> <vps-ip> <user-email>` (Anbu's Mac, repo root)**
+
+1. Creates the licence (admin API) with the name as its label.
+2. Makes a one-use Tailscale pre-auth key (Tailscale API) for the hostname `scalp-<name>`.
+3. SSHes in as root with Anbu's key and runs the installer unattended:
+   `install-scalp-vps.sh --ts-authkey <key> --hostname scalp-<name> --license-key <key>`.
+   The installer needs these flags added: `--ts-authkey` (runs `tailscale up --authkey`, no
+   link to open), `--hostname`, and `--license-key` (writes `~/.scalp-app/license/license_key.txt`
+   so the app starts already licensed).
+4. Adds the machine to Fleet Monitor.
+5. Shares the Tailscale node with the user's email (Tailscale "share node").
+6. Checks: `/health` answers, the backup timer is on, the first off-server backup reached the
+   droplet (`scalp-backup run`), the version label shows.
+7. Writes a **welcome page** for the user (one page, printable, also sent on Telegram/WhatsApp):
+   the app address, the Tailscale app to install, the Kite redirect URL
+   `https://scalp-<name>.<tailnet>.ts.net/zerodha/callback`, and the VPS IP to whitelist.
+
+Run it twice and it does nothing new (each step checks first), so a half-finished run can be
+resumed.
+
+**2. A first-run setup screen in the app**
+
+The app opens on it until each step is done; each step has a ✓ and can be skipped and come back to.
+
+1. **Create your Kite app** at developers.kite.trade: the redirect URL and IP are shown with copy
+   buttons, so nothing is typed by hand.
+2. **Paste the API key and secret** (the same fields as Connections today).
+3. **Log in to Kite** (works on a phone).
+4. **Telegram** alerts (optional).
+5. **Strategies** start in PAPER; LIVE is turned on later, on purpose.
+
+#### Every kind of user
+
+| User | How they use the app | What is different |
+|---|---|---|
+| Has a laptop, VPS | Browser over Tailscale; the desktop app's Remote mode (phase 4) optional | Nothing; the default case |
+| Phone only, VPS | Tailscale app + phone browser | Every page, the setup screen first, must work on a phone screen: a check of the mobile layout is needed before the first such user |
+| Laptop, no VPS | The desktop installer, as today | The same licence and welcome page from the command (`--no-vps`), no Tailscale; the setup screen is the same |
+| Fresh user (most) | As above | Nothing to copy; the setup screen does everything |
+| Existing desktop user moving to a VPS | As above | Section 11, plus a restore of their data instead of a fresh start |
+
+#### Decisions for Anbu before building
+
+- **Who pays for the VPS?** The user (their own Hostinger account; Anbu needs root SSH once),
+  or Anbu (one account, cost passed on). It decides whose account the IP and backups sit in.
+- **Whose tailnet?** Recommended: **Anbu's**, with the node shared to each user, so Anbu can
+  reach every VPS for support and the user needs only a free Tailscale login. To confirm first:
+  that Funnel (the Kite callback) works on a shared node, and the free plan's user and device limits.
+
+#### Build order
+
+1. Installer: `--ts-authkey`, `--hostname`, `--license-key` (small).
+2. `onboard-vps.command` with its checks and the welcome page.
+3. The first-run setup screen in the app.
+4. A phone check of every page, starting with the setup screen.
+
 ---
 
 ## 12. Open questions
@@ -469,6 +544,7 @@ Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--ro
   **Built 8 Dec** (ENGINE_LEASE_20261208, section 10 phase 4).
 - Kite's IP whitelist: how many IPs per app, and how quickly a change takes effect?
 - Who looks after each user's VPS (each user, or Anbu for all)? Who pays?
+  Needed before onboarding the next user (section 11a, with "whose tailnet").
 - Linux release build: PyInstaller binary or source + venv?
 - Should Remote mode also work from Windows (yes, if the shell change is shared)?
 
