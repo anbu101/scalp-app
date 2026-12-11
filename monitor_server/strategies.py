@@ -25,6 +25,8 @@ CODENAMES = {
     "SCALP_V5": "Scribe",
     "IC_V1": "Indica",
     "IC_V2": "Icarus",
+    "IC_V3": "Ionic",      # ── STRATEGY_LISTS_IC4_20261211 ── (DEF-152)
+    "IC_V4": "Icefield",   # ── STRATEGY_LISTS_IC4_20261211 ── (DEF-152)
     "TSG_V1": "Tigris",
     "GC_V1": "Glacier",
     "BB_V1": "Bobbin",

@@ -251,7 +251,7 @@ Not suites (left out): `backend/app/test_selector.py` (a scratch print of pick_s
 | `license_server/test_engine_lease.py` | root | 62d50bee2fce | TC-LEASE-0101…0110 |
 | `license_server/test_machine_id_hw_server.py` | root | 56f0330d0f62 | TC-LICHW-0101…0108 |
 | `license_server/test_portal_users.py` | root | d2279e1a0ea5 | TC-LICPU-0001…0013 |
-| `license_server/test_strategy_sync.py` | root | 19427846e19f | TC-LICSYNC-0001…0005 |
+| `license_server/test_strategy_sync.py` | root | 5767aa5953e3 | TC-LICSYNC-0001…0005 |
 | `license_server/test_update_pin.py` | root | 35318af97da7 | TC-PIN-0001…0009 |
 | `license_server/test_vps_backups.py` | root | 792d9a8a8bca | TC-VBK-0001…0010 |
 | `monitor_server/test_monitor_server.py` | root | 11a5964bc10e | TC-MONSRV-0001…0094 |

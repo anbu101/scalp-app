@@ -269,6 +269,107 @@
       "lot_size": 65
     }
   },
+  "IC_V4": {
+    "adjust": {
+      "L1": {
+        "enabled": true,
+        "premium_max": 100,
+        "sl_mode": "pct",
+        "sl_val": 30,
+        "tp_mode": "pct",
+        "tp_val": 100
+      },
+      "L2": {
+        "enabled": true,
+        "premium_max": 88,
+        "sl_mode": "pct",
+        "sl_val": 30,
+        "tp_mode": "pct",
+        "tp_val": 90
+      }
+    },
+    "adjust_delay_s": 60,
+    "adjust_on_sl": true,
+    "adjust_only": false,
+    "adjust_open_drop_pct": 0.2,
+    "allow_strangle_degrade": false,
+    "entry_late_grace_s": 120,
+    "entry_time": "09:18",
+    "exit_mode": "NEXT_OPEN",
+    "exit_time": "15:28",
+    "expiry_exit_time": "15:15",
+    "freeze_qty": 1800,
+    "gtt_limit_buffer_pct": 5,
+    "hedge_close_when_flat": true,
+    "legs": [
+      {
+        "action": "SELL",
+        "id": "L1",
+        "mtc_other_on_sl": true,
+        "mtc_partner": "L2",
+        "opt_type": "CE",
+        "premium_max": 100,
+        "sl_mode": "pct",
+        "sl_val": 42,
+        "tp_mode": "pct",
+        "tp_val": 0
+      },
+      {
+        "action": "SELL",
+        "id": "L2",
+        "mtc_other_on_sl": true,
+        "mtc_partner": "L1",
+        "opt_type": "PE",
+        "premium_max": 100,
+        "sl_mode": "pct",
+        "sl_val": 42,
+        "tp_mode": "pct",
+        "tp_val": 0
+      },
+      {
+        "action": "BUY",
+        "id": "L3",
+        "mtc_other_on_sl": false,
+        "mtc_partner": null,
+        "opt_type": "CE",
+        "premium_max": 4,
+        "sl_mode": "pct",
+        "sl_val": 0,
+        "tp_mode": "pct",
+        "tp_val": 0
+      },
+      {
+        "action": "BUY",
+        "id": "L4",
+        "mtc_other_on_sl": false,
+        "mtc_partner": null,
+        "opt_type": "PE",
+        "premium_max": 4,
+        "sl_mode": "pct",
+        "sl_val": 0,
+        "tp_mode": "pct",
+        "tp_val": 0
+      }
+    ],
+    "margin_guard": true,
+    "next_open_time": "09:16",
+    "quantity": {
+      "lot_size": 65
+    },
+    "rsi_hold": {
+      "backstop_pct": 55,
+      "enabled": true,
+      "from_time": "09:30",
+      "restore": true,
+      "rsi_level": 70,
+      "rsi_period": 14
+    },
+    "second_condor": {
+      "cutoff": "14:00",
+      "delay_min": 30,
+      "enabled": true
+    }
+  },
   "ORB_V1": {
     "both_side_policy": "pessimistic",
     "breakout_buffer_pts": 0,
@@ -459,6 +560,12 @@
     "session_end": "15:00",
     "session_start": "09:15",
     "trade_mode": "POSITIONAL",
+    "trend_rules": {
+      "enabled": false,
+      "expiry_strike_step": 1,
+      "weak_open_pct": 0.15,
+      "xover_hold_pct": 20
+    },
     "wing_mode": "real_fallback",
     "xover_exit_ref": 55
   },
@@ -503,6 +610,10 @@
   },
   "VET_V1": {
     "atm_offset": -1,
+    "atm_offset_by_dte": {
+      "0": 0,
+      "4+": -3
+    },
     "daily_mtm_cap": 0,
     "dte_lot_mult": {},
     "ema_fast1": 10,
@@ -510,11 +621,11 @@
     "entry_cutoff": "15:00",
     "eod_square": false,
     "exit_time": "15:15",
-    "flip_guard_enabled": false,
-    "flip_guard_end": "10:00",
-    "flip_guard_start": "09:30",
+    "flip_guard_enabled": true,
+    "flip_guard_end": "11:00",
+    "flip_guard_start": "09:25",
     "hedge_enabled": true,
-    "hedge_max_premium": 5.0,
+    "hedge_max_premium": 4.0,
     "leg_action": "SELL",
     "max_entry_dte": 0,
     "max_trades_per_day": 0,

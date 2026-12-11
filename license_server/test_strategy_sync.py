@@ -4,7 +4,7 @@
 # (LVB_V1) is admin-only — never licensable, so never demanded — and the
 # Strategy-config template (strategy_defaults.json) equals the app's defaults,
 # which are also what Anbu runs (IC_V2 hedge_close_when_flat true, VET_V1
-# hedge_max_premium 5).
+# hedge_max_premium 4 — Edition 3, v12.0.59; ── STRATEGY_LISTS_IC4_20261211 ── was 5, DEF-151).
 #   python3 license_server/test_strategy_sync.py      (from the repo root)
 import io
 import json
@@ -47,9 +47,9 @@ check("TC-LICSYNC-0001 the deploy gate passes on this tree (no SKIP_STRATEGY_SYN
 tmpl = json.loads((HERE / "strategy_defaults.json").read_text())
 fresh, why = C.fresh_defaults()
 check("TC-LICSYNC-0002 the template equals the app's defaults = what Anbu runs: IC_V2 hedge_close_when_flat true, "
-      "VET_V1 hedge_max_premium 5",
+      "VET_V1 hedge_max_premium 4",
       fresh is not None and json.dumps(tmpl, sort_keys=True) == json.dumps(fresh, sort_keys=True)
-      and tmpl["IC_V2"].get("hedge_close_when_flat") is True and float(tmpl["VET_V1"]["hedge_max_premium"]) == 5.0,
+      and tmpl["IC_V2"].get("hedge_close_when_flat") is True and float(tmpl["VET_V1"]["hedge_max_premium"]) == 4.0,
       (why, tmpl.get("IC_V2", {}).get("hedge_close_when_flat"), tmpl.get("VET_V1", {}).get("hedge_max_premium")))
 
 check("TC-LICSYNC-0003 Tripwire (LVB_V1) is an app strategy marked admin-only: no template, no chip, not a known id",
