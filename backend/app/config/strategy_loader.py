@@ -879,6 +879,12 @@ DEFAULT_STRATEGY_CONFIGS = {
         "ema144_slope_gate": True,
         # ── USER-FACING STUDY PARAM ──
         "max_extension_pct": 0.8,          # entry-freshness gate (% of spot)
+        # ── TMA2_TREND_RULES_20261211 ── optional trend rules (TD-188, Dec 2026
+        # study): W weak-open put skip, XH hold past the crossover while in
+        # profit, E one strike further out on expiry day. OFF by default;
+        # the values are the study's Suggested ones (Settings "Use Suggested").
+        "trend_rules": {"enabled": False, "weak_open_pct": 0.15,
+                        "xover_hold_pct": 20, "expiry_strike_step": 1},
 
         "quantity": {
             "lot_size": 65

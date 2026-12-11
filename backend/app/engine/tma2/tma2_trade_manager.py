@@ -106,6 +106,12 @@ try:
     from app.backtest.ic.ic_v1_engine import select_strike
 except ImportError:
     from ic_v1_engine import select_strike  # type: ignore
+try:   # ── TMA2_TREND_RULES_20261211 ── the backtest's E helper (parity)
+    from app.backtest.tma.tma_v2_engine import (parse_trend_rules, step_strike_out,
+                                                weak_open_blocks)
+except ImportError:
+    from tma_v2_engine import (parse_trend_rules, step_strike_out,  # type: ignore
+                               weak_open_blocks)
 
 try:
     from app.event_bus.audit_logger import write_audit_log
@@ -151,6 +157,24 @@ except ImportError:  # standalone tests
 # ── WING_FAST_FILL_20261111 ── shared hedge-wing placement + fast confirm
 from app.execution.wing_entry import place_wing, confirm_wing   # noqa: E402
 from app.execution import broker_truth as _BT                   # noqa: E402  ── BROKER_TRUTH_20261114 ──
+
+# ── TMA2_TREND_RULES_20261211 BEGIN ── optional trend rules (TD-188), the
+# backtest runner's cfg["trend_rules"] mirrored live (SELL only, as live is):
+#   W  skip a bullish signal (sell PE) while the signal bar's spot is more than
+#      weak_open_pct % below today's 09:15 open (the signal engine stamps
+#      day_open on each signal; no 09:15 bar → the rule is not applied);
+#   XH skip a crossover exit while the sold leg is >= xover_hold_pct % in
+#      profit at the exit candle's close; the next crossover bar after that
+#      candle is watched (group["xh_after"]); stop / TP / EOD unchanged;
+#   E  on the contract's expiry day sell the strike expiry_strike_step strikes
+#      cheaper (further OTM) than the cap pick.
+# W and E read the per-signal config snapshot; XH re-reads the config at the
+# crossover (falls back to the value stamped at entry on a degraded read), so
+# a Settings change applies mid-session. 0 = that rule off.
+def _trend_rules(cfg) -> dict:
+    return parse_trend_rules(cfg, "SELL")      # live is SELL-spread only
+# ── TMA2_TREND_RULES_20261211 END ──
+
 
 # ── FILL_TRUTH_TMA_20261102 BEGIN ── shared exit-fill rule (app/execution/fill_pick.py,
 # FILL_TRUTH_20261102). Loaded by path when the app package is stubbed.
@@ -306,6 +330,7 @@ class TMA2TradeManager:
             "buy_premium_max": float(buy.get("premium_max", 0) or 0),     # ── FAIL_CLOSED_LOTS ──
             "buy_lots": int(buy.get("lots", 0) or 0),     # ── FAIL_CLOSED_LOTS ──
             "max_tpd": int(s1.get("max_trades_per_day", 0) or 0),
+            "tr": _trend_rules(cfg),   # ── TMA2_TREND_RULES_20261211 ──
         }
         self.exit_min = hm_to_min(cfg.get("exit_time", "15:25"), self.exit_min)
         return snap
@@ -351,6 +376,18 @@ class TMA2TradeManager:
             self.diag["skipped_config"] += 1
             self._sig_log(ts, sig, "skipped_mode_off (no new entries)")
             return
+        # ── TMA2_TREND_RULES_20261211 ── W (before busy, as the backtest)
+        _tr = snap.get("tr") or {}
+        if _tr.get("weak", 0) > 0 and sig.get("side") == "CE":
+            _do = sig.get("day_open")
+            if _do is None:
+                write_audit_log(f"[{self._sid}][TREND_RULES] weak-open check skipped — "
+                                f"no 09:15 bar for today (signal taken as usual)")
+            elif weak_open_blocks("CE", sig["spot"], _do, _tr["weak"]):
+                self.diag["skipped_weak_open"] = self.diag.get("skipped_weak_open", 0) + 1
+                self._sig_log(ts, sig, f"skipped_weak_open (spot {float(sig['spot']):.2f} "
+                                       f"< 09:15 open {float(_do):.2f} − {_tr['weak']:g}%)")
+                return
         if ts < self.busy_until or self.group or self.pending:
             self.diag["skipped_busy"] += 1
             self._sig_log(ts, sig, "skipped_busy")
@@ -389,6 +426,20 @@ class TMA2TradeManager:
             self.diag["skipped_select"] += 1
             self._sig_log(ts, sig, "skipped_selection (no sell strike ≤ cap)")
             return
+        # ── TMA2_TREND_RULES_20261211 ── E: expiry day → N strikes cheaper
+        if _tr.get("step", 0) > 0:
+            try:
+                _pm = chain.meta(pick[0]) or {}
+            except Exception:
+                _pm = {}
+            if str(_pm.get("expiry") or "") == self._today_iso(ts):
+                _np = step_strike_out(_sell_cands, pick, _tr["step"],
+                                      float(snap.get("buy_premium_max") or 0))
+                if _np is not pick:
+                    write_audit_log(f"[{self._sid}][TREND_RULES] expiry day — {pick[0]} @{pick[1]:g} "
+                                    f"→ {_np[0]} @{_np[1]:g} ({_tr['step']} strike(s) further out)")
+                    pick = _np
+                    self.diag["expiry_step_picks"] = self.diag.get("expiry_step_picks", 0) + 1
         sell_sym = pick[0]
         # hedge ladder: SAME side, deeper OTM, priced at ts-60; live is
         # REAL STRIKES ONLY — wing_mode real_fallback (cheapest real,
@@ -592,6 +643,7 @@ class TMA2TradeManager:
                       "entry": hedge_entry, "db_id": None,
                       "order_id": hedge_order_id, "fallback": hedge_fb},
             "pos": pos,
+            "xh_pct": float((snap.get("tr") or {}).get("hold", 0) or 0),   # ── TMA2_TREND_RULES_20261211 ──
         }
         return group
 
@@ -1107,14 +1159,42 @@ class TMA2TradeManager:
         # ── TMA_LTP_BACKSTOP END ──
         after = g["sig_ts"] if ist_day_start(g["sig_ts"]) == dk \
             else dk + (9 * 60 + 15) * 60        # carried day: session0 (runner)
+        if int(g.get("xh_after") or 0) > after:   # ── TMA2_TREND_RULES_20261211 ── XH
+            after = int(g["xh_after"])
         xts = xover_fn(g["trend_side"], after) if xover_fn else None
         res = step_candle(g["pos"], oc, xts)
         if res is None:
+            return
+        if res["exit_reason"] == "XOVER" and self._xover_hold(g, res):
             return
         if res["exit_reason"] == "SL" and g["mode"] == "LIVE":
             self._live_sl_detected(res)
             return
         self._exit_group(res, forced=(res["exit_reason"] == "MTM_CUT"))
+
+    # ── TMA2_TREND_RULES_20261211 ── XH: hold through a crossover while the
+    # short is >= xover_hold_pct % in profit at the candle close.
+    def _xover_hold(self, g: Dict, res: dict) -> bool:
+        hold = None
+        try:
+            from app.config.strategy_loader import load_strategy_config_ex
+            cfg, degraded = load_strategy_config_ex(self._sid)
+            if not degraded and cfg:
+                hold = _trend_rules(cfg)["hold"]
+        except ImportError:
+            hold = _trend_rules(self._boot_cfg)["hold"]
+        except Exception:
+            hold = None
+        if hold is None:                      # degraded read → the entry's value
+            hold = float(g.get("xh_pct") or 0)
+        ep, xp = float(g["pos"]["entry_price"]), float(res["exit_price"])
+        if hold <= 0 or ep <= 0 or (ep - xp) / ep < hold / 100.0:
+            return False
+        g["xh_after"] = int(res["exit_ts"])
+        self.diag["xover_holds"] = self.diag.get("xover_holds", 0) + 1
+        write_audit_log(f"[{self._sid}][TREND_RULES] crossover exit held — {g['sell']['symbol']} "
+                        f"{(ep - xp) / ep * 100:.1f}% in profit (≥ {hold:g}%); next crossover bar watched")
+        return True
 
     # ── LIVE SL: the GTT owns it (IC defer doctrine) ─────────────────
     def _live_sl_detected(self, res: dict) -> None:

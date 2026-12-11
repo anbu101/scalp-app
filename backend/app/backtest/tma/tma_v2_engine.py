@@ -370,3 +370,83 @@ def sl_tp_levels(entry_price: float, action: str,
                 tp_level = ep * (1 + tpv / 100.0)
 
     return sl_level, tp_level
+
+# ── TMA2_TREND_RULES_20261211 BEGIN ── optional trend rules (TD-188, Dec 2026
+# study). Pure helpers for the runner; live mirrors them in
+# engine/tma2/tma2_trade_manager.py. 0 / falsy = that rule off.
+def parse_trend_rules(cfg: Optional[Dict], mode: str = "SELL") -> Dict:
+    """cfg["trend_rules"] → {"weak", "hold", "step"}; all 0 unless enabled
+    and SELL mode (the rules were studied on the short spread only)."""
+    tr = (cfg or {}).get("trend_rules") or {}
+    off = {"weak": 0.0, "hold": 0.0, "step": 0}
+    if str(mode).upper() != "SELL" or not isinstance(tr, dict) or not tr.get("enabled"):
+        return off
+    try:
+        return {"weak": max(0.0, float(tr.get("weak_open_pct", 0) or 0)),
+                "hold": max(0.0, float(tr.get("xover_hold_pct", 0) or 0)),
+                "step": max(0, int(tr.get("expiry_strike_step", 0) or 0))}
+    except (TypeError, ValueError):
+        return off
+
+
+def day_open_of(bars: List[dict], start: int, session0: int) -> Optional[float]:
+    """W: today's 09:15 open — the open of the first bar (5m or 1m, ascending,
+    bars[start:] are today's) stamped in 09:15:00–09:19:59. Pre-09:15 rows
+    are skipped. None if 09:15–09:19 has no bar (the rule is then off)."""
+    s0 = int(session0)
+    for b in bars[start:]:
+        t = int(b["ts"])
+        if t < s0:
+            continue
+        return float(b["open"]) if t < s0 + 300 else None
+    return None
+
+
+def weak_open_blocks(trend_side: str, spot: float, day_open: Optional[float],
+                     pct: float) -> bool:
+    """W: a bullish signal (trend side CE → sell PE) is skipped while spot is
+    more than pct % below today's 09:15 open. No 09:15 open → never blocks."""
+    if pct <= 0 or trend_side != "CE" or not day_open:
+        return False
+    return float(spot) < float(day_open) * (1 - pct / 100.0)
+
+
+def step_strike_out(cands: List[Tuple[str, float]], pick: Tuple[str, float],
+                    n: int, floor: float = 0.0) -> Tuple[str, float]:
+    """E: the candidate n strikes cheaper (further OTM) than pick, ordered as
+    select_strike orders (price desc, then symbol). Only strikes priced above
+    floor (the hedge cap) count, so the sold leg never steps down to hedge
+    prices on a thin chain. Too few → pick."""
+    if n <= 0:
+        return pick
+    lower = sorted([c for c in cands if c[1] and max(0.0, floor) < c[1] < pick[1]],
+                   key=lambda c: (-c[1], c[0]))
+    return lower[n - 1] if len(lower) >= n else pick
+
+
+def monitor_xover_hold(first_fn, cont_fn, pos: Dict, candles: List[dict],
+                       xover_ts: Optional[int], hard_close_ts: Optional[int],
+                       hard_close_reason: str, mtm_cut_ts: Optional[int],
+                       hold_pct: float, next_xover, on_hold=None) -> Optional[Dict]:
+    """XH: run first_fn (the day's monitor); while it exits on XOVER with the
+    short >= hold_pct % in profit at that candle's close, undo the exit and go
+    on with cont_fn over the later candles and next_xover(exit_ts) (the next
+    5m bar at which the crossover still holds). Stop / TP / EOD unchanged."""
+    res = first_fn(pos, candles, xover_ts, hard_close_ts, hard_close_reason,
+                   mtm_cut_ts=mtm_cut_ts)
+    while hold_pct > 0 and res is not None and res.get("exit_reason") == "XOVER":
+        ep, xp = float(pos["entry_price"]), float(res["exit_price"])
+        if ep <= 0 or (ep - xp) / ep < hold_pct / 100.0:
+            break
+        ets = int(res["exit_ts"])
+        if on_hold is not None:
+            on_hold(ets, ep, xp)
+        pos["last_close"], pos["last_ts"] = xp, ets
+        xts = next_xover(ets)
+        candles = [c for c in candles if int(c["ts"]) > ets]
+        if pos.get("watch_from"):
+            pos["watch_from"] = 0
+        res = cont_fn(pos, candles, xts if candles else None, hard_close_ts,
+                      hard_close_reason, mtm_cut_ts=mtm_cut_ts)
+    return res
+# ── TMA2_TREND_RULES_20261211 END ──

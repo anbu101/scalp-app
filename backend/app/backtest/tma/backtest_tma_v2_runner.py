@@ -17,6 +17,18 @@
 #   Optional crossover exit (D3/D4, xover_exit_enabled default ON):
 #   E1 exits at EMA13 >= EMA89 (inclusive), E2 at EMA13 <= EMA89 — 55 and
 #   144 play no exit role. Toggle OFF → SL/TP/EOD (+EOR/expiry) only.
+# ── TMA2_TREND_RULES_20261211 ── optional "trend rules" (TD-188, Dec 2026
+#   study), cfg["trend_rules"] = {enabled, weak_open_pct, xover_hold_pct,
+#   expiry_strike_step}; off (absent / enabled false) = unchanged:
+#   W  a bullish signal (sell PE) is skipped while the signal bar's spot is
+#      more than weak_open_pct % below today's first 5m bar open (09:15);
+#   XH a crossover exit is skipped while the sold leg is >= xover_hold_pct %
+#      in profit at the exit candle's close; monitoring goes on with the
+#      NEXT 5m bar at which the crossover still holds (stop/TP unchanged);
+#   E  on the contract's own expiry day the sold strike is the one
+#      expiry_strike_step strikes cheaper (further OTM) than the cap pick.
+#   SELL mode only. Each value 0 = that rule off. Live mirrors all three
+#   (engine/tma2/tma2_trade_manager.py).
 # All decision logic lives in tma_v2_engine (pure, tested); this file is
 # plumbing: SPOT + option corpus access, per-signal option selection with
 # a premium cap, charges, TMATrade rows for persist_run, DIAG,
@@ -110,6 +122,11 @@
 #   Carried verbatim from the V1 runner (same monitor, same carry state,
 #   same intrinsic re-mark at hard-close bounds) — one slot instead of
 #   per-condition slots is the only structural difference.
+#
+# ── TMA_CARRY_OPEN_TP_20261211 ── (DEF-150) on a CARRIED day the 09:15
+#   candle is run with the stop only (monitor_carried_day): live skips that
+#   candle for app exits (TP / crossover start 09:16, CARRY_WARMUP) while the
+#   broker GTT at the stop still fills in it. Entry days are unchanged.
 
 from __future__ import annotations
 
@@ -131,8 +148,11 @@ try:
         build_signals_v2, compute_state_v2, monitor_position_day,
         sl_tp_levels, warmup_bars, xover_exit_ts_v2,
     )
+    from app.backtest.tma.tma_v2_engine import (   # ── TMA2_TREND_RULES_20261211 ──
+        parse_trend_rules, weak_open_blocks, step_strike_out, monitor_xover_hold, day_open_of)
     from app.backtest.tma.backtest_tma_runner import TMATrade
     from app.backtest.tma.tma_v1_engine import open_minute_stop_fill   # ── OPEN_MIN_STOP_20261126 ──
+    from app.backtest.tma.tma_v1_engine import monitor_carried_day   # ── TMA_CARRY_OPEN_TP_20261211 ── (DEF-150)
     from app.backtest.pst.pst_indicators import aggregate
     from app.backtest.ic.ic_v1_engine import select_strike
     from app.backtest.ic import ic_synth_wing as SW
@@ -142,8 +162,11 @@ except ImportError:  # standalone tests
         build_signals_v2, compute_state_v2, monitor_position_day,
         sl_tp_levels, warmup_bars, xover_exit_ts_v2,
     )
+    from tma_v2_engine import (  # type: ignore   # ── TMA2_TREND_RULES_20261211 ──
+        parse_trend_rules, weak_open_blocks, step_strike_out, monitor_xover_hold, day_open_of)
     from backtest_tma_runner import TMATrade  # type: ignore
     from tma_v1_engine import open_minute_stop_fill  # type: ignore   # ── OPEN_MIN_STOP_20261126 ──
+    from tma_v1_engine import monitor_carried_day  # type: ignore   # ── TMA_CARRY_OPEN_TP_20261211 ──
     from pst_indicators import aggregate  # type: ignore
     from ic_v1_engine import select_strike  # type: ignore
     import ic_synth_wing as SW  # type: ignore
@@ -333,6 +356,9 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
         trade_mode = "INTRADAY"
     positional = trade_mode == "POSITIONAL"
     cut_neg_mtm = positional and bool(cfg.get("cut_neg_mtm_eod", False))
+    # ── TMA2_TREND_RULES_20261211 ── W / XH / E (header). Off unless enabled.
+    _tr = parse_trend_rules(cfg, mode)
+    tr_weak, tr_hold, tr_step = _tr["weak"], _tr["hold"], _tr["step"]
 
     tf_min = int(cfg.get("tf_minutes", TF_MIN) or TF_MIN)
     tf_s = tf_min * 60
@@ -714,6 +740,17 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
             return xover_exit_ts_v2(bars5, state, side, after_ts, tf_s=tf_s,
                                     exit_ref=xover_ref)   # ── 2026-CHOP ──
 
+        # ── TMA2_TREND_RULES_20261211 ── XH: a crossover exit taken while the
+        # short is >= tr_hold % in profit is undone; monitoring resumes after
+        # that candle with the next crossover bar (state-based, same xover_fn).
+        def _xh_count(*_a):
+            diag["xover_holds"] = diag.get("xover_holds", 0) + 1
+
+        def monitor_xh(fn, pos, cands, xts, side, hard_ts, hard_reason, mtm_cut_ts):
+            return monitor_xover_hold(fn, monitor_position_day, pos, cands, xts,
+                                      hard_ts, hard_reason, mtm_cut_ts, tr_hold,
+                                      lambda after: xover_fn(side, after), _xh_count)
+
         def opt_day_candles(sym: str) -> List[dict]:
             return [{"ts": x.ts, "open": x.open, "high": x.high,
                      "low": x.low, "close": x.close}
@@ -777,10 +814,9 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
                         continue
                 pos["watch_from"] = 0
                 xts = xover_fn(pos["trend_side"], session0)
-                res = monitor_position_day(
-                    pos, cands, xts, hard_ts, hard_reason,
-                    mtm_cut_ts=(eod_ts if (cut_neg_mtm and hard_ts is None)
-                                else None))
+                res = monitor_xh(monitor_carried_day,   # ── TMA_CARRY_OPEN_TP_20261211 ── (DEF-150) ── TMA2_TREND_RULES_20261211 ──
+                    pos, cands, xts, pos["trend_side"], hard_ts, hard_reason,
+                    (eod_ts if (cut_neg_mtm and hard_ts is None) else None))
                 res = _patch_partial_day_close(res, pos, hard_ts)
                 _r0 = res                                         # ── OPEN_MIN_STOP_20261126 ── (DEF-080)
                 res = open_minute_stop_fill(res, cands, str(pos.get("action", "BUY")).upper() == "SELL")
@@ -861,6 +897,12 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
             pick = select_strike(cands, prem_max)
             if pick is None:
                 return None
+            # ── TMA2_TREND_RULES_20261211 ── E: expiry day → tr_step strikes
+            # cheaper than the cap pick (further OTM), if the chain has them
+            if tr_step > 0 and want_expiry == d.isoformat():
+                _p0, pick = pick, step_strike_out(cands, pick, tr_step, float(hedge_cfg["premium_max"] or 0))
+                if pick is not _p0:
+                    diag["expiry_step_picks"] = diag.get("expiry_step_picks", 0) + 1
             sym = pick[0]
             cds = src.candles_1m_for_symbol_day(sym, day_start)
             fill = next((float(x.open if _at_open else x.close) for x in cds if x.ts == ts), None)   # ── TMA2_ENTRY_FILL_20261109 ──
@@ -878,8 +920,14 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
         _sraw = (cfg.get("s1", {}) or {}).get("main", {}) or {}
         _su = str(_sraw.get("sl_unit") or "PCT").upper()
         _tu = str(_sraw.get("tp_unit") or "PCT").upper()
+        # ── TMA2_TREND_RULES_20261211 ── W: from the 1m spot, not the 5m bar —
+        # a 09:15 bucket with stray off-minute rows is dropped as incomplete
+        _day_open = day_open_of(spot, 0, session0)
         for sig in sorted(sig_res["signals"], key=lambda x: x["ts"]):
             slot = "S1"
+            if weak_open_blocks(sig["side"], sig["spot"], _day_open, tr_weak):
+                diag["weak_open_skips"] = diag.get("weak_open_skips", 0) + 1
+                continue
             if day_lots_m <= 0:   # ── TMA2_DTE_LOTS_20260922 ── 0 = skip day
                 diag["skipped_dte"] += 1
                 continue
@@ -973,10 +1021,9 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
                 if pos["expiry"] == d.isoformat():
                     pos["expiry_close"] = True
             xts = xover_fn(sig["side"], sig["ts"])
-            res = monitor_position_day(
-                pos, sel["candles"], xts, hard_ts, hard_reason,
-                mtm_cut_ts=(eod_ts if (cut_neg_mtm and hard_ts is None)
-                            else None))
+            res = monitor_xh(monitor_position_day,   # ── TMA2_TREND_RULES_20261211 ──
+                pos, sel["candles"], xts, sig["side"], hard_ts, hard_reason,
+                (eod_ts if (cut_neg_mtm and hard_ts is None) else None))
             res = _patch_partial_day_close(res, pos, hard_ts)
             _r0 = res                                         # ── OPEN_MIN_STOP_20261126 ── (DEF-080)
             res = open_minute_stop_fill(res, sel["candles"], str(pos.get("action", "BUY")).upper() == "SELL")

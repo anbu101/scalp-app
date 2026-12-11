@@ -423,3 +423,36 @@ def open_minute_stop_fill(res: Optional[Dict], candles: List[dict], short: bool)
     out["open_minute_fill"] = True
     return out
 # ── OPEN_MIN_STOP_20261126 END ──
+
+# ── TMA_CARRY_OPEN_TP_20261211 BEGIN ── (DEF-150) carried day, 09:15 candle
+# Live Timberwolf / Tomahawk skip the 09:15 candle for a CARRIED group
+# (trade managers, CARRY_WARMUP): app-driven exits (TP, crossover) start at
+# 09:16. Only the broker GTT at the stop works in that minute, so a stop can
+# still fill at the open (OPEN_MIN_STOP above models that fill). The backtest
+# also took TP in the 09:15 candle (13 carried Timberwolf exits 2020-2026),
+# which live never does. This runs the 09:15 candle with the stop only (no TP,
+# no crossover), then the rest of the day as before. Days a position is
+# entered are unchanged, and so is every day without a 09:15 candle.
+def monitor_carried_day(pos: Dict, opt_candles: List[dict],
+                        xover_ts: Optional[int],
+                        hard_close_ts: Optional[int],
+                        hard_close_reason: str = "EOD",
+                        mtm_cut_ts: Optional[int] = None) -> Optional[Dict]:
+    cs = sorted(opt_candles, key=lambda x: x["ts"])
+    first = [c for c in cs if is_open_minute(int(c["ts"]))]
+    if not first or (hard_close_ts is not None and int(first[0]["ts"]) >= hard_close_ts):
+        return monitor_position_day(pos, cs, xover_ts, hard_close_ts,
+                                    hard_close_reason, mtm_cut_ts)
+    tp = pos.get("tp_price")
+    pos["tp_price"] = None
+    try:
+        r = monitor_position_day(pos, first, None, None, hard_close_reason, None)
+    finally:
+        pos["tp_price"] = tp
+    if r is not None:                 # the stop (GTT) filled in the opening minute
+        r["tp_price"] = tp
+        return r
+    rest = [c for c in cs if not is_open_minute(int(c["ts"]))]
+    return monitor_position_day(pos, rest, xover_ts, hard_close_ts,
+                                hard_close_reason, mtm_cut_ts)
+# ── TMA_CARRY_OPEN_TP_20261211 END ──

@@ -55,12 +55,14 @@ try:
     from app.backtest.tma.tma_v2_engine import (
         REF_KEYS, build_signals_v2, compute_state_v2, warmup_bars,
         xover_exit_ts_v2,
+        day_open_of,                                # ── TMA2_TREND_RULES_20261211 ──
     )
     from app.backtest.pst.pst_indicators import aggregate
 except ImportError:  # standalone tests
     from tma_v2_engine import (                     # type: ignore
         REF_KEYS, build_signals_v2, compute_state_v2, warmup_bars,
         xover_exit_ts_v2,
+        day_open_of,                                # ── TMA2_TREND_RULES_20261211 ──
     )
     from pst_indicators import aggregate            # type: ignore
 
@@ -298,6 +300,11 @@ class TMA2LiveSignalEngine:
             # and the 5m bar completing NOW has ts_end == this candle ts+60.
             if int(sig["ts"]) == ts + 60:
                 sig["stale"] = False
+            # ── TMA2_TREND_RULES_20261211 ── today's 09:15 open for the weak-open
+            # rule (W): the 09:15 5m bar's open, found by its timestamp
+            _do = day_open_of(self._bars5, self._warm_count, self._session0)
+            if _do is not None:
+                sig["day_open"] = _do
             self._emitted[key] = copy.deepcopy(current[key])
             self.diag["signals_emitted"] += 1
             if sig["stale"]:

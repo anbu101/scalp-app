@@ -139,6 +139,7 @@ function paramLineBase(cfg) {
     if (Number(cfg.min_extension_pct) > 0) p.push(`ext≥${cfg.min_extension_pct}%`);   // ── EXT_BAND ──
     if (Number(cfg.max_extension_pct) > 0) p.push(`ext≤${cfg.max_extension_pct}%`);
     if (cfg.ema144_slope_gate) p.push("144slope");
+    if (cfg.trend_rules?.enabled) { const tr = cfg.trend_rules; p.push(`rules W${Number(tr.weak_open_pct) || 0}/XH${Number(tr.xover_hold_pct) || 0}/E${Number(tr.expiry_strike_step) || 0}`); }   // ── TMA2_TREND_RULES_20261211 ──
     if (Number(cfg.sl_streak_count) > 0) p.push(`${cfg.sl_streak_count}SL→${cfg.sl_streak_cooldown_days || 5}d`);   // ── SL_STREAK_COOLDOWN ──
     if (Number(cfg.max_loss_per_trade) > 0) p.push(`cap₹${Number(cfg.max_loss_per_trade) >= 1000 ? (cfg.max_loss_per_trade / 1000) + "k" : cfg.max_loss_per_trade}`);   // ── MAX_LOSS_PER_TRADE ──
     if (cfg.trade_mode === "POSITIONAL") p.push("Positional");   // ── POSITIONAL ──

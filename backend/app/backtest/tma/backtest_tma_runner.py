@@ -55,6 +55,7 @@ try:
         build_signals, compute_state, monitor_position_day,
         warmup_bars, xover_exit_ts,
         open_minute_stop_fill,          # ── OPEN_MIN_STOP_20261126 ──
+        monitor_carried_day,            # ── TMA_CARRY_OPEN_TP_20261211 ──
     )
     from app.backtest.pst.pst_indicators import aggregate
     from app.backtest.ic.ic_v1_engine import select_strike
@@ -64,6 +65,7 @@ except ImportError:  # standalone tests
         build_signals, compute_state, monitor_position_day,
         warmup_bars, xover_exit_ts,
         open_minute_stop_fill,          # ── OPEN_MIN_STOP_20261126 ──
+        monitor_carried_day,            # ── TMA_CARRY_OPEN_TP_20261211 ──
     )
     from pst_indicators import aggregate  # type: ignore
     from ic_v1_engine import select_strike  # type: ignore
@@ -610,7 +612,7 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
                 # ── EXPIRY_INTRINSIC END ──
                 pos["watch_from"] = 0
                 xts = xover_fn(cond, pos["trend_side"], session0)
-                res = monitor_position_day(
+                res = monitor_carried_day(   # ── TMA_CARRY_OPEN_TP_20261211 ── (DEF-150)
                     pos, cands, xts, hard_ts, hard_reason,
                     # ── NEG_MTM_EOD_CUT ── only on days with no hard close
                     mtm_cut_ts=(eod_ts if (cut_neg_mtm and hard_ts is None)

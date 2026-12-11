@@ -185,6 +185,7 @@ const DEFAULT_TMA2_CONFIG = {
   wing_mode: "real_fallback",
   margin_guard: false,
   max_extension_pct: 0.8,
+  trend_rules: { enabled: false, weak_open_pct: 0.15, xover_hold_pct: 20, expiry_strike_step: 1 },   // ── TMA2_TREND_RULES_20261211 ──
   quantity: { lot_size: 65 },
   s1: {
     main:  { premium_max: 200, lots: 10, sl_pct: 12, tp_pct: 10, sl_unit: "PCT", tp_unit: "ABS" },
@@ -192,6 +193,17 @@ const DEFAULT_TMA2_CONFIG = {
     max_trades_per_day: 0,
   },
 };
+// ── TMA2_TREND_RULES_20261211 ── the Dec 2026 study's Suggested trend rules (TD-188)
+const TMA2_TREND_RULES_SUGGESTED = { enabled: true, weak_open_pct: 0.15, xover_hold_pct: 20, expiry_strike_step: 1 };
+function tma2TrendRulesError(c) {
+  const t = c?.trend_rules || {};
+  if (!t.enabled) return "";
+  const w = Number(t.weak_open_pct), h = Number(t.xover_hold_pct), e = Number(t.expiry_strike_step);
+  if (!(w >= 0 && w <= 2)) return "Weak open must be 0–2 %";
+  if (!(h >= 0 && h <= 100)) return "Hold must be 0–100 %";
+  if (!(Number.isInteger(e) && e >= 0 && e <= 3)) return "Expiry-day strikes must be 0, 1, 2 or 3";
+  return "";
+}
 // ── TMA_V2 END ──
 // ── ORB_V1 BEGIN ── SEALED strategy: only these three knobs are
 // user-facing; every other parameter is frozen backend-side by the
@@ -1255,6 +1267,7 @@ function AdminSettings() {
       setTma2Config({
         ...DEFAULT_TMA2_CONFIG, ...d,
         quantity: { ...DEFAULT_TMA2_CONFIG.quantity, ...(d?.quantity || {}) },
+        trend_rules: { ...DEFAULT_TMA2_CONFIG.trend_rules, ...(d?.trend_rules || {}) },   // ── TMA2_TREND_RULES_20261211 ──
         s1: {
           ...DEFAULT_TMA2_CONFIG.s1, ...(d?.s1 || {}),
           main:  { ...DEFAULT_TMA2_CONFIG.s1.main,  ...(d?.s1?.main  || {}) },
@@ -1269,6 +1282,7 @@ function AdminSettings() {
     setTma2Config(u);
   }
   async function saveTMA2() {
+    if (tma2TrendRulesError(tma2Config)) { setTma2Status("error"); setTimeout(() => setTma2Status(""), 3000); return; }   // ── TMA2_TREND_RULES_20261211 ──
     setTma2Saving(true);
     try {
       await saveStrategyConfig("TMA_V2", tma2Config);
@@ -2766,6 +2780,48 @@ function AdminSettings() {
                   <Input type="number" min="0" step="0.05" value={tma2Config.max_extension_pct}
                     onChange={(e) => updateTMA2(["max_extension_pct"], Math.max(0, Number(e.target.value)))}
                     style={{ maxWidth: 100 }} />
+                </Field>
+              </Group>
+
+              {/* ── TMA2_TREND_RULES_20261211 ── optional trend rules (TD-188) */}
+              <Group title="Trend rules">
+                <Field label="Trend rules (Dec 2026 study)"
+                  helper={"Off by default. W — skip a bullish signal (sell PE) while NIFTY is more than Weak open % below its 09:15 open. XH — ignore the crossover exit while the sold leg is at least Hold % in profit (stop, target and EOD unchanged). E — on expiry day, sell this many strikes further out than the Prem ≤ ₹ pick. 0 turns a rule off. The study's full setup is Use Suggested plus, on this page, SELL TP ₹5 (unit ₹), Entry Window end 15:10 and HEDGE Prem ≤ ₹3 (about 15% more margin): backtest 2020–26 ₹74.6L / DD ₹2.90L vs ₹59.4L / ₹3.00L. Applies mid-session."}
+                  error={tma2TrendRulesError(tma2Config) ? `${tma2TrendRulesError(tma2Config)} — not saved` : ""}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <Select value={tma2Config.trend_rules?.enabled ? "ON" : "OFF"}
+                      onChange={(e) => updateTMA2(["trend_rules", "enabled"], e.target.value === "ON")}
+                      style={{ maxWidth: 90 }}>
+                      <option value="OFF">Off</option>
+                      <option value="ON">On</option>
+                    </Select>
+                    <span style={{ fontSize: 11, opacity: 0.75 }}>Weak open %</span>
+                    <Input type="number" min="0" step="0.05" value={tma2Config.trend_rules?.weak_open_pct ?? 0.15}
+                      disabled={!tma2Config.trend_rules?.enabled}
+                      onChange={(e) => updateTMA2(["trend_rules", "weak_open_pct"], Math.max(0, Number(e.target.value)))}
+                      style={{ maxWidth: 70 }} />
+                    <span style={{ fontSize: 11, opacity: 0.75 }}>Hold %</span>
+                    <Input type="number" min="0" step="1" value={tma2Config.trend_rules?.xover_hold_pct ?? 20}
+                      disabled={!tma2Config.trend_rules?.enabled}
+                      onChange={(e) => updateTMA2(["trend_rules", "xover_hold_pct"], Math.max(0, Number(e.target.value)))}
+                      style={{ maxWidth: 64 }} />
+                    <span style={{ fontSize: 11, opacity: 0.75 }} title="Strikes further out on expiry day">Expiry +</span>
+                    <Input type="number" min="0" max="3" step="1" value={tma2Config.trend_rules?.expiry_strike_step ?? 1}
+                      disabled={!tma2Config.trend_rules?.enabled}
+                      onChange={(e) => updateTMA2(["trend_rules", "expiry_strike_step"], Math.max(0, Math.round(Number(e.target.value))))}
+                      style={{ maxWidth: 56 }} />
+                    <button type="button" onClick={() => updateTMA2(["trend_rules"], { ...TMA2_TREND_RULES_SUGGESTED })}
+                      title="On · 0.15 % · 20 % · 1 strike — for the study's full setup also set TP ₹5, entry end 15:10 and hedge ₹3 on this page"
+                      style={{ padding: "4px 10px", borderRadius: 5, fontSize: 11.5, cursor: "pointer",
+                               border: `1px solid ${colors.border.medium}`, background: "transparent", color: colors.text.secondary }}>
+                      Use Suggested
+                    </button>
+                    <button type="button" onClick={() => updateTMA2(["trend_rules", "enabled"], false)}
+                      style={{ padding: "4px 10px", borderRadius: 5, fontSize: 11.5, cursor: "pointer",
+                               border: `1px solid ${colors.border.medium}`, background: "transparent", color: colors.text.secondary }}>
+                      Off
+                    </button>
+                  </div>
                 </Field>
               </Group>
 
