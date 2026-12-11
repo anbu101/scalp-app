@@ -133,6 +133,10 @@ const PARAM_DEFS = [
   { key: "ic_expiry_contract", label: "IC expiry day", get: (r) => r.config?.expiry_day_contract === "next" ? "next week, carried" : (r.config?.exit_mode === "NEXT_OPEN" ? "this week, closed that day" : null) },   // ── IC2_EXPIRY_NEXT_20261103 ──
   { key: "ic_hedge_flat", label: "IC hedges when flat", get: (r) => r.config?.exit_mode === "NEXT_OPEN" ? (r.config?.hedge_close_when_flat ? "sold" : "held") : null },   // ── IC2_HEDGE_FLAT_20261117 ──
   { key: "ic_short_tp_exp",  label: "IC short TP expiry", get: (r) => r.config?.short_tp_skip_expiry ? "off on expiry day" : (Array.isArray(r.config?.legs) && r.config.legs.some((l) => l.action === "SELL" && Number(l.tp_val) > 0) ? "all days" : null) },   // ── IC2_SHORT_TP_SKIP_EXP_20261015 ──
+  // ── IC4_ICEFIELD_20261211 ── Icefield rows
+  { key: "ic_open_drop", label: "IC no adj if open down", get: (r) => r.config?.exit_mode === "NEXT_OPEN" ? (Number(r.config?.adjust_open_drop_pct) > 0 ? `> ${r.config.adjust_open_drop_pct}%` : "off") : null },
+  { key: "ic_second", label: "IC second condor", get: (r) => r.config?.second_condor ? (r.config.second_condor.enabled ? `+${r.config.second_condor.delay_min ?? 30}m ≤ ${r.config.second_condor.cutoff || "14:00"}` : "off") : null },
+  { key: "ic_rsi_hold", label: "IC RSI hold", get: (r) => r.config?.rsi_hold ? (r.config.rsi_hold.enabled ? `${r.config.rsi_hold.rsi_level ?? 70} · bs ${r.config.rsi_hold.backstop_pct ?? 55}% · ${r.config.rsi_hold.from_time || "09:30"}` : "off") : null },
   { key: "ic_exec",          label: "IC execution",   get: (r) => r.config?.adjust_only ? "ADJ-only" : (r.config?.adjust_on_sl ? "Full condor" : null) },
   // ── IC_V2 END ──
   // ── VET_V1 ── trend_len + range_len is unique to VET configs. A swing
@@ -543,7 +547,7 @@ function makeKpiDefs(fmtInr, marginOf = () => null) {
   return [...base, ...exitDefs];
 }
 
-const STRAT_LABEL = { SCALP_V1: "V1", SCALP_V3: "V3", SCALP_V5: "V5", HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", TMA_V1: "TMA", TMA_V2: "TMA2", TSG_V1: "TSG", GC_V1: "GC", VAP_V1: "VAP", VET_V1: "VET", CBO_V1: "CBO", BRK_V1: "BRK", ORV_V1: "ORV", ORB_V1: "ORB", STFC_V1: "STFC", FVG_V1: "FVG", EMC_V1: "EMC" };   /* ── COMPARE_EMC_CHIP_20261012 ── */   // ── BRK_V1_UI_20260830 ── ── ORB_PCT_20260903 ──
+const STRAT_LABEL = { SCALP_V1: "V1", SCALP_V3: "V3", SCALP_V5: "V5", HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V4: "IC4", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", TMA_V1: "TMA", TMA_V2: "TMA2", TSG_V1: "TSG", GC_V1: "GC", VAP_V1: "VAP", VET_V1: "VET", CBO_V1: "CBO", BRK_V1: "BRK", ORV_V1: "ORV", ORB_V1: "ORB", STFC_V1: "STFC", FVG_V1: "FVG", EMC_V1: "EMC" };   /* ── COMPARE_EMC_CHIP_20261012 ── */   // ── BRK_V1_UI_20260830 ── ── ORB_PCT_20260903 ──
 const STATUS_COLOR = (c, status) =>
   status === "done" ? c.profit : status === "error" ? c.loss : status === "cancelled" ? c.warning : c.text.muted;
 
@@ -1066,7 +1070,7 @@ export default function RunComparison({
           {/* ── WICK_PST_V1_REMOVAL ── retired strategies dropped from the
               filter chips. Archived WICK_V1 / PST_V1 runs are NOT hidden —
               they still appear under "ALL", just without a dedicated chip. */}
-          {["ALL", "SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V3", "TMA_V1", "TMA_V2", "TSG_V1", "GC_V1", "VET_V1", "CBO_V1", "BRK_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1" /* ── COMPARE_EMC_CHIP_20261012 ── */ /* ── IC3_BACKTEST_20261205 ── */ ].map((sId) /* ── ORB_UICLEAN_20260903 ── ORV chip retired; historical ORV runs list under ALL */ => ( /* ── RUN_FAVOURITES_20260830 ── CBO/BRK chips */ /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 filter chip removed; historical VAP runs still list under ALL */
+          {["ALL", "SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V3", "IC_V4", "TMA_V1", "TMA_V2", "TSG_V1", "GC_V1", "VET_V1", "CBO_V1", "BRK_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1" /* ── COMPARE_EMC_CHIP_20261012 ── */ /* ── IC3_BACKTEST_20261205 ── */ ].map((sId) /* ── ORB_UICLEAN_20260903 ── ORV chip retired; historical ORV runs list under ALL */ => ( /* ── RUN_FAVOURITES_20260830 ── CBO/BRK chips */ /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 filter chip removed; historical VAP runs still list under ALL */
             <button key={sId}
               style={chip(sId === "ALL" ? fStrategy.size === 0 : fStrategy.has(sId))}
               title={sId === "ALL" ? "Clear strategy filter" : "Click to toggle — combine several strategies"}

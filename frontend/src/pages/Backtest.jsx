@@ -727,6 +727,10 @@ export function describeConfig(cfg) {
       if (cfg.expiry_day_contract === "next") add("Expiry day", "next week's contract, carried");   // ── IC2_EXPIRY_NEXT_20261103 ──
     }
     if (cfg.hedge_close_when_flat) add("Hedges", "sold when flat");   // ── IC2_HEDGE_FLAT_20261117 ──
+    // ── IC4_ICEFIELD_20261211 ──
+    if (Number(cfg.adjust_open_drop_pct) > 0) add("No adj if open", `down > ${cfg.adjust_open_drop_pct}%`);
+    if (cfg.second_condor && cfg.second_condor.enabled) add("2nd condor", `+${cfg.second_condor.delay_min ?? 30}m ≤ ${cfg.second_condor.cutoff || "14:00"}`);
+    if (cfg.rsi_hold && cfg.rsi_hold.enabled) add("RSI hold", `${cfg.rsi_hold.rsi_level ?? 70} · back ${cfg.rsi_hold.backstop_pct ?? 55}% · ${cfg.rsi_hold.from_time || "09:30"}`);
   } else if (cfg.exit_time) add("EOD", cfg.exit_time);
   // ── TSG_V1 ── combined-MTM target + skews (keys unique to TSG configs)
   if (Number(cfg.mtm_target) > 0) add("MTM target", `₹${cfg.mtm_target}`);
@@ -1223,6 +1227,9 @@ const DEFAULT_IC_ADJUST = {
   L1: { enabled: true, lots: 24, premium_max: 85, sl_val: 25, sl_mode: "pct", tp_val: 0, tp_mode: "pct" },
   L2: { enabled: true, lots: 24, premium_max: 85, sl_val: 25, sl_mode: "pct", tp_val: 0, tp_mode: "pct" },
 };
+// ── IC4_ICEFIELD_20261211 ── Icefield defaults (= loader IC4_FEATURES)
+const IC4_SECOND_DEFAULT = { enabled: true, delay_min: 30, cutoff: "14:00" };
+const IC4_RSI_DEFAULT = { enabled: true, rsi_level: 70, backstop_pct: 55, from_time: "09:30", restore: true };
 // ── IC_V2 END ──
 
 // ── PST_REMOVAL_20260909 ── PST_SELL / PST_HEDGE form state + LS persistence removed.
@@ -1354,7 +1361,7 @@ export default function Backtest() {
   const [strategyId, setStrategyId] = useState(
      // ── WICK_PST_V1_REMOVAL ── WICK_V1 / PST_V1 dropped; a stale saved id
      // now falls through to SCALP_V1 instead of selecting a dead strategy.
-     ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "TSG_V1", "GC_V1", "TMA_V1", "TMA_V2", "VET_V1", "CBO_V1", "BRK_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1", "IC_V3"].includes(saved.strategyId) /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 removed: stale saved selection falls back to SCALP_V1 */ ? saved.strategyId : "SCALP_V1"
+     ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "TSG_V1", "GC_V1", "TMA_V1", "TMA_V2", "VET_V1", "CBO_V1", "BRK_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1", "IC_V3", "IC_V4"].includes(saved.strategyId) /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 removed: stale saved selection falls back to SCALP_V1 */ ? saved.strategyId : "SCALP_V1"
   );
   const isHedge = strategyId === "SCALP_V3";
   const isV3 = strategyId === "SCALP_V3";   // ── V3_RISK_LIMITS ──
@@ -1372,8 +1379,9 @@ export default function Backtest() {
   };
   const isHA = strategyId === "HA_V1";   // ── HA_SELL_REMOVAL_20260922 ── HA_SELL retired
   // ── IC_V1 ── (isIC = the shared condor form; isICV2 gates the extras)
-  const isIC = strategyId === "IC_V1" || strategyId === "IC_V2";
-  const isICV2 = strategyId === "IC_V2";   // ── IC_V2 ──
+  const isIC = strategyId === "IC_V1" || strategyId === "IC_V2" || strategyId === "IC_V4";
+  const isICV2 = strategyId === "IC_V2" || strategyId === "IC_V4";   // ── IC_V2 ── (IC_V4 Icefield = Icarus + more)
+  const isICV4 = strategyId === "IC_V4";   // ── IC4_ICEFIELD_20261211 ──
   const [icEntryTime, setIcEntryTime] = useState(icSaved.entryTime ?? "09:18");
   const [icExitTime, setIcExitTime] = useState(icSaved.exitTime ?? "15:28");
   const [icLegs, setIcLegs] = useState(
@@ -1407,9 +1415,13 @@ export default function Backtest() {
     setIcAdjust((prev) => ({ ...prev, [legId]: { ...prev[legId], [key]: val } }));
   }, []);
   // ── IC_V2 END ──
+  // ── IC4_ICEFIELD_20261211 ── Icefield's own rules (sent only for IC_V4)
+  const [icOpenDrop, setIcOpenDrop] = useState(icSaved.openDrop ?? 0.2);
+  const [icSecond, setIcSecond] = useState({ ...IC4_SECOND_DEFAULT, ...(icSaved.second || {}) });
+  const [icRsi, setIcRsi] = useState({ ...IC4_RSI_DEFAULT, ...(icSaved.rsi || {}) });
   useEffect(() => {
-    try { localStorage.setItem(IC_LS_KEY, JSON.stringify({ entryTime: icEntryTime, exitTime: icExitTime, legs: icLegs, wingMode: icWingMode, skewMult: icSkewMult, nextOpenTime: icNextOpenTime, expiryExitTime: icExpiryExitTime, adjustOn: icAdjustOn, adjustDelay: icAdjustDelay, adjust: icAdjust, adjustOnly: icAdjustOnly, workers: icWorkers, minEntryIv: icMinEntryIv, shortTpSkipExp: icShortTpSkipExp, adjFill: icAdjFill, expiryContract: icExpiryContract, hedgeFlat: icHedgeFlat })); } catch { /* ignore */ }   // ── IC_ADJ_FILL_OPEN_20261101 / IC2_EXPIRY_NEXT_20261103 / IC2_HEDGE_FLAT_20261117 ──
-  }, [icEntryTime, icExitTime, icLegs, icWingMode, icSkewMult, icNextOpenTime, icExpiryExitTime, icAdjustOn, icAdjustDelay, icAdjust, icAdjustOnly, icWorkers, icMinEntryIv, icShortTpSkipExp, icAdjFill, icExpiryContract, icHedgeFlat]);
+    try { localStorage.setItem(IC_LS_KEY, JSON.stringify({ entryTime: icEntryTime, exitTime: icExitTime, legs: icLegs, wingMode: icWingMode, skewMult: icSkewMult, nextOpenTime: icNextOpenTime, expiryExitTime: icExpiryExitTime, adjustOn: icAdjustOn, adjustDelay: icAdjustDelay, adjust: icAdjust, adjustOnly: icAdjustOnly, workers: icWorkers, minEntryIv: icMinEntryIv, shortTpSkipExp: icShortTpSkipExp, adjFill: icAdjFill, expiryContract: icExpiryContract, hedgeFlat: icHedgeFlat, openDrop: icOpenDrop, second: icSecond, rsi: icRsi })); } catch { /* ignore */ }   // ── IC_ADJ_FILL_OPEN_20261101 / IC2_EXPIRY_NEXT_20261103 / IC2_HEDGE_FLAT_20261117 ──
+  }, [icEntryTime, icExitTime, icLegs, icWingMode, icSkewMult, icNextOpenTime, icExpiryExitTime, icAdjustOn, icAdjustDelay, icAdjust, icAdjustOnly, icWorkers, icMinEntryIv, icShortTpSkipExp, icAdjFill, icExpiryContract, icHedgeFlat, icOpenDrop, icSecond, icRsi]);
   const setIcLeg = useCallback((idx, key, val) => {
     setIcLegs((prev) => prev.map((l, i) => (i === idx ? { ...l, [key]: val } : l)));
   }, []);
@@ -2677,7 +2689,7 @@ export default function Backtest() {
         legs: tsgLegs.map((l) => ({ ...l, lots: Number(l.lots), premium_max: Number(l.premium_max) })),
       };
     }
-    if (sid === "IC_V1" || sid === "IC_V2") {
+    if (sid === "IC_V1" || sid === "IC_V2" || sid === "IC_V4") {   // ── IC4_ICEFIELD_20261211 ──
       // ── IC_V1 ── legs carry everything; shared form fields are not read
       const base = {
         entry_time: icEntryTime,
@@ -2691,7 +2703,7 @@ export default function Backtest() {
       // ── IC2_SHORT_TP_SKIP_EXP_20261015 ── emitted ONLY when ticked, so every saved
       // config without it reproduces exactly (runner default = off).
       if (icShortTpSkipExp) base.short_tp_skip_expiry = true;
-      if (sid !== "IC_V2") return base;
+      if (sid !== "IC_V2" && sid !== "IC_V4") return base;
       // ── IC_V2 ── carry + adjustment. Keys are V2-only by design
       // (SHARED_EXEC_FIELDS lesson: never leak hidden state into a config
       // that doesn't read it) — an IC_V1 run never sees them.
@@ -2723,6 +2735,14 @@ export default function Backtest() {
         // ── IC2_EXPIRY_NEXT_20261103 ── emitted ONLY when "next": every saved config reproduces exactly
         ...(icExpiryContract === "next" ? { expiry_day_contract: "next" } : {}),
         hedge_close_when_flat: !!icHedgeFlat,   // ── IC2_HEDGE_FLAT_20261117 ── always sent: the runner treats absent as OFF (old runs reproduce)
+        // ── IC4_ICEFIELD_20261211 ── Icefield keys: IC_V4 runs only
+        ...(sid === "IC_V4" ? {
+          ...(icAdjustOn && Number(icOpenDrop) > 0 ? { adjust_open_drop_pct: Number(icOpenDrop) } : {}),
+          second_condor: { enabled: !!icSecond.enabled, delay_min: Number(icSecond.delay_min) || 30, cutoff: icSecond.cutoff || "14:00" },
+          rsi_hold: { enabled: !!icRsi.enabled, rsi_level: Number(icRsi.rsi_level) || 70, rsi_period: 14,
+                      backstop_pct: Number(icRsi.backstop_pct) || 55, from_time: icRsi.from_time || "09:30",
+                      restore: icRsi.restore !== false },
+        } : {}),
       };
     }
     if (ha) {
@@ -2841,7 +2861,7 @@ export default function Backtest() {
       icEntryTime, icExitTime, icLegs, icWingMode, icSkewMult,
       ic3,   // ── IC3_BACKTEST_20261205 ── stale-closure rule
       icNextOpenTime, icExpiryExitTime, icAdjustOn, icAdjustDelay, icAdjust, icAdjustOnly,   // ── IC_V2 ──
-      icWorkers, icMinEntryIv, icShortTpSkipExp, icAdjFill, icExpiryContract, icHedgeFlat,   // ── IC2_HEDGE_FLAT_20261117 ── ── IC2_EXPIRY_NEXT_20261103 ── ── IC_PARALLEL / IC_MIN_ENTRY_IV / IC2_SHORT_TP_SKIP_EXP_20261015 / IC_ADJ_FILL_OPEN_20261101 ── stale-closure rule: buildConfig reads them, so they land here
+      icWorkers, icMinEntryIv, icShortTpSkipExp, icAdjFill, icExpiryContract, icHedgeFlat, icOpenDrop, icSecond, icRsi,   // ── IC4_ICEFIELD_20261211 ──  ── IC2_HEDGE_FLAT_20261117 ── ── IC2_EXPIRY_NEXT_20261103 ── ── IC_PARALLEL / IC_MIN_ENTRY_IV / IC2_SHORT_TP_SKIP_EXP_20261015 / IC_ADJ_FILL_OPEN_20261101 ── stale-closure rule: buildConfig reads them, so they land here
       tsgBankTarget, tsgBankMode, tsgBankMax, tsgBankCutoff, tsgDteMult,   // ── TSG_BANK_20260911 / DTE_LOT_MULT_20260911 ── stale-closure rule
       tsgEntryTime, tsgExitTime, tsgMtmTarget, tsgMtmSlLot, tsgMtmSlBasis, tsgMtmCheck, tsgHardMult, tsgIvSlPct, tsgIvSlDelta, tsgIvKeepHedge, tsgMinEntryIv, tsgTrailArm, tsgTrailGb, tsgWorkers, tsgLegs, tsgSkewMult, tsgShortSkewMult,   // ── TSG_V1 / TSG_MTM_SL / TSG_MTM_BASIS_20260821 / TSG_IV_SL(+DELTA) / TSG_IV12 / TSG_IV13 / TSG_TRAIL / TSG_PARALLEL ──
       gcExitTime, gcMaxTrades, gcPremMax, gcLots, gcMode, gcMaxProfitDay, gcMaxLossDay, gcTf, gcSignalMode, gcSlLookback, gcC1RangePct, gcC1Skip, gcMaxSlPct, gcEntryCutoff, gcHedgePremMax, gcMaxLossTrade, gcMaxProfitTrade, gcMaxLossMonth,   // ── GC_V1 / GC_C1_SKIP / GC_C1_RANGE_GATE / GC_SL_CAP / GC_ENTRY_CUTOFF / GC_HEDGE / GC_TRADE_CAPS ── stale-closure rule stale-closure rule: buildConfig reads them, so they land here in the SAME commit
@@ -3571,6 +3591,7 @@ export default function Backtest() {
           { id: "HA_V1", label: "HA V1", sub: "heikin ashi" },
           { id: "IC_V1", label: "IC V1", sub: "iron condor" },
           { id: "IC_V2", label: "IC V2", sub: "condor + adj" },   // ── IC_V2 ──
+          { id: "IC_V4", label: "IC V4", sub: "Icefield" },   // ── IC4_ICEFIELD_20261211 ──
           { id: "IC_V3", label: "IC V3", sub: "3-day strangle" },   // ── IC3_BACKTEST_20261205 ──
           { id: "TSG_V1", label: "TSG V1", sub: "time strangle" },   // ── TSG_V1 ──
           { id: "GC_V1", label: "GC V1", sub: "first-candle retest" },   // ── GC_V1 ──
@@ -4646,6 +4667,43 @@ export default function Backtest() {
                 </div>
               )}
               {/* ── IC_V2 END ── */}
+              {/* ── IC4_ICEFIELD_20261211 BEGIN ── Icefield: D + H + R (sent only for IC_V4) */}
+              {isICV4 && (
+                <div style={{ marginTop: 14, paddingTop: 10, borderTop: `1px solid ${colors.border.dark}` }}>
+                  <div style={{ ...typography.label, color: colors.text.muted, fontSize: 10, letterSpacing: 0.5, textTransform: "uppercase", marginBottom: 6 }}>Icefield</div>
+                  <div style={{ display: "flex", gap: spacing.md, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 8 }}>
+                    <Field label="No adj if NIFTY opens down (%)"><input type="number" min="0" step="0.05" style={{ ...inputStyle, width: 80 }} value={icOpenDrop} disabled={!icAdjustOn} onChange={(e) => setIcOpenDrop(Math.max(0, Number(e.target.value) || 0))} title="No adjustment buys and no second condor on a day NIFTY's last close before entry is more than this % below its 09:15 open. 0 = off." /></Field>
+                    <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: colors.text.secondary }}>
+                      <input type="checkbox" checked={!!icSecond.enabled} disabled={!icAdjustOn} onChange={(e) => setIcSecond((p) => ({ ...p, enabled: e.target.checked }))} />
+                      Second condor
+                    </label>
+                    <Field label="after (min)"><input type="number" min="1" style={{ ...inputStyle, width: 60 }} value={icSecond.delay_min} disabled={!icSecond.enabled} onChange={(e) => setIcSecond((p) => ({ ...p, delay_min: Math.max(1, Number(e.target.value) || 30) }))} /></Field>
+                    <Field label="latest"><input type="text" style={{ ...inputStyle, width: 64 }} value={icSecond.cutoff} disabled={!icSecond.enabled} onChange={(e) => setIcSecond((p) => ({ ...p, cutoff: e.target.value }))} /></Field>
+                  </div>
+                  <div style={{ display: "flex", gap: spacing.md, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 8 }}>
+                    <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: colors.text.secondary }}>
+                      <input type="checkbox" checked={!!icRsi.enabled} onChange={(e) => setIcRsi((p) => ({ ...p, enabled: e.target.checked }))} />
+                      RSI hold
+                    </label>
+                    <Field label="RSI level"><input type="number" min="50" max="95" style={{ ...inputStyle, width: 60 }} value={icRsi.rsi_level} disabled={!icRsi.enabled} onChange={(e) => setIcRsi((p) => ({ ...p, rsi_level: Math.min(95, Math.max(50, Number(e.target.value) || 70)) }))} /></Field>
+                    <Field label="backstop %"><input type="number" min="1" style={{ ...inputStyle, width: 60 }} value={icRsi.backstop_pct} disabled={!icRsi.enabled} onChange={(e) => setIcRsi((p) => ({ ...p, backstop_pct: Math.max(1, Number(e.target.value) || 55) }))} /></Field>
+                    <Field label="from"><input type="text" style={{ ...inputStyle, width: 64 }} value={icRsi.from_time} disabled={!icRsi.enabled} onChange={(e) => setIcRsi((p) => ({ ...p, from_time: e.target.value }))} /></Field>
+                    <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: colors.text.secondary }}>
+                      <input type="checkbox" checked={icRsi.restore !== false} disabled={!icRsi.enabled} onChange={(e) => setIcRsi((p) => ({ ...p, restore: e.target.checked }))} />
+                      restore stop
+                    </label>
+                    <button type="button" style={{ ...inputStyle, width: "auto", cursor: "pointer" }}
+                      title="Icefield's settings: put adjustment cap ₹88 and target 90%, opening drop 0.2%, second condor 30 min / 14:00, RSI hold 70 / 55% / 09:30 / restore"
+                      onClick={() => { setIcAdjustOn(true); setIcAdj("L2", "premium_max", 88); setIcAdj("L2", "tp_val", 90); setIcOpenDrop(0.2);   /* ── IC4_PUT_CAP88_20261211 ── */ setIcSecond(IC4_SECOND_DEFAULT); setIcRsi(IC4_RSI_DEFAULT); }}>
+                      Icefield values
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 11, color: colors.text.muted }}>
+                    Icefield = Icarus with the put adjustment buy capped at ₹88 and its target at 90% (L2·ADJ fields above), no adjustments or second condor after an opening drop, a second condor once both shorts are stopped, and the RSI hold on the condor's shorts. Same rules as paper/live (Settings → Iron Condor V4).
+                  </div>
+                </div>
+              )}
+              {/* ── IC4_ICEFIELD_20261211 END ── */}
               {/* ── IC2_MARGIN_TODAY_20261015 ── Capital (TMA_MARGIN_ESTIMATE parity) */}
               <div style={{ marginTop: 14, paddingTop: 10, borderTop: `1px solid ${colors.border.dark}` }}>
                 <div style={{ ...typography.label, color: colors.text.muted, fontSize: 10, letterSpacing: 0.5, textTransform: "uppercase", marginBottom: 6 }}>Capital</div>

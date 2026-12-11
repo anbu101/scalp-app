@@ -41,7 +41,7 @@ from app.engine.ic.ic_engine import ICEngine
 from app.engine.ic.ic_gtt_monitor import ICGTTMonitor
 from app.execution.executor_factory import get_executor_for_strategy  # ACC2_W31_IMPORTFIX 20260818
 
-IC_STRATEGY_IDS = ("IC_V1", "IC_V2")
+IC_STRATEGY_IDS = ("IC_V1", "IC_V2", "IC_V4")   # ── IC4_ICEFIELD_20261211 ── Icefield
 
 
 class _ICRuntime:

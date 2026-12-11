@@ -737,7 +737,7 @@ async def _run_heavy_startup():
                 "[SYSTEM] TSG_V1 deferred — launched via standalone runtime"
             )
             continue
-        if strategy_id in ("IC_V1", "IC_V2"):   # ── IC_SPLIT ──
+        if strategy_id in ("IC_V1", "IC_V2", "IC_V4"):   # ── IC_SPLIT ── ── IC4_ICEFIELD_20261211 ──
             write_audit_log(
                 f"[SYSTEM] {strategy_id} deferred — launched via "
                 f"standalone runtime"

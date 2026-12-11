@@ -26,7 +26,8 @@ const STRATEGIES = [
   { id: "BB_V2",    name: "BB V2", accent: "#3b82f6" },
   { id: "HA_V1",    name: "Heikin Ashi",   accent: "#14b8a6" },
   { id: "IC_V1",    name: "Iron Condor V1", accent: "#14b8a6" },   // ── IC_SPLIT ── legacy EOD condor
-  { id: "IC_V2",    name: "Iron Condor V2", accent: "#6366f1" },   // ── IC_SPLIT ── was "IC_V1" (added 2026-08-03)
+  { id: "IC_V2",    name: "Iron Condor V2", accent: "#6366f1" },
+  { id: "IC_V4",    name: "Iron Condor V4", accent: "#0ea5e9" },   // ── IC4_ICEFIELD_20261211 ──   // ── IC_SPLIT ── was "IC_V1" (added 2026-08-03)
   { id: "SCALP_V1", name: "Scalp V1",         accent: "#f59e0b" },
   { id: "SCALP_V3", name: "Scalp V3",      accent: "#ec4899" },
   { id: "SCALP_V5", name: "Scalp V5",      accent: "#06b6d4" },

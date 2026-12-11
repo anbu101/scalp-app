@@ -1002,6 +1002,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None) -> dict:
 # (legs.N.lots / s1.main.lots), so they need no translation.
 # ─────────────────────────────────────────────────────────────────────
 SUPPORTED.update({"IC_V2": "Icarus", "TMA_V2": "Timberwolf"})
+SUPPORTED.update({"IC_V4": "Icefield"})   # ── IC4_ICEFIELD_20261211 ──
 # ── PARITY_TW_20261102 ── Timberwolf used to be replayed from the session
 # before the day (its runner refused a 1-session range). That gave the
 # backtest ONE session of EMA warm-up against live's FIVE, so on 2026-11-02

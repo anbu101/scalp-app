@@ -34,7 +34,7 @@ DEFAULT_BROKER = "ZERODHA"
 BINDABLE_STRATEGIES = (
     "SCALP_V1", "SCALP_V3", "SCALP_V5",
     # ── ACC2_W31 2026-08-17 ── wired through get_executor_for_strategy()
-    "TSG_V1", "IC_V1", "IC_V2", "TMA_V1", "HA_V1", "BB_V1", "BB_V2",
+    "TSG_V1", "IC_V1", "IC_V2", "IC_V4", "TMA_V1", "HA_V1", "BB_V1", "BB_V2",
     # ── TMA_V2 2026-08-19 ── same executor path as TMA_V1 (get_executor_for_strategy)
     "TMA_V2",
     # ── VET_V1 2026-08-29 ── same executor path (get_executor_for_strategy)
@@ -51,7 +51,7 @@ BINDABLE_STRATEGIES = (
 STRATEGY_SIDE = {
     "SCALP_V1": "BUY", "SCALP_V3": "BUY", "SCALP_V5": "BUY",
     "BB_V1": "BUY", "BB_V2": "BUY", "HA_V1": "BUY", "TMA_V1": "BUY",
-    "TSG_V1": "SELL", "IC_V1": "SELL", "IC_V2": "SELL", "TMA_V2": "SELL",
+    "TSG_V1": "SELL", "IC_V1": "SELL", "IC_V2": "SELL", "IC_V4": "SELL", "TMA_V2": "SELL",
     # VET_V1 is BUY by default; leg_action=SELL flips the book net-short —
     # this map is grouping metadata, not an execution constraint.
     "VET_V1": "BUY",

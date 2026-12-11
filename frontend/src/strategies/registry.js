@@ -107,6 +107,18 @@ export const STRATEGY_REGISTRY = [
       hasCEPE:      false,  // fixed 2-short + 2-wing template, no side toggle
     },
   },
+  {
+    id: "IC_V4",                        // ── IC4_ICEFIELD_20261211 ── Icefield
+    label: "Iron Condor V4",
+    broker: "ZERODHA",
+    timeframe: "1m",
+    modeSupported: ["OFF", "PAPER", "LIVE"],
+    capabilities: {
+      hasSelection: false,
+      hasSlots:     false,  // ICGroupManager owns L1..L4, ·ADJ and the second condor L1N..L4N
+      hasCEPE:      false,
+    },
+  },
   // ── IC END ──
   // ── TMA_V1 BEGIN ──
   {

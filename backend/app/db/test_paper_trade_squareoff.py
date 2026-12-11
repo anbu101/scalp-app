@@ -109,7 +109,8 @@ def test_ps5_exempt_set_locked():
     # while the code already exempted TSG_V1 too). Fixed to the true set.
     # ── STALE_TESTS_20261126 ── (DEF-050 / DEF-082) FLEET_MODES_20260923 added the three positional
     # strategies that carry overnight; the five-strategy set is intended (Anbu, 26 Nov).
-    assert SQ.OVERNIGHT_EXEMPT_STRATEGIES == ("IC_V2", "TSG_V1", "TMA_V2", "VET_V1", "TMA_V1")
+    # ── IC4_ICEFIELD_20261211 ── Icefield (IC_V4) carries overnight like Icarus.
+    assert SQ.OVERNIGHT_EXEMPT_STRATEGIES == ("IC_V2", "IC_V4", "TSG_V1", "TMA_V2", "VET_V1", "TMA_V1")
 
 
 if __name__ == "__main__":

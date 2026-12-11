@@ -95,7 +95,7 @@ IST = timezone(timedelta(minutes=330))
 
 KILL_STRATEGIES = [
     "SCALP_V1", "BB_V1", "BB_V2", "HA_V1", "SCALP_V3", "SCALP_V5",
-    "IC_V1", "IC_V2", "TMA_V1", "TMA_V2",   # ── PST_REMOVAL_20260909 ── PST_SELL/PST_HEDGE retired
+    "IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA_V2",   # ── IC4_ICEFIELD_20261211 ── ── PST_REMOVAL_20260909 ── PST_SELL/PST_HEDGE retired
     "VET_V1",   # static adapter below (works even if the loop never armed)
     "ORB_V1",   # ── ORB_V1 ── dynamic adapter registered by orb_runtime at boot
     "EMC_V1",   # ── EMC_V1_LIVE_20261011 ── adapter registered by emc_runtime at boot
@@ -243,6 +243,7 @@ _VERIFIERS: Dict[str, Callable[[], int]] = {
     "SCALP_V5": _v_scalp_v5,
     "IC_V1":    _v_ic("IC_V1"),
     "IC_V2":    _v_ic("IC_V2"),
+    "IC_V4":    _v_ic("IC_V4"),
     "TMA_V1":   _v_selection("app.engine.tma.tma_selection_loop", "group"),
     "TMA_V2":   _v_selection("app.engine.tma2.tma2_selection_loop", "group"),
     "VET_V1":   _v_selection("app.engine.vet.vet_selection_loop", "pos"),
@@ -529,6 +530,7 @@ _ADAPTERS: Dict[str, Callable[[], dict]] = {
     "SCALP_V5":  _kill_scalp_v5,
     "IC_V1":     lambda: _kill_ic("IC_V1"),
     "IC_V2":     lambda: _kill_ic("IC_V2"),
+    "IC_V4":     lambda: _kill_ic("IC_V4"),
     "TMA_V1":    _kill_tma,
     "TMA_V2":    _kill_tma2,
     "VET_V1":    _kill_vet,
@@ -572,7 +574,7 @@ def eligibility() -> Dict[str, dict]:
         mode = _mode(sid)
         eligible = (mode in ("LIVE", "PAPER_LIVE"))   # ── FLEET_MODES_20260923 ──
         reason = "LIVE mode" if eligible else ""
-        if sid in ("IC_V1", "IC_V2") and not eligible \
+        if sid in ("IC_V1", "IC_V2", "IC_V4") and not eligible \
                 and _ic_live_group_open(sid):
             eligible = True
             reason = f"LIVE group open (mode {mode})"

@@ -44,7 +44,7 @@ import ClosedRecent, { useClosedGroups } from "../../components/ClosedRecent";  
 
 // ── IC_SPLIT ── per-strategy accent: IC_V2 keeps the incumbent indigo
 // (eyes are trained on it = the carrying condor); IC_V1 is teal.
-const ACCENTS = { IC_V1: "#14b8a6", IC_V2: "#6366f1" };
+const ACCENTS = { IC_V1: "#14b8a6", IC_V2: "#6366f1", IC_V4: "#0ea5e9" };   // ── IC4_ICEFIELD_20261211 ──
 
 const C = {
   bgCard:    colors.bg?.secondary  ?? "#111827",
@@ -135,8 +135,9 @@ function reasonColor(reason) {
   return C.textSec;
 }
 
-/** "L1" → "L1" · "L1A" → "L1·ADJ" */
+/** "L1" → "L1" · "L1A" → "L1·ADJ" · "L1N" → "L1·2nd" (Icefield's second condor) */
 function legLabel(l) {
+  if (!l.is_adjust && /^L[1-4]N$/.test(l.leg_id || "")) return `${l.leg_id.slice(0, 2)}·2nd`;   // ── IC4_ICEFIELD_20261211 ──
   return l.is_adjust ? `${l.adjust_of ?? l.leg_id.replace(/A$/, "")}·ADJ` : l.leg_id;
 }
 
@@ -231,7 +232,7 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
     }}>
       {/* header */}
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 14, fontWeight: 800, color: C.text }}>{showParams ? (strategyId === "IC_V2" ? "Iron Condor V2" : "Iron Condor V1") : stratName(strategyId, false)}</span>   {/* ── UI_MASK ── */}
+        <span style={{ fontSize: 14, fontWeight: 800, color: C.text }}>{showParams ? (strategyId === "IC_V4" ? "Iron Condor V4" : strategyId === "IC_V2" ? "Iron Condor V2" : "Iron Condor V1") : stratName(strategyId, false)}</span>   {/* ── UI_MASK ── */}
         {modeBadge(state.mode, ACCENT)}
         <BrokerChip strategyId={strategyId} /> {/* ACC2_W3 */}
         {g && groupBadge(g.state)}

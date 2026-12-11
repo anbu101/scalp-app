@@ -349,7 +349,9 @@ def simulate_session(legs: List[dict],
                      iv_by_minute: Optional[Dict[int, Dict[str, float]]] = None,
                      iv_thresholds: Optional[Dict[str, float]] = None,
                      adjust_fill: str = "close",
-                     hedge_close_when_flat: bool = False) -> dict:   # ── IC2_HEDGE_FLAT_20261117 ──
+                     hedge_close_when_flat: bool = False,   # ── IC2_HEDGE_FLAT_20261117 ──
+                     second_condor: Optional[dict] = None,  # ── IC4_ICEFIELD_20261211 ── H
+                     rsi_hold: Optional[dict] = None) -> dict:   # ── IC4_ICEFIELD_20261211 ── R
     """Simulate ONE session for a condor — either its entry day or a
     carried day.
 
@@ -426,6 +428,26 @@ def simulate_session(legs: List[dict],
         Present ⇒ the adjustment opens even with no candle at that minute
         (a synthetic leg has no candles), instead of being dropped.
       "synthetic": bool, "synth_kind": "adjust".
+
+    ── IC4_ICEFIELD_20261211 params (Icefield) ──
+    second_condor (H): {"ts": minute, "legs": {base leg id: {"symbol",
+      "strike", "expiry", "candles"}}} chosen by the runner. At that minute,
+      if every pick has a candle and NO SELL leg is open, a fresh condor opens
+      at those closes as legs "<id>N": same lots / stop / MTC partner
+      ("<partner>N"), no target, no adjustments of its own, no RSI hold.
+      A pick with no candle at that minute but a "price" (a modelled wing,
+      "synthetic": True) opens at that price, unmonitored, like the day's
+      own synthetic wings.
+      Wings sold for hedge-flat earlier do not block it. At most once.
+    rsi_hold (R): {"rsi": {candle ts: NIFTY RSI}, "level": 70,
+      "backstop_pct": 55, "from_tod": seconds after IST midnight, "restore":
+      bool}. A condor short (not ·ADJ, not "<id>N", no MTC yet) whose stop is
+      touched while the RSI of the PREVIOUS minute (ts-60, no look-ahead) is
+      stretched against it (CE: >= level, PE: <= 100-level) is HELD: its stop
+      moves to entry +backstop_pct. While held: RSI back inside and the close
+      >= the original stop → closes at that close (reason SL); RSI back
+      inside and the close below it → original stop restored (restore=True).
+      No RSI reading → treated as "not stretched".
 
     Returns {"trades": [...], "carry_out": {...}, "flags": {...}}.
     carry_out is empty unless exit_mode == "NEXT_OPEN" and legs survived.
@@ -537,6 +559,9 @@ def simulate_session(legs: List[dict],
         return True
     if hedge_on:
         flags["hedge_flat_closes"] = 0
+    sc_done = False                              # ── IC4_ICEFIELD_20261211 ── H opens at most once
+    _rh = rsi_hold or {}
+    _rh_rsi = _rh.get("rsi") or {}
     # ── IC2_HEDGE_FLAT_20261117 END ──
 
     # candle index per leg, rebuilt as adjustment legs join mid-session
@@ -698,6 +723,43 @@ def simulate_session(legs: List[dict],
             # after the fill, so it is watched (live watches from the fill).
             state[aid]["watch_from"] = act_ts if _fill_open else act_ts + 60
 
+        # ── IC4_ICEFIELD_20261211 ── 1c) H: the second condor opens at its minute
+        if second_condor and ts == second_condor.get("ts") and not sc_done:
+            sc_done = True
+            _new = {}
+            for _lid0, _pk in (second_condor.get("legs") or {}).items():
+                _c = next((c for c in (_pk.get("candles") or []) if c["ts"] == ts), None)
+                _px0 = float(_c["close"]) if _c is not None else (float(_pk["price"]) if _pk.get("price") else None)
+                if _px0 is None or _lid0 not in state:
+                    _new = None
+                    break
+                _new[_lid0] = (_pk, _px0)
+            if _new and not any(x["open"] and x["leg"]["action"] == "SELL" for x in state.values()):
+                for _lid0, (_pk, _px) in _new.items():
+                    _nid = _lid0 + "N"
+                    _nl = dict(state[_lid0]["leg"])
+                    _is_buy = _nl.get("action") == "BUY"
+                    _nl.update({"id": _nid, "tp_val": 0.0,
+                                "mtc_partner": (_nl["mtc_partner"] + "N") if _nl.get("mtc_partner") else None})
+                    state[_nid] = {
+                        "leg": _nl, "entry_price": _px,
+                        "sl": (None if _is_buy else sl_price("SELL", _px, _nl["sl_val"], _nl.get("sl_mode", "pct"))),
+                        "tp": None, "mtc_applied": False,
+                        "open": True, "last_close": _px, "last_ts": ts, "entry_ts": ts,
+                        "symbol": _pk["symbol"], "strike": _pk.get("strike"), "expiry": _pk.get("expiry"),
+                        "carried": False, "gap_ok": False, "is_adjust": False, "adjust_of": None,
+                        "synthetic": bool(_pk.get("synthetic")), "synth_kind": _pk.get("synth_kind"),
+                        "second": True,
+                        "watch_from": ts + 60, "exit": None,
+                    }
+                    candles_by_leg[_nid] = _pk.get("candles") or []
+                    by_leg_ts[_nid] = {c["ts"]: c for c in candles_by_leg[_nid]}
+                    symbols_by_leg[_nid] = _pk["symbol"]
+                hedge_flat_at = None
+                flags["second_condor"] = flags.get("second_condor", 0) + 1
+            else:
+                flags["second_condor_skipped"] = flags.get("second_condor_skipped", 0) + 1
+
         # 2) SNAPSHOT decisions for every open leg at this candle (so a
         #    same-candle double SL is decided on pre-exit state)
         decisions = []
@@ -709,12 +771,44 @@ def simulate_session(legs: List[dict],
                 continue
             if ts < int(st.get("watch_from") or 0):
                 continue
+            # ── IC2_FIRST_CANDLE_HOLD_20261210 ── (DEF-149) first-candle rule, as
+            # live: a leg CARRIED overnight takes NO exit (SL / TP / IV) before
+            # next_open_time. Live cancels its GTTs pre-market and holds it
+            # (ic_engine carry morning, ic_group_manager _carry_hold); the 09:16
+            # morning close (step 0 above) is its sole exit. Marks still update.
+            if st.get("carried") and next_open_ts is not None and ts < next_open_ts:
+                st["last_close"] = float(cd["close"])
+                st["last_ts"] = ts
+                continue
             st["last_close"] = float(cd["close"])
             st["last_ts"] = ts
             action = st["leg"]["action"]
             allow_gap = bool(st.get("gap_ok"))
             hit_sl, sl_fill, hit_tp, tp_fill = _eval_candle(
                 action, cd, st["sl"], st["tp"], allow_gap)
+            # ── IC4_ICEFIELD_20261211 ── R: RSI hold on a condor short's stop
+            if (_rh and action == "SELL" and not st.get("is_adjust")
+                    and not st.get("second") and not st["mtc_applied"]):
+                _r = _rh_rsi.get(ts - 60)
+                _lvl = float(_rh.get("level") or 70)
+                _str = (_r is not None) and ((_r >= _lvl) if st["leg"]["opt_type"] == "CE"
+                                             else (_r <= 100 - _lvl))
+                _cl = float(cd["close"])
+                _tod = (ts + 19800) % 86400
+                if hit_sl and not st.get("_held") and _str and _tod >= int(_rh.get("from_tod") or 0):
+                    st["_held"] = True
+                    st["_orig_sl"] = st["sl"]
+                    st["sl"] = sl_price("SELL", st["entry_price"], float(_rh.get("backstop_pct") or 55), "pct")
+                    hit_sl = False
+                    hit_tp, tp_fill = False, None
+                    flags["rsi_held"] = flags.get("rsi_held", 0) + 1
+                elif st.get("_held") and not hit_sl and not _str and _cl >= st["_orig_sl"]:
+                    hit_sl, sl_fill = True, _cl
+                    flags["rsi_late_stop"] = flags.get("rsi_late_stop", 0) + 1
+                elif _rh.get("restore") and st.get("_held") and not hit_sl and not _str and _cl < st["_orig_sl"]:
+                    st["sl"] = st["_orig_sl"]
+                    st["_held"] = False
+                    flags["rsi_restored"] = flags.get("rsi_restored", 0) + 1
             if hit_sl:
                 reason = "MTC_COST" if st["mtc_applied"] else "SL"
                 decisions.append((lid, sl_fill, reason, hit_tp))
@@ -784,7 +878,8 @@ def simulate_session(legs: List[dict],
             armed_here = [lid for lid, _px, reason, _a in decisions
                           if reason in ("SL", "MTC_COST", "IV_SL")
                           and state[lid]["leg"]["action"] == "SELL"
-                          and not state[lid].get("is_adjust")]
+                          and not state[lid].get("is_adjust")
+                          and not state[lid].get("second")]   # ── IC4_ICEFIELD_20261211 ── H legs never adjust
             for lid in armed_here:
                 pending_adjust[lid] = ts + int(adjust_delay_s)
             if len(armed_here) > 1:

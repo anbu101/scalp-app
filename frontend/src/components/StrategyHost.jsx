@@ -72,7 +72,7 @@ import { LiveChartCard, MeterCard } from "./replay/ReplayHost";   // ── PHON
 import ClosedRecentFor, { SELF_RENDERING } from "./ClosedRecentFor.jsx";   // ── CLOSED_RECENT_FLEET_20260921 ── ── DASH_MODERN_20260925 ── SELF_RENDERING
 // Fixed display order — MUST match the Settings page rail order so the two
 // pages list strategies identically. (Was previously live-first sorted.)
-const ACTIVE_STRATEGY_IDS = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "TSG_V1", "BB_V1", "BB_V2", "HA_V1", "TMA_V1", "TMA_V2", "VET_V1", "BRK_V1", "ORB_V1", "EMC_V1"];   // ── EMC_V1_LIVE_20261011 ── EMC_V1 appended
+const ACTIVE_STRATEGY_IDS = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "TSG_V1", "BB_V1", "BB_V2", "HA_V1", "TMA_V1", "TMA_V2", "VET_V1", "BRK_V1", "ORB_V1", "EMC_V1"];   // ── EMC_V1_LIVE_20261011 ── EMC_V1 appended
 const MAX_PANELS = ACTIVE_STRATEGY_IDS.length;   // ── BRK_V1 hotfix 2026-09-02 ── DERIVED, never hardcoded again: a literal cap silently DROPPED the newest strategy twice (PST_HEDGE at cap 9, BRK_V1 at cap 14). The slice's input is built from this same list, so deriving makes a drop structurally impossible.
 
 // PERSIST_FOCUS BEGIN — localStorage key for the last user-picked strategy.
@@ -85,7 +85,8 @@ export const META = {   // ── DASH_MODERN_20260925 ── exported for the f
   SCALP_V3: { name: "Scalp V3",      accent: "#ec4899" },
   SCALP_V5: { name: "Scalp V5",      accent: "#06b6d4" },
   IC_V1:    { name: "Iron Condor V1", accent: "#14b8a6" },   // ── IC_SPLIT ── legacy EOD condor
-  IC_V2:    { name: "Iron Condor V2", accent: "#6366f1" },   // ── IC_SPLIT ── carry + adjustments (was "IC_V1")
+  IC_V2:    { name: "Iron Condor V2", accent: "#6366f1" },
+  IC_V4:    { name: "Iron Condor V4", accent: "#0ea5e9" },   // ── IC4_ICEFIELD_20261211 ──   // ── IC_SPLIT ── carry + adjustments (was "IC_V1")
   TSG_V1:   { name: "Time Strangle", accent: "#d946ef" },   // ── TSG_V1 ──
   BB_V1:    { name: "BB V1", accent: colors.primary ?? "#3b82f6" },
   BB_V2:    { name: "BB V2", accent: "#3b82f6" },
@@ -174,6 +175,7 @@ function renderPanel(strategyId, ltpMap) {
     case "SCALP_V5": return <ScalpV5Panel {...common} />;
     case "IC_V1":    return <ICPanel      {...common} strategyId="IC_V1" />;
     case "IC_V2":    return <ICPanel      {...common} strategyId="IC_V2" />;
+    case "IC_V4":    return <ICPanel      {...common} strategyId="IC_V4" />;   // ── IC4_ICEFIELD_20261211 ──
     case "TSG_V1":   return <TSGV1Panel   {...common} />;   // ── TSG_V1 ──
     case "BB_V1":    return <BBPanel      {...common} strategyId="BB_V1" />;
     case "BB_V2":    return <BBV2Panel    {...common} />;

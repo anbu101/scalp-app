@@ -598,6 +598,23 @@ const AXES = [
     hint: "0, 1", parse: _num,
     apply: (c, v) => { c.hedge_close_when_flat = !!Number(v); },
     fmt: (v) => (Number(v) ? "hedgeFlat" : "hedgeHeld") },
+  // ── IC4_ICEFIELD_20261211 ── Icefield axes (IC_V4 runs read them)
+  { key: "ic_open_drop", label: "No adj if NIFTY opens down % (0 = off)", strategies: [IC],
+    hint: "0, 0.15, 0.2, 0.25", parse: _num,
+    apply: (c, v) => { if (Math.abs(v) > 0) c.adjust_open_drop_pct = Math.abs(v); else delete c.adjust_open_drop_pct; },
+    fmt: (v) => (Math.abs(v) > 0 ? `noAdj<-${Math.abs(v)}%` : "adjAllDays") },
+  { key: "ic_second", label: "Second condor (0/1)", strategies: [IC],
+    hint: "0, 1", parse: _num,
+    apply: (c, v) => { c.second_condor = { enabled: !!Number(v), delay_min: 30, cutoff: "14:00", ...(c.second_condor || {}), enabled: !!Number(v) }; },
+    fmt: (v) => (Number(v) ? "2nd" : "no2nd") },
+  { key: "ic_rsi_level", label: "RSI hold level (0 = off)", strategies: [IC],
+    hint: "0, 68, 70, 72", parse: _num,
+    apply: (c, v) => { const on = Math.abs(v) > 0; c.rsi_hold = { rsi_period: 14, backstop_pct: 55, from_time: "09:30", restore: true, ...(c.rsi_hold || {}), enabled: on, ...(on ? { rsi_level: Math.abs(v) } : {}) }; },
+    fmt: (v) => (Math.abs(v) > 0 ? `rsi${Math.abs(v)}` : "noRsi") },
+  { key: "ic_rsi_backstop", label: "RSI hold backstop %", strategies: [IC],
+    hint: "50, 55, 60", parse: _num,
+    apply: (c, v) => { c.rsi_hold = { enabled: true, rsi_level: 70, rsi_period: 14, from_time: "09:30", restore: true, ...(c.rsi_hold || {}), backstop_pct: Math.abs(v) }; },
+    fmt: (v) => `bs${Math.abs(v)}` },
   // ── IC_V2 END ──
   // ── PST_REMOVAL_20260909 ── PST sweep params removed.
   // ── VAP_V1 ── nested v1.main/v1.hedge config; guards keep a sweep from

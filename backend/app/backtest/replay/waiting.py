@@ -583,6 +583,7 @@ EXPLAINERS = {
     "TSG_V1": _timed("TSG_V1", "sells the strangle"),
     "IC_V1": _timed("IC_V1", "sells the iron condor"),
     "IC_V2": _timed("IC_V2", "sells the iron condor"),
+    "IC_V4": _timed("IC_V4", "sells the iron condor"),
 }
 
 
@@ -944,6 +945,7 @@ HOLD_EXPLAINERS = {
     "TSG_V1": _timed_hold("TSG_V1", "short strangle"),
     "IC_V1": _timed_hold("IC_V1", "iron condor"),
     "IC_V2": _timed_hold("IC_V2", "iron condor"),
+    "IC_V4": _timed_hold("IC_V4", "iron condor"),
 }
 
 

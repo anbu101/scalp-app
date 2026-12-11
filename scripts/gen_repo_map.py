@@ -32,7 +32,7 @@ BA = "backend/app/"
 # only for a backtest folder that several strategies share.
 STRATS = [
     # core four (fleet-wide live changes cover these)
-    ("IC_V2",  dict(eng=["engine/ic"], key="ic", core=True, also="IC_V1")),
+    ("IC_V2",  dict(eng=["engine/ic"], key="ic", core=True, also=["IC_V1", "IC_V4"])),   # IC4_ICEFIELD_20261211: + Icefield
     ("TMA_V2", dict(eng=["engine/tma2"], key="tma2", tests=r"tma2|tma_v2", core=True)),
     ("TSG_V1", dict(eng=["engine/tsg"], key="tsg", core=True)),
     ("VET_V1", dict(eng=["engine/vet"], key="vet", core=True)),
@@ -271,7 +271,9 @@ def build(root):
       "core = fleet-wide live changes cover it.")
     seen = set()
     for sid, s in STRATS:
-        seen.update([sid, s.get("also")])
+        _also = s.get("also") or []
+        _also = [_also] if isinstance(_also, str) else list(_also)
+        seen.update([sid, *_also])
         eng = [need(BA + e) for e in s["eng"]]
         key = s["key"]
         entry = []
@@ -316,8 +318,8 @@ def build(root):
             parts.append("tests " + ", ".join(tparts))
         code = names.get(sid)
         head = f"**{code + ' ' if code else ''}{sid}**"
-        if s.get("also"):
-            head += f" (+{names.get(s['also'], '')} {s['also']})"
+        for _a in _also:
+            head += f" (+{names.get(_a, '')} {_a})"
         if s.get("core"):
             head += " core"
         if s.get("note"):

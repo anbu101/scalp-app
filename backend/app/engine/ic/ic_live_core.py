@@ -308,6 +308,26 @@ class GroupCore:
             # re-opens at group level: there is live exposure again.
             self.state = G_OPEN
 
+    # ── IC4_ICEFIELD_20261211 ── H: Icefield's second condor joins today's group ──────
+    def add_second_legs(self, legs: List[LegCore]):
+        """Legs "<id>N" (PENDING until filled). The group re-opens (an ·ADJ
+        may still be riding, or it may have closed), and the MTC one-shot
+        latch and double-SL clock reset: the new pair is a condor of its own."""
+        for leg in legs:
+            assert leg.leg_id not in self.legs
+            leg.state = L_PENDING
+            self.legs[leg.leg_id] = leg
+        self.state = G_OPEN
+        self.mtc_fired = False
+        self._first_short_sl_ts = None
+
+    def mark_dead(self, leg_id: str):
+        """A second-condor leg whose entry never opened (no group abort: the
+        rest of the day's group is untouched)."""
+        leg = self.legs.get(leg_id)
+        if leg is not None and leg.state == L_PENDING:
+            leg.state = L_DEAD
+
     # ── MTC (D5, AMENDED: scheduled next-minute) ──────────────────────────
     def on_short_stop_filled(
         self,

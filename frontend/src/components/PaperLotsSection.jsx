@@ -47,10 +47,10 @@ export function adminPaperRows(id, cfg) {
       return [R("c1.sell.lots", "SELL leg lots"), R("c1.buy.lots", "HEDGE leg lots")];
     case "TMA_V2":
       return [R("s1.main.lots", "SELL leg lots"), R("s1.hedge.lots", "HEDGE leg lots")];
-    case "IC_V1": case "IC_V2": {
+    case "IC_V1": case "IC_V2": case "IC_V4": {   // ── IC4_ICEFIELD_20261211 ──
       const legs = (Array.isArray(cfg?.legs) ? cfg.legs : []).slice(0, 4).map((leg, i) =>
         R(`legs.${i}.lots`, `${leg?.id || `L${i + 1}`} · ${leg?.action === "SELL" ? "S" : "B"}·${leg?.opt_type || ""} lots`));
-      if (id === "IC_V2") {
+      if (id === "IC_V2" || id === "IC_V4") {
         legs.push(R("adjust.L1.lots", "L1·ADJ B·CE lots"), R("adjust.L2.lots", "L2·ADJ B·PE lots"));
       }
       return legs;

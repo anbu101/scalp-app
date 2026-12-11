@@ -42,7 +42,7 @@ from app.config.strategy_loader import load_strategy_config
 
 router = APIRouter(tags=["ic"])
 
-_VALID_SIDS = ("IC_V1", "IC_V2")
+_VALID_SIDS = ("IC_V1", "IC_V2", "IC_V4")   # ── IC4_ICEFIELD_20261211 ──
 
 
 def _require_sid(sid: str) -> str:

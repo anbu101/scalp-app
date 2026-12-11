@@ -40,7 +40,7 @@ from typing import Callable, Dict, List, Optional
 
 FENCE = "LIVE_SIZER_20261024"
 IST_OFF = 5 * 3600 + 30 * 60
-SUPPORTED = ["IC_V2", "TMA_V2", "VET_V1", "IC_V1", "TSG_V1", "TMA_V1"]
+SUPPORTED = ["IC_V2", "TMA_V2", "VET_V1", "IC_V1", "TSG_V1", "TMA_V1", "IC_V4"]   # ── IC4_ICEFIELD_20261211 ──
 DEFAULT_CONFIG = {
     "enabled": True,
     "start_date": "",                 # go-live day (YYYY-MM-DD); legs closed before it never count

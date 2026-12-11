@@ -118,6 +118,14 @@ STRATEGIES = {
         "timeframe_sec": 60,
         "slots": [],
     },
+    # ── IC4_ICEFIELD_20261211 ── Icefield: same IC engine, its own config/instance
+    "IC_V4": {
+        "enabled": True,
+        "broker": "ZERODHA",
+        "timeframe": "1m",
+        "timeframe_sec": 60,
+        "slots": [],
+    },
     # ── IC END ──
     # ── TMA_V1 BEGIN ──
     # ==================================================

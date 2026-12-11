@@ -43,7 +43,8 @@ export const STRATEGY_DISPLAY = {
   SCALP_V5:  { real: "Scalp V5",      code: "Scribe",   sub: "NIFTY options" },
   IC_V1:     { real: "Iron Condor V1", code: "Indica",   sub: "NIFTY weekly" },
   IC_V2:     { real: "Iron Condor V2", code: "Icarus",   sub: "NIFTY weekly" },
-  IC_V3:     { real: "Iron Condor V3", code: "Ionic",    sub: "NIFTY weekly" },   // ── IC3_BACKTEST_20261205 ── backtest only
+  IC_V3:     { real: "Iron Condor V3", code: "Ionic",    sub: "NIFTY weekly" },
+  IC_V4:     { real: "Iron Condor V4", code: "Icefield", sub: "NIFTY weekly" },   // ── IC4_ICEFIELD_20261211 ── Icarus + second condor + RSI hold   // ── IC3_BACKTEST_20261205 ── backtest only
   // ── EXS_REMOVE_20261208 ── EXS_V1 "Exodus" removed from the app (TD-169)
   TSG_V1:    { real: "Time Strangle", code: "Tigris",   sub: "NIFTY weekly" },
   GC_V1:     { real: "GC V1",         code: "Glacier",  sub: "NIFTY options" },

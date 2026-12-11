@@ -51,6 +51,9 @@
 #      * exact-ts miss → first candle at/after the target.
 #      * gap fills: a carried leg whose candle OPENS through its level fills
 #        AT THE OPEN (engine `gap_ok`).
+#      * FIRST-CANDLE HOLD (IC2_FIRST_CANDLE_HOLD_20261210, DEF-149): before
+#        next_open_time a carried leg takes NO SL/TP/IV exit, as live (GTTs
+#        cancelled pre-market, legs held to the morning close).
 #      * ENTRY IS BLOCKED WHILE ANY LEG IS OPEN (D7).
 # ── IC_V2 END ──
 # ══════════════════════════════════════════════════════════════════════
@@ -830,6 +833,17 @@ def _ic_parallel_worker(db_path: str, strategy_id: str, underlying: str,
 # ── IC_PARALLEL END ──
 
 
+def _ic4_kw(second, rsi_hold) -> dict:
+    """── IC4_ICEFIELD_20261211 ── Icefield's simulate_session kwargs, ONLY when on:
+    IC_V1/IC_V2 runs call the engine with exactly the old signature."""
+    out = {}
+    if second:
+        out["second_condor"] = second
+    if rsi_hold:
+        out["rsi_hold"] = rsi_hold
+    return out
+
+
 def run_ic_backtest(
     *,
     db_path: str,
@@ -966,6 +980,30 @@ def _run_ic_backtest_impl(
     # ── ADJ_ONLY (2026-07-24) ── signal-track the condor, BOOK only ·ADJ
     # legs. Requires adjust_on_sl (without it there is nothing to book).
     adjust_only = bool(cfg.get("adjust_only", False)) and adjust_on_sl
+    # ── IC4_ICEFIELD_20261211 ── percent, 0 = off. No adjustment buys on
+    # a day NIFTY's last close before entry sits MORE than this far below
+    # the day's first open (09:17 close vs 09:15 open at a 09:18 entry).
+    # The condor itself trades as usual. Live: ic_engine reads the index
+    # open / LTP at entry and ic_group_manager arms no adjustment that day.
+    open_drop_pct = (max(0.0, float(cfg.get("adjust_open_drop_pct", 0) or 0))
+                     if adjust_on_sl else 0.0)
+    # ── IC4_ICEFIELD_20261211 ── H (second condor) and R (RSI hold): Icefield's defaults carry
+    # both; any IC config without the keys runs exactly as before. H, like
+    # the adjustments, needs adjust_on_sl and is off on a day D blocks the
+    # adjustments (the study's rule — its numbers were made that way).
+    _sc = cfg.get("second_condor") or {}
+    sc_on = bool(_sc.get("enabled")) and exit_mode == "NEXT_OPEN"
+    sc_delay_s = int(float(_sc.get("delay_min", 30) or 0) * 60)
+    _scc = str(_sc.get("cutoff") or "14:00")
+    sc_cutoff_s = int(_scc[:2]) * 3600 + int(_scc[3:5]) * 60
+    _rh = cfg.get("rsi_hold") or {}
+    rh_on = bool(_rh.get("enabled"))
+    _rhf = str(_rh.get("from_time") or "09:30")
+    rh_base = {"level": float(_rh.get("rsi_level", 70) or 70),
+               "period": int(_rh.get("rsi_period", 14) or 14),
+               "backstop_pct": float(_rh.get("backstop_pct", 55) or 55),
+               "from_tod": int(_rhf[:2]) * 3600 + int(_rhf[3:5]) * 60,
+               "restore": bool(_rh.get("restore", True))}
 
     # ── SYNTH_EVERYWHERE ── the wing_synth_disabled_v2 downgrade is GONE:
     # per-minute BS pricing carries across sessions, so a synthetic wing is
@@ -1120,6 +1158,8 @@ def _run_ic_backtest_impl(
             base_diag["adjust_fill"] = "open"
         if expiry_day_next:                           # ── IC2_EXPIRY_NEXT_20261103 ── parent's own
             base_diag["expiry_day_contract"] = "next"
+        if open_drop_pct > 0:                         # ── IC4_ICEFIELD_20261211 ── parent's own
+            base_diag["adjust_open_drop_pct"] = open_drop_pct
         for k, v in merged_diag.items():
             if k != "days_total":
                 base_diag[k] = v
@@ -1303,11 +1343,48 @@ def _run_ic_backtest_impl(
         if f.get("hedge_flat_closes"):        # ── IC2_HEDGE_FLAT_20261117 ──
             diag["hedge_flat_closes"] = diag.get("hedge_flat_closes", 0) + f["hedge_flat_closes"]
             diag["hedge_flat_days"] = diag.get("hedge_flat_days", 0) + 1
+        for _k in ("second_condor", "second_condor_skipped", "rsi_held",   # ── IC4_ICEFIELD_20261211 ──
+                   "rsi_late_stop", "rsi_restored"):
+            if f.get(_k):
+                diag[_k] = diag.get(_k, 0) + f[_k]
+
+    # ── IC4_ICEFIELD_20261211 ── R's indicator: NIFTY RSI on 1m closes, Wilder smoothing, the
+    # first change seeding the averages, run over the last 120 minutes of
+    # earlier sessions and then today. Live (ic_rsi) computes it the same way.
+    def _seeded_rsi(day_start: int, period: int) -> Dict[int, float]:
+        prv = cur.execute(
+            "SELECT ts, close FROM backtest_candles_1m WHERE underlying=? "
+            "AND instrument_type='SPOT' AND ts>=? AND ts<? ORDER BY ts DESC LIMIT 120",
+            (underlying, day_start - 6 * 86400, day_start)).fetchall()[::-1]
+        today = cur.execute(
+            "SELECT ts, close FROM backtest_candles_1m WHERE underlying=? "
+            "AND instrument_type='SPOT' AND ts>=? AND ts<? ORDER BY ts ASC",
+            (underlying, day_start, day_start + 86400)).fetchall()
+        from app.engine.ic.ic_rsi import wilder_rsi_series
+        vals = wilder_rsi_series([float(c) for _t, c in prv] + [float(c) for _t, c in today], period)
+        out = {}
+        for (t, _c), v in zip(today, vals[len(prv):]):
+            if v is not None:
+                out[int(t)] = v
+        return out
 
     def _day_candles(sym: str, day_start: int) -> List[dict]:
         return [{"ts": x.ts, "open": x.open, "high": x.high,
                  "low": x.low, "close": x.close}
                 for x in src.candles_1m_for_symbol_day(sym, day_start)]
+
+    # ── IC4_ICEFIELD_20261211 ── NIFTY's % move from the day's first
+    # SPOT open to its last SPOT close strictly before entry_ts. None = no
+    # spot rows that morning (adjustments then stay ON — the base rule).
+    def _open_move_pct(entry_ts: int, day_start: int) -> Optional[float]:
+        r = cur.execute(
+            "SELECT open FROM backtest_candles_1m WHERE underlying=? "
+            "AND instrument_type='SPOT' AND ts>=? AND ts<? ORDER BY ts ASC "
+            "LIMIT 1", (underlying, day_start, entry_ts)).fetchone()
+        last = _spot_close_before(entry_ts, day_start)
+        if not r or last is None or not r[0] or float(r[0]) <= 0:
+            return None
+        return (float(last[1]) - float(r[0])) / float(r[0]) * 100.0
 
     # ── CARRY_DATA_GAP ── helpers for legs that lose their candles.
     def _spot_close_before(bound_ts: int, day_start: int):
@@ -1467,6 +1544,8 @@ def _run_ic_backtest_impl(
                "synthetic": bool(st.get("synthetic")) or bool(synth_kind),
                "synth_kind": synth_kind or st.get("synth_kind")}, {})
 
+    if open_drop_pct > 0:                 # ── IC4_ICEFIELD_20261211 ──
+        diag["adjust_open_drop_pct"] = open_drop_pct
     for di, d in enumerate(sim_days, start=1):
         _comp.begin_day(d, trades)   # ── LOT_COMP_EQ_20260924 ── equity mode re-sizes from realised net
         if _comp.on:   # ── LOT_COMP_20260924 ── today's lots for NEW entries (carried legs keep theirs)
@@ -1942,8 +2021,22 @@ def _run_ic_backtest_impl(
                 diag["syn_adjust_legs"] += 1
             return out
 
+        # ── IC4_ICEFIELD_20261211 ── today's adjustment switch.
+        adj_today = adjust_on_sl
+        if open_drop_pct > 0:
+            _mv = _open_move_pct(entry_ts, day_start)
+            if _mv is None:
+                diag["open_drop_no_spot"] = diag.get("open_drop_no_spot", 0) + 1
+            elif _mv < -open_drop_pct:
+                adj_today = False
+                diag["open_drop_days"] = diag.get("open_drop_days", 0) + 1
+
         engine_picks: Dict[str, dict] = {}
-        if adjust_on_sl:
+        day_rsi_hold = None                      # ── IC4_ICEFIELD_20261211 ── R
+        if rh_on:
+            day_rsi_hold = dict(rh_base, rsi=_seeded_rsi(day_start, rh_base["period"]))
+        day_second = None                        # ── IC4_ICEFIELD_20261211 ── H
+        if adj_today:
             # PASS 1 — discovery. Same engine, no picks, so no adjustment
             # legs open; we only read back which shorts SL'd and when.
             probe = simulate_session(
@@ -1957,7 +2050,10 @@ def _run_ic_backtest_impl(
                 # ── IC_IV_SL ── the probe MUST see the same vol series, or
                 # an IV_SL'd short would be invisible to pass 1 and its
                 # adjustment leg would never be priced (D6).
-                iv_by_minute=ic_iv_by_min, iv_thresholds=ic_iv_thr)
+                iv_by_minute=ic_iv_by_min, iv_thresholds=ic_iv_thr,
+                # ── IC4_ICEFIELD_20261211 ── held stops move the stop minute; passed only
+                # when on, so IC_V1/IC_V2 calls are exactly the old signature
+                **({"rsi_hold": day_rsi_hold} if day_rsi_hold else {}))
             # ── ADJ_ON_MTC ── MTC_COST minutes are discovered too. The
             # probe runs with adjust_on_sl=False, which is still valid:
             # adjustment BUY legs never touch the shorts' SL/TP/MTC state,
@@ -1970,6 +2066,59 @@ def _run_ic_backtest_impl(
                           and t["action"] == "SELL"
                           and not t.get("is_adjust")}
             engine_picks = _picks_for(sl_minutes)
+            # ── IC4_ICEFIELD_20261211 ── H: both condor shorts stopped (SL / MTC_COST / IV_SL)
+            # → a fresh condor delay_min after the later one, if that is no
+            # later than the cutoff; strikes by each leg's premium cap then.
+            if sc_on:
+                _ex = {t["leg"]: int(t["exit_ts"]) for t in probe["trades"]
+                       if t["action"] == "SELL" and not t.get("is_adjust")
+                       and t.get("exit_reason") in ("SL", "MTC_COST", "IV_SL")}
+                _sells = [l for l in day_legs if l["action"] == "SELL"]
+                if _sells and all(l["id"] in _ex for l in _sells):
+                    _t2 = max(_ex.values()) + sc_delay_s
+                    if _t2 <= day_start + sc_cutoff_s:
+                        _lad2 = _minute_ladder(src, week, day_start, _t2)
+                        _pk = {}
+                        # never the contract of the day's adjustment buy: live, the
+                        # two would net to zero at the broker (same rule live)
+                        _adj_syms = {p.get("symbol") for p in engine_picks.values()}
+                        for l in [x for x in day_legs if int(x.get("lots") or 0) > 0]:
+                            _pool2 = [c for c in _lad2.get(l["opt_type"], []) if c[0] not in _adj_syms]
+                            if l["action"] == "SELL" and len(_pool2) != len(_lad2.get(l["opt_type"], [])):
+                                _was = select_strike(_lad2.get(l["opt_type"], []), float(l["premium_max"]))
+                                if _was is not None and _was[0] in _adj_syms:
+                                    diag["second_condor_adj_strike_moved"] = diag.get("second_condor_adj_strike_moved", 0) + 1
+                            _r2 = select_strike(_pool2, float(l["premium_max"]))
+                            if _r2 is None and l["action"] == "BUY":
+                                # the day's own wing rule (live always finds a
+                                # wing): modelled at that minute, else the
+                                # cheapest real strike
+                                if wing_mode == "synthetic":
+                                    _sp2, _why2 = _synth_leg_at(
+                                        src=src, week=week, meta_by_sym=meta_by_sym,
+                                        day_start=day_start, ts=_t2, expiry_ts=expiry_ts,
+                                        opt_type=l["opt_type"], cap=l["premium_max"],
+                                        underlying=underlying, want_expiry=want_expiry,
+                                        skew_mult=skew_mult, ladder=_lad2)
+                                    if _sp2 is not None:
+                                        _pk[l["id"]] = {"symbol": _sp2["symbol"], "strike": _sp2["strike"],
+                                                        "expiry": want_expiry, "price": _sp2["price"],
+                                                        "synthetic": True, "synth_kind": "wing",
+                                                        "candles": []}
+                                        diag["second_condor_syn_wings"] = diag.get("second_condor_syn_wings", 0) + 1
+                                        continue
+                                _r2 = select_strike(_pool2, float(l["premium_max"]), fallback_cheapest=True)
+                            if _r2 is None:
+                                _pk = None
+                                break
+                            _m2 = meta_by_sym.get(_r2[0], {})
+                            _pk[l["id"]] = {"symbol": _r2[0], "strike": _m2.get("strike"),
+                                            "expiry": _m2.get("expiry"),
+                                            "candles": _day_candles(_r2[0], day_start)}
+                        if _pk:
+                            day_second = {"ts": _t2, "legs": _pk}
+                        else:
+                            diag["second_condor_no_strike"] = diag.get("second_condor_no_strike", 0) + 1
 
         if not positional:
             # ── IC_V1 PATH ── unchanged when no synth is in play: the
@@ -1979,15 +2128,16 @@ def _run_ic_backtest_impl(
             # ── IC_IV_SL ── `ic_iv_thr` joins the condition because the
             # legacy simulate_day wrapper takes no vol series; routing an
             # IV run through it would silently drop the stop.
-            if entry_overrides or engine_picks or ic_iv_thr:
+            if entry_overrides or engine_picks or ic_iv_thr or day_rsi_hold or day_second:
                 res = simulate_session(
                     day_legs, candles_by_leg, selected, entry_ts, eod_ts,
                     exit_mode="EOD",
-                    adjust_on_sl=adjust_on_sl, adjust_cfg=adjust_cfg,
+                    adjust_on_sl=adj_today, adjust_cfg=adjust_cfg,   # ── IC4_ICEFIELD_20261211 ──
                     adjust_delay_s=adjust_delay_s, adjust_picks=engine_picks,
                     entry_overrides=entry_overrides,
                     iv_by_minute=ic_iv_by_min, iv_thresholds=ic_iv_thr,
-                    adjust_fill=adjust_fill)   # ── IC_ADJ_FILL_OPEN_20261101 ──
+                    adjust_fill=adjust_fill,   # ── IC_ADJ_FILL_OPEN_20261101 ──
+                    **_ic4_kw(day_second, day_rsi_hold))   # ── IC4_ICEFIELD_20261211 ──
                 res["trades"].sort(key=lambda t: t["leg"])
             else:
                 res = simulate_day(day_legs, candles_by_leg, selected,
@@ -2010,7 +2160,7 @@ def _run_ic_backtest_impl(
             res = simulate_session(
                 day_legs, candles_by_leg, selected, entry_ts, None,
                 exit_mode="NEXT_OPEN",
-                adjust_on_sl=adjust_on_sl, adjust_cfg=adjust_cfg,
+                adjust_on_sl=adj_today, adjust_cfg=adjust_cfg,   # ── IC4_ICEFIELD_20261211 ──
                 adjust_delay_s=adjust_delay_s, adjust_picks=engine_picks,
                 hard_close_ts=hard_ts, hard_close_reason=hard_reason,
                 next_open_ts=None,       # entered today → never closes today
@@ -2018,7 +2168,8 @@ def _run_ic_backtest_impl(
                 entry_overrides=entry_overrides,
                 iv_by_minute=ic_iv_by_min, iv_thresholds=ic_iv_thr,
                 adjust_fill=adjust_fill,   # ── IC_ADJ_FILL_OPEN_20261101 ──
-                hedge_close_when_flat=hedge_flat)   # ── IC2_HEDGE_FLAT_20261117 ──
+                hedge_close_when_flat=hedge_flat,   # ── IC2_HEDGE_FLAT_20261117 ──
+                **_ic4_kw(day_second, day_rsi_hold))   # ── IC4_ICEFIELD_20261211 ──
             diag["days_entered"] += 1
             if expiry_next_today:                     # ── IC2_EXPIRY_NEXT_20261103 ──
                 diag["expiry_next_days"] += 1

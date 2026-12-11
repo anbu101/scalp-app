@@ -33,7 +33,7 @@ import { colors, spacing, typography, alpha } from "../tokens";   // ── THEM
 /* ── ordering + accents: same fixed order as the host rail; accent hues
    match STRATEGY_ACCENT on the admin page where defined ─────────────── */
 const ORDERED_IDS = [
-  "SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "TSG_V1",
+  "SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "TSG_V1",
   "BB_V1", "BB_V2", "HA_V1", "TMA_V1", "TMA_V2",
   "VET_V1",
   "ORB_V1",   // ── ORB_V1 ──
@@ -43,7 +43,7 @@ const ORDERED_IDS = [
 
 const ACCENT = {
   SCALP_V1: "#f59e0b", SCALP_V3: "#ec4899", SCALP_V5: "#06b6d4",
-  IC_V1: "#14b8a6", IC_V2: "#6366f1", TSG_V1: "#eab308",   // ── IC_SPLIT ──
+  IC_V1: "#14b8a6", IC_V2: "#6366f1", IC_V4: "#0ea5e9", TSG_V1: "#eab308",   // ── IC_SPLIT ──
   BB_V1: "#3b82f6", BB_V2: "#3b82f6", HA_V1: "#14b8a6",
   TMA_V1: "#8b5cf6", TMA_V2: "#c084fc",
   VET_V1: "#34d399",
@@ -77,6 +77,9 @@ const LOTS_FIELDS = {
   IC_V1:     [{ label: "Number of Lots", helper: "Applies to every leg of the position", paths: [
                 "legs.0.lots", "legs.1.lots", "legs.2.lots", "legs.3.lots"] }],
   IC_V2:     [{ label: "Number of Lots", helper: "Applies to every leg of the position (adjustments included)", paths: [
+                "legs.0.lots", "legs.1.lots", "legs.2.lots", "legs.3.lots",
+                "adjust.L1.lots", "adjust.L2.lots"] }],
+  IC_V4:     [{ label: "Number of Lots", helper: "Applies to every leg (adjustments and the second condor included)", paths: [   // ── IC4_ICEFIELD_20261211 ──
                 "legs.0.lots", "legs.1.lots", "legs.2.lots", "legs.3.lots",
                 "adjust.L1.lots", "adjust.L2.lots"] }],
 };

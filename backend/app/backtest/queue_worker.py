@@ -321,7 +321,7 @@ def _dispatch_run_impl(*, strategy_id, underlying, df, dt, config, progress_cb, 
                 # ── ABORT_REASON_PASSTHROUGH ── same contract as the IC arm
                 "aborted": gc.get("aborted"), "reason": gc.get("reason")}
 
-    if strategy_id in ("IC_V1", "IC_V2"):
+    if strategy_id in ("IC_V1", "IC_V2", "IC_V4"):   # ── IC4_ICEFIELD_20261211 ──
         # IC_V1: time-entry premium-defined iron condor (SELL body + BUY
         # wings), per-leg SL/TP, Move-To-Cost cross-leg rule, EOD square-off.
         # ── IC_V2 ── same runner, same engine: the CONFIG carries

@@ -169,6 +169,16 @@ class ICEngine:
         # ── IC_CARRY_FLAG_20260814 END ──
         # wire the adjustment chain provider (DA3)
         self.gm.attach_chain_provider(self._chain_provider)
+        # ── IC4_ICEFIELD_20261211 ── R: NIFTY RSI from Kite 1m history (only read when a
+        # config turns rsi_hold on — Icefield)
+        try:
+            from app.engine.ic.ic_rsi import LiveRSI
+            _p = int(((load_strategy_config(self.sid) or {}).get("rsi_hold") or {}).get("rsi_period", 14) or 14)
+            self._rsi = LiveRSI(lambda: self.broker.get_data_kite(), period=_p,
+                                log=lambda m: write_audit_log(f"[IC][{self.sid}]{m[4:]}"))
+            self.gm.attach_rsi_provider(self._rsi.rsi_for_candle)
+        except Exception as e:
+            write_audit_log(f"[IC][{self.sid}][RSI] provider not attached {e!r}")
 
     # ------------------------------------------------------------------
     def start(self):
@@ -451,7 +461,8 @@ class ICEngine:
         # ── IC_CARRY_FLAG_20260814 END ──
 
         # 0) scheduled MTC / adjustment activations — every iteration
-        if self.gm.has_open_group():
+        # ── IC4_ICEFIELD_20261211 ── also while a second condor waits on a closed group
+        if self.gm.has_open_group() or getattr(self.gm, "second_pending", lambda: False)():
             self.gm.process_due(int(time.time()))
 
         # 1) CARRY MORNING state machine
@@ -776,9 +787,61 @@ class ICEngine:
         ce, pe, tokens = build_chain_candidates(rows, ltps)
         selection = select_ic_strikes(legs_cfg, ce, pe, tokens, expiry)
 
+        # ── IC4_ICEFIELD_20261211 ── today's adjustment switch, decided
+        # before the first order (one quote; unreadable → adjustments on).
+        if selection.ok:
+            try:
+                self.gm.set_open_drop_block(self._open_drop_reason(cfg, kite_data))
+            except Exception as e:
+                write_audit_log(f"[IC][{self.sid}][OPEN_DROP] check raised {e!r} — adjustments on")
+                self.gm.set_open_drop_block(None)
+
         opened = self.gm.enter_day(selection, mode=mode)
         write_audit_log(f"[IC][{self.sid}][ENGINE] entry attempt mode={mode} opened={opened}")
         return "FINAL"
+
+    # ── IC4_ICEFIELD_20261211 ──────────────────────────────────────
+    def _open_drop_reason(self, cfg, kite) -> Optional[str]:
+        """adjust_open_drop_pct (percent, 0 = off): NIFTY's move from today's
+        open to its last price now, at entry. Down MORE than the setting →
+        a reason string (no adjustment buys today); else None. The backtest
+        uses the same rule on the last 1m close before entry. A quote that
+        cannot be read keeps adjustments ON (today's behaviour) and warns."""
+        try:
+            pct = float(cfg.get("adjust_open_drop_pct") or 0)
+        except (TypeError, ValueError):
+            pct = 0.0
+        if pct <= 0 or not bool(cfg.get("adjust_on_sl", False)):
+            return None
+        key = "NSE:NIFTY 50"
+        o = ltp = 0.0
+        err = None
+        try:
+            q = (kite.quote([key]) or {}).get(key) or {}
+            o = float((q.get("ohlc") or {}).get("open") or 0)
+            ltp = float(q.get("last_price") or 0)
+        except Exception as e:
+            err = e
+        if o <= 0 or ltp <= 0:
+            write_audit_log(f"[IC][{self.sid}][OPEN_DROP] NIFTY open/LTP unreadable "
+                            f"(open={o} ltp={ltp} err={err!r}) — adjustments ON today")
+            record_alert("IC_OPEN_DROP_UNREAD",
+                         f"{self.sid}: could not read NIFTY's open at entry — the opening-drop "
+                         f"check is skipped, adjustments stay on today",
+                         severity="warning", strategy_id=self.sid)
+            return None
+        mv = (ltp - o) / o * 100.0
+        if mv < -pct:
+            why = (f"NIFTY {mv:+.2f}% from today's open {o:.1f} at entry "
+                   f"(limit -{pct:g}%)")
+            write_audit_log(f"[IC][{self.sid}][OPEN_DROP] {why} — NO adjustments today")
+            record_alert("IC_OPEN_DROP",
+                         f"{self.sid}: {why} — no adjustment buys today; the condor trades as usual",
+                         severity="info", strategy_id=self.sid)
+            return why
+        write_audit_log(f"[IC][{self.sid}][OPEN_DROP] NIFTY {mv:+.2f}% from open {o:.1f} "
+                        f"(limit -{pct:g}%) — adjustments on")
+        return None
 
     def _data_creds(self):
         """api_key/access_token for instruments freshness check; best-effort."""

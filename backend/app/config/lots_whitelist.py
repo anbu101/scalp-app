@@ -44,6 +44,9 @@ LOTS_PATHS = {
     "IC_V1":     ["legs.0.lots", "legs.1.lots", "legs.2.lots", "legs.3.lots"],
     "IC_V2":     ["legs.0.lots", "legs.1.lots", "legs.2.lots", "legs.3.lots",
                   "adjust.L1.lots", "adjust.L2.lots"],
+    # ── IC4_ICEFIELD_20261211 ── Icefield = Icarus + A/D/H/R; the second condor (H) reuses legs.N.lots
+    "IC_V4":     ["legs.0.lots", "legs.1.lots", "legs.2.lots", "legs.3.lots",
+                  "adjust.L1.lots", "adjust.L2.lots"],
 }
 
 

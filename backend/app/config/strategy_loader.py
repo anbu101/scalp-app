@@ -560,6 +560,23 @@ DEFAULT_STRATEGY_CONFIGS = {
              "mtc_other_on_sl": False, "mtc_partner": None},
         ],
     },
+    # ── IC4_ICEFIELD_20261211 BEGIN ── Icefield = Icarus (IC_V2) + the 10-11 Dec study's picks:
+    #   A  put adjustment buy (L2·ADJ): premium cap ₹88, target 90%  ── IC4_PUT_CAP88_20261211
+    #      (was cap 100 / target 80; the call adjustment buy keeps Icarus's cap)
+    #   D  no adjustment buys on a day NIFTY is down > 0.2% from its open at entry
+    #   H  second condor: when BOTH shorts are stopped, sell a fresh condor
+    #      (same legs, same rules) delay_min after the last short closed,
+    #      if that is no later than cutoff. Never more than one condor open.
+    #   R  RSI hold: a short that reaches its stop while NIFTY's RSI (1-minute,
+    #      seeded from the previous session) is stretched that way (>= level for
+    #      a call, <= 100-level for a put) is held; it closes when RSI comes back
+    #      and the premium is still at/above the stop, or at the backstop.
+    #      Live: the broker GTT sits at the backstop; the stop level is
+    #      watched in the app.
+    # FIRST BOOT: the seed is the user's own IC_V2.json (mode OFF) with these
+    # keys laid on top — see _ic4_seed_from_ic2 below.
+    # (IC_V4 is added right after this dict: Icarus's default + IC4_FEATURES.)
+    # ── IC4_ICEFIELD_20261211 END ──
     # ── IC END ──
     # ── PST_REMOVAL_20260909 ── PST_SELL / PST_HEDGE defaults removed (strategies retired).
     # ── TMA_V1 BEGIN ──
@@ -908,6 +925,71 @@ DEFAULT_STRATEGY_CONFIGS = {
 }
 
 
+# ── IC4_ICEFIELD_20261211 BEGIN ── Icefield (IC_V4) defaults ────────────────────────────
+IC4_FEATURES = {
+    "trade_execution_mode": "OFF",
+    "adjust_open_drop_pct": 0.2,                  # D
+    "adjust": {"L2": {"premium_max": 88, "tp_val": 90}},   # A  ── IC4_PUT_CAP88_20261211 ──
+    "second_condor": {                            # H
+        "enabled": True,
+        "delay_min": 30,          # minutes after the last short closed
+        "cutoff": "14:00",        # no second condor after this time
+    },
+    "rsi_hold": {                                 # R
+        "enabled": True,
+        "rsi_level": 70,          # call: RSI >= level; put: RSI <= 100 - level
+        "rsi_period": 14,         # NIFTY 1-minute closes, Wilder smoothing
+        "backstop_pct": 55,       # a held short still closes at entry +55%
+        "from_time": "09:30",     # no hold before this time
+        "restore": True,          # RSI back + premium under the stop -> stop restored
+    },
+}
+
+
+def _ic4_merge(dst: dict, src: dict) -> None:
+    for k, v in src.items():
+        if isinstance(v, dict) and isinstance(dst.get(k), dict):
+            _ic4_merge(dst[k], v)
+        else:
+            dst[k] = deepcopy(v)
+
+
+def _ic4_overlay(cfg: dict) -> dict:
+    """Lay IC4_FEATURES over an Icarus-shaped config. Adjustment lots follow
+    the condor's short lots (the study's rule: adjustment lots = condor lots)."""
+    out = deepcopy(cfg)
+    _ic4_merge(out, IC4_FEATURES)
+    shorts = [l for l in (out.get("legs") or []) if l.get("action") == "SELL"]
+    for i, side in enumerate(("L1", "L2")):
+        a = (out.get("adjust") or {}).get(side)
+        if isinstance(a, dict) and i < len(shorts):
+            a["lots"] = int(shorts[i].get("lots") or a.get("lots") or 0)
+    return out
+
+
+def _ic4_seed_from_ic2(default: dict) -> dict:
+    """First boot only (IC_V4.json absent): Icefield starts as a CLONE of the
+    user's own Icarus config (~/.scalp-app/strategies/IC_V2.json — their lots,
+    times, stops), mode OFF, with A/D/H/R on top. No IC_V2.json (or unreadable)
+    → the built-in default. IC_V2.json is only read, never written."""
+    try:
+        with _get_strategy_path("IC_V2").open("r", encoding="utf-8") as f:
+            ic2 = json.load(f)
+        if not isinstance(ic2, dict) or not ic2.get("legs"):
+            return default
+        base = deepcopy(DEFAULT_STRATEGY_CONFIGS.get("IC_V2", {}))
+        _ic4_merge(base, ic2)
+        write_audit_log("[CONFIG][IC_V4] first boot — seeded from IC_V2.json (mode OFF) + A/D/H/R")
+        return _ic4_overlay(base)
+    except Exception as e:
+        write_audit_log(f"[CONFIG][IC_V4] IC_V2.json not usable for the seed ({e!r}) — built-in default")
+        return default
+
+
+DEFAULT_STRATEGY_CONFIGS["IC_V4"] = _ic4_overlay(DEFAULT_STRATEGY_CONFIGS["IC_V2"])
+# ── IC4_ICEFIELD_20261211 END ──
+
+
 def _get_strategy_path(strategy_id: str) -> Path:
     return STRATEGY_DIR / f"{strategy_id}.json"
 
@@ -971,6 +1053,8 @@ def _load_strategy_config_ex_uncached(strategy_id: str):   # ── SCALP_BT_CFG
             cfg = json.load(f)
     except FileNotFoundError:
         # Positively-confirmed absent — genuine first run. Seed the default.
+        if strategy_id == "IC_V4":                        # ── IC4_ICEFIELD_20261211 ──
+            default = _ic4_seed_from_ic2(default)
         # (Safe: there is no user data to clobber, and the default is now
         # PAPER for every strategy.) Best-effort: a seed-write failure under
         # an I/O fault must not raise into the caller.

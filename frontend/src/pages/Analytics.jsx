@@ -109,6 +109,7 @@ const STRATEGIES = [
   { id: "SCALP_V5", label: "Scalp V5",  color: "#06b6d4", desc: "Option buying · 3m · time-boxed (1-candle hold)" },
   { id: "IC_V1",    label: "IC V1",     color: "#14b8a6", desc: "Iron Condor V1 · NIFTY weekly · 4 legs grouped · EOD square-off" },   // ── IC_SPLIT ──
   { id: "IC_V2",    label: "IC V2",     color: C.indigo, desc: "Iron Condor V2 · NIFTY weekly · 4 legs grouped (MTC exits, overnight carry, adjustments)" },   // ── IC_SPLIT ──
+  { id: "IC_V4",    label: "IC V4",     color: "#0ea5e9", desc: "Iron Condor V4 (Icefield) · Icarus + second condor + RSI hold · legs grouped" },   // ── IC4_ICEFIELD_20261211 ──
   { id: "BB_V1",    label: "BB V1",     color: C.blue,   desc: "Bollinger Band · BANKNIFTY" },
   { id: "BB_V2",    label: "BB V2",     color: C.violet, desc: "BB Variant · Tighter ST" },
   { id: "HA_V1",    label: "HA V1",     color: C.amber,  desc: "Heikin Ashi · NIFTY Weekly" },
@@ -267,13 +268,13 @@ function computeUnrealisedPnl(trade, ltpMap) {
 
 const IC_LEG_ORDER = ["L1", "L2", "L3", "L4"];
 // ── IC_SPLIT ── both IC instances group identically.
-const IC_STRATEGY_IDS = ["IC_V1", "IC_V2"];
+const IC_STRATEGY_IDS = ["IC_V1", "IC_V2", "IC_V4"];   // ── IC4_ICEFIELD_20261211 ──
 // ── ANALYTICS_GROUPED_20261111 ── every multi-leg strategy uses the condor
 // card: legs sharing a group_id render as ONE position (short + its wing).
 // Tigris books L1..L4 like Icarus; Timberwolf / Velvet book a short and a
 // hedge per group. Each kind gets its own title.
-const GROUPED_STRATEGY_IDS = ["IC_V1", "IC_V2", "TSG_V1", "TMA_V2", "VET_V1"];
-const GROUP_TITLE = { IC_V1: "Condor", IC_V2: "Condor", TSG_V1: "Strangle", TMA_V2: "Spread", VET_V1: "Spread" };
+const GROUPED_STRATEGY_IDS = ["IC_V1", "IC_V2", "IC_V4", "TSG_V1", "TMA_V2", "VET_V1"];
+const GROUP_TITLE = { IC_V1: "Condor", IC_V2: "Condor", IC_V4: "Condor", TSG_V1: "Strangle", TMA_V2: "Spread", VET_V1: "Spread" };
 const isICRow = (t) => IC_STRATEGY_IDS.includes(t.strategy_id)
   || (GROUPED_STRATEGY_IDS.includes(t.strategy_id) && !!t.group_id);
 

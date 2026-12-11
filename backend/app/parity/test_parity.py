@@ -259,7 +259,7 @@ s_, _ = call("/api/parity/run", "standard", "POST", json.dumps({"day": D.isoform
 check("non-admin → 403", s_ == 403, s_)
 s_, b_ = call("/api/parity/days", "admin")
 check("GET /api/parity/days lists supported strategies (Icarus and Timberwolf joined in PARITY_DAILY)",
-      s_ == 200 and [x["id"] for x in json.loads(b_)["strategies"]] == ["TSG_V1", "EMC_V1", "VET_V1", "IC_V2", "TMA_V2"], b_[:200])
+      s_ == 200 and [x["id"] for x in json.loads(b_)["strategies"]] == ["TSG_V1", "EMC_V1", "VET_V1", "IC_V2", "TMA_V2", "IC_V4"], b_[:200])   # ── IC4_ICEFIELD_20261211 ──
 s_, _ = call("/api/parity/run", "admin", "POST", json.dumps({"day": "30-10-2026", "strategy_id": "EMC_V1"}).encode())
 check("bad day → 400", s_ == 400, s_)
 

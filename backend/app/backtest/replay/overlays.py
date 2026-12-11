@@ -1113,4 +1113,5 @@ REGISTRY = {
     "TSG_V1": _tsg,
     "IC_V1": _ic,
     "IC_V2": _ic,
+    "IC_V4": _ic,
 }

@@ -28,7 +28,7 @@ import { fmtIcSl, cboParamSummary, brkParamSummary, orvParamSummary, orbParamSum
 // ── WICK_PST_V1_REMOVAL ── WICK_V1 and PST_V1 are RETIRED (not launchable,
 // no runner) but their labels stay: finished jobs from before the removal are
 // still in the queue table and this map is display-only.
-const STRAT_LABEL = { SCALP_V1: "V1", SCALP_V3: "V3", SCALP_V5: "V5", HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", TMA_V1: "TMA", TMA_V2: "TMA2", TSG_V1: "TSG", GC_V1: "GC", VET_V1: "VET" };
+const STRAT_LABEL = { SCALP_V1: "V1", SCALP_V3: "V3", SCALP_V5: "V5", HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V4: "IC4", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", TMA_V1: "TMA", TMA_V2: "TMA2", TSG_V1: "TSG", GC_V1: "GC", VET_V1: "VET" };
 const STATUS_STYLE = (c, st) => ({
   pending:   { bg: c.bg.tertiary, fg: c.text.muted },
   running:   { bg: c.primaryBg,   fg: c.primary },
@@ -267,6 +267,9 @@ function paramLineBase(cfg) {
     if (cfg.short_tp_skip_expiry) p.push("sTP-noExpiry");   // ── IC2_SHORT_TP_SKIP_EXP_20261015 ──
     if (cfg.expiry_day_contract === "next") p.push("expNext");   // ── IC2_EXPIRY_NEXT_20261103 ──
     if (cfg.hedge_close_when_flat) p.push("hedgeFlat");   // ── IC2_HEDGE_FLAT_20261117 ──
+    if (Number(cfg.adjust_open_drop_pct) > 0) p.push(`noAdj<-${cfg.adjust_open_drop_pct}%`);   // ── IC4_ICEFIELD_20261211 ──
+    if (cfg.second_condor?.enabled) p.push(`2nd+${cfg.second_condor.delay_min ?? 30}m`);
+    if (cfg.rsi_hold?.enabled) p.push(`rsi${cfg.rsi_hold.rsi_level ?? 70}/bs${cfg.rsi_hold.backstop_pct ?? 55}`);
     if (cfg.wing_mode && cfg.wing_mode !== "real_fallback") {
       p.push(cfg.wing_mode === "skip" ? "WingSkip" : `WingSYN×${cfg.skew_mult ?? 1}`);
     }

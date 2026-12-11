@@ -41,6 +41,7 @@ STRATEGY_DISPLAY = {
     "SCALP_V5":  ("Scalp V5",       "Scribe"),
     "IC_V1":     ("Iron Condor V1", "Indica"),
     "IC_V2":     ("Iron Condor V2", "Icarus"),
+    "IC_V4":     ("Iron Condor V4", "Icefield"),   # ── IC4_ICEFIELD_20261211 ──
     "IC_V3":     ("Iron Condor V3", "Ionic"),   # ── IC3_BACKTEST_20261205 ── backtest only; mirror of displayNames.js
     # ── EXS_REMOVE_20261208 ── EXS_V1 "Exodus" removed from the app (TD-169)
     "TSG_V1":    ("Time Strangle",  "Tigris"),

@@ -95,10 +95,20 @@ from app.engine.ic.ic_live_core import (
     GroupCore, LegCore, StrikePick, slice_qty, sl_price, tp_price,
     select_strike,
     G_OPEN, G_CLOSING, G_CLOSED, G_ABORTED,
-    L_OPEN, L_CLOSED,
+    L_OPEN, L_CLOSED, L_PENDING,   # ── IC4_ICEFIELD_20261211 ── L_PENDING: second-condor entry
     MTC_REPIN, MTC_MARKET_OUT, MTC_DELAY_S, ADJ_ARM_REASONS,
 )
 from app.engine.ic.ic_selection import ICSelection
+# ── IC4_ICEFIELD_20261211 ── RSI hold helpers. ic_rsi has no app imports, so a
+# stubbed package (test harnesses) loads the sibling file by path instead.
+try:
+    from app.engine.ic.ic_rsi import stretched as _rsi_stretched, minute_start as _minute_start
+except ImportError:
+    import importlib.util as _ilu
+    _sp = _ilu.spec_from_file_location("_ic_rsi_local", str(Path(__file__).with_name("ic_rsi.py")))
+    _icr = _ilu.module_from_spec(_sp)
+    _sp.loader.exec_module(_icr)
+    _rsi_stretched, _minute_start = _icr.stretched, _icr.minute_start
 from app.engine.ic import ic_carry_store
 
 
@@ -305,11 +315,19 @@ class ICGroupManager:
         self._pending_mtc:    Dict[str, int] = {}   # partner_id -> activate_ts
         self._pending_adjust: Dict[str, int] = {}   # src_leg_id -> activate_ts
         self._adj_chain_tries: Dict[str, int] = {}  # ── IC_ADJ_CHAIN_RETRY_20261121 ── src -> failed snapshots
+        # ── IC4_ICEFIELD_20261211 ── set by the engine at entry: why no
+        # adjustment may be armed today (NIFTY opened down more than
+        # adjust_open_drop_pct), None = adjustments allowed.
+        self._adj_open_drop: Optional[str] = None
         # ── IC_V2 ── carry lifecycle
         self._carry_committed = False   # this session committed a carry
         self._carry_entry_date: Optional[str] = None   # "YYYY-MM-DD" of the
                                         # carried legs' entry day — the 09:16
                                         # close is legal only STRICTLY AFTER it
+        # ── IC4_ICEFIELD_20261211 ── Icefield: H (second condor) + R (RSI hold)
+        self._rsi_provider: Optional[Callable] = None   # candle ts -> NIFTY RSI | None
+        self._second: Optional[dict] = None             # {"due": ts} while H waits
+        self._second_done: Optional[str] = None         # IST date H was decided
         self._carry_hold = False        # engine-set: suppress carried-leg
                                         # tick exits before next_open (first-
                                         # candle rule; engine also gates)
@@ -322,6 +340,9 @@ class ICGroupManager:
 
     def attach_chain_provider(self, fn):
         self._chain_provider = fn
+
+    def attach_rsi_provider(self, fn):          # ── IC4_ICEFIELD_20261211 ──
+        self._rsi_provider = fn
 
     def set_carry_hold(self, hold: bool):
         self._carry_hold = bool(hold)
@@ -368,6 +389,38 @@ class ICGroupManager:
     def _adjust_enabled(self, cfg) -> bool:
         return bool(cfg.get("adjust_on_sl", False))
 
+    # ── IC4_ICEFIELD_20261211 BEGIN ── Icefield (IC_V4) settings; absent = off (IC_V1/IC_V2)
+    @staticmethod
+    def _hm_min(v, default: str) -> int:
+        t = str(v or default)
+        try:
+            return int(t[:2]) * 60 + int(t[3:5])
+        except (TypeError, ValueError):
+            return int(default[:2]) * 60 + int(default[3:5])
+
+    def _rsi_hold_cfg(self, cfg) -> Optional[dict]:
+        r = cfg.get("rsi_hold") or {}
+        if not r.get("enabled"):
+            return None
+        return {"level": float(r.get("rsi_level", 70) or 70),
+                "backstop_pct": float(r.get("backstop_pct", 55) or 55),
+                "from_min": self._hm_min(r.get("from_time"), "09:30"),
+                "restore": bool(r.get("restore", True))}
+
+    def _second_cfg(self, cfg) -> Optional[dict]:
+        c = cfg.get("second_condor") or {}
+        if not c.get("enabled"):
+            return None
+        if str(cfg.get("exit_mode", "NEXT_OPEN") or "NEXT_OPEN").upper() != "NEXT_OPEN":
+            return None
+        return {"delay_s": int(float(c.get("delay_min", 30) or 0) * 60),
+                "cutoff_min": self._hm_min(c.get("cutoff"), "14:00")}
+
+    @staticmethod
+    def _is_second(leg) -> bool:
+        return (not leg.is_adjust) and leg.leg_id.endswith("N")
+    # ── IC4_ICEFIELD_20261211 END ──
+
     # ── IC2_HEDGE_FLAT_20261117 ── default ON for the carry model (IC_V2);
     # IC_V1 (EOD) keeps its wings to the daily square-off unless set.
     def _hedge_flat_enabled(self, cfg) -> bool:
@@ -375,6 +428,12 @@ class ICGroupManager:
         if v is None:
             return str(cfg.get("exit_mode", "NEXT_OPEN") or "NEXT_OPEN").upper() == "NEXT_OPEN"
         return bool(v)
+
+    # ── IC4_ICEFIELD_20261211 ──
+    def set_open_drop_block(self, reason: Optional[str]) -> None:
+        """Engine, at each entry attempt: a reason string = no adjustment
+        buys for today's condor; None = adjustments as configured."""
+        self._adj_open_drop = str(reason) if reason else None
 
     def _adjust_delay_s(self, cfg) -> int:
         return int(cfg.get("adjust_delay_s", 60) or 60)
@@ -635,6 +694,7 @@ class ICGroupManager:
                            "sl_mode": lc.get("sl_mode", "pct"), "tp_val": float(lc.get("tp_val") or 0),
                            "tp_mode": lc.get("tp_mode", "pct")},
             }
+            self._arm_rsi_hold(rt[lid], lc["action"], pick.ltp, cfg)   # ── IC4_ICEFIELD_20261211 ── R
 
         shorts = [l for l in core.legs.values() if l.is_short]
         if len(shorts) != 2:
@@ -922,6 +982,109 @@ class ICGroupManager:
     # SHORT PROTECTION (D4) — gap-buffered limits
     # ==================================================================
 
+    # ── IC4_ICEFIELD_20261211 BEGIN ── R: the broker GTT of an RSI-hold short sits at the
+    # BACKSTOP; leg.sl stays the stop level the app watches (tick check).
+    def _arm_rsi_hold(self, rt: dict, action: str, price: float, cfg) -> None:
+        rh = self._rsi_hold_cfg(cfg)
+        if rh is None or action != "SELL" or not price or price <= 0:
+            return
+        rt["rsi_hold"] = True
+        rt["rsi_held"] = False
+        rt["backstop"] = sl_price("SELL", float(price), rh["backstop_pct"], "pct")
+
+    def _gtt_stop(self, leg: LegCore) -> Optional[float]:
+        rt = self._rt.get(leg.leg_id) or {}
+        if rt.get("rsi_hold") and rt.get("backstop") and not leg.mtc_repinned:
+            return float(rt["backstop"])
+        return leg.sl
+
+    def _rsi_drop(self, leg_id: str, why: str) -> None:
+        rt = self._rt.get(leg_id) or {}
+        if rt.get("rsi_hold"):
+            rt["rsi_hold"] = False
+            rt["rsi_held"] = False
+            write_audit_log(f"[IC][{self.strategy_id}][RSI_HOLD] {leg_id} off — {why}")
+
+    def _rsi_prev(self, ts: int) -> Optional[float]:
+        """RSI of the candle that closed before the minute holding ts."""
+        fn = self._rsi_provider
+        if fn is None:
+            return None
+        try:
+            return fn(_minute_start(ts) - 60)
+        except Exception as e:
+            write_audit_log(f"[IC][{self.strategy_id}][RSI_HOLD] provider raised {e!r}")
+            return None
+
+    def _rsi_hold_on_touch(self, leg: LegCore, ltp: float) -> bool:
+        """The tick reached leg.sl. True = do NOT stop now (held, or still
+        held under the backstop). False = stop as normal."""
+        rt = self._rt.get(leg.leg_id) or {}
+        if not rt.get("rsi_hold") or leg.mtc_repinned or leg.carried:
+            return False
+        bs = float(rt.get("backstop") or 0)
+        if rt.get("rsi_held"):
+            return bool(bs) and ltp < bs
+        rh = self._rsi_hold_cfg(self._cfg())
+        if rh is None or _min_of_day(_now_ist()) < rh["from_min"]:
+            return False
+        now = int(self._clock())
+        r = self._rsi_prev(now)
+        if not _rsi_stretched(r, leg.opt_type, rh["level"]):
+            return False
+        if bs and ltp >= bs:
+            return False
+        rt["rsi_held"] = True
+        rt["rsi_held_min"] = _minute_start(now)
+        write_audit_log(f"[IC][{self.strategy_id}][RSI_HOLD][HELD] {leg.leg_id} {leg.symbol} "
+                        f"ltp={ltp} >= stop {leg.sl} but NIFTY RSI {r:.1f} is stretched "
+                        f"(level {rh['level']:g}) — held; backstop {bs}")
+        record_alert("IC_RSI_HOLD",
+                     f"{self.strategy_id} {leg.leg_id} {leg.symbol} reached its stop {leg.sl} "
+                     f"with NIFTY RSI {r:.0f} — held (closes when RSI eases with the premium "
+                     f"still at/over the stop, or at {bs})",
+                     severity="info", strategy_id=self.strategy_id, symbol=leg.symbol,
+                     mode="paper" if self._paper else "live")
+        self._persist_session()
+        return True
+
+    def _rsi_minute_check(self, now_ts: int) -> None:
+        """Once per minute for each HELD short, on the candle that just
+        closed (c): RSI of the candle before it back inside the level →
+        close at once if the premium closed c at/over the stop, else put the
+        stop back (restore). Backtest: ic_v1_engine rsi_hold."""
+        core = self._core
+        if core is None or core.state != G_OPEN:
+            return
+        held = [l for l in core.open_legs()
+                if l.is_short and (self._rt.get(l.leg_id) or {}).get("rsi_held")]
+        if not held:
+            return
+        rh = self._rsi_hold_cfg(self._cfg()) or {"level": 70.0, "restore": True}
+        c = _minute_start(now_ts) - 60
+        for leg in held:
+            rt = self._rt[leg.leg_id]
+            if c <= int(rt.get("rsi_held_min") or 0) or int(rt.get("rsi_checked") or 0) >= c:
+                continue
+            rt["rsi_checked"] = c
+            r = self._rsi_prev(c)
+            if _rsi_stretched(r, leg.opt_type, rh["level"]):
+                continue
+            close = (rt.get("ltp_by_min") or {}).get(c) or rt.get("last_ltp")
+            if close is None:
+                continue
+            if float(close) >= float(leg.sl or 0):
+                write_audit_log(f"[IC][{self.strategy_id}][RSI_HOLD][LATE_STOP] {leg.leg_id} "
+                                f"RSI {r} eased, premium {close} >= stop {leg.sl} — closing")
+                rt["rsi_held"] = False
+                self._short_stop_path(leg, float(close))
+            elif rh.get("restore", True):
+                rt["rsi_held"] = False
+                write_audit_log(f"[IC][{self.strategy_id}][RSI_HOLD][RESTORED] {leg.leg_id} "
+                                f"RSI {r} eased, premium {close} < stop {leg.sl} — stop back on")
+                self._persist_session()
+    # ── IC4_ICEFIELD_20261211 END ──
+
     # ── IC_FILL_ANCHOR_20261102 BEGIN ──
     def _anchor_on_fill(self, leg: LegCore) -> None:
         """Re-derive SL/TP from the leg's confirmed fill (entry_price, already
@@ -935,6 +1098,8 @@ class ICGroupManager:
             return
         sl = sl_price(spec["action"], float(leg.entry_price), spec["sl_val"], spec["sl_mode"])
         tp = tp_price(spec["action"], float(leg.entry_price), spec["tp_val"], spec["tp_mode"])
+        if rt.get("rsi_hold"):                     # ── IC4_ICEFIELD_20261211 ── backstop off the fill too
+            self._arm_rsi_hold(rt, spec["action"], float(leg.entry_price), self._cfg())
         if (sl, tp) == (leg.sl, leg.tp):
             return
         write_audit_log(f"[IC][{self.strategy_id}][LEVELS][FILL_ANCHOR] {leg.leg_id} {leg.symbol} "
@@ -953,13 +1118,13 @@ class ICGroupManager:
                 if leg.tp and leg.tp > 0:
                     gid = self._place_oco(
                         symbol=leg.symbol, qty=chunk,
-                        sl_price=leg.sl, tp_price=leg.tp,
+                        sl_price=self._gtt_stop(leg), tp_price=leg.tp,   # ── IC4_ICEFIELD_20261211 ──
                         direction="SHORT",
                         limit_buffer=buf,          # ── OCO_STOP_BUFFER_20261116 ── DEF-035
                     )
                 else:
                     gid = self.executor.place_gtt_sl_only_short(
-                        symbol=leg.symbol, qty=chunk, sl_price=leg.sl,
+                        symbol=leg.symbol, qty=chunk, sl_price=self._gtt_stop(leg),   # ── IC4_ICEFIELD_20261211 ──
                         limit_buffer=buf,
                     )
             except Exception as e:
@@ -1007,11 +1172,11 @@ class ICGroupManager:
                 gid = None
                 try:
                     if leg.tp and leg.tp > 0:
-                        gid = self._place_oco(symbol=leg.symbol, qty=chunk, sl_price=leg.sl,
+                        gid = self._place_oco(symbol=leg.symbol, qty=chunk, sl_price=self._gtt_stop(leg),
                                               tp_price=leg.tp, direction="SHORT", limit_buffer=buf)
                     else:
-                        gid = self.executor.place_gtt_sl_only_short(
-                            symbol=leg.symbol, qty=chunk, sl_price=leg.sl, limit_buffer=buf)
+                        gid = self.executor.place_gtt_sl_only_short(   # ── IC4_ICEFIELD_20261211 ── backstop for R shorts
+                            symbol=leg.symbol, qty=chunk, sl_price=self._gtt_stop(leg), limit_buffer=buf)
                 except Exception as e:
                     err = e
                 if not gid:
@@ -1097,9 +1262,15 @@ class ICGroupManager:
         core = self._core
         if core is None or core.state != G_OPEN or not ltp or ltp <= 0:
             return
+        # ── IC4_ICEFIELD_20261211 ── EVERY open leg on this token sees the tick: a
+        # second-condor short can sit on the same strike as a still-open ·ADJ
+        # buy (Icefield). Before, the first match returned and the other leg
+        # never saw its price. With one leg per token (IC_V1/IC_V2) nothing changes.
         for leg in core.open_legs():
+            if core.state != G_OPEN:
+                return
             rt = self._rt.get(leg.leg_id) or {}
-            if rt.get("token") != token:
+            if rt.get("token") != token or leg.state != L_OPEN:
                 continue
             # ── first-candle rule (belt-and-braces; engine gates too):
             # carried legs take NO tick exits — the 09:16 morning close is
@@ -1107,7 +1278,16 @@ class ICGroupManager:
             if leg.carried and self._carry_hold:
                 return
             if leg.is_short:
+                if rt.get("rsi_hold"):                     # ── IC4_ICEFIELD_20261211 ── R needs the minute's last price
+                    rt["last_ltp"] = ltp
+                    _m = _minute_start(self._clock())
+                    _bm = rt.setdefault("ltp_by_min", {})
+                    _bm[_m] = ltp
+                    for _k in [k for k in _bm if k < _m - 180]:
+                        del _bm[_k]
                 if leg.sl and ltp >= leg.sl:
+                    if self._rsi_hold_on_touch(leg, ltp):   # ── IC4_ICEFIELD_20261211 ── R
+                        continue
                     self._short_stop_path(leg, ltp)
                 elif leg.tp and ltp <= leg.tp:
                     if self._close_leg(leg.leg_id, reason="TP", ltp_hint=ltp):
@@ -1123,7 +1303,7 @@ class ICGroupManager:
                     if self._close_leg(leg.leg_id, reason="TP", ltp_hint=ltp):
                         core.finalize_if_done()
                         self._after_close_housekeeping()
-            return
+            # (no return: another open leg may share this token — see above)
 
     # ── IC_V2 ── monitor escalation entry point (triggered-unfilled GTT)
     def escalate_unfilled_gtt(self, *, leg_id: str):
@@ -1206,8 +1386,10 @@ class ICGroupManager:
 
         # ── IC_V2 ── ADJ_ON_MTC: arm the adjustment (config-gated)
         ap = res.get("adjust_pending")
-        if ap:
+        if ap and not self._is_second(leg):          # ── IC4_ICEFIELD_20261211 ── H legs never adjust
             self._schedule_adjust(ap["src"], ts)
+        self._rsi_drop(leg.leg_id, "closed")         # ── IC4_ICEFIELD_20261211 ──
+        self._maybe_schedule_second(ts)              # ── IC4_ICEFIELD_20261211 ── H
 
         core.finalize_if_done()
         self._after_close_housekeeping()   # persists session when still open
@@ -1252,6 +1434,10 @@ class ICGroupManager:
             del self._pending_adjust[src]
             self._activate_adjust(src)
 
+        self._rsi_minute_check(now_ts)               # ── IC4_ICEFIELD_20261211 ── R
+        if self._second and now_ts >= int(self._second.get("due") or 0):   # ── IC4_ICEFIELD_20261211 ── H
+            self._open_second_condor(now_ts)
+
         self._close_orphan_hedges()   # ── IC2_HEDGE_FLAT_20261117 ──
 
     # ── IC2_HEDGE_FLAT_20261117 BEGIN ─────────────────────────────────
@@ -1272,6 +1458,8 @@ class ICGroupManager:
         open_legs = core.open_legs()
         wings = [l for l in open_legs if not l.is_short and not l.is_adjust]
         if not wings or any(l.is_short for l in open_legs):   # ── IC2_HEDGE_FLAT2_20261117 ──
+            return 0
+        if any(l.state == L_PENDING for l in core.legs.values()):   # ── IC4_ICEFIELD_20261211 ── H entry in flight
             return 0
         with self._mutex:                       # ── IC2_HEDGE_RACE_20261119 ──
             if self._stop_inflight:
@@ -1324,6 +1512,8 @@ class ICGroupManager:
             write_audit_log(f"[IC][{self.strategy_id}][MTC][ACTIVATE] partner={partner_id} "
                             f"ltp={partner_ltp} at/through cost → MARKET_OUT")
             self._close_leg(partner_id, reason="MTC_MARKET_OUT", ltp_hint=partner_ltp)
+            self._rsi_drop(partner_id, "MTC market-out")     # ── IC4_ICEFIELD_20261211 ──
+            self._maybe_schedule_second(int(time.time()))    # ── IC4_ICEFIELD_20261211 ── H
             self._after_close_housekeeping()
             return
         self._repin_partner(partner_id, action["cost_stop"])
@@ -1333,6 +1523,7 @@ class ICGroupManager:
         partner = core.legs[partner_id]
         rt = self._rt[partner_id]
 
+        self._rsi_drop(partner_id, "moved to cost (MTC)")   # ── IC4_ICEFIELD_20261211 ── R stops at MTC
         if self._paper or rt.get("phantom"):
             core.confirm_repin(partner_id)
             write_audit_log(f"[IC][{self.strategy_id}][MTC][{'PHANTOM' if rt.get('phantom') else 'PAPER'}] "
@@ -1391,14 +1582,254 @@ class ICGroupManager:
                      severity="info", strategy_id=self.strategy_id,
                      symbol=partner.symbol, mode="live")
 
+    # ── IC4_ICEFIELD_20261211 BEGIN ── H: Icefield's second condor ─────────
+    # Both of today's condor shorts stopped (SL / cost stop / MTC market-out)
+    # → a fresh condor (legs "<id>N": same lots, caps, stops, MTC; no target,
+    # no adjustments, no RSI hold) delay_min after the later stop, if that is
+    # no later than the cutoff. Off on a day the opening-drop rule (D) blocks
+    # adjustments, and without adjust_on_sl — the backtest's rule. Once a day.
+    # A restart after the condor has fully closed forgets a waiting H (the
+    # session file is cleared with the group); it is logged, never guessed.
+    H_STOP_REASONS = ("SL", "MTC_COST", "MTC_MARKET_OUT", "IV_SL")
+    H_LATE_S = 300                     # opened at most 5 min after its time
+
+    def _maybe_schedule_second(self, ts: int) -> None:
+        core = self._core
+        cfg = self._cfg()
+        sc = self._second_cfg(cfg)
+        if core is None or sc is None or self._second is not None:
+            return
+        today = _now_ist().strftime("%Y-%m-%d")
+        if self._second_done == today or self._adjust_only:
+            return
+        base = [l for l in core.legs.values()
+                if l.is_short and not l.is_adjust and not self._is_second(l)
+                and not l.carried and (not l.entry_date or l.entry_date == today)]
+        if len(base) != 2:
+            return
+        if any(l.state != L_CLOSED or l.exit_reason not in self.H_STOP_REASONS for l in base):
+            return
+        self._second_done = today
+        if not self._adjust_enabled(cfg) or getattr(self, "_adj_open_drop", None):
+            write_audit_log(f"[IC][{self.strategy_id}][SECOND] both shorts stopped — no second "
+                            f"condor today (adjustments off: "
+                            f"{getattr(self, '_adj_open_drop', None) or 'adjust_on_sl false'})")
+            return
+        due = int(ts) + sc["delay_s"]
+        due_min = _min_of_day(datetime.fromtimestamp(due, tz=timezone(timedelta(hours=5, minutes=30))))
+        if due_min > sc["cutoff_min"]:
+            write_audit_log(f"[IC][{self.strategy_id}][SECOND] both shorts stopped — second condor "
+                            f"would be due after the cutoff → none today")
+            return
+        self._second = {"due": due}
+        write_audit_log(f"[IC][{self.strategy_id}][SECOND][SCHEDULED] both shorts stopped — "
+                        f"second condor at {datetime.fromtimestamp(due).strftime('%H:%M:%S')}")
+        record_alert("IC_SECOND_SCHEDULED",
+                     f"{self.strategy_id}: both shorts stopped — a second condor is due at "
+                     f"{datetime.fromtimestamp(due).strftime('%H:%M')}",
+                     severity="info", strategy_id=self.strategy_id,
+                     mode="paper" if self._paper else "live")
+        self._persist_session()
+
+    def _cancel_second(self, why: str) -> None:
+        if self._second:
+            write_audit_log(f"[IC][{self.strategy_id}][SECOND][CANCELLED] {why}")
+            self._second = None
+
+    def _open_second_condor(self, now_ts: int) -> bool:
+        sec, self._second = self._second, None
+        core = self._core
+        cfg = self._cfg()
+        tag = f"[IC][{self.strategy_id}][SECOND]"
+        mode = "paper" if self._paper else "live"
+
+        def _skip(why: str, sev: str = "warning") -> bool:
+            write_audit_log(f"{tag}[SKIP] {why}")
+            record_alert("IC_SECOND_SKIPPED", f"{self.strategy_id}: no second condor — {why}",
+                         severity=sev, strategy_id=self.strategy_id, mode=mode)
+            self._persist_session()
+            return False
+
+        if core is None or self._second_cfg(cfg) is None:
+            return _skip("Icefield second condor is off now")
+        if now_ts - int(sec.get("due") or now_ts) > self.H_LATE_S:
+            return _skip("its time passed while the app was busy/away")
+        if any(l.state == L_OPEN and l.is_short for l in core.legs.values()):
+            return _skip("a short is open")
+        if any(l.leg_id.endswith("N") and not l.is_adjust for l in core.legs.values()):
+            return _skip("already opened today")
+        if is_day_blocked(self.strategy_id):
+            return _skip("MTM day-block")
+        try:
+            if not load_global_config().get("trade_on", False):
+                return _skip("trading is switched off")
+            if check_strategy_max_loss(self.strategy_id):
+                return _skip("strategy max-loss reached")
+        except Exception as e:
+            return _skip(f"risk check failed {e!r}")
+        if self._chain_provider is None:
+            return _skip("no chain provider", "error")
+        try:
+            expiry, ce, pe, tokens = self._chain_provider()
+        except Exception as e:
+            expiry, ce, pe, tokens = None, [], [], {}
+            write_audit_log(f"{tag} chain snapshot raised {e!r}")
+        if expiry is None:
+            return _skip("chain snapshot failed", "error")
+        from app.engine.ic.ic_selection import select_ic_strikes
+        legs_cfg = self._legs_cfg(cfg)
+        # never the contract of today's adjustment buy (open or closed — the
+        # backtest's rule): the two would net to zero at the broker, and every
+        # exit check reads the broker's net quantity for this strategy.
+        adj_syms = {l.symbol for l in core.legs.values() if l.is_adjust}
+        if adj_syms:
+            ce = [c for c in ce if c[1] not in adj_syms]
+            pe = [c for c in pe if c[1] not in adj_syms]
+        sel = select_ic_strikes(legs_cfg, ce, pe, tokens, expiry)
+        if not sel.ok:
+            return _skip(f"strike selection: {sel.skip_reason}")
+        if sel.wing_absent:
+            return _skip(f"hedge wing(s) {sel.wing_absent} missing")
+
+        lot_size, freeze = self._lot_size(cfg), self._freeze_qty(cfg)
+        today_str = _now_ist().strftime("%Y-%m-%d")
+        expiry_str = sel.expiry.isoformat() if sel.expiry else ""
+        new_legs: List[LegCore] = []
+        rt_new: Dict[str, dict] = {}
+        for lc in legs_cfg:
+            lid = lc["id"]
+            if int(lc.get("lots", 0)) <= 0 or lid not in sel.picks:
+                continue
+            pick = sel.picks[lid]
+            nid = lid + "N"
+            qty = int(lc["lots"]) * lot_size
+            if self._paper_fallback:
+                qty = self._twin_qty(nid, qty, lot_size, lc["opt_type"], pick.symbol)
+            try:
+                slices = slice_qty(qty, freeze, lot_size)
+            except ValueError as e:
+                return _skip(f"quantity: {e}", "error")
+            sl = sl_price(lc["action"], pick.ltp, float(lc.get("sl_val") or 0), lc.get("sl_mode", "pct"))
+            new_legs.append(LegCore(
+                leg_id=nid, action=lc["action"], opt_type=lc["opt_type"],
+                symbol=pick.symbol, qty=qty, entry_price=pick.ltp, sl=sl, tp=None,
+                mtc_partner=(lc["mtc_partner"] + "N") if lc.get("mtc_partner") else None,
+                wing_fallback=pick.fallback, entry_date=today_str, expiry=expiry_str))
+            rt_new[nid] = {
+                "token": sel.tokens.get(lid, 0), "slices": slices,
+                "order_ids": [], "gtt_ids": [], "db_id": None,
+                "paper": self._paper, "phantom": False, "second": True,
+                "levels": {"action": lc["action"], "sl_val": float(lc.get("sl_val") or 0),
+                           "sl_mode": lc.get("sl_mode", "pct"), "tp_val": 0.0, "tp_mode": "pct"},
+            }
+        if sum(1 for l in new_legs if l.is_short) != 2:
+            return _skip("expected 2 shorts")
+        if not self._paper:
+            probe = GroupCore()
+            for l in new_legs:
+                probe.legs[l.leg_id] = l
+            if not self._margin_ok(probe, cfg):
+                return _skip("margin shortfall", "error")
+
+        with self._mutex:
+            self._rt.update(rt_new)
+            core.add_second_legs(new_legs)
+        ids = [l.leg_id for l in new_legs]
+        write_audit_log(f"{tag}[ENTRY][{mode.upper()}] expiry={expiry_str} "
+                        + " ".join(f"{l.leg_id}={l.symbol}@{l.entry_price}" for l in new_legs))
+        entry_ts = int(time.time())
+        if self._paper:
+            for leg in new_legs:
+                self._insert_row(leg, entry_ts, order_id="PAPER")
+                core.leg_filled(leg.leg_id)
+        else:
+            try:
+                _bt().LEDGER.reserve(self.strategy_id, {l.symbol: (-l.qty if l.is_short else l.qty)
+                                                        for l in new_legs})
+            except Exception:
+                pass
+            try:
+                order = [i for i in ("L3N", "L4N", "L1N", "L2N") if i in core.legs] + \
+                        [i for i in ids if i not in ("L3N", "L4N", "L1N", "L2N")]
+                for lid in order:
+                    leg = core.legs[lid]
+                    if not self._place_and_confirm(leg):
+                        self._unwind_second(lid, ids)
+                        return False
+                    core.leg_filled(lid)
+                for leg in new_legs:
+                    self._anchor_on_fill(leg)
+                for leg in new_legs:
+                    if leg.is_short:
+                        self._protect_short(leg)
+                for leg in new_legs:
+                    rt = self._rt[leg.leg_id]
+                    self._insert_row(leg, entry_ts, order_id=(rt["order_ids"][0] if rt["order_ids"] else ""))
+            finally:
+                try:
+                    _bt().LEDGER.release(self.strategy_id)
+                except Exception:
+                    pass
+        self._notify_entry(mode, only=ids)
+        record_alert("IC_SECOND_OPENED",
+                     f"{self.strategy_id}: second condor sold — "
+                     + ", ".join(f"{l.leg_id} {l.symbol} @ {l.entry_price:g}" for l in new_legs),
+                     severity="info", strategy_id=self.strategy_id, mode=mode)
+        self._persist_session()
+        return True
+
+    def _unwind_second(self, dead_id: str, ids: List[str]) -> None:
+        """A second-condor leg's entry died: flatten the H legs that DID fill
+        (shorts first) and mark the rest dead. The day's other legs (an ·ADJ
+        still riding) are untouched — no group abort."""
+        core = self._core
+        filled = [core.legs[i] for i in ids if core.legs[i].state == L_OPEN]
+        filled.sort(key=lambda l: (0 if l.is_short else 1, l.leg_id))
+        stuck = []
+        dead = core.legs.get(dead_id)
+        if dead is not None and (self._rt.get(dead_id) or {}).get("entry_partial_fills"):
+            st, _ = self._flatten_live(dead, reason="UNWIND", force=True)
+            if st != "FLAT":
+                stuck.append(dead)
+        for leg in filled:
+            st, px = "FAIL", None
+            for _ in range(2):
+                st, px = self._flatten_live(leg, reason="UNWIND", force=True)
+                if st == "FLAT":
+                    break
+            if st != "FLAT":
+                stuck.append(leg)
+                self._alert_stuck(leg, "UNWIND", "second-condor unwind not confirmed — position "
+                                  "STILL OPEN at the broker, close it manually (shorts before wings)")
+            core.record_unwind(leg.leg_id, exit_price=px if px is not None else leg.entry_price)
+        for i in ids:
+            core.mark_dead(i)
+        msg = (f"{self.strategy_id}: second condor entry failed at {dead_id} — "
+               f"{len(filled)} filled leg(s) closed" + (" · ⚠ legs still open — check Kite" if stuck else ""))
+        write_audit_log(f"[IC][{self.strategy_id}][SECOND][UNWIND] {msg}")
+        record_alert("IC_UNWOUND", msg, severity="error", strategy_id=self.strategy_id, mode="live")
+        try:
+            notify_critical({"message": msg, "severity": "error"})
+        except Exception:
+            pass
+        core.finalize_if_done()
+        self._after_close_housekeeping()
+    # ── IC4_ICEFIELD_20261211 END ──
+
     # ── ADJ scheduling + activation ────────────────────────────────────
     def _schedule_adjust(self, src_leg_id: str, trigger_ts: int):
         cfg = self._cfg()
         if not self._adjust_enabled(cfg):
             return
+        if src_leg_id.endswith("N"):                 # ── IC4_ICEFIELD_20261211 ── second condor: no adjustments
+            return
         if self._adjust_cfg_for(cfg, src_leg_id) is None:
             write_audit_log(f"[IC][{self.strategy_id}][ADJ] {src_leg_id} stop exit — adjustment "
                             f"disabled/zero-lots for this leg → not armed")
+            return
+        if self._adj_open_drop:                 # ── IC4_ICEFIELD_20261211 ──
+            write_audit_log(f"[IC][{self.strategy_id}][ADJ][OPEN_DROP] {src_leg_id} stop exit — "
+                            f"{self._adj_open_drop} → not armed")
             return
         aid = f"{src_leg_id}A"
         if self._core is not None and aid in self._core.legs:
@@ -1707,6 +2138,7 @@ class ICGroupManager:
         with self._mutex:
             core.state = G_CLOSING
         self._closing_reason = reason            # ── IC_EXIT_CONFIRM_20261026 ──
+        self._cancel_second(f"square-off {reason}")   # ── IC4_ICEFIELD_20261211 ──
         legs = sorted(core.open_legs(), key=lambda l: (0 if l.is_short else 1, l.leg_id))
         n = 0
         for leg in legs:
@@ -1885,6 +2317,9 @@ class ICGroupManager:
                         "phantom": bool(r.get("phantom")),
                         "entry_ts": r.get("entry_ts"),
                         "exit_order_id": r.get("exit_order_id"),
+                        # ── IC4_ICEFIELD_20261211 ── R
+                        "rsi_hold": bool(r.get("rsi_hold")), "rsi_held": bool(r.get("rsi_held")),
+                        "rsi_held_min": r.get("rsi_held_min"), "backstop": r.get("backstop"),
                     }
                 self._core = core
                 self._rt = rt
@@ -1935,6 +2370,9 @@ class ICGroupManager:
                 "order_ids": [str(x) for x in (rt.get("order_ids") or [])],
                 "entry_ts": rt.get("entry_ts"),
                 "exit_order_id": rt.get("exit_order_id"),
+                # ── IC4_ICEFIELD_20261211 ── R
+                "rsi_hold": bool(rt.get("rsi_hold")), "rsi_held": bool(rt.get("rsi_held")),
+                "rsi_held_min": rt.get("rsi_held_min"), "backstop": rt.get("backstop"),
             }
         ic_carry_store.save_session(self.strategy_id, {
             "entry_date": (next((l.entry_date for l in core.legs.values()
@@ -1949,6 +2387,9 @@ class ICGroupManager:
             "rt": rt_out,
             "pending_mtc": dict(self._pending_mtc),
             "pending_adjust": dict(self._pending_adjust),
+            "second": dict(self._second) if self._second else None,   # ── IC4_ICEFIELD_20261211 ── H
+            "second_done": self._second_done,
+            "adj_open_drop": self._adj_open_drop,     # ── IC4_ICEFIELD_20261211 ──
         })
 
     def restore_session_payload(self, payload: dict, *,
@@ -1983,6 +2424,9 @@ class ICGroupManager:
                         "phantom": bool(r.get("phantom")),
                         "entry_ts": r.get("entry_ts"),
                         "exit_order_id": r.get("exit_order_id"),
+                        # ── IC4_ICEFIELD_20261211 ── R
+                        "rsi_hold": bool(r.get("rsi_hold")), "rsi_held": bool(r.get("rsi_held")),
+                        "rsi_held_min": r.get("rsi_held_min"), "backstop": r.get("backstop"),
                     }
                 self._core = core
                 self._rt = rt
@@ -2001,6 +2445,10 @@ class ICGroupManager:
                 else:
                     self._carry_committed = False
                     self._carry_entry_date = None
+                    # ── IC4_ICEFIELD_20261211 ── same day: keep today's verdict
+                    self._adj_open_drop = payload.get("adj_open_drop") or None
+                    self._second = payload.get("second") or None          # ── IC4_ICEFIELD_20261211 ── H
+                    self._second_done = payload.get("second_done") or None
                     self._pending_mtc.update(
                         {str(k): int(v) for k, v in
                          (payload.get("pending_mtc") or {}).items()})
@@ -2892,7 +3340,7 @@ class ICGroupManager:
             f"exit={leg.exit_price} pnl={leg.pnl()}"
         )
 
-    def _notify_entry(self, mode: str):
+    def _notify_entry(self, mode: str, only: Optional[List[str]] = None):   # ── IC4_ICEFIELD_20261211 ── only: H legs
         # ── GROUP_ENTRY BEGIN ──
         # WAS: one notify_trade_entry per leg -> 4 near-identical messages
         # with no basket context. NOW: one composite basket message. The
@@ -2902,6 +3350,8 @@ class ICGroupManager:
         legs = []
         for leg in self._core.legs.values():
             if (self._rt.get(leg.leg_id) or {}).get("phantom"):
+                continue
+            if only is not None and leg.leg_id not in only:
                 continue
             legs.append({
                 "leg_id":      leg.leg_id,
@@ -2915,7 +3365,7 @@ class ICGroupManager:
             return
         sl_bits = [f"{l.leg_id} {l.sl:,.2f}"
                    for l in self._core.legs.values()
-                   if l.is_short and l.sl
+                   if l.is_short and l.sl and (only is None or l.leg_id in only)
                    and not (self._rt.get(l.leg_id) or {}).get("phantom")]
         expiry = next((l.expiry for l in self._core.legs.values()
                        if l.expiry), "")
@@ -3043,6 +3493,7 @@ class ICGroupManager:
                         f"adjust={list(self._pending_adjust)}")
         self._pending_mtc.clear()
         self._pending_adjust.clear()
+        self._cancel_second("kill switch")           # ── IC4_ICEFIELD_20261211 ──
 
         # ── 2: full GTT sweep, abort on ANY survivor ──
         stuck: list = []
@@ -3126,3 +3577,6 @@ class ICGroupManager:
 
     def has_open_group(self) -> bool:
         return self._core is not None and self._core.state in (G_OPEN, G_CLOSING)
+
+    def second_pending(self) -> bool:            # ── IC4_ICEFIELD_20261211 ── H waits on process_due
+        return bool(self._second)

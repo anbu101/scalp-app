@@ -273,11 +273,11 @@ def test_0260_manager_methods_exist(rel, cls, methods, attrs):
 
 
 def test_0260_kill_list_is_the_fleet():
-    assert KS.KILL_STRATEGIES[:15] == [
-        "SCALP_V1", "BB_V1", "BB_V2", "HA_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2",
+    assert KS.KILL_STRATEGIES[:16] == [   # ── IC4_ICEFIELD_20261211 ── + IC_V4 (Icefield)
+        "SCALP_V1", "BB_V1", "BB_V2", "HA_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4",
         "TMA_V1", "TMA_V2", "VET_V1", "ORB_V1", "EMC_V1", "BRK_V1", "TSG_V1"]
     assert set(KS._ADAPTERS) >= {"SCALP_V1", "BB_V1", "BB_V2", "HA_V1", "SCALP_V3", "SCALP_V5",
-                                 "IC_V1", "IC_V2", "TMA_V1", "TMA_V2", "VET_V1"}
+                                 "IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA_V2", "VET_V1"}
     assert all(sid in KS._LOCKS for sid in KS.KILL_STRATEGIES)
 
 

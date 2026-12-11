@@ -42,6 +42,7 @@ const STRATEGY_ACCENT = {
   HA_V1:    "#14b8a6",
   IC_V1:    "#14b8a6",   // ── IC_SPLIT ──
   IC_V2:    "#6366f1",   // ── IC_SPLIT ── was "IC_V1"
+  IC_V4:    "#0ea5e9",   // ── IC4_ICEFIELD_20261211 ──
   LVB_V1:   "#0ea5e9",   // ── LVB_SETTINGS_20261117 ──
   // ── SETTINGS_OTHERS_20261117 ── the rest get the Dashboard's accents (StrategyHost META), so the
   // rail and the Others dot cluster are not a row of identical blue
@@ -445,8 +446,24 @@ const DEFAULT_IC_V1_CONFIG = {
   hedge_close_when_flat: false,    // ── IC2_HEDGE_FLAT_20261117 ── IC_V1 keeps wings to its EOD square-off
 };
 
-const IC_DEFAULTS = { IC_V1: DEFAULT_IC_V1_CONFIG, IC_V2: DEFAULT_IC_V2_CONFIG };
-const IC_SIDS = ["IC_V1", "IC_V2"];
+// ── IC4_ICEFIELD_20261211 ── Icefield (IC_V4) = Icarus + the 10-11 Dec study's
+// picks. Mirrors the loader default (IC4_FEATURES). The app seeds IC_V4.json
+// from your own IC_V2.json on first boot, so these apply only without one.
+const DEFAULT_IC_V4_CONFIG = {
+  ...structuredClone(DEFAULT_IC_V2_CONFIG),
+  adjust_open_drop_pct: 0.2,                                  // D
+  adjust: {
+    L1: { ...DEFAULT_IC_V2_CONFIG.adjust.L1 },
+    L2: { ...DEFAULT_IC_V2_CONFIG.adjust.L2, premium_max: 88, tp_val: 90 },   // A  ── IC4_PUT_CAP88_20261211 ── put adj: cap ₹88, target 90%
+  },
+  second_condor: { enabled: true, delay_min: 30, cutoff: "14:00" },   // H
+  rsi_hold: { enabled: true, rsi_level: 70, rsi_period: 14, backstop_pct: 55,
+              from_time: "09:30", restore: true },           // R
+};
+
+const IC_DEFAULTS = { IC_V1: DEFAULT_IC_V1_CONFIG, IC_V2: DEFAULT_IC_V2_CONFIG, IC_V4: DEFAULT_IC_V4_CONFIG };
+const IC_SIDS = ["IC_V1", "IC_V2", "IC_V4"];
+const IC_CARRY_SIDS = ["IC_V2", "IC_V4"];   // ── IC4_ICEFIELD_20261211 ── carry + adjustments (Icarus family)
 // ── IC END ──
 
 /* ─────────────────────────────────────────────
@@ -735,6 +752,7 @@ const STRATEGY_META = {
   SCALP_V5: { name: "Scalp V5",     sub: "NIFTY options · intraday" },
   IC_V1:    { name: "Iron Condor V1", sub: "NIFTY weekly · time-entry · daily square-off" },   // ── IC_SPLIT ──
   IC_V2:    { name: "Iron Condor V2", sub: "NIFTY weekly · time-entry" },   // ── IC_SPLIT ── was "IC_V1"
+  IC_V4:    { name: "Iron Condor V4", sub: "NIFTY weekly · Icarus + second condor + RSI hold" },   // ── IC4_ICEFIELD_20261211 ──
   TMA_V1:   { name: "TMA V1",       sub: "NIFTY weekly · trend credit spread" },   // ── TMA_V1 ──
   TMA_V2:   { name: "TMA V2",       sub: "NIFTY weekly · 4-EMA stack credit spread" },   // ── TMA_V2 ──
   VET_V1:   { name: "VET V1",       sub: "NIFTY 5m trend · buy or sell, intraday or carry" },   // ── VET_V1 ──
@@ -959,9 +977,9 @@ function AdminSettings() {
   const [scalpV5Saving, setScalpV5Saving] = useState(false);
 
   // ── IC ── (IC_SPLIT: one state map per instance, sid-keyed)
-  const [icConfigs, setICConfigs] = useState({ IC_V1: null, IC_V2: null });
-  const [icStatus,  setICStatus]  = useState({ IC_V1: "",   IC_V2: "" });
-  const [icSaving,  setICSaving]  = useState({ IC_V1: false, IC_V2: false });
+  const [icConfigs, setICConfigs] = useState({ IC_V1: null, IC_V2: null, IC_V4: null });   // ── IC4_ICEFIELD_20261211 ──
+  const [icStatus,  setICStatus]  = useState({ IC_V1: "",   IC_V2: "",   IC_V4: "" });
+  const [icSaving,  setICSaving]  = useState({ IC_V1: false, IC_V2: false, IC_V4: false });
 
   // ── TMA_V1 BEGIN ──
   const [tmaConfig, setTmaConfig] = useState(null);
@@ -1460,7 +1478,7 @@ function AdminSettings() {
   // ── RENDER_GUARD ── every config dereferenced below (mode list, save
   // map, panels) must be non-null here, or the page crashes on first
   // paint before the loaders resolve. Adding a strategy = adding it here.
-  if (!scalpConfig || !bbConfig || !bbV2Config || !haConfig || !scalpV3Config || !scalpV5Config || !icConfigs.IC_V1 || !icConfigs.IC_V2 || !tmaConfig || !tma2Config || !tsgConfig || !vetConfig || !brkConfig || !orbConfig || !emcConfig) {   /* ── EMC_V1_LIVE_20261011 ── emcConfig in the first-paint gate */   // ← TSG_V1, TMA_V2, BRK_V1, ORB_V1 added — ── ORB_BOOTFIX_20260904 ── a config missing from this gate crashes Settings on first paint (orbConfig was null at render)
+  if (!scalpConfig || !bbConfig || !bbV2Config || !haConfig || !scalpV3Config || !scalpV5Config || !icConfigs.IC_V1 || !icConfigs.IC_V2 || !icConfigs.IC_V4 || !tmaConfig || !tma2Config || !tsgConfig || !vetConfig || !brkConfig || !orbConfig || !emcConfig) {   /* ── EMC_V1_LIVE_20261011 ── emcConfig in the first-paint gate */   // ← TSG_V1, TMA_V2, BRK_V1, ORB_V1 added — ── ORB_BOOTFIX_20260904 ── a config missing from this gate crashes Settings on first paint (orbConfig was null at render)
     return (
       <div style={{ padding: settingsSpacing.xxl, background: colors.bg.page, color: colors.text.primary, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>   {/* ── THEME_KOLAM_P2_20260906 ── */}
         <span style={{ fontSize: 13, color: colors.text.muted }}>Loading settings…</span>
@@ -1495,6 +1513,9 @@ function AdminSettings() {
           L1: { ...DEF.adjust.L1, ...d?.adjust?.L1 },
           L2: { ...DEF.adjust.L2, ...d?.adjust?.L2 },
         },
+        // ── IC4_ICEFIELD_20261211 ── Icefield blocks, deep-merged the same way
+        ...(DEF.second_condor ? { second_condor: { ...DEF.second_condor, ...d?.second_condor } } : {}),
+        ...(DEF.rsi_hold ? { rsi_hold: { ...DEF.rsi_hold, ...d?.rsi_hold } } : {}),
         legs,
       } }));
     } catch {
@@ -1545,6 +1566,7 @@ function AdminSettings() {
     { id: "SCALP_V5", mode: scalpV5Config.trade_execution_mode },
     { id: "IC_V1",    mode: icConfigs.IC_V1.trade_execution_mode },
     { id: "IC_V2",    mode: icConfigs.IC_V2.trade_execution_mode },
+    { id: "IC_V4",    mode: icConfigs.IC_V4.trade_execution_mode },   // ── IC4_ICEFIELD_20261211 ──
     { id: "TMA_V1",   mode: tmaConfig.trade_execution_mode },   // ── TMA_V1 ──
     { id: "TMA_V2",   mode: tma2Config.trade_execution_mode },   // ── TMA_V2 ──
     { id: "VET_V1",   mode: vetConfig.trade_execution_mode },   // ── VET_V1 ──
@@ -1592,6 +1614,7 @@ function AdminSettings() {
     SCALP_V5: { mode: scalpV5Config.trade_execution_mode, onSave: saveScalpV5, saving: scalpV5Saving, status: scalpV5Status },
     IC_V1:    { mode: icConfigs.IC_V1.trade_execution_mode, onSave: () => saveIC("IC_V1"), saving: icSaving.IC_V1, status: icStatus.IC_V1 },
     IC_V2:    { mode: icConfigs.IC_V2.trade_execution_mode, onSave: () => saveIC("IC_V2"), saving: icSaving.IC_V2, status: icStatus.IC_V2 },
+    IC_V4:    { mode: icConfigs.IC_V4.trade_execution_mode, onSave: () => saveIC("IC_V4"), saving: icSaving.IC_V4, status: icStatus.IC_V4 },   // ── IC4_ICEFIELD_20261211 ──
     TMA_V1:   { mode: tmaConfig.trade_execution_mode,     onSave: saveTMA,     saving: tmaSaving,     status: tmaStatus },   // ── TMA_V1 ──
     TMA_V2:   { mode: tma2Config.trade_execution_mode,    onSave: saveTMA2,    saving: tma2Saving,    status: tma2Status },   // ── TMA_V2 ──
     VET_V1:   { mode: vetConfig.trade_execution_mode,     onSave: saveVET,     saving: vetSaving,     status: vetStatus },   // ── VET_V1 ──
@@ -3029,7 +3052,8 @@ function AdminSettings() {
       // shared markup to this sid's config + updaters; V2-only controls
       // (exit mode / carry times / adjustments) are gated on icSid below.
       case "IC_V1":
-      case "IC_V2": {
+      case "IC_V2":
+      case "IC_V4": {   // ── IC4_ICEFIELD_20261211 ── Icefield shares Icarus's body + its own group
         const icSid = id;
         const icV1Config = icConfigs[icSid];
         const updateICV1    = (path, v)        => updateIC(icSid, path, v);
@@ -3047,7 +3071,7 @@ function AdminSettings() {
                     onChange={(e) => updateICV1(["entry_time"], e.target.value)}
                     style={{ maxWidth: 90 }} />
                 </Field>
-                {icSid === "IC_V2" ? (<>
+                {IC_CARRY_SIDS.includes(icSid) ? (<>
                 <Field label="Exit Mode"
                   helper="NEXT_OPEN (validated): legs carry ONE night, mandatory close at next-open time; only same-day-expiry entries square off intraday. EOD: legacy daily square-off at Exit Time.">
                   <Select value={icV1Config.exit_mode || "NEXT_OPEN"}
@@ -3096,7 +3120,7 @@ function AdminSettings() {
               </Group>
 
               {/* ── IC_V2 ── ADJ_ON_MTC adjustment block (V2 only) ── */}
-              {icSid === "IC_V2" && (
+              {IC_CARRY_SIDS.includes(icSid) && (
               <Group title="Adjustment (on short stop exit)">
                 <div style={{ marginBottom: spacing.sm, fontSize: 11, color: colors.text.muted, lineHeight: 1.5 }}>
                   A short leg's stop exit — SL <em>or</em> Move-To-Cost scratch — arms a BUY
@@ -3162,6 +3186,63 @@ function AdminSettings() {
                 </div>
               </Group>
               )}
+
+              {/* ── IC4_ICEFIELD_20261211 ── Icefield only: D + H + R */}
+              {icSid === "IC_V4" && (() => {
+                const sc = icV1Config.second_condor || {};
+                const rh = icV1Config.rsi_hold || {};
+                const adjOff = !icV1Config.adjust_on_sl;
+                return (
+              <Group title="Icefield: opening drop · second condor · RSI hold">
+                <div style={{ marginBottom: spacing.sm, fontSize: 11, color: colors.text.muted, lineHeight: 1.5 }}>
+                  The three rules Icefield adds to Icarus (study of 10–11 Dec 2026). The backtest
+                  runs the same rules from these settings.
+                </div>
+                <Field label="Skip if NIFTY opens down (%)" helper="No adjustment buys — and no second condor — on a day NIFTY is down more than this from its open at entry (09:18: about the 09:17 close against the 09:15 open). The condor itself still trades. Decided once, at entry. 0 = off.">
+                  <Input type="number" min="0" step="0.05" disabled={adjOff}
+                    value={icV1Config.adjust_open_drop_pct ?? 0}
+                    onChange={(e) => updateICV1(["adjust_open_drop_pct"], Math.max(0, Number(e.target.value) || 0))}
+                    style={{ maxWidth: 100 }} />
+                </Field>
+                <Field label="Second condor" helper="When BOTH shorts are stopped (stop, cost stop or MTC market-out), sell a fresh condor — same legs, caps, lots and stops; no target, no adjustments, no RSI hold — after the delay, if that is no later than the latest time. Never while a short is open; at most once a day. Needs Adjust on Stop.">
+                  <input type="checkbox" checked={!!sc.enabled} disabled={adjOff}
+                    onChange={(e) => updateICV1(["second_condor", "enabled"], e.target.checked)} />
+                </Field>
+                <Field label="Delay (min)" helper="Minutes after the later short's stop" indent>
+                  <Input type="number" min="1" disabled={adjOff || !sc.enabled} value={sc.delay_min ?? 30}
+                    onChange={(e) => updateICV1(["second_condor", "delay_min"], Math.max(1, Number(e.target.value) || 30))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Latest time" helper="No second condor after this time (IST)" indent>
+                  <Input value={sc.cutoff || "14:00"} disabled={adjOff || !sc.enabled}
+                    onChange={(e) => updateICV1(["second_condor", "cutoff"], e.target.value)}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="RSI hold" helper="A condor short that reaches its stop while NIFTY's 1-minute RSI runs against it (call: RSI ≥ level, put: RSI ≤ 100 − level) is held instead of closed. It closes when RSI comes back with the premium still at or over the stop, or at the backstop. LIVE: the broker GTT sits at the backstop and the app watches the stop — keep the app running.">
+                  <input type="checkbox" checked={!!rh.enabled}
+                    onChange={(e) => updateICV1(["rsi_hold", "enabled"], e.target.checked)} />
+                </Field>
+                <Field label="RSI level" helper="70 = hold a call above RSI 70, a put below RSI 30" indent>
+                  <Input type="number" min="50" max="95" disabled={!rh.enabled} value={rh.rsi_level ?? 70}
+                    onChange={(e) => updateICV1(["rsi_hold", "rsi_level"], Math.min(95, Math.max(50, Number(e.target.value) || 70)))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Backstop (% over entry)" helper="A held short always closes here; the broker GTT is placed at this level" indent>
+                  <Input type="number" min="1" disabled={!rh.enabled} value={rh.backstop_pct ?? 55}
+                    onChange={(e) => updateICV1(["rsi_hold", "backstop_pct"], Math.max(1, Number(e.target.value) || 55))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Hold from" helper="Before this time a stop always closes (IST)" indent>
+                  <Input value={rh.from_time || "09:30"} disabled={!rh.enabled}
+                    onChange={(e) => updateICV1(["rsi_hold", "from_time"], e.target.value)}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Restore stop" helper="RSI back inside with the premium under the stop → the normal stop applies again" indent>
+                  <input type="checkbox" checked={rh.restore !== false} disabled={!rh.enabled}
+                    onChange={(e) => updateICV1(["rsi_hold", "restore"], e.target.checked)} />
+                </Field>
+              </Group>);
+              })()}
 
               <Group title="Legs (L1/L2 short · L3/L4 wings)">
                 <div style={{ marginBottom: spacing.sm, fontSize: 11, color: colors.text.muted, lineHeight: 1.5 }}>
@@ -3365,6 +3446,7 @@ function AdminSettings() {
     TSG_V1:   [tsgConfig, setTsgConfig],
     IC_V1:    [icConfigs.IC_V1, (fn) => setICConfigs((p) => ({ ...p, IC_V1: fn(p.IC_V1) }))],
     IC_V2:    [icConfigs.IC_V2, (fn) => setICConfigs((p) => ({ ...p, IC_V2: fn(p.IC_V2) }))],
+    IC_V4:    [icConfigs.IC_V4, (fn) => setICConfigs((p) => ({ ...p, IC_V4: fn(p.IC_V4) }))],   // ── IC4_ICEFIELD_20261211 ──
   };
   const [paperCfg, paperSet] = paperLotsBind[primaryId] || [null, null];
   const paperExtra = paperCfg && paperSet && isPaperLive(paperCfg.trade_execution_mode)
