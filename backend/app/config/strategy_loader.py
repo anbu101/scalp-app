@@ -869,7 +869,7 @@ DEFAULT_STRATEGY_CONFIGS = {
         "trade_mode": "POSITIONAL",        # INTRADAY | POSITIONAL
         "cut_neg_mtm_eod": False,          # frozen study: carry all
         "session_start": "09:15",
-        "session_end":   "15:00",
+        "session_end":   "15:10",          # ── TMA2_DEFAULTS_TR_20261211 ── was 15:00 (L)
         "exit_time":     "15:15",
         "wing_mode": "real_fallback",      # real_fallback | skip (NO synthetic live)
         "margin_guard": False,
@@ -881,9 +881,11 @@ DEFAULT_STRATEGY_CONFIGS = {
         "max_extension_pct": 0.8,          # entry-freshness gate (% of spot)
         # ── TMA2_TREND_RULES_20261211 ── optional trend rules (TD-188, Dec 2026
         # study): W weak-open put skip, XH hold past the crossover while in
-        # profit, E one strike further out on expiry day. OFF by default;
-        # the values are the study's Suggested ones (Settings "Use Suggested").
-        "trend_rules": {"enabled": False, "weak_open_pct": 0.15,
+        # profit, E one strike further out on expiry day.
+        # ── TMA2_DEFAULTS_TR_20261211 ── ON by default since v12.0.62 with
+        # TP ₹5, entry end 15:10 and hedge ≤ ₹3 (the Bible Ed 1 setup). A saved
+        # config without this key keeps the rules OFF (see the load migration).
+        "trend_rules": {"enabled": True, "weak_open_pct": 0.15,
                         "xover_hold_pct": 20, "expiry_strike_step": 1},
 
         "quantity": {
@@ -892,9 +894,9 @@ DEFAULT_STRATEGY_CONFIGS = {
 
         "s1": {
             "main":  {"premium_max": 200, "lots": 10,
-                      "sl_pct": 12, "tp_pct": 10,
+                      "sl_pct": 12, "tp_pct": 5,      # ── TMA2_DEFAULTS_TR_20261211 ── was ₹10 (T)
                       "sl_unit": "PCT", "tp_unit": "ABS"},
-            "hedge": {"premium_max": 5, "lots": 10},
+            "hedge": {"premium_max": 3, "lots": 10},  # ── TMA2_DEFAULTS_TR_20261211 ── was ₹5 (H3)
             "max_trades_per_day": 0
         },
     },
@@ -1090,6 +1092,13 @@ def _load_strategy_config_ex_uncached(strategy_id: str):   # ── SCALP_BT_CFG
 
     merged = deepcopy(default)
     deep_update(merged, cfg)
+
+    # ── TMA2_DEFAULTS_TR_20261211 ── the trend rules became a default in
+    # v12.0.62. A TMA_V2 config saved before v12.0.61 has no trend_rules key
+    # and still holds its own TP / entry end / hedge: keep its rules OFF, so
+    # a running setup never switches on half the study setup by itself.
+    if strategy_id == "TMA_V2" and isinstance(cfg, dict) and "trend_rules" not in cfg:
+        merged["trend_rules"] = {**merged.get("trend_rules", {}), "enabled": False}
 
     # --------------------------------------------------
     # MIGRATION: strip target_override from persisted

@@ -1248,8 +1248,7 @@ function loadTmaParams() {
 const TMA2_LS_KEY = "scalp_backtest_tma_v2";
 const DEFAULT_TMA2_MAIN = { premium_max: 100, lots: 1, sl_pct: 30, tp_pct: 50 };
 const DEFAULT_TMA2_HEDGE = { premium_max: 3, lots: 1 };
-// ── TMA2_TREND_RULES_20261211 ── Dec 2026 study rules (TD-188): W / XH / E; off by default
-const TMA2_TREND_RULES_OFF = { enabled: false, weak_open_pct: 0.15, xover_hold_pct: 20, expiry_strike_step: 1 };
+// ── TMA2_TREND_RULES_20261211 ── Dec 2026 study rules (TD-188): W / XH / E; on (Suggested) on a first run since TMA2_DEFAULTS_TR_20261211
 const TMA2_TREND_RULES_SUGGESTED = { enabled: true, weak_open_pct: 0.15, xover_hold_pct: 20, expiry_strike_step: 1 };
 function loadTma2Params() {
   try { return JSON.parse(localStorage.getItem(TMA2_LS_KEY)) || {}; } catch { return {}; }
@@ -1624,9 +1623,9 @@ export default function Backtest() {
   const [tma2DteMult, setTma2DteMult] = useState(tma2Saved.dteMult ?? "");   // ── TMA2_DTE_LOTS_20260922 ──
   const [tma2TradeMode, setTma2TradeMode] = useState(tma2Saved.tradeMode ?? "INTRADAY");   // ── POSITIONAL ──
   const [tma2MtmCut, setTma2MtmCut] = useState(tma2Saved.mtmCut ?? false);   // ── NEG_MTM_EOD_CUT ──
-  const [tma2Rules, setTma2Rules] = useState({ ...TMA2_TREND_RULES_OFF, ...(tma2Saved.rules || {}) });   // ── TMA2_TREND_RULES_20261211 ──
+  const [tma2Rules, setTma2Rules] = useState({ ...TMA2_TREND_RULES_SUGGESTED, ...(tma2Saved.rules || {}) });   // ── TMA2_DEFAULTS_TR_20261211 ── first run: Suggested   // ── TMA2_TREND_RULES_20261211 ──
   const [tma2SessStart, setTma2SessStart] = useState(tma2Saved.sessStart ?? "09:15");
-  const [tma2SessEnd, setTma2SessEnd] = useState(tma2Saved.sessEnd ?? "15:00");
+  const [tma2SessEnd, setTma2SessEnd] = useState(tma2Saved.sessEnd ?? "15:10");   // ── TMA2_DEFAULTS_TR_20261211 ──
   const [tma2ExitTime, setTma2ExitTime] = useState(tma2Saved.exitTime ?? "15:25");
   const [tma2Main, setTma2Main] = useState({ ...DEFAULT_TMA2_MAIN, ...(tma2Saved.main || {}) });
   const [tma2SlUnit, setTma2SlUnit] = useState(tma2Saved.slUnit ?? "PCT");   // ── SLTP_UNITS ──

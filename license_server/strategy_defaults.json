@@ -546,22 +546,22 @@
     },
     "s1": {
       "hedge": {
-        "premium_max": 5
+        "premium_max": 3
       },
       "main": {
         "premium_max": 200,
         "sl_pct": 12,
         "sl_unit": "PCT",
-        "tp_pct": 10,
+        "tp_pct": 5,
         "tp_unit": "ABS"
       },
       "max_trades_per_day": 0
     },
-    "session_end": "15:00",
+    "session_end": "15:10",
     "session_start": "09:15",
     "trade_mode": "POSITIONAL",
     "trend_rules": {
-      "enabled": false,
+      "enabled": true,
       "expiry_strike_step": 1,
       "weak_open_pct": 0.15,
       "xover_hold_pct": 20

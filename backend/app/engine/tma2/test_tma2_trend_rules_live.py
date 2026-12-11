@@ -4,7 +4,8 @@
 # the manager's public API (signal → pending → fill → minute monitor), over
 # the testkit's Kite-shaped fake broker: W weak-open put skip, E strikes
 # further out on expiry day, XH hold past the crossover while in profit
-# (Settings followed mid-session; entry value on a degraded read).
+# (Settings followed mid-session; entry value on a degraded read). Since
+# TMA2_DEFAULTS_TR_20261211: the new default, and a saved config keeps its own.
 # Run standalone:  python3 test_tma2_trend_rules_live.py
 from __future__ import annotations
 
@@ -59,6 +60,45 @@ class Chain:
 
 
 CFG = {}
+_LOAD_UNCACHED = SL._load_strategy_config_ex_uncached   # setup() stubs the cached loader
+
+
+# ── TMA2_DEFAULTS_TR_20261211 ── the Bible Ed 1 setup is the default; a saved
+# config from before keeps its own values (rules OFF when it has no key)
+def t_defaults():
+    import json
+    isolate()
+    d = Path(tempfile.mkdtemp(prefix="tma2_defaults_"))
+    path = d / "TMA_V2.json"
+    orig_path = SL._get_strategy_path
+    SL._get_strategy_path = lambda sid: path
+    try:
+        cfg, deg = _LOAD_UNCACHED("TMA_V2")
+        tr, m = cfg["trend_rules"], cfg["s1"]["main"]
+        check("TC-TMA2-0172 new setup: trend rules on (W 0.15 %, XH 20 %, E 1), TP ₹5, entry end 15:10, hedge ≤ ₹3",
+              not deg and tr == RULES and m["tp_pct"] == 5 and m["tp_unit"] == "ABS"
+              and cfg["session_end"] == "15:10" and cfg["s1"]["hedge"]["premium_max"] == 3, repr(cfg))
+        cfg2, _ = _LOAD_UNCACHED("TMA_V2")
+        check("TC-TMA2-0172b the seeded file reloads with the rules still on",
+              path.exists() and cfg2["trend_rules"]["enabled"] is True)
+        old = {"trade_execution_mode": "LIVE", "session_end": "15:00",
+               "s1": {"main": {"premium_max": 200, "lots": 1, "sl_pct": 12, "tp_pct": 10,
+                               "sl_unit": "PCT", "tp_unit": "ABS"},
+                      "hedge": {"premium_max": 5, "lots": 1}, "max_trades_per_day": 0}}
+        path.write_text(json.dumps(old))
+        cfg3, _ = _LOAD_UNCACHED("TMA_V2")
+        check("TC-TMA2-0173 a config saved before v12.0.61 (no trend_rules) keeps rules off and its own TP / end / hedge",
+              cfg3["trend_rules"]["enabled"] is False and cfg3["s1"]["main"]["tp_pct"] == 10
+              and cfg3["session_end"] == "15:00" and cfg3["s1"]["hedge"]["premium_max"] == 5
+              and cfg3["trade_execution_mode"] == "LIVE", repr(cfg3))
+        path.write_text(json.dumps({**old, "trend_rules": {**RULES, "enabled": False}}))
+        cfg4, _ = _LOAD_UNCACHED("TMA_V2")
+        path.write_text(json.dumps({**old, "trend_rules": dict(RULES)}))
+        cfg5, _ = _LOAD_UNCACHED("TMA_V2")
+        check("TC-TMA2-0174 a saved trend_rules switch is followed (off stays off, on stays on)",
+              cfg4["trend_rules"]["enabled"] is False and cfg5["trend_rules"]["enabled"] is True)
+    finally:
+        SL._get_strategy_path = orig_path
 
 
 def setup(rules=RULES, expiry="2026-10-27"):
@@ -186,6 +226,7 @@ def t_xover_hold():
 
 
 if __name__ == "__main__":
+    t_defaults()
     t_weak_open()
     t_expiry_step()
     t_xover_hold()

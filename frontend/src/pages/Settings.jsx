@@ -180,16 +180,16 @@ const DEFAULT_TMA2_CONFIG = {
   trade_mode: "POSITIONAL",
   cut_neg_mtm_eod: false,
   session_start: "09:15",
-  session_end: "15:00",
+  session_end: "15:10",   // ── TMA2_DEFAULTS_TR_20261211 ── Bible Ed 1 setup is the default (was 15:00, TP ₹10, hedge ₹5, rules off)
   exit_time: "15:25",
   wing_mode: "real_fallback",
   margin_guard: false,
   max_extension_pct: 0.8,
-  trend_rules: { enabled: false, weak_open_pct: 0.15, xover_hold_pct: 20, expiry_strike_step: 1 },   // ── TMA2_TREND_RULES_20261211 ──
+  trend_rules: { enabled: true, weak_open_pct: 0.15, xover_hold_pct: 20, expiry_strike_step: 1 },   // ── TMA2_TREND_RULES_20261211 ──
   quantity: { lot_size: 65 },
   s1: {
-    main:  { premium_max: 200, lots: 10, sl_pct: 12, tp_pct: 10, sl_unit: "PCT", tp_unit: "ABS" },
-    hedge: { premium_max: 5, lots: 10 },
+    main:  { premium_max: 200, lots: 10, sl_pct: 12, tp_pct: 5, sl_unit: "PCT", tp_unit: "ABS" },
+    hedge: { premium_max: 3, lots: 10 },
     max_trades_per_day: 0,
   },
 };
@@ -2786,7 +2786,7 @@ function AdminSettings() {
               {/* ── TMA2_TREND_RULES_20261211 ── optional trend rules (TD-188) */}
               <Group title="Trend rules">
                 <Field label="Trend rules (Dec 2026 study)"
-                  helper={"Off by default. W — skip a bullish signal (sell PE) while NIFTY is more than Weak open % below its 09:15 open. XH — ignore the crossover exit while the sold leg is at least Hold % in profit (stop, target and EOD unchanged). E — on expiry day, sell this many strikes further out than the Prem ≤ ₹ pick. 0 turns a rule off. The study's full setup is Use Suggested plus, on this page, SELL TP ₹5 (unit ₹), Entry Window end 15:10 and HEDGE Prem ≤ ₹3 (about 15% more margin): backtest 2020–26 ₹74.6L / DD ₹2.90L vs ₹59.4L / ₹3.00L. Applies mid-session."}
+                  helper={"On in a new setup since v12.0.62 (with TP ₹5, entry end 15:10, hedge ≤ ₹3); a setup saved before keeps its own values. W — skip a bullish signal (sell PE) while NIFTY is more than Weak open % below its 09:15 open. XH — ignore the crossover exit while the sold leg is at least Hold % in profit (stop, target and EOD unchanged). E — on expiry day, sell this many strikes further out than the Prem ≤ ₹ pick. 0 turns a rule off. The study's full setup is Use Suggested plus, on this page, SELL TP ₹5 (unit ₹), Entry Window end 15:10 and HEDGE Prem ≤ ₹3 (about 15% more margin): backtest 2020–26 ₹74.6L / DD ₹2.90L vs ₹59.4L / ₹3.00L. Applies mid-session."}
                   error={tma2TrendRulesError(tma2Config) ? `${tma2TrendRulesError(tma2Config)} — not saved` : ""}>
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <Select value={tma2Config.trend_rules?.enabled ? "ON" : "OFF"}
