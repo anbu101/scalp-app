@@ -141,6 +141,26 @@ def _source_partial_days(d_to) -> list:
             c.close()
 
 
+def _capture_contract_days(d0, d1) -> frozenset:
+    """── VOL_UNKNOWN_20261212 ── (DEF-160) the (tradingsymbol, ISO day) pairs in
+    [d0, d1] the recorder imported from the strategies' chain captures
+    (rec_capture_import logs each one in capture_import): their candles carry no
+    volume. Empty when the recorder or the table is missing."""
+    try:
+        from app.recorder import rec_db as _RD
+        if not _RD.db_path().exists():
+            return frozenset()
+        c = _RD.connect()
+        try:
+            return frozenset((str(a), str(b)) for b, a in c.execute(
+                "SELECT day, tradingsymbol FROM capture_import WHERE day>=? AND day<=?",
+                (str(d0)[:10], str(d1)[:10])))
+        finally:
+            c.close()
+    except Exception:
+        return frozenset()
+
+
 def _drop_partial_days(pack) -> list:
     """The partial days' option rows removed from an already-built pack (the
     recorded-data dispatch leaves them out of the copy instead: _source_partial_days)."""
@@ -261,6 +281,7 @@ def _dispatch_recorded(*, strategy_id, underlying, df, dt, config, progress_cb, 
             return {"trades": [], "summary": {}, "aborted": True,
                     "reason": "recorded data needs a passed seam check first (Backtest → Backfill → Run seam check)"}
     results, dhan_seg, blocks, skipped = [], None, [], []
+    vunk = frozenset()                              # ── VOL_UNKNOWN_20261212 ──
     # ── DHAN_RECORDED_SPAN_20261212 ── lot sizing runs on through the parts: calendar
     # tiers off the whole run's start (also for sharded runners, via the config), and
     # each later part resumes equity / drawdown guard / tax from the earlier parts.
@@ -304,8 +325,16 @@ def _dispatch_recorded(*, strategy_id, underlying, df, dt, config, progress_cb, 
             # its own run (its runner closes what is open at the block's end, as at
             # any range end); trades are concatenated and the summary re-added.
             blocks = _usable_blocks(pack, r0, d1, session_calendar(r0, d1))
-            for b0, b1 in blocks:
-                _part(b0, b1)
+            # ── VOL_UNKNOWN_20261212 ── (DEF-160) capture-imported contract-days carry
+            # prices only (volume 0): volume gates are not applied to them
+            from app.backtest.repo import volume_unknown as _VU
+            vunk = _capture_contract_days(r0, d1)
+            vtok = _VU.UNKNOWN.set(vunk or None)
+            try:
+                for b0, b1 in blocks:
+                    _part(b0, b1)
+            finally:
+                _VU.UNKNOWN.reset(vtok)
         finally:
             _TC.CAL_OVERRIDE.reset(ctok)
             DB_OVERRIDE.reset(tok)
@@ -328,6 +357,8 @@ def _dispatch_recorded(*, strategy_id, underlying, df, dt, config, progress_cb, 
     if isinstance(res.get("summary"), dict):
         res["summary"]["recorded_skipped_days"] = skipped
         res["summary"]["recorded_blocks"] = [[b0.isoformat(), b1.isoformat()] for b0, b1 in blocks]
+        # ── VOL_UNKNOWN_20261212 ── (DEF-160) how many contract-days ran without a volume check
+        res["summary"]["volume_unknown_contract_days"] = len(vunk)
         if dhan_seg:
             res["summary"]["dhan_segment"] = dhan_seg      # ── DHAN_RECORDED_SPAN_20261212 ──
     return res

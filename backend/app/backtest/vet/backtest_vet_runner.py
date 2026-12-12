@@ -782,6 +782,8 @@ def _run_vet_backtest_impl(
             _day_ctx["vols"][sym] = {c.ts: int(c.volume or 0) for c in cbars}
         return m
 
+    from app.backtest.repo.volume_unknown import is_unknown as _vol_unknown   # ── VOL_UNKNOWN_20261212 ──
+
     def _vol_at(sym: str, d: date, minute_ts: int) -> int:
         _closes(sym, d)
         return _day_ctx["vols"].get(sym, {}).get(minute_ts, 0)
@@ -883,6 +885,7 @@ def _run_vet_backtest_impl(
             return None
         cands = []
         gated = 0
+        unk = set()
         for c in syms:
             px = _closes(c["tradingsymbol"], d).get(minute_ts)
             if not px:
@@ -890,8 +893,13 @@ def _run_vet_backtest_impl(
             if (cfg["min_entry_volume"] > 0
                     and _vol_at(c["tradingsymbol"], d, minute_ts)
                     < cfg["min_entry_volume"]):
-                gated += 1
-                continue
+                # ── VOL_UNKNOWN_20261212 ── (DEF-160) a capture-imported
+                # candle has no volume at all (prices only): not gated
+                if _vol_unknown(c["tradingsymbol"], d):
+                    unk.add(c["tradingsymbol"])
+                else:
+                    gated += 1
+                    continue
             cands.append((c["tradingsymbol"], px,
                           float(c.get("strike") or 0)))
         if not cands:
@@ -904,6 +912,8 @@ def _run_vet_backtest_impl(
                 diag["no_strike_entries"] += 1
                 return None
             strike = next((k for s, p, k in cands if s == pick[0]), None)
+            if pick[0] in unk:          # ── VOL_UNKNOWN_20261212 ──
+                diag["vol_unknown_entries"] = diag.get("vol_unknown_entries", 0) + 1   # key only when used
             return pick[0], float(pick[1]), strike, exp_iso
         ladder = sorted(((k, s, p) for s, p, k in cands if k),
                         key=lambda x: x[0])
@@ -946,6 +956,8 @@ def _run_vet_backtest_impl(
                         and pct < cfg["premium_pct_min"])):
                 diag["premium_pct_veto_entries"] += 1
                 return None
+        if sym in unk:                  # ── VOL_UNKNOWN_20261212 ──
+            diag["vol_unknown_entries"] = diag.get("vol_unknown_entries", 0) + 1   # key only when used
         return sym, float(px), strike, exp_iso
 
     def _expiry_ts(expiry: date) -> int:
