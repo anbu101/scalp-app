@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+# scripts/test_disk_cleanup.py — ── DISK_HYGIENE_20261212 ── (TD-206, DEF-163) TC-DISK-0001…0008
+#
+# scripts/disk_cleanup.py takes back what the project leaves on the disk, and
+# only that; scripts/run_suites.py gives every suite a TMPDIR of its own and
+# sweeps stale leftovers before a run.
+#
+#   python3 scripts/test_disk_cleanup.py
+import contextlib
+import io
+import os
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import disk_cleanup as dc      # noqa: E402
+import run_suites as rs        # noqa: E402
+
+FAILS, PASSES = [], [0]
+
+
+def check(tc, name, cond, detail=""):
+    if cond:
+        PASSES[0] += 1
+        print(f"  ok   {tc} {name}")
+    else:
+        FAILS.append(f"{tc} {name}")
+        print(f"  FAIL {tc} {name}  -> {str(detail)[:400]}")
+
+
+def touch(path: Path, age_h=0.0, text="x"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    t = time.time() - age_h * 3600
+    os.utime(path, (t, t))
+    os.utime(path.parent, (t, t))
+    return path
+
+
+ROOT = Path(tempfile.mkdtemp(prefix="disk_cleanup_test_"))
+repo = ROOT / "repo"
+(repo / "backend" / "app" / "x").mkdir(parents=True)
+(repo / "scripts").mkdir()
+(repo / "backend" / "app" / "x" / "test_x.py").write_text(
+    'import tempfile\nTMP = tempfile.mkdtemp(prefix="xpack_")\n'
+    'fd, p = tempfile.mkstemp(prefix=f"ypack_{d.isoformat()}_", suffix=".db")\n'
+    'tempfile.mkstemp(dir=str(path.parent), prefix=path.name)\n'
+    'tempfile.mkstemp(dir=str(STATE_DIR), prefix=".ic_split_")\n'
+    'tempfile.mkdtemp(prefix="ab")\n')
+(repo / "backend" / "app" / "x" / "old.py.bak-OLD_20261001").write_text('tempfile.mkdtemp(prefix="stale_only_")\n')
+
+print("TC-DISK-0001 — the temp-name prefixes come from the repo's own sources")
+pf = dc.repo_prefixes(str(repo))
+check("TC-DISK-0001", "mkdtemp prefix read", "xpack_" in pf, pf)
+check("TC-DISK-0001", "f-string mkstemp prefix gives its literal head", "ypack_" in pf, pf)
+check("TC-DISK-0001", "a dynamic prefix (path.name) is not a prefix", not any(p.startswith("path") for p in pf), pf)
+check("TC-DISK-0001", "atomic-write names (.ic_split_) and 2-letter prefixes are left out",
+      ".ic_split_" not in pf and "ab" not in pf, pf)
+check("TC-DISK-0001", "a .bak- copy is not read", "stale_only_" not in pf, pf)
+check("TC-DISK-0001", "the fixed prefixes are there", {"scalp-test-home-", "run_suites_home_", "parity_"} <= set(pf), pf)
+
+print("TC-DISK-0002 — stale leftovers: known prefixes, and anonymous tmpXXXXXXXX folders with a pack")
+tmp = ROOT / "tmp"
+stale_known = touch(tmp / "xpack_abc123" / "bt.db", 30)
+fresh_known = touch(tmp / "xpack_fresh1" / "bt.db", 1)
+stale_file = touch(tmp / "ypack_2026-12-11_q1w2e3.db", 30)
+stranger = touch(tmp / "com.apple.thing" / "data.db", 300)
+anon_pack = touch(tmp / "tmpa1b2c3d4" / "bt.db", 30)
+anon_code = touch(tmp / "tmpz9y8x7w6" / "run.py", 30)
+anon_json = touch(tmp / "tmpq2w3e4r5" / "only.json", 30)
+shell_tmp = touch(tmp / "tmp.AbCdEfGhIj" / "bt.db", 30)
+touch(tmp / "xpack_mixed" / "old.db", 30)
+mixed_new = touch(tmp / "xpack_mixed" / "new.db", 0.5)        # a run still writing into an old folder
+got = {os.path.basename(p) for p, _ in dc.temp_leftovers(str(tmp), pf, age_hours=24)}
+check("TC-DISK-0002", "stale known-prefix folder listed", "xpack_abc123" in got, got)
+check("TC-DISK-0002", "stale known-prefix file (a pack) listed", "ypack_2026-12-11_q1w2e3.db" in got, got)
+check("TC-DISK-0002", "fresh known-prefix folder kept", "xpack_fresh1" not in got, got)
+check("TC-DISK-0002", "a folder with a fresh file inside is kept", "xpack_mixed" not in got, got)
+check("TC-DISK-0002", "another program's folder kept", "com.apple.thing" not in got, got)
+check("TC-DISK-0002", "anonymous Python tmp folder holding only a pack listed", "tmpa1b2c3d4" in got, got)
+check("TC-DISK-0002", "anonymous folder holding code kept", "tmpz9y8x7w6" not in got, got)
+check("TC-DISK-0002", "anonymous folder with no SQLite file kept", "tmpq2w3e4r5" not in got, got)
+check("TC-DISK-0002", "a shell mktemp folder (tmp.XXXX) kept", "tmp.AbCdEfGhIj" not in got, got)
+check("TC-DISK-0002", "nothing else", got <= {"xpack_abc123", "ypack_2026-12-11_q1w2e3.db", "tmpa1b2c3d4"}, got)
+
+print("TC-DISK-0003 — sweep_temp: dry run removes nothing, a real one removes exactly the listed items")
+n, mb = dc.sweep_temp(str(repo), str(tmp), 24, dry_run=True)
+check("TC-DISK-0003", "dry run counts 3 and keeps all", n == 3 and stale_known.exists() and stale_file.exists(), (n, mb))
+n, mb = dc.sweep_temp(str(repo), str(tmp), 24, dry_run=False)
+check("TC-DISK-0003", "3 removed", n == 3, (n, mb))
+check("TC-DISK-0003", "stale ones gone", not stale_known.exists() and not stale_file.exists() and not anon_pack.exists())
+check("TC-DISK-0003", "the rest untouched", fresh_known.exists() and stranger.exists() and anon_code.exists()
+      and anon_json.exists() and shell_tmp.exists() and mixed_new.exists())
+check("TC-DISK-0003", "a missing temp folder is no error", dc.sweep_temp(str(repo), str(ROOT / "none"), 24) == (0, 0.0))
+
+print("TC-DISK-0004 — apply-script backups older than N days, never under node_modules / target / venv")
+old_bak = touch(repo / "backend" / "app" / "a.py.bak-X_20261001", 40 * 24)
+new_bak = touch(repo / "backend" / "app" / "b.py.bak-Y_20261210", 2 * 24)
+old_tmp = touch(repo / "frontend" / "c.jsx.tmp-X_20261001", 40 * 24)
+nm_bak = touch(repo / "frontend" / "node_modules" / "m" / "z.js.bak-X_20261001", 40 * 24)
+tgt_bak = touch(repo / "desktop" / "src-tauri" / "target" / "q.bak-X_20261001", 40 * 24)
+plain = touch(repo / "backend" / "app" / "plain.py", 400 * 24)
+got = {os.path.relpath(p, repo) for p, _ in dc.backups(str(repo), days=30)}
+check("TC-DISK-0004", "old .bak- and .tmp- listed", {"backend/app/a.py.bak-X_20261001", "frontend/c.jsx.tmp-X_20261001"} == got, got)
+check("TC-DISK-0004", "recent backup kept", "backend/app/b.py.bak-Y_20261210" not in got)
+check("TC-DISK-0004", "node_modules and target not walked", not any("node_modules" in p or "target" in p for p in got), got)
+check("TC-DISK-0004", "a plain source file, however old, is never a backup", "backend/app/plain.py" not in got)
+
+print("TC-DISK-0005 — regenerable build output: only what exists; --build removes it")
+(repo / "desktop" / "src-tauri" / "target" / "debug").mkdir(parents=True)
+touch(repo / "desktop" / "src-tauri" / "target" / "debug" / "a.o")
+(repo / "desktop" / "src-tauri" / "target" / "release" / "deps").mkdir(parents=True)
+touch(repo / "desktop" / "src-tauri" / "target" / "release" / "deps" / "lib.rlib")
+touch(repo / "backend" / "dist" / "scalp-backend" / "bin")
+got = {os.path.relpath(p, repo) for p, _ in dc.build_output(str(repo))}
+check("TC-DISK-0005", "lists target/debug and backend/dist, not the compiled crates (release/deps) or missing ones",
+      got == {"desktop/src-tauri/target/debug", "backend/dist"}, got)
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    rc = dc.main(["--repo", str(repo), "--yes", "--build", "--age-hours", "24"])
+check("TC-DISK-0005", "--yes --build removes build output and old backups, keeps the crates",
+      rc == 0 and not (repo / "desktop/src-tauri/target/debug").exists() and not (repo / "backend/dist").exists()
+      and (repo / "desktop/src-tauri/target/release/deps/lib.rlib").exists() and not old_bak.exists() and not old_tmp.exists()
+      and new_bak.exists() and nm_bak.exists() and tgt_bak.exists() and plain.exists(), buf.getvalue()[-600:])
+
+print("TC-DISK-0006 — run_suites gives every suite a TMPDIR inside its throw-away HOME")
+home = ROOT / "suite_home"
+env = rs.isolate_home(dict(os.environ), str(home))
+check("TC-DISK-0006", "TMPDIR, TEMP and TMP point inside the suite's HOME",
+      env["TMPDIR"] == env["TEMP"] == env["TMP"] == os.path.join(str(home), "tmp"), env.get("TMPDIR"))
+check("TC-DISK-0006", "the folder exists (tempfile needs it)", os.path.isdir(env["TMPDIR"]))
+cmd, cwd, env2 = rs.plan(os.path.join(rs.ROOT, "backend", "app", "utils", "test_housekeeping.py"), home=str(ROOT / "h2"))
+check("TC-DISK-0006", "plan() carries it to the suite", env2.get("TMPDIR") == os.path.join(str(ROOT / "h2"), "tmp"), env2.get("TMPDIR"))
+
+print("TC-DISK-0007 — the command line: a bare run is a dry run")
+old_bak2 = touch(repo / "backend" / "app" / "d.py.bak-X_20261001", 40 * 24)
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    rc = dc.main(["--repo", str(repo)])
+check("TC-DISK-0007", "exit 0, nothing removed, says how to remove", rc == 0 and old_bak2.exists() and "--yes" in buf.getvalue(),
+      buf.getvalue()[-300:])
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    rc = dc.main(["--repo", str(repo), "--report"])
+check("TC-DISK-0007", "--report prints sizes and removes nothing", rc == 0 and "MB" in buf.getvalue() and old_bak2.exists())
+
+print("TC-DISK-0008 — run_suites sweeps stale leftovers before a run (disk_cleanup.py --sweep-temp in a child) and never fails on it")
+sweep_tmp = ROOT / "sweep_tmp"
+stale_home = touch(sweep_tmp / "run_suites_home_old1" / "0" / "x.json", 30)
+os.utime(sweep_tmp / "run_suites_home_old1", (time.time() - 30 * 3600,) * 2)     # untouched since the run died
+fresh_home = touch(sweep_tmp / "run_suites_home_new1" / "0" / "x.json", 0.1)
+saved_tmpdir = os.environ.get("TMPDIR")
+os.environ["TMPDIR"] = str(sweep_tmp)                    # the child's tempfile.gettempdir()
+try:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rs.sweep_stale_temp(quiet=False)
+finally:
+    if saved_tmpdir is None:
+        os.environ.pop("TMPDIR", None)
+    else:
+        os.environ["TMPDIR"] = saved_tmpdir
+check("TC-DISK-0008", "a stale leftover of an earlier run is removed", not stale_home.exists(), buf.getvalue())
+check("TC-DISK-0008", "a fresh one (a run in progress) is kept", fresh_home.exists())
+check("TC-DISK-0008", "the note says what went", "1 stale temp leftover" in buf.getvalue() and "DEF-163" in buf.getvalue(), buf.getvalue())
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    rs.sweep_stale_temp(quiet=False)
+check("TC-DISK-0008", "nothing stale: no note", buf.getvalue() == "", buf.getvalue())
+real_run = rs.subprocess.run
+rs.subprocess.run = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+try:
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rs.sweep_stale_temp(quiet=False)
+    check("TC-DISK-0008", "an error in the sweep never stops the test run (a note instead)", "skipped" in buf.getvalue(), buf.getvalue())
+except Exception as e:                                       # noqa: BLE001
+    check("TC-DISK-0008", "an error in the sweep never stops the test run", False, repr(e))
+finally:
+    rs.subprocess.run = real_run
+src = Path(rs.__file__).read_text()
+check("TC-DISK-0008", "main() sweeps before making the suites' HOME",
+      src.index("sweep_stale_temp(quiet)") < src.index('tempfile.mkdtemp(prefix="run_suites_home_")'))
+check("TC-DISK-0008", "run_suites imports no repo module for it (stdlib only)", "import disk_cleanup" not in src)
+
+shutil.rmtree(ROOT, ignore_errors=True)
+print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")
+if FAILS:
+    for f in FAILS:
+        print("  FAIL", f)
+    sys.exit(1)

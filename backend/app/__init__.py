@@ -76,3 +76,50 @@ def _guard_home():
 
 
 _guard_home()
+
+
+# ── DISK_HYGIENE_20261212 ── (DEF-163) a test run leaves no temp folder behind.
+#
+# Suites build their packs and fake homes with tempfile.mkdtemp / mkstemp and
+# never remove them: 5,500 leftovers (17 GB, some 880 MB each) had piled up in
+# the system temp folder by 12 Dec 2026 and filled the disk. On a test run,
+# every folder or file tempfile hands out after this package loads is removed
+# when the process ends, whatever the exit code. The packaged app is never
+# touched, and SCALP_KEEP_TMP=1 keeps the files of one run for a look.
+# Folders made before `import app` (a module-level HOME) are covered by
+# scripts/run_suites.py, which points TMPDIR at its throw-away folder.
+def _guard_tmp():
+    if getattr(_sys, "frozen", False) or not _is_test_run() or _os.environ.get("SCALP_KEEP_TMP") == "1":
+        return None
+    import atexit
+    import shutil
+    import tempfile
+    made = []
+    real_mkdtemp, real_mkstemp = tempfile.mkdtemp, tempfile.mkstemp
+
+    def mkdtemp(*a, **k):
+        p = real_mkdtemp(*a, **k)
+        made.append(p)
+        return p
+
+    def mkstemp(*a, **k):
+        fd, p = real_mkstemp(*a, **k)
+        made.append(p)
+        return fd, p
+
+    def sweep():
+        for p in reversed(made):
+            try:
+                if _os.path.isdir(p) and not _os.path.islink(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                elif _os.path.lexists(p):
+                    _os.remove(p)
+            except OSError:
+                pass
+
+    tempfile.mkdtemp, tempfile.mkstemp = mkdtemp, mkstemp
+    atexit.register(sweep)
+    return made
+
+
+_TMP_GUARD = _guard_tmp()

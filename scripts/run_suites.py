@@ -3,6 +3,7 @@
 #                          ── REPO_MAP_FIX_20261117 ── each suite runs the way it is meant to run
 #                          ── ISOLATED_HOME_20261122 ── (DEF-094) every suite gets a throw-away HOME
 #                          ── PYTEST_FALLBACK_20261126 ── (DEF-098) a pytest suite runs with a Python that has pytest
+#                          ── DISK_HYGIENE_20261212 ── (DEF-163) a suite's temp files go with its HOME; stale ones swept
 #
 # Runs the repo's test suites and prints ONLY the failures (last 25 lines
 # each) and one summary line. Stdlib only (pytest itself is needed for the
@@ -150,6 +151,9 @@ def isolate_home(env, home):
         env.setdefault("PYTHONUSERBASE", ub)         # pip --user packages (pytest, jwt) stay importable
     if os.path.isdir(pw):
         env.setdefault("PLAYWRIGHT_BROWSERS_PATH", pw)
+    tmp = os.path.join(home, "tmp")                  # ── DISK_HYGIENE_20261212 ── (DEF-163) the suite's temp
+    os.makedirs(tmp, exist_ok=True)                  # files live with its throw-away HOME and go with it
+    env["TMPDIR"] = env["TEMP"] = env["TMP"] = tmp
     return env
 
 
@@ -261,11 +265,29 @@ def main(argv):
             return 2
         suites += [g for g in got if g not in suites]
     passed, failed, envmiss = 0, [], []
+    sweep_stale_temp(quiet)
     homes = tempfile.mkdtemp(prefix="run_suites_home_")       # DEF-094: one throw-away HOME per suite
     try:
         return _run(suites, timeout, quiet, homes, passed, failed, envmiss)
     finally:
         shutil.rmtree(homes, ignore_errors=True)
+
+
+def sweep_stale_temp(quiet=False):
+    """── DISK_HYGIENE_20261212 ── (DEF-163) remove what earlier runs left in the system temp folder
+    (a killed suite's packs and fake homes, older than a day) before this run adds its own. Runs
+    scripts/disk_cleanup.py --sweep-temp in a child: this runner itself stays standard-library only."""
+    try:
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "disk_cleanup.py"), "--sweep-temp"],
+                           capture_output=True, text=True, timeout=300)
+        line = ((r.stdout or "").strip().splitlines() or [""])[-1]
+        if r.returncode != 0:
+            raise RuntimeError(line or (r.stderr or "").strip().splitlines()[-1:] or "exit %d" % r.returncode)
+        if line and not line.startswith("0 ") and not quiet:
+            print(f"note: {line} of earlier runs removed — DEF-163")
+    except Exception as e:                           # never fail a test run over a sweep
+        if not quiet:
+            print(f"note: stale temp sweep skipped ({e})")
 
 
 def _run(suites, timeout, quiet, homes, passed, failed, envmiss):

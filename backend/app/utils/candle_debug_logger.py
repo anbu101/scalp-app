@@ -2,6 +2,10 @@ from pathlib import Path
 from datetime import datetime
 from typing import Dict, Optional
 
+# ── DISK_HYGIENE_20261212 ── (DEF-162) the one folder these TSVs go to, relative to the
+# backend's working folder; housekeeping sweeps it by this name.
+DEBUG_DIR = Path("app/state/logs/debug")
+
 
 class CandleDebugLogger:
     """
@@ -22,7 +26,7 @@ class CandleDebugLogger:
             self.slot = slot
 
             date = datetime.now().strftime("%Y-%m-%d")
-            self.path = Path(f"app/state/logs/debug/candle_debug_{date}.tsv")
+            self.path = DEBUG_DIR / f"candle_debug_{date}.tsv"   # ── DISK_HYGIENE_20261212 ──
             self.path.parent.mkdir(parents=True, exist_ok=True)
 
             if not self.path.exists():

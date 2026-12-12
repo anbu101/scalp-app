@@ -43,3 +43,6 @@ Open `REPO_MAP.md` first. Per strategy (by codename) it names the engine, backte
 - Commit-msg hook `reliability-checklist`: runs only the checklist items (scripts/checklist/items.py, read from HEAD) that the staged diff triggers, and stamps `Checklist: …` on the commit. Mode in scripts/checklist/MODE (`observe` = never blocks). `--list`, `--report`, `--worktree`, `--range A..B`.
 - Claude: before delivering an apply script, apply it on a clean clone and run `python3 scripts/hooks/reliability_checklist.py --worktree`; fix every `fail`, and name each `needs-ack` item and why it is fine in the delivery note.
 - A missed bug becomes an item: trigger readable from a diff + check + incidents, with a test in scripts/test_reliability_checklist.py.
+
+<!-- DISK_HYGIENE_20261212 -->
+- Disk: a test run removes its own temp files (`backend/app/__init__.py` guard; `run_suites.py` points TMPDIR at its throw-away HOME and sweeps stale leftovers first). `python3 scripts/disk_cleanup.py` lists what the project left on the disk; `--yes` removes it, `--build` also the regenerable build output. Every suite still gets its temp folders from `tempfile` (never a fixed path), so the guard covers it.
