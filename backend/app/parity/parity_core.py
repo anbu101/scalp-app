@@ -123,42 +123,92 @@ def _drop_special_spot(pack: str, days: List[str]) -> None:
         p.close()
 
 
-def build_pack(d: date, main_path=None, warm_days: int = WARM_DAYS, d_from: Optional[date] = None) -> Tuple[str, dict]:
+def build_pack(d: date, main_path=None, warm_days: int = WARM_DAYS, d_from: Optional[date] = None,
+               skip_opt_days=()) -> Tuple[str, dict]:
+    """── RECORDED_PACK_COPY_20261212 ── (DEF-161) the copy runs inside SQLite
+    (INSERT … SELECT from the read-only corpus, then the recorder rows it lacks,
+    checked against the pack) and the other indexes are built once after it, instead of fetching every row into Python
+    and inserting it into an indexed table (45 s for Sep–Oct 2026). Option rows of
+    `skip_opt_days` (ISO days) are never copied — recorded-data backtests leave the
+    partial days out here instead of deleting them afterwards (75 s)."""
     from app.recorder import rec_db as RD
     main = Path(str(main_path)) if main_path else RD.main_db_path()
     fd, pack = tempfile.mkstemp(prefix=f"parity_{d.isoformat()}_", suffix=".db")
     os.close(fd)
-    p = sqlite3.connect(pack)
-    p.executescript(RD._SCHEMA.split("CREATE TABLE IF NOT EXISTS band")[0])
-    src = RD.open_union_ro(main, "NIFTY")
     try:
+        schema = RD._SCHEMA.split("CREATE TABLE IF NOT EXISTS band")[0]
+        idx = [x.strip() for x in schema.split(";") if x.strip().upper().startswith("CREATE INDEX")]
+        tbl = ";".join(x for x in schema.split(";") if not x.strip().upper().startswith("CREATE INDEX"))
+        p = sqlite3.connect(pack)
+        p.executescript(tbl)
+        p.close()
         ds = day_start(d)
         fs = day_start(d_from) if d_from else ds
-        spot = src.execute(f"SELECT {RD.COLS} FROM backtest_candles_1m WHERE underlying='NIFTY' AND instrument_type='SPOT' "
-                           "AND ts>=? AND ts<?", (fs - warm_days * 86400, ds + 86400)).fetchall()
-        opts = src.execute(f"SELECT {RD.COLS} FROM backtest_candles_1m WHERE underlying='NIFTY' "
-                           "AND instrument_type IN ('CE','PE') AND ts>=? AND ts<?",
-                           (fs - OPT_WARM_DAYS * 86400, ds + 86400)).fetchall()
-    finally:
-        src.close()
-    ins = f"INSERT OR IGNORE INTO backtest_candles_1m ({RD.COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
-    p.executemany(ins, spot)
-    p.executemany(ins, opts)
-    p.commit()
-    p.close()
+        skip = sorted({(day_start(date.fromisoformat(str(x)[:10])) + 19800) // 86400 for x in (skip_opt_days or ())})
+        skip_sql = (" AND ((ts + 19800) / 86400) NOT IN (" + ",".join(str(int(n)) for n in skip) + ")") if skip else ""
+        src = RD.open_union_ro(main, "NIFTY")
+        try:
+            src.execute("ATTACH DATABASE ? AS pk", (pack,))
+            for pr in ("journal_mode=OFF", "synchronous=OFF", "cache_size=-65536"):   # a throw-away file
+                src.execute(f"PRAGMA pk.{pr}")
+            has_rec = "rec" in RD.attached(src)
+            spot_w = ("WHERE underlying='NIFTY' AND instrument_type='SPOT' AND ts>=? AND ts<?",
+                      (fs - warm_days * 86400, ds + 86400))
+            opt_w = ("WHERE underlying='NIFTY' AND instrument_type IN ('CE','PE') AND ts>=? AND ts<?" + skip_sql,
+                     (fs - OPT_WARM_DAYS * 86400, ds + 86400))
+            ins = f"INSERT OR IGNORE INTO pk.backtest_candles_1m ({RD.COLS}) SELECT {RD.COLS} FROM "
+            # the corpus first, then the recorder's rows the corpus does not hold — the
+            # union's rule (corpus wins on (tradingsymbol, ts)), checked against the pack's
+            # own (tradingsymbol, ts) index: every corpus row that could clash is in the
+            # pack already, so the multi-GB corpus is never probed row by row
+            for w, a in (spot_w, opt_w):
+                src.execute(ins + "main.backtest_candles_1m " + w, a)
+            src.commit()
+            if has_rec:
+                src.execute("CREATE INDEX IF NOT EXISTS pk.idx_bt1m_sym_ts ON backtest_candles_1m (tradingsymbol, ts)")
+                for w, a in (spot_w, opt_w):
+                    src.execute(ins + "rec.backtest_candles_1m r " + w.replace("WHERE ", "WHERE NOT EXISTS (SELECT 1 FROM "
+                                "pk.backtest_candles_1m m WHERE m.tradingsymbol = r.tradingsymbol AND m.ts = r.ts) AND ", 1), a)
+                src.commit()
+            src.execute("DETACH DATABASE pk")
+        finally:
+            src.close()
+        p = sqlite3.connect(pack)
+        try:
+            for pr in ("journal_mode=OFF", "synchronous=OFF", "cache_size=-65536"):
+                p.execute(f"PRAGMA {pr}")
+            for x in idx:
+                p.execute(x)
+            p.commit()
+            spot_days = [r[0] for r in p.execute(
+                "SELECT DISTINCT (ts + 19800) / 86400 FROM backtest_candles_1m WHERE instrument_type='SPOT'")]
+            spot_n = p.execute("SELECT COUNT(*) FROM backtest_candles_1m WHERE instrument_type='SPOT'").fetchone()[0]
+            day_spot = p.execute("SELECT COUNT(*) FROM backtest_candles_1m WHERE underlying='NIFTY' "
+                                 "AND instrument_type='SPOT' AND ts>=?", (ds,)).fetchone()[0]
+            opt_n = p.execute("SELECT COUNT(*) FROM backtest_candles_1m WHERE instrument_type IN ('CE','PE')").fetchone()[0]
+            day_opt, day_con = p.execute("SELECT COUNT(*), COUNT(DISTINCT tradingsymbol) FROM backtest_candles_1m "
+                                         "WHERE underlying='NIFTY' AND instrument_type IN ('CE','PE') AND ts>=?",
+                                         (ds,)).fetchone()
+        finally:
+            p.close()
+    except BaseException:
+        try:                                    # never leave a half-built pack behind (DEF-157)
+            os.unlink(pack)
+        except OSError:
+            pass
+        raise
     # ── VET_FEED_PARITY_20261109 ── special sessions (spot on a non-trading day, e.g. Muhurat)
     try:
         from app.utils.market_hours import is_trading_day as _itd
     except Exception:
         def _itd(x):
             return x.weekday() < 5
-    special = sorted({datetime.fromtimestamp(int(r[1]), IST).date().isoformat() for r in spot
-                      if not _itd(datetime.fromtimestamp(int(r[1]), IST).date())})
-    day_spot = sum(1 for r in spot if r[1] >= ds)
-    day_opts = [r for r in opts if r[1] >= ds]
+    special = sorted({x for x in (datetime.fromtimestamp(int(n) * 86400 - 19800, IST).date() for n in spot_days)
+                      if not _itd(x)})
+    special = [x.isoformat() for x in special]
     return pack, {"special_days": special,                                         # ── VET_FEED_PARITY_20261109 ──
-                  "spot_rows": len(spot), "day_spot_bars": day_spot, "option_rows": len(day_opts),
-                  "warm_option_rows": len(opts) - len(day_opts), "contracts": len({r[3] for r in day_opts})}
+                  "spot_rows": spot_n, "day_spot_bars": day_spot, "option_rows": day_opt,
+                  "warm_option_rows": opt_n - day_opt, "contracts": day_con}
 
 
 # ─────────────────────────────────────────────────────────────────────

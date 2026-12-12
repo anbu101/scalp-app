@@ -1,4 +1,4 @@
-# backend/app/recorder/test_seam.py — ── SEAM_CHECK_20261031 ── ── RECORDED_SOURCE_20261031 ── ── RECORDED_PACK_FAST_20261212 ── ── RECORDED_SKIP_PARTIAL_20261031 ── ── RECORDED_BLOCKS_20261031 ──
+# backend/app/recorder/test_seam.py — ── RECORDED_PACK_COPY_20261212 ── ── SEAM_CHECK_20261031 ── ── RECORDED_SOURCE_20261031 ── ── RECORDED_PACK_FAST_20261212 ── ── RECORDED_SKIP_PARTIAL_20261031 ── ── RECORDED_BLOCKS_20261031 ──
 #   cd backend && PYTHONPATH=$PWD python3 app/recorder/test_seam.py
 import json
 import os
@@ -291,6 +291,7 @@ print("── 9. RECORDED_PACK_FAST_20261212: every pack query uses the index")
 import inspect as _insp                                         # noqa: E402
 import re as _re                                                # noqa: E402
 from app.parity.parity_core import build_pack as _bp            # noqa: E402
+import app.parity.parity_core as PCX                            # noqa: E402
 _pk, _ = _bp(date(2025, 2, 27), d_from=date(2025, 2, 3))
 try:
     _pc = sqlite3.connect(_pk)
@@ -303,7 +304,7 @@ finally:
     os.unlink(_pk)
 check("the per-day option probe SEARCHes the (underlying, type, ts) index", "SEARCH" in _plan and "SCAN" not in _plan, _plan)
 check("the partial-day DELETE SEARCHes it too", "SEARCH" in _dplan and "SCAN" not in _dplan, _dplan)
-_src = _insp.getsource(QW._drop_partial_days) + _insp.getsource(QW._usable_blocks)
+_src = _insp.getsource(QW._partial_days) + _insp.getsource(QW._drop_partial_days) + _insp.getsource(QW._usable_blocks)
 _stmts = [m.group(0) for m in _re.finditer(r'"(?:SELECT|DELETE)[^"]*backtest_candles_1m[^"]*"(?:\s*"[^"]*")*', _src)]
 check("no pack query in _drop_partial_days / _usable_blocks leaves out underlying (a full-pack scan)",
       all("underlying='NIFTY'" in x for x in _stmts), [x for x in _stmts if "underlying='NIFTY'" not in x])
@@ -311,6 +312,79 @@ with audit_muted():
     _r9 = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 3), dt=date(2025, 2, 27),
                                 config=cfg, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
 check("…and a recorded run still finds its blocks", not _r9.get("aborted") and _r9["summary"].get("recorded_blocks"), _r9.get("reason"))
+
+print("── 10. RECORDED_PACK_COPY_20261212 (DEF-161): the pack is copied in SQLite, partial days never copied")
+_D, _F = date(2025, 2, 27), date(2025, 2, 17)
+_cw = sqlite3.connect(str(MAIN))
+_o = _cw.execute(f"SELECT {RD.COLS} FROM backtest_candles_1m WHERE instrument_type='CE' AND ts>=? ORDER BY ts LIMIT 1",
+                 (int(datetime(2025, 2, 20, tzinfo=IST).timestamp()),)).fetchone()
+_cw.close()
+_rc = RD.connect()
+_ins = f"INSERT OR REPLACE INTO backtest_candles_1m ({RD.COLS}) VALUES ({','.join('?' * len(RD.COLS.split(',')))})"
+_clash = (_o[0] + 777777,) + tuple(_o[1:7]) + (999.0, 999.0, 999.0, 999.0) + tuple(_o[11:])   # same symbol+ts, other token
+_ronly = (_o[0] + 888888, _o[1], _o[2], "NIFTYRECONLY", _o[4], _o[5], _o[6], 5.0, 5.0, 5.0, 5.0) + tuple(_o[11:])
+_rc.execute(_ins, _clash)
+_rc.execute(_ins, _ronly)
+_rc.commit()
+_rc.close()
+_u = RD.open_union_ro(MAIN, "NIFTY")
+_lo, _hi = PCX.day_start(_F) - PCX.OPT_WARM_DAYS * 86400, PCX.day_start(_D) + 86400
+_want = set(_u.execute(f"SELECT {RD.COLS} FROM backtest_candles_1m WHERE underlying='NIFTY' AND instrument_type IN ('CE','PE') "
+                       "AND ts>=? AND ts<?", (_lo, _hi)).fetchall())
+_u.close()
+_pk2, _i2 = _bp(_D, d_from=_F)
+_pc2 = sqlite3.connect(_pk2)
+_got = set(_pc2.execute(f"SELECT {RD.COLS} FROM backtest_candles_1m WHERE instrument_type IN ('CE','PE')").fetchall())
+_ix = {r[0] for r in _pc2.execute("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%'")}
+_pc2.close()
+check("TC-REC-0170 the pack holds exactly the corpus ∪ recorder option rows of its range, with all three indexes",
+      _got == _want and len(_got) > 1000
+      and _ix == {"idx_bt1m_sym_ts", "idx_bt1m_under_exp_ts", "idx_bt1m_under_type_ts"}, (len(_got), len(_want), _ix))
+check("TC-REC-0171 the corpus wins where the recorder holds the same contract-minute; a recorder-only row is copied",
+      tuple(_o) in _got and _clash not in _got and _ronly in _got, [r for r in _got if r[1] == _o[1] and r[3] in (_o[3], "NIFTYRECONLY")])
+_skipd = date(2025, 2, 24)
+_pk3, _i3 = _bp(_D, d_from=_F, skip_opt_days=[_skipd.isoformat()])
+_pc3 = sqlite3.connect(_pk3)
+_s0, _s1 = PCX.day_start(_skipd), PCX.day_start(_skipd) + 86400
+_n_opt = _pc3.execute("SELECT COUNT(*) FROM backtest_candles_1m WHERE instrument_type IN ('CE','PE') AND ts>=? AND ts<?",
+                      (_s0, _s1)).fetchone()[0]
+_n_spot = _pc3.execute("SELECT COUNT(*) FROM backtest_candles_1m WHERE instrument_type='SPOT' AND ts>=? AND ts<?",
+                       (_s0, _s1)).fetchone()[0]
+_rest = set(_pc3.execute(f"SELECT {RD.COLS} FROM backtest_candles_1m WHERE instrument_type IN ('CE','PE')").fetchall())
+_pc3.close()
+check("TC-REC-0172 a skipped day's option rows are never copied; its spot stays and every other day is untouched",
+      _n_opt == 0 and _n_spot >= 375 and _rest == {r for r in _got if not (_s0 <= r[1] < _s1)},
+      (_n_opt, _n_spot, len(_rest)))
+for _f in (_pk2, _pk3):
+    os.unlink(_f)
+_dsrc = _insp.getsource(QW._dispatch_recorded)
+check("TC-REC-0173 the recorded run reads the partial days first and hands them to build_pack (no copy-then-delete)",
+      _dsrc.index("_source_partial_days(") < _dsrc.index("build_pack(d1")
+      and "skip_opt_days=skipped" in _dsrc and "_drop_partial_days(" not in _dsrc)
+_tmpd = tempfile.gettempdir()
+_before = {f for f in os.listdir(_tmpd) if f.startswith("parity_2025-02-27_")}
+_orig_union = RD.open_union_ro
+
+
+def _boom(*a, **k):
+    raise RuntimeError("disk gone")
+
+
+RD.open_union_ro = _boom
+try:
+    _bp(_D, d_from=_F)
+    _raised = False
+except RuntimeError:
+    _raised = True
+finally:
+    RD.open_union_ro = _orig_union
+_after = {f for f in os.listdir(_tmpd) if f.startswith("parity_2025-02-27_")}
+check("TC-REC-0174 a pack build that fails part-way deletes its temp file and re-raises (no orphaned packs, DEF-157)",
+      _raised and _after == _before, (_raised, sorted(_after - _before)))
+_rc = RD.connect()
+_rc.execute("DELETE FROM backtest_candles_1m WHERE instrument_token IN (?,?)", (_clash[0], _ronly[0]))
+_rc.commit()
+_rc.close()
 
 print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")
 if FAILS:

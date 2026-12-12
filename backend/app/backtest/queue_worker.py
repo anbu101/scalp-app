@@ -79,15 +79,16 @@ def _has_options(p, d_iso: str) -> bool:
     return p.execute(_OPT_DAY, (ds, ds + 86400)).fetchone() is not None
 
 
-def _drop_partial_days(pack) -> list:
+def _partial_days(conns, d_to=None) -> list:
     """── RECORDED_SKIP_PARTIAL_20261031 ── days the recorder graded anything but
     'clean' held only part of the chain (5–54 % of contracts in mid-October):
     a backtest on them picks from whatever strikes happened to be recorded
     (31 Oct: all four strikes different on 16 Oct; shorts and wings on the
-    same strike on 26 Oct). Their option rows are removed from the pack, so
-    every runner skips those days (spot stays, for indicator warm-up)."""
-    import sqlite3 as _sq
-    from datetime import timedelta as _td
+    same strike on 26 Oct). Their option rows are left out of the pack, so
+    every runner skips those days (spot stays, for indicator warm-up).
+    `conns`: connections holding backtest_candles_1m that are probed for
+    never-graded post-cutover days with option rows (DEF-155)."""
+    from datetime import date as _date, timedelta as _td
     try:
         from app.recorder import rec_db as _RD
         if not _RD.db_path().exists():
@@ -105,23 +106,48 @@ def _drop_partial_days(pack) -> list:
             c.close()
     except Exception:
         return []
-    p = _sq.connect(pack)
-    try:
-        # ── CAPTURE_IMPORT_20261212 ── (DEF-155) a post-cutover day with option rows but no
-        # day_status was never graded (14 Oct 2026: one replay-filled contract) and was traded
-        # as if whole; it is partial too.
-        # ── RECORDED_PACK_FAST_20261212 ── one indexed probe per calendar day instead of a DISTINCT scan
+    # ── CAPTURE_IMPORT_20261212 ── (DEF-155) a post-cutover day with option rows but no
+    # day_status was never graded (14 Oct 2026: one replay-filled contract) and was traded
+    # as if whole; it is partial too.
+    # ── RECORDED_PACK_FAST_20261212 ── one indexed probe per calendar day instead of a DISTINCT scan
+    for p in conns:
         _last = max([r[0] for r in (p.execute("SELECT MAX(ts) FROM backtest_candles_1m WHERE underlying='NIFTY' "
                                               "AND instrument_type=?", (k,)).fetchone() for k in ("CE", "PE"))
                      if r[0] is not None] or [0])
+        if d_to is not None:
+            _last = min(_last, _ist_day_start(_date.fromisoformat(str(d_to)[:10]).isoformat()))
         _x = _RD.CUTOVER
         while _ist_day_start(_x.isoformat()) <= _last:
             if _x.isoformat() not in graded and _has_options(p, _x.isoformat()):
                 bad.append(_x.isoformat())
             _x += _td(days=1)
-        bad = sorted(set(bad))
-        if not bad:
-            return []
+    return sorted(set(bad))
+
+
+def _source_partial_days(d_to) -> list:
+    """── RECORDED_PACK_COPY_20261212 ── (DEF-161) the partial days, read before the
+    pack is built (from the recorder and backtest.db, each read-only and on its own
+    indexes), so build_pack never copies their option rows."""
+    import sqlite3 as _sq
+    from app.recorder import rec_db as _RD
+    conns = []
+    try:
+        for path in (_RD.db_path(), _RD.main_db_path()):
+            if path.exists():
+                conns.append(_sq.connect(f"file:{path}?mode=ro", uri=True, timeout=30))
+        return _partial_days(conns, d_to)
+    finally:
+        for c in conns:
+            c.close()
+
+
+def _drop_partial_days(pack) -> list:
+    """The partial days' option rows removed from an already-built pack (the
+    recorded-data dispatch leaves them out of the copy instead: _source_partial_days)."""
+    import sqlite3 as _sq
+    p = _sq.connect(pack)
+    try:
+        bad = _partial_days([p])
         for d in bad:
             ds = _ist_day_start(d)
             p.execute("DELETE FROM backtest_candles_1m WHERE underlying='NIFTY' AND instrument_type IN ('CE','PE') "
@@ -265,8 +291,9 @@ def _dispatch_recorded(*, strategy_id, underlying, df, dt, config, progress_cb, 
     if has_rec:
         from app.parity.parity_core import build_pack
         from app.backtest.repo import trading_calendar as _TC
-        pack, _info = build_pack(d1, d_from=r0)
-        skipped = _drop_partial_days(pack)      # ── RECORDED_SKIP_PARTIAL_20261031 ──
+        skipped = _source_partial_days(d1)      # ── RECORDED_SKIP_PARTIAL_20261031 ──
+        # ── RECORDED_PACK_COPY_20261212 ── (DEF-161) partial days are never copied
+        pack, _info = build_pack(d1, d_from=r0, skip_opt_days=skipped)
         tok = DB_OVERRIDE.set(pack)
         ctok = _TC.CAL_OVERRIDE.set(session_calendar(r0, d1))
         try:
