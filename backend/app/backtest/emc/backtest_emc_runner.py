@@ -55,11 +55,11 @@ from typing import Callable, Dict, List, Optional
 try:
     from app.backtest.emc.emc_v1_engine import (
         EmcBar, EmaPair, OptionEmaTrack, DayParams, resample_session, spot_crosses,
-        simulate_day, SESSION_OPEN_MIN, SESSION_LAST_MIN)
+        simulate_day, SESSION_OPEN_MIN, SESSION_LAST_MIN, ArmHysteresis)
 except ImportError:                                        # standalone tests
     from emc_v1_engine import (  # type: ignore
         EmcBar, EmaPair, OptionEmaTrack, DayParams, resample_session, spot_crosses,
-        simulate_day, SESSION_OPEN_MIN, SESSION_LAST_MIN)
+        simulate_day, SESSION_OPEN_MIN, SESSION_LAST_MIN, ArmHysteresis)
 
 IST_OFFSET = 5 * 3600 + 30 * 60
 INDEX_LOTS = {"NIFTY": 65, "BANKNIFTY": 35}
@@ -129,6 +129,23 @@ DEFAULTS: dict = {
     # time in the trade condition), e.g. 09:30–10:00 skips arms 09:30…09:59.
     "arm_skip_from": "",
     "arm_skip_to": "",
+    # ── EMC_E_SEAL_20261212 ── the Edition-E rules (TD-194). All OFF here, so a
+    # config without them runs the 2026-10-11 seal byte-identically; the live
+    # default (strategy_loader EMC_V1) turns them on.
+    #   arm_hyst_pct       E10: a cross arms only once EMA fast is this % of
+    #                      EMA slow past it (0.0075 in E); the plain cross
+    #                      still exits. 0 = the plain cross arms.
+    #   rearm_after_tp     E11: after a target, arm the same side again.
+    #   blackout_no_entry  E12: a setup armed before the blackout does not
+    #                      enter inside it (it is dropped).
+    #   expiry_sl_pts      E13: SL on the contract's expiry day (0 = sl_pts).
+    #   expiry_entry_cutoff E13: no new entries from HH:MM on expiry day
+    #                      (blank = entry_cutoff).
+    "arm_hyst_pct": 0.0,
+    "rearm_after_tp": False,
+    "blackout_no_entry": False,
+    "expiry_sl_pts": 0.0,
+    "expiry_entry_cutoff": "",
 }
 
 
@@ -209,16 +226,17 @@ def _merge_cfg(override: Optional[dict]) -> dict:
             cfg[k] = max(0, int(cfg[k] or 0))
         except (TypeError, ValueError):
             cfg[k] = int(DEFAULTS[k])
-    for k in ("sel_prem_min", "sel_prem_max", "sl_pts", "tp_pts", "trail_trigger_pts", "trail_gap_pts"):
+    for k in ("sel_prem_min", "sel_prem_max", "sl_pts", "tp_pts", "trail_trigger_pts", "trail_gap_pts",
+              "arm_hyst_pct", "expiry_sl_pts"):   # ── EMC_E_SEAL_20261212 ──
         try:
             cfg[k] = abs(float(cfg[k] or 0.0))
         except (TypeError, ValueError):
             cfg[k] = float(DEFAULTS[k])
     for k in ("trail_on", "xover_exit", "skip_expiry_day", "first_candle_cross", "carry_overnight",
-              "hedge_enabled", "hedge_synth_enabled"):   # ── EMC_CARRY_20261012 ── ── EMC_SELL_20261012 ──   # ── EMC_V1_FIX1_20261011 ──
+              "hedge_enabled", "hedge_synth_enabled", "rearm_after_tp", "blackout_no_entry"):   # ── EMC_E_SEAL_20261212 ──   # ── EMC_CARRY_20261012 ── ── EMC_SELL_20261012 ──   # ── EMC_V1_FIX1_20261011 ──
         v = cfg.get(k, DEFAULTS[k])
         cfg[k] = (str(v).strip().lower() in ("1", "true", "yes", "on")) if isinstance(v, str) else bool(v)
-    for k in ("arm_skip_from", "arm_skip_to"):   # ── EMC_V1_BLACKOUT_20261011 ──
+    for k in ("arm_skip_from", "arm_skip_to", "expiry_entry_cutoff"):   # ── EMC_V1_BLACKOUT_20261011 ── ── EMC_E_SEAL_20261212 ──
         cfg[k] = str(cfg.get(k) or "").strip()
     cfg["leg_action"] = "SELL" if str(cfg.get("leg_action", "BUY")).strip().upper() == "SELL" else "BUY"   # ── EMC_SELL_20261012 ──
     for k in ("hedge_max_premium", "hedge_skew_mult"):
@@ -291,6 +309,18 @@ def validate(cfg: dict) -> Optional[str]:
             return "arming blackout times must be HH:MM"
         if not (SESSION_OPEN_MIN <= a < b <= 15 * 60 + 30):
             return f"arming blackout needs 09:15 <= from ({sf}) < to ({st}) <= 15:30"
+    # ── EMC_E_SEAL_20261212 ──
+    if cfg.get("arm_hyst_pct", 0) > 1:
+        return f"arm_hyst_pct {cfg['arm_hyst_pct']:g} is a % of EMA slow (E uses 0.0075) — above 1 % arms almost nothing"
+    if cfg.get("expiry_sl_pts", 0) >= cfg["sel_prem_max"]:
+        return f"expiry_sl_pts {cfg['expiry_sl_pts']:g} is at/above the band top — a premium-point stop, not a %?"
+    if cfg.get("expiry_entry_cutoff"):
+        xc = _hhmm(cfg["expiry_entry_cutoff"], -1)
+        if xc < 0:
+            return "expiry_entry_cutoff must be HH:MM (blank = entry_cutoff)"
+        if not (SESSION_OPEN_MIN < xc <= eod):
+            return (f"time order must be 09:15 < expiry_entry_cutoff {cfg['expiry_entry_cutoff']} <= "
+                    f"eod_square_off {cfg['eod_square_off']}")
     # ── EMC_SELL_20261012 ──
     if cfg.get("leg_action") == "SELL":
         if cfg["tp_pts"] > 0 and cfg["tp_pts"] >= cfg["sel_prem_min"]:
@@ -308,6 +338,43 @@ def validate(cfg: dict) -> Optional[str]:
     if cfg["opt_min_bars"] and cfg["opt_min_bars"] > 400:
         return "opt_min_bars must be <= 400"
     return None
+
+
+def expiry_day_params(params: DayParams, cfg: dict) -> DayParams:
+    """── EMC_E_SEAL_20261212 ── E13: the expiry day's DayParams — its own SL
+    (expiry_sl_pts) and entry cutoff (expiry_entry_cutoff); unset = params
+    unchanged. One function for the runner and the live engine."""
+    import dataclasses as _dc
+    ch = {}
+    if cfg.get("expiry_sl_pts"):
+        ch["sl_pts"] = float(cfg["expiry_sl_pts"])
+    if cfg.get("expiry_entry_cutoff"):
+        ch["block_min"] = _hhmm(cfg["expiry_entry_cutoff"], params.block_min)
+    return _dc.replace(params, **ch) if ch else params
+
+
+def is_expiry_session(day: date, expiry: date, is_trading_day) -> bool:
+    """── EMC_E_SEAL_20261212 ── E13: is `day` the contract's last session?
+    True on the expiry date itself, and on the session before a holiday
+    expiry (31 Mar 2026, Mahavir Jayanti: the real expiry was Mon 30 Mar —
+    the calendar keeps pre-15-Oct-2026 expiries unshifted to match the corpus
+    stamps). = 'no trading session left until the expiry', the DTE-0 rule."""
+    if expiry == day:
+        return True
+    if expiry < day:
+        return False
+    d = day + timedelta(days=1)
+    while d <= expiry:
+        if is_trading_day(d):
+            return False
+        d += timedelta(days=1)
+    return True
+
+
+def arm_hysteresis(cfg: dict) -> Optional[ArmHysteresis]:
+    """── EMC_E_SEAL_20261212 ── E10's state machine, or None (plain crosses arm)."""
+    pct = float(cfg.get("arm_hyst_pct") or 0.0)
+    return ArmHysteresis(pct) if pct > 0 else None
 
 
 def option_warm_bars(src, sym: str, ds: int, sessions: int, tf: int,
@@ -389,6 +456,7 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
 
     # ── R1: warm the spot EMA pair on sessions before date_from ──
     spot_pair = EmaPair(cfg["ema_fast"], cfg["ema_slow"])
+    arm = arm_hysteresis(cfg)                      # ── EMC_E_SEAL_20261212 ── E10, continuous like the pair
     warm_days: List[date] = []
     d, guard = date_from - timedelta(days=1), 0
     while len(warm_days) < cfg["warmup_sessions"] and guard < 60:
@@ -400,7 +468,9 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
     for wd in reversed(warm_days):
         for b in resample_session(spot_day(_day_start_epoch(wd)), day_start_epoch=_day_start_epoch(wd),
                                   tf_minutes=stf):
-            spot_pair.update(b.close)
+            f_, s_ = spot_pair.update(b.close)
+            if arm is not None:
+                arm.step(f_, s_)
             warmup_bars += 1
 
     params = DayParams(
@@ -412,7 +482,9 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
         max_losses=cfg["max_losses_per_day"],
         skip_from=_hhmm(cfg["arm_skip_from"], -1) if cfg["arm_skip_from"] else -1,   # ── EMC_V1_BLACKOUT_20261011 ──
         skip_to=_hhmm(cfg["arm_skip_to"], -1) if cfg["arm_skip_to"] else -1,
-        sell=cfg["leg_action"] == "SELL")   # ── EMC_SELL_20261012 ──
+        sell=cfg["leg_action"] == "SELL",   # ── EMC_SELL_20261012 ──
+        rearm_tp=cfg["rearm_after_tp"], blackout_no_entry=cfg["blackout_no_entry"])   # ── EMC_E_SEAL_20261212 ──
+    params_expiry = expiry_day_params(params, cfg)   # ── EMC_E_SEAL_20261212 ── E13
 
     trades: List[EMCTrade] = []
     sim: dict = {}
@@ -442,6 +514,9 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
         "hold_sum": 0, "trail_armed_trades": 0,
         "underlying": underlying, "lot_size": lot_size, "lot_source": lot_source, "qty": qty,
         "corpus_db": str(db_path).rsplit("/", 1)[-1],
+        # ── EMC_E_SEAL_20261212 ──
+        "arm_hyst_pct": cfg["arm_hyst_pct"], "rearm_after_tp": cfg["rearm_after_tp"],
+        "blackout_no_entry": cfg["blackout_no_entry"], "expiry_rule_days": 0,
     }
 
     # ── DTE_LOT_MULT_20260911 ── corpus trading-day calendar (sessions)
@@ -490,13 +565,17 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
         spot_by_min = {(b.ts - ds) // 60: b for b in spot_1m}
         bars_tf = resample_session(spot_1m, day_start_epoch=ds, tf_minutes=stf)
         diag["spot_bars"] += len(bars_tf)
-        cross_at = spot_crosses(bars_tf, spot_pair)       # R1: ALWAYS advances
+        arm_at: Optional[Dict[int, int]] = {} if arm is not None else None   # ── EMC_E_SEAL_20261212 ── E10
+        cross_at = spot_crosses(bars_tf, spot_pair, arm=arm, arm_out=arm_at)       # R1: ALWAYS advances
         # ── EMC_V1_FIX1_20261011 ── first-candle (overnight-gap) cross
         if bars_tf and (bars_tf[0].ts - ds) // 60 == SESSION_OPEN_MIN and bars_tf[0].end_min in cross_at:
             diag["gap_crosses"] += 1
             if not cfg["first_candle_cross"]:
                 del cross_at[bars_tf[0].end_min]
                 diag["gap_crosses_ignored"] += 1
+        if (arm_at and not cfg["first_candle_cross"] and bars_tf
+                and (bars_tf[0].ts - ds) // 60 == SESSION_OPEN_MIN):
+            arm_at.pop(bars_tf[0].end_min, None)       # ── EMC_E_SEAL_20261212 ── same gap rule for arming
 
         entries_ok = True                          # ── EMC_CARRY_20261012 ── False = manage a carry only
         if cfg["skip_expiry_day"] and date.fromisoformat(want) == day:
@@ -522,7 +601,7 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
         if _comp.on:   # ── LOT_COMP_20260924 ── today's qty (on top of DTE)
             day_qty = _comp.scale_qty(day_qty, lot_size, day)
 
-        if not any(k < eod_min for k in cross_at):
+        if not any(k < eod_min for k in list(cross_at) + list(arm_at or {})):   # ── EMC_E_SEAL_20261212 ──
             diag["days_no_cross"] += 1
             if carry_pos is None:
                 continue
@@ -713,7 +792,11 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
                 return str(exp) > _d                   # never carry on the contract's own expiry day
             carry = {"in": carry_pos, "ok": carry_ok}
         before = sim.get("setup_no_universe", 0)
-        day_trades = simulate_day(p=params if entries_ok else params_no_entry, cross_at=cross_at,
+        p_day = params                                 # ── EMC_E_SEAL_20261212 ── E13 expiry-day stop / cutoff
+        if params_expiry is not params and is_expiry_session(day, date.fromisoformat(want), is_trading_day):
+            p_day = params_expiry
+            diag["expiry_rule_days"] += 1
+        day_trades = simulate_day(p=p_day if entries_ok else params_no_entry, cross_at=cross_at, arm_at=arm_at,
                                   quotes_at=quotes_at, bars_of=bars_of, track_of=track_of, net_of=net_of,
                                   spot_at=spot_at, diag=sim, carry=carry,
                                   trade_net=trade_net, entry_hook=entry_hook if hedge_on else None)   # ── EMC_SELL_20261012 ──

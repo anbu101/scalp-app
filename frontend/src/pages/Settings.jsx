@@ -2536,9 +2536,12 @@ function AdminSettings() {
               <div style={{ fontSize: 12, marginBottom: 10, opacity: 0.85 }}>
                 "Ember": a NIFTY 5-minute EMA7/EMA20 cross (on candle close) arms the weekly CE (up) or PE (down)
                 with the highest premium in ₹150–200; it is bought once its own 5-minute EMA7 is on the trend's side of
-                its EMA20. SL −31 / TP +100 premium pts, exit on the opposite spot cross, no setups armed 09:30–09:59,
-                no new entries from 14:00, stop after 4 losing trades, flat by 15:15. All of that is SEALED; only the
-                three fields below are meant to change.
+                its EMA20. SL −31 / TP +100 premium pts, exit on the opposite spot cross, no setups armed 09:30–10:59,
+                no new entries from 14:00, stop after 4 losing trades, flat by 15:15. {/* ── EMC_E_SEAL_20261212 ── */}Edition E
+                (12 Dec 2026): a cross arms only once EMA7 is 0.0075 % past EMA20; after a target the same side is armed
+                again; a setup from before 09:30 does not enter inside the 09:30–11:00 blackout; on expiry day the SL is
+                18 pts and there are no new entries from 13:15. All of that is SEALED; only the three fields below are
+                meant to change.
               </div>
               <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginBottom: 10 }}>
                 <label style={{ fontSize: 12 }}>Mode<br/>

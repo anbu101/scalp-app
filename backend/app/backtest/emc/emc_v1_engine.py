@@ -43,6 +43,22 @@
 #   E8  One position at a time. Daily caps: max entries, max LOSING trades
 #       (net of charges < 0) — reaching the losing cap halts new setups for
 #       the day; an open position is always managed to its exit.
+#   ── EMC_E_SEAL_20261212 ── the Edition-E rules (study TD-194, 12 Dec 2026).
+#   Every one is OFF by default here, so a config without them runs the
+#   2026-10-11 seal byte-identically:
+#   E10 Arming delay (ArmHysteresis): a cross ARMS only once EMA fast is
+#       pct % of EMA slow past it (state machine on fast − slow; the side
+#       flips when the gap passes ±pct·slow/100). The plain cross (E3) still
+#       exits an opposite position (E7 XOVER); setups are armed / replaced
+#       by the arming cross only. pct 0 = the plain cross arms (sealed path).
+#   E11 Re-arm after a target: after a TP exit, the next minute that is
+#       outside the blackout, flat, with no setup and entries allowed arms a
+#       fresh setup on the SAME side (band pick at that minute) — unless an
+#       arming cross came first (it cancels the re-arm).
+#   E12 No entries inside the blackout: a setup armed before the blackout
+#       whose option aligns inside [skip_from, skip_to) is dropped.
+#   E13 Expiry-day stop / cutoff: the runner (and live) build the expiry
+#       day's DayParams with their own sl_pts / block_min.
 #
 # Fleet convention: no imports from sibling strategy packages; helpers are
 # duplicated here so the module stays self-contained.
@@ -167,9 +183,40 @@ def aligned(side: str, f: Optional[float], s: Optional[float]) -> bool:
     return f > s if side == "CE" else f < s
 
 
-def spot_crosses(bars: Sequence[EmcBar], pair: EmaPair) -> Dict[int, int]:
+class ArmHysteresis:
+    """E10 (EMC_E_SEAL_20261212) — the arming cross with a dead band: the
+    side flips to +1 once fast − slow > pct·slow/100, to −1 once it is
+    < −pct·slow/100, and only a flip arms. Continuous like the EMA pair
+    (the runner keeps one per run; live replays the warm-up sessions)."""
+    __slots__ = ("pct", "st")
+
+    def __init__(self, pct: float):
+        self.pct = float(pct)
+        self.st = 0
+
+    def step(self, f: Optional[float], s: Optional[float]) -> int:
+        if f is None or s is None:
+            return 0
+        d = f - s
+        thr = self.pct * s / 100.0
+        if self.st == 0:
+            self.st = 1 if d > 0 else -1
+            return 0
+        if self.st < 0 and d > thr:
+            self.st = 1
+            return 1
+        if self.st > 0 and d < -thr:
+            self.st = -1
+            return -1
+        return 0
+
+
+def spot_crosses(bars: Sequence[EmcBar], pair: EmaPair, arm: Optional[ArmHysteresis] = None,
+                 arm_out: Optional[Dict[int, int]] = None) -> Dict[int, int]:
     """Advance the (continuous) spot EMA pair over one session's closed bars;
-    returns {bar end minute: ±1} for every cross on this session."""
+    returns {bar end minute: ±1} for every cross on this session.
+    ── EMC_E_SEAL_20261212 ── with `arm`, its arming crosses (E10) are written
+    to arm_out {bar end minute: ±1}; the returned plain crosses are unchanged."""
     out: Dict[int, int] = {}
     for b in bars:
         pf, ps = pair.values
@@ -177,6 +224,10 @@ def spot_crosses(bars: Sequence[EmcBar], pair: EmaPair) -> Dict[int, int]:
         x = crossed(pf, ps, f, s)
         if x:
             out[b.end_min] = x
+        if arm is not None:
+            xa = arm.step(f, s)
+            if xa and arm_out is not None:
+                arm_out[b.end_min] = xa
     return out
 
 
@@ -331,6 +382,10 @@ class DayParams:
     # SELLS the PE, a down cross SELLS the CE; the sold option's own EMA must
     # be falling (fast < slow); SL above / TP below the entry premium.
     sell: bool = False
+    # ── EMC_E_SEAL_20261212 ── E11 re-arm the same side after a TP; E12 no
+    # entries inside the arming blackout. Both off = the 2026-10-11 seal.
+    rearm_tp: bool = False
+    blackout_no_entry: bool = False
 
 
 @dataclass
@@ -402,6 +457,7 @@ class EmcDayCore:
         self.day_entries = 0
         self.day_losses = 0
         self.halted = False
+        self.rearm: Optional[str] = None               # ── EMC_E_SEAL_20261212 ── E11 side to re-arm
 
     # ── helpers ──
     def _bump(self, key, n=1):
@@ -429,6 +485,7 @@ class EmcDayCore:
         else:                                          # ── EMC_CARRY_20261012 ── carried: its own qty
             t.net = self.net_of(t.entry_px, float(px), t.qty)
         self.trades.append(t)
+        self.rearm = t.side if reason == "TP" else None   # ── EMC_E_SEAL_20261212 ── E11
         if t.net < 0:
             self.day_losses += 1
             if self.p.max_losses and self.day_losses >= self.p.max_losses and not self.halted:
@@ -459,6 +516,10 @@ class EmcDayCore:
             if not (f < s):
                 return False
         elif not aligned(setup["side"], f, s):
+            return False
+        if p.blackout_no_entry and p.skip_from >= 0 and p.skip_from <= k < p.skip_to:
+            self._bump("setups_dropped_blackout")      # ── EMC_E_SEAL_20261212 ── E12
+            self.setup = None
             return False
         if self.can_enter(k):
             return False
@@ -545,16 +606,32 @@ class EmcDayCore:
             pos["last"] = float(b.close)
 
     # ── (b) + (c) at the close of minute k ──
-    def on_minute_close(self, k: int, x: int) -> None:
+    def _xover_exit(self, k: int, side: str) -> None:
+        if self.pos is not None and self.pos["t"].side != side and self.p.xover_exit:
+            px, kx = self.fill_exit(self.pos["t"].sym, k, self.pos["last"])
+            if px is not None:
+                self._record_close(kx, px, "XOVER")
+
+    def on_minute_close(self, k: int, x: int, xa: Optional[int] = None) -> None:
+        """x = the plain spot cross at minute k (0 = none). ── EMC_E_SEAL_20261212 ──
+        xa = the ARMING cross (E10); None = the plain cross arms (the sealed
+        path, byte-identical). With xa, x only exits an opposite position."""
         p = self.p
+        exit_done = False
+        if xa is not None and xa != x:
+            if x:
+                self._bump("crosses_up" if x > 0 else "crosses_dn")
+                self._xover_exit(k, (("PE" if x > 0 else "CE") if p.sell else ("CE" if x > 0 else "PE")))
+            x, exit_done = xa, True
         if x:
+            self.rearm = None                          # ── EMC_E_SEAL_20261212 ── an arming cross cancels E11
             dside = "CE" if x > 0 else "PE"            # the cross direction (bullish = "CE")
             side = (("PE" if x > 0 else "CE") if p.sell else dside)   # ── EMC_SELL_20261012 ── the instrument traded
-            self._bump("crosses_up" if x > 0 else "crosses_dn")
-            if self.pos is not None and self.pos["t"].side != side and p.xover_exit:
-                px, kx = self.fill_exit(self.pos["t"].sym, k, self.pos["last"])
-                if px is not None:
-                    self._record_close(kx, px, "XOVER")
+            if exit_done:
+                self._bump("arm_crosses_up" if x > 0 else "arm_crosses_dn")
+            else:
+                self._bump("crosses_up" if x > 0 else "crosses_dn")
+                self._xover_exit(k, side)
             if self.setup is not None and self.setup["side"] != side:
                 self._bump("setups_replaced")
                 self.setup = None
@@ -582,6 +659,17 @@ class EmcDayCore:
                             self._bump("setups")
                             self._try_enter(k, first=True)
                             return                  # this minute's check is done
+        elif (p.rearm_tp and self.rearm is not None and self.pos is None and self.setup is None
+              and not (p.skip_from >= 0 and p.skip_from <= k < p.skip_to) and not self.can_enter(k)):
+            # ── EMC_E_SEAL_20261212 ── E11 re-arm the side of the last TP
+            side, self.rearm = self.rearm, None
+            qs = self.quotes_at(k, side)
+            c = pick_in_band(qs, p.sel_lo, p.sel_hi, pick=p.sel_pick, spot=self.spot_at(k)) if qs else None
+            if c is not None:
+                self.setup = {"side": side, "c": c, "k": k, "track": self.track_of(c), "unready": False}
+                self._bump("setups_rearm_tp")
+                self._try_enter(k, first=True)
+                return
         if self.setup is not None and self.pos is None:
             if k >= p.block_min or self.halted or (p.max_trades and self.day_entries >= p.max_trades):
                 self._bump("setups_expired_cutoff")
@@ -610,7 +698,7 @@ def simulate_day(*, p: DayParams, cross_at: Dict[int, int], quotes_at: Callable[
                  bars_of: Callable[[str], Dict[int, object]], track_of: Callable[[dict], object],
                  net_of: Callable[[float, float], float], spot_at: Callable[[int], Optional[float]],
                  diag: dict, session_open: int = SESSION_OPEN_MIN, carry: Optional[dict] = None,
-                 trade_net=None, entry_hook=None) -> List[DayTrade]:
+                 trade_net=None, entry_hook=None, arm_at: Optional[Dict[int, int]] = None) -> List[DayTrade]:
     """Walk one session minute by minute through EmcDayCore with corpus-bar
     fills. Returns closed trades.
 
@@ -626,7 +714,9 @@ def simulate_day(*, p: DayParams, cross_at: Dict[int, int], quotes_at: Callable[
     quotes_at(k, side) → [{sym, strike, price}] at the close of minute k
     bars_of(sym)       → {minute: bar(open/high/low/close)}
     track_of(contract) → object with .at(k, intrabar) → (fast, slow, bars)
-    net_of(entry, exit)→ net rupees of a round trip (charges included)."""
+    net_of(entry, exit)→ net rupees of a round trip (charges included).
+    ── EMC_E_SEAL_20261212 ── arm_at {minute: ±1} = the E10 arming crosses
+    (None = the plain crosses arm)."""
 
     def fill_px(sym: str, k: int, last: Optional[float]):
         bars = bars_of(sym)
@@ -659,7 +749,7 @@ def simulate_day(*, p: DayParams, cross_at: Dict[int, int], quotes_at: Callable[
             core.pos["check_from"] = session_open
     for k in range(session_open, p.eod_min):
         core.bar_exits(k)
-        core.on_minute_close(k, cross_at.get(k, 0))
+        core.on_minute_close(k, cross_at.get(k, 0), None if arm_at is None else arm_at.get(k, 0))
     if carry is not None and core.pos is not None and carry["ok"](core.pos["t"]):
         # ── EMC_CARRY_20261012 ── hold through the close; no new entries can
         # arm here (every minute is past the entry cutoff ≤ square-off).

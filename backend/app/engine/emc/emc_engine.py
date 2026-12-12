@@ -190,6 +190,7 @@ class EmcEngine:
         self.dte: Optional[int] = None
         self.dte_tag = "base"
         self._last_exit_poll = 0
+        self.expiry_rules = False                      # ── EMC_E_SEAL_20261212 ── E13 active today
 
     def _alert_once(self, key: str, code: str, msg: str, severity: str = "warning"):
         if key in self.alerted:
@@ -326,7 +327,8 @@ class EmcEngine:
             write_audit_log(f"[EMC][BOOT] warm-up fetch failed: {e!r}")
         spot = LiveSpotCrosses(fast=m["ema_fast"], slow=m["ema_slow"], tf=m["spot_tf"],
                                warm_sessions_1m=[c for _, c in warm], need_sessions=need,
-                               first_candle_cross=m["first_candle_cross"])
+                               first_candle_cross=m["first_candle_cross"],
+                               arm_hyst_pct=m["arm_hyst_pct"])   # ── EMC_E_SEAL_20261212 ── E10
         if not spot.warmup_ok():
             msg = f"spot warm-up {len(spot.warm_sessions)}/{need} sessions (attempt {self.boot_attempts})"
             write_audit_log(f"[EMC][BOOT] {msg} — retrying every {BOOT_RETRY_S}s")
@@ -336,6 +338,20 @@ class EmcEngine:
             if hm >= 15 * 60:
                 self._refuse("NO_WARMUP", "no spot warm-up by 15:00 — not trading today", "error")
             return
+        # ── EMC_E_SEAL_20261212 ── E13: the expiry day's own stop / entry cutoff
+        self.expiry_rules = False
+        try:
+            from app.backtest.emc.backtest_emc_runner import is_expiry_session
+            is_expiry = is_expiry_session(self.day, self._expected_expiry(self.day), self._is_trading_day)
+        except Exception as e:
+            is_expiry = False
+            self.gm._alert("EXPIRY_CAL", f"expiry calendar failed ({e!r}) — expiry-day SL / cutoff NOT applied "
+                           "today (normal SL and cutoff)", "error")
+        if is_expiry:
+            from app.backtest.emc.backtest_emc_runner import expiry_day_params
+            pe = expiry_day_params(p, m)
+            self.expiry_rules = pe is not p
+            p = pe
         self.params, self.mcfg, self.spot = p, m, spot
         self.diag = {}
         self.core = EmcDayCore(p=p, quotes_at=self._quotes_at, track_of=self._track_of, spot_at=self._spot_at,
@@ -360,7 +376,11 @@ class EmcEngine:
                         f"{'' if self.dte is None else f', {self.dte}DTE'}) EMA{m['ema_fast']}/{m['ema_slow']} "
                         f"band ₹{m['sel_prem_min']:g}-{m['sel_prem_max']:g} SL {m['sl_pts']:g} TP {m['tp_pts']:g} "
                         f"cutoff {m['entry_cutoff']} EOD {m['eod_square_off']} loss-cap {m['max_losses_per_day']} "
-                        f"no-arm {m.get('arm_skip_from') or '-'}–{m.get('arm_skip_to') or '-'}")
+                        f"no-arm {m.get('arm_skip_from') or '-'}–{m.get('arm_skip_to') or '-'}"
+                        # ── EMC_E_SEAL_20261212 ──
+                        f" arm-delay {m.get('arm_hyst_pct') or 0:g}% re-arm-TP {'on' if m.get('rearm_after_tp') else 'off'}"
+                        f" no-entry-in-blackout {'on' if m.get('blackout_no_entry') else 'off'}"
+                        f"{f' EXPIRY DAY: SL {p.sl_pts:g} cutoff {p.block_min // 60:02d}:{p.block_min % 60:02d}' if self.expiry_rules else ''}")
 
     def _refuse(self, code: str, msg: str, severity: str) -> None:
         self.refused = f"{code}: {msg}"
@@ -442,10 +462,14 @@ class EmcEngine:
             self.last_cross = (k, x)
             write_audit_log(f"[EMC][CROSS] {'UP' if x > 0 else 'DOWN'} on the {k // 60:02d}:{k % 60:02d} close"
                             f"{' (first candle / overnight gap)' if sp.gap_cross_min == k else ''}")
+        xa = None if sp.arm_crosses is None else sp.arm_crosses.get(k, 0)   # ── EMC_E_SEAL_20261212 ── E10
+        if xa:
+            write_audit_log(f"[EMC][ARM] {'UP' if xa > 0 else 'DOWN'} arming cross on the {k // 60:02d}:{k % 60:02d} close "
+                            f"(EMA gap past {self.mcfg.get('arm_hyst_pct'):g}% of EMA slow)")
         c = self.core
         if c.setup is not None:
             self._feed_track(c.setup["track"], c.setup["c"]["sym"], now_i)
-        c.on_minute_close(k, x)
+        c.on_minute_close(k, x, xa)
         return True
 
     # ── core callbacks ──
@@ -546,7 +570,7 @@ class EmcEngine:
         note = f"armed {sk // 60:02d}:{sk % 60:02d} at ₹{float(setup['c']['price']):g}{wait_txt}"
         px = self.gm.open_trade(symbol=sym, token=meta.get("token") or 0, side=setup["side"], ltp=ltp,
                                 entry_spot=self._spot_at(k), decision_ts=self._boundary(k),
-                                sl_pts=float(m["sl_pts"]), tp_pts=float(m["tp_pts"]), note=note)
+                                sl_pts=float(self.params.sl_pts), tp_pts=float(m["tp_pts"]), note=note)   # ── EMC_E_SEAL_20261212 ── E13 expiry SL
         if px is None:
             return None, k
         return px, k + 1

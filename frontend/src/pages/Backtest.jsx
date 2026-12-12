@@ -499,7 +499,10 @@ export function describeConfig(cfg) {
     if (cfg.trail_on) add("Trail", `${cfg.trail_gap_pts} pts below peak once +${cfg.trail_trigger_pts}`);
     add("Spot-cross exit", cfg.xover_exit === false ? "OFF" : "ON");
     if (cfg.first_candle_cross === false) add("Gap crosses", "ignored");   // ── EMC_V1_FIX1_20261011 ──
-    if (cfg.arm_skip_from && cfg.arm_skip_to) add("No arming", `${cfg.arm_skip_from}–${cfg.arm_skip_to}`);   // ── EMC_V1_BLACKOUT_20261011 ──
+    if (cfg.arm_skip_from && cfg.arm_skip_to) add("No arming", `${cfg.arm_skip_from}–${cfg.arm_skip_to}${cfg.blackout_no_entry ? ", no entries" : ""}`);   // ── EMC_V1_BLACKOUT_20261011 ── ── EMC_E_SEAL_20261212 ──
+    if (Number(cfg.arm_hyst_pct) > 0) add("Arm delay", `${cfg.arm_hyst_pct}% of EMA slow`);   // ── EMC_E_SEAL_20261212 ──
+    if (cfg.rearm_after_tp) add("After TP", "re-arm same side");
+    if (Number(cfg.expiry_sl_pts) > 0 || cfg.expiry_entry_cutoff) add("Expiry day", `${Number(cfg.expiry_sl_pts) > 0 ? `SL −${cfg.expiry_sl_pts}` : ""}${Number(cfg.expiry_sl_pts) > 0 && cfg.expiry_entry_cutoff ? ", " : ""}${cfg.expiry_entry_cutoff ? `no entries ≥${cfg.expiry_entry_cutoff}` : ""}`);
     if (cfg.carry_overnight) add("Carry", "overnight · EOD exit on expiry day only");   // ── EMC_CARRY_20261012 ──
     if (cfg.leg_action === "SELL") add("Leg", cfg.hedge_enabled ? `SELL + wing ≤₹${cfg.hedge_max_premium}${cfg.hedge_synth_enabled === false ? " (real only)" : ""}` : "SELL (naked)");   // ── EMC_SELL_20261012 ──
     add("Entries", `one at a time, none ≥${cfg.entry_cutoff || "14:30"}${Number(cfg.max_trades_per_day) > 0 ? `, ≤${cfg.max_trades_per_day}/day` : ""}${Number(cfg.max_losses_per_day) > 0 ? `, stop after ${cfg.max_losses_per_day} losers` : ""}`);
@@ -1939,14 +1942,20 @@ export default function Backtest() {
   const [emcSkipFrom, setEmcSkipFrom] = useState(emcSaved.skipFrom ?? "");   // ── EMC_V1_BLACKOUT_20261011 ── arming blackout [from, to)
   const [emcSkipTo, setEmcSkipTo] = useState(emcSaved.skipTo ?? "");
   const [emcCarry, setEmcCarry] = useState(emcSaved.carry ?? false);
+  // ── EMC_E_SEAL_20261212 ── Edition E rules (blank / off = the 2026-10-11 seal)
+  const [emcArmHyst, setEmcArmHyst] = useState(emcSaved.armHyst ?? 0);
+  const [emcRearmTp, setEmcRearmTp] = useState(emcSaved.rearmTp ?? false);
+  const [emcBlkNoEntry, setEmcBlkNoEntry] = useState(emcSaved.blkNoEntry ?? false);
+  const [emcExpSl, setEmcExpSl] = useState(emcSaved.expSl ?? 0);
+  const [emcExpCutoff, setEmcExpCutoff] = useState(emcSaved.expCutoff ?? "");
   // ── EMC_SELL_20261012 ── leg action + optional protective wing (backtest only)
   const [emcLeg, setEmcLeg] = useState(emcSaved.leg ?? "BUY");
   const [emcHedgeOn, setEmcHedgeOn] = useState(emcSaved.hedgeOn ?? false);
   const [emcHedgeMax, setEmcHedgeMax] = useState(emcSaved.hedgeMax ?? 5);
   const [emcHedgeSynth, setEmcHedgeSynth] = useState(emcSaved.hedgeSynth ?? true);   // ── EMC_CARRY_20261012 ── backtest-only carry overnight   // ── EMC_V1_FIX1_20261011 ── count first-candle (overnight-gap) crosses
   useEffect(() => {
-    try { localStorage.setItem(EMC_LS_KEY, JSON.stringify({ spotTf: emcSpotTf, optTf: emcOptTf, fast: emcFast, slow: emcSlow, optCheck: emcOptCheck, dir: emcDir, selMin: emcSelMin, selMax: emcSelMax, selPick: emcSelPick, fill: emcFill, optMinBars: emcOptMinBars, optWarm: emcOptWarm, sl: emcSl, tp: emcTp, trailOn: emcTrailOn, trailTrig: emcTrailTrig, trailGap: emcTrailGap, xover: emcXover, cutoff: emcCutoff, eod: emcEod, maxDay: emcMaxDay, maxLoss: emcMaxLoss, lots: emcLots, lotSize: emcLotSize, skipExpiry: emcSkipExpiry, dteMult: emcDteMult, gapCross: emcGapCross, skipFrom: emcSkipFrom, skipTo: emcSkipTo, carry: emcCarry, leg: emcLeg, hedgeOn: emcHedgeOn, hedgeMax: emcHedgeMax, hedgeSynth: emcHedgeSynth })); } catch { /* ignore */ }
-  }, [emcSpotTf, emcOptTf, emcFast, emcSlow, emcOptCheck, emcDir, emcSelMin, emcSelMax, emcSelPick, emcFill, emcOptMinBars, emcOptWarm, emcSl, emcTp, emcTrailOn, emcTrailTrig, emcTrailGap, emcXover, emcCutoff, emcEod, emcMaxDay, emcMaxLoss, emcLots, emcLotSize, emcSkipExpiry, emcDteMult, emcGapCross, emcSkipFrom, emcSkipTo, emcCarry, emcLeg, emcHedgeOn, emcHedgeMax, emcHedgeSynth]);   /* ── EMC_SELL_20261012 ── */   // ── EMC_V1_BLACKOUT_20261011 ── ── EMC_CARRY_20261012 ──   // ── EMC_V1_FIX1_20261011 ──
+    try { localStorage.setItem(EMC_LS_KEY, JSON.stringify({ spotTf: emcSpotTf, optTf: emcOptTf, fast: emcFast, slow: emcSlow, optCheck: emcOptCheck, dir: emcDir, selMin: emcSelMin, selMax: emcSelMax, selPick: emcSelPick, fill: emcFill, optMinBars: emcOptMinBars, optWarm: emcOptWarm, sl: emcSl, tp: emcTp, trailOn: emcTrailOn, trailTrig: emcTrailTrig, trailGap: emcTrailGap, xover: emcXover, cutoff: emcCutoff, eod: emcEod, maxDay: emcMaxDay, maxLoss: emcMaxLoss, lots: emcLots, lotSize: emcLotSize, skipExpiry: emcSkipExpiry, dteMult: emcDteMult, gapCross: emcGapCross, skipFrom: emcSkipFrom, skipTo: emcSkipTo, carry: emcCarry, leg: emcLeg, hedgeOn: emcHedgeOn, hedgeMax: emcHedgeMax, hedgeSynth: emcHedgeSynth, armHyst: emcArmHyst, rearmTp: emcRearmTp, blkNoEntry: emcBlkNoEntry, expSl: emcExpSl, expCutoff: emcExpCutoff })); } catch { /* ignore */ }
+  }, [emcSpotTf, emcOptTf, emcFast, emcSlow, emcOptCheck, emcDir, emcSelMin, emcSelMax, emcSelPick, emcFill, emcOptMinBars, emcOptWarm, emcSl, emcTp, emcTrailOn, emcTrailTrig, emcTrailGap, emcXover, emcCutoff, emcEod, emcMaxDay, emcMaxLoss, emcLots, emcLotSize, emcSkipExpiry, emcDteMult, emcGapCross, emcSkipFrom, emcSkipTo, emcCarry, emcLeg, emcHedgeOn, emcHedgeMax, emcHedgeSynth, emcArmHyst, emcRearmTp, emcBlkNoEntry, emcExpSl, emcExpCutoff]);   // ── EMC_E_SEAL_20261212 ──   /* ── EMC_SELL_20261012 ── */   // ── EMC_V1_BLACKOUT_20261011 ── ── EMC_CARRY_20261012 ──   // ── EMC_V1_FIX1_20261011 ──
   // ── EMC_V1_20261011 END ──
   // ── IC3_BACKTEST_20261205 BEGIN ── one state object (buildConfig dep: ic3)
   const isIC3 = strategyId === "IC_V3";
@@ -2357,6 +2366,12 @@ export default function Backtest() {
         first_candle_cross: !!emcGapCross,   // ── EMC_V1_FIX1_20261011 ──
         arm_skip_from: (emcSkipFrom || "").trim(), arm_skip_to: (emcSkipTo || "").trim(),   // ── EMC_V1_BLACKOUT_20261011 ──
         ...(emcCarry ? { carry_overnight: true } : {}),
+        // ── EMC_E_SEAL_20261212 ── Edition E keys only when set: saved seal configs stay byte-identical
+        ...(Number(emcArmHyst) > 0 ? { arm_hyst_pct: Number(emcArmHyst) } : {}),
+        ...(emcRearmTp ? { rearm_after_tp: true } : {}),
+        ...(emcBlkNoEntry ? { blackout_no_entry: true } : {}),
+        ...(Number(emcExpSl) > 0 ? { expiry_sl_pts: Number(emcExpSl) } : {}),
+        ...((emcExpCutoff || "").trim() ? { expiry_entry_cutoff: emcExpCutoff.trim() } : {}),
         // ── EMC_SELL_20261012 ── keys only when SELL: saved BUY configs stay byte-identical
         ...(emcLeg === "SELL" ? { leg_action: "SELL", ...(emcHedgeOn ? { hedge_enabled: true, hedge_max_premium: Number(emcHedgeMax) || 0,
                                                                         hedge_synth_enabled: !!emcHedgeSynth } : {}) } : {}),   // ── EMC_CARRY_20261012 ── key only when ON: saved intraday configs stay byte-identical
@@ -2890,7 +2905,7 @@ export default function Backtest() {
     orbOrbMin, orbTrigger, orbPremMax, orbPremMin, orbTargetMode, orbTargetVal, orbSlMode, orbSlPts, orbSlFill, orbSlTrig, orbSlDistMode, orbPremSlMode, orbPremSlVal, orbBlockTime, orbMaxDay, orbMaxSide, orbEod, orbLots, orbLotSize, orbSkipExpiry, orbDteMult,   // ── DTE_LOT_MULT_20260911 / ORB_V1_UI_20260903 ── STALE-CLOSURE RULE: buildConfig reads every one of these.
     stfcTf, stfcLen, stfcMult, stfcDir, stfcOffset, stfcPremMin, stfcPremMax, stfcBasis, stfcSlTrig, stfcSlFill, stfcTpFill, stfcSlMode, stfcSlVal, stfcTpMode, stfcTpVal, stfcExitMode, stfcHold, stfcBlockTime, stfcEod, stfcMaxDay, stfcLots, stfcLotSize, stfcSkipExpiry, stfcDteMult,   // ── STFC_OPT_20260913 / STFC_SPOT_20260913 ── STALE-CLOSURE RULE: buildConfig reads every one of these.
     fvgTf, fvgDisp, fvgGap, fvgAtrLen, fvgFib, fvgFvgOn, fvgIfvgOn, fvgDir, fvgMaxAge, fvgOffset, fvgPremMin, fvgPremMax, fvgSlMin, fvgSlMaxAtr, fvgSlBuf, fvgSlTrig, fvgSlFill, fvgTpMode, fvgTpRr, fvgBeRr, fvgHold, fvgFrom, fvgUntil, fvgEod, fvgMaxDay, fvgDteMin, fvgDteMax, fvgSkipExpiry, fvgLots, fvgLotSize, fvgDteMult, fvgMode,   // ── FVG_V1_20260916 ── STALE-CLOSURE RULE: buildConfig reads every one of these.
-    emcSpotTf, emcOptTf, emcFast, emcSlow, emcOptCheck, emcDir, emcSelMin, emcSelMax, emcSelPick, emcFill, emcOptMinBars, emcOptWarm, emcSl, emcTp, emcTrailOn, emcTrailTrig, emcTrailGap, emcXover, emcCutoff, emcEod, emcMaxDay, emcMaxLoss, emcLots, emcLotSize, emcSkipExpiry, emcDteMult, emcGapCross, emcSkipFrom, emcSkipTo, emcCarry, emcLeg, emcHedgeOn, emcHedgeMax, emcHedgeSynth,   /* ── EMC_SELL_20261012 ── */   // ── EMC_V1_20261011 / EMC_V1_FIX1_20261011 / EMC_V1_BLACKOUT_20261011 / EMC_CARRY_20261012 ── STALE-CLOSURE RULE: buildConfig reads every one of these.
+    emcSpotTf, emcOptTf, emcFast, emcSlow, emcOptCheck, emcDir, emcSelMin, emcSelMax, emcSelPick, emcFill, emcOptMinBars, emcOptWarm, emcSl, emcTp, emcTrailOn, emcTrailTrig, emcTrailGap, emcXover, emcCutoff, emcEod, emcMaxDay, emcMaxLoss, emcLots, emcLotSize, emcSkipExpiry, emcDteMult, emcGapCross, emcSkipFrom, emcSkipTo, emcCarry, emcLeg, emcHedgeOn, emcHedgeMax, emcHedgeSynth, emcArmHyst, emcRearmTp, emcBlkNoEntry, emcExpSl, emcExpCutoff,   /* ── EMC_SELL_20261012 ── ── EMC_E_SEAL_20261212 ── */   // ── EMC_V1_20261011 / EMC_V1_FIX1_20261011 / EMC_V1_BLACKOUT_20261011 / EMC_CARRY_20261012 ── STALE-CLOSURE RULE: buildConfig reads every one of these.
       v1BoEnabled, v1BoStart, v1BoEnd, v1MaxTradesDay,   // ── SCALP_V1_BT_FILTERS_UI_20260823 ──
       v1Workers,   // ── SCALP_V1_PARALLEL_20260823 ──
       v1RiskSizing, v1RupeeRisk, v1MaxSpread,   // ── SCALP_V1_ENTRY_SIZING_20260823 ──
@@ -5138,6 +5153,21 @@ export default function Backtest() {
                   </select>
                 </Field>
               </div>
+              {/* ── EMC_E_SEAL_20261212 BEGIN ── Edition E rules */}
+              <div style={{ fontSize: 11, fontWeight: 700, color: colors.text.muted, margin: "2px 0 6px", letterSpacing: 0.4 }}>EDITION E (12 DEC 2026)</div>
+              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap", alignItems: "flex-end" }}>
+                <Field label="Arm delay % (0 = off)"><input type="number" min="0" max="1" step="0.0025" style={inputStyle} value={emcArmHyst} onChange={(e) => setEmcArmHyst(Number(e.target.value))} title="A spot cross ARMS a setup only once EMA fast is this % of EMA slow past EMA slow (Edition E: 0.0075 — about 2 NIFTY points). The plain cross still exits an opposite position. 0 = the plain cross arms (the 2026-10-11 seal)." /></Field>
+                <Field label="After a target">
+                  <select style={inputStyle} value={emcRearmTp ? "1" : "0"} onChange={(e) => setEmcRearmTp(e.target.value === "1")} title="re-arm = after a TP exit, arm the SAME side again at the next allowed minute (outside the blackout, entries open), with a fresh band pick; an arming cross first cancels it (Edition E). wait = wait for the next spot cross (the seal).">
+                    <option value="0">wait for the next cross (seal)</option><option value="1">re-arm the same side (Edition E)</option>
+                  </select>
+                </Field>
+                <Field label="Expiry-day SL pts (0 = same)"><input type="number" min="0" step="0.5" style={inputStyle} value={emcExpSl} onChange={(e) => setEmcExpSl(Number(e.target.value))} title="Stop on the contract's expiry day (Edition E: 18). 0 = the normal SL." /></Field>
+                <Field label="Expiry-day no entries from"><input type="text" style={inputStyle} value={emcExpCutoff} placeholder="13:15" onChange={(e) => setEmcExpCutoff(e.target.value)} title="HH:MM entry cutoff on expiry day (Edition E: 13:15). Blank = the normal cutoff." /></Field>
+                <button type="button" style={{ ...inputStyle, cursor: "pointer", width: "auto" }} title="Fill the whole form with Edition E: EMA 7/20, ₹150–200 highest, SL 31 / TP 100, cutoff 14:00, square-off 15:15, 4 losing trades, no arming 09:30–11:00 and no entries inside it, arm delay 0.0075 %, re-arm after TP, expiry day SL 18 and no entries from 13:15. Lots are kept."
+                        onClick={() => { setEmcSpotTf(5); setEmcOptTf(5); setEmcFast(7); setEmcSlow(20); setEmcOptCheck("intrabar"); setEmcDir("BOTH"); setEmcSelMin(150); setEmcSelMax(200); setEmcSelPick("highest"); setEmcFill("next_open"); setEmcOptMinBars(0); setEmcOptWarm(3); setEmcSl(31); setEmcTp(100); setEmcTrailOn(false); setEmcXover(true); setEmcCutoff("14:00"); setEmcEod("15:15"); setEmcMaxDay(0); setEmcMaxLoss(4); setEmcSkipExpiry(false); setEmcGapCross(true); setEmcSkipFrom("09:30"); setEmcSkipTo("11:00"); setEmcCarry(false); setEmcLeg("BUY"); setEmcHedgeOn(false); setEmcBlkNoEntry(true); setEmcArmHyst(0.0075); setEmcRearmTp(true); setEmcExpSl(18); setEmcExpCutoff("13:15"); }}>Edition E</button>
+              </div>
+              {/* ── EMC_E_SEAL_20261212 END ── */}
               <div style={{ fontSize: 11, fontWeight: 700, color: colors.text.muted, margin: "2px 0 6px", letterSpacing: 0.4 }}>SESSION &amp; DAILY LIMITS</div>
               <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap" }}>
                 <Field label="No new entries from"><input type="text" style={inputStyle} value={emcCutoff} onChange={(e) => setEmcCutoff(e.target.value)} title="HH:MM. The last possible entry is on the minute before (14:29 close for 14:30). A pending setup expires here." /></Field>
@@ -5145,6 +5175,12 @@ export default function Backtest() {
                 {/* ── EMC_V1_BLACKOUT_20261011 ── arming blackout */}
                 <Field label="No arming from (blank = off)"><input type="text" style={inputStyle} value={emcSkipFrom} placeholder="09:30" onChange={(e) => setEmcSkipFrom(e.target.value)} title="Arming blackout [from, to), HH:MM. A spot cross whose candle closes on a minute inside the window arms NO setup (it still exits an opposite position and cancels a pending setup). Matches the 'arm' time in the trade condition: 09:30–10:00 skips arms 09:30…09:59. Leave both blank for off." /></Field>
                 <Field label="…to (exclusive)"><input type="text" style={inputStyle} value={emcSkipTo} placeholder="10:00" onChange={(e) => setEmcSkipTo(e.target.value)} /></Field>
+                {/* ── EMC_E_SEAL_20261212 ── Edition E */}
+                <Field label="Entries in the blackout">
+                  <select style={inputStyle} value={emcBlkNoEntry ? "1" : "0"} onChange={(e) => setEmcBlkNoEntry(e.target.value === "1")} title="none = a setup armed BEFORE the blackout whose option aligns inside it is dropped (Edition E). allowed = it may still enter inside the window (the 2026-10-11 seal).">
+                    <option value="0">allowed (seal)</option><option value="1">none (Edition E)</option>
+                  </select>
+                </Field>
                 <Field label="Max trades/day (0 = ∞)"><input type="number" min="0" style={inputStyle} value={emcMaxDay} onChange={(e) => setEmcMaxDay(Number(e.target.value))} /></Field>
                 <Field label="Max losing trades/day (0 = ∞)"><input type="number" min="0" style={inputStyle} value={emcMaxLoss} onChange={(e) => setEmcMaxLoss(Number(e.target.value))} title="A losing trade = net of charges < 0. Reaching the cap stops new entries for the day; an open position is still managed to its exit." /></Field>
                 <Field label="Lots"><input type="number" min="1" style={inputStyle} value={emcLots} onChange={(e) => setEmcLots(Number(e.target.value))} /></Field>

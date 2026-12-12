@@ -245,7 +245,7 @@ export default function EMCPanel({ strategyId = "EMC_V1", ltpMap = {} }) {
       </div>
 
       <div style={{ fontSize: 10.5, color: colors.text.muted, padding: "0 4px" }}>
-        Sealed 2026-10-11 · cutoff {cfg.entry_cutoff ?? "14:00"} · losing-trade cap {lossCap || "off"} · no arming {cfg.arm_skip_from || "—"}–{cfg.arm_skip_to || "—"} · {st?.dte_tag && st.dte_tag !== "base" ? `DTE ${st.dte ?? "?"} (${st.dte_tag}) · ` : ""}EMC_V1_Strategy_Bible_20261011.pdf
+        {Number(cfg.arm_hyst_pct) > 0 || cfg.rearm_after_tp ? "Edition E (12 Dec 2026)" : "Sealed 2026-10-11"} · cutoff {cfg.entry_cutoff ?? "14:00"} · losing-trade cap {lossCap || "off"} · no arming {cfg.arm_skip_from || "—"}–{cfg.arm_skip_to || "—"} · {/* ── EMC_E_SEAL_20261212 ── */}{Number(cfg.arm_hyst_pct) > 0 ? `arm delay ${cfg.arm_hyst_pct}% · ` : ""}{cfg.rearm_after_tp ? "re-arm after TP · " : ""}{Number(cfg.expiry_sl_pts) > 0 || cfg.expiry_entry_cutoff ? `expiry day: SL ${Number(cfg.expiry_sl_pts) || cfg.sl_pts}${cfg.expiry_entry_cutoff ? `, no entries from ${cfg.expiry_entry_cutoff}` : ""}${st?.expiry_rules ? " (today)" : ""} · ` : ""}{st?.dte_tag && st.dte_tag !== "base" ? `DTE ${st.dte ?? "?"} (${st.dte_tag}) · ` : ""}EMC_V1_Strategy_Bible_20261011.pdf
       </div>
     </div>
   );

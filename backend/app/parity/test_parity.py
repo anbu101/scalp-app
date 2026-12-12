@@ -32,6 +32,10 @@ from app.parity import parity_core as PC                    # noqa: E402
 from app.backtest import queue_worker as QW                 # noqa: E402
 from app.config.strategy_loader import load_strategy_config  # noqa: E402
 import app.api.fleet_today_routes as F                      # noqa: E402
+# ── EMC_E_SEAL_20261212 ── this suite tests the parity plumbing on the trades of the 2026-10-11 seal
+# (Ember's default is Edition E since v12.0.63; E gives 1 trade on the synthetic 24 Feb, the seal 2)
+EMC_SEAL = dict(load_strategy_config("EMC_V1"), arm_skip_to="10:00", arm_hyst_pct=0.0, rearm_after_tp=False,
+                blackout_no_entry=False, expiry_sl_pts=0.0, expiry_entry_cutoff="")
 
 MAIN = APP_HOME / "backtest" / "backtest.db"
 MAIN.parent.mkdir(parents=True, exist_ok=True)
@@ -42,7 +46,7 @@ n_main0 = sqlite3.connect(str(MAIN)).execute("SELECT COUNT(*), SUM(close) FROM b
 c = RD.connect()
 for sid, dd in (("EMC_V1", D), ("VET_V1", D), ("VET_V1", date(2025, 2, 21)), ("TSG_V1", D)):
     c.execute("INSERT INTO session_config (day, strategy_id, mode, degraded, config_json, config_hash, captured_at) "
-              "VALUES (?,?,?,?,?,?,?)", (dd.isoformat(), sid, "PAPER", 0, json.dumps(load_strategy_config(sid)), "x",
+              "VALUES (?,?,?,?,?,?,?)", (dd.isoformat(), sid, "PAPER", 0, json.dumps(EMC_SEAL if sid == "EMC_V1" else load_strategy_config(sid)), "x",
                                          PC.day_start(dd) + 9 * 3600 + 14 * 60))
 c.commit()
 c.close()
@@ -59,7 +63,7 @@ t.join()
 QW.DB_OVERRIDE.reset(tok)
 check("DB_OVERRIDE is per-thread: another thread never sees the pack", seen["other"] is None)
 with audit_muted():
-    bt = PC.replay("EMC_V1", D, pack, load_strategy_config("EMC_V1"))
+    bt = PC.replay("EMC_V1", D, pack, EMC_SEAL)
 os.unlink(pack)
 check("Ember replays on the pack (2 trades on the synthetic day)", len(bt) == 2 and all(not b["synthetic"] for b in bt), bt)
 check("backtest.db is never written", sqlite3.connect(str(MAIN)).execute(
@@ -195,7 +199,7 @@ pk.close()
 check("the pack carries option bars from before the replayed day (warm-up), counted separately",
       info["warm_option_rows"] > 0 and first_opt < PC.day_start(D27) and info["option_rows"] > 0, info)
 with audit_muted():
-    w = PC.replay("EMC_V1", D27, pack, load_strategy_config("EMC_V1"))
+    w = PC.replay("EMC_V1", D27, pack, EMC_SEAL)
 os.unlink(pack)
 check("Ember on 27 Feb with a warmed option EMA: first entry 10:46 (a cold day-only pack said 10:51)",
       w and PC.hhmm(w[0]["entry_ts"]) == "10:46", [(PC.hhmm(x["entry_ts"]), x["symbol"]) for x in w])
@@ -203,7 +207,7 @@ check("Ember on 27 Feb with a warmed option EMA: first entry 10:46 (a cold day-o
 print("── 4. config as of the open")
 c = RD.connect()
 c.execute("INSERT INTO config_changes (ts, strategy_id, mode, config_json, config_hash, source) VALUES (?,?,?,?,?,?)",
-          (PC.day_start(D) + 9 * 3600 + 14 * 60 + 30, "EMC_V1", "PAPER", json.dumps({**load_strategy_config("EMC_V1"), "_mark": 1}), "y", "save"))
+          (PC.day_start(D) + 9 * 3600 + 14 * 60 + 30, "EMC_V1", "PAPER", json.dumps({**EMC_SEAL, "_mark": 1}), "y", "save"))
 c.execute("INSERT INTO config_changes (ts, strategy_id, mode, config_json, config_hash, source) VALUES (?,?,?,?,?,?)",
           (PC.day_start(D) + 11 * 3600, "EMC_V1", "PAPER", "{}", "z", "save"))
 c.commit()
@@ -290,7 +294,7 @@ check("history lists the day with its stored line", h and h[0]["day"] == D.isofo
 c = RD.connect()
 for sid in ("IC_V2", "TMA_V2"):
     c.execute("INSERT OR REPLACE INTO session_config (day, strategy_id, mode, degraded, config_json, config_hash, captured_at) "
-              "VALUES (?,?,?,?,?,?,?)", (D.isoformat(), sid, "PAPER", 0, json.dumps(load_strategy_config(sid)), "x", 0))
+              "VALUES (?,?,?,?,?,?,?)", (D.isoformat(), sid, "PAPER", 0, json.dumps(EMC_SEAL if sid == "EMC_V1" else load_strategy_config(sid)), "x", 0))
 c.commit()
 c.close()
 APP[:] = []

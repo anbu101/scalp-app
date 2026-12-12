@@ -34,10 +34,14 @@ def emc_state():
                     "cfg": {k: cfg.get(k) for k in ("ema_fast", "ema_slow", "spot_tf", "opt_tf", "sel_prem_min",
                                                     "sel_prem_max", "sl_pts", "tp_pts", "entry_cutoff",
                                                     "eod_square_off", "max_losses_per_day", "arm_skip_from",
-                                                    "arm_skip_to", "lots")},
+                                                    "arm_skip_to", "lots",
+                                                    # ── EMC_E_SEAL_20261212 ── Edition E
+                                                    "arm_hyst_pct", "rearm_after_tp", "blackout_no_entry",
+                                                    "expiry_sl_pts", "expiry_entry_cutoff")},
                     "day": dict(mgr.day_stats or {})})
         if eng is not None:
             out["phase"] = eng.phase()
+            out["expiry_rules"] = bool(getattr(eng, "expiry_rules", False))   # ── EMC_E_SEAL_20261212 ──
             out["refused"] = eng.refused
             sp = eng.spot
             if sp is not None:

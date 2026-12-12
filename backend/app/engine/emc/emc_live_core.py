@@ -21,6 +21,11 @@
 #     value exactly.
 #   * live_params(cfg) — the runner's own _merge_cfg + validate + DayParams
 #     build: one config vocabulary, no second parser.
+#   * ── EMC_E_SEAL_20261212 ── Edition E: the arming crosses (E10) come from
+#     the backtest's ArmHysteresis, replayed over the warm-up sessions on
+#     every recompute (fresh, like the EMA pair); the expiry day's stop and
+#     cutoff (E13) from the runner's expiry_day_params; re-arm after TP (E11)
+#     and no entries inside the blackout (E12) live in EmcDayCore itself.
 #
 # WHAT THIS FILE REFUSES (fail closed, by live_problems):
 #   * trail_on — the sealed config has it OFF; a live trailing stop would
@@ -39,6 +44,10 @@ try:
 except ImportError:                                        # standalone tests
     from emc_v1_engine import (EmcBar, EmaPair, OptionEmaTrack, DayParams,  # type: ignore
                                resample_session, spot_crosses, SESSION_OPEN_MIN)
+try:                                                       # ── EMC_E_SEAL_20261212 ──
+    from app.backtest.emc.emc_v1_engine import ArmHysteresis
+except ImportError:                                        # standalone tests
+    from emc_v1_engine import ArmHysteresis  # type: ignore
 
 IST_OFFSET = 5 * 3600 + 30 * 60
 
@@ -87,7 +96,8 @@ def live_params(cfg: dict) -> Tuple[Optional[DayParams], dict, Optional[str]]:
         block_min=_hhmm(m["entry_cutoff"], 14 * 60 + 30), eod_min=_hhmm(m["eod_square_off"], 15 * 60 + 15),
         max_trades=m["max_trades_per_day"], max_losses=m["max_losses_per_day"],
         skip_from=_hhmm(m["arm_skip_from"], -1) if m.get("arm_skip_from") else -1,
-        skip_to=_hhmm(m["arm_skip_to"], -1) if m.get("arm_skip_to") else -1)
+        skip_to=_hhmm(m["arm_skip_to"], -1) if m.get("arm_skip_to") else -1,
+        rearm_tp=m["rearm_after_tp"], blackout_no_entry=m["blackout_no_entry"])   # ── EMC_E_SEAL_20261212 ──
     return p, m, None
 
 
@@ -137,8 +147,11 @@ class CrossGuard:
 # ─────────────────────────────────────────────────────────────────────────
 class LiveSpotCrosses:
     def __init__(self, *, fast: int, slow: int, tf: int, warm_sessions_1m: Sequence[Sequence],
-                 need_sessions: int, first_candle_cross: bool = True):
+                 need_sessions: int, first_candle_cross: bool = True, arm_hyst_pct: float = 0.0):
         self.fast, self.slow, self.tf = int(fast), int(slow), int(tf)
+        # ── EMC_E_SEAL_20261212 ── E10: > 0 = arming crosses with a dead band
+        self.arm_hyst_pct = float(arm_hyst_pct or 0.0)
+        self.arm_crosses: Optional[Dict[int, int]] = None   # None = the plain crosses arm
         self.first_candle_cross = bool(first_candle_cross)
         self.need = int(need_sessions)
         warm: List[EmcBar] = []
@@ -180,22 +193,31 @@ class LiveSpotCrosses:
         if self.ds is None:
             return {}
         pair = EmaPair(self.fast, self.slow)
+        arm = ArmHysteresis(self.arm_hyst_pct) if self.arm_hyst_pct > 0 else None   # ── EMC_E_SEAL_20261212 ──
         for wds, wb in self.warm_sessions:
             for b in resample_session(wb, day_start_epoch=wds, tf_minutes=self.tf):
-                pair.update(b.close)
+                f_, s_ = pair.update(b.close)
+                if arm is not None:
+                    arm.step(f_, s_)
         upto = self.last_minute() or -1
         bars = [b for b in resample_session(self.today, day_start_epoch=self.ds, tf_minutes=self.tf)
                 if b.end_min <= upto]                     # completed buckets only
-        xs = spot_crosses(bars, pair)
+        xa: Optional[Dict[int, int]] = {} if arm is not None else None
+        xs = spot_crosses(bars, pair, arm=arm, arm_out=xa)
         self.last_vals = pair.values
         self.gap_cross_min = None
         if bars and (bars[0].ts - self.ds) // 60 == SESSION_OPEN_MIN and bars[0].end_min in xs:
             self.gap_cross_min = bars[0].end_min
             if not self.first_candle_cross:
                 del xs[bars[0].end_min]
-        if not self.guard.check(xs, upto):
+        if xa and bars and not self.first_candle_cross and (bars[0].ts - self.ds) // 60 == SESSION_OPEN_MIN:
+            xa.pop(bars[0].end_min, None)
+        # the guard watches both: an arming cross must never be restated either
+        both = xs if xa is None else {m: (xs.get(m, 0), xa.get(m, 0)) for m in set(xs) | set(xa)}
+        if not self.guard.check(both, upto):
             return self.crosses
         self.crosses = xs
+        self.arm_crosses = xa
         return xs
 
 

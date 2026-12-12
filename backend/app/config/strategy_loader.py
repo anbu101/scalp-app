@@ -746,7 +746,10 @@ DEFAULT_STRATEGY_CONFIGS = {
     # polled LTP through the level (backtest: AT the level); (2) entries at
     # the market right after the decision minute (backtest: next 1m open);
     # (3) no broker-side stop while the app is down; (4) a pending setup is
-    # not resurrected after a restart.
+    # not resurrected after a restart; (5) ── EMC_E_SEAL_20261212 ── nor is a
+    # pending re-arm after a TP (E11); (6) live warms the E10 arming state on
+    # the last warm-up sessions only (the backtest from its run start) — the
+    # same convergence the EMA pair already relies on.
     "EMC_V1": {
         "trade_execution_mode": "PAPER",
         "underlying": "NIFTY",
@@ -765,9 +768,19 @@ DEFAULT_STRATEGY_CONFIGS = {
         "sl_pts": 31, "tp_pts": 100,
         "trail_on": False, "trail_trigger_pts": 20, "trail_gap_pts": 15,
         "xover_exit": True,
-        "arm_skip_from": "09:30", "arm_skip_to": "10:00",
+        "arm_skip_from": "09:30",
+        "arm_skip_to": "11:00",           # ── EMC_E_SEAL_20261212 ── was 10:00
         "entry_cutoff": "14:00", "eod_square_off": "15:15",
         "max_trades_per_day": 0, "max_losses_per_day": 4,
+        # ── EMC_E_SEAL_20261212 ── Edition E (TD-194, 12 Dec 2026): backtest
+        # 2020-08..2026-08, 10 lots, ₹0 slippage: ₹58.89L / DD ₹2.19L / 10 of 73
+        # months losing (the 2026-10-11 seal: ₹50.92L / ₹4.56L / 28 on the same
+        # realigned data). Runner vocabulary (E10–E13 in emc_v1_engine).
+        "arm_hyst_pct": 0.0075,           # a cross arms once EMA7 is 0.0075 % past EMA20
+        "rearm_after_tp": True,           # after a target, arm the same side again
+        "blackout_no_entry": True,        # no entries inside the 09:30–11:00 blackout
+        "expiry_sl_pts": 18,              # expiry day: SL 18 (31 on other days)
+        "expiry_entry_cutoff": "13:15",   # expiry day: no new entries from 13:15
     },
     # ── EMC_V1_LIVE_20261011 END ──
     # ── LVB_V1_20261023 ── BEGIN "Tripwire": only the execution mode lives here; the
@@ -1099,6 +1112,23 @@ def _load_strategy_config_ex_uncached(strategy_id: str):   # ── SCALP_BT_CFG
     # a running setup never switches on half the study setup by itself.
     if strategy_id == "TMA_V2" and isinstance(cfg, dict) and "trend_rules" not in cfg:
         merged["trend_rules"] = {**merged.get("trend_rules", {}), "enabled": False}
+
+    # ── EMC_E_SEAL_20261212 ── Edition E became the EMC_V1 default in
+    # the release after v12.0.62. A file saved before it (no arm_hyst_pct key) that still holds
+    # the untouched 2026-10-11 seal moves to E in full (its blackout 09:30–10:00
+    # becomes 09:30–11:00; the new keys come from the default above) — the
+    # seal is not user-editable, so nobody chose those values. A file whose
+    # sealed keys were edited by hand keeps them, with the E rules OFF, so it
+    # never runs half of Edition E.
+    if strategy_id == "EMC_V1" and isinstance(cfg, dict) and "arm_hyst_pct" not in cfg:
+        _seal = {"ema_fast": 7, "ema_slow": 20, "sl_pts": 31, "tp_pts": 100, "sel_prem_min": 150,
+                 "sel_prem_max": 200, "entry_cutoff": "14:00", "eod_square_off": "15:15",
+                 "max_losses_per_day": 4, "arm_skip_from": "09:30", "arm_skip_to": "10:00"}
+        if all(k not in cfg or cfg[k] == v for k, v in _seal.items()):
+            merged["arm_skip_to"] = "11:00"
+        else:
+            merged.update({"arm_hyst_pct": 0.0, "rearm_after_tp": False, "blackout_no_entry": False,
+                           "expiry_sl_pts": 0, "expiry_entry_cutoff": ""})
 
     # --------------------------------------------------
     # MIGRATION: strip target_override from persisted

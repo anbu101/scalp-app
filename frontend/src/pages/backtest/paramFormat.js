@@ -219,6 +219,11 @@ export function emcParamSummary(cfg) {
   if (cfg.carry_overnight) p.push("carry");   // ── EMC_CARRY_20261012 ──
   if (cfg.leg_action === "SELL") p.push(cfg.hedge_enabled ? `SELL+wing\u2264${cfg.hedge_max_premium}` : "SELL");   // ── EMC_SELL_20261012 ──
   if (cfg.arm_skip_from && cfg.arm_skip_to) p.push(`noArm${cfg.arm_skip_from}-${cfg.arm_skip_to}`);   // ── EMC_V1_BLACKOUT_20261011 ──
+  if (cfg.blackout_no_entry) p.push("noEntryBlk");   // ── EMC_E_SEAL_20261212 ──
+  if (Number(cfg.arm_hyst_pct) > 0) p.push(`armD${cfg.arm_hyst_pct}`);
+  if (cfg.rearm_after_tp) p.push("rearmTP");
+  if (Number(cfg.expiry_sl_pts) > 0) p.push(`expSL${cfg.expiry_sl_pts}`);
+  if (cfg.expiry_entry_cutoff) p.push(`expCut${cfg.expiry_entry_cutoff}`);
   if (Number(cfg.max_trades_per_day) > 0) p.push(`${cfg.max_trades_per_day}/d`);
   if (Number(cfg.max_losses_per_day) > 0) p.push(`L\u2264${cfg.max_losses_per_day}`);
   if ((cfg.entry_cutoff || "14:30") !== "14:30") p.push(`cut${cfg.entry_cutoff}`);

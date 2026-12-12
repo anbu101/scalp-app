@@ -626,6 +626,36 @@ if APP:
                            date_to=date(2025, 2, 28), config_override=dict(base, fill_mode="close", arm_skip_from="", arm_skip_to=""))
     check("blackout blank = off (identical to no key)", [t.condition for t in rb0["trades"]] == [t.condition for t in T])
 
+    print("── EDITION E (EMC_E_SEAL_20261212): runner ──")
+    import app.backtest.emc.backtest_emc_runner as _RE0
+    EB = dict(base, fill_mode="close", arm_skip_from="09:30", arm_skip_to="11:00")
+    EK = dict(arm_hyst_pct=0.0075, rearm_after_tp=True, blackout_no_entry=True, expiry_sl_pts=18,
+              expiry_entry_cutoff="13:15")
+    _rr = lambda c: run_emc_backtest(db_path=db, strategy_id="EMC_V1", underlying="NIFTY",   # noqa: E731
+                                     date_from=date(2025, 1, 15), date_to=date(2025, 2, 28), config_override=c)
+    rE0 = _rr(EB)
+    rEoff = _rr(dict(EB, arm_hyst_pct=0, rearm_after_tp=False, blackout_no_entry=False, expiry_sl_pts=0,
+                     expiry_entry_cutoff=""))
+    check("TC-EMC-0040 Edition E keys all off = byte-identical to a config without them (the 2026-10-11 seal path)",
+          [(t.condition, t.exit_ts, t.net_pnl) for t in rEoff["trades"]]
+          == [(t.condition, t.exit_ts, t.net_pnl) for t in rE0["trades"]] and rE0["trades"])
+    rE = _rr(dict(EB, **EK))
+    dE = rE["summary"]["diag_emc"]
+    exp_set = {d for d in {IST_DATE(t.entry_ts) for t in rE["trades"]} if expected_expiry_for_day(d) == d}
+    ex_tr = [t for t in rE["trades"] if IST_DATE(t.entry_ts) in exp_set]
+    _sl0 = _RE0.DEFAULTS["sl_pts"]
+    check(f"TC-EMC-0041 Edition E on the corpus: expiry days use SL 18 and no entries from 13:15, other days the "
+          f"normal SL ({dE.get('expiry_rule_days')} expiry days, {len(ex_tr)} expiry-day trades)",
+          rE["trades"] and dE.get("expiry_rule_days", 0) >= 1 and ex_tr
+          and all(abs((t.entry_price - t.sl) - 18) < 0.011 for t in ex_tr)
+          and all((t.entry_ts - ds_for(IST_DATE(t.entry_ts))) // 60 <= 13 * 60 + 15 for t in ex_tr)
+          and all(abs((t.entry_price - t.sl) - _sl0) < 0.011 for t in rE["trades"] if t not in ex_tr),
+          (dE.get("expiry_rule_days"), [(t.entry_price, t.sl) for t in ex_tr][:3]))
+    check("TC-EMC-0042 Edition E arms on the delayed cross and changes the trade list (arm crosses counted)",
+          (dE.get("arm_crosses_up", 0) + dE.get("arm_crosses_dn", 0)) > 0
+          and [t.condition for t in rE["trades"]] != [t.condition for t in rE0["trades"]],
+          {k: dE.get(k) for k in ("arm_crosses_up", "arm_crosses_dn", "setups_rearm_tp", "setups_dropped_blackout")})
+
     print("── CARRY OVERNIGHT (EMC_CARRY_20261012, backtest only) ──")
     CB = dict(base, fill_mode="close", sl_pts=0, tp_pts=0)     # no SL/TP → positions live to the cross / EOD
     T_off = run_emc_backtest(db_path=db, strategy_id="EMC_V1", underlying="NIFTY", date_from=date(2025, 1, 15),
@@ -900,6 +930,109 @@ _a = _R.option_warm_bars(_src2, "NIFTY2522723200CE", _ds(2025, 2, 26), 3, 5)
 _b = _R.option_warm_bars(_src2, "NIFTY2522723200CE", _ds(2025, 2, 26), 3, 5, expiry="2025-02-27")
 check("front-week-only data (the Dhan corpus): identical with or without the filter",
       [(x.ts, x.close) for x in _a] == [(x.ts, x.close) for x in _b] and len(_a) == 3 * 75)
+
+# ── EMC_E_SEAL_20261212 ── Edition E (E10–E13): engine units ──────────────────
+print("── EDITION E: engine units ──")
+from emc_v1_engine import ArmHysteresis                    # noqa: E402
+
+_h = ArmHysteresis(0.01)                                   # threshold = 0.01 % of slow = 2.0 at 20000
+_seq = [_h.step(f, 20000.0) for f in (19990.0, 20001.0, 20003.0, 19999.0, 19997.0, 20001.0)]
+check("TC-EMC-0031 arming delay: arms only once EMA fast is pct % past EMA slow, both ways; never on the first bar",
+      _seq == [0, 0, 1, 0, -1, 0] and ArmHysteresis(0.01).step(None, 1.0) == 0, _seq)
+
+_rnd = random.Random(7)
+_px, _bars = 23000.0, []
+for _i in range(600):
+    _px += _rnd.uniform(-8, 8)
+    _bars.append(EmcBar(_i * 300, _px, _px + 2, _px - 2, _px, 560 + _i * 5))
+_plain = spot_crosses(_bars, EmaPair(7, 20))
+_ao, _ao2 = {}, {}
+_plain2 = spot_crosses(_bars, EmaPair(7, 20), arm=ArmHysteresis(1e-9), arm_out=_ao)
+spot_crosses(_bars, EmaPair(7, 20), arm=ArmHysteresis(0.0075), arm_out=_ao2)
+check("TC-EMC-0032 spot_crosses with an arming delay: plain crosses unchanged; a ~0 delay arms exactly on the plain "
+      "crosses; 0.0075 % arms no earlier than the plain cross and never twice the same way",
+      _plain == _plain2 and _ao == _plain and len(_ao2) <= len(_plain)
+      and all(any(m0 <= m and _plain[m0] == v for m0 in _plain) for m, v in _ao2.items())
+      and all(a != b for a, b in zip(list(_ao2.values()), list(_ao2.values())[1:])), (len(_plain), len(_ao2)))
+
+
+def runE(p, cross_at, arm_at, chain, tracks):
+    bars = {s_: flat_bars(v[2]) for s_, v in chain.items()}
+
+    def quotes_at(k, side):
+        return [{"sym": s_, "strike": v[1], "price": bars[s_][k].close} for s_, v in chain.items()
+                if v[0] == side and k in bars[s_]]
+
+    dg = {}
+    tr = simulate_day(p=p, cross_at=cross_at, arm_at=arm_at, quotes_at=quotes_at, bars_of=lambda s_: bars.get(s_, {}),
+                      track_of=lambda c: tracks[c["sym"]], net_of=lambda a, b: (b - a) * 65 - 40,
+                      spot_at=lambda k: 23000.0, diag=dg)
+    return tr, dg
+
+
+_ch = {"CE2": ("CE", 23050, const(180)), "PE2": ("PE", 23000, const(170))}
+_tk = lambda: {"CE2": FakeTrack("CE", 0), "PE2": FakeTrack("PE", 0)}   # noqa: E731
+tr, dg = runE(P(tp_pts=0, sl_pts=0), {M(10, 4): 1, M(11, 9): -1}, {M(10, 9): 1, M(11, 14): -1}, _ch, _tk())
+check("TC-EMC-0033 with arming crosses: the plain up cross (10:04) arms nothing, the arming cross (10:09) does; the "
+      "plain down cross (11:09) exits the CE; the PE is bought on the down arming cross (11:14)",
+      len(tr) == 2 and tr[0].entry_min == M(10, 9) and tr[0].reason == "XOVER" and tr[0].exit_min == M(11, 9)
+      and tr[1].side == "PE" and tr[1].entry_min == M(11, 14), tr)
+_a, _ = run(P(tp_pts=0, sl_pts=0), {M(10, 4): 1, M(11, 9): -1}, _ch, _tk())
+_b, _ = runE(P(tp_pts=0, sl_pts=0), {M(10, 4): 1, M(11, 9): -1}, {M(10, 4): 1, M(11, 9): -1}, _ch, _tk())
+_c, _ = runE(P(tp_pts=0, sl_pts=0), {M(10, 4): 1, M(11, 9): -1}, None, _ch, _tk())
+check("TC-EMC-0034 arming crosses equal to the plain crosses (or none given) = the sealed behaviour, trade for trade",
+      [(t.sym, t.entry_min, t.exit_min, t.reason) for t in _a] == [(t.sym, t.entry_min, t.exit_min, t.reason) for t in _b]
+      == [(t.sym, t.entry_min, t.exit_min, t.reason) for t in _c] and len(_a) == 2)
+
+_ce = const(180)
+_ce[M(11, 0)] = 221                                        # TP 220 on the 11:00 bar; CE2 then out of band
+_ch2 = {"CE2": ("CE", 23050, _ce), "CE3": ("CE", 23100, const(160))}
+_tk2 = lambda: {"CE2": FakeTrack("CE", 0), "CE3": FakeTrack("CE", 0)}   # noqa: E731
+tr, dg = run(P(rearm_tp=True), {M(10, 4): 1}, _ch2, _tk2())
+tr0, _ = run(P(), {M(10, 4): 1}, _ch2, _tk2())
+check("TC-EMC-0035 re-arm after a target: the same side is armed again in the TP minute with a fresh band pick "
+      "(off = wait for the next cross)",
+      len(tr) == 2 and tr[0].reason == "TP" and tr[1].sym == "CE3" and tr[1].entry_min == M(11, 0)
+      and dg.get("setups_rearm_tp") == 1 and len(tr0) == 1, (tr, dg))
+_ce = const(180)
+_ce[M(10, 0)] = 221
+_ch3 = {"CE2": ("CE", 23050, _ce), "CE3": ("CE", 23100, const(160)), "PE2": ("PE", 23000, const(170))}
+_tk3 = lambda: {"CE2": FakeTrack("CE", 0), "CE3": FakeTrack("CE", 0), "PE2": FakeTrack("PE", 10 ** 9)}   # noqa: E731
+tr, dg = run(P(rearm_tp=True, skip_from=M(9, 30), skip_to=M(11, 0)), {M(9, 19): 1}, _ch3, _tk3())
+tr2, dg2 = run(P(rearm_tp=True, skip_from=M(9, 30), skip_to=M(11, 0)), {M(9, 19): 1, M(10, 30): -1}, _ch3, _tk3())
+check("TC-EMC-0036 a TP inside the blackout re-arms at its end (11:00); an arming cross before then cancels the re-arm",
+      len(tr) == 2 and tr[0].exit_min == M(10, 0) and tr[1].entry_min == M(11, 0) and tr[1].side == "CE"
+      and len(tr2) == 1 and not dg2.get("setups_rearm_tp"), (tr, tr2))
+
+_tk4 = lambda: {"CE2": FakeTrack("CE", M(9, 45))}           # noqa: E731
+tr, dg = run(P(blackout_no_entry=True, skip_from=M(9, 30), skip_to=M(11, 0)), {M(9, 19): 1},
+             {"CE2": ("CE", 23050, const(180))}, _tk4())
+tr0, _ = run(P(skip_from=M(9, 30), skip_to=M(11, 0)), {M(9, 19): 1}, {"CE2": ("CE", 23050, const(180))}, _tk4())
+check("TC-EMC-0037 no entries inside the blackout: a 09:19 setup aligning at 09:45 is dropped (off = it enters 09:45)",
+      tr == [] and dg.get("setups_dropped_blackout") == 1 and len(tr0) == 1 and tr0[0].entry_min == M(9, 45), (tr, dg))
+
+import app.backtest.emc.backtest_emc_runner as _RE           # noqa: E402
+_p = P()
+_pe = _RE.expiry_day_params(_p, {"expiry_sl_pts": 18, "expiry_entry_cutoff": "13:15"})
+_td = lambda d: d.weekday() < 5 and d != date(2026, 3, 31)  # noqa: E731
+check("TC-EMC-0038 expiry-day params: SL 18 and cutoff 13:15 on that day only; unset = the same params; the session "
+      "before a holiday expiry counts as the expiry day (30 Mar 2026, expiry 31 Mar a holiday)",
+      _pe.sl_pts == 18 and _pe.block_min == 13 * 60 + 15 and _pe.tp_pts == _p.tp_pts and _p.sl_pts == 20
+      and _RE.expiry_day_params(_p, {}) is _p
+      and _RE.is_expiry_session(date(2026, 3, 30), date(2026, 3, 31), _td)
+      and not _RE.is_expiry_session(date(2026, 3, 27), date(2026, 3, 31), _td)
+      and _RE.is_expiry_session(date(2026, 4, 7), date(2026, 4, 7), _td)
+      and not _RE.is_expiry_session(date(2026, 4, 8), date(2026, 4, 7), _td))
+_m = _RE._merge_cfg({})
+_bad = [_RE.validate(_RE._merge_cfg(o)) for o in ({"arm_hyst_pct": 2}, {"expiry_sl_pts": 250},
+                                                    {"expiry_entry_cutoff": "9.30"}, {"expiry_entry_cutoff": "15:20"})]
+check("TC-EMC-0039 runner defaults keep every Edition E rule off; bad values abort (delay > 1 %, expiry SL above the "
+      "band, cutoff not HH:MM or after the square-off); string flags parse",
+      _m["arm_hyst_pct"] == 0 and not _m["rearm_after_tp"] and not _m["blackout_no_entry"]
+      and _m["expiry_sl_pts"] == 0 and _m["expiry_entry_cutoff"] == "" and all(_bad)
+      and _RE.validate(_RE._merge_cfg({"arm_hyst_pct": 0.0075, "expiry_sl_pts": 18, "expiry_entry_cutoff": "13:15",
+                                       "arm_skip_from": "09:30", "arm_skip_to": "11:00"})) is None
+      and _RE._merge_cfg({"rearm_after_tp": "true"})["rearm_after_tp"] is True, _bad)
 
 if FAILS:
     print(f"\n{len(FAILS)} FAILURES: {FAILS}")

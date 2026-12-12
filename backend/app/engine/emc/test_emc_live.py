@@ -488,6 +488,76 @@ try:
 except Exception as e:  # pragma: no cover
     check("warm clip", False, repr(e))
 
+# ── EMC_E_SEAL_20261212 ── Edition E: live config, live = backtest, loader default ──
+print("── EDITION E (EMC_E_SEAL_20261212) ──")
+EDITION_E = dict(SEALED, arm_skip_to="11:00", arm_hyst_pct=0.0075, rearm_after_tp=True, blackout_no_entry=True,
+                 expiry_sl_pts=18, expiry_entry_cutoff="13:15")
+pE, mE, badE = live_params(EDITION_E)
+check("TC-EMC-0043 live reads Edition E with the runner's vocabulary (delay 0.0075 %, re-arm after TP, no entries in "
+      "the 09:30–11:00 blackout; expiry SL / cutoff kept for the expiry day)",
+      badE is None and pE.rearm_tp and pE.blackout_no_entry and pE.skip_to == 660 and mE["arm_hyst_pct"] == 0.0075
+      and mE["expiry_sl_pts"] == 18 and mE["expiry_entry_cutoff"] == "13:15" and pE.sl_pts == 31, badE)
+ROWS.clear()
+clock = Clock()
+kite = FakeKite(DB, clock)
+mgr, eng = build(EDITION_E, clock, kite)
+mgr.qty = lambda: (1, 65, 65)
+run_days(mgr, eng, clock, D0, D1)
+rbE = run_emc_backtest(db_path=DB, strategy_id="EMC_V1", underlying="NIFTY", date_from=D0, date_to=D1,
+                       config_override=dict(EDITION_E))
+btE = rbE["trades"]
+nl, nb, nboth, sr, epx = compare(list(ROWS.values()), btE)
+dgE = rbE["summary"]["diag_emc"]
+check(f"TC-EMC-0044 Edition E: live = backtest trade by trade ({nl} live / {nb} backtest), same exit reasons, "
+      f"entry at the next-minute open",
+      nl == nb == nboth and nl >= 10 and sr == nboth and epx < 0.005, (nl, nb, nboth, sr, epx))
+check(f"TC-EMC-0045 Edition E rules were exercised on this corpus (expiry days {dgE.get('expiry_rule_days')}, "
+      f"arming crosses {dgE.get('arm_crosses_up', 0) + dgE.get('arm_crosses_dn', 0)})",
+      dgE.get("expiry_rule_days", 0) >= 1 and (dgE.get("arm_crosses_up", 0) + dgE.get("arm_crosses_dn", 0)) > 0, dgE)
+_g = CrossGuard()
+_g.check({559: (1, 0), 564: (0, 1)}, 564)
+check("TC-EMC-0046 the prefix guard also freezes when an ARMING cross is restated",
+      not _g.check({559: (1, 0), 564: (0, 0)}, 569) and _g.frozen)
+
+import json as _json                                                      # noqa: E402
+from pathlib import Path as _Path                                         # noqa: E402
+from app.config import strategy_loader as _SL                             # noqa: E402
+_d = _Path(tempfile.mkdtemp(prefix="emc_e_cfg_"))
+_path = _d / "EMC_V1.json"
+_orig_path, _orig_save = _SL._get_strategy_path, _SL.save_strategy_config
+_SL._get_strategy_path = lambda sid: _path
+_SL.save_strategy_config = lambda sid, cfg: None
+try:
+    c0, _deg = _SL._load_strategy_config_ex_uncached("EMC_V1")
+    check("TC-EMC-0047 new setup: Ember defaults to Edition E (blackout 09:30–11:00, delay 0.0075 %, re-arm after TP, "
+          "no entries in the blackout, expiry SL 18 / no entries from 13:15) and the runner accepts it",
+          not _deg and c0["arm_skip_from"] == "09:30" and c0["arm_skip_to"] == "11:00" and c0["arm_hyst_pct"] == 0.0075
+          and c0["rearm_after_tp"] is True and c0["blackout_no_entry"] is True and c0["expiry_sl_pts"] == 18
+          and c0["expiry_entry_cutoff"] == "13:15" and c0["sl_pts"] == 31 and live_params(c0)[2] is None, c0)
+    _old = {"trade_execution_mode": "LIVE", "lots": 2, "dte_lot_mult": {}, "underlying": "NIFTY",
+            "ema_fast": 7, "ema_slow": 20, "sel_prem_min": 150, "sel_prem_max": 200, "sl_pts": 31, "tp_pts": 100,
+            "arm_skip_from": "09:30", "arm_skip_to": "10:00", "entry_cutoff": "14:00", "eod_square_off": "15:15",
+            "max_losses_per_day": 4}
+    _path.write_text(_json.dumps(_old))
+    c1, _ = _SL._load_strategy_config_ex_uncached("EMC_V1")
+    check("TC-EMC-0048 a file saved before Edition E with the untouched 2026-10-11 seal moves to E in full "
+          "(blackout to 11:00, the new rules on) and keeps its own mode and lots",
+          c1["arm_skip_to"] == "11:00" and c1["arm_hyst_pct"] == 0.0075 and c1["rearm_after_tp"] is True
+          and c1["expiry_sl_pts"] == 18 and c1["trade_execution_mode"] == "LIVE" and c1["lots"] == 2, c1)
+    _path.write_text(_json.dumps(dict(_old, sl_pts=25)))
+    c2, _ = _SL._load_strategy_config_ex_uncached("EMC_V1")
+    check("TC-EMC-0049 a file with a hand-edited sealed key keeps its own values with every Edition E rule OFF "
+          "(never half of E)",
+          c2["sl_pts"] == 25 and c2["arm_skip_to"] == "10:00" and c2["arm_hyst_pct"] == 0.0
+          and c2["rearm_after_tp"] is False and c2["blackout_no_entry"] is False and c2["expiry_sl_pts"] == 0
+          and c2["expiry_entry_cutoff"] == "", c2)
+    _path.write_text(_json.dumps(dict(_old, arm_hyst_pct=0.01, rearm_after_tp=False)))
+    c3, _ = _SL._load_strategy_config_ex_uncached("EMC_V1")
+    check("TC-EMC-0050 a file saved with Edition E keys keeps its own values",
+          c3["arm_hyst_pct"] == 0.01 and c3["rearm_after_tp"] is False and c3["arm_skip_to"] == "10:00", c3)
+finally:
+    _SL._get_strategy_path, _SL.save_strategy_config = _orig_path, _orig_save
+
 if FAILS:
     print(f"\n{len(FAILS)} FAILURES: {FAILS}")
     sys.exit(1)
