@@ -60,7 +60,7 @@ Not suites (left out): `backend/app/test_selector.py` (a scratch print of pick_s
 | `backend/app/backtest/ic3/test_ic3_runner.py` | script | f927790f355a | TC-IC3-0020…0033 |
 | `backend/app/backtest/orb/test_orb_runner_sim.py` | script | 9a602bb67836 | — |
 | `backend/app/backtest/orv/test_orv_runner_sim.py` | script | e0256367aa9b | — |
-| `backend/app/backtest/replay/test_live_replay.py` | script | 322982c0ffef | TC-LEGBAR-0001…0004 |
+| `backend/app/backtest/replay/test_live_replay.py` | script | 9188429f89a5 | TC-LEGBAR-0001…0004 |
 | `backend/app/backtest/replay/test_replay_live_open.py` | script | c8dc8373be0e | — |
 | `backend/app/backtest/replay/test_replay_stale_rows.py` | script | 551c8c13eae7 | — |
 | `backend/app/backtest/replay/test_trade_replay.py` | script | 417bff2a3472 | — |

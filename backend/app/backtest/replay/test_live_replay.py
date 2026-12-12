@@ -638,8 +638,12 @@ _weak = min(_opp, key=lambda x: abs(float(x["value"].replace(",", ""))))
 check("TMA_V2: break item = the pair with the smallest gap (any pair breaks a strict stack)",
       standing["items"][0]["value"] == _weak["value"] and _weak["text"].split(" · ")[1].split()[0] in standing["items"][0]["text"],
       (standing["items"][0], _weak))
-w = watch("TMA_V2", 15, 5)
-check("TMA_V2: after 15:00 the entry window is reported closed", w["waiting"]["status"] == "blocked"
+# ── TMA2_TEST_WINDOW_20261212 ── DEF-154: watch 2 min after the live TMA_V2 entry end
+# (session_end, 15:10 since v12.0.62 / TMA2_DEFAULTS_TR_20261211), not a fixed 15:05
+_tma_end = SL.load_strategy_config("TMA_V2").get("session_end") or "15:00"
+_TMA_SHUT = divmod(int(_tma_end[:2]) * 60 + int(_tma_end[3:5]) + 2, 60)
+w = watch("TMA_V2", *_TMA_SHUT)
+check(f"TMA_V2: after the entry end ({_tma_end}) the entry window is reported closed", w["waiting"]["status"] == "blocked"
       and w["waiting"]["headline"].startswith("Entry window closed"), w["waiting"]["headline"])
 w = watch("VET_V1", 11, 2)
 wt = w["waiting"]
@@ -891,8 +895,8 @@ check("entry meter: VET groups +1 / −1 needs separately", _wv["meter"]["side"]
 _g = _wv["meter"]["reason"].split("nearest ")[-1].split(" pts")[0].replace(",", "") if "nearest" in _wv["meter"]["reason"] else "0"
 check("entry meter: VET nearest gap is the channel distance, not the close price", float(_g) < 1000, _wv["meter"])
 check("entry meter: reason names in-place count and nearest gap", f"{mt['in_place']}/{mt['of']} in place" in mt["reason"], mt)
-_wb = watch("TMA_V2", 15, 5)["waiting"]
-check("entry meter: entry window closed → blocked, ≤ 10", _wb["meter"]["word"] == "blocked" and _wb["meter"]["score"] <= 10, _wb["meter"])
+_wb = watch("TMA_V2", *_TMA_SHUT)["waiting"]          # TMA2_TEST_WINDOW_20261212 (DEF-154)
+check(f"entry meter: entry window closed (after {_tma_end}) → blocked, ≤ 10", _wb["meter"]["word"] == "blocked" and _wb["meter"]["score"] <= 10, _wb["meter"])
 check("entry meter: time-based strategy → side timed", watch("TSG_V1", 11, 2)["waiting"]["meter"]["side"] == "timed")
 check("entry meter: untracked strategy → side none", watch("ORB_V1", 11, 2)["waiting"]["meter"]["side"] == "none")
 # ── TRADE_REPLAY_LVB_20261030 ── EMC: a FILLED setup is consumed; daily trade cap
