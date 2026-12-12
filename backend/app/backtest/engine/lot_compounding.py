@@ -49,6 +49,15 @@ KEY_DD_RELEASE = "lot_comp_dd_release_pct"  # hard mode: % of the drawdown regai
 KEY_TAX = "lot_comp_tax_pct"                  # 0 / absent = off
 KEY_TAX_FY = "lot_comp_tax_fy_start_month"    # default 4 (Indian FY: 1 Apr – 31 Mar)
 _IST = 5 * 3600 + 30 * 60
+# ── DHAN_RECORDED_SPAN_20261212 ── a run made of PARTS (a recorded-data backtest:
+# the Dhan segment, then the recorded blocks around skipped days) carries its
+# sizing from part to part. The caller sets RESUME before each later part to
+# {"anchor": the whole run's start, "trades": every trade of the earlier parts,
+#  "days": every session of the earlier parts}; a LotCompounder built while it is
+# set tiers off the anchor and replays begin_day() over those days, so equity,
+# the drawdown guard and the tax year carry on where the last part stopped.
+import contextvars as _cv
+RESUME: "_cv.ContextVar" = _cv.ContextVar("lot_comp_resume", default=None)
 
 
 def fy_of(d: date, start_month: int = 4) -> date:
@@ -219,7 +228,8 @@ class LotCompounder:
                  "mode", "cpl", "_eq_lots", "_eq_day", "_eq_equity", "_eq_ladder",   # ── LOT_COMP_EQ_20260924 ──
                  "dd_limit", "dd_guard_on", "dd_peak", "dd_active", "_dd_events", "_dd_days",   # ── LOT_COMP_DD_20260924 ──
                  "dd_mode", "dd_release", "dd_trough", "_dd_factor", "_dd_breached",   # ── LOT_COMP_DD2_20260924 ──
-                 "tax_rate", "tax_fy_month", "tax_on", "tax_paid", "tax_carry", "_tax_fy", "_tax_fys", "_tax_trades")   # ── LOT_COMP_TAX_20260924 ──
+                 "tax_rate", "tax_fy_month", "tax_on", "tax_paid", "tax_carry", "_tax_fy", "_tax_fys", "_tax_trades",   # ── LOT_COMP_TAX_20260924 ──
+                 "_prior")   # ── DHAN_RECORDED_SPAN_20261212 ──
 
     def __init__(self, cfg: Optional[dict], date_from, base_lots) -> None:
         self.step, self.add = parse_lot_comp(cfg)
@@ -227,6 +237,9 @@ class LotCompounder:
         # the range; the child receives the RUN's start as lot_comp_anchor so
         # every shard tiers off the same calendar.
         anchor = cfg.get(KEY_ANCHOR) if isinstance(cfg, dict) else None
+        _rs = RESUME.get()                                  # ── DHAN_RECORDED_SPAN_20261212 ──
+        if anchor is None and _rs:
+            anchor = _rs.get("anchor")
         self.start = _as_date(anchor) or _as_date(date_from)
         try:
             self.base = max(0, int(base_lots or 0))
@@ -303,6 +316,29 @@ class LotCompounder:
         self._tax_trades = None
         self._tier_cache: Dict[date, int] = {}
         self._seen: Dict[int, List[date]] = {}   # tier → [first_day, last_day]
+        self._prior: tuple = ()                  # ── DHAN_RECORDED_SPAN_20261212 ── earlier parts' trades
+        if _rs and self.on and (self.mode == "equity" or self.dd_guard_on or self.tax_on):
+            self._resume(_rs.get("trades") or (), _rs.get("days") or ())
+
+    def _resume(self, trades, days) -> None:
+        """── DHAN_RECORDED_SPAN_20261212 ── replay begin_day() over the earlier
+        parts' sessions, each day seeing the trades closed before it (as the
+        runner did), then keep those trades so this part's equity, guard and tax
+        count them."""
+        closed = []
+        for t in trades or ():
+            xd = _trade_exit_day(t)
+            if xd is not None and _trade_net(t) is not None:
+                closed.append((xd, t))
+        closed.sort(key=lambda p: p[0])
+        seen, i = [], 0
+        for d in sorted({x for x in (_as_date(y) for y in days or ()) if x is not None}):
+            while i < len(closed) and closed[i][0] < d:
+                seen.append(closed[i][1])
+                i += 1
+            self.begin_day(d, seen)
+        self._prior = tuple(t for _, t in closed)
+        self._eq_day = None
 
     # ── core ──────────────────────────────────────────────────────────
     def tier(self, day) -> int:
@@ -410,6 +446,8 @@ class LotCompounder:
         d = _as_date(day)
         if d is None or d == self._eq_day:
             return self.lots(day)
+        if self._prior:                                   # ── DHAN_RECORDED_SPAN_20261212 ── earlier parts count
+            trades = list(self._prior) + list(trades or ())
         net = 0.0
         for t in (trades or ()):
             v = _trade_net(t)

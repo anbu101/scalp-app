@@ -5764,7 +5764,7 @@ export default function Backtest() {
                                       display: "flex", gap: spacing.md, alignItems: "center", flexWrap: "wrap" }}>
             <span style={{ flex: "1 1 320px" }}>
               {dataSource === "recorded"
-                ? <>Using <b>recorded (Kite) data</b> after {coverage.full_chain_to}{coverage.recorded_from ? <> — full chain from <b>{coverage.recorded_from}</b>; days in between have no option chain</> : null}. Runs are limited to 120 days.
+                ? <>One stretch: <b>Dhan data</b> up to {coverage.full_chain_to}, then <b>recorded (Kite) data</b> after it{coverage.recorded_from ? <> — full chain from <b>{coverage.recorded_from}</b>; days in between have no option chain</> : null}.  {/* ── DHAN_RECORDED_SPAN_20261212 ── */}
                     {(() => {   /* ── RECORDED_SKIP_PARTIAL_20261031 ── */
                       const sk = (coverage.partial_days || []).filter((d) => (!dateFrom || d >= dateFrom) && (!dateTo || d <= dateTo));
                       return sk.length ? <> Skipped (partly recorded): {sk.map((d) => d.slice(5)).join(", ")}.</> : null;

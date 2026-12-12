@@ -56,7 +56,8 @@ import contextvars as _cv
 DB_OVERRIDE: "_cv.ContextVar" = _cv.ContextVar("backtest_db_override", default=None)
 
 
-RECORDED_MAX_DAYS = 120      # ── RECORDED_SOURCE_20261031 ── a recorded-data run copies its range into a pack
+# ── DHAN_RECORDED_SPAN_20261212 ── no day cap: a recorded run's pack copy is ~9.5k option rows a day (a year ≈ 2.4M rows, seconds)
+# (RECORDED_MAX_DAYS = 120 until then — RECORDED_SOURCE_20261031)
 
 
 def _drop_partial_days(pack) -> list:
@@ -133,8 +134,8 @@ def _usable_blocks(pack, d0, d1, sessions) -> list:
 
 
 def _merge_block_results(results: list) -> dict:
-    """Concatenate trades; add the additive summary numbers; recompute the win rate.
-    Max drawdown is the worst block's (blocks are separate runs)."""
+    """Concatenate trades; add the additive summary numbers; recompute the win rate
+    and the max drawdown over the whole stretch (DHAN_RECORDED_SPAN_20261212)."""
     base = dict(results[0])
     base["trades"] = [t for r in results for t in (r.get("trades") or [])]
     summ = dict(results[0].get("summary") or {})
@@ -144,73 +145,143 @@ def _merge_block_results(results: list) -> dict:
                 summ[k] = round(sum((r.get("summary") or {}).get(k) for r in results), 2)
         dds = [(r.get("summary") or {}).get("max_drawdown") for r in results]
         if all(isinstance(x, (int, float)) for x in dds):
-            summ["max_drawdown"] = max(dds)
+            # ── DHAN_RECORDED_SPAN_20261212 ── one equity curve over every part's trades
+            # (booked at exit, as each runner does), not the worst part's. Runners differ in
+            # sign (VET/EMC/… positive, V1/V3 negative), so the sign follows theirs.
+            from app.backtest.engine.lot_compounding import _tget, _trade_net
+            closed = [t for t in base["trades"] if _trade_net(t) is not None]
+            closed.sort(key=lambda t: (_tget(t, "exit_ts") or 0, _tget(t, "entry_ts") or 0))
+            eq = peak = mdd = 0.0
+            for t in closed:
+                eq += _trade_net(t)
+                peak = max(peak, eq)
+                mdd = max(mdd, peak - eq)
+            summ["max_drawdown"] = round(-mdd if any(x < 0 for x in dds) else mdd, 2)
         if summ.get("total_trades"):
             summ["win_rate"] = round(100.0 * (summ.get("wins") or 0) / summ["total_trades"], 2)
     base["summary"] = summ
     return base
 
 
+def _recorded_cutover(_RD):
+    """First day the Dhan corpus lacks a full chain (the seam check reads it the same way)."""
+    from datetime import date as _date
+    try:
+        if _RD.db_path().exists():
+            c = _RD.connect()
+            try:
+                v = _RD.get_meta(c, "cutover")
+            finally:
+                c.close()
+            if v:
+                return _date.fromisoformat(str(v)[:10])
+    except Exception:
+        pass
+    return _RD.CUTOVER
+
+
 def _dispatch_recorded(*, strategy_id, underlying, df, dt, config, progress_cb, cancel_cb):
     """── RECORDED_SOURCE_20261031 ── config data_source = "recorded": the run
-    reads Dhan corpus ∪ recorder (the parity day pack, built for the whole
-    range) with the real NSE calendar. Allowed only after a passed seam check,
-    for NIFTY, ranges ≤ RECORDED_MAX_DAYS."""
+    reads Dhan corpus ∪ recorder with the real NSE calendar. Allowed only
+    after a passed seam check, for NIFTY, any length.
+    ── DHAN_RECORDED_SPAN_20261212 ── ONE stretch across the seam: the part of the
+    range before the recorder's cutover (31 Aug 2026 for the live app) runs straight
+    on backtest.db — Dhan data first, no pack, no day cap — and only the part from
+    the cutover on goes through the parity day pack (recorded data where Dhan has
+    none). No day limit. Each segment is its own run (a position is
+    closed at a segment's end, as at any block end); trades are concatenated and the
+    summary re-added."""
     import os as _os
-    from datetime import date as _date
+    from datetime import date as _date, timedelta as _td
     cfg = {k: v for k, v in (config or {}).items() if k != "data_source"}
-    try:
-        from app.recorder import rec_seam
-        sc = rec_seam.last()
-    except Exception:
-        sc = None
-    if not (sc and sc.get("ok")):
-        return {"trades": [], "summary": {}, "aborted": True,
-                "reason": "recorded data needs a passed seam check first (Backtest → Backfill → Run seam check)"}
     if str(underlying or "NIFTY").upper() != "NIFTY":
         return {"trades": [], "summary": {}, "aborted": True, "reason": "recorded data exists for NIFTY only"}
     d0 = df if isinstance(df, _date) else _date.fromisoformat(str(df)[:10])
     d1 = dt if isinstance(dt, _date) else _date.fromisoformat(str(dt)[:10])
-    if (d1 - d0).days > RECORDED_MAX_DAYS:
-        return {"trades": [], "summary": {}, "aborted": True,
-                "reason": f"recorded-data runs are limited to {RECORDED_MAX_DAYS} days per run"}
-    from app.parity.parity_core import build_pack, session_calendar
-    from app.backtest.repo import trading_calendar as _TC
-    pack, _info = build_pack(d1, d_from=d0)
-    skipped = _drop_partial_days(pack)      # ── RECORDED_SKIP_PARTIAL_20261031 ──
-    tok = DB_OVERRIDE.set(pack)
-    ctok = _TC.CAL_OVERRIDE.set(session_calendar(d0, d1))
-    try:
-        # ── RECORDED_BLOCKS_20261031 ── a position must never be carried across
-        # a skipped / missing day (31 Oct: Icarus's 22 Oct condor "closed" on
-        # 28 Oct at 09:16 with expired legs at ₹0.05). The range is split into
-        # blocks of consecutive sessions that hold option data; each block is
-        # its own run (its runner closes what is open at the block's end, as at
-        # any range end); trades are concatenated and the summary re-added.
-        blocks = _usable_blocks(pack, d0, d1, session_calendar(d0, d1))
-        if not blocks:
-            return {"trades": [], "summary": {"recorded_skipped_days": [x for x in skipped if d0.isoformat() <= x <= d1.isoformat()]},
-                    "aborted": True, "reason": "no clean recorded day with option data in this range"}
-        results = []
-        for b0, b1 in blocks:
-            r = _dispatch_run_impl(strategy_id=strategy_id, underlying=underlying, df=b0, dt=b1, config=cfg,
-                                   progress_cb=progress_cb, cancel_cb=cancel_cb)
-            if isinstance(r, dict) and not r.get("aborted"):
-                results.append(r)
-        if not results:
-            return {"trades": [], "summary": {}, "aborted": True, "reason": "every block was refused by the runner"}
-        res = _merge_block_results(results)
-        if isinstance(res.get("summary"), dict):
-            res["summary"]["recorded_skipped_days"] = [x for x in skipped if d0.isoformat() <= x <= d1.isoformat()]
-            res["summary"]["recorded_blocks"] = [[b0.isoformat(), b1.isoformat()] for b0, b1 in blocks]
-        return res
-    finally:
-        _TC.CAL_OVERRIDE.reset(ctok)
-        DB_OVERRIDE.reset(tok)
+    from app.recorder import rec_db as _RD
+    cut = _recorded_cutover(_RD)
+    dhan_to = min(d1, cut - _td(days=1))            # Dhan segment: d0 … day before the cutover
+    r0 = max(d0, cut)                               # recorded segment: cutover … d1
+    has_dhan, has_rec = d0 <= dhan_to, r0 <= d1
+    if has_rec:
         try:
-            _os.unlink(pack)
+            from app.recorder import rec_seam
+            sc = rec_seam.last()
         except Exception:
-            pass
+            sc = None
+        if not (sc and sc.get("ok")):
+            return {"trades": [], "summary": {}, "aborted": True,
+                    "reason": "recorded data needs a passed seam check first (Backtest → Backfill → Run seam check)"}
+    results, dhan_seg, blocks, skipped = [], None, [], []
+    # ── DHAN_RECORDED_SPAN_20261212 ── lot sizing runs on through the parts: calendar
+    # tiers off the whole run's start (also for sharded runners, via the config), and
+    # each later part resumes equity / drawdown guard / tax from the earlier parts.
+    from app.backtest.engine import lot_compounding as _LC
+    from app.parity.parity_core import session_calendar
+    _anchored = any(str(k).startswith("lot_comp_") for k in cfg) and not cfg.get(_LC.KEY_ANCHOR)
+    if _anchored:
+        cfg[_LC.KEY_ANCHOR] = d0.isoformat()
+    done_days: list = []
+
+    def _part(a, b):
+        prior = [t for r_ in results for t in (r_.get("trades") or [])]
+        rtok = _LC.RESUME.set({"anchor": d0.isoformat(), "trades": prior, "days": list(done_days)} if results else None)
+        try:
+            r_ = _dispatch_run_impl(strategy_id=strategy_id, underlying=underlying, df=a, dt=b, config=cfg,
+                                    progress_cb=progress_cb, cancel_cb=cancel_cb)
+        finally:
+            _LC.RESUME.reset(rtok)
+        if isinstance(r_, dict) and not r_.get("aborted"):
+            results.append(r_)
+            done_days.extend(x for x in session_calendar(a, b) if a.isoformat() <= x <= b.isoformat())
+            return True
+        return False
+
+    if has_dhan:                                    # DB_OVERRIDE is still None here → backtest.db, real calendar
+        if _part(d0, dhan_to):
+            dhan_seg = [d0.isoformat(), dhan_to.isoformat()]
+    if has_rec:
+        from app.parity.parity_core import build_pack
+        from app.backtest.repo import trading_calendar as _TC
+        pack, _info = build_pack(d1, d_from=r0)
+        skipped = _drop_partial_days(pack)      # ── RECORDED_SKIP_PARTIAL_20261031 ──
+        tok = DB_OVERRIDE.set(pack)
+        ctok = _TC.CAL_OVERRIDE.set(session_calendar(r0, d1))
+        try:
+            # ── RECORDED_BLOCKS_20261031 ── a position must never be carried across
+            # a skipped / missing day (31 Oct: Icarus's 22 Oct condor "closed" on
+            # 28 Oct at 09:16 with expired legs at ₹0.05). The range is split into
+            # blocks of consecutive sessions that hold option data; each block is
+            # its own run (its runner closes what is open at the block's end, as at
+            # any range end); trades are concatenated and the summary re-added.
+            blocks = _usable_blocks(pack, r0, d1, session_calendar(r0, d1))
+            for b0, b1 in blocks:
+                _part(b0, b1)
+        finally:
+            _TC.CAL_OVERRIDE.reset(ctok)
+            DB_OVERRIDE.reset(tok)
+            try:
+                _os.unlink(pack)
+            except Exception:
+                pass
+    skipped = [x for x in skipped if r0.isoformat() <= x <= d1.isoformat()]
+    if not results:
+        if has_rec and not blocks and not has_dhan:
+            return {"trades": [], "summary": {"recorded_skipped_days": skipped},
+                    "aborted": True, "reason": "no clean recorded day with option data in this range"}
+        return {"trades": [], "summary": {}, "aborted": True,
+                "reason": "every segment was refused by the runner" if (has_dhan or blocks) else "no usable data in this range"}
+    res = _merge_block_results(results)
+    if _anchored:                                   # the anchor is this run's plumbing, not a setting to save
+        for r_ in [res] + results:
+            if isinstance(r_.get("config"), dict):
+                r_["config"] = {k: v for k, v in r_["config"].items() if k != _LC.KEY_ANCHOR}
+    if isinstance(res.get("summary"), dict):
+        res["summary"]["recorded_skipped_days"] = skipped
+        res["summary"]["recorded_blocks"] = [[b0.isoformat(), b1.isoformat()] for b0, b1 in blocks]
+        if dhan_seg:
+            res["summary"]["dhan_segment"] = dhan_seg      # ── DHAN_RECORDED_SPAN_20261212 ──
+    return res
 
 
 def _dispatch_run_impl(*, strategy_id, underlying, df, dt, config, progress_cb, cancel_cb):

@@ -77,6 +77,15 @@ print("── 2. recorded data source")
 from app.backtest import queue_worker as QW                 # noqa: E402
 from app.config.strategy_loader import load_strategy_config  # noqa: E402
 cfg = {**load_strategy_config("EMC_V1"), "data_source": "recorded"}
+
+
+def _set_cutover(day):                                       # ── DHAN_RECORDED_SPAN_20261212 ──
+    _c = RD.connect()
+    RD.set_meta(_c, "cutover", day)
+    _c.close()
+
+
+_set_cutover("2025-02-20")      # the recorded pack segment is 24–27 Feb here (Dhan days before the cutover run on the corpus)
 c = RD.connect()
 RD.set_meta(c, "seam_check", json.dumps({"ok": False}))
 c.close()
@@ -91,10 +100,12 @@ with audit_muted():
 check("after a pass → the run reads the pack (corpus ∪ recorder) and trades", not r.get("aborted") and len(r.get("trades") or []) > 0,
       (r.get("reason"), len(r.get("trades") or [])))
 check("overrides are reset after the run", QW.DB_OVERRIDE.get() is None)
+_set_cutover("2024-06-01")      # …so a range of 270 days is ALL recorded segment
 with audit_muted():
     r = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2024, 6, 1), dt=date(2025, 2, 27),
                               config=cfg, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
-check("ranges over 120 days are refused", r.get("aborted") and "120" in r["reason"], r.get("reason"))
+check("a recorded segment over 120 days is no longer refused (DHAN_RECORDED_SPAN_20261212)", not (r.get("aborted") and "120" in str(r.get("reason"))), r.get("reason"))
+_set_cutover("2025-02-20")
 with audit_muted():
     r2 = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 24), dt=date(2025, 2, 27),
                                config={k: v for k, v in cfg.items() if k != "data_source"},
@@ -166,6 +177,115 @@ check("Velvet (positional): no trade opened on 24 Feb runs into or past the skip
       [(_d25(t), _xd(t)) for t in cross])
 check("the summary adds the blocks' trades and recomputes the win rate",
       vr["summary"].get("total_trades") == len(vr["trades"]) or vr["summary"].get("total_trades") is None, vr["summary"].get("total_trades"))
+
+print("── 7. DHAN_RECORDED_SPAN_20261212: one stretch, Dhan first then recorded")
+_set_cutover("2025-02-24")                                   # Dhan segment: … 23 Feb · recorded segment: 24 Feb …
+_ds = lambda t: _d25(t)
+c = RD.connect()
+c.execute("DELETE FROM day_status")
+c.commit()
+c.close()
+SM.run(3, kite=FakeKite(), main=MAIN)
+plain = {k: v for k, v in cfg.items() if k != "data_source"}
+with audit_muted():
+    span = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 3), dt=date(2025, 2, 27),
+                                 config=cfg, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
+    dh = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 3), dt=date(2025, 2, 23),
+                               config=plain, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
+check("a range across the cutover runs as one stretch", not span.get("aborted") and span.get("trades"), span.get("reason"))
+check("…the Dhan part is reported, up to the day before the cutover",
+      span["summary"].get("dhan_segment") == ["2025-02-03", "2025-02-23"], span["summary"].get("dhan_segment"))
+_pre = sorted((t.get("entry_ts") if isinstance(t, dict) else t.entry_ts) for t in span["trades"] if _ds(t) < "2025-02-24")
+_pre_dh = sorted((t.get("entry_ts") if isinstance(t, dict) else t.entry_ts) for t in dh["trades"])
+check("…the trades before the cutover are exactly a plain Dhan run's", _pre and _pre == _pre_dh, (len(_pre), len(_pre_dh)))
+check("…and the recorded part trades after it", any(_ds(t) >= "2025-02-24" for t in span["trades"]))
+check("…the recorded blocks cover only the days from the cutover",
+      span["summary"].get("recorded_blocks") and span["summary"]["recorded_blocks"][0][0] >= "2025-02-24", span["summary"].get("recorded_blocks"))
+check("…overrides are reset", QW.DB_OVERRIDE.get() is None)
+with audit_muted():
+    long_ = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2020, 1, 1), dt=date(2025, 2, 27),
+                                  config=cfg, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
+check("a 5-year range is NOT refused (no day cap)", not (long_.get("aborted") and "120" in str(long_.get("reason"))),
+      long_.get("reason"))
+check("…and still trades", long_.get("trades"))
+c = RD.connect()
+RD.set_meta(c, "seam_check", json.dumps({"ok": False}))
+c.close()
+with audit_muted():
+    pre_only = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 3), dt=date(2025, 2, 21),
+                                     config=cfg, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
+    needs = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 3), dt=date(2025, 2, 27),
+                                  config=cfg, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
+check("a range wholly before the cutover needs no seam check", not pre_only.get("aborted") and pre_only.get("trades"), pre_only.get("reason"))
+check("a range that reaches the recorded part still needs the seam check", needs.get("aborted") and "seam check" in needs["reason"], needs.get("reason"))
+
+print("── 8. DHAN_RECORDED_SPAN_20261212: sizing and drawdown run on through the parts")
+from app.backtest.engine import lot_compounding as LCM          # noqa: E402
+c = RD.connect()
+RD.set_meta(c, "seam_check", json.dumps({"ok": True}))
+c.close()
+SM.run(3, kite=FakeKite(), main=MAIN)
+_eq = {**plain, "lot_comp_mode": "equity", "lot_comp_capital_per_lot": 4000, "lot_comp_max_lots": 0}
+_qty = lambda t: (t.get("qty") if isinstance(t, dict) else getattr(t, "qty", None))
+_key = lambda t: ((t.get("entry_ts") if isinstance(t, dict) else t.entry_ts), _qty(t), round(LCM._trade_net(t) or 0, 2))
+_set_cutover("2025-03-31")                                    # whole range before the cutover → ONE uninterrupted run
+with audit_muted():
+    one = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 3), dt=date(2025, 2, 27),
+                                config={**_eq, "data_source": "recorded"}, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
+_set_cutover("2025-02-17")                                    # same range in two parts: Dhan 3–14 Feb, recorded 17–27 Feb
+with audit_muted():
+    two = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 3), dt=date(2025, 2, 27),
+                                config={**_eq, "data_source": "recorded"}, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
+_late = [t for t in one.get("trades") or [] if _ds(t) >= "2025-02-17"]
+_base_q = min((_qty(t) for t in one.get("trades") or [] if _ds(t) < "2025-02-06"), default=None)
+check("(equity sizing has moved the lots by the second part, so the test can tell)",
+      _late and _base_q and any(_qty(t) != _base_q for t in _late), (_base_q, sorted({_qty(t) for t in _late})))
+check("equity sizing carries across the seam: the two-part run's trades (entry, qty, net) equal the one-run's",
+      two.get("summary", {}).get("dhan_segment") and sorted(map(_key, two["trades"])) == sorted(map(_key, one["trades"])),
+      (two.get("reason"), len(two.get("trades") or []), len(one.get("trades") or []),
+       [k for k in sorted(map(_key, two.get("trades") or [])) if k not in set(map(_key, one.get("trades") or []))][:3]))
+check("max drawdown is the whole stretch's (equals the one-run's), not the worst part's",
+      abs(float(two["summary"]["max_drawdown"]) - float(one["summary"]["max_drawdown"])) < 0.01,
+      (two["summary"].get("max_drawdown"), one["summary"].get("max_drawdown")))
+check("the saved config carries no internal anchor", "lot_comp_anchor" not in (two.get("config") or {}), two.get("config"))
+check("the resume hand-off is cleared after the run", LCM.RESUME.get() is None)
+_m = QW._merge_block_results([
+    {"trades": [{"entry_ts": 1, "exit_ts": 2, "net_pnl": 100.0}, {"entry_ts": 3, "exit_ts": 4, "net_pnl": -60.0}],
+     "summary": {"total_trades": 2, "wins": 1, "losses": 1, "max_drawdown": -60.0}},
+    {"trades": [{"entry_ts": 5, "exit_ts": 6, "net_pnl": -50.0}, {"entry_ts": 7, "exit_ts": 8, "net_pnl": 10.0}],
+     "summary": {"total_trades": 2, "wins": 1, "losses": 1, "max_drawdown": -50.0}}])
+check("negative-sign runners: −60 and −50 in two parts → −110 over the stretch (was max(−60, −50) = −50)",
+      _m["summary"]["max_drawdown"] == -110.0, _m["summary"]["max_drawdown"])
+_m = QW._merge_block_results([
+    {"trades": [{"entry_ts": 1, "exit_ts": 2, "net_pnl": -40.0}], "summary": {"total_trades": 1, "max_drawdown": 40.0}},
+    {"trades": [{"entry_ts": 3, "exit_ts": 4, "net_pnl": -30.0}], "summary": {"total_trades": 1, "max_drawdown": 30.0}}])
+check("positive-sign runners: 40 and 30 in two parts → 70 over the stretch", _m["summary"]["max_drawdown"] == 70.0,
+      _m["summary"]["max_drawdown"])
+# the compounder alone: resumed == uninterrupted (equity + hard DD guard + tax across an FY end)
+_D = lambda m, d: date(2025, m, d)
+_cfg = {"lot_comp_mode": "equity", "lot_comp_capital_per_lot": 1000, "lot_comp_dd_limit_pct": 5, "lot_comp_tax_pct": 30}
+_tr = [{"entry_ts": 0, "exit_ts": int(datetime(2025, m, d, 15, 0, tzinfo=IST).timestamp()), "net_pnl": v}
+       for (m, d, v) in [(3, 3, 3000.0), (3, 10, -900.0), (3, 20, 2500.0), (4, 2, -1200.0), (4, 9, 4000.0), (4, 16, -700.0)]]
+_days = [_D(3, 3) + timedelta(days=i) for i in range(50) if (_D(3, 3) + timedelta(days=i)).weekday() < 5]
+_cut = _D(3, 28)
+full = LCM.LotCompounder(_cfg, _days[0], 10)
+_want = [full.begin_day(d, [t for t in _tr if LCM._trade_exit_day(t) < d]) for d in _days]
+first = [d for d in _days if d < _cut]
+tok = LCM.RESUME.set({"anchor": _days[0].isoformat(), "days": [x.isoformat() for x in first],
+                      "trades": [t for t in _tr if LCM._trade_exit_day(t) < _cut]})
+try:
+    part = LCM.LotCompounder(_cfg, _cut, 10)
+finally:
+    LCM.RESUME.reset(tok)
+_got = [part.begin_day(d, [t for t in _tr if _cut <= LCM._trade_exit_day(t) < d]) for d in _days if d >= _cut]
+check("a resumed compounder sizes every later day like the uninterrupted one (equity, DD guard, FY tax)",
+      _got == _want[len(first):] and abs(part.tax_paid - full.tax_paid) < 1e-6
+      and part.diag()["dd_guard"]["events"] == full.diag()["dd_guard"]["events"],
+      (_got, _want[len(first):], part.tax_paid, full.tax_paid))
+check("…and the test really crosses a guard event and a tax settlement",
+      full.diag()["dd_guard"]["events"] and full.tax_paid > 0, (full.diag()["dd_guard"], full.tax_paid))
+check("with no resume hand-off the compounder is unchanged (starts from base)",
+      LCM.LotCompounder(_cfg, _cut, 10).begin_day(_cut, []) == 10)
 
 print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")
 if FAILS:
