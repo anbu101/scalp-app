@@ -80,15 +80,23 @@ def _drop_partial_days(pack) -> list:
             except Exception:
                 pass
             bad = [r[0] for r in c.execute("SELECT day FROM day_status WHERE COALESCE(quality,'') <> 'clean' ORDER BY day")]
+            graded = {r[0] for r in c.execute("SELECT day FROM day_status")}
         finally:
             c.close()
     except Exception:
         return []
-    if not bad:
-        return []
     ist = _tz(_td(hours=5, minutes=30))
     p = _sq.connect(pack)
     try:
+        # ── CAPTURE_IMPORT_20261212 ── (DEF-155) a post-cutover day with option rows but no
+        # day_status was never graded (14 Oct 2026: one replay-filled contract) and was traded
+        # as if whole; it is partial too.
+        _cut = int(_dt(_RD.CUTOVER.year, _RD.CUTOVER.month, _RD.CUTOVER.day, tzinfo=ist).timestamp())
+        bad = sorted(set(bad) | {r[0] for r in p.execute(
+            "SELECT DISTINCT date(ts,'unixepoch','+5 hours','+30 minutes') FROM backtest_candles_1m "
+            "WHERE instrument_type IN ('CE','PE') AND ts>=?", (_cut,)) if r[0] not in graded})
+        if not bad:
+            return []
         for d in bad:
             y, mth, dd = (int(x) for x in d.split("-"))
             ds = int(_dt(y, mth, dd, tzinfo=ist).timestamp())
