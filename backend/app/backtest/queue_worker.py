@@ -60,6 +60,25 @@ DB_OVERRIDE: "_cv.ContextVar" = _cv.ContextVar("backtest_db_override", default=N
 # (RECORDED_MAX_DAYS = 120 until then — RECORDED_SOURCE_20261031)
 
 
+# ── RECORDED_PACK_FAST_20261212 ── the pack is NIFTY only and indexed on
+# (underlying, instrument_type, ts); a query without underlying scans the whole
+# pack (1.1 GB for Sep–Dec 2026: 16 s per skipped day, 30 s per DISTINCT-date pass,
+# ~5 minutes before the first recorded block ran). Every pack query names it.
+_OPT_DAY = ("SELECT 1 FROM backtest_candles_1m WHERE underlying='NIFTY' AND instrument_type IN ('CE','PE') "
+            "AND ts>=? AND ts<? LIMIT 1")
+
+
+def _ist_day_start(d_iso: str) -> int:
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    y, m, d = (int(x) for x in str(d_iso)[:10].split("-"))
+    return int(_dt(y, m, d, tzinfo=_tz(_td(hours=5, minutes=30))).timestamp())
+
+
+def _has_options(p, d_iso: str) -> bool:
+    ds = _ist_day_start(d_iso)
+    return p.execute(_OPT_DAY, (ds, ds + 86400)).fetchone() is not None
+
+
 def _drop_partial_days(pack) -> list:
     """── RECORDED_SKIP_PARTIAL_20261031 ── days the recorder graded anything but
     'clean' held only part of the chain (5–54 % of contracts in mid-October):
@@ -68,7 +87,7 @@ def _drop_partial_days(pack) -> list:
     same strike on 26 Oct). Their option rows are removed from the pack, so
     every runner skips those days (spot stays, for indicator warm-up)."""
     import sqlite3 as _sq
-    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    from datetime import timedelta as _td
     try:
         from app.recorder import rec_db as _RD
         if not _RD.db_path().exists():
@@ -86,22 +105,27 @@ def _drop_partial_days(pack) -> list:
             c.close()
     except Exception:
         return []
-    ist = _tz(_td(hours=5, minutes=30))
     p = _sq.connect(pack)
     try:
         # ── CAPTURE_IMPORT_20261212 ── (DEF-155) a post-cutover day with option rows but no
         # day_status was never graded (14 Oct 2026: one replay-filled contract) and was traded
         # as if whole; it is partial too.
-        _cut = int(_dt(_RD.CUTOVER.year, _RD.CUTOVER.month, _RD.CUTOVER.day, tzinfo=ist).timestamp())
-        bad = sorted(set(bad) | {r[0] for r in p.execute(
-            "SELECT DISTINCT date(ts,'unixepoch','+5 hours','+30 minutes') FROM backtest_candles_1m "
-            "WHERE instrument_type IN ('CE','PE') AND ts>=?", (_cut,)) if r[0] not in graded})
+        # ── RECORDED_PACK_FAST_20261212 ── one indexed probe per calendar day instead of a DISTINCT scan
+        _last = max([r[0] for r in (p.execute("SELECT MAX(ts) FROM backtest_candles_1m WHERE underlying='NIFTY' "
+                                              "AND instrument_type=?", (k,)).fetchone() for k in ("CE", "PE"))
+                     if r[0] is not None] or [0])
+        _x = _RD.CUTOVER
+        while _ist_day_start(_x.isoformat()) <= _last:
+            if _x.isoformat() not in graded and _has_options(p, _x.isoformat()):
+                bad.append(_x.isoformat())
+            _x += _td(days=1)
+        bad = sorted(set(bad))
         if not bad:
             return []
         for d in bad:
-            y, mth, dd = (int(x) for x in d.split("-"))
-            ds = int(_dt(y, mth, dd, tzinfo=ist).timestamp())
-            p.execute("DELETE FROM backtest_candles_1m WHERE instrument_type IN ('CE','PE') AND ts>=? AND ts<?", (ds, ds + 86400))
+            ds = _ist_day_start(d)
+            p.execute("DELETE FROM backtest_candles_1m WHERE underlying='NIFTY' AND instrument_type IN ('CE','PE') "
+                      "AND ts>=? AND ts<?", (ds, ds + 86400))   # ── RECORDED_PACK_FAST_20261212 ── indexed
         p.commit()
     finally:
         p.close()
@@ -113,14 +137,12 @@ def _usable_blocks(pack, d0, d1, sessions) -> list:
     [d0, d1] whose option data is in the pack (after partial days were dropped)."""
     import sqlite3 as _sq
     from datetime import date as _date
+    days = [x for x in sessions if d0.isoformat() <= x <= d1.isoformat()]
     p = _sq.connect(pack)
     try:
-        have = {r[0] for r in p.execute(
-            "SELECT DISTINCT date(ts,'unixepoch','+5 hours','+30 minutes') FROM backtest_candles_1m "
-            "WHERE instrument_type IN ('CE','PE')")}
+        have = {x for x in days if _has_options(p, x)}   # ── RECORDED_PACK_FAST_20261212 ── indexed probe per session
     finally:
         p.close()
-    days = [x for x in sessions if d0.isoformat() <= x <= d1.isoformat()]
     blocks, cur = [], []
     for x in days:
         if x in have:

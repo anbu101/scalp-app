@@ -224,7 +224,7 @@ Not suites (left out): `backend/app/test_selector.py` (a scratch print of pick_s
 | `backend/app/recon/test_recon_value.py` | script | 879fb7eb6447 | — |
 | `backend/app/recorder/test_capture_import.py` | script | 869c9383d1e6 | TC-REC-0137…0153 |
 | `backend/app/recorder/test_recorder.py` | script | 9427b4343f36 | TC-REC-0131…0136 |
-| `backend/app/recorder/test_seam.py` | script | fea6ab766bb2 | — |
+| `backend/app/recorder/test_seam.py` | script | f00e106e3f05 | — |
 | `backend/app/risk/test_live_sizer.py` | script | a772693b22c0 | — |
 | `backend/app/risk/test_off_quiet.py` | script | e26d17ad194c | — |
 | `backend/app/services/test_relay_recovery.py` | script | 69df674dccc3 | — |

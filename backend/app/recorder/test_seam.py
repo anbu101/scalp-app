@@ -1,4 +1,4 @@
-# backend/app/recorder/test_seam.py — ── SEAM_CHECK_20261031 ── ── RECORDED_SOURCE_20261031 ── ── RECORDED_SKIP_PARTIAL_20261031 ── ── RECORDED_BLOCKS_20261031 ──
+# backend/app/recorder/test_seam.py — ── SEAM_CHECK_20261031 ── ── RECORDED_SOURCE_20261031 ── ── RECORDED_PACK_FAST_20261212 ── ── RECORDED_SKIP_PARTIAL_20261031 ── ── RECORDED_BLOCKS_20261031 ──
 #   cd backend && PYTHONPATH=$PWD python3 app/recorder/test_seam.py
 import json
 import os
@@ -286,6 +286,31 @@ check("…and the test really crosses a guard event and a tax settlement",
       full.diag()["dd_guard"]["events"] and full.tax_paid > 0, (full.diag()["dd_guard"], full.tax_paid))
 check("with no resume hand-off the compounder is unchanged (starts from base)",
       LCM.LotCompounder(_cfg, _cut, 10).begin_day(_cut, []) == 10)
+
+print("── 9. RECORDED_PACK_FAST_20261212: every pack query uses the index")
+import inspect as _insp                                         # noqa: E402
+import re as _re                                                # noqa: E402
+from app.parity.parity_core import build_pack as _bp            # noqa: E402
+_pk, _ = _bp(date(2025, 2, 27), d_from=date(2025, 2, 3))
+try:
+    _pc = sqlite3.connect(_pk)
+    _plan = " | ".join(r[3] for r in _pc.execute("EXPLAIN QUERY PLAN " + QW._OPT_DAY, (0, 1)))
+    _dplan = " | ".join(r[3] for r in _pc.execute(
+        "EXPLAIN QUERY PLAN DELETE FROM backtest_candles_1m WHERE underlying='NIFTY' AND instrument_type IN ('CE','PE') "
+        "AND ts>=? AND ts<?", (0, 1)))
+    _pc.close()
+finally:
+    os.unlink(_pk)
+check("the per-day option probe SEARCHes the (underlying, type, ts) index", "SEARCH" in _plan and "SCAN" not in _plan, _plan)
+check("the partial-day DELETE SEARCHes it too", "SEARCH" in _dplan and "SCAN" not in _dplan, _dplan)
+_src = _insp.getsource(QW._drop_partial_days) + _insp.getsource(QW._usable_blocks)
+_stmts = [m.group(0) for m in _re.finditer(r'"(?:SELECT|DELETE)[^"]*backtest_candles_1m[^"]*"(?:\s*"[^"]*")*', _src)]
+check("no pack query in _drop_partial_days / _usable_blocks leaves out underlying (a full-pack scan)",
+      all("underlying='NIFTY'" in x for x in _stmts), [x for x in _stmts if "underlying='NIFTY'" not in x])
+with audit_muted():
+    _r9 = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 3), dt=date(2025, 2, 27),
+                                config=cfg, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
+check("…and a recorded run still finds its blocks", not _r9.get("aborted") and _r9["summary"].get("recorded_blocks"), _r9.get("reason"))
 
 print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")
 if FAILS:
