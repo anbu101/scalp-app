@@ -813,6 +813,10 @@ DEFAULT_STRATEGY_CONFIGS = {
     #    overnight has NO stop — the wing is the only backstop. SL 40/60/100%,
     #    TP 90%, daily stops and trade caps were tested under SELL in Bible
     #    Edition 2 and rejected (VET_SELL_SEAL_20261016).
+    #    ── VET_ED31_20261213 ── Edition 3.1 (13 Dec 2026) adopts a cap of 2 entries a
+    #    day and no new entry from 14:30: 2020-01-01..2026-12-11 at 10 lots
+    #    ₹113.5L / max DD ₹4.46L vs the Edition 3 seal ₹129.2L / ₹7.19L
+    #    (TD-207). The signal, the strikes and the wing are unchanged.
     "VET_V1": {
         "trade_execution_mode": "PAPER",
         "underlying": "NIFTY",
@@ -854,7 +858,7 @@ DEFAULT_STRATEGY_CONFIGS = {
         # ── session / lifecycle ──
         "eod_square": False,        # True = intraday, False = carry overnight   ── VET_SELL_SEAL_20261016 ── (was True)
         "session_start": "09:15",
-        "entry_cutoff": "15:00",
+        "entry_cutoff": "14:30",    # ── VET_ED31_20261213 ── (was 15:00; Bible Ed. 3.1, 13 Dec: no new entry from 14:30, a FLIP after it is exit-only)
         "exit_time": "15:15",
         "rollover_enabled": False,
 
@@ -862,7 +866,7 @@ DEFAULT_STRATEGY_CONFIGS = {
         "sl_pct": 0,
         "tp_pct": 0,
         "daily_mtm_cap": 0,
-        "max_trades_per_day": 0,
+        "max_trades_per_day": 2,    # ── VET_ED31_20261213 ── (was 0; Bible Ed. 3.1: the opening entry + one flip, a 2nd flip exits and stays flat till the next session)
 
         # ── selection filters (0 = off) ──
         "premium_min": 0,

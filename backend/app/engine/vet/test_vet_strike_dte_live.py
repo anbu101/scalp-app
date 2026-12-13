@@ -16,6 +16,8 @@
 #                same keys → None; degraded / failed / non-dict reads change nothing
 #   TC-VET-0388  live default: strategy_loader VET_V1 has atm_offset_by_dte {"0": 0, "4+": -3}
 #                (Suggested) and a ₹4 wing since VET_DEFAULTS_ED3_20261210; atm_offset -1
+#   TC-VET-0402  live default: max_trades_per_day 2 and entry_cutoff 14:30 since VET_ED31_20261213
+#                (Bible Ed. 3.1, 13 Dec 2026), flip guard still ON
 #
 # Run from backend/:  python app/engine/vet/test_vet_strike_dte_live.py
 
@@ -167,6 +169,10 @@ from app.config.strategy_loader import DEFAULT_STRATEGY_CONFIGS as _D  # noqa: E
 chk("TC-VET-0388 VET_V1 default is Suggested (0:0, 4+:-3) with atm_offset -1 and a ₹4 wing",
     _D["VET_V1"].get("atm_offset_by_dte") == SUGGESTED and _D["VET_V1"].get("atm_offset") == -1
     and float(_D["VET_V1"].get("hedge_max_premium")) == 4.0 and _D["VET_V1"].get("hedge_enabled") is True)
+# ── VET_ED31_20261213 ──
+chk("TC-VET-0402 VET_V1 default caps entries at 2 a day and takes no new entry from 14:30 (Edition 3.1), guard ON",
+    int(_D["VET_V1"].get("max_trades_per_day") or 0) == 2 and _D["VET_V1"].get("entry_cutoff") == "14:30"
+    and _D["VET_V1"].get("flip_guard_enabled") is True and _D["VET_V1"].get("atm_offset_by_dte") == SUGGESTED)
 
 if F:
     print(f"\n{F} of {N[0]} FAILED")

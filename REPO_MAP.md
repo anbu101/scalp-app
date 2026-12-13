@@ -6,9 +6,9 @@ Open the file named here first. Line numbers are hints: `grep -n` to confirm, th
 ## Strategies — live · backtest · SL/ST/BT lines · panel (F/strategies/<id>/) · test suites
 Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core = fleet-wide live changes cover it.
 - **Icarus IC_V2** (+Indica IC_V1) (+Icefield IC_V4) core — E/ic/ (ic_group_manager, ic_live_core, ic_runtime) · B/ic/backtest_ic_runner.py QW:483 · SL:496–562 ST:3114–3381 BT:4540–4808 · ICPanel.jsx · tests E/ic 20, B/ic 6
-- **Timberwolf TMA_V2** core — E/tma2/ (tma2_live_core, tma2_selection_loop, tma2_trade_manager) · B/tma/backtest_tma_v2_runner.py QW:439 · SL:880–915 ST:2728–2914 BT:4067–4326 · TMA2Panel.jsx · tests E/tma2 10, B/tma 6
-- **Tigris TSG_V1** core — E/tsg/ (tsg_live_core, tsg_manager, tsg_runtime) · B/tsg/backtest_tsg_runner.py QW:454 · SL:923–944 ST:3016–3112 BT:4809–4872 · TSGV1Panel.jsx A/tsg_v1_state_routes.py · tests E/tsg 5, B/tsg 1
-- **Velvet VET_V1** core — E/vet/ (vet_live_core, vet_manager, vet_selection_loop) · B/vet/backtest_vet_runner.py QW:646 · SL:816–878 ST:2572–2727 BT:5588–5696 · VETPanel.jsx · tests E/vet 14, B/vet 14
+- **Timberwolf TMA_V2** core — E/tma2/ (tma2_live_core, tma2_selection_loop, tma2_trade_manager) · B/tma/backtest_tma_v2_runner.py QW:439 · SL:884–919 ST:2728–2914 BT:4067–4326 · TMA2Panel.jsx · tests E/tma2 10, B/tma 6
+- **Tigris TSG_V1** core — E/tsg/ (tsg_live_core, tsg_manager, tsg_runtime) · B/tsg/backtest_tsg_runner.py QW:454 · SL:927–948 ST:3016–3112 BT:4809–4872 · TSGV1Panel.jsx A/tsg_v1_state_routes.py · tests E/tsg 5, B/tsg 1
+- **Velvet VET_V1** core — E/vet/ (vet_live_core, vet_manager, vet_selection_loop) · B/vet/backtest_vet_runner.py QW:646 · SL:820–882 ST:2572–2727 BT:5588–5696 · VETPanel.jsx · tests E/vet 14, B/vet 14
 - **Ember EMC_V1** — E/emc/ · B/emc/backtest_emc_runner.py QW:563 · SL:753–784 ST:2534–2571 BT:5086–5220 · EMCPanel.jsx · tests E/emc 1, B/emc 1
 - **Tripwire LVB_V1** — E/lvb/ · SL:789–791 ST:2519–2533 · F/pages/LevelBreak.jsx A/lvb_routes.py · tests E/lvb 1
 - **Outrider ORB_V1** — E/orb/ · B/orb/backtest_orb_runner.py QW:593 · SL:710–738 ST:2478–2518 BT:5355–5437 · ORBPanel.jsx · tests E/orb 2, B/orb 1

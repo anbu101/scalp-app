@@ -255,11 +255,11 @@ const DEFAULT_VET_CONFIG = {
   trend_len: 36,
   atm_offset: -1,
   atm_offset_by_dte: { "0": 0, "4+": -3 },   // ── VET_DEFAULTS_ED3_20261210 ── Suggested is the default (was {} = off)
-  entry_cutoff: "15:00",
+  entry_cutoff: "14:30",   // ── VET_ED31_20261213 ── (was 15:00; Bible Ed. 3.1, 13 Dec)
   exit_time: "15:15",
   sl_pct: 0,
   tp_pct: 0,
-  max_trades_per_day: 0,
+  max_trades_per_day: 2,   // ── VET_ED31_20261213 ── (was 0; Bible Ed. 3.1: the opening entry + one flip)
   quantity: { lot_size: 65, lots: 10 },
   dte_lot_mult: {},   // ── VET_DTE_LIVE_20261005 ── off
   // ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163)
@@ -2621,7 +2621,7 @@ function AdminSettings() {
                     </div>
                   )}
                 </Field>
-                <Field label="Entry Cutoff" helper="New entries only. A FLIP after cutoff degrades to exit-only (backtest parity) — the book ends the window flat or holding, never freshly entered.">
+                <Field label="Entry Cutoff" helper="Default 14:30 (Bible Edition 3.1, 13 Dec 2026; was 15:00). New entries only: a FLIP after the cutoff degrades to exit-only (backtest parity) — the book ends the day flat or holding, never freshly entered. Study 2020 – Dec 2026 at 10 lots, with the cap of 2 below: 14:30 gives ₹113.5L / max DD ₹4.46L against ₹111.3L / ₹4.46L at 15:00; 13:00 or earlier costs net.">
                   <Input value={vetConfig.entry_cutoff}
                     onChange={(e) => updateVET(["entry_cutoff"], e.target.value)}
                     style={{ maxWidth: 90 }} />
@@ -2631,7 +2631,7 @@ function AdminSettings() {
                     onChange={(e) => updateVET(["exit_time"], e.target.value)}
                     style={{ maxWidth: 90 }} />
                 </Field>
-                <Field label="Lots" helper="NIFTY lot 65. The sealed study is at 10 lots — plan for ≈ ₹8L drawdown and a ≈ −₹2.9L worst month at 10 lots (abandonment stop ≈ ₹10L) and scale to the drawdown you can hold, not the net you'd like.">
+                <Field label="Lots" helper="NIFTY lot 65. The Edition 3.1 study is at 10 lots — plan for ≈ ₹6L drawdown and a ≈ −₹2L worst month at 10 lots (abandonment ≈ ₹7.5L; the backtest's worst was ₹4.46L / −₹1.9L) and scale to the drawdown you can hold, not the net you'd like.">
                   <Input type="number" min="1" value={vetConfig.quantity.lots}
                     onChange={(e) => updateVET(["quantity", "lots"], Math.max(1, Number(e.target.value)))}
                     style={{ maxWidth: 90 }} />
@@ -2640,7 +2640,7 @@ function AdminSettings() {
                 <Field label="DTE × lots (0 = skip day)" helper={"VET trades the front weekly only and never rolls live, so this is the same DTE the Backtest knob buckets by (backtest DTE 5 = rolls, which live never takes). Skip day = no NEW entries; an open or carried position is still managed to its exit and a FLIP becomes exit-only. Carried positions always close at the size they opened. " + DTE_HELP}>
                   <DteMultInput value={vetConfig.dte_lot_mult} onCommit={(o) => updateVET(["dte_lot_mult"], o)} style={{ maxWidth: 220 }} />
                 </Field>
-                <Field label="Max Trades/Day" helper="0 = unlimited. One position is open at a time regardless.">
+                <Field label="Max Trades/Day" helper="Default 2 (Bible Edition 3.1, 13 Dec 2026; was 0 = unlimited): the opening entry plus one flip; a second flip in the day exits and stays flat until the next session. Counts every entry (open-state resume, signal, flip); one position is open at a time regardless. Study 2020 – Dec 2026 at 10 lots: cap 2 ₹111.3L / max DD ₹4.46L vs no cap ₹129.2L / ₹7.19L — days with 3+ entries lost money over the whole history. Needs the flip guard ON (guard off with the cap: ₹85L / ₹6.3L). Caps of 3 or 4 do nothing for drawdown.">
                   <Input type="number" min="0" value={vetConfig.max_trades_per_day}
                     onChange={(e) => updateVET(["max_trades_per_day"], Math.max(0, Number(e.target.value)))}
                     style={{ maxWidth: 100 }} />
@@ -2715,12 +2715,12 @@ function AdminSettings() {
                     style={{ maxWidth: 90 }} />
                 </Field>
               </Group>
-              {/* ── VET_SELL_SEAL_20261016 ── Bible Edition 2: one sealed config */}
+              {/* ── VET_SELL_SEAL_20261016 ── one sealed config · ── VET_ED31_20261213 ── Edition 3.1 text */}
               <Group title="Sealed configuration (reference)">
                 <div style={{ fontSize: 12.5, lineHeight: 1.55, opacity: 0.85 }}>
-                  <div><b>NIFTY Sell Positional + Wing</b> — SELL · POSITIONAL · trend 36 · ATM −1 · wing ≤₹3 · SL/TP 0 · no daily stop · no trade cap &nbsp;(net ₹96.9L · max DD ₹6.98L · plan ≈ ₹8L at 10 lots) ← defaults</div>
-                  <div style={{ marginTop: 4 }}>57% of the study's wings were model-priced; live buys only real wings, so it takes fewer entries than the backtest at a ₹3 cap.</div>
-                  <div style={{ marginTop: 4 }}>Retired: NIFTY Buy A, NIFTY Buy B, DIXON Monthly Buy (option buying is not used). Full doctrine, worked trades and limitations: <i>VET_V1_Strategy_Bible.pdf</i> (Edition 2).</div>
+                  <div><b>NIFTY Sell Positional + Wing, Edition 3.1</b> — SELL · POSITIONAL · trend 36 · ATM −1 with 0:0, 4+:−3 by days to expiry · wing ≤₹4 · flip guard 09:25–11:00 · cap 2 entries/day · no new entry from 14:30 · SL/TP 0 · no daily stop &nbsp;(2020-01-01 → 2026-12-11 at 10 lots: net ₹113.5L · max DD ₹4.46L · plan ≈ ₹6L) ← defaults</div>
+                  <div style={{ marginTop: 4 }}>Edition 3 (no cap, 15:00 cutoff) on the same span: ₹129.2L / max DD ₹7.19L; Edition 2 base ₹91.8L / ₹6.69L. About half the study's wings were model-priced; live buys only real wings, so it takes fewer entries than the backtest at a ₹4 cap.</div>
+                  <div style={{ marginTop: 4 }}>Retired: NIFTY Buy A, NIFTY Buy B, DIXON Monthly Buy (option buying is not used). Full doctrine, worked trades and limitations: <i>VET_V1_Strategy_Bible_Ed3</i> PDF; the Edition 3.1 defaults and the study table are in the QA Register (TD-207, 13 Dec 2026).</div>
                 </div>
               </Group>
               {/* ── VET_V1 END ── */}
