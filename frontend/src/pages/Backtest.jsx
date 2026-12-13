@@ -753,6 +753,11 @@ export function describeConfig(cfg) {
     add("Entries", `first ${cfg.entry_days} trading days after expiry @ ${cfg.entry_time || "09:18"}`);
     add("Loss check", `${cfg.check_time} daily — close every leg in loss`);
     add("Expiry close", `all legs @ ${cfg.expiry_exit_time || cfg.check_time}`);
+    // ── IC3_HEDGED_20261213 ── Edition 1 rules, shown only when on
+    if (Number(cfg.wing_max) > 0) add("Wing", `≤ ₹${cfg.wing_max} with each short`);
+    if (Number(cfg.loss_buf_pct) > 0) add("Cushion", `check closes only > +${cfg.loss_buf_pct}%`);
+    if (Number(cfg.reentry_days) > 0) add("Re-entry", `lost side sold again, cycle days 2–${cfg.reentry_days}`);
+    if (Number(cfg.trail_pct) > 0) add("Trail", `stop → entry after −${cfg.trail_pct}%`);
   }
   if (Array.isArray(cfg.legs)) {
     cfg.legs.filter((l) => Number(l.lots) > 0).forEach((l) => {
@@ -1303,10 +1308,18 @@ function loadEmcParams() {
 // ── EMC_V1_20261011 END ──
 // ── IC3_BACKTEST_20261205 BEGIN ── IC_V3 ("Ionic"), backtest only. Own LS key.
 const IC3_LS_KEY = "scalp_backtest_ic3";
-const IC3_DEFAULTS = { entryTime: "09:18", checkTime: "15:15", expiryExitTime: "15:15", entryDays: 3,
-  ceCap: 85, ceLots: 24, ceSl: 120, peCap: 85, peLots: 24, peSl: 120, slMode: "pct" };
+// ── IC3_HEDGED_20261213 ── Edition 1 (IC_V3_Ionic_Bible_Ed1, 13 Dec 2026) is the default for a
+// fresh form; a saved form keeps its values and gets the four new rules OFF (0) so it means what it did.
+const IC3_EDITION1 = { entryTime: "09:18", checkTime: "14:30", expiryExitTime: "15:15", entryDays: 1,
+  ceCap: 85, ceLots: 10, ceSl: 100, peCap: 85, peLots: 10, peSl: 100, slMode: "pct",
+  wingMax: 4, lossBuf: 20, reentryDays: 2, trailPct: 80 };
+const IC3_DEFAULTS = { ...IC3_EDITION1 };
+const IC3_NEW_OFF = { wingMax: 0, lossBuf: 0, reentryDays: 0, trailPct: 0 };
 function loadIc3Params() {
-  try { return { ...IC3_DEFAULTS, ...(JSON.parse(localStorage.getItem(IC3_LS_KEY)) || {}) }; } catch { return { ...IC3_DEFAULTS }; }
+  try {
+    const saved = JSON.parse(localStorage.getItem(IC3_LS_KEY));
+    return saved ? { ...IC3_DEFAULTS, ...IC3_NEW_OFF, ...saved } : { ...IC3_DEFAULTS };
+  } catch { return { ...IC3_DEFAULTS }; }
 }
 // ── IC3_BACKTEST_20261205 END ──
 // ── ORB_V1_UI_20260903 BEGIN ── static ORB breakout (ORB_V1). Own LS key.
@@ -2352,6 +2365,11 @@ export default function Backtest() {
         expiry_exit_time: ic3.expiryExitTime || ic3.checkTime,
         entry_days: Math.max(1, Number(ic3.entryDays) || 3),
         legs: [leg("L1", "CE", ic3.ceCap, ic3.ceLots, ic3.ceSl), leg("L2", "PE", ic3.peCap, ic3.peLots, ic3.peSl)],
+        // ── IC3_HEDGED_20261213 ── Edition 1 keys only when on: an older saved config stays byte-identical
+        ...(Number(ic3.wingMax) > 0 ? { wing_max: Number(ic3.wingMax) } : {}),
+        ...(Number(ic3.lossBuf) > 0 ? { loss_buf_pct: Number(ic3.lossBuf) } : {}),
+        ...(Number(ic3.reentryDays) > 0 ? { reentry_days: Number(ic3.reentryDays) } : {}),
+        ...(Number(ic3.trailPct) > 0 ? { trail_pct: Number(ic3.trailPct) } : {}),
       };
     }
     if (sid === "EMC_V1") {
@@ -3329,7 +3347,7 @@ export default function Backtest() {
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
         <p style={{ margin: "4px 0 16px", fontSize: 12, color: colors.text.muted }}>
             { isIC3   /* ── IC3_BACKTEST_20261205 ── */
-            ? `IC_V3 · NIFTY · SHORT STRANGLE BUILT OVER THE CYCLE (backtest only) · sell CE ≤₹${ic3.ceCap} + PE ≤₹${ic3.peCap} at ${ic3.entryTime} on the first ${ic3.entryDays} trading days after expiry · SL +${ic3.ceSl}${ic3.slMode === "pts" ? " pts" : "%"} · ${ic3.checkTime} daily: close every leg in loss · expiry day: close all at ${ic3.expiryExitTime}`
+            ? `IC_V3 · NIFTY · SHORT STRANGLE${Number(ic3.wingMax) > 0 ? ` + ₹${ic3.wingMax} WINGS` : ""} (backtest only) · sell CE ≤₹${ic3.ceCap} + PE ≤₹${ic3.peCap} at ${ic3.entryTime} on the first ${ic3.entryDays} trading day${Number(ic3.entryDays) === 1 ? "" : "s"} after expiry · SL +${ic3.ceSl}${ic3.slMode === "pts" ? " pts" : "%"}${Number(ic3.trailPct) > 0 ? ` (→ entry after −${ic3.trailPct}%)` : ""} · ${ic3.checkTime} daily: close ${Number(ic3.lossBuf) > 0 ? `a leg more than ${ic3.lossBuf}% above its entry` : "every leg in loss"}${Number(ic3.reentryDays) > 0 ? ` · a side lost on day 1 is sold again on day${Number(ic3.reentryDays) > 2 ? `s 2–${ic3.reentryDays}` : " 2"}` : ""} · expiry day: close all at ${ic3.expiryExitTime}`   /* ── IC3_HEDGED_20261213 ── */
             : isEMC   /* ── EMC_V1_20261011 ── */
             ? `EMC_V1${emcLeg === "SELL" ? ` · SELL ${emcHedgeOn ? `+ wing ≤₹${emcHedgeMax}` : "(naked)"} — up sells PE, down sells CE` : ""} · NIFTY spot ${emcSpotTf}m EMA${emcFast}/${emcSlow} cross (candle close) → weekly ${emcDir === "BOTH" ? "CE/PE" : emcDir} ₹${emcSelMin}–₹${emcSelMax} (${emcSelPick}) → bought on its own ${emcOptTf}m EMA${emcFast}/${emcSlow} alignment (${emcOptCheck === "intrabar" ? "intrabar" : "candle close"}) · SL ${Number(emcSl) > 0 ? emcSl : "off"} / TP ${Number(emcTp) > 0 ? emcTp : "off"} pts${emcTrailOn ? ` · trail ${emcTrailGap}` : ""}${emcXover ? " · opposite-cross exit" : ""}${emcGapCross ? "" : " · gap crosses ignored"}${emcSkipFrom && emcSkipTo ? ` · no arming ${emcSkipFrom}–${emcSkipTo}` : ""} · entries < ${emcCutoff} · ${emcCarry ? "carry overnight (EOD only on expiry day)" : `EOD ${emcEod}`}`
             : isVET
@@ -5215,6 +5233,15 @@ export default function Backtest() {
                   </select>
                 </Field>
               </div>
+              {/* ── IC3_HEDGED_20261213 BEGIN ── Edition 1 rules (0 = off) */}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: spacing.md, marginBottom: spacing.md, alignItems: "flex-end" }}>
+                <Field label="Wing ≤ ₹ (0 = none)"><input type="number" min="0" step="0.5" style={inputStyle} value={ic3.wingMax} onChange={(e) => setIc3F("wingMax", Number(e.target.value))} title="W. With each short, buy the same-side strike whose premium is the dearest at or under this, further from the market; sold the minute the short closes. Margin hedge, not profit. The corpus holds about ten strikes a side: a wing beyond them is priced from the chain (SYN- symbol); live buys a real strike." /></Field>
+                <Field label="Loss cushion % (0 = any loss)"><input type="number" min="0" style={inputStyle} value={ic3.lossBuf} onChange={(e) => setIc3F("lossBuf", Number(e.target.value))} title="C. The daily check closes a short only when it is more than this % above its own entry; a smaller loser carries overnight with its stop live." /></Field>
+                <Field label="Re-entry to cycle day (0 = off)"><input type="number" min="0" max="5" style={inputStyle} value={ic3.reentryDays} onChange={(e) => setIc3F("reentryDays", Number(e.target.value))} title="R. A side closed in loss (stop or check) on cycle day 1 is sold again at the entry time on cycle days 2 up to this day: the dearest strike ≤ cap again, with its wing, stop, cushion and trail. Once per side per cycle; the other side is never touched. 2 = day 2 only." /></Field>
+                <Field label="Trail % (0 = off)"><input type="number" min="0" max="100" style={inputStyle} value={ic3.trailPct} onChange={(e) => setIc3F("trailPct", Number(e.target.value))} title="T. Once a short's low has given back this % of its entry premium (80 = it trades at a fifth of the entry), its stop moves to the entry price, once. A late reversal then ends the leg at zero instead of a loss." /></Field>
+                <button type="button" style={{ ...btn("default"), padding: "6px 10px", fontSize: 11 }} onClick={() => setIc3({ ...IC3_EDITION1 })} title="Sets every field to the Edition 1 Bible configuration (13 Dec 2026): 1 entry day, 10 lots, ≤ ₹85, SL 100 %, check 14:30, expiry close 15:15, wing ≤ ₹4, cushion 20 %, re-entry day 2, trail 80 %.">Edition 1</button>
+              </div>
+              {/* ── IC3_HEDGED_20261213 END ── */}
               <table style={{ borderCollapse: "collapse", fontSize: 12 }}>
                 <thead>
                   <tr>
@@ -5236,8 +5263,9 @@ export default function Backtest() {
               </table>
               <div style={{ marginTop: 8, fontSize: 11, color: colors.text.muted, lineHeight: 1.5, maxWidth: 760 }}>
                 Each entry day sells a fresh CE and PE (tagged D1·, D2·, D3·) at the highest premium ≤ the cap; earlier legs keep running.
-                A stop closes only that leg and nothing re-opens. At the daily check every leg in loss against its own entry is closed;
+                A stop closes only that leg (and its wing). At the daily check a leg in loss against its own entry, beyond the cushion, is closed;
                 the rest carry overnight with their stops live. Real candles only: a day with no strike ≤ cap enters nothing.
+                Edition 1 (IC_V3_Ionic_Bible_Ed1_20261213.pdf): wing ≤ ₹4 · SL 100 % · check 14:30 · cushion 20 % · re-entry day 2 · trail 80 %, on one entry day at 10 lots.   {/* ── IC3_HEDGED_20261213 ── */}
               </div>
             </div>
             /* ── IC3_BACKTEST_20261205 END ── */

@@ -18,6 +18,18 @@
 #   TC-IC3-0031  config defaults: 09:18 / 15:15 / 3 days / ₹85 / 24 lots / SL 120%
 #   TC-IC3-0032  no option data in range → aborted with a reason, nothing booked
 #   TC-IC3-0033  lot compounding sizes NEW entries (Backtest form: all strategies)
+# ── IC3_HEDGED_20261213 ── Edition 1 rules (each only when the config carries it)
+#   TC-IC3-0034  W: wing ≤ ₹50 = the dearest further strike ≤ cap (25600CE @50, 24400PE @40), one BUY row
+#                per short (tag ·W, same qty), sold the minute its short closes: at the 15:14 close
+#                after a check-close, at the stop candle's close after a gap stop
+#   TC-IC3-0035  R: entry day 1 + re-entry day 2: the CE closed in loss on Wed is sold again Thu 09:18
+#                (D2·L1, dearest ≤ ₹85 = 25500CE @85); the PE stopped on Thu is not (day 3 is past
+#                reentry_days); once per side; diag reentries = 1
+#   TC-IC3-0036  C: cushion 20%: Wed CE 80 → 90 (+12.5%) carries instead of closing, runs to expiry
+#   TC-IC3-0037  W with no real strike ≤ ₹4: the wing is priced from the chain (SYN- symbol,
+#                0 < premium ≤ 4, diag wing_synth), still closed with its short
+#   TC-IC3-0038  a config without the Edition 1 keys (and merge_cfg defaults) books exactly the
+#                rows of TC-IC3-0020…0029: the old export reproduces
 # Synthetic data only; never touches backtest.db.
 # Run: cd backend && python3 app/backtest/ic3/test_ic3_runner.py
 from __future__ import annotations
@@ -202,6 +214,61 @@ def main():
     q = sorted({t.qty for t in r4["trades"]})
     check("TC-IC3-0033 compounding (2 tiers × 6 lots) sizes new entries 36 lots = 2340",
           q == [36 * 65] and len(r4["trades"]) == 6, q)
+
+    # ── IC3_HEDGED_20261213 ── Edition 1 rules
+    print("── Edition 1 rules")
+    def run(**cfg):
+        return run_ic3_backtest(db_path=dbp, underlying="NIFTY", date_from=WED, date_to=TUE,
+                                config_override=dict({"entry_days": 1}, **cfg))
+    r5 = run(wing_max=50)
+    T5 = {t.condition: t for t in r5["trades"]}
+    w_ce, w_pe = T5.get("D1·L1·W"), T5.get("D1·L2·W")
+    check("TC-IC3-0034 one BUY wing row per short, tag ·W, qty 1560",
+          sorted(T5) == ["D1·L1", "D1·L1·W", "D1·L2", "D1·L2·W"] and w_ce is not None and w_pe is not None
+          and w_ce.direction == "BUY" and w_pe.direction == "BUY" and w_ce.qty == 1560, sorted(T5))
+    check("TC-IC3-0034 CE wing = 25600CE @50 (dearest further strike ≤ 50), closed with the check-close at the 15:14 close 50",
+          w_ce.tradingsymbol == SYM["25600CE"] and w_ce.entry_price == 50 and w_ce.exit_price == 50
+          and w_ce.exit_ts == T5["D1·L1"].exit_ts and w_ce.exit_reason == "WING_EOD_LOSS" and abs(w_ce.pnl) < 0.01, w_ce)
+    check("TC-IC3-0034 PE wing = 24400PE @40, closed at the gap-stop candle's close (Thu 09:15 → 30): gross −15,600",
+          w_pe.tradingsymbol == SYM["24400PE"] and w_pe.entry_price == 40 and w_pe.exit_price == 30
+          and w_pe.exit_ts == T5["D1·L2"].exit_ts == ts(THU, 9, 15) and abs(w_pe.pnl + 15600) < 0.01, w_pe)
+    dg5 = r5["summary"]["diag_ic3"]
+    check("TC-IC3-0034 diag wing_real 2, no synthetic / fallback",
+          (dg5["wing_real"], dg5["wing_synth"], dg5["wing_cheapest_fb"]) == (2, 0, 0), dg5)
+
+    r6 = run(reentry_days=2)
+    T6 = {t.condition: t for t in r6["trades"]}
+    check("TC-IC3-0035 re-entry: Wed CE loss → sold again Thu (D2·L1); the Thu-stopped PE is not; nothing on Fri",
+          sorted(T6) == ["D1·L1", "D1·L2", "D2·L1"], sorted(T6))
+    re = T6.get("D2·L1")
+    check("TC-IC3-0035 D2·L1 = 25500CE @85 at Thu 09:18, carried Thu/Fri, closed Mon at 90 (EOD_LOSS), gross −7,800",
+          re is not None and re.tradingsymbol == SYM["25500CE"] and re.entry_price == 85 and re.entry_ts == ts(THU, 9, 18)
+          and (re.exit_reason, re.exit_price, re.exit_ts) == ("EOD_LOSS", 90, ts(MON, 15, 15)) and abs(re.pnl + 7800) < 0.01, re)
+    check("TC-IC3-0035 diag reentries 1, entry_sessions 2",
+          r6["summary"]["diag_ic3"]["reentries"] == 1 and r6["summary"]["diag_ic3"]["entry_sessions"] == 2, r6["summary"]["diag_ic3"])
+
+    r7 = run(loss_buf_pct=20)
+    T7 = {t.condition: t for t in r7["trades"]}
+    ce7 = T7.get("D1·L1")
+    check("TC-IC3-0036 cushion 20%: Wed CE at +12.5% carries, closes at expiry 30 (gross +78,000); the PE stop is unchanged",
+          sorted(T7) == ["D1·L1", "D1·L2"] and ce7 is not None
+          and (ce7.exit_reason, ce7.exit_price, ce7.exit_ts) == ("EXPIRY", 30, ts(TUE, 15, 15)) and abs(ce7.pnl - 78000) < 0.01
+          and T7["D1·L2"].exit_reason == "SL" and r7["summary"]["diag_ic3"]["loss_closes"] == 0, (ce7, T7.get("D1·L2")))
+
+    r8 = run(wing_max=4)
+    T8 = {t.condition: t for t in r8["trades"]}
+    w8 = T8.get("D1·L1·W")
+    check("TC-IC3-0037 no real strike ≤ ₹4: synthetic wing (SYN- symbol, 0 < premium ≤ 4), closed with its short",
+          w8 is not None and w8.tradingsymbol.startswith("SYN-NIFTY-20260210-") and w8.tradingsymbol.endswith("CE")
+          and 0 < w8.entry_price <= 4 and w8.exit_ts == T8["D1·L1"].exit_ts and w8.direction == "BUY"
+          and r8["summary"]["diag_ic3"]["wing_synth"] == 2, (w8, r8["summary"]["diag_ic3"]))
+
+    base = [(t.condition, t.exit_reason, t.exit_price, t.exit_ts, t.pnl) for t in r["trades"]]
+    r9 = run_ic3_backtest(db_path=dbp, underlying="NIFTY", date_from=WED, date_to=TUE,
+                          config_override={"wing_max": 0, "loss_buf_pct": 0, "reentry_days": 0, "trail_pct": 0})
+    same = [(t.condition, t.exit_reason, t.exit_price, t.exit_ts, t.pnl) for t in r9["trades"]]
+    check("TC-IC3-0038 Edition 1 keys at 0 = the old rows exactly; merge_cfg({}) carries none of them",
+          same == base and not any(k in merge_cfg({}) for k in ("wing_max", "loss_buf_pct", "reentry_days", "trail_pct")), same)
 
     print(f"\n{OK[0]} passed, {len(FAILS)} failed")
     if FAILS:

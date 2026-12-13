@@ -133,6 +133,14 @@ def _scan(leg: dict, candles: List[dict], lo: int, hi: int,
             if h >= sl:
                 return {"exit_ts": ts, "exit_price": sl, "exit_reason": "SL",
                         "gap_fill": False}
+        # ── IC3_HEDGED_20261213 ── T, the trail: once the short's low has given back
+        # trail_pct of its entry premium, its stop moves to the entry price (once).
+        tr = leg.get("trail_pct")
+        if tr and not leg.get("trailed") and float(cd["low"]) <= float(leg["entry_price"]) * (1 - float(tr) / 100.0):
+            new_sl = float(leg["entry_price"])
+            if sl is None or new_sl < sl:
+                leg["sl"] = sl = new_sl
+            leg["trailed"] = True
         leg["last_close"] = float(cd["close"])
         leg["last_ts"] = ts
     return None
@@ -142,7 +150,8 @@ def run_day(*, open_legs: List[dict], new_legs: List[dict],
             candles_by_sym: Dict[str, List[dict]], day_start: int,
             entry_ts: int, check_ts: int, day_end: int, is_expiry: bool,
             expiry_check_ts: Optional[int] = None,
-            dark_marks: Optional[Dict[str, Tuple[int, float]]] = None) -> dict:
+            dark_marks: Optional[Dict[str, Tuple[int, float]]] = None,
+            loss_buf_pct: float = 0.0) -> dict:
     """Advance every leg through one session.
 
     open_legs  legs carried from earlier days (monitored from day_start, gap
@@ -151,6 +160,8 @@ def run_day(*, open_legs: List[dict], new_legs: List[dict],
     leg dict   {key, symbol, entry_price, sl, last_close, last_ts, ...}
     dark_marks {key: (ts, price)} — runner-supplied mark for a leg with no
                candle before the check today (expiry day: intrinsic off spot).
+    loss_buf_pct ── IC3_HEDGED_20261213 ── C, the cushion: the check closes a leg
+               only when its mark is more than this % above its entry (0 = any loss).
 
     Returns {"closed": [leg+exit], "open": [legs], "flags": {...}}."""
     dark_marks = dark_marks or {}
@@ -195,7 +206,7 @@ def run_day(*, open_legs: List[dict], new_legs: List[dict],
                          "exit_reason": "EXPIRY", "gap_fill": False,
                          "stale_mark": stale, "dark_mark": dark})
             continue
-        if mark > float(leg["entry_price"]):
+        if mark > float(leg["entry_price"]) * (1 + float(loss_buf_pct or 0) / 100.0):   # ── IC3_HEDGED_20261213 ──
             flags["loss_closes"] += 1
             _close(leg, {"exit_ts": chk, "exit_price": mark,
                          "exit_reason": "EOD_LOSS", "gap_fill": False,
