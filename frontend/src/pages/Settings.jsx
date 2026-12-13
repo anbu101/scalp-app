@@ -464,11 +464,11 @@ const DEFAULT_IC_V1_CONFIG = {
 const DEFAULT_IC_V4_CONFIG = {
   ...structuredClone(DEFAULT_IC_V2_CONFIG),
   adjust_open_drop_pct: 0.2,                                  // D
-  adjust: {
-    L1: { ...DEFAULT_IC_V2_CONFIG.adjust.L1 },
-    L2: { ...DEFAULT_IC_V2_CONFIG.adjust.L2, premium_max: 88, tp_val: 90 },   // A  ── IC4_PUT_CAP88_20261211 ── put adj: cap ₹88, target 90%
+  adjust: {   // ── IC4_ED2_20261213 ── Edition 2: call cap ₹120, both buys on a trailing target (arm +75%, trail 25%, fixed TP off)
+    L1: { ...DEFAULT_IC_V2_CONFIG.adjust.L1, premium_max: 120, tp_val: 0, trail_arm: 75, trail_pct: 25 },
+    L2: { ...DEFAULT_IC_V2_CONFIG.adjust.L2, premium_max: 88, tp_val: 0, trail_arm: 75, trail_pct: 25 },   // A  ── IC4_PUT_CAP88_20261211 ── put adj: cap ₹88
   },
-  second_condor: { enabled: true, delay_min: 30, cutoff: "14:00" },   // H
+  second_condor: { enabled: true, delay_min: 30, cutoff: "14:30" },   // H  ── IC4_ED2_20261213 ── S
   rsi_hold: { enabled: true, rsi_level: 70, rsi_period: 14, backstop_pct: 55,
               from_time: "09:30", restore: true },           // R
 };
@@ -3203,13 +3203,15 @@ function AdminSettings() {
                     disabled={!icV1Config.adjust_on_sl}
                     onChange={(e) => updateICV1(["adjust_only"], e.target.checked)} />
                 </Field>
-                <div style={{ display: "grid", gridTemplateColumns: "72px 62px 1fr 1fr 1fr 1fr", gap: 6, alignItems: "center", fontSize: 11, opacity: icV1Config.adjust_on_sl ? 1 : 0.45 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "72px 62px 1fr 1fr 1fr 1fr 1fr 1fr", gap: 6, alignItems: "center", fontSize: 11, opacity: icV1Config.adjust_on_sl ? 1 : 0.45 }}>
                   <span style={{ color: colors.text.muted }}>Source</span>
                   <span style={{ color: colors.text.muted }}>On</span>
                   <span style={{ color: colors.text.muted }}>Lots</span>
                   <span style={{ color: colors.text.muted }}>Prem ≤ ₹</span>
                   <span style={{ color: colors.text.muted }}>SL</span>
                   <span style={{ color: colors.text.muted }}>TP</span>
+                  <span style={{ color: colors.text.muted }} title="Trailing target arms once the buy is this % above its entry (0 = off)">Trail arm %</span>
+                  <span style={{ color: colors.text.muted }} title="Armed, the buy closes at the first minute close this % under its best close">Trail %</span>
                   {["L1", "L2"].map((side) => {
                     const a = (icV1Config.adjust || {})[side] || {};
                     const dis = !icV1Config.adjust_on_sl || !a.enabled;
@@ -3240,8 +3242,19 @@ function AdminSettings() {
                           <option value="pct">%</option><option value="pts">pts</option>
                         </Select>
                       </div>
+                      {/* ── IC4_ED2_20261213 ── T */}
+                      <Input type="number" min="0" disabled={dis} value={a.trail_arm ?? 0}
+                        onChange={(e) => updateICAdjust(side, "trail_arm", Math.max(0, Number(e.target.value)))} />
+                      <Input type="number" min="0" disabled={dis} value={a.trail_pct ?? 0}
+                        onChange={(e) => updateICAdjust(side, "trail_pct", Math.max(0, Number(e.target.value)))} />
                     </Fragment>);
                   })}
+                </div>
+                {/* ── IC4_ED2_20261213 ── */}
+                <div style={{ marginTop: 6, fontSize: 11, color: colors.text.muted, lineHeight: 1.5 }}>
+                  Trailing target (Icefield Edition 2): once the adjustment buy is <b>Trail arm %</b> above its entry, it closes at the
+                  first minute close <b>Trail %</b> under its best close (exit reason TP). Set TP 0 to run on the trail alone; 0 / 0 = no
+                  trail. LIVE: the broker GTT covers the stop only and the app watches the closes — keep the app running.
                 </div>
               </Group>
               )}

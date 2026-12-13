@@ -34,10 +34,13 @@ def _load(sid):
 def test_tc_ic4_0201_default():
     d4, d2 = L.DEFAULT_STRATEGY_CONFIGS["IC_V4"], L.DEFAULT_STRATEGY_CONFIGS["IC_V2"]
     assert d4["trade_execution_mode"] == "OFF"
-    assert d4["adjust_open_drop_pct"] == 0.2 and d4["adjust"]["L2"]["tp_val"] == 90   # IC4_PUT_CAP88_20261211
-    assert d4["adjust"]["L2"]["premium_max"] == 88
-    assert d4["adjust"]["L1"]["premium_max"] == d2["adjust"]["L1"]["premium_max"]     # call adj keeps Icarus's cap
-    assert d4["second_condor"] == {"enabled": True, "delay_min": 30, "cutoff": "14:00"}
+    # ── IC4_ED2_20261213 ── Edition 2: caps 120 / 88, fixed TP off, trail 75 / 25, second condor by 14:30
+    assert d4["adjust_open_drop_pct"] == 0.2 and d4["adjust"]["L2"]["tp_val"] == 0 and d4["adjust"]["L1"]["tp_val"] == 0
+    assert d4["adjust"]["L2"]["premium_max"] == 88 and d4["adjust"]["L1"]["premium_max"] == 120
+    for _s in ("L1", "L2"):
+        assert d4["adjust"][_s]["trail_arm"] == 75 and d4["adjust"][_s]["trail_pct"] == 25
+    assert "trail_arm" not in d2["adjust"]["L1"]                                          # Icarus untouched
+    assert d4["second_condor"] == {"enabled": True, "delay_min": 30, "cutoff": "14:30"}
     assert d4["rsi_hold"]["enabled"] and d4["rsi_hold"]["backstop_pct"] == 55 and d4["rsi_hold"]["rsi_level"] == 70
     shorts = {l["lots"] for l in d4["legs"] if l["action"] == "SELL"}
     assert {d4["adjust"]["L1"]["lots"], d4["adjust"]["L2"]["lots"]} <= shorts
@@ -58,10 +61,48 @@ def test_tc_ic4_0202_first_boot_seed(sdir):
     assert c["trade_execution_mode"] == "OFF"
     assert [l["lots"] for l in c["legs"]] == [10, 10, 10, 10] and c["legs"][0]["sl_val"] == 40
     assert c["adjust"]["L1"]["lots"] == 10 and c["adjust"]["L2"]["lots"] == 10
-    assert c["adjust_open_drop_pct"] == 0.2 and c["adjust"]["L2"]["tp_val"] == 90   # IC4_PUT_CAP88_20261211
-    assert c["adjust"]["L2"]["premium_max"] == 88 and c["adjust"]["L1"]["premium_max"] == 100
+    assert c["adjust_open_drop_pct"] == 0.2 and c["adjust"]["L2"]["tp_val"] == 0   # ── IC4_ED2_20261213 ──
+    assert c["adjust"]["L2"]["premium_max"] == 88 and c["adjust"]["L1"]["premium_max"] == 120
+    assert c["adjust"]["L1"]["trail_arm"] == 75 and c["adjust"]["L2"]["trail_pct"] == 25
     assert c["second_condor"]["enabled"] and c["rsi_hold"]["enabled"]
     assert (sdir / "IC_V2.json").read_text() == before
+
+
+# ── IC4_ED2_20261213 ── a saved IC_V4.json from before Edition 2 (no trail_arm key)
+def _ed1_file(sdir, **edits):
+    own = json.loads(json.dumps(L.DEFAULT_STRATEGY_CONFIGS["IC_V4"]))
+    own["trade_execution_mode"] = "PAPER"
+    ic2 = L.DEFAULT_STRATEGY_CONFIGS["IC_V2"]["adjust"]
+    own["adjust"]["L1"] = {k: v for k, v in own["adjust"]["L1"].items() if not k.startswith("trail_")}
+    own["adjust"]["L2"] = {k: v for k, v in own["adjust"]["L2"].items() if not k.startswith("trail_")}
+    own["adjust"]["L1"].update({"premium_max": ic2["L1"]["premium_max"], "tp_val": ic2["L1"]["tp_val"]})
+    own["adjust"]["L2"].update({"premium_max": 88, "tp_val": 90})
+    own["second_condor"]["cutoff"] = "14:00"
+    for k, v in edits.items():
+        own["adjust"]["L1"][k] = v
+    (sdir / "IC_V4.json").write_text(json.dumps(own))
+    return own
+
+
+def test_tc_ic4_0205_edition1_file_moves_to_edition2(sdir):
+    _ed1_file(sdir)
+    c = _load("IC_V4")
+    assert c["trade_execution_mode"] == "PAPER"
+    assert c["adjust"]["L1"]["premium_max"] == 120 and c["adjust"]["L2"]["premium_max"] == 88
+    assert c["adjust"]["L1"]["tp_val"] == 0 and c["adjust"]["L2"]["tp_val"] == 0
+    for _s in ("L1", "L2"):
+        assert c["adjust"][_s]["trail_arm"] == 75 and c["adjust"][_s]["trail_pct"] == 25
+    assert c["second_condor"]["cutoff"] == "14:30"
+
+
+def test_tc_ic4_0206_hand_edited_file_keeps_values_trail_off(sdir):
+    _ed1_file(sdir, premium_max=95, tp_val=150)              # not Edition 1's values
+    c = _load("IC_V4")
+    assert c["adjust"]["L1"]["premium_max"] == 95 and c["adjust"]["L1"]["tp_val"] == 150
+    assert c["adjust"]["L2"]["premium_max"] == 88 and c["adjust"]["L2"]["tp_val"] == 90
+    for _s in ("L1", "L2"):
+        assert c["adjust"][_s]["trail_arm"] == 0 and c["adjust"][_s]["trail_pct"] == 0
+    assert c["second_condor"]["cutoff"] == "14:00"
 
 
 def test_tc_ic4_0203_own_file_wins(sdir):

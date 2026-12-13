@@ -992,6 +992,66 @@ class ICGroupManager:
         rt["rsi_held"] = False
         rt["backstop"] = sl_price("SELL", float(price), rh["backstop_pct"], "pct")
 
+    # ── IC4_ED2_20261213 BEGIN ── T: trailing target on an adjustment long. The
+    # broker GTT covers the STOP only (the fixed target is off in Edition 2);
+    # the app watches the minute closes, as the backtest does
+    # (ic_v1_engine: trail_arm / trail_pct on ·ADJ legs). Keep the app running.
+    @staticmethod
+    def _trail_spec(acfg: dict, entry: float) -> Optional[dict]:
+        arm = float((acfg or {}).get("trail_arm") or 0)
+        pct = float((acfg or {}).get("trail_pct") or 0)
+        if arm <= 0 or pct <= 0 or not entry or float(entry) <= 0:
+            return None
+        return {"arm": arm, "pct": pct, "best": float(entry), "armed": False}
+
+    def _adj_trail_minute_check(self, now_ts: int) -> None:
+        """Once per minute for each open ·ADJ long with a trail, on the candle
+        that just closed (c): best = max(best, close); armed once best is
+        trail_arm % over entry; armed and close <= best × (1 − trail_pct %) →
+        close now (reason TP). Backtest: ic_v1_engine step 2."""
+        core = self._core
+        if core is None or core.state != G_OPEN:
+            return
+        c = _minute_start(now_ts) - 60
+        for leg in list(core.open_legs()):
+            rt = self._rt.get(leg.leg_id) or {}
+            tr = rt.get("trail")
+            if not leg.is_adjust or not tr or leg.state != L_OPEN or leg.carried:
+                continue
+            if int(rt.get("trail_checked") or 0) >= c:
+                continue
+            rt["trail_checked"] = c
+            close = (rt.get("ltp_by_min") or {}).get(c)
+            if close is None:
+                close = (rt.get("ltp_by_min") or {}).get(str(c)) or rt.get("last_ltp")
+            if close is None:
+                continue
+            close = float(close)
+            entry = float(leg.entry_price or 0)
+            if entry <= 0:
+                continue
+            tr["best"] = max(float(tr.get("best") or entry), close)
+            arm_px = entry * (1 + float(tr["arm"]) / 100.0)
+            if not tr.get("armed") and tr["best"] >= arm_px:
+                tr["armed"] = True
+                write_audit_log(f"[IC][{self.strategy_id}][ADJ][TRAIL][ARMED] {leg.leg_id} {leg.symbol} "
+                                f"best {tr['best']:.2f} >= {arm_px:.2f} (+{tr['arm']:g}%) — closes "
+                                f"{tr['pct']:g}% under the best close")
+                self._persist_session()
+            floor = tr["best"] * (1 - float(tr["pct"]) / 100.0)
+            if tr.get("armed") and close <= floor:
+                write_audit_log(f"[IC][{self.strategy_id}][ADJ][TRAIL][EXIT] {leg.leg_id} {leg.symbol} "
+                                f"close {close:.2f} <= {floor:.2f} (best {tr['best']:.2f}) — closing")
+                record_alert("IC_ADJ_TRAIL",
+                             f"{self.strategy_id} {leg.leg_id} {leg.symbol} trailing target: close "
+                             f"{close:.2f} after a best of {tr['best']:.2f} — closed",
+                             severity="info", strategy_id=self.strategy_id, symbol=leg.symbol,
+                             mode="paper" if self._paper else "live")
+                if self._close_leg(leg.leg_id, reason="TP", ltp_hint=close):
+                    core.finalize_if_done()
+                    self._after_close_housekeeping()
+    # ── IC4_ED2_20261213 END ──
+
     def _gtt_stop(self, leg: LegCore) -> Optional[float]:
         rt = self._rt.get(leg.leg_id) or {}
         if rt.get("rsi_hold") and rt.get("backstop") and not leg.mtc_repinned:
@@ -1100,6 +1160,8 @@ class ICGroupManager:
         tp = tp_price(spec["action"], float(leg.entry_price), spec["tp_val"], spec["tp_mode"])
         if rt.get("rsi_hold"):                     # ── IC4_ICEFIELD_20261211 ── backstop off the fill too
             self._arm_rsi_hold(rt, spec["action"], float(leg.entry_price), self._cfg())
+        if rt.get("trail"):                        # ── IC4_ED2_20261213 ── the trail's best starts at the fill
+            rt["trail"]["best"] = float(leg.entry_price)
         if (sl, tp) == (leg.sl, leg.tp):
             return
         write_audit_log(f"[IC][{self.strategy_id}][LEVELS][FILL_ANCHOR] {leg.leg_id} {leg.symbol} "
@@ -1294,6 +1356,13 @@ class ICGroupManager:
                         core.finalize_if_done()
                         self._after_close_housekeeping()
             else:
+                if rt.get("trail"):                        # ── IC4_ED2_20261213 ── T needs the minute's last price
+                    rt["last_ltp"] = ltp
+                    _m = _minute_start(self._clock())
+                    _bm = rt.setdefault("ltp_by_min", {})
+                    _bm[_m] = ltp
+                    for _k in [k for k in _bm if isinstance(k, int) and k < _m - 180]:
+                        del _bm[_k]
                 if leg.sl and ltp <= leg.sl:
                     closed = self._close_leg(leg.leg_id, reason="SL", ltp_hint=ltp)
                     if closed:
@@ -1435,6 +1504,7 @@ class ICGroupManager:
             self._activate_adjust(src)
 
         self._rsi_minute_check(now_ts)               # ── IC4_ICEFIELD_20261211 ── R
+        self._adj_trail_minute_check(now_ts)         # ── IC4_ED2_20261213 ── T
         if self._second and now_ts >= int(self._second.get("due") or 0):   # ── IC4_ICEFIELD_20261211 ── H
             self._open_second_condor(now_ts)
 
@@ -1969,6 +2039,7 @@ class ICGroupManager:
             "levels": {"action": "BUY", "sl_val": float(acfg.get("sl_val") or 0),       # ── IC_FILL_ANCHOR_20261102 ──
                        "sl_mode": acfg.get("sl_mode", "pct"), "tp_val": float(acfg.get("tp_val") or 0),
                        "tp_mode": acfg.get("tp_mode", "pct")},
+            "trail": self._trail_spec(acfg, pick.ltp),   # ── IC4_ED2_20261213 ── T (None = no trail)
         }
         entry_ts = int(time.time())
 
@@ -2319,7 +2390,7 @@ class ICGroupManager:
                         "exit_order_id": r.get("exit_order_id"),
                         # ── IC4_ICEFIELD_20261211 ── R
                         "rsi_hold": bool(r.get("rsi_hold")), "rsi_held": bool(r.get("rsi_held")),
-                        "rsi_held_min": r.get("rsi_held_min"), "backstop": r.get("backstop"),
+                        "rsi_held_min": r.get("rsi_held_min"), "backstop": r.get("backstop"), "trail": r.get("trail"),   # ── IC4_ED2_20261213 ──
                     }
                 self._core = core
                 self._rt = rt
@@ -2373,6 +2444,7 @@ class ICGroupManager:
                 # ── IC4_ICEFIELD_20261211 ── R
                 "rsi_hold": bool(rt.get("rsi_hold")), "rsi_held": bool(rt.get("rsi_held")),
                 "rsi_held_min": rt.get("rsi_held_min"), "backstop": rt.get("backstop"),
+                "trail": rt.get("trail"),   # ── IC4_ED2_20261213 ── T
             }
         ic_carry_store.save_session(self.strategy_id, {
             "entry_date": (next((l.entry_date for l in core.legs.values()
@@ -2426,7 +2498,7 @@ class ICGroupManager:
                         "exit_order_id": r.get("exit_order_id"),
                         # ── IC4_ICEFIELD_20261211 ── R
                         "rsi_hold": bool(r.get("rsi_hold")), "rsi_held": bool(r.get("rsi_held")),
-                        "rsi_held_min": r.get("rsi_held_min"), "backstop": r.get("backstop"),
+                        "rsi_held_min": r.get("rsi_held_min"), "backstop": r.get("backstop"), "trail": r.get("trail"),   # ── IC4_ED2_20261213 ──
                     }
                 self._core = core
                 self._rt = rt

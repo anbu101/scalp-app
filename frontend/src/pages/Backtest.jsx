@@ -722,7 +722,7 @@ export function describeConfig(cfg) {
       const a1 = (cfg.adjust || {}).L1 || {};
       const a2 = (cfg.adjust || {}).L2 || {};
       const fmtA = (a) => a && a.enabled
-        ? `<${a.premium_max} ${a.lots}L SL${a.sl_val}${a.sl_mode === "pts" ? "p" : "%"}${a.tp_val ? ` TP${a.tp_val}${a.tp_mode === "pts" ? "p" : "%"}` : ""}`
+        ? `<${a.premium_max} ${a.lots}L SL${a.sl_val}${a.sl_mode === "pts" ? "p" : "%"}${a.tp_val ? ` TP${a.tp_val}${a.tp_mode === "pts" ? "p" : "%"}` : ""}${Number(a.trail_pct) > 0 ? ` trail ${a.trail_arm}/${a.trail_pct}%` : ""}`   // ── IC4_ED2_20261213 ──
         : "off";
       add("Adj+" + (cfg.adjust_delay_s ?? 60) + "s", `CE ${fmtA(a1)} · PE ${fmtA(a2)}`);
       if (cfg.adjust_only) add("Exec", "ADJ-only");
@@ -1232,11 +1232,13 @@ function loadIcParams() {
 // its own 25% SL (and symmetrically for L2 -> PE). Every field is a knob;
 // the whole point of a backtest is sweeping them.
 const DEFAULT_IC_ADJUST = {
-  L1: { enabled: true, lots: 24, premium_max: 85, sl_val: 25, sl_mode: "pct", tp_val: 0, tp_mode: "pct" },
-  L2: { enabled: true, lots: 24, premium_max: 85, sl_val: 25, sl_mode: "pct", tp_val: 0, tp_mode: "pct" },
+  L1: { enabled: true, lots: 24, premium_max: 85, sl_val: 25, sl_mode: "pct", tp_val: 0, tp_mode: "pct", trail_arm: 0, trail_pct: 0 },   // ── IC4_ED2_20261213 ── trail 0/0 = off
+  L2: { enabled: true, lots: 24, premium_max: 85, sl_val: 25, sl_mode: "pct", tp_val: 0, tp_mode: "pct", trail_arm: 0, trail_pct: 0 },
 };
 // ── IC4_ICEFIELD_20261211 ── Icefield defaults (= loader IC4_FEATURES)
-const IC4_SECOND_DEFAULT = { enabled: true, delay_min: 30, cutoff: "14:00" };
+const IC4_SECOND_DEFAULT = { enabled: true, delay_min: 30, cutoff: "14:30" };   // ── IC4_ED2_20261213 ── S
+// ── IC4_ED2_20261213 ── Edition 2 adjustment buys: call cap ₹120, put ₹88, trailing target 75 / 25, fixed TP off
+const IC4_ADJ_ED2 = { L1: { premium_max: 120, tp_val: 0, trail_arm: 75, trail_pct: 25 }, L2: { premium_max: 88, tp_val: 0, trail_arm: 75, trail_pct: 25 } };
 const IC4_RSI_DEFAULT = { enabled: true, rsi_level: 70, backstop_pct: 55, from_time: "09:30", restore: true };
 // ── IC_V2 END ──
 
@@ -2759,6 +2761,8 @@ export default function Backtest() {
         sl_mode: a.sl_mode || "pct",
         tp_val: Number(a.tp_val) || 0,
         tp_mode: a.tp_mode || "pct",
+        trail_arm: Number(a.trail_arm) || 0,   // ── IC4_ED2_20261213 ── T (0 / 0 = off; every saved config reproduces)
+        trail_pct: Number(a.trail_pct) || 0,
       });
       return {
         ...v2base,
@@ -4682,7 +4686,7 @@ export default function Backtest() {
                   </div>
                   <table style={{ borderCollapse: "collapse", fontSize: 12, opacity: icAdjustOn ? 1 : 0.45 }}>
                     <thead>
-                      <tr>{["On SL of", "Buy", "Lots", "Premium <", "SL", "", "TP (0=off)", ""].map((h, i) => (
+                      <tr>{["On SL of", "Buy", "Lots", "Premium <", "SL", "", "TP (0=off)", "", "Trail arm %", "Trail %"].map((h, i) => (
                         <th key={i} style={{ padding: "4px 8px", textAlign: "left", fontSize: 10, color: colors.text.muted, textTransform: "uppercase", letterSpacing: 0.4 }}>{h}</th>))}
                       </tr>
                     </thead>
@@ -4710,6 +4714,9 @@ export default function Backtest() {
                                 <option value="pct">%</option><option value="pts">pts</option>
                               </select>
                             </td>
+                            {/* ── IC4_ED2_20261213 ── T: trailing target */}
+                            <td style={{ padding: "3px 8px" }}><input type="number" min="0" style={{ ...inputStyle, width: 70 }} value={a.trail_arm ?? 0} disabled={!icAdjustOn} onChange={(e) => setIcAdj(lid, "trail_arm", Math.max(0, Number(e.target.value)))} title="Trailing target: arms once the buy's minute close is this % above its entry (0 = no trail). Icefield Edition 2: 75" /></td>
+                            <td style={{ padding: "3px 8px" }}><input type="number" min="0" style={{ ...inputStyle, width: 70 }} value={a.trail_pct ?? 0} disabled={!icAdjustOn} onChange={(e) => setIcAdj(lid, "trail_pct", Math.max(0, Number(e.target.value)))} title="Armed, the buy closes at the first minute close this % under its best close (exit reason TP). Icefield Edition 2: 25" /></td>
                           </tr>
                         );
                       })}
@@ -4744,13 +4751,13 @@ export default function Backtest() {
                       restore stop
                     </label>
                     <button type="button" style={{ ...inputStyle, width: "auto", cursor: "pointer" }}
-                      title="Icefield's settings: put adjustment cap ₹88 and target 90%, opening drop 0.2%, second condor 30 min / 14:00, RSI hold 70 / 55% / 09:30 / restore"
-                      onClick={() => { setIcAdjustOn(true); setIcAdj("L2", "premium_max", 88); setIcAdj("L2", "tp_val", 90); setIcOpenDrop(0.2);   /* ── IC4_PUT_CAP88_20261211 ── */ setIcSecond(IC4_SECOND_DEFAULT); setIcRsi(IC4_RSI_DEFAULT); }}>
-                      Icefield values
+                      title="Icefield Edition 2: adjustment buys capped at ₹120 (call) / ₹88 (put) on a trailing target (arm +75%, trail 25%, TP off), opening drop 0.2%, second condor 30 min / 14:30, RSI hold 70 / 55% / 09:30 / restore"
+                      onClick={() => { setIcAdjustOn(true); Object.entries(IC4_ADJ_ED2).forEach(([lid, v]) => Object.entries(v).forEach(([k, x]) => setIcAdj(lid, k, x))); setIcOpenDrop(0.2);   /* ── IC4_ED2_20261213 ── */ setIcSecond(IC4_SECOND_DEFAULT); setIcRsi(IC4_RSI_DEFAULT); }}>
+                      Icefield Edition 2 values
                     </button>
                   </div>
                   <div style={{ fontSize: 11, color: colors.text.muted }}>
-                    Icefield = Icarus with the put adjustment buy capped at ₹88 and its target at 90% (L2·ADJ fields above), no adjustments or second condor after an opening drop, a second condor once both shorts are stopped, and the RSI hold on the condor's shorts. Same rules as paper/live (Settings → Iron Condor V4).
+                    Icefield Edition 2 = Icarus with the adjustment buys capped at ₹120 (call) / ₹88 (put) and run on a trailing target (armed 75% above entry, closed 25% under the best close; fixed TP off — the Trail columns above), no adjustments or second condor after an opening drop, a second condor once both shorts are stopped (by 14:30), and the RSI hold on the condor's shorts. Same rules as paper/live (Settings → Iron Condor V4).
                   </div>
                 </div>
               )}

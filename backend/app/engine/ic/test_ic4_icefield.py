@@ -23,6 +23,10 @@
 #   TC-IC4-0010  H live: no second condor on an opening-drop day or past the cutoff
 #   TC-IC4-0011  H live: the waiting second condor survives a same-day restart
 #   TC-IC4-0012  H live: its shorts never take the contract of the day's adjustment buy
+#   ── IC4_ED2_20261213 ── T: trailing target on the adjustment buy (paper/live)
+#   TC-IC4-0014  the ·ADJ buy has no fixed target, arms at +75 % of entry on a minute
+#                close, closes (TP) at the first minute close 25 % under the best;
+#                the trail state survives a persist / restore
 #   TC-IC4-0013  a tick reaches EVERY open leg on that instrument (not just the first)
 # Run: cd backend/app/engine/ic && python3 -m pytest -q test_ic4_icefield.py
 import time as _real_time
@@ -261,6 +265,53 @@ def test_tc_ic4_0011_waiting_second_survives_restart(clock):
     m2, _ex2 = make_mgr()
     m2.restore_session_payload(payload)
     assert m2.second_pending() and m2._second["due"] == due
+
+
+# ── IC4_ED2_20261213 ── T: trailing target on the adjustment buy
+def test_tc_ic4_0014_adjustment_trailing_target(clock):
+    cfg = _ic4_cfg()
+    cfg["adjust"]["L1"].update({"tp_val": 0, "trail_arm": 75, "trail_pct": 25})
+    m, ex, g = _mgr(cfg, clock)
+    m.on_tick(11, g.legs["L1"].sl + 1)                 # L1 stop → adjustment armed
+    ex.ltp["N24100PE"] = 70.0; LTPStore.set("N24100PE", 70.0)
+    clock[0] += 61
+    m.process_due(int(clock[0]))                       # L1A bought: X24300CE @ 80
+    l1a = g.legs["L1A"]
+    assert l1a.state == L_OPEN and l1a.tp is None and l1a.sl == pytest.approx(80 * 0.75, abs=0.05)
+    tr = m._rt["L1A"]["trail"]
+    assert tr == {"arm": 75.0, "pct": 25.0, "best": 80.0, "armed": False}
+    tok = m._rt["L1A"]["token"]
+
+    def minute(ltp):
+        clock[0] += 30
+        m.on_tick(tok, ltp)                            # the minute's last price
+        clock[0] = (int(clock[0]) // 60 + 1) * 60 + 5  # 5 s into the next minute
+        m.process_due(int(clock[0]))
+
+    minute(100.0)                                      # best 100 < 140: not armed
+    assert l1a.state == L_OPEN and not tr["armed"]
+    minute(150.0)                                      # best 150 ≥ 140: armed
+    assert l1a.state == L_OPEN and tr["armed"] and tr["best"] == 150.0
+    # survives a persist / restore
+    m._persist_session()
+    payload = ic_carry_store.load_session("IC_V2")
+    if isinstance(payload, tuple):
+        payload = payload[0]
+    assert payload["rt"]["L1A"]["trail"]["armed"] is True and payload["rt"]["L1A"]["trail"]["best"] == 150.0
+    minute(120.0)                                      # 120 > 112.5: still on
+    assert l1a.state == L_OPEN
+    minute(110.0)                                      # 110 ≤ 112.5 → closed, reason TP
+    assert l1a.state == L_CLOSED and l1a.exit_reason == "TP"
+    assert "IC_ADJ_TRAIL" in ALERTS
+
+
+def test_tc_ic4_0014b_no_trail_keys_no_trail(clock):
+    m, ex, g = _mgr(_ic4_cfg(), clock)
+    m.on_tick(11, g.legs["L1"].sl + 1)
+    ex.ltp["N24100PE"] = 70.0; LTPStore.set("N24100PE", 70.0)
+    clock[0] += 61
+    m.process_due(int(clock[0]))
+    assert g.legs["L1A"].state == L_OPEN and m._rt["L1A"]["trail"] is None
 
 
 def test_tc_ic4_0013_tick_reaches_every_leg_on_the_token(clock):

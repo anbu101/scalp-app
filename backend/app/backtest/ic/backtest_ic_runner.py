@@ -1327,6 +1327,8 @@ def _run_ic_backtest_impl(
         if f.get("double_sl"):
             diag["double_sl_days"] += 1
         diag["adjust_triggered"] += f.get("adjust_triggered", 0)
+        if f.get("adj_trail_exits"):   # ── IC4_ED2_20261213 ── T (key only once the trail fired: the diag keys stay as before otherwise)
+            diag["adj_trail_exits"] = diag.get("adj_trail_exits", 0) + int(f["adj_trail_exits"])
         diag["adjust_no_strike"] += f.get("adjust_no_strike", 0)
         diag["adjust_dropped"] += f.get("adjust_dropped", 0)
         diag["next_open_closes"] += f.get("next_open_closes", 0)

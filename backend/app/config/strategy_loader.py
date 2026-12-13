@@ -954,11 +954,15 @@ DEFAULT_STRATEGY_CONFIGS = {
 IC4_FEATURES = {
     "trade_execution_mode": "OFF",
     "adjust_open_drop_pct": 0.2,                  # D
-    "adjust": {"L2": {"premium_max": 88, "tp_val": 90}},   # A  ── IC4_PUT_CAP88_20261211 ──
+    # ── IC4_ED2_20261213 ── Edition 2 (TD-208): call adjustment cap ₹120, both adjustment
+    # buys on a TRAILING target (armed at +75 %, closed 25 % under the best close) in place
+    # of the fixed 100 % / 90 % one. Put cap ₹88 stays (── IC4_PUT_CAP88_20261211 ──).
+    "adjust": {"L1": {"premium_max": 120, "tp_val": 0, "trail_arm": 75, "trail_pct": 25},
+               "L2": {"premium_max": 88, "tp_val": 0, "trail_arm": 75, "trail_pct": 25}},   # A / C / T
     "second_condor": {                            # H
         "enabled": True,
         "delay_min": 30,          # minutes after the last short closed
-        "cutoff": "14:00",        # no second condor after this time
+        "cutoff": "14:30",        # no second condor after this time  ── IC4_ED2_20261213 ── S
     },
     "rsi_hold": {                                 # R
         "enabled": True,
@@ -1109,6 +1113,31 @@ def _load_strategy_config_ex_uncached(strategy_id: str):   # ── SCALP_BT_CFG
 
     merged = deepcopy(default)
     deep_update(merged, cfg)
+
+    # ── IC4_ED2_20261213 ── Icefield Edition 2 became the IC_V4 default in the
+    # release after v12.0.67. A file saved before it has no trail_arm key: one
+    # still on Edition 1's adjustment values (call cap as Icarus, put 88 / 90,
+    # second condor by 14:00) moves to Edition 2 in full — the study picked
+    # those values, nobody typed them. A hand-edited one keeps its own values
+    # with the trail OFF, so it never runs half of Edition 2.
+    if strategy_id == "IC_V4" and isinstance(cfg, dict) and isinstance(cfg.get("adjust"), dict) \
+            and "trail_arm" not in (cfg["adjust"].get("L1") or {}):
+        _a1 = cfg["adjust"].get("L1") or {}
+        _a2 = cfg["adjust"].get("L2") or {}
+        _ic2 = (DEFAULT_STRATEGY_CONFIGS.get("IC_V2") or {}).get("adjust") or {}
+        _ed1 = (_a1.get("premium_max") == (_ic2.get("L1") or {}).get("premium_max")
+                and _a1.get("tp_val") == (_ic2.get("L1") or {}).get("tp_val")
+                and _a2.get("premium_max") == 88 and _a2.get("tp_val") == 90
+                and (cfg.get("second_condor") or {}).get("cutoff", "14:00") == "14:00")
+        if _ed1:
+            for _s in ("L1", "L2"):
+                merged["adjust"][_s].update({k: v for k, v in IC4_FEATURES["adjust"][_s].items()})
+            merged.setdefault("second_condor", {})["cutoff"] = IC4_FEATURES["second_condor"]["cutoff"]
+            write_audit_log("[CONFIG][IC_V4] Edition 2: adjustment buys cap 120/88, trailing target 75/25, "
+                            "second condor by 14:30 (file was on Edition 1's values)")
+        else:
+            for _s in ("L1", "L2"):
+                merged["adjust"][_s].update({"trail_arm": 0, "trail_pct": 0})
 
     # ── TMA2_DEFAULTS_TR_20261211 ── the trend rules became a default in
     # v12.0.62. A TMA_V2 config saved before v12.0.61 has no trend_rules key

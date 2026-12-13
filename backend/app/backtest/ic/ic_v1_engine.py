@@ -238,6 +238,11 @@ def norm_adjust(raw: dict) -> dict:
         "sl_mode": str(raw.get("sl_mode", "pct")),
         "tp_val": float(raw.get("tp_val") or 0),
         "tp_mode": str(raw.get("tp_mode", "pct")),
+        # ── IC4_ED2_20261213 ── T: trailing target (0/0 = off). Armed once the
+        # close is trail_arm % over entry; exits at the first close trail_pct %
+        # under the best close. Reason TP, like the fixed target.
+        "trail_arm": float(raw.get("trail_arm") or 0),
+        "trail_pct": float(raw.get("trail_pct") or 0),
     }
 # ── IC_V2 END ──
 
@@ -684,6 +689,8 @@ def simulate_session(legs: List[dict],
                 "sl_mode": str(acfg.get("sl_mode", "pct")),
                 "tp_val": float(acfg.get("tp_val") or 0),
                 "tp_mode": str(acfg.get("tp_mode", "pct")),
+                "trail_arm": float(acfg.get("trail_arm") or 0),   # ── IC4_ED2_20261213 ── T
+                "trail_pct": float(acfg.get("trail_pct") or 0),
                 "mtc_other_on_sl": False, "mtc_partner": None,
             }
             is_synth_adj = fill_cd is None
@@ -809,6 +816,18 @@ def simulate_session(legs: List[dict],
                     st["sl"] = st["_orig_sl"]
                     st["_held"] = False
                     flags["rsi_restored"] = flags.get("rsi_restored", 0) + 1
+            # ── IC4_ED2_20261213 ── T: trailing target on an adjustment long.
+            # Minute closes only (live watches the same closes). A stop or a
+            # fixed target touched in this candle outranks the trail.
+            if (st.get("is_adjust") and float(st["leg"].get("trail_pct") or 0) > 0
+                    and float(st["leg"].get("trail_arm") or 0) > 0):
+                _tc = float(cd["close"])
+                st["trail_best"] = max(float(st.get("trail_best") or st["entry_price"]), _tc)
+                if (not hit_sl and not hit_tp
+                        and st["trail_best"] >= st["entry_price"] * (1 + float(st["leg"]["trail_arm"]) / 100.0)
+                        and _tc <= st["trail_best"] * (1 - float(st["leg"]["trail_pct"]) / 100.0)):
+                    hit_tp, tp_fill = True, _tc
+                    flags["adj_trail_exits"] = flags.get("adj_trail_exits", 0) + 1
             if hit_sl:
                 reason = "MTC_COST" if st["mtc_applied"] else "SL"
                 decisions.append((lid, sl_fill, reason, hit_tp))
@@ -917,6 +936,8 @@ def simulate_session(legs: List[dict],
             "sl_mode": str(_acfg.get("sl_mode", "pct")),
             "tp_val": float(_acfg.get("tp_val") or 0),
             "tp_mode": str(_acfg.get("tp_mode", "pct")),
+            "trail_arm": float(_acfg.get("trail_arm") or 0),   # ── IC4_ED2_20261213 ── T
+            "trail_pct": float(_acfg.get("trail_pct") or 0),
             "mtc_other_on_sl": False, "mtc_partner": None,
         }
         _aepx = float(_fp)

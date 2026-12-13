@@ -11,6 +11,10 @@
 #   TC-IC4-0106  H: a short still open at that minute → skipped (flag)
 #   TC-IC4-0107  H: a modelled wing (no candles, a price) opens at that price
 #   TC-IC4-0108  neither switch → the same rows as a call without them
+#   ── IC4_ED2_20261213 ── T: trailing target on the adjustment buy
+#   TC-IC4-0109  armed at +75 % of entry, closed (TP) at the first close 25 % under the best
+#   TC-IC4-0110  never armed → no exit; the buy rides on (carried)
+#   TC-IC4-0111  trail 0 / 0 → the leg behaves exactly as before (no trail flag, no exit)
 # Synthetic data only; never touches backtest.db.
 # Run: cd backend && python3 app/backtest/ic/test_ic4_icefield_bt.py
 from __future__ import annotations
@@ -201,6 +205,56 @@ def h_tests():
           (r["flags"], l4n.get("entry_price") if l4n else None))
 
 
+# ── IC4_ED2_20261213 ── T: trailing target on the adjustment buy
+ADJ_TS = T0 + 120          # L1 stops at E (its high 120 ≥ 113.6); adjustment fills a minute later
+
+
+def t_cands(*closes):
+    """L1 stops at E; L1A fills at ADJ_TS (close 50), then one candle per close."""
+    cands = base(l1_path((120, 115)))
+    adj = [C(ADJ_TS, 50)] + [C(ADJ_TS + 60 * (k + 1), c) for k, c in enumerate(closes)]
+    while len(adj) < N - 2:
+        adj.append(C(ADJ_TS + 60 * len(adj), closes[-1]))
+    return cands, {"L1": {"symbol": "CEA", "strike": 1, "expiry": "2026-01-01", "candles": adj}}
+
+
+def t_run(closes, **adj_kw):
+    cands, picks = t_cands(*closes)
+    acfg = {"L1": norm_adjust({"enabled": True, "lots": 1, "premium_max": 100, "sl_val": 30, "sl_mode": "pct",
+                               "tp_val": 0, "tp_mode": "pct", **adj_kw})}
+    return run(cands, adjust_on_sl=True, adjust_cfg=acfg, adjust_delay_s=60, adjust_picks=picks)
+
+
+def t_tests():
+    print("── T: trailing target")
+    # 0109: 50 → 70 → 90 (best 90 ≥ 87.5 armed) → 66 ≤ 67.5 → TP at 66
+    r = t_run((70, 90, 66, 66), trail_arm=75, trail_pct=25)
+    t = rows(r).get("L1A") or {}
+    check("TC-IC4-0109 armed at +75%, closed at the first close 25% under the best",
+          t.get("exit_reason") == "TP" and float(t.get("exit_price") or 0) == 66.0
+          and t.get("exit_ts") == ADJ_TS + 180 and r["flags"].get("adj_trail_exits") == 1,
+          (t.get("exit_reason"), t.get("exit_price"), t.get("exit_ts"), r["flags"].get("adj_trail_exits")))
+    check("TC-IC4-0109 entry at the activation minute's close (50)", float(t.get("entry_price") or 0) == 50.0, t.get("entry_price"))
+    # 0110: 50 → 70 → 85 (best 85 < 87.5) → 60: never armed, no exit → carried
+    r = t_run((70, 85, 60, 60), trail_arm=75, trail_pct=25)
+    check("TC-IC4-0110 never armed → rides on (carried), no trail flag",
+          "L1A" in r["carry_out"] and "L1A" not in rows(r) and "adj_trail_exits" not in r["flags"],
+          (list(r["carry_out"]), r["flags"]))
+    # 0111: trail off → same path, no exit, no flag
+    a = t_run((70, 90, 66, 66))
+    check("TC-IC4-0111 trail 0 / 0 → the buy behaves as before (carried, no flag)",
+          "L1A" in a["carry_out"] and "adj_trail_exits" not in a["flags"], (list(a["carry_out"]), a["flags"]))
+    # the stop still outranks the trail: 50 → 70 → 90 → low 30 (SL 35)
+    cands, picks = t_cands(70, 90, 66)
+    picks["L1"]["candles"][3] = C(ADJ_TS + 180, 60, 60, 30, 40)
+    acfg = {"L1": norm_adjust({"enabled": True, "lots": 1, "premium_max": 100, "sl_val": 30, "sl_mode": "pct",
+                               "tp_val": 0, "tp_mode": "pct", "trail_arm": 75, "trail_pct": 25})}
+    r = run(cands, adjust_on_sl=True, adjust_cfg=acfg, adjust_delay_s=60, adjust_picks=picks)
+    t = rows(r).get("L1A") or {}
+    check("TC-IC4-0109 a stop in the same candle outranks the trail",
+          t.get("exit_reason") == "SL" and float(t.get("exit_price") or 0) == 35.0, (t.get("exit_reason"), t.get("exit_price")))
+
+
 def off_test():
     print("── off")
     a = run(h_cands())
@@ -211,6 +265,7 @@ def off_test():
 if __name__ == "__main__":
     r_tests()
     h_tests()
+    t_tests()          # ── IC4_ED2_20261213 ──
     off_test()
     print(f"\n{OK[0]} passed, {len(FAILS)} failed")
     sys.exit(1 if FAILS else 0)
