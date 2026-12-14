@@ -815,37 +815,54 @@ def _results_box(reqs, now: float, empty: str) -> str:
     return out
 
 
-def _day_options(now: float) -> str:
+def _day_options(now: float, current: str = "") -> str:
     from datetime import timedelta
     today = datetime.fromtimestamp(now, IST).date()
-    opts = ['<option value="">Today</option>', f'<option value="{(today - timedelta(days=1)).isoformat()}">Yesterday</option>']
+    sel = lambda v: " selected" if v == current else ""  # noqa: E731
+    opts = [f'<option value=""{sel("")}>Today</option>',
+            f'<option value="{(today - timedelta(days=1)).isoformat()}"{sel((today - timedelta(days=1)).isoformat())}>Yesterday</option>']
+    listed = {"", (today - timedelta(days=1)).isoformat(), "backend"}
     for i in range(2, 10):
         day = today - timedelta(days=i)
-        opts.append(f'<option value="{day.isoformat()}">{day.strftime("%a %d %b")}</option>')
-    opts.append('<option value="backend">backend.log (the process log)</option>')
+        listed.add(day.isoformat())
+        opts.append(f'<option value="{day.isoformat()}"{sel(day.isoformat())}>{day.strftime("%a %d %b")}</option>')
+    if current and current not in listed:   # an older day read before stays pickable
+        opts.append(f'<option value="{e(current)}" selected>{e(current)}</option>')
+    opts.append(f'<option value="backend"{sel("backend")}>backend.log (the process log)</option>')
     return "".join(opts)
 
 
-def _logs_form(csrf: str, act: str, now: float) -> str:
+def _logs_form(csrf: str, act: str, now: float, last: Optional[Dict[str, Any]] = None) -> str:
+    """── SUPPORT_UX3_20261215 ── the form remembers the last read: its values are the defaults, so the live refresh
+    keeps them and the next read starts from them (DEF-168)."""
+    last = last or {}
+    day = str(last.get("day") or "")
+    show = "errors" if last.get("errors") else "all"
+    tail = str(last.get("tail") or "400")
+    sel = lambda c: " selected" if c else ""  # noqa: E731
+
     def quick(label, **fields):
         hidden = "".join(f'<input type="hidden" name="{k}" value="{e(str(v))}">' for k, v in fields.items())
         return f'<form class="inline" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="logs">{hidden}<button class="btn">{label}</button></form>'
     quicks = (quick("Errors today", show="errors") + quick("Last 400 lines today", tail="400")
               + quick("Market open 09:15–09:30", **{"from": "09:15", "to": "09:30"}) + quick("Errors yesterday", day="yesterday", show="errors")
               + quick("List log days", list="1"))
+    lines = "".join(f'<option value="{t}"{sel(tail == t)}>{lbl}</option>' for t, lbl in (("100", "100"), ("400", "400"), ("1000", "1,000"), ("5000", "5,000")))
     return (f'<div class="box"><h4>READ A LOG</h4><div class="pad"><div class="quick">{quicks}</div>'
             f'<form class="filters keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="logs">'
-            f'<label>Day<select name="day">{_day_options(now)}</select></label>'
-            '<label>Show<select name="show"><option value="all">All lines</option><option value="errors">Errors only</option></select></label>'
-            '<label class="wide">Containing (optional, regex, any case)<input name="grep" placeholder="VET · GTT · order 2512" maxlength="200"></label>'
-            '<label>From<input name="from" type="time" step="60"></label><label>To<input name="to" type="time" step="60"></label>'
-            '<label>Lines<select name="tail"><option value="100">100</option><option value="400" selected>400</option>'
-            '<option value="1000">1,000</option><option value="5000">5,000</option></select></label>'
+            f'<label>Day<select name="day">{_day_options(now, day)}</select></label>'
+            f'<label>Show<select name="show"><option value="all"{sel(show == "all")}>All lines</option><option value="errors"{sel(show == "errors")}>Errors only</option></select></label>'
+            f'<label class="wide">Containing (optional, regex, any case)<input name="grep" value="{e(str(last.get("grep") or ""))}" placeholder="VET · GTT · order 2512" maxlength="200"></label>'
+            f'<label>From<input name="from" type="time" step="60" value="{e(str(last.get("from") or ""))}"></label>'
+            f'<label>To<input name="to" type="time" step="60" value="{e(str(last.get("to") or ""))}"></label>'
+            f'<label>Lines<select name="tail">{lines}</select></label>'
             '<button class="p">Read log</button></form>'
-            '<p class="muted small">The newest matching lines are shown (up to the count chosen), newest at the bottom; error lines in red.</p></div></div>')
+            '<p class="muted small">The newest matching lines are shown (up to the count chosen), newest at the bottom; error lines in red. '
+            'The form keeps your last read.</p></div></div>')
 
 
-def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]], setres: Optional[Dict[str, Any]], now: float) -> str:
+def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]], setres: Optional[Dict[str, Any]], now: float,
+                   refreshing: bool = False) -> str:
     """The Settings tab: the licensed strategies as cards, named as in the app, the allow-listed fields editable in place.
     ── SUPPORT_UX2_20261215 ── only the strategies the licence names (the app's own rule), the app's field names,
     and sections that stay open across the live refresh."""
@@ -877,7 +894,10 @@ def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]]
             f'<input type="hidden" name="path" value="global.trade_on"><input type="hidden" name="value" value="{flip}">'
             f'<button class="{"danger" if trade_on else "btn"}">Turn {flip}</button></form>'
             f'<form class="inline" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="settings"><button class="btn">Read again</button></form>'
-            '</div></div>')
+            '</div>'
+            + ('<div class="pad"><div class="warnbox">⏳ reading the settings again from the machine (after a change; it answers within 5–30 s) — '
+               'what is shown is the copy from before</div></div>' if refreshing else '')   # ── SUPPORT_UX3_20261215 ──
+            + '</div>')
     hidden = []
 
     def show(v: Any) -> str:
@@ -958,7 +978,7 @@ def support_home(user, devs, latest: Dict[str, Any], now: float, badge: int = 0,
 
 
 def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: float, badge: int = 0,
-                 partial: bool = False, error: str = "", new_token: str = "", devs=(), sreq=None, setres=None) -> str:
+                 partial: bool = False, error: str = "", new_token: str = "", devs=(), sreq=None, setres=None, refreshing=False) -> str:
     key = d["key"]
     is_admin = user["role"] == "admin"
     csrf = f'<input type="hidden" name="csrf" value="{e(user["csrf"])}">'
@@ -991,10 +1011,11 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
         form = f'<form class="filters keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="health"><button class="p">Run health check</button></form>'
         results = _results_box(reqs, now, "No health check yet. Press Run health check; the answer appears here in a few seconds.")
     elif tab == "logs":
-        form = _logs_form(csrf, act, now)
+        last = next((r.get("args") for r in reqs if r.get("kind") == "logs" and not (r.get("args") or {}).get("list")), None)
+        form = _logs_form(csrf, act, now, last)
         results = _results_box(reqs, now, "No log read yet. Pick a quick button above, or choose a day and press Read log.")
     elif tab == "settings":
-        results = _settings_view(key, csrf, act, sreq, setres, now)
+        results = _settings_view(key, csrf, act, sreq, setres, now, refreshing)
     elif tab == "actions":
         form = (f'<div class="box"><h4>RESTART THE APP</h4><div class="pad"><form class="filters keep" method="post" action="{act}">{csrf}'
                 '<input type="hidden" name="kind" value="restart">'

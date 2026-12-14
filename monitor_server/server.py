@@ -544,25 +544,29 @@ def _support_machine(request: Request, key: str):
 
 
 def _settings_auto_ask(u: dict, d: dict, now: float, ask: bool = True):
-    """── SUPPORT_UX_20261215 ── the newest settings answer (asking the machine when there is none fresh enough, or a
-    change landed after it) and the newest change result, for the Settings tab."""
-    sreqs = [r for r in support.listing(d["key"], ["settings"], limit=6) if not (r.get("args") or {}).get("strategy")][:1]
+    """── SUPPORT_UX3_20261215 ── (the newest settings answer to show, the newest change result, a fresh read on its way?)
+    The machine is asked only when there is no answer at all, the last one expired a while ago, or a change landed
+    after it — never on a timer, so the page being read stays put (DEF-169); Read again asks any time."""
+    rows = [r for r in support.listing(d["key"], ["settings"], limit=8) if not (r.get("args") or {}).get("strategy")]
+    pending = next((r for r in rows if r["status"] == "pending"), None)
+    done = next((r for r in rows if r["status"] == "done"), None)
     sets = support.listing(d["key"], ["set"], limit=1)
-    sreq = sreqs[0] if sreqs else None
     setres = sets[0] if sets else None
-    stale = (sreq is None or sreq["status"] == "expired"
-             or (sreq["status"] == "done" and (now - float(sreq.get("result_at") or 0) > SETTINGS_FRESH_S
-                                              or (setres and setres["status"] == "done"
-                                                  and float(setres.get("result_at") or 0) > float(sreq.get("result_at") or 0)))))
-    if ask and stale and u["role"] == "admin" and int(d.get("support_on", 1) if d.get("support_on") is not None else 1):
+    stale = done is None or bool(setres and setres["status"] == "done"
+                                 and float(setres.get("result_at") or 0) > float(done.get("result_at") or 0))
+    expired_lately = bool(rows and rows[0]["status"] == "expired" and now - float(rows[0].get("created") or 0) < 1200)
+    if (stale and pending is None and not expired_lately and ask and u["role"] == "admin"
+            and int(d.get("support_on", 1) if d.get("support_on") is not None else 1)):
         try:
-            sreq = support.create(d["key"], "settings", {}, u["username"], via="portal")
-            store.audit(u["username"], "support_ask", f"{d['key']} {sreq['summary']} (auto)")
+            pending = support.create(d["key"], "settings", {}, u["username"], via="portal")
+            store.audit(u["username"], "support_ask", f"{d['key']} {pending['summary']} (auto)")
         except ValueError:
             pass
     if setres and setres["status"] == "done" and now - float(setres.get("result_at") or 0) > 600:
         setres = None   # an old change is history, not news
-    return sreq, setres
+    if done is not None:
+        return done, setres, pending is not None
+    return pending or (rows[0] if rows else None), setres, False
 
 
 def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "", new_token: str = "", status: int = 200,
@@ -579,11 +583,12 @@ def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "",
     snap = store.snapshots().get(d["key"]) or {}
     strategies = sorted({str(r.get("id")) for r in ((snap.get("data") or {}).get("rows") or []) if r.get("id")})
     sreq = setres = None
+    refreshing = False
     if tab == "settings":
-        sreq, setres = _settings_auto_ask(u, d, now, ask=auto)
+        sreq, setres, refreshing = _settings_auto_ask(u, d, now, ask=auto)   # ── SUPPORT_UX3_20261215 ──
     html = pages.support_page(u, d, tab, reqs, audit_rows, tokens, strategies, now, badge=_badge(now),
                               partial=_partial(request), error=error, new_token=new_token, devs=store.devices(),
-                              sreq=sreq, setres=setres)
+                              sreq=sreq, setres=setres, refreshing=refreshing)
     return HTMLResponse(html, status_code=status)
 
 

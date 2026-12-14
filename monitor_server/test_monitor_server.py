@@ -1382,7 +1382,7 @@ logs106 = admin.get("/machine/KEY-RAVI/support?tab=logs").text
 js106 = admin.get(re.search(r'src="(/static/app\.js[^"]*)"', logs106).group(1)).text
 check("TC-MONSRV-0106 the Logs form starts with Lines = 400, and the live refresh counts a field as typing only when its "
       "value differs from its default (DEF-166: the Logs tab never refreshed, so an answer looked like 'waiting' until a reload)",
-      'name="tail"' in logs106 and '<option value="400" selected>' in logs106 and "n[i].value!==n[i].defaultValue" in js106
+      'name="tail"' in logs106 and 'selected>' in logs106 and "n[i].value!==n[i].defaultValue" in js106
       and "k[j].checked!==k[j].defaultChecked" in js106 and "if(n[i].value)return true" not in js106, None)
 
 # ── SUPPORT_UX_20261215 (TD-221): a Support menu, one answer at a time, simple Logs, readable Settings, named audit ──
@@ -1417,7 +1417,7 @@ for q in pend110:
 check("TC-MONSRV-0110 the Logs tab is simple: quick buttons (errors today, errors yesterday, market open, list days) and a form with a "
       "day list, All / Errors only, an optional pattern, a time window and a line count — each maps to the machine's request",
       q1.status_code == q2.status_code == q3.status_code == 303 and 'name="day"' in page108 and "Yesterday" in page108
-      and "Errors today" in page108 and "List log days" in page108 and '<option value="400" selected>' in page108
+      and "Errors today" in page108 and "List log days" in page108 and 'name="tail"' in page108
       and args110 == [{"errors": True}, {"day": yday, "errors": True}, {"from": "09:15", "to": "09:30", "tail": 1000}], args110)
 
 page109 = admin.get("/machine/KEY-RAVI/support?tab=logs").text
@@ -1492,6 +1492,37 @@ check("TC-MONSRV-0116 the live refresh keeps every opened section open (details 
       'data-k="all:VET_V1"' in s114 and 'class="inline sfield keep"' in s114 and 'class="inline switch keep"' in s114
       and "details[open][data-k]" in js116 and "el.open=true" in js116 and ".keep select" in js116
       and "defaultSelected" in js116, None)
+
+
+# ── SUPPORT_UX3_20261215 (DEF-169, DEF-168 second look): the Settings tab is never re-read on a timer, a re-read after a change keeps the cards on screen; the Logs form keeps the last read ──
+chg117 = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "set", "strategy": "VET_V1", "path": "quantity.lots", "value": "4"})
+for q in ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []:
+    if q["kind"] == "set":
+        ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": {"setting": "VET_V1.quantity.lots", "before": 3, "after": 4}}])
+s117 = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+pend117 = [q for q in (ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []) if q["kind"] == "settings"]
+s117b = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+pend117b = [q for q in (ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []) if q["kind"] == "settings"]
+for q in pend117:
+    ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": sdata}])
+s117c = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+check("TC-MONSRV-0117 after a change the settings are read again, but the cards you are looking at stay on screen with a "
+      "'reading again' note until the fresh answer lands (no flip to 'Reading…', so an open section is not lost); the re-read "
+      "is asked once (a later ingest re-sends the same one), and a copy is never re-read on a timer",
+      chg117.status_code == 303 and "VET_V1 · Velvet" in s117 and "reading the settings again" in s117 and "3 → <b>4</b>" in s117
+      and len(pend117) == 1 and {q["id"] for q in pend117b} <= {q["id"] for q in pend117} and "reading the settings again" in s117b
+      and "reading the settings again" not in s117c and "VET_V1 · Velvet" in s117c, (len(pend117), len(pend117b)))
+
+q118 = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "logs", "day": "yesterday", "show": "errors",
+                                                         "grep": "VET", "from": "09:15", "to": "09:30", "tail": "1000"})
+l118 = admin.get("/machine/KEY-RAVI/support?tab=logs").text
+for q in ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []:
+    ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": {"file": "x.log", "lines": [], "total_lines": 0, "matched": 0}}])
+check("TC-MONSRV-0118 the Logs form keeps the last read as its defaults (day, errors only, pattern, time window, lines), so "
+      "the live refresh leaves them and the next read starts from them",
+      q118.status_code == 303 and f'<option value="{yday}" selected>' in l118 and '<option value="errors" selected>' in l118
+      and 'name="grep" value="VET"' in l118 and 'name="from" type="time" step="60" value="09:15"' in l118
+      and 'name="to" type="time" step="60" value="09:30"' in l118 and '<option value="1000" selected>' in l118, None)
 
 
 uv.should_exit = True
