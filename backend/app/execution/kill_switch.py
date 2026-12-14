@@ -485,16 +485,22 @@ def _kill_tma2() -> dict:
     m = get_manager()
     if m is None:
         return {"closed": 0, "remaining": 0, "detail": ["manager not running"]}
-    had = 1 if getattr(m, "group", None) else 0
+    # ── TMA2_WEEKEND_KICKER_20261214 ── the weekend kicker's long counts too
+    had = (1 if getattr(m, "group", None) else 0) + (1 if getattr(m, "kick", None) else 0)
     try:
         m.kill_close(int(time.time()))
     except Exception as ex:
         write_audit_log(f"[KILL][TMA_V2][MGR_ERR] {ex!r}")
         return {"closed": 0, "remaining": had,
                 "detail": [f"kill_close ERROR {ex!r}"]}
-    still = 1 if getattr(m, "group", None) else 0
+    _grp = 1 if getattr(m, "group", None) else 0
+    _kick = 1 if getattr(m, "kick", None) else 0
+    still = _grp + _kick
     detail = []
-    if still:
+    if _kick:
+        detail.append("weekend kicker still open — its sell is being retried; "
+                      "retry KILL or sell it in Kite")
+    if _grp:
         detail.append("group still open — forced exit is retrying its GTT "
                       "cancel (armed-GTT double-fire guard); retry KILL")
     return {"closed": had - still, "remaining": still, "detail": detail}

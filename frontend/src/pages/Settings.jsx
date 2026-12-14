@@ -186,6 +186,7 @@ const DEFAULT_TMA2_CONFIG = {
   margin_guard: false,
   max_extension_pct: 0.8,
   trend_rules: { enabled: true, weak_open_pct: 0.15, xover_hold_pct: 20, expiry_strike_step: 1 },   // ── TMA2_TREND_RULES_20261211 ──
+  weekend_kicker: { enabled: true, premium_max: 120 },   // ── TMA2_WEEKEND_KICKER_20261214 ── (TD-216)
   quantity: { lot_size: 65 },
   s1: {
     main:  { premium_max: 200, lots: 10, sl_pct: 12, tp_pct: 5, sl_unit: "PCT", tp_unit: "ABS" },
@@ -195,6 +196,14 @@ const DEFAULT_TMA2_CONFIG = {
 };
 // ── TMA2_TREND_RULES_20261211 ── the Dec 2026 study's Suggested trend rules (TD-188)
 const TMA2_TREND_RULES_SUGGESTED = { enabled: true, weak_open_pct: 0.15, xover_hold_pct: 20, expiry_strike_step: 1 };
+// ── TMA2_WEEKEND_KICKER_20261214 ── Friday buy of the other side's option, sold next session (TD-216)
+function tma2KickerError(c) {
+  const k = c?.weekend_kicker || {};
+  if (!k.enabled) return "";
+  const p = Number(k.premium_max);
+  if (!(p >= 1 && p <= 1000)) return "Prem ≤ ₹ must be 1–1000";
+  return "";
+}
 function tma2TrendRulesError(c) {
   const t = c?.trend_rules || {};
   if (!t.enabled) return "";
@@ -1268,6 +1277,7 @@ function AdminSettings() {
         ...DEFAULT_TMA2_CONFIG, ...d,
         quantity: { ...DEFAULT_TMA2_CONFIG.quantity, ...(d?.quantity || {}) },
         trend_rules: { ...DEFAULT_TMA2_CONFIG.trend_rules, ...(d?.trend_rules || {}) },   // ── TMA2_TREND_RULES_20261211 ──
+        weekend_kicker: { ...DEFAULT_TMA2_CONFIG.weekend_kicker, ...(d?.weekend_kicker || {}) },   // ── TMA2_WEEKEND_KICKER_20261214 ──
         s1: {
           ...DEFAULT_TMA2_CONFIG.s1, ...(d?.s1 || {}),
           main:  { ...DEFAULT_TMA2_CONFIG.s1.main,  ...(d?.s1?.main  || {}) },
@@ -1282,7 +1292,7 @@ function AdminSettings() {
     setTma2Config(u);
   }
   async function saveTMA2() {
-    if (tma2TrendRulesError(tma2Config)) { setTma2Status("error"); setTimeout(() => setTma2Status(""), 3000); return; }   // ── TMA2_TREND_RULES_20261211 ──
+    if (tma2TrendRulesError(tma2Config) || tma2KickerError(tma2Config)) { setTma2Status("error"); setTimeout(() => setTma2Status(""), 3000); return; }   // ── TMA2_TREND_RULES_20261211 ──
     setTma2Saving(true);
     try {
       await saveStrategyConfig("TMA_V2", tma2Config);
@@ -2824,6 +2834,30 @@ function AdminSettings() {
                                border: `1px solid ${colors.border.medium}`, background: "transparent", color: colors.text.secondary }}>
                       Off
                     </button>
+                  </div>
+                </Field>
+              </Group>
+
+              {/* ── TMA2_WEEKEND_KICKER_20261214 ── weekend kicker (TD-216) */}
+              <Group title="Weekend kicker">
+                <Field label="Weekend kicker (Friday → next trading day)"
+                  helper={"On a Friday, when a spread sold that day is still open at 15:15 and not at a loss, the other side's option (a CE when a PE is sold, a PE when a CE is sold) priced at or under Prem ≤ ₹ is bought at the 15:16 candle — same expiry, same quantity as the sold leg — and sold at the 09:20 candle of the next trading day, whatever the spread does meanwhile. No stop. The spread's margin is unchanged; the buy needs funds for the premium (up to about ₹7,800 a lot at ₹120). Positional mode only. On in a new setup since v12.0.70; a setup saved with the trend rules off keeps it off. Backtest 2020–26 at 10 lots: +₹17.7L on top of the spread (77 buys, 67 % winners); the two Fridays in the unseen Sep–Dec 2026 data both lost. Applies from the next Friday 15:15."}
+                  error={tma2KickerError(tma2Config) ? `${tma2KickerError(tma2Config)} — not saved` : ""}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <Select value={tma2Config.weekend_kicker?.enabled ? "ON" : "OFF"}
+                      onChange={(e) => updateTMA2(["weekend_kicker", "enabled"], e.target.value === "ON")}
+                      style={{ maxWidth: 90 }}>
+                      <option value="OFF">Off</option>
+                      <option value="ON">On</option>
+                    </Select>
+                    <span style={{ fontSize: 11, opacity: 0.75 }}>Prem ≤ ₹</span>
+                    <Input type="number" min="1" step="5" value={tma2Config.weekend_kicker?.premium_max ?? 120}
+                      disabled={!tma2Config.weekend_kicker?.enabled}
+                      onChange={(e) => updateTMA2(["weekend_kicker", "premium_max"], Math.max(0, Number(e.target.value)))}
+                      style={{ maxWidth: 80 }} />
+                    {tma2Config.weekend_kicker?.enabled && tma2Config.trade_mode !== "POSITIONAL" && (
+                      <span style={{ fontSize: 11, color: colors.text.muted }}>needs Positional mode — off while Intraday</span>
+                    )}
                   </div>
                 </Field>
               </Group>

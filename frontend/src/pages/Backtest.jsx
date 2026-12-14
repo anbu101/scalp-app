@@ -1642,6 +1642,7 @@ export default function Backtest() {
   const [tma2TradeMode, setTma2TradeMode] = useState(tma2Saved.tradeMode ?? "INTRADAY");   // ── POSITIONAL ──
   const [tma2MtmCut, setTma2MtmCut] = useState(tma2Saved.mtmCut ?? false);   // ── NEG_MTM_EOD_CUT ──
   const [tma2Rules, setTma2Rules] = useState({ ...TMA2_TREND_RULES_SUGGESTED, ...(tma2Saved.rules || {}) });   // ── TMA2_DEFAULTS_TR_20261211 ── first run: Suggested   // ── TMA2_TREND_RULES_20261211 ──
+  const [tma2Kick, setTma2Kick] = useState({ enabled: true, premium_max: 120, ...(tma2Saved.kick || {}) });   // ── TMA2_WEEKEND_KICKER_20261214 ── (TD-216)
   const [tma2SessStart, setTma2SessStart] = useState(tma2Saved.sessStart ?? "09:15");
   const [tma2SessEnd, setTma2SessEnd] = useState(tma2Saved.sessEnd ?? "15:10");   // ── TMA2_DEFAULTS_TR_20261211 ──
   const [tma2ExitTime, setTma2ExitTime] = useState(tma2Saved.exitTime ?? "15:25");
@@ -1672,8 +1673,8 @@ export default function Backtest() {
     finally { setTma2MarginBusy(false); }
   }, [tma2Main, tma2Hedge]);
   useEffect(() => {
-    try { localStorage.setItem(TMA2_LS_KEY, JSON.stringify({ mode: tma2Mode, xover: tma2Xover, xoverRef: tma2XoverRef, refCustom: tma2RefCustom, maxExt: tma2MaxExt, minExt: tma2MinExt, slopeGate: tma2SlopeGate, streakK: tma2StreakK, cdDays: tma2CdDays, maxLoss: tma2MaxLoss, slipPts: tma2SlipPts, slipPct: tma2SlipPct, entryFill: tma2EntryFill, dteMult: tma2DteMult, tradeMode: tma2TradeMode, mtmCut: tma2MtmCut, rules: tma2Rules, sessStart: tma2SessStart, sessEnd: tma2SessEnd, exitTime: tma2ExitTime, main: tma2Main, hedge: tma2Hedge, maxDay: tma2MaxDay, wingMode: tma2WingMode, slUnit: tma2SlUnit, tpUnit: tma2TpUnit })); } catch { /* ignore */ }
-  }, [tma2Mode, tma2Xover, tma2XoverRef, tma2RefCustom, tma2MaxExt, tma2MinExt, tma2SlopeGate, tma2StreakK, tma2CdDays, tma2MaxLoss, tma2SlipPts, tma2SlipPct, tma2EntryFill, tma2DteMult, tma2TradeMode, tma2MtmCut, tma2Rules, tma2SessStart, tma2SessEnd, tma2ExitTime, tma2Main, tma2Hedge, tma2MaxDay, tma2WingMode, tma2SlUnit, tma2TpUnit]);
+    try { localStorage.setItem(TMA2_LS_KEY, JSON.stringify({ mode: tma2Mode, xover: tma2Xover, xoverRef: tma2XoverRef, refCustom: tma2RefCustom, maxExt: tma2MaxExt, minExt: tma2MinExt, slopeGate: tma2SlopeGate, streakK: tma2StreakK, cdDays: tma2CdDays, maxLoss: tma2MaxLoss, slipPts: tma2SlipPts, slipPct: tma2SlipPct, entryFill: tma2EntryFill, dteMult: tma2DteMult, tradeMode: tma2TradeMode, mtmCut: tma2MtmCut, rules: tma2Rules, kick: tma2Kick, sessStart: tma2SessStart, sessEnd: tma2SessEnd, exitTime: tma2ExitTime, main: tma2Main, hedge: tma2Hedge, maxDay: tma2MaxDay, wingMode: tma2WingMode, slUnit: tma2SlUnit, tpUnit: tma2TpUnit })); } catch { /* ignore */ }
+  }, [tma2Mode, tma2Xover, tma2XoverRef, tma2RefCustom, tma2MaxExt, tma2MinExt, tma2SlopeGate, tma2StreakK, tma2CdDays, tma2MaxLoss, tma2SlipPts, tma2SlipPct, tma2EntryFill, tma2DteMult, tma2TradeMode, tma2MtmCut, tma2Rules, tma2Kick, tma2SessStart, tma2SessEnd, tma2ExitTime, tma2Main, tma2Hedge, tma2MaxDay, tma2WingMode, tma2SlUnit, tma2TpUnit]);
   const setTma2Leg = useCallback((leg, key, val) => {
     (leg === "main" ? setTma2Main : setTma2Hedge)((c) => ({ ...c, [key]: val }));
   }, []);
@@ -2630,6 +2631,8 @@ export default function Backtest() {
         cut_neg_mtm_eod: tma2TradeMode === "POSITIONAL" ? tma2MtmCut : false,
         // ── TMA2_TREND_RULES_20261211 ── key only when on: an off run keeps its original shape
         ...(tma2Rules.enabled && tma2Mode === "SELL" ? { trend_rules: { enabled: true, weak_open_pct: Number(tma2Rules.weak_open_pct) || 0, xover_hold_pct: Number(tma2Rules.xover_hold_pct) || 0, expiry_strike_step: Math.max(0, Math.round(Number(tma2Rules.expiry_strike_step) || 0)) } } : {}),
+        // ── TMA2_WEEKEND_KICKER_20261214 ── key only when on (SELL + POSITIONAL): an off run keeps its original shape
+        ...(tma2Kick.enabled && tma2Mode === "SELL" && tma2TradeMode === "POSITIONAL" ? { weekend_kicker: { enabled: true, premium_max: Number(tma2Kick.premium_max) || 0 } } : {}),
         session_start: tma2SessStart,
         session_end: tma2SessEnd,
         exit_time: tma2ExitTime,
@@ -2908,7 +2911,7 @@ export default function Backtest() {
       tsgEntryTime, tsgExitTime, tsgMtmTarget, tsgMtmSlLot, tsgMtmSlBasis, tsgMtmCheck, tsgHardMult, tsgIvSlPct, tsgIvSlDelta, tsgIvKeepHedge, tsgMinEntryIv, tsgTrailArm, tsgTrailGb, tsgWorkers, tsgLegs, tsgSkewMult, tsgShortSkewMult,   // ── TSG_V1 / TSG_MTM_SL / TSG_MTM_BASIS_20260821 / TSG_IV_SL(+DELTA) / TSG_IV12 / TSG_IV13 / TSG_TRAIL / TSG_PARALLEL ──
       gcExitTime, gcMaxTrades, gcPremMax, gcLots, gcMode, gcMaxProfitDay, gcMaxLossDay, gcTf, gcSignalMode, gcSlLookback, gcC1RangePct, gcC1Skip, gcMaxSlPct, gcEntryCutoff, gcHedgePremMax, gcMaxLossTrade, gcMaxProfitTrade, gcMaxLossMonth,   // ── GC_V1 / GC_C1_SKIP / GC_C1_RANGE_GATE / GC_SL_CAP / GC_ENTRY_CUTOFF / GC_HEDGE / GC_TRADE_CAPS ── stale-closure rule stale-closure rule: buildConfig reads them, so they land here in the SAME commit
       tmaTradeMode, tmaMtmCut, tmaSessStart, tmaWarmupDays, tmaSessEnd, tmaExitTime, tmaSell, tmaBuy, tmaMaxDay, tmaWingMode, tmaSlUnit, tmaTpUnit,   // ── TMA_V1 / TMA1_WARMUP_CFG ──
-      tma2Mode, tma2Xover, tma2XoverRef, tma2RefCustom, tma2MaxExt, tma2MinExt, tma2SlopeGate, tma2StreakK, tma2CdDays, tma2MaxLoss, tma2SlipPts, tma2SlipPct, tma2EntryFill, tma2DteMult, tma2TradeMode, tma2MtmCut, tma2Rules, tma2SessStart, tma2SessEnd, tma2ExitTime, tma2Main, tma2Hedge, tma2MaxDay, tma2WingMode, tma2SlUnit, tma2TpUnit,   // ── TMA_V2 ──
+      tma2Mode, tma2Xover, tma2XoverRef, tma2RefCustom, tma2MaxExt, tma2MinExt, tma2SlopeGate, tma2StreakK, tma2CdDays, tma2MaxLoss, tma2SlipPts, tma2SlipPct, tma2EntryFill, tma2DteMult, tma2TradeMode, tma2MtmCut, tma2Rules, tma2Kick, tma2SessStart, tma2SessEnd, tma2ExitTime, tma2Main, tma2Hedge, tma2MaxDay, tma2WingMode, tma2SlUnit, tma2TpUnit,   // ── TMA_V2 ──
       vapMode, vapSigPrem, vapMinPrem, vapSelTime, vapBothSides, vapArmFirst, vapBuffer, vapSlMode, vapSlPct, vapAtrPeriod, vapAtrMult, vapMaxSl, vapTpMode, vapRr, vapTpPct, vapSessStart, vapSessEnd, vapExitTime, vapMain, vapHedge, vapMaxDay, vapWingMode, vapGrace, vapGraceDis,
       vapEmaPeriod, vapEmaBasis, vapVolMult, vapVolLookback,
       vetTf, vetEma1, vetEma2, vetTrendLen, vetRangeLen, vetDir, vetWarmup, vetStartState, vetUnderlying, vetLotSize, vetLots, vetLegAction, vetHedgeMax, vetStrikeSel, vetAtmOffset, vetAtmOffsetPct, vetPremPctMin, vetPremPctMax, vetMaxDte, vetPremMin, vetPremMax, vetMinVol, vetRollover, vetRollTime, vetMinDte, vetSlPct, vetTpPct, vetEodSquare, vetExitTime, vetEntryCutoff, vetMaxTrades, vetDayCap, vetReenterForced, vetReenterSltp, vetDteMult, vetAtmOffsetDte,   // ── VET_DTE_LOTS_20261005 ── stale-closure rule · ── VET_STRIKE_DTE_20261210 ──
@@ -4173,6 +4176,17 @@ export default function Backtest() {
                     <input type="number" step="1" style={{ ...inputStyle, width: 56 }} value={tma2Rules.xover_hold_pct} disabled={!tma2Rules.enabled} onChange={(e) => setTma2Rules({ ...tma2Rules, xover_hold_pct: Number(e.target.value) })} title="XH — hold % profit on the sold leg (Suggested 20)" />
                     <input type="number" step="1" min="0" max="3" style={{ ...inputStyle, width: 48 }} value={tma2Rules.expiry_strike_step} disabled={!tma2Rules.enabled} onChange={(e) => setTma2Rules({ ...tma2Rules, expiry_strike_step: Number(e.target.value) })} title="E — strikes further out on expiry day (Suggested 1)" />
                     <button type="button" onClick={() => setTma2Rules({ ...TMA2_TREND_RULES_SUGGESTED })} title="On · W 0.15 % · XH 20 % · E 1 strike. The study's full setup also uses TP ₹5 (unit ₹), session end 15:10 and hedge ≤ ₹3: 2020-01…2026-08, 10 lots, positional, cut losers → Net ₹74.6L / max DD ₹2.90L vs ₹59.4L / ₹3.00L." style={{ ...inputStyle, width: "auto", cursor: "pointer", padding: "0 8px" }}>Suggested</button>
+                  </div>
+                </Field>
+                {/* ── TMA2_WEEKEND_KICKER_20261214 ── Friday buy of the other side, sold next session (TD-216) */}
+                <Field label="Weekend kicker (Fri → next session)">
+                  <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                    <select style={{ ...inputStyle, width: 70 }} value={tma2Kick.enabled ? "ON" : "OFF"} onChange={(e) => setTma2Kick({ ...tma2Kick, enabled: e.target.value === "ON" })}
+                      title="SELL mode + POSITIONAL only. On a Friday, a spread entered that day, still open at 15:15 and not at a loss, gets the other side's option (CE when a PE is sold) priced at or under Prem ≤ ₹ bought at the 15:16 candle — same expiry, same quantity — and sold at the 09:20 candle of the next session. No stop. Its rows carry condition WK, exit reason KICK_TIME. 2020-01…2026-08, 10 lots, cut losers: Net ₹90.5L / max DD ₹2.74L vs ₹72.8L / ₹2.90L. Diag: kick_bought, kick_skipped_loss, kick_no_strike, kick_nofill.">
+                      <option value="OFF">OFF</option><option value="ON">ON</option>
+                    </select>
+                    <input type="number" step="5" min="1" style={{ ...inputStyle, width: 62 }} value={tma2Kick.premium_max} disabled={!tma2Kick.enabled} onChange={(e) => setTma2Kick({ ...tma2Kick, premium_max: Number(e.target.value) })} title="Prem ≤ ₹ — the kicker is the highest-priced option of the other side at or under this (study: 120)" />
+                    {tma2Kick.enabled && (tma2Mode !== "SELL" || tma2TradeMode !== "POSITIONAL") && <span style={{ fontSize: 11, color: colors.text.tertiary }}>SELL + Positional only</span>}
                   </div>
                 </Field>
                 <div style={{ alignSelf: "flex-end", fontSize: 11, color: colors.text.tertiary, paddingBottom: 8, maxWidth: 440, lineHeight: 1.45 }}>

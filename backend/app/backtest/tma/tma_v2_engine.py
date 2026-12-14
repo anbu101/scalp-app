@@ -450,3 +450,89 @@ def monitor_xover_hold(first_fn, cont_fn, pos: Dict, candles: List[dict],
                       hard_close_reason, mtm_cut_ts=mtm_cut_ts)
     return res
 # ── TMA2_TREND_RULES_20261211 END ──
+
+
+# ── TMA2_WEEKEND_KICKER_20261214 BEGIN ── weekend kicker (TD-216, Dec 2026
+# study). One parser and one set of pure helpers for the runner and the live
+# manager (engine/tma2/tma2_trade_manager.py).
+#   On a FRIDAY, when a short spread entered that day is still open after the
+#   candle before buy_time and is not at a loss, the OTHER side's option (a CE
+#   when a PE is sold) priced <= premium_max — picked on that candle's close —
+#   is bought at the close of the buy_time candle: same expiry, same quantity
+#   as the sold leg. It is sold at the close of the sell_time candle of the
+#   next session, whatever the spread does meanwhile. No stop.
+#   SELL mode + POSITIONAL only (what the study ran).
+WK_COND = "WK"                 # the kicker row's condition label
+WK_REASON = "KICK_TIME"        # its exit reason
+WK_BUY_MIN = 15 * 60 + 16
+WK_SELL_MIN = 9 * 60 + 20
+
+
+def _wk_hm(v, default: int) -> int:
+    s = str(v if v is not None else "").strip()
+    if not s:
+        return default
+    h, m = s.split(":")
+    return int(h) * 60 + int(m)
+
+
+def parse_weekend_kicker(cfg: Optional[Dict], mode: str = "SELL",
+                         positional: bool = True) -> Dict:
+    """cfg["weekend_kicker"] → {"on", "cap", "buy_min", "sell_min", "error"}.
+    Off unless enabled, SELL mode and positional. A value that cannot be used
+    sets "error" (the runner aborts on it; live logs it and stays off)."""
+    out = {"on": False, "cap": 0.0, "buy_min": WK_BUY_MIN, "sell_min": WK_SELL_MIN,
+           "error": None}
+    wk = (cfg or {}).get("weekend_kicker")
+    if not isinstance(wk, dict) or not wk.get("enabled"):
+        return out
+    if str(mode).upper() != "SELL" or not positional:
+        return out
+    try:
+        cap = float(wk.get("premium_max", 0) or 0)
+        bm = _wk_hm(wk.get("buy_time"), WK_BUY_MIN)
+        sm = _wk_hm(wk.get("sell_time"), WK_SELL_MIN)
+    except (TypeError, ValueError):
+        out["error"] = "weekend kicker: Prem ≤ ₹, buy time or sell time cannot be read"
+        return out
+    if cap <= 0:
+        out["error"] = "weekend kicker: Prem ≤ ₹ must be above 0"
+    elif not (9 * 60 + 17 <= bm <= 15 * 60 + 29):
+        out["error"] = "weekend kicker: buy time must be 09:17–15:29"
+    elif not (9 * 60 + 15 <= sm <= 15 * 60 + 29):
+        out["error"] = "weekend kicker: sell time must be 09:15–15:29"
+    else:
+        out.update(on=True, cap=cap, buy_min=bm, sell_min=sm)
+    return out
+
+
+def is_friday(day_start: int) -> bool:
+    """day_start = epoch seconds of 00:00 IST."""
+    return ((int(day_start) + 19800) // 86400 + 3) % 7 == 4
+
+
+def kicker_spread_in_loss(sold_candles: List[dict], entry_ts: int,
+                          entry_price: float, buy_ts: int) -> bool:
+    """True when the sold leg's last close BEFORE the selection candle
+    (buy_ts − 60) is above its entry — the short is losing, no kicker. With
+    the 15:15 loser cut on (exit 15:15) such a trade is closed anyway; this
+    keeps the same rule when the cut is off. No candle → not a loss."""
+    mark = None
+    for c in sold_candles or []:
+        t = int(c["ts"])
+        if int(entry_ts) <= t <= int(buy_ts) - 120:
+            mark = float(c["close"])
+    return mark is not None and mark > float(entry_price)
+
+
+def kicker_exit(candles: List[Tuple[int, float]], sell_ts: int) -> Optional[Tuple[int, float]]:
+    """candles: [(ts, close)] of the kicker's contract on the next session,
+    ascending. Sold at the close of the candle at/before sell_ts (the
+    sell_time candle); no candle yet by then → the session's first one."""
+    if not candles:
+        return None
+    before = [c for c in candles if int(c[0]) <= int(sell_ts)]
+    if before:
+        return int(sell_ts), float(before[-1][1])
+    return int(candles[0][0]), float(candles[0][1])
+# ── TMA2_WEEKEND_KICKER_20261214 END ──

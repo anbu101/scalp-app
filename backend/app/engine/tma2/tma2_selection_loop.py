@@ -332,6 +332,10 @@ async def _tma2_selection_loop_inner(zerodha_manager):
     except Exception as _xe:
         write_audit_log(f"[TMA2][EXPIRED_SETTLE] failed: {_xe!r} — "
                         f"adoption continues unchanged")
+    # ── TMA2_WEEKEND_KICKER_20261214 ── the weekend kicker's own row (condition
+    # WK) is a carry by design: adopted whatever the trade mode, never STALE
+    _wk_rows = [r for r in rows if str(r.get("condition") or "") == "WK"]
+    rows = [r for r in rows if str(r.get("condition") or "") != "WK"]
     prior = [r for r in rows if int(r["entry_ts"]) < day_start]
     todays = [r for r in rows if int(r["entry_ts"]) >= day_start]
     if trade_mode == "INTRADAY" and prior:
@@ -348,9 +352,20 @@ async def _tma2_selection_loop_inner(zerodha_manager):
         adoptable = todays
     else:
         adoptable = prior + todays          # positional carry is legitimate
-    if adoptable:
-        manager.adopt_rows(adoptable, kite=kite)
+    if adoptable or _wk_rows:
+        manager.adopt_rows(adoptable + _wk_rows, kite=kite)
     if manager.disabled:
+        _k = getattr(manager, "kick", None)   # ── TMA2_WEEKEND_KICKER_20261214 ── nobody will sell it now
+        if _k:
+            write_audit_log(f"[TMA2][KICKER] manager disabled while the weekend kicker "
+                            f"{_k.get('symbol')} x{_k.get('qty')} ({_k.get('mode')}) is open")
+            if notify and str(_k.get("mode")) == "LIVE":
+                try:
+                    notify(f"TMA2 is disabled by reconciliation while the weekend kicker "
+                           f"{_k.get('symbol')} x{_k.get('qty')} is open — SELL it manually in Kite.",
+                           severity="error")
+                except Exception:
+                    pass
         write_audit_log("[TMA2] manager disabled by reconciliation — loop exiting")
         return
 
@@ -398,6 +413,7 @@ async def _tma2_selection_loop_inner(zerodha_manager):
     try:
         _g = getattr(manager, "group", None) or {}
         _carry = [(_g.get(k) or {}).get("symbol") for k in ("sell", "hedge")]
+        _carry.append((getattr(manager, "kick", None) or {}).get("symbol"))   # ── TMA2_WEEKEND_KICKER_20261214 ──
         engine.ensure_symbols([s for s in _carry if s])
     except Exception as _e:
         write_audit_log(f"[TMA2][CARRY_SUBSCRIBE_WARN] {_e!r}")

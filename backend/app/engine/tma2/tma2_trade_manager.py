@@ -119,6 +119,13 @@ except ImportError:
     def write_audit_log(msg: str) -> None:
         print(msg)
 
+try:   # ── TMA2_WEEKEND_KICKER_20261214 ── the backtest's parser + day test (parity)
+    from app.backtest.tma.tma_v2_engine import (WK_COND, WK_REASON, is_friday,
+                                                parse_weekend_kicker)
+except ImportError:
+    from tma_v2_engine import (WK_COND, WK_REASON, is_friday,  # type: ignore
+                               parse_weekend_kicker)
+
 # ── TMA_TG_NOTIFY ── best-effort trade notifications (never break trading)
 try:
     from app.api.telegram_api import (notify_critical, notify_manual_exit,
@@ -270,6 +277,12 @@ class TMA2TradeManager:
         # ── TMA_LTP_BACKSTOP ── sold-leg candle-stream health
         self._sold_gap_streak = 0
         self._gap_alerted = False
+        # ── TMA2_WEEKEND_KICKER_20261214 ── the kicker's long (own row, own life)
+        self.kick: Optional[Dict] = None
+        self.kick_pending: Optional[dict] = None
+        self._wk_chain = None
+        self._wk_warned = None
+        self._wk_err_day = None
         self.diag = {"signals_taken": 0, "skipped_stale": 0, "skipped_busy": 0,
                      "skipped_cap": 0, "skipped_select": 0, "skipped_hedge": 0,
                      "skipped_config": 0, "skipped_margin": 0,
@@ -520,6 +533,19 @@ class TMA2TradeManager:
                             f"— signal dropped (backtest parity)")
             return
         mode = snap["mode"]
+        # ── TMA2_WEEKEND_KICKER_20261214 ── a LIVE kicker whose sale has not
+        # finished: its contract is never traded from the other side meanwhile
+        _k = self.kick
+        if (mode == "LIVE" and _k and _k.get("mode") == "LIVE"
+                and _k.get("symbol") in (sell_sym, hedge_sym)):
+            self.diag["skipped_select"] += 1
+            write_audit_log(f"[{self._sid}] signal dropped — {_k['symbol']} is still held by the "
+                            f"weekend kicker (its sell has not filled)")
+            record_alert("TMA2_KICKER_BLOCK",
+                         f"{self._sid}: signal SKIPPED — {_k['symbol']} is still held by the weekend "
+                         f"kicker, whose sell has not filled",
+                         severity="warning", strategy_id=self._sid, mode="live")
+            return
         lot = snap["lot_size"]
         sell_qty = snap["sell_lots"] * lot
         buy_qty = snap["buy_lots"] * lot
@@ -707,10 +733,13 @@ class TMA2TradeManager:
     def _ledger_view(self) -> Dict[str, int]:
         """LIVE legs held now ({symbol: signed qty}); over-reports on purpose
         (both legs stay listed until the group is finished)."""
+        out: Dict[str, int] = {}
+        _k = getattr(self, "kick", None)   # ── TMA2_WEEKEND_KICKER_20261214 ── the kicker's long
+        if _k and _k.get("mode") == "LIVE":
+            out[_k["symbol"]] = int(_k["qty"])
         g = self.group
         if not g or g.get("mode") != "LIVE":
-            return {}
-        out: Dict[str, int] = {}
+            return out
         sq = int((g.get("sell") or {}).get("qty") or 0)
         if sq:
             out[g["sell"]["symbol"]] = -sq
@@ -985,6 +1014,19 @@ class TMA2TradeManager:
     # ── PER-MINUTE MONITORING (coordinator ordering: this runs FIRST) ─
     def on_minute(self, ts: int, spot_candle: Optional[dict], chain,
                   xover_fn=None) -> None:
+        """── TMA2_WEEKEND_KICKER_20261214 ── the minute, in order: the weekend
+        kicker's sale (so its contract is flat before any new entry), the
+        spread's own minute (_on_minute_core — unchanged), then the kicker's
+        staging / buy, which reads the spread as that minute left it."""
+        if self.disabled:
+            return
+        self._wk_chain = chain
+        self._wk_step("exit", ts, chain)
+        self._on_minute_core(ts, spot_candle, chain, xover_fn=xover_fn)
+        self._wk_step("entry", ts, chain)
+
+    def _on_minute_core(self, ts: int, spot_candle: Optional[dict], chain,
+                        xover_fn=None) -> None:
         """xover_fn(trend_side, after_ts)->ts|None is injected by the
         coordinator (signal engine's xover_ts_for — same indicator stream
         as the signals)."""
@@ -1862,6 +1904,12 @@ class TMA2TradeManager:
             else:
                 watch[g["sell"]["symbol"]] = -int(g["sell"]["qty"])
                 watch[g["hedge"]["symbol"]] = int(g["hedge"]["qty"])
+        _k = getattr(self, "kick", None)   # ── TMA2_WEEKEND_KICKER_20261214 ── its long is expected
+        if _k and _k.get("mode") == "LIVE":
+            if _k.get("exit_state"):
+                watch.pop(_k["symbol"], None)
+            else:
+                watch[_k["symbol"]] = watch.get(_k["symbol"], 0) + int(_k["qty"])
         if not watch:
             return
         try:
@@ -1985,6 +2033,398 @@ class TMA2TradeManager:
         except Exception:
             pass
 
+    # ── TMA2_WEEKEND_KICKER_20261214 BEGIN ── weekend kicker (TD-216) ──────
+    # The backtest runner's cfg["weekend_kicker"] mirrored live (same parser,
+    # same pure helpers). Minute by minute, on a Friday:
+    #   on_minute(buy_time − 1 min, i.e. the 15:15 candle), after the spread's
+    #     own exits: a spread entered TODAY, POSITIONAL, not on its expiry day,
+    #     still open and not at a loss (sold leg's last close before this
+    #     candle <= its entry) → the other side's option priced <= premium_max
+    #     on this candle's close is STAGED (self.kick_pending);
+    #   on_minute(buy_time, the 15:16 candle): it is BOUGHT — PAPER at that
+    #     candle's close, LIVE by a real limit order (LTP + 1 %, re-pegged off
+    #     the ask, 45 s cap) — same expiry, same quantity as the sold leg, mode
+    #     as stamped on the spread. Its own row in tma2_trades: direction BUY,
+    #     condition "WK", its own group_id (TMAK-…).
+    # On the next session, on_minute(sell_time, the 09:20 candle), BEFORE the
+    # spread's own work: it is SOLD (PAPER at the last close; LIVE through the
+    # same driven sell the hedge uses, retried every minute until flat),
+    # whatever the spread did meanwhile. No stop. KILL sells it too.
+    # A fault here never reaches the spread's own minute (_wk_step).
+    def _wk_cfg(self) -> Optional[dict]:
+        """Fresh config → the parsed kicker settings (+ exec_mode); None on a
+        degraded read (nothing new is bought on one)."""
+        try:
+            from app.config.strategy_loader import load_strategy_config_ex
+            cfg, degraded = load_strategy_config_ex(self._sid)
+            if degraded:
+                return None
+        except ImportError:
+            cfg = self._boot_cfg          # harness / standalone
+        except Exception:
+            return None
+        cfg = cfg or self._boot_cfg
+        wk = parse_weekend_kicker(
+            cfg, "SELL", str(cfg.get("trade_mode", "INTRADAY")).upper() == "POSITIONAL")
+        if wk["error"] and self._wk_warned != wk["error"]:
+            self._wk_warned = wk["error"]
+            write_audit_log(f"[{self._sid}][KICKER] {wk['error']} — kicker off until fixed in Settings")
+        wk["exec_mode"] = _xm.normalize(str(cfg.get("trade_execution_mode", "PAPER")).upper())
+        return wk
+
+    def _wk_page(self, code: str, msg: str, severity: str = "error", symbol: str = "") -> None:
+        write_audit_log(f"[{self._sid}][KICKER][{code}] {msg}")
+        try:
+            record_alert(code, msg, severity=severity, strategy_id=self._sid,
+                         mode="live", symbol=symbol)
+        except Exception:
+            pass
+        if severity == "error":
+            try:
+                notify_critical({"message": msg, "severity": "error"})
+            except Exception:
+                pass
+
+    def _wk_step(self, what: str, ts: int, chain) -> None:
+        """One kicker step, fenced off from the spread's own minute."""
+        if self.disabled:
+            return
+        try:
+            if what == "kill":
+                self._wk_kill(int(ts), chain)
+                return
+            day = ist_day_start(ts)
+            mins = (ts - day) // 60
+            weekday = datetime.utcfromtimestamp(ts + 5 * 3600 + 30 * 60).weekday() < 5
+            if not (weekday and (9 * 60 + 15) <= mins <= (15 * 60 + 30)):
+                return                      # same session gate as on_minute
+            if what == "exit":
+                self._wk_exit_tick(ts, day, mins, chain)
+            else:
+                self._wk_entry_tick(ts, day, mins, chain)
+        except Exception as e:
+            write_audit_log(f"[{self._sid}][KICKER][ERR] {what}: {e!r}")
+            k = self.kick or self.kick_pending
+            if k and k.get("mode") == "LIVE" and self._wk_err_day != ist_day_start(ts):
+                self._wk_err_day = ist_day_start(ts)
+                self._wk_page("TMA2_KICKER_ERR",
+                              f"{self._sid}: weekend kicker step '{what}' failed ({e!r}) — check "
+                              f"{k.get('symbol')} in Kite Positions and Orders.", symbol=str(k.get("symbol") or ""))
+
+    # ── stage (15:15 candle) and buy (15:16 candle) ──────────────────
+    def _wk_entry_tick(self, ts: int, day: int, mins: int, chain) -> None:
+        p = self.kick_pending
+        if p is not None:
+            if ts >= p["fill_ts"]:
+                self.kick_pending = None
+                if ist_day_start(p["fill_ts"]) == day and self.kick is None:
+                    self._wk_buy(p, ts, chain)
+            return
+        g = self.group
+        if self.kick is not None or not g or g.get("exit_state") or self._exiting:
+            return
+        if not is_friday(day) or g.get("trade_mode") != "POSITIONAL":
+            return
+        if ist_day_start(g["sig_ts"]) != day or g.get("expiry") == self._today_iso(ts):
+            return                          # entered today; never an option that expires today
+        wk = self._wk_cfg()
+        if not wk or not wk["on"] or mins != wk["buy_min"] - 1:
+            return
+        if int(g["sig_ts"]) + 60 >= ts:     # runner: the spread's fill is before this candle
+            return
+        if wk["exec_mode"] == "OFF":
+            write_audit_log(f"[{self._sid}][KICKER] mode OFF — no new entries, no kicker")
+            return
+        sell = g["sell"]
+        mark = None
+        try:
+            mark = chain.last_close_at_or_before(sell["symbol"], ts - 60)
+        except Exception:
+            mark = None
+        if mark is not None and float(mark) > float(g["pos"]["entry_price"]):
+            self.diag["kick_skipped_loss"] = self.diag.get("kick_skipped_loss", 0) + 1
+            write_audit_log(f"[{self._sid}][KICKER] not bought — {sell['symbol']} is at a loss "
+                            f"({float(mark):.2f} > entry {float(g['pos']['entry_price']):.2f})")
+            return
+        side = "CE" if sell["side"] == "PE" else "PE"
+        live = g["mode"] == "LIVE"
+        cands = []
+        for sym in chain.symbols(side):
+            c = chain.candle(sym, ts)
+            if not c or float(c["close"]) <= 0:
+                continue
+            try:
+                _exp = (chain.meta(sym) or {}).get("expiry")
+            except Exception:
+                _exp = None
+            if _exp and g.get("expiry") and str(_exp) != str(g["expiry"]):
+                continue
+            if live and _BT.LEDGER.opposite(sym, self._sid, "BUY"):
+                continue                    # another strategy is short this contract
+            cands.append((sym, float(c["close"])))
+        pick = select_strike(cands, wk["cap"])
+        if pick is None:
+            self.diag["kick_no_strike"] = self.diag.get("kick_no_strike", 0) + 1
+            write_audit_log(f"[{self._sid}][KICKER] not bought — no {side} priced ≤ ₹{wk['cap']:g}")
+            return
+        self.kick_pending = {"fill_ts": ts + 60, "symbol": pick[0], "model": float(pick[1]),
+                             "side": side, "mode": g["mode"], "qty": int(sell["qty"]),
+                             "trend_side": g["trend_side"], "expiry": g.get("expiry"),
+                             "sell_min": int(wk["sell_min"]), "spread": g["group_id"]}
+        write_audit_log(f"[{self._sid}][KICKER] staged BUY {pick[0]} @{pick[1]:g} x{int(sell['qty'])} "
+                        f"({g['mode']}) beside spread {g['group_id']} — fills on the next candle")
+
+    def _wk_buy(self, p: dict, ts: int, chain) -> None:
+        sym = p["symbol"]
+        c = chain.candle(sym, ts)
+        if c is None:                       # runner: no fill candle → no kicker
+            self.diag["kick_nofill"] = self.diag.get("kick_nofill", 0) + 1
+            write_audit_log(f"[{self._sid}][KICKER] {sym}: fill candle missing — not bought (backtest parity)")
+            return
+        try:
+            meta = chain.meta(sym) or {}
+        except Exception:
+            meta = {}
+        qty, entry, oid = int(p["qty"]), float(c["close"]), None
+        if p["mode"] == "LIVE":
+            got = self._wk_buy_live(sym, meta, qty)
+            if got is None:
+                return
+            qty, px, oid = got
+            entry = px if px > 0 else entry
+        k = {"group_id": f"TMAK-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:8]}",
+             "mode": p["mode"], "symbol": sym, "token": meta.get("token"),
+             "strike": meta.get("strike"), "side": p["side"], "trend_side": p["trend_side"],
+             "expiry": p.get("expiry") or meta.get("expiry"), "qty": qty, "entry": entry,
+             "entry_ts": ts, "entry_day": ist_day_start(ts), "order_id": oid,
+             "sell_min": p.get("sell_min"), "db_id": None, "exit_state": None}
+        self.kick = k                       # tracked from here on, whatever the DB says
+        k["db_id"] = self.repo.insert_leg({
+            "group_id": k["group_id"], "mode": k["mode"], "direction": "BUY",
+            "tradingsymbol": sym, "token": k["token"], "instrument_type": k["side"],
+            "trend_side": k["trend_side"], "strike": k["strike"], "expiry": k["expiry"],
+            "qty": qty, "entry_ts": k["entry_ts"], "entry_price": round(entry, 2),
+            "sl": None, "tp": None, "entry_order_id": oid, "condition": WK_COND})
+        self.diag["kick_bought"] = self.diag.get("kick_bought", 0) + 1
+        write_audit_log(f"[{self._sid}][KICKER][ENTER][{k['mode']}] {k['group_id']} BUY {sym} "
+                        f"@{entry:.2f} x{qty} — sold on the next session's sell-time candle")
+        if k["db_id"] is None and k["mode"] == "LIVE":
+            self._wk_page("TMA2_KICKER_DB",
+                          f"{self._sid}: weekend kicker {sym} x{qty} was BOUGHT but could not be saved. "
+                          f"The app still holds it until it restarts — if it restarts before the next "
+                          f"session, sell {sym} manually.", symbol=sym)
+        try:
+            notify_trade_entry({
+                "strategy_id": self._sid, "mode": k["mode"].lower(), "symbol": sym,
+                "side": k["side"], "entry_price": round(entry, 2), "quantity": qty,
+                "sl": None, "tp": None, "trade_direction": "LONG",
+                "note": "weekend kicker · no stop · sold on the next session (09:20 candle)"})
+        except Exception:
+            pass
+
+    def _wk_buy_live(self, sym: str, meta: dict, qty: int):
+        """(filled qty, average price, order id) or None. Never raises."""
+        if self.executor is None:
+            self._wk_page("TMA_NO_EXECUTOR", f"{self._sid}: weekend kicker not bought — "
+                          f"LIVE mode but the broker executor is missing", symbol=sym)
+            return None
+        try:
+            _BT.LEDGER.reserve(self._sid, {sym: int(qty)})
+        except Exception:
+            pass
+        try:
+            try:
+                out = self.executor.place_buy(sym, int(meta.get("token") or 0), qty)
+            except Exception as e:
+                self._wk_page("TMA2_KICKER_FAIL",
+                              f"{self._sid}: weekend kicker {sym} x{qty} NOT bought — the order was "
+                              f"refused ({str(e)[:160]}). Nothing is open; the spread is unaffected.",
+                              severity="warning", symbol=sym)
+                return None
+            oid = out[0] if isinstance(out, (tuple, list)) else out
+            if oid is None or str(oid) in ("", "None"):
+                write_audit_log(f"[{self._sid}][KICKER] {sym}: buy not placed (no order id)")
+                return None
+            oid = str(oid)
+            try:
+                r = drive_exit_order(self.executor, oid, symbol=sym, side="BUY",
+                                     chase_s=_ENTRY_FILL_CAP_S, repeg_every_s=2.0,
+                                     step_pct=0.0, max_extra_pct=0.0,
+                                     poll_s=_ENTRY_FILL_POLL_S, repeg=True,
+                                     log=write_audit_log, sleep=self._sleep, clock=self._clock,
+                                     fresh_fn=getattr(self.executor, "fresh_buy_entry_limit", None))
+            except Exception as e:
+                self._wk_page("TMA2_KICKER_UNRESOLVED",
+                              f"{self._sid}: weekend kicker buy order {oid} on {sym} could not be "
+                              f"followed ({e!r}) — it may have filled. Check Kite Orders and Positions; "
+                              f"a filled {sym} x{qty} is NOT tracked by the app: sell it manually.",
+                              symbol=sym)
+                return None
+            if r.outcome == "FILLED":
+                return (int(r.filled_qty) if 0 < int(r.filled_qty or 0) <= qty else qty,
+                        float(r.avg_price or 0.0), oid)
+            if r.outcome == "DEAD" and int(r.filled_qty or 0) > 0:
+                write_audit_log(f"[{self._sid}][KICKER][PARTIAL] {sym} {r.filled_qty}/{qty} — tracking the fill")
+                return int(r.filled_qty), float(r.avg_price or 0.0), oid
+            if r.outcome == "UNRESOLVED":
+                self._wk_page("TMA2_KICKER_UNRESOLVED",
+                              f"{self._sid}: weekend kicker buy order {oid} on {sym} could not be "
+                              f"confirmed filled OR cancelled — it may still be working. Check Kite "
+                              f"Orders → Open and Positions; a filled {sym} is NOT tracked by the app.",
+                              symbol=sym)
+                return None
+            self._wk_page("TMA2_KICKER_FAIL",
+                          f"{self._sid}: weekend kicker {sym} x{qty} NOT bought — order {oid} "
+                          f"{r.status or 'did not fill'} {(r.message or '')[:120]}. Nothing is open.",
+                          severity="warning", symbol=sym)
+            return None
+        finally:
+            try:
+                _BT.LEDGER.release(self._sid, {sym: int(qty)})
+            except Exception:
+                pass
+
+    # ── sell (next session, sell_time candle) ─────────────────────────
+    def _wk_exit_tick(self, ts: int, day: int, mins: int, chain) -> None:
+        k = self.kick
+        if not k or day <= int(k["entry_day"]):
+            return
+        sm = k.get("sell_min")
+        if sm is None:                      # adopted after a restart: Settings, else 09:20
+            wk = self._wk_cfg()
+            sm = k["sell_min"] = int((wk or {}).get("sell_min") or (9 * 60 + 20))
+        if mins < int(sm):
+            return
+        self._wk_sell(k, ts, chain, WK_REASON)
+
+    def _wk_sell(self, k: dict, ts: int, chain, reason: str) -> None:
+        sym = k["symbol"]
+        model = None
+        try:
+            model = chain.last_close_at_or_before(sym, ts) if chain is not None else None
+        except Exception:
+            model = None
+        if k["mode"] != "LIVE":
+            if model is None:               # no price yet today: wait for one
+                if k.get("_noprice_day") != ist_day_start(ts):
+                    k["_noprice_day"] = ist_day_start(ts)
+                    write_audit_log(f"[{self._sid}][KICKER] {sym}: no candle yet — sale waits for a price")
+                return
+            self._wk_book(k, ts, float(model), reason)
+            return
+        if self.executor is None:
+            if not k.get("_noexec"):
+                k["_noexec"] = True
+                self._wk_page("TMA_NO_EXECUTOR", f"{self._sid}: weekend kicker {sym} x{k['qty']} "
+                              f"cannot be sold — broker executor missing. SELL it manually in Kite.",
+                              symbol=sym)
+            return
+        st = k.get("exit_state")
+        if st is None:
+            st = k["exit_state"] = {"working": {}, "hedge_fills": [], "sell_fills": [],
+                                    "hedge_done": False, "hedge_px": None, "exit_ts": ts,
+                                    "reason": reason, "attempts": 0, "alerted": False}
+            write_audit_log(f"[{self._sid}][KICKER][EXIT][START] {k['group_id']} {reason} SELL {sym} x{k['qty']}")
+        st["attempts"] += 1
+        st["exit_ts"] = ts
+        # the hedge's own driven sell (order truth first, broker position
+        # second, re-peg, cancel + confirm, sent once across a restart)
+        leg = {"group_id": k["group_id"], "mode": "LIVE", "sig_ts": int(k["entry_ts"]) - 60,
+               "hedge": {"symbol": sym, "qty": int(k["qty"]), "entry": float(k["entry"]),
+                         "last_close": model},
+               "_chain_ref": chain}
+        if not self._exit_hedge_leg(leg, st):
+            self._wk_stuck(k, st)
+            return
+        self._closed_live_syms.add(sym)
+        if st["attempts"] > 1 or st.get("alerted"):
+            try:
+                notify_critical({"message": f"{self._sid}: weekend kicker {sym} SOLD "
+                                            f"@{float(st['hedge_px']):.2f} after {st['attempts']} attempts — flat.",
+                                 "severity": "warning"})
+            except Exception:
+                pass
+        self._wk_book(k, int(st["exit_ts"]), float(st["hedge_px"]), st["reason"])
+
+    def _wk_stuck(self, k: dict, st: dict) -> None:
+        err = st.pop("last_error", "")
+        working = st["working"].get("HEDGE")
+        write_audit_log(f"[{self._sid}][KICKER][EXIT][STUCK] {k['group_id']} attempt={st['attempts']} "
+                        f"working={working} err={err!r} — nothing booked, retrying next minute")
+        if st.get("alerted") and st["attempts"] % _EXIT_REALERT_EVERY:
+            return
+        st["alerted"] = True
+        msg = (f"{self._sid}: weekend kicker {k['symbol']} x{k['qty']} — the sell did NOT fill; "
+               f"the long is still open. The app retries every minute, or SELL it manually in Kite.")
+        if working:
+            msg += (f" Order {working} could not be confirmed cancelled — CANCEL IT in Kite "
+                    f"(Orders → Open) before acting.")
+        if err:
+            msg += f" Broker: {err[:160]}"
+        self._wk_page("TMA2_KICKER_STUCK", msg, symbol=k["symbol"])
+
+    def _wk_book(self, k: dict, exit_ts: int, px: float, reason: str) -> None:
+        gross, charges, net = leg_net("BUY", float(k["entry"]), float(px),
+                                      max(1, int(k["qty"]) // 65))
+        if k.get("db_id") is not None:
+            self.repo.close_leg(k["db_id"], exit_ts=int(exit_ts), exit_price=float(px),
+                                exit_reason=reason, ambiguous=False, pnl=gross,
+                                charges=charges, net_pnl=net)
+        self.kick = None
+        write_audit_log(f"[{self._sid}][KICKER][EXIT][{k['mode']}] {k['group_id']} {reason} "
+                        f"{k['symbol']} {float(k['entry']):.2f} → {float(px):.2f} net={net:.0f}")
+        try:
+            notify_manual_exit({
+                "strategy_id": self._sid, "mode": k["mode"].lower(), "symbol": k["symbol"],
+                "side": k["side"], "entry_price": round(float(k["entry"]), 2),
+                "exit_price": round(float(px), 2), "pnl": round(net, 2),
+                "note": f"{reason} · weekend kicker"})
+        except Exception:
+            pass
+
+    def _wk_kill(self, ts: int, chain) -> None:
+        self.kick_pending = None
+        k = self.kick
+        if not k:
+            return
+        mts = ts // 60 * 60
+        if k["mode"] != "LIVE":
+            px = None
+            try:
+                px = chain.last_close_at_or_before(k["symbol"], mts) if chain is not None else None
+            except Exception:
+                px = None
+            if px is None:
+                px = float(k["entry"])
+                write_audit_log(f"[{self._sid}][KICKER][KILL] {k['symbol']}: no price — booked at entry")
+            self._wk_book(k, mts, float(px), "KILL")
+            return
+        self._wk_sell(k, mts, chain, "KILL")
+
+    def _wk_adopt(self, rows: List[dict]) -> None:
+        """Restart: the kicker's OPEN row (condition WK) is held again. No
+        broker cross-check here — the driven sell reads the broker itself
+        (already flat → booked at the broker fill, nothing sent)."""
+        rows = sorted(rows, key=lambda r: int(r["id"]))
+        r = rows[0]
+        if len(rows) > 1:
+            self._wk_page("TMA_MULTI_GROUP",
+                          f"{self._sid}: {len(rows)} open weekend-kicker rows in tma2_trades — "
+                          f"holding {r['tradingsymbol']}, review the rest manually",
+                          symbol=str(r["tradingsymbol"]))
+        self.kick = {"group_id": r["group_id"], "mode": str(r.get("mode") or "PAPER").upper(),
+                     "symbol": r["tradingsymbol"], "token": r.get("token"),
+                     "strike": r.get("strike"), "side": r.get("instrument_type"),
+                     "trend_side": r.get("trend_side"), "expiry": r.get("expiry"),
+                     "qty": int(r["qty"]), "entry": float(r["entry_price"]),
+                     "entry_ts": int(r["entry_ts"]),
+                     "entry_day": ist_day_start(int(r["entry_ts"])),
+                     "order_id": r.get("entry_order_id"), "sell_min": None,
+                     "db_id": r["id"], "exit_state": None}
+        write_audit_log(f"[{self._sid}][KICKER][ADOPT] {r['group_id']} {r['tradingsymbol']} "
+                        f"x{r['qty']} ({self.kick['mode']}) held again")
+    # ── TMA2_WEEKEND_KICKER_20261214 END ──
+
     # ── EOD safety net (cron + coordinator belt-and-braces) ──────────
     def force_eod(self, ts: int) -> None:
         """Re-runs the boundary decision the candle path makes at exit_time:
@@ -2012,6 +2452,7 @@ class TMA2TradeManager:
     # rather than double-firing). No parity-relevant logic is touched —
     # this only composes existing exits.
     def kill_close(self, ts: int) -> None:
+        self._wk_step("kill", ts, self._wk_chain)   # ── TMA2_WEEKEND_KICKER_20261214 ── its long too
         g = self.group
         if self.disabled or not g or self._exiting:
             return
@@ -2026,6 +2467,13 @@ class TMA2TradeManager:
         GTT presence (LOUD naked-short alert if missing — never silent)."""
         if not rows:
             return
+        # ── TMA2_WEEKEND_KICKER_20261214 ── the kicker's own row is not a spread
+        _wk = [r for r in rows if str(r.get("condition") or "") == WK_COND]
+        if _wk:
+            self._wk_adopt(_wk)
+            rows = [r for r in rows if str(r.get("condition") or "") != WK_COND]
+            if not rows:
+                return
         by_gid: Dict[str, List[dict]] = {}
         for r in rows:
             by_gid.setdefault(r["group_id"], []).append(r)

@@ -904,6 +904,15 @@ DEFAULT_STRATEGY_CONFIGS = {
         # config without this key keeps the rules OFF (see the load migration).
         "trend_rules": {"enabled": True, "weak_open_pct": 0.15,
                         "xover_hold_pct": 20, "expiry_strike_step": 1},
+        # ── TMA2_WEEKEND_KICKER_20261214 ── weekend kicker (TD-216): on a Friday,
+        # a spread entered that day, still open at 15:15 and not at a loss, gets
+        # the other side's option priced <= premium_max bought at the 15:16
+        # candle (same expiry, same quantity) and sold at the 09:20 candle of
+        # the next session. ON by default since the release after v12.0.69; a
+        # saved config whose trend rules are off keeps it OFF (load migration).
+        # buy_time / sell_time are the study's values (not on the Settings page).
+        "weekend_kicker": {"enabled": True, "premium_max": 120,
+                           "buy_time": "15:16", "sell_time": "09:20"},
 
         "quantity": {
             "lot_size": 65
@@ -1164,6 +1173,15 @@ def _load_strategy_config_ex_uncached(strategy_id: str):   # ── SCALP_BT_CFG
     # a running setup never switches on half the study setup by itself.
     if strategy_id == "TMA_V2" and isinstance(cfg, dict) and "trend_rules" not in cfg:
         merged["trend_rules"] = {**merged.get("trend_rules", {}), "enabled": False}
+
+    # ── TMA2_WEEKEND_KICKER_20261214 ── the weekend kicker became a default in
+    # the release after v12.0.69. It was studied on the trend-rule setup: a file
+    # saved before it (no weekend_kicker key) gets it ON when its trend rules
+    # are on, and OFF when they are off — a setup on its own values never
+    # switches on a study add-on by itself. A saved switch is always followed.
+    if strategy_id == "TMA_V2" and isinstance(cfg, dict) and "weekend_kicker" not in cfg \
+            and not (merged.get("trend_rules") or {}).get("enabled"):
+        merged["weekend_kicker"] = {**merged.get("weekend_kicker", {}), "enabled": False}
 
     # ── EMC_E_SEAL_20261212 ── Edition E became the EMC_V1 default in
     # the release after v12.0.62. A file saved before it (no arm_hyst_pct key) that still holds

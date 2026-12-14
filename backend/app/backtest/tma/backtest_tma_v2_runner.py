@@ -127,6 +127,17 @@
 #   candle is run with the stop only (monitor_carried_day): live skips that
 #   candle for app exits (TP / crossover start 09:16, CARRY_WARMUP) while the
 #   broker GTT at the stop still fills in it. Entry days are unchanged.
+#
+# ── TMA2_WEEKEND_KICKER_20261214 ── (TD-216) cfg["weekend_kicker"] = {enabled,
+#   premium_max, buy_time 15:16, sell_time 09:20}; SELL + POSITIONAL only;
+#   absent / off = byte-identical to before. On a Friday, a spread entered that
+#   day, still open at the buy_time candle and not at a loss on the candle
+#   before the selection candle, gets one extra BUY row (condition "WK"): the
+#   other side's option priced <= premium_max on the candle before buy_time,
+#   bought at the buy_time candle's close, same expiry and quantity, sold at
+#   the close of the sell_time candle of the next session (reason KICK_TIME).
+#   The spread's own rows are unchanged. Diag: weekend_kicker, kick_bought,
+#   kick_skipped_loss, kick_no_strike, kick_nofill.
 
 from __future__ import annotations
 
@@ -153,6 +164,8 @@ try:
     from app.backtest.tma.backtest_tma_runner import TMATrade
     from app.backtest.tma.tma_v1_engine import open_minute_stop_fill   # ── OPEN_MIN_STOP_20261126 ──
     from app.backtest.tma.tma_v1_engine import monitor_carried_day   # ── TMA_CARRY_OPEN_TP_20261211 ── (DEF-150)
+    from app.backtest.tma.tma_v2_engine import (   # ── TMA2_WEEKEND_KICKER_20261214 ──
+        WK_COND, WK_REASON, is_friday, kicker_exit, kicker_spread_in_loss, parse_weekend_kicker)
     from app.backtest.pst.pst_indicators import aggregate
     from app.backtest.ic.ic_v1_engine import select_strike
     from app.backtest.ic import ic_synth_wing as SW
@@ -167,6 +180,8 @@ except ImportError:  # standalone tests
     from backtest_tma_runner import TMATrade  # type: ignore
     from tma_v1_engine import open_minute_stop_fill  # type: ignore   # ── OPEN_MIN_STOP_20261126 ──
     from tma_v1_engine import monitor_carried_day  # type: ignore   # ── TMA_CARRY_OPEN_TP_20261211 ──
+    from tma_v2_engine import (  # type: ignore   # ── TMA2_WEEKEND_KICKER_20261214 ──
+        WK_COND, WK_REASON, is_friday, kicker_exit, kicker_spread_in_loss, parse_weekend_kicker)
     from pst_indicators import aggregate  # type: ignore
     from ic_v1_engine import select_strike  # type: ignore
     import ic_synth_wing as SW  # type: ignore
@@ -359,6 +374,14 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
     # ── TMA2_TREND_RULES_20261211 ── W / XH / E (header). Off unless enabled.
     _tr = parse_trend_rules(cfg, mode)
     tr_weak, tr_hold, tr_step = _tr["weak"], _tr["hold"], _tr["step"]
+    # ── TMA2_WEEKEND_KICKER_20261214 ── off unless enabled (SELL + POSITIONAL);
+    # a value that cannot be used never runs as "off"
+    _wk = parse_weekend_kicker(cfg, mode, positional)
+    if _wk["error"]:
+        return {"run_id": None, "aborted": True,
+                "reason": f"TMA_V2 {_wk['error']}",
+                "trades": [], "summary": _empty_summary(),
+                "config": cfg, "strategy_id": strategy_id}
 
     tf_min = int(cfg.get("tf_minutes", TF_MIN) or TF_MIN)
     tf_s = tf_min * 60
@@ -483,6 +506,10 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
     diag["sl_streak_cooldown"] = (f"{sl_streak_k}SL/{sl_cd_days}d"
                                   if sl_streak_k > 0 else "OFF")
     diag["max_loss_per_trade"] = max_loss_rs if max_loss_rs > 0 else "OFF"
+    if _wk["on"]:                                        # ── TMA2_WEEKEND_KICKER_20261214 ── keys only when on
+        diag["weekend_kicker"] = (f"Fri <= {_wk['cap']:g} buy {_wk['buy_min'] // 60:02d}:{_wk['buy_min'] % 60:02d}"
+                                  f" sell {_wk['sell_min'] // 60:02d}:{_wk['sell_min'] % 60:02d}")
+        diag["kick_bought"] = diag["kick_skipped_loss"] = diag["kick_no_strike"] = diag["kick_nofill"] = 0
     if _at_open:                                         # ── TMA2_ENTRY_FILL_20261109 ── key only when set
         diag["entry_fill"] = "NEXT_OPEN"
     if slip_pts > 0 or slip_pct > 0:                     # ── TMA2_ENTRY_SLIP_20261109 ── key only when set
@@ -592,6 +619,47 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
             diag["mtm_cuts"] += 1
         if res["ambiguous_fill"]:
             diag["ambiguous"] += 1
+
+    # ── TMA2_WEEKEND_KICKER_20261214 BEGIN ── the kicker's own row (header)
+    def _weekend_kicker(pos: dict, sold_cands: List[dict], kb: int,
+                        day_start: int, by_side: dict, meta: dict) -> None:
+        if kicker_spread_in_loss(sold_cands, pos["entry_ts"], pos["entry_price"], kb):
+            diag["kick_skipped_loss"] += 1
+            return
+        opp = "CE" if pos["side"] == "PE" else "PE"
+        cands = []
+        for ks in by_side.get(opp, []):
+            kp = next((float(x.close) for x in src.candles_1m_for_symbol_day(ks, day_start)
+                       if x.ts == kb - 60), None)
+            if kp:
+                cands.append((ks, kp))
+        pk = select_strike(cands, _wk["cap"])
+        if pk is None:
+            diag["kick_no_strike"] += 1
+            return
+        fill = next(
+            (float(x.close) for x in src.candles_1m_for_symbol_day(pk[0], day_start) if x.ts == kb), None)
+        out = None
+        if fill:
+            for i in range(1, 8):                    # the next session that prices the contract
+                nd = day_start + i * 86400
+                cs = src.candles_1m_for_symbol_day(pk[0], nd)
+                if cs:
+                    out = kicker_exit([(int(x.ts), float(x.close)) for x in cs], nd + _wk["sell_min"] * 60)
+                    break
+        if not fill or out is None:
+            diag["kick_nofill"] += 1
+            return
+        _keep = pos_cond_ref["v"]
+        pos_cond_ref["v"] = WK_COND
+        _one_row(symbol=pk[0], side=opp, strike=(meta.get(pk[0]) or {}).get("strike"),
+                 expiry=pos.get("expiry"), direction="BUY",
+                 entry_ts=kb - _fill_off, entry_price=fill, sl=None, tp=None,   # the row's stamp is the buy candle (_one_row adds _fill_off)
+                 exit_ts=out[0], exit_price=out[1], reason=WK_REASON,
+                 qty=int(pos["lots"]) * LOT_SIZE, ambiguous=False)
+        pos_cond_ref["v"] = _keep
+        diag["kick_bought"] += 1
+    # ── TMA2_WEEKEND_KICKER_20261214 END ──
 
     # ── hedge sourcing + exit pricing (SELL mode only; V1 SPREAD verbatim) ─
     def _spot_close_at(ts: int) -> Optional[float]:
@@ -1031,6 +1099,11 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
                 diag["open_minute_stop_fills"] = diag.get("open_minute_stop_fills", 0) + 1
             taken_today += 1
             diag["signals_taken"] += 1
+            # ── TMA2_WEEKEND_KICKER_20261214 ── Friday, entered today, still open at the buy candle
+            if _wk["on"] and is_friday(day_start) and pos.get("expiry") != d.isoformat():
+                _kb = day_start + _wk["buy_min"] * 60
+                if sig["ts"] + _fill_off < _kb - 60 and (res is None or res["exit_ts"] >= _kb):
+                    _weekend_kicker(pos, sel["candles"], _kb, day_start, by_side, meta)
             if res is not None:
                 _emit_pos_trade(res, pos)
                 pos_busy[slot] = res["exit_ts"] + 60

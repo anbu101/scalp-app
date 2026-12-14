@@ -68,6 +68,13 @@ def tma2_status():
                     "last_close": g["pos"].get("last_close"),
                     "last_ts": g["pos"].get("last_ts"),
                 }
+            k = getattr(m, "kick", None)   # ── TMA2_WEEKEND_KICKER_20261214 ──
+            if k:
+                out["kicker"] = {x: k.get(x) for x in
+                                 ("symbol", "qty", "entry", "mode", "side", "entry_ts", "group_id")}
+            kp = getattr(m, "kick_pending", None)
+            if kp:
+                out["kicker_pending"] = {"symbol": kp.get("symbol"), "fill_ts": kp.get("fill_ts")}
             p = getattr(m, "pending", None)
             if p:
                 out["pending"] = {"sell": p.get("sell_symbol"),
