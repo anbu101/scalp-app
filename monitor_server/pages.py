@@ -25,6 +25,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from urllib.parse import urlencode
 
 from store import IST
+import support_labels   # ── SUPPORT_UX2_20261215 ──
 
 ONLINE_S = 150          # market open: the app checks in every 5 s (v12.0.30+) / 60 s (older); 150 s of slack
 ONLINE_CLOSED_S = 420   # ── FLEET_RELAY_PER_MACHINE_20261127 ── (TD-116) market closed: every 300 s (+ slack)
@@ -306,14 +307,17 @@ function tick(){if(!lv)return;var s=Math.max(0,Math.round((Date.now()-last)/1000
 lv.classList.toggle('bad',fails>1);lv.lastChild.textContent=fails>1?'Reconnecting\\u2026':'Live \\u00b7 updated '+s+' s ago';}
 function typing(){var a=document.activeElement;if(a&&m.contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return true;
 var n=m.querySelectorAll('input[name=note],.keep input:not([type=hidden]):not([type=checkbox]),.keep textarea');for(var i=0;i<n.length;i++){if(n[i].value!==n[i].defaultValue)return true;}
-var k=m.querySelectorAll('.keep input[type=checkbox]');for(var j=0;j<k.length;j++){if(k[j].checked!==k[j].defaultChecked)return true;}return false;}/* SUPPORT_REFRESH_FIX_20261215: a default value (Lines 400) is not typing */
+var k=m.querySelectorAll('.keep input[type=checkbox]');for(var j=0;j<k.length;j++){if(k[j].checked!==k[j].defaultChecked)return true;}
+var s=m.querySelectorAll('.keep select');for(var q=0;q<s.length;q++){var dd=0;for(var o=0;o<s[q].options.length;o++){if(s[q].options[o].defaultSelected){dd=o;break;}}if(s[q].selectedIndex!==dd)return true;}/* SUPPORT_UX2_20261215: a drop-down away from its default is typing too */return false;}/* SUPPORT_REFRESH_FIX_20261215: a default value (Lines 400) is not typing */
+function opened(){var r=[],ds=m.querySelectorAll('details[open][data-k]');for(var i=0;i<ds.length;i++)r.push(ds[i].getAttribute('data-k'));return r;}
+function reopen(op){for(var i=0;i<op.length;i++){var el=m.querySelector('details[data-k="'+op[i]+'"]');if(el)el.open=true;}}/* SUPPORT_UX2_20261215: a refresh keeps every opened section open */
 function tails(){var p=m.querySelectorAll('pre.log[data-tail]');for(var i=0;i<p.length;i++){p[i].scrollTop=p[i].scrollHeight;}}
 function badge(){var b=m.querySelector('#nbv');if(!b)return;var n=b.getAttribute('data-n');
 var all=document.querySelectorAll('.nb');for(var i=0;i<all.length;i++){all[i].textContent=n;all[i].hidden=(n==='0');}}
 function poll(){if(!m||busy||document.hidden||typing())return;busy=true;
 fetch(location.href,{headers:{'X-Partial':'1'},credentials:'same-origin',cache:'no-store'}).then(function(r){
 if(r.redirected||r.url.indexOf('/login')>=0){location.href='/login';return null;}if(!r.ok)throw new Error(r.status);return r.text();
-}).then(function(t){if(t===null)return;if(t!==m.getAttribute('data-h')){m.innerHTML=t;m.setAttribute('data-h',t);badge();tails();}
+}).then(function(t){if(t===null)return;if(t!==m.getAttribute('data-h')){var op=opened();m.innerHTML=t;m.setAttribute('data-h',t);reopen(op);badge();tails();}
 last=Date.now();fails=0;}).catch(function(){fails++;}).then(function(){busy=false;tick();});}
 if(m){tails();setInterval(poll,%d);setInterval(tick,1000);document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});}
 })();""" % LIVE_POLL_MS
@@ -798,16 +802,16 @@ def _support_result(r: Dict[str, Any], now: float) -> str:
 
 
 def _results_box(reqs, now: float, empty: str) -> str:
-    """The newest request in full; the earlier ones folded away, one line each."""
+    """The newest request in full; the earlier ones folded away, one line each (each keyed so a refresh keeps it open)."""
     if not reqs:
         return f'<div class="box"><p class="empty">{empty}</p></div>'
     newest, older = reqs[0], reqs[1:]
     out = f'<div class="box">{_support_result(newest, now)}</div>'
     if older:
-        items = "".join(f'<details class="hitem"><summary>{_state_mark(r)} {e(r["summary"])}<span class="muted"> · '
+        items = "".join(f'<details class="hitem" data-k="r:{e(str(r.get("id")))}"><summary>{_state_mark(r)} {e(r["summary"])}<span class="muted"> · '
                         f'{hms(r.get("result_at") or r["created"])} IST · {e(r["by"])}</span></summary>{_support_result(r, now)}</details>'
                         for r in older)
-        out += f'<details class="hist"><summary>Earlier requests ({len(older)})</summary>{items}</details>'
+        out += f'<details class="hist" data-k="hist"><summary>Earlier requests ({len(older)})</summary>{items}</details>'
     return out
 
 
@@ -842,7 +846,9 @@ def _logs_form(csrf: str, act: str, now: float) -> str:
 
 
 def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]], setres: Optional[Dict[str, Any]], now: float) -> str:
-    """The Settings tab: the machine's settings as cards with the allow-listed fields editable in place."""
+    """The Settings tab: the licensed strategies as cards, named as in the app, the allow-listed fields editable in place.
+    ── SUPPORT_UX2_20261215 ── only the strategies the licence names (the app's own rule), the app's field names,
+    and sections that stay open across the live refresh."""
     out = ""
     if setres is not None:
         out += f'<div class="box">{_support_result(setres, now)}</div>'
@@ -860,6 +866,7 @@ def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]]
     modes = d.get("mode_values") or ["OFF", "PAPER", "LIVE", "PAPER_LIVE"]
     mode_key = d.get("mode_key") or "trade_execution_mode"
     ent = d.get("entitlements") or {}
+    allowed = ent.get("strategies") if isinstance(ent.get("strategies"), list) else None   # no list → everything, as the app does
     asof = f'as of {hms(sreq.get("result_at"))} IST · v{e(d.get("version") or "?")} · {e(d.get("ui_level") or "")} user'
     trade_on = gc.get("trade_on")
     flip = "off" if trade_on else "on"
@@ -871,43 +878,64 @@ def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]]
             f'<button class="{"danger" if trade_on else "btn"}">Turn {flip}</button></form>'
             f'<form class="inline" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="settings"><button class="btn">Read again</button></form>'
             '</div></div>')
+    hidden = []
+
+    def show(v: Any) -> str:
+        if isinstance(v, bool):
+            return "ON" if v else "OFF"
+        return _val(v)
+
     for sid, cfg in (d.get("strategies") or {}).items():
         if not isinstance(cfg, dict):
+            continue
+        if allowed is not None and "*" not in allowed and sid not in allowed:
+            hidden.append(sid)
             continue
         name = _codename(sid)
         mode = str(cfg.get(mode_key) or "OFF")
         mopts = "".join(f'<option value="{e(m)}"{" selected" if m == mode else ""}>{e(m)}</option>' for m in modes)
-        edit = (f'<form class="inline sfield" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="set">'
+        edit = (f'<form class="inline sfield keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="set">'
                 f'<input type="hidden" name="strategy" value="{e(sid)}"><input type="hidden" name="path" value="{e(mode_key)}">'
-                f'<label>Mode<select name="value">{mopts}</select></label>'
+                f'<label>{e(support_labels.label(sid, mode_key))}<select name="value">{mopts}</select></label>'
                 '<label class="chk"><input type="checkbox" name="confirm" value="1"> confirm (LIVE)</label><button class="p">Change</button></form>')
         for p in lots_paths.get(sid) or []:
             cur = cfg
             for part in p.split("."):
-                cur = cur.get(part) if isinstance(cur, dict) else None
-            edit += (f'<form class="inline sfield" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="set">'
+                cur = cur.get(part) if isinstance(cur, dict) else (cur[int(part)] if isinstance(cur, list) and part.isdigit() and int(part) < len(cur) else None)
+            edit += (f'<form class="inline sfield keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="set">'
                      f'<input type="hidden" name="strategy" value="{e(sid)}"><input type="hidden" name="path" value="{e(p)}">'
-                     f'<label>{e(p)}<input name="value" type="number" min="0" max="1000" value="{e(_val(cur)) if cur is not None else ""}"></label>'
+                     f'<label>{e(support_labels.label(sid, p))}<input name="value" type="number" min="0" max="1000" value="{e(_val(cur)) if cur is not None else ""}"></label>'
                      '<button class="btn">Change</button></form>')
         rows = _flat(cfg)
-        trs = "".join(f'<tr><td class="muted">{e(k)}</td><td>{e(_val(v))}</td></tr>' for k, v in rows)
+        trs = "".join(f'<tr><td>{e(support_labels.label(sid, k))}<div class="muted small">{e(k)}</div></td><td>{e(show(v))}</td></tr>'
+                      for k, v in rows)
         out += (f'<div class="box mt"><h4>{e(sid)}{(" · " + e(name)) if name else ""} <span class="muted">mode {e(mode)}</span></h4>'
                 f'<div class="pad"><div class="sedit">{edit}</div>'
-                f'<details class="hist"><summary>All settings ({len(rows)})</summary><div class="tbl"><table>{trs}</table></div></details></div></div>')
+                f'<details class="hist" data-k="all:{e(sid)}"><summary>All settings ({len(rows)})</summary><div class="tbl"><table>'
+                f'<tr><th>Setting <span class="muted">(as named in the app · in the file)</span></th><th>Value</th></tr>{trs}</table></div></details></div></div>')
+    if hidden:
+        out += (f'<p class="muted small">{len(hidden)} other strategy file{"s" if len(hidden) != 1 else ""} on the machine '
+                f'{"are" if len(hidden) != 1 else "is"} not in this licence and {"are" if len(hidden) != 1 else "is"} not shown: '
+                f'{e(", ".join(sorted(hidden)))}.</p>')
     extra = ""
     if d.get("app_settings"):
         rows = _flat(d["app_settings"])
-        extra += (f'<details class="hist"><summary>App settings ({len(rows)})</summary><div class="tbl"><table>'
-                  + "".join(f'<tr><td class="muted">{e(k)}</td><td>{e(_val(v))}</td></tr>' for k, v in rows) + "</table></div></details>")
+        extra += (f'<details class="hist" data-k="app"><summary>App settings ({len(rows)})</summary><div class="tbl"><table>'
+                  + "".join(f'<tr><td>{e(humanize_app(k))}<div class="muted small">{e(k)}</div></td><td>{e(show(v))}</td></tr>' for k, v in rows)
+                  + "</table></div></details>")
     if ent:
-        extra += (f'<details class="hist"><summary>Licence entitlements</summary><div class="tbl"><table>'
-                  + "".join(f'<tr><td class="muted">{e(k)}</td><td>{e(_val(v))}</td></tr>' for k, v in _flat(ent)) + "</table></div></details>")
+        extra += (f'<details class="hist" data-k="ent"><summary>Licence entitlements</summary><div class="tbl"><table>'
+                  + "".join(f'<tr><td class="muted">{e(k)}</td><td>{e(show(v))}</td></tr>' for k, v in _flat(ent)) + "</table></div></details>")
     if extra:
         out += f'<div class="box mt"><h4>MACHINE</h4><div class="pad">{extra}</div></div>'
     out += ('<p class="muted small">Lots are clamped to the licence cap on the machine (5 for standard users). A LIVE mode needs the '
             'confirm box and a licence with live trading. Every change is audited, backed up on the machine, and shown to the user '
             'in a banner naming you.</p>')
     return out
+
+
+def humanize_app(k: str) -> str:
+    return " · ".join(support_labels.humanize(p) for p in str(k).split("."))
 
 
 def support_home(user, devs, latest: Dict[str, Any], now: float, badge: int = 0, partial: bool = False) -> str:
@@ -942,7 +970,7 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
     switch = ""
     if devs:
         opts = "".join(f'<option value="{e(x["key"])}"{" selected" if x["key"] == key else ""}>{e(x["label"])}</option>' for x in devs)
-        switch = (f'<form class="inline switch" method="get" action="/support/go"><input type="hidden" name="tab" value="{e(tab)}">'
+        switch = (f'<form class="inline switch keep" method="get" action="/support/go"><input type="hidden" name="tab" value="{e(tab)}">'
                   f'<label>Machine<select name="key">{opts}</select></label><button class="btn">Go</button></form>')
     head = (f'<div class="mhead"><div><a class="back" href="/support">← Support</a>'
             f'<h1>Support · {e(d["label"])}</h1><div class="meta">remote support <b>{"ON" if on else "OFF"}</b> on the machine'
@@ -973,7 +1001,7 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
                 '<label class="chk"><input type="checkbox" name="confirm" value="1"> also if LIVE positions are open</label>'
                 '<button class="danger">Restart the app</button></form>'
                 '<p class="muted small">systemd restarts it on a VPS; the relauncher on a laptop. Refused while a LIVE leg is open unless confirmed.</p></div></div>'
-                f'<details class="hist"><summary>Change any allow-listed setting by path (the Settings tab is the easy way)</summary>'
+                f'<details class="hist" data-k="bypath"><summary>Change any allow-listed setting by path (the Settings tab is the easy way)</summary>'
                 f'<div class="box"><div class="pad"><form class="filters keep" method="post" action="{act}">{csrf}'
                 '<input type="hidden" name="kind" value="set">'
                 '<label>Strategy<input name="strategy" list="strats" placeholder="VET_V1" maxlength="20"></label>'

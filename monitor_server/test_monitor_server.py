@@ -1429,10 +1429,12 @@ check("TC-MONSRV-0109 only the newest request is shown in full; the earlier ones
 s111 = admin.get("/machine/KEY-RAVI/support?tab=settings").text
 pend111 = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
 auto = [q for q in pend111 if q["kind"] == "settings"]
-sdata = {"version": "12.0.70", "ui_level": "standard", "support_on": True, "entitlements": {"max_lots": 5, "live_trading": False},
+sdata = {"version": "12.0.70", "ui_level": "standard", "support_on": True, "entitlements": {"max_lots": 5, "live_trading": False, "strategies": ["VET_V1", "TMA_V2"]},
          "global_config": {"trade_on": True}, "app_settings": {"theme": "arcade"}, "mode_key": "trade_execution_mode",
-         "mode_values": ["OFF", "PAPER", "LIVE", "PAPER_LIVE"], "lots_paths": {"VET_V1": ["quantity.lots"]},
-         "strategies": {"VET_V1": {"trade_execution_mode": "PAPER", "quantity": {"lots": 2}, "exits": {"sl": 100, "tp": 80}}}}
+         "mode_values": ["OFF", "PAPER", "LIVE", "PAPER_LIVE"], "lots_paths": {"VET_V1": ["quantity.lots"], "TMA_V2": ["s1.main.lots"]},
+         "strategies": {"VET_V1": {"trade_execution_mode": "PAPER", "quantity": {"lots": 2}, "exits": {"sl": 100, "tp": 80}},
+                        "TMA_V2": {"trade_execution_mode": "PAPER", "cut_neg_mtm_eod": False, "s1": {"main": {"lots": 1}}},
+                        "BB_V1": {"trade_execution_mode": "OFF", "lots": 1}}}
 for q in auto:
     ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": sdata}])
 s111b = admin.get("/machine/KEY-RAVI/support?tab=settings").text
@@ -1466,6 +1468,30 @@ check("TC-MONSRV-0112 the Audit tab names the machine, not its licence key, and 
 js113 = admin.get(re.search(r'src="(/static/app\.js[^"]*)"', aud112).group(1)).text
 check("TC-MONSRV-0113 a log answer opens scrolled to its newest lines (app.js scrolls pre.log[data-tail] to the bottom after each render)",
       "data-tail" in js113 and "scrollTop=p[i].scrollHeight" in js113, None)
+
+
+# ── SUPPORT_UX2_20261215 (TD-222): licensed strategies only, the app's field names, sections that stay open, Day that stays ──
+s114 = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+check("TC-MONSRV-0114 the Settings tab shows only the strategies the licence names (the app's own rule: no list → all); the "
+      "other strategy files on the machine are named in one line, not shown as cards",
+      "VET_V1 · Velvet" in s114 and "TMA_V2 · Timberwolf" in s114 and "BB_V1 · Bobbin" not in s114
+      and "1 other strategy file on the machine is not in this licence and is not shown: BB_V1." in s114, None)
+
+check("TC-MONSRV-0115 settings are named as in the app's Settings page (cut_neg_mtm_eod → 'At EOD, Daily', s1.main.lots → "
+      "'Spread 1 · main leg · Lots'), a name the app has no label for is spelled out ('Exits · Stop loss'), the file key is "
+      "shown small under it, and a yes/no shows as ON / OFF; the table comes from scripts/gen_support_labels.py and is current",
+      "At EOD, Daily" in s114 and "Spread 1 · main leg · Lots" in s114 and "Exits · Stop loss" in s114
+      and '<div class="muted small">cut_neg_mtm_eod</div></td><td>OFF</td>' in s114
+      and _sp.run([sys.executable, os.path.join(HERE, "..", "scripts", "gen_support_labels.py"), "--check"],
+                  capture_output=True, text=True).returncode == 0, None)
+
+js116 = admin.get(re.search(r'src="(/static/app\.js[^"]*)"', s114).group(1)).text
+check("TC-MONSRV-0116 the live refresh keeps every opened section open (details keyed by data-k, re-opened after each render) "
+      "and holds off while a drop-down (Day, Show, Lines, Mode, the machine picker) is away from its default — so 'All "
+      "settings' no longer folds while you read it and Day no longer jumps back to Today",
+      'data-k="all:VET_V1"' in s114 and 'class="inline sfield keep"' in s114 and 'class="inline switch keep"' in s114
+      and "details[open][data-k]" in js116 and "el.open=true" in js116 and ".keep select" in js116
+      and "defaultSelected" in js116, None)
 
 
 uv.should_exit = True
