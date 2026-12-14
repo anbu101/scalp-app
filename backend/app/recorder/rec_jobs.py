@@ -77,6 +77,36 @@ def is_admin() -> bool:
         return False
 
 
+_OFF_SAID = [False]
+
+
+def enabled() -> bool:
+    """── RECORDER_OFF_VPS_20261215 ── The recorder records on the admin Mac. On a systemd-supervised install (a VPS)
+    it is OFF unless the recorder settings say "enabled": true; SCALP_RECORDER=on|off wins over both."""
+    env = os.environ.get("SCALP_RECORDER", "").strip().lower()
+    if env in ("0", "off", "false", "no"):
+        return False
+    if env in ("1", "on", "true", "yes"):
+        return True
+    s = load_settings().get("enabled")
+    if isinstance(s, bool):
+        return s
+    return os.environ.get("SCALP_SUPERVISED", "").strip().lower() != "systemd"
+
+
+def active() -> bool:
+    """May record here: an admin licence AND the recorder switched on (said once in the audit log when it is not)."""
+    if not is_admin():
+        return False
+    if not enabled():
+        if not _OFF_SAID[0]:
+            _OFF_SAID[0] = True
+            _audit('off on this install (a systemd service — recording is the admin Mac\'s job): no pulls, no snapshots; '
+                   'recorder settings {"enabled": true} or SCALP_RECORDER=on turns it on')
+        return False
+    return True
+
+
 def is_trading_day(d: date) -> bool:
     try:
         from app.utils.market_hours import is_trading_day as _itd
@@ -165,7 +195,7 @@ def record_config_change(strategy_id: str, cfg: dict, source: str = "save", now:
     from the last one logged — or, for the first change of the day, from that
     day's 09:14 snapshot. Admin licence only. Never raises."""
     try:
-        if not is_admin():
+        if not active():
             return False
         from app.risk.execution_modes import normalize
         now = RP.now_ts() if now is None else int(now)
@@ -399,7 +429,7 @@ def recorder_driver_job() -> None:
     """APScheduler entry (every minute). Decides nothing itself beyond the
     gates; never raises."""
     try:
-        if not is_admin():
+        if not active():
             return
         _spawn(run_pass)
     except Exception as e:                       # pragma: no cover

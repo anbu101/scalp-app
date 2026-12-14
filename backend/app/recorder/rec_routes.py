@@ -28,7 +28,7 @@ def status(days: int = 15):
     out = {"ok": True, "fence": RD.FENCE, "db_path": str(p), "exists": p.exists(),
            "cutover": RD.CUTOVER.isoformat(), "busy": RJ.busy(), "last_pass": RJ.STATE.last_pass,
            "last_error": RJ.STATE.last_error, "backup_dir": str(folder), "backup_off_machine": off,
-           "keep": int(RJ.load_settings().get("keep") or RJ.BACKUP_KEEP_DEFAULT), "days": []}
+           "keep": int(RJ.load_settings().get("keep") or RJ.BACKUP_KEEP_DEFAULT), "enabled": RJ.enabled(), "days": []}
     if not p.exists():
         return out
     wal = p.with_name(p.name + "-wal")
@@ -51,6 +51,7 @@ def status(days: int = 15):
 class SettingsReq(BaseModel):
     backup_dir: Optional[str] = None
     keep: Optional[int] = None
+    enabled: Optional[bool] = None   # ── RECORDER_OFF_VPS_20261215 ── off on a VPS unless true
 
 
 @router.post("/settings")
@@ -72,6 +73,8 @@ def settings(req: SettingsReq):
         if not 1 <= int(req.keep) <= 30:
             raise HTTPException(400, "keep must be 1–30")
         new["keep"] = int(req.keep)
+    if req.enabled is not None:
+        new["enabled"] = bool(req.enabled)
     return {"ok": True, "settings": RJ.save_settings(new)}
 
 

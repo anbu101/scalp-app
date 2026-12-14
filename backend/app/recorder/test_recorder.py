@@ -672,6 +672,62 @@ check("TC-REC-0136 the final grade of a thin day is 'partial' with the note (not
       _st.get("quality") == "partial" and any("chain incomplete" in n for n in json.loads(_st.get("notes") or "[]")), _st)
 _cc.close()
 
+
+# ── RECORDER_OFF_VPS_20261215 ── the recorder is off on a systemd-supervised install (a VPS) unless switched on ──
+_env0 = {k: os.environ.pop(k, None) for k in ("SCALP_RECORDER", "SCALP_SUPERVISED")}
+_spth = RJ.settings_path()
+_old_settings = _spth.read_text() if _spth.exists() else None
+_s0 = RJ.load_settings()
+_s0.pop("enabled", None)
+_spth.parent.mkdir(parents=True, exist_ok=True)
+_spth.write_text(json.dumps(_s0))
+on_mac = RJ.enabled()
+os.environ["SCALP_SUPERVISED"] = "systemd"
+off_vps = not RJ.enabled()
+os.environ["SCALP_RECORDER"] = "on"
+vps_env_on = RJ.enabled()
+os.environ["SCALP_RECORDER"] = "off"
+os.environ.pop("SCALP_SUPERVISED")
+mac_env_off = not RJ.enabled()
+os.environ.pop("SCALP_RECORDER")
+os.environ["SCALP_SUPERVISED"] = "systemd"
+RJ.save_settings({"enabled": True})
+vps_setting_on = RJ.enabled()
+check("TC-REC-0137 the recorder is ON on a Mac (relauncher) and OFF on a systemd-supervised install (a VPS) by default; "
+      "the recorder setting enabled: true switches a VPS on; SCALP_RECORDER=on|off wins over both",
+      on_mac and off_vps and vps_env_on and mac_env_off and vps_setting_on, (on_mac, off_vps, vps_env_on, mac_env_off, vps_setting_on))
+_said = []
+_audit0, _spawn0, _adm0 = RJ._audit, RJ._spawn, RJ.is_admin
+RJ._audit = lambda m: _said.append(m)
+RJ._spawn = lambda *a, **k: _said.append("SPAWN")
+RJ.is_admin = lambda: True
+RJ._OFF_SAID[0] = False
+RJ.save_settings({"enabled": False})
+RJ.recorder_driver_job()
+RJ.recorder_driver_job()
+off_spawns = _said.count("SPAWN")
+off_notes = [m for m in _said if "off on this install" in m]
+RJ.save_settings({"enabled": True})
+RJ.recorder_driver_job()
+on_spawns = _said.count("SPAWN")
+RJ._audit, RJ._spawn, RJ.is_admin = _audit0, _spawn0, _adm0
+check("TC-REC-0138 the driver spawns no pass while the recorder is off, says so once in the audit log, and runs again once it is on",
+      off_spawns == 0 and len(off_notes) == 1 and on_spawns == 1, (off_spawns, len(off_notes), on_spawns))
+from app.recorder import rec_routes as RR   # noqa: E402
+_st139 = RR.settings(RR.SettingsReq(enabled=False))["settings"]
+check("TC-REC-0139 the recorder settings API takes enabled: true / false and the status reports it",
+      _st139.get("enabled") is False and RR.status()["enabled"] is False
+      and RR.settings(RR.SettingsReq(enabled=True))["settings"]["enabled"] is True, _st139)
+for _k, _v in _env0.items():
+    if _v is None:
+        os.environ.pop(_k, None)
+    else:
+        os.environ[_k] = _v
+if _old_settings is None:
+    _spth.unlink(missing_ok=True)
+else:
+    _spth.write_text(_old_settings)
+
 print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")
 if FAILS:
     print("FAILED:", FAILS)
