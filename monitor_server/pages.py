@@ -288,6 +288,15 @@ color:var(--mut);max-height:520px;overflow:auto;white-space:pre-wrap;word-break:
 .kv{display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;font-size:13px;padding:6px 0}.kv b{color:var(--dim);font-weight:500}
 .tok{font:13px ui-monospace,Menlo,Consolas,monospace;word-break:break-all;padding:8px 10px;background:var(--bg);border-radius:8px;margin-top:6px}
 .filters.keep input,.filters.keep select{min-width:90px}.filters.keep .wide{flex:2 1 220px}
+/* ── SUPPORT_UX_20261215 ── Support menu, folded history, simple logs, settings cards */
+.hist{margin:10px 0 0}.hist>summary{cursor:pointer;color:var(--mut);font-size:13px;padding:8px 2px}.hist>summary:hover{color:var(--fg)}
+.hitem{border-top:1px solid var(--line)}.hitem>summary{cursor:pointer;font-size:13px;padding:8px 10px}.hitem>summary:hover{color:var(--fg)}
+.quick{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.quick form{margin:0}
+.srow{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.srow form{margin:0}
+.sedit{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:flex-end;margin-bottom:6px}.sfield{display:flex;gap:8px;align-items:flex-end;margin:0}
+.sfield label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim)}.sfield input,.sfield select{min-width:90px}
+.sfield label.chk{flex-direction:row;align-items:center;gap:6px}.mhead .switch{margin:0;display:flex;gap:8px;align-items:flex-end}
+.mhead .switch label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim)}
 """
 
 APP_JS = """(function(){
@@ -298,14 +307,15 @@ lv.classList.toggle('bad',fails>1);lv.lastChild.textContent=fails>1?'Reconnectin
 function typing(){var a=document.activeElement;if(a&&m.contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return true;
 var n=m.querySelectorAll('input[name=note],.keep input:not([type=hidden]):not([type=checkbox]),.keep textarea');for(var i=0;i<n.length;i++){if(n[i].value!==n[i].defaultValue)return true;}
 var k=m.querySelectorAll('.keep input[type=checkbox]');for(var j=0;j<k.length;j++){if(k[j].checked!==k[j].defaultChecked)return true;}return false;}/* SUPPORT_REFRESH_FIX_20261215: a default value (Lines 400) is not typing */
+function tails(){var p=m.querySelectorAll('pre.log[data-tail]');for(var i=0;i<p.length;i++){p[i].scrollTop=p[i].scrollHeight;}}
 function badge(){var b=m.querySelector('#nbv');if(!b)return;var n=b.getAttribute('data-n');
 var all=document.querySelectorAll('.nb');for(var i=0;i<all.length;i++){all[i].textContent=n;all[i].hidden=(n==='0');}}
 function poll(){if(!m||busy||document.hidden||typing())return;busy=true;
 fetch(location.href,{headers:{'X-Partial':'1'},credentials:'same-origin',cache:'no-store'}).then(function(r){
 if(r.redirected||r.url.indexOf('/login')>=0){location.href='/login';return null;}if(!r.ok)throw new Error(r.status);return r.text();
-}).then(function(t){if(t===null)return;if(t!==m.getAttribute('data-h')){m.innerHTML=t;m.setAttribute('data-h',t);badge();}
+}).then(function(t){if(t===null)return;if(t!==m.getAttribute('data-h')){m.innerHTML=t;m.setAttribute('data-h',t);badge();tails();}
 last=Date.now();fails=0;}).catch(function(){fails++;}).then(function(){busy=false;tick();});}
-if(m){setInterval(poll,%d);setInterval(tick,1000);document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});}
+if(m){tails();setInterval(poll,%d);setInterval(tick,1000);document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});}
 })();""" % LIVE_POLL_MS
 
 def _ver(text: str) -> str:
@@ -321,7 +331,7 @@ CSS_URL = f"/static/app.css?v={CSS_VER}"
 JS_URL = f"/static/app.js?v={JS_VER}"
 
 NAV = [("/", "Fleet", "▦"), ("/alerts", "Alerts", "⚠"), ("/trades", "Trades", "☰"), ("/timeline", "Timeline", "◷"),
-       ("/day", "Day summary", "▤")]
+       ("/day", "Day summary", "▤"), ("/support", "Support", "✚")]   # ── SUPPORT_UX_20261215 ──
 
 
 def layout(title: str, body: str, user: Optional[Dict[str, Any]], active: str = "", live: bool = False,
@@ -696,6 +706,18 @@ def machine_page(user, d, s, now, today, channel, alerts, open_legs, events, ser
 # ── SUPPORT_DOOR_20261214 ── (TD-176 piece 6) one machine's Support page ──────────────────────────
 SUPPORT_TABS = [("health", "Health"), ("logs", "Logs"), ("settings", "Settings"), ("actions", "Actions"), ("audit", "Audit")]
 _ERR_LINE = re.compile(r"ERROR|CRITICAL|Traceback|Exception|\[ERR", re.I)
+# ── SUPPORT_UX_20261215 ── (TD-221) a Support menu, one answer at a time, simple Logs, readable Settings, named audit
+_AUDIT_WORDS = {"support_ask": "asked", "support_result": "answered", "support_switch": "remote support switch",
+                "support_token_new": "new token", "support_token_revoke": "token revoked", "fleet_add": "added to the fleet",
+                "fleet_remove": "removed from the fleet", "fleet_relay": "Telegram relay", "fleet_enabled": "machine switch"}
+
+
+def _codename(sid: str) -> str:
+    try:
+        import strategies as _s
+        return _s.CODENAMES.get(sid, "")
+    except Exception:
+        return ""
 
 
 def _pre(obj: Any, limit: int = 200_000) -> str:
@@ -707,6 +729,29 @@ def _pre(obj: Any, limit: int = 200_000) -> str:
 
 def _val(v: Any) -> str:
     return "—" if v is None else (str(v) if isinstance(v, (str, int, float, bool)) else json.dumps(v, default=str))
+
+
+def _flat(obj: Any, prefix: str = "") -> List[tuple]:
+    """Nested config → [(dotted.path, value)] in file order."""
+    out: List[tuple] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            out += _flat(v, f"{prefix}{k}.")
+    elif isinstance(obj, list) and obj and all(isinstance(x, (dict, list)) for x in obj):
+        for i, v in enumerate(obj):
+            out += _flat(v, f"{prefix}{i}.")
+    else:
+        out.append((prefix[:-1], obj))
+    return out
+
+
+def _state_mark(r: Dict[str, Any]) -> str:
+    st = r.get("status")
+    if st == "pending":
+        return "⏳"
+    if st == "expired":
+        return "⌛"
+    return "✓" if (r.get("result") or {}).get("ok") else "✗"
 
 
 def _support_result(r: Dict[str, Any], now: float) -> str:
@@ -732,7 +777,8 @@ def _support_result(r: Dict[str, Any], now: float) -> str:
         meta = (f'{e(d.get("file"))} · {int(d.get("matched") or 0):,} of {int(d.get("total_lines") or 0):,} lines'
                 + (f' · the last {len(lines)} shown' if d.get("truncated") else "") + (" · no such file" if d.get("missing") else ""))
         body = "".join((f'<b class="bad">{e(ln)}</b>\n' if _ERR_LINE.search(ln) else e(ln) + "\n") for ln in lines)
-        return f'<div class="rbox">{head}<div class="muted small">{meta}</div><pre class="log">{body or "(no lines)"}</pre></div>'
+        return (f'<div class="rbox">{head}<div class="muted small">{meta} · newest at the bottom</div>'
+                f'<pre class="log" data-tail>{body or "(no lines)"}</pre></div>')
     if k == "health":
         kv = "".join(f'<b>{e(kk)}</b><span>{e(json.dumps(v, default=str) if isinstance(v, (dict, list)) else v)}</span>'
                      for kk, v in d.items() if kk not in ("last_errors",))
@@ -746,11 +792,145 @@ def _support_result(r: Dict[str, Any], now: float) -> str:
     if k == "restart":
         return (f'<div class="rbox">{head}<div class="warnbox ok">✓ restarting · boot {e(d.get("boot_id"))} exits in {e(d.get("exits_in_s"))} s'
                 f' · open LIVE legs: {e(d.get("open_live_legs"))} · {e(d.get("supervised"))}</div></div>')
+    if k == "settings":
+        return f'<div class="rbox">{head}{_pre(d)}</div>'
     return f'<div class="rbox">{head}{_pre(d)}</div>'
 
 
+def _results_box(reqs, now: float, empty: str) -> str:
+    """The newest request in full; the earlier ones folded away, one line each."""
+    if not reqs:
+        return f'<div class="box"><p class="empty">{empty}</p></div>'
+    newest, older = reqs[0], reqs[1:]
+    out = f'<div class="box">{_support_result(newest, now)}</div>'
+    if older:
+        items = "".join(f'<details class="hitem"><summary>{_state_mark(r)} {e(r["summary"])}<span class="muted"> · '
+                        f'{hms(r.get("result_at") or r["created"])} IST · {e(r["by"])}</span></summary>{_support_result(r, now)}</details>'
+                        for r in older)
+        out += f'<details class="hist"><summary>Earlier requests ({len(older)})</summary>{items}</details>'
+    return out
+
+
+def _day_options(now: float) -> str:
+    from datetime import timedelta
+    today = datetime.fromtimestamp(now, IST).date()
+    opts = ['<option value="">Today</option>', f'<option value="{(today - timedelta(days=1)).isoformat()}">Yesterday</option>']
+    for i in range(2, 10):
+        day = today - timedelta(days=i)
+        opts.append(f'<option value="{day.isoformat()}">{day.strftime("%a %d %b")}</option>')
+    opts.append('<option value="backend">backend.log (the process log)</option>')
+    return "".join(opts)
+
+
+def _logs_form(csrf: str, act: str, now: float) -> str:
+    def quick(label, **fields):
+        hidden = "".join(f'<input type="hidden" name="{k}" value="{e(str(v))}">' for k, v in fields.items())
+        return f'<form class="inline" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="logs">{hidden}<button class="btn">{label}</button></form>'
+    quicks = (quick("Errors today", show="errors") + quick("Last 400 lines today", tail="400")
+              + quick("Market open 09:15–09:30", **{"from": "09:15", "to": "09:30"}) + quick("Errors yesterday", day="yesterday", show="errors")
+              + quick("List log days", list="1"))
+    return (f'<div class="box"><h4>READ A LOG</h4><div class="pad"><div class="quick">{quicks}</div>'
+            f'<form class="filters keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="logs">'
+            f'<label>Day<select name="day">{_day_options(now)}</select></label>'
+            '<label>Show<select name="show"><option value="all">All lines</option><option value="errors">Errors only</option></select></label>'
+            '<label class="wide">Containing (optional, regex, any case)<input name="grep" placeholder="VET · GTT · order 2512" maxlength="200"></label>'
+            '<label>From<input name="from" type="time" step="60"></label><label>To<input name="to" type="time" step="60"></label>'
+            '<label>Lines<select name="tail"><option value="100">100</option><option value="400" selected>400</option>'
+            '<option value="1000">1,000</option><option value="5000">5,000</option></select></label>'
+            '<button class="p">Read log</button></form>'
+            '<p class="muted small">The newest matching lines are shown (up to the count chosen), newest at the bottom; error lines in red.</p></div></div>')
+
+
+def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]], setres: Optional[Dict[str, Any]], now: float) -> str:
+    """The Settings tab: the machine's settings as cards with the allow-listed fields editable in place."""
+    out = ""
+    if setres is not None:
+        out += f'<div class="box">{_support_result(setres, now)}</div>'
+    if sreq is None:
+        return out + '<div class="box"><p class="empty">No settings read yet. Press Read settings.</p></div>'
+    if sreq.get("status") == "pending":
+        return out + ('<div class="box"><div class="rbox"><div class="warnbox">⏳ Reading the settings from the machine… '
+                      f'(asked {ago(sreq["created"], now)}; it answers within 5–30 s)</div></div></div>')
+    res = sreq.get("result") or {}
+    if sreq.get("status") == "expired" or not res.get("ok"):
+        return out + f'<div class="box">{_support_result(sreq, now)}</div>'
+    d = res.get("data") or {}
+    gc = d.get("global_config") or {}
+    lots_paths = d.get("lots_paths") or {}
+    modes = d.get("mode_values") or ["OFF", "PAPER", "LIVE", "PAPER_LIVE"]
+    mode_key = d.get("mode_key") or "trade_execution_mode"
+    ent = d.get("entitlements") or {}
+    asof = f'as of {hms(sreq.get("result_at"))} IST · v{e(d.get("version") or "?")} · {e(d.get("ui_level") or "")} user'
+    trade_on = gc.get("trade_on")
+    flip = "off" if trade_on else "on"
+    out += (f'<div class="box"><h4>GLOBAL <span class="muted">{asof}</span></h4><div class="pad srow">'
+            f'<div>Trading switch: <b class="{"up" if trade_on else "bad"}">{"ON" if trade_on else "OFF"}</b>'
+            f' <span class="muted small">(global trade_on — OFF stops every strategy from entering)</span></div>'
+            f'<form class="inline" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="set">'
+            f'<input type="hidden" name="path" value="global.trade_on"><input type="hidden" name="value" value="{flip}">'
+            f'<button class="{"danger" if trade_on else "btn"}">Turn {flip}</button></form>'
+            f'<form class="inline" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="settings"><button class="btn">Read again</button></form>'
+            '</div></div>')
+    for sid, cfg in (d.get("strategies") or {}).items():
+        if not isinstance(cfg, dict):
+            continue
+        name = _codename(sid)
+        mode = str(cfg.get(mode_key) or "OFF")
+        mopts = "".join(f'<option value="{e(m)}"{" selected" if m == mode else ""}>{e(m)}</option>' for m in modes)
+        edit = (f'<form class="inline sfield" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="set">'
+                f'<input type="hidden" name="strategy" value="{e(sid)}"><input type="hidden" name="path" value="{e(mode_key)}">'
+                f'<label>Mode<select name="value">{mopts}</select></label>'
+                '<label class="chk"><input type="checkbox" name="confirm" value="1"> confirm (LIVE)</label><button class="p">Change</button></form>')
+        for p in lots_paths.get(sid) or []:
+            cur = cfg
+            for part in p.split("."):
+                cur = cur.get(part) if isinstance(cur, dict) else None
+            edit += (f'<form class="inline sfield" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="set">'
+                     f'<input type="hidden" name="strategy" value="{e(sid)}"><input type="hidden" name="path" value="{e(p)}">'
+                     f'<label>{e(p)}<input name="value" type="number" min="0" max="1000" value="{e(_val(cur)) if cur is not None else ""}"></label>'
+                     '<button class="btn">Change</button></form>')
+        rows = _flat(cfg)
+        trs = "".join(f'<tr><td class="muted">{e(k)}</td><td>{e(_val(v))}</td></tr>' for k, v in rows)
+        out += (f'<div class="box mt"><h4>{e(sid)}{(" · " + e(name)) if name else ""} <span class="muted">mode {e(mode)}</span></h4>'
+                f'<div class="pad"><div class="sedit">{edit}</div>'
+                f'<details class="hist"><summary>All settings ({len(rows)})</summary><div class="tbl"><table>{trs}</table></div></details></div></div>')
+    extra = ""
+    if d.get("app_settings"):
+        rows = _flat(d["app_settings"])
+        extra += (f'<details class="hist"><summary>App settings ({len(rows)})</summary><div class="tbl"><table>'
+                  + "".join(f'<tr><td class="muted">{e(k)}</td><td>{e(_val(v))}</td></tr>' for k, v in rows) + "</table></div></details>")
+    if ent:
+        extra += (f'<details class="hist"><summary>Licence entitlements</summary><div class="tbl"><table>'
+                  + "".join(f'<tr><td class="muted">{e(k)}</td><td>{e(_val(v))}</td></tr>' for k, v in _flat(ent)) + "</table></div></details>")
+    if extra:
+        out += f'<div class="box mt"><h4>MACHINE</h4><div class="pad">{extra}</div></div>'
+    out += ('<p class="muted small">Lots are clamped to the licence cap on the machine (5 for standard users). A LIVE mode needs the '
+            'confirm box and a licence with live trading. Every change is audited, backed up on the machine, and shown to the user '
+            'in a banner naming you.</p>')
+    return out
+
+
+def support_home(user, devs, latest: Dict[str, Any], now: float, badge: int = 0, partial: bool = False) -> str:
+    """The Support menu: every machine with its version, switch and last request; open one."""
+    trs = ""
+    for d in devs:
+        on = int(d.get("support_on", 1) if d.get("support_on") is not None else 1)
+        r = latest.get(d["key"])
+        last = (f'{_state_mark(r)} {e(r["summary"])}<span class="muted"> · {hms(r.get("result_at") or r["created"])} IST · {e(r["by"])}</span>'
+                if r else '<span class="muted">—</span>')
+        trs += (f'<tr><td><a href="/machine/{e(d["key"])}/support"><b>{e(d["label"])}</b></a></td><td>v{e(d.get("app_version") or "?")}</td>'
+                f'<td class="muted">{ago(d.get("last_seen"), now)}</td><td><b class="{"up" if on else "bad"}">{"ON" if on else "OFF"}</b></td>'
+                f'<td>{last}</td><td><a class="btn" href="/machine/{e(d["key"])}/support">Open →</a></td></tr>')
+    body = ('<div class="mhead"><div><h1>Support</h1><div class="meta">read a machine\'s logs, settings and health, change a setting, '
+            'restart the app — the machine answers within 5–30 s; everything is audited</div></div></div>'
+            + (f'<div class="box"><div class="tbl stack"><table><tr><th>Machine</th><th>App</th><th>Seen</th><th>Remote support</th>'
+               f'<th>Last request</th><th></th></tr>{trs}</table></div></div>' if trs
+               else '<div class="box"><p class="empty">No machine in the fleet yet.</p></div>'))
+    return layout("Support", body, user, "/support", live=True, badge=badge, partial=partial)
+
+
 def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: float, badge: int = 0,
-                 partial: bool = False, error: str = "", new_token: str = "") -> str:
+                 partial: bool = False, error: str = "", new_token: str = "", devs=(), sreq=None, setres=None) -> str:
     key = d["key"]
     is_admin = user["role"] == "admin"
     csrf = f'<input type="hidden" name="csrf" value="{e(user["csrf"])}">'
@@ -759,9 +939,15 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
     tabs = [t for t in SUPPORT_TABS if is_admin or t[0] == "health"]
     sub = '<nav class="subtabs">' + "".join(
         f'<a href="/machine/{e(key)}/support?tab={t}"{" class=on" if t == tab else ""}>{n}</a>' for t, n in tabs) + "</nav>"
-    head = (f'<div class="mhead"><div><a class="back" href="/machine/{e(key)}">← {e(d["label"])}</a>'
+    switch = ""
+    if devs:
+        opts = "".join(f'<option value="{e(x["key"])}"{" selected" if x["key"] == key else ""}>{e(x["label"])}</option>' for x in devs)
+        switch = (f'<form class="inline switch" method="get" action="/support/go"><input type="hidden" name="tab" value="{e(tab)}">'
+                  f'<label>Machine<select name="key">{opts}</select></label><button class="btn">Go</button></form>')
+    head = (f'<div class="mhead"><div><a class="back" href="/support">← Support</a>'
             f'<h1>Support · {e(d["label"])}</h1><div class="meta">remote support <b>{"ON" if on else "OFF"}</b> on the machine'
-            f' · seen {ago(d.get("last_seen"), now)} · v{e(d.get("app_version") or "?")} · {e(d.get("tier") or "")}</div></div></div>')
+            f' · seen {ago(d.get("last_seen"), now)} · v{e(d.get("app_version") or "?")} · {e(d.get("tier") or "")}'
+            f' · <a href="/machine/{e(key)}">machine page →</a></div></div>{switch}</div>')
     notes = ""
     if not on:
         notes += ('<div class="warnbox bad">The user switched remote support off on this machine: every request is refused until '
@@ -772,37 +958,29 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
         notes += ('<div class="warnbox ok">Your new support token — shown once, copy it now:<div class="tok">' + e(new_token)
                   + '</div><span class="muted">On your Mac: <code>scalp-support token save ' + e(new_token) + '</code></span></div>')
     form = ""
+    results = ""
     if tab == "health":
         form = f'<form class="filters keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="health"><button class="p">Run health check</button></form>'
+        results = _results_box(reqs, now, "No health check yet. Press Run health check; the answer appears here in a few seconds.")
     elif tab == "logs":
-        form = (f'<form class="filters keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="logs">'
-                '<label>Day<input name="day" placeholder="today · YYYY-MM-DD · backend" maxlength="12"></label>'
-                '<label class="wide">Pattern (regex, any case)<input name="grep" placeholder="e.g. VET|GTT" maxlength="200"></label>'
-                '<label>From<input name="from" placeholder="09:15" maxlength="5"></label><label>To<input name="to" placeholder="09:30" maxlength="5"></label>'
-                '<label>Lines<input name="tail" value="400" maxlength="5"></label>'
-                '<label class="chk"><input type="checkbox" name="errors" value="1"> errors only</label>'
-                '<button class="p">Read log</button></form>'
-                f'<form class="filters keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="logs">'
-                '<input type="hidden" name="list" value="1"><button class="btn">List log days</button></form>')
+        form = _logs_form(csrf, act, now)
+        results = _results_box(reqs, now, "No log read yet. Pick a quick button above, or choose a day and press Read log.")
     elif tab == "settings":
-        form = (f'<form class="filters keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="settings">'
-                '<label>Strategy (blank = all)<input name="strategy" list="strats" placeholder="VET_V1" maxlength="20"></label>'
-                '<button class="p">Read settings</button></form>')
+        results = _settings_view(key, csrf, act, sreq, setres, now)
     elif tab == "actions":
-        form = (f'<div class="box"><h4>CHANGE A SETTING</h4><div class="pad"><form class="filters keep" method="post" action="{act}">{csrf}'
+        form = (f'<div class="box"><h4>RESTART THE APP</h4><div class="pad"><form class="filters keep" method="post" action="{act}">{csrf}'
+                '<input type="hidden" name="kind" value="restart">'
+                '<label class="chk"><input type="checkbox" name="confirm" value="1"> also if LIVE positions are open</label>'
+                '<button class="danger">Restart the app</button></form>'
+                '<p class="muted small">systemd restarts it on a VPS; the relauncher on a laptop. Refused while a LIVE leg is open unless confirmed.</p></div></div>'
+                f'<details class="hist"><summary>Change any allow-listed setting by path (the Settings tab is the easy way)</summary>'
+                f'<div class="box"><div class="pad"><form class="filters keep" method="post" action="{act}">{csrf}'
                 '<input type="hidden" name="kind" value="set">'
                 '<label>Strategy<input name="strategy" list="strats" placeholder="VET_V1" maxlength="20"></label>'
                 '<label class="wide">Setting<input name="path" list="paths" placeholder="trade_execution_mode · quantity.lots · global.trade_on" maxlength="80"></label>'
                 '<label>Value<input name="value" placeholder="PAPER · 2 · off" maxlength="20"></label>'
                 '<label class="chk"><input type="checkbox" name="confirm" value="1"> I confirm (needed for LIVE)</label>'
-                '<button class="p">Change</button></form>'
-                '<p class="muted small">Lots are clamped to the licence cap on the machine (5 for standard users). A LIVE switch is '
-                'refused on a licence without live trading. The user sees a banner naming you; admin users also get a Telegram note.</p></div></div>'
-                f'<div class="box mt"><h4>RESTART THE APP</h4><div class="pad"><form class="filters keep" method="post" action="{act}">{csrf}'
-                '<input type="hidden" name="kind" value="restart">'
-                '<label class="chk"><input type="checkbox" name="confirm" value="1"> also if LIVE positions are open</label>'
-                '<button class="danger">Restart the app</button></form>'
-                '<p class="muted small">systemd restarts it on a VPS; the relauncher on a laptop. Refused while a LIVE leg is open unless confirmed.</p></div></div>'
+                '<button class="p">Change</button></form></div></div></details>'
                 '<datalist id="paths"><option value="trade_execution_mode"><option value="quantity.lots"><option value="lots"><option value="legs.0.lots">'
                 '<option value="s1.main.lots"><option value="c1.sell.lots"><option value="ce_lots"><option value="global.trade_on"></datalist>')
         trs = "".join(f'<tr><td>{e(t.get("label") or "(no label)")}</td><td class="muted">{dt(t["created"])}</td>'
@@ -814,19 +992,22 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
                  f'<form class="filters keep" method="post" action="/machine/{e(key)}/support/token">{csrf}<input type="hidden" name="action" value="new">'
                  '<label>Label<input name="label" placeholder="Anbu MacBook" maxlength="60"></label><button class="btn">New token</button></form>'
                  '<p class="muted small">A token acts as you on every machine; it is shown once. Revoke it when a laptop is lost.</p></div></div>')
-    if strategies:
+        results = _results_box(reqs, now, "No restart or change yet.")
+    if strategies and tab == "actions":
         form += '<datalist id="strats">' + "".join(f'<option value="{e(s)}">' for s in strategies) + "</datalist>"
     if tab == "audit":
-        trs = "".join(f'<tr><td class="muted">{dt(a["ts"])}</td><td><b>{e(a.get("username") or "")}</b></td><td>{e(a["action"])}</td>'
-                      f'<td>{e(a.get("detail") or "")}</td></tr>' for a in audit_rows)
-        results = (f'<div class="box"><div class="tbl stack"><table><tr><th>Time (IST)</th><th>Who</th><th>Action</th><th>Detail</th></tr>{trs}</table></div></div>'
+        def detail(a):
+            t = str(a.get("detail") or "")
+            if t.startswith(key):
+                t = t[len(key):].strip()
+            return t or d["label"]
+        trs = "".join(f'<tr><td class="muted">{dt(a["ts"])}</td><td><b>{e(a.get("username") or "")}</b></td>'
+                      f'<td>{e(_AUDIT_WORDS.get(a["action"], a["action"]))}</td><td>{e(detail(a))}</td></tr>' for a in audit_rows)
+        results = (f'<div class="box"><h4>{e(d["label"].upper())} · WHO DID WHAT</h4><div class="tbl stack"><table><tr><th>Time (IST)</th><th>Who</th>'
+                   f'<th>What</th><th>Detail</th></tr>{trs}</table></div></div>'
                    if trs else '<div class="box"><p class="empty">Nothing recorded for this machine yet.</p></div>')
-    else:
-        inner = "".join(_support_result(r, now) for r in reqs)
-        results = (f'<div class="box">{inner}</div>' if inner
-                   else '<div class="box"><p class="empty">No request yet. Ask the machine above; the answer appears here in a few seconds.</p></div>')
     body = head + sub + notes + form + results
-    return layout(f"Support · {d['label']}", body, user, "/", live=True, badge=badge, partial=partial)
+    return layout(f"Support · {d['label']}", body, user, "/support", live=True, badge=badge, partial=partial)
 
 
 def _device_select(devs, current: str) -> str:

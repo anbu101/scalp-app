@@ -46,7 +46,7 @@ import io
 import os
 import secrets
 import time
-from datetime import datetime
+from datetime import datetime, timedelta   # ── SUPPORT_UX_20261215 ──
 from typing import Optional
 
 from fastapi import FastAPI, Request
@@ -529,6 +529,7 @@ def internal_action(request: Request, name: str, action: str):
 
 # ── SUPPORT_DOOR_20261214 ── (TD-176 piece 6) the support door on the portal ──────────────────────
 SUPPORT_TABS = ("health", "logs", "settings", "actions", "audit")
+SETTINGS_FRESH_S = 120   # ── SUPPORT_UX_20261215 ── the Settings tab reads the machine itself when its copy is older than this
 
 
 def _support_machine(request: Request, key: str):
@@ -538,25 +539,77 @@ def _support_machine(request: Request, key: str):
     d = store.device(key[:64])
     if not d or d.get("membership", "in") != "in" or not d.get("last_seen"):
         return u, None, HTMLResponse(pages.layout("Not found", '<div class="box"><p class="empty">No such machine in the fleet. '
-                                                  '<a href="/">Back to the fleet</a></p></div>', u, "/"), status_code=404)
+                                                  '<a href="/support">Back to Support</a></p></div>', u, "/support"), status_code=404)
     return u, d, None
 
 
-def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "", new_token: str = "", status: int = 200):
+def _settings_auto_ask(u: dict, d: dict, now: float, ask: bool = True):
+    """── SUPPORT_UX_20261215 ── the newest settings answer (asking the machine when there is none fresh enough, or a
+    change landed after it) and the newest change result, for the Settings tab."""
+    sreqs = [r for r in support.listing(d["key"], ["settings"], limit=6) if not (r.get("args") or {}).get("strategy")][:1]
+    sets = support.listing(d["key"], ["set"], limit=1)
+    sreq = sreqs[0] if sreqs else None
+    setres = sets[0] if sets else None
+    stale = (sreq is None or sreq["status"] == "expired"
+             or (sreq["status"] == "done" and (now - float(sreq.get("result_at") or 0) > SETTINGS_FRESH_S
+                                              or (setres and setres["status"] == "done"
+                                                  and float(setres.get("result_at") or 0) > float(sreq.get("result_at") or 0)))))
+    if ask and stale and u["role"] == "admin" and int(d.get("support_on", 1) if d.get("support_on") is not None else 1):
+        try:
+            sreq = support.create(d["key"], "settings", {}, u["username"], via="portal")
+            store.audit(u["username"], "support_ask", f"{d['key']} {sreq['summary']} (auto)")
+        except ValueError:
+            pass
+    if setres and setres["status"] == "done" and now - float(setres.get("result_at") or 0) > 600:
+        setres = None   # an old change is history, not news
+    return sreq, setres
+
+
+def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "", new_token: str = "", status: int = 200,
+                  auto: bool = True):
     now = time.time()
     is_admin = u["role"] == "admin"
     tab = tab if tab in SUPPORT_TABS else "health"
     if not is_admin:
         tab = "health"
-    kinds = {"health": ["health"], "logs": ["logs"], "settings": ["settings"], "actions": ["set", "restart"]}.get(tab)
-    reqs = support.listing(d["key"], kinds, limit=12 if tab != "logs" else 6) if kinds else []
+    kinds = {"health": ["health"], "logs": ["logs"], "actions": ["set", "restart"]}.get(tab)
+    reqs = support.listing(d["key"], kinds, limit=8) if kinds else []
     audit_rows = store.audit_for(d["key"]) if tab == "audit" else []
     tokens = support.list_tokens(u["username"]) if (tab == "actions" and is_admin) else []
     snap = store.snapshots().get(d["key"]) or {}
     strategies = sorted({str(r.get("id")) for r in ((snap.get("data") or {}).get("rows") or []) if r.get("id")})
+    sreq = setres = None
+    if tab == "settings":
+        sreq, setres = _settings_auto_ask(u, d, now, ask=auto)
     html = pages.support_page(u, d, tab, reqs, audit_rows, tokens, strategies, now, badge=_badge(now),
-                              partial=_partial(request), error=error, new_token=new_token)
+                              partial=_partial(request), error=error, new_token=new_token, devs=store.devices(),
+                              sreq=sreq, setres=setres)
     return HTMLResponse(html, status_code=status)
+
+
+@app.get("/support", response_class=HTMLResponse)
+def support_home(request: Request):
+    """── SUPPORT_UX_20261215 ── the Support menu: every machine and its last request."""
+    u = _user(request)
+    if not u:
+        return _to_login()
+    now = time.time()
+    support.expire(now)
+    devs = store.devices()
+    latest = {}
+    for d in devs:
+        r = support.listing(d["key"], None, limit=1)
+        if r:
+            latest[d["key"]] = r[0]
+    return HTMLResponse(pages.support_home(u, devs, latest, now, badge=_badge(now), partial=_partial(request)))
+
+
+@app.get("/support/go")
+def support_go(request: Request, key: str = "", tab: str = "health"):
+    if not _user(request):
+        return _to_login()
+    tab = tab if tab in SUPPORT_TABS else "health"
+    return RedirectResponse(f"/machine/{key.strip().upper()[:64]}/support?tab={tab}", status_code=303)
 
 
 @app.get("/machine/{key}/support", response_class=HTMLResponse)
@@ -571,7 +624,12 @@ def _support_args(kind: str, f: dict) -> dict:
     if kind == "logs":
         if f.get("list"):
             return {"list": True}
-        return {k: f.get(k, "") for k in ("day", "grep", "from", "to", "tail")} | {"errors": f.get("errors")}
+        day = str(f.get("day") or "")
+        if day == "yesterday":   # ── SUPPORT_UX_20261215 ── the quick buttons
+            day = (datetime.now(store.IST).date() - timedelta(days=1)).isoformat()
+        a = {"day": day, "grep": f.get("grep", ""), "from": f.get("from", ""), "to": f.get("to", ""), "tail": f.get("tail", ""),
+             "errors": bool(f.get("errors")) or f.get("show") == "errors"}
+        return a
     if kind == "settings":
         return {"strategy": f.get("strategy", "")}
     if kind == "set":
@@ -592,12 +650,14 @@ async def machine_support_ask(request: Request, key: str):
         return HTMLResponse("Form expired — go back and reload.", status_code=403)
     kind = str(f.get("kind") or "")[:16]
     tab = support.TAB_OF.get(kind, "health")
+    if kind == "set":
+        tab = "settings"   # ── SUPPORT_UX_20261215 ── a change comes from the Settings tab and its answer shows there
     if u["role"] != "admin" and kind != "health":
         return _support_page(request, u, d, "health", error="Viewers can run the health check only.", status=403)
     try:
         row = support.create(d["key"], kind, _support_args(kind, f), u["username"], via="portal")
     except ValueError as e:
-        return _support_page(request, u, d, tab, error=str(e), status=400)
+        return _support_page(request, u, d, tab, error=str(e), status=400, auto=False)
     store.audit(u["username"], "support_ask", f"{d['key']} {row['summary']}", client_ip(request))
     return RedirectResponse(f"/machine/{key}/support?tab={tab}", status_code=303)
 

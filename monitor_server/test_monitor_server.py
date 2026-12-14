@@ -1382,8 +1382,91 @@ logs106 = admin.get("/machine/KEY-RAVI/support?tab=logs").text
 js106 = admin.get(re.search(r'src="(/static/app\.js[^"]*)"', logs106).group(1)).text
 check("TC-MONSRV-0106 the Logs form starts with Lines = 400, and the live refresh counts a field as typing only when its "
       "value differs from its default (DEF-166: the Logs tab never refreshed, so an answer looked like 'waiting' until a reload)",
-      'name="tail" value="400"' in logs106 and "n[i].value!==n[i].defaultValue" in js106
+      'name="tail"' in logs106 and '<option value="400" selected>' in logs106 and "n[i].value!==n[i].defaultValue" in js106
       and "k[j].checked!==k[j].defaultChecked" in js106 and "if(n[i].value)return true" not in js106, None)
+
+# ── SUPPORT_UX_20261215 (TD-221): a Support menu, one answer at a time, simple Logs, readable Settings, named audit ──
+from datetime import datetime as _dt, timedelta as _td   # noqa: E402
+fleet107 = admin.get("/").text
+home107 = admin.get("/support").text
+vhome107 = viewer.get("/support").text
+anon107 = httpx.Client(base_url=BASE, timeout=10, follow_redirects=False).get("/support")
+check("TC-MONSRV-0107 Support is a menu of its own: the top bar links to /support for admins and viewers; the page lists every "
+      "machine with its app version, its remote-support switch and its last request, with Open; it needs a login",
+      'href="/support"' in fleet107 and "Ravi" in home107 and "Open →" in home107 and "v12.0.70" in home107
+      and 'Remote support' in home107 and "✓ health" in home107 and "Ravi" in vhome107
+      and anon107.status_code == 303, (home107[:300], anon107.status_code))
+
+go108 = admin.get("/support/go?key=key-ravi&tab=logs")
+page108 = admin.get("/machine/KEY-RAVI/support?tab=logs").text
+check("TC-MONSRV-0108 the machine picker on a Support page switches machine (keeps the tab); the page links back to Support "
+      "and to the machine page",
+      go108.status_code == 303 and go108.headers["location"] == "/machine/KEY-RAVI/support?tab=logs"
+      and 'name="key"' in page108 and 'value="KEY-RAVI" selected' in page108 and "← Support" in page108
+      and 'href="/machine/KEY-RAVI">machine page →' in page108, go108.headers.get("location"))
+
+yday = (_dt.now(store.IST).date() - _td(days=1)).isoformat()
+q1 = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "logs", "show": "errors"})
+q2 = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "logs", "day": "yesterday", "show": "errors"})
+q3 = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "logs", "day": "", "show": "all", "grep": "",
+                                                       "from": "09:15", "to": "09:30", "tail": "1000"})
+pend110 = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
+args110 = [q["args"] for q in pend110]
+for q in pend110:
+    ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": {"file": "x.log", "lines": [], "total_lines": 0, "matched": 0}}])
+check("TC-MONSRV-0110 the Logs tab is simple: quick buttons (errors today, errors yesterday, market open, list days) and a form with a "
+      "day list, All / Errors only, an optional pattern, a time window and a line count — each maps to the machine's request",
+      q1.status_code == q2.status_code == q3.status_code == 303 and 'name="day"' in page108 and "Yesterday" in page108
+      and "Errors today" in page108 and "List log days" in page108 and '<option value="400" selected>' in page108
+      and args110 == [{"errors": True}, {"day": yday, "errors": True}, {"from": "09:15", "to": "09:30", "tail": 1000}], args110)
+
+page109 = admin.get("/machine/KEY-RAVI/support?tab=logs").text
+check("TC-MONSRV-0109 only the newest request is shown in full; the earlier ones fold away under 'Earlier requests (n)', "
+      "one line each, so the page no longer grows into a long list",
+      page109.count("Earlier requests (") == 1 and page109.index('class="rbox"') < page109.index('class="hist"')
+      and 'class="hitem"' in page109, page109.count("Earlier requests ("))
+
+s111 = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+pend111 = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
+auto = [q for q in pend111 if q["kind"] == "settings"]
+sdata = {"version": "12.0.70", "ui_level": "standard", "support_on": True, "entitlements": {"max_lots": 5, "live_trading": False},
+         "global_config": {"trade_on": True}, "app_settings": {"theme": "arcade"}, "mode_key": "trade_execution_mode",
+         "mode_values": ["OFF", "PAPER", "LIVE", "PAPER_LIVE"], "lots_paths": {"VET_V1": ["quantity.lots"]},
+         "strategies": {"VET_V1": {"trade_execution_mode": "PAPER", "quantity": {"lots": 2}, "exits": {"sl": 100, "tp": 80}}}}
+for q in auto:
+    ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": sdata}])
+s111b = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+pend111b = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
+chg = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "set", "strategy": "VET_V1", "path": "quantity.lots", "value": "3"})
+pend111c = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
+for q in pend111c:
+    if q["kind"] == "set":
+        ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": {"setting": "VET_V1.quantity.lots", "before": 2, "after": 3}}])
+s111c = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+pend111d = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
+check("TC-MONSRV-0111 Settings tab: opening it reads the machine's settings by itself ('Reading the settings…'); the answer "
+      "shows one card per strategy with its codename, the mode as a drop-down and each allow-listed lots field as a number box "
+      "with Change, the rest folded under 'All settings'; the global trading switch with Turn off; a fresh copy is not re-read; "
+      "a change goes out as a set request and lands on the Settings tab, and after its answer the settings are read again",
+      "Reading the settings" in s111 and len(auto) == 1 and auto[0]["by"] == "anbu"
+      and "VET_V1 · Velvet" in s111b and '<option value="PAPER" selected>' in s111b and 'name="path" value="quantity.lots"' in s111b
+      and 'value="2"' in s111b and "All settings (4)" in s111b and "Trading switch" in s111b and "Turn off" in s111b
+      and "App settings (1)" in s111b and not [q for q in pend111b if q["kind"] == "settings"]
+      and chg.status_code == 303 and chg.headers["location"].endswith("tab=settings")
+      and [q["kind"] for q in pend111c] == ["set"] and "2 → <b>3</b>" in s111c
+      and [q["kind"] for q in pend111d] == ["settings"], (len(auto), chg.headers.get("location"), [q["kind"] for q in pend111d]))
+for q in pend111d:
+    ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": sdata}])
+
+aud112 = admin.get("/machine/KEY-RAVI/support?tab=audit").text
+check("TC-MONSRV-0112 the Audit tab names the machine, not its licence key, and says what happened in words (asked / answered)",
+      "KEY-RAVI" not in aud112.split("<table>", 1)[1] and "<td>asked</td>" in aud112 and "<td>answered</td>" in aud112
+      and "WHO DID WHAT" in aud112, None)
+
+js113 = admin.get(re.search(r'src="(/static/app\.js[^"]*)"', aud112).group(1)).text
+check("TC-MONSRV-0113 a log answer opens scrolled to its newest lines (app.js scrolls pre.log[data-tail] to the bottom after each render)",
+      "data-tail" in js113 and "scrollTop=p[i].scrollHeight" in js113, None)
+
 
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
