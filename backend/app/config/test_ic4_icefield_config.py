@@ -105,6 +105,45 @@ def test_tc_ic4_0206_hand_edited_file_keeps_values_trail_off(sdir):
     assert c["second_condor"]["cutoff"] == "14:00"
 
 
+# ── IC_ADJ_GRID_20261214 ── the migration is saved into the file once (DEF-165)
+def _audit(monkeypatch):
+    lines = []
+    monkeypatch.setattr(L, "write_audit_log", lambda m, *a, **k: lines.append(m))
+    return lines
+
+
+def test_tc_ic4_0207_edition1_file_is_saved_as_edition2_once(sdir, monkeypatch):
+    lines = _audit(monkeypatch)
+    own = _ed1_file(sdir)
+    own["rsi_hold"]["enabled"] = False                       # a user's own choice elsewhere in the file
+    (sdir / "IC_V4.json").write_text(json.dumps(own))
+    _load("IC_V4")
+    f = json.loads((sdir / "IC_V4.json").read_text())
+    assert f["adjust"]["L1"]["premium_max"] == 120 and f["adjust"]["L2"]["premium_max"] == 88
+    for _s in ("L1", "L2"):
+        assert f["adjust"][_s]["tp_val"] == 0
+        assert f["adjust"][_s]["trail_arm"] == 75 and f["adjust"][_s]["trail_pct"] == 25
+    assert f["second_condor"]["cutoff"] == "14:30"
+    assert f["trade_execution_mode"] == "PAPER" and f["rsi_hold"]["enabled"] is False
+    c = _load("IC_V4")
+    assert c["adjust"]["L1"]["trail_arm"] == 75 and c["second_condor"]["cutoff"] == "14:30"
+    assert sum("Edition 2" in m for m in lines) == 1, lines
+
+
+def test_tc_ic4_0208_hand_edited_file_saves_trail_off_keeps_values(sdir, monkeypatch):
+    lines = _audit(monkeypatch)
+    _ed1_file(sdir, premium_max=95, tp_val=150)
+    _load("IC_V4")
+    f = json.loads((sdir / "IC_V4.json").read_text())
+    assert f["adjust"]["L1"]["premium_max"] == 95 and f["adjust"]["L1"]["tp_val"] == 150
+    assert f["adjust"]["L2"]["premium_max"] == 88 and f["adjust"]["L2"]["tp_val"] == 90
+    for _s in ("L1", "L2"):
+        assert f["adjust"][_s]["trail_arm"] == 0 and f["adjust"][_s]["trail_pct"] == 0
+    assert f["second_condor"]["cutoff"] == "14:00"
+    _load("IC_V4")
+    assert len([m for m in lines if "[CONFIG][IC_V4]" in m]) == 1, lines
+
+
 def test_tc_ic4_0203_own_file_wins(sdir):
     own = json.loads(json.dumps(L.DEFAULT_STRATEGY_CONFIGS["IC_V4"]))
     own["trade_execution_mode"] = "PAPER"

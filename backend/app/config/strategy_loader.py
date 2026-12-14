@@ -1133,11 +1133,30 @@ def _load_strategy_config_ex_uncached(strategy_id: str):   # ── SCALP_BT_CFG
             for _s in ("L1", "L2"):
                 merged["adjust"][_s].update({k: v for k, v in IC4_FEATURES["adjust"][_s].items()})
             merged.setdefault("second_condor", {})["cutoff"] = IC4_FEATURES["second_condor"]["cutoff"]
-            write_audit_log("[CONFIG][IC_V4] Edition 2: adjustment buys cap 120/88, trailing target 75/25, "
-                            "second condor by 14:30 (file was on Edition 1's values)")
         else:
             for _s in ("L1", "L2"):
                 merged["adjust"][_s].update({"trail_arm": 0, "trail_pct": 0})
+        # ── IC_ADJ_GRID_20261214 ── save the decision into the file, once: only the keys
+        # it decides (adjustment cap / TP / trail, second-condor cutoff); everything else
+        # stays as the user saved it. The next load has trail_arm and skips this block,
+        # so the line below is logged once, not on every read (DEF-165).
+        _own = deepcopy(cfg)
+        for _s in ("L1", "L2"):
+            _own["adjust"][_s] = {**(_own["adjust"].get(_s) or {}),
+                                  **{k: merged["adjust"][_s][k] for k in ("premium_max", "tp_val", "trail_arm", "trail_pct")
+                                     if k in merged["adjust"][_s]}}
+        if _ed1:
+            _own["second_condor"] = {**(_own.get("second_condor") or {}), "cutoff": merged["second_condor"]["cutoff"]}
+        try:
+            save_strategy_config(strategy_id, _own)
+            write_audit_log("[CONFIG][IC_V4] Edition 2: adjustment buys cap 120/88, trailing target 75/25, "
+                            "second condor by 14:30 (file was on Edition 1's values; saved)" if _ed1 else
+                            "[CONFIG][IC_V4] trail keys saved at 0 / 0 (hand-edited adjustment values kept)")
+        except Exception as _e:
+            if "IC_V4" not in _IC4_ED2_SAVE_WARNED:
+                _IC4_ED2_SAVE_WARNED.add("IC_V4")
+                write_audit_log(f"[CONFIG][IC_V4] Edition 2 migration applied in memory; the file could not be "
+                                f"saved ({_e!r}) — it is retried on the next load")
 
     # ── TMA2_DEFAULTS_TR_20261211 ── the trend rules became a default in
     # v12.0.62. A TMA_V2 config saved before v12.0.61 has no trend_rules key
@@ -1265,6 +1284,9 @@ def load_strategy_config(strategy_id: str) -> dict:
     cfg, _degraded = load_strategy_config_ex(strategy_id)
     return cfg
 # ── DEGRADED_READ_EX END ────────────────────────────────────────────
+
+
+_IC4_ED2_SAVE_WARNED = set()   # ── IC_ADJ_GRID_20261214 ── a failed migration save is logged once per run
 
 
 def save_strategy_config(strategy_id: str, cfg: dict):

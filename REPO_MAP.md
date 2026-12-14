@@ -5,7 +5,7 @@ Open the file named here first. Line numbers are hints: `grep -n` to confirm, th
 
 ## Strategies — live · backtest · SL/ST/BT lines · panel (F/strategies/<id>/) · test suites
 Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core = fleet-wide live changes cover it.
-- **Icarus IC_V2** (+Indica IC_V1) (+Icefield IC_V4) core — E/ic/ (ic_group_manager, ic_live_core, ic_runtime) · B/ic/backtest_ic_runner.py QW:483 · SL:496–562 ST:3114–3394 BT:4544–4815 · ICPanel.jsx · tests E/ic 20, B/ic 6
+- **Icarus IC_V2** (+Indica IC_V1) (+Icefield IC_V4) core — E/ic/ (ic_group_manager, ic_live_core, ic_runtime) · B/ic/backtest_ic_runner.py QW:483 · SL:496–562 ST:3114–3396 BT:4544–4815 · ICPanel.jsx · tests E/ic 20, B/ic 6
 - **Timberwolf TMA_V2** core — E/tma2/ (tma2_live_core, tma2_selection_loop, tma2_trade_manager) · B/tma/backtest_tma_v2_runner.py QW:439 · SL:884–919 ST:2728–2914 BT:4071–4330 · TMA2Panel.jsx · tests E/tma2 10, B/tma 6
 - **Tigris TSG_V1** core — E/tsg/ (tsg_live_core, tsg_manager, tsg_runtime) · B/tsg/backtest_tsg_runner.py QW:454 · SL:927–948 ST:3016–3112 BT:4816–4879 · TSGV1Panel.jsx A/tsg_v1_state_routes.py · tests E/tsg 5, B/tsg 1
 - **Velvet VET_V1** core — E/vet/ (vet_live_core, vet_manager, vet_selection_loop) · B/vet/backtest_vet_runner.py QW:646 · SL:820–882 ST:2572–2727 BT:5595–5703 · VETPanel.jsx · tests E/vet 14, B/vet 14
@@ -20,7 +20,7 @@ Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core
 - **Tomahawk TMA_V1** — E/tma/ · B/tma/backtest_tma_runner.py QW:428 · SL:595–616 ST:2294–2431 BT:3943–4070 · TMAPanel.jsx · tests E/tma 3, B/tma 2
 - **Scala SCALP_V1** — backend/app/marketdata/zerodha_tick_engine.py + E/scalp_common/ · SL:92–194 ST:1647–1823 BT:3699–3797 · ScalpPanel.jsx A/scalp_v1_state.py
 - **Scenic SCALP_V3** — E/scalp_v3/ · B/runner/backtest_hedge_runner.py QW:387 · SL:320–365 ST:2915–3015 BT:3804–3846 · ScalpV3Panel.jsx
-- **Scribe SCALP_V5** — E/scalpv5/ · B/scalpv5/backtest_scalpv5_runner.py QW:395 · SL:392–433 ST:3395–3494 BT:3848–3881 · ScalpV5Panel.jsx
+- **Scribe SCALP_V5** — E/scalpv5/ · B/scalpv5/backtest_scalpv5_runner.py QW:395 · SL:392–433 ST:3397–3496 BT:3848–3881 · ScalpV5Panel.jsx
 - **TVX_V1** (TradingView alerts, paper) — E/tvx/ · F/pages/TvAlerts.jsx A/tvx_routes.py · tests E/tvx 1
 - Backtest-only: CBO_V1 B/cbo/backtest_cbo_runner.py BT:5445–5594 · Fissure FVG_V1 B/fvg/backtest_fvg_runner.py BT:5280–5361 · Ionic IC_V3 B/ic3/backtest_ic3_runner.py BT:5228–5279 · ORV_V1 B/orv/backtest_orv_runner.py · Sabre STFC_V1 B/stfc/backtest_stfc_runner.py BT:5009–5092 · VAP_V1 B/vap/backtest_vap_runner.py BT:4331–4543
 - SCALP_V1 backtest = fall-through B/runner/backtest_runner.py QW:662.

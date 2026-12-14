@@ -3203,52 +3203,54 @@ function AdminSettings() {
                     disabled={!icV1Config.adjust_on_sl}
                     onChange={(e) => updateICV1(["adjust_only"], e.target.checked)} />
                 </Field>
-                <div style={{ display: "grid", gridTemplateColumns: "72px 62px 1fr 1fr 1fr 1fr 1fr 1fr", gap: 6, alignItems: "center", fontSize: 11, opacity: icV1Config.adjust_on_sl ? 1 : 0.45 }}>
-                  <span style={{ color: colors.text.muted }}>Source</span>
-                  <span style={{ color: colors.text.muted }}>On</span>
-                  <span style={{ color: colors.text.muted }}>Lots</span>
-                  <span style={{ color: colors.text.muted }}>Prem ≤ ₹</span>
-                  <span style={{ color: colors.text.muted }}>SL</span>
-                  <span style={{ color: colors.text.muted }}>TP</span>
-                  <span style={{ color: colors.text.muted }} title="Trailing target arms once the buy is this % above its entry (0 = off)">Trail arm %</span>
-                  <span style={{ color: colors.text.muted }} title="Armed, the buy closes at the first minute close this % under its best close">Trail %</span>
+                {/* ── IC_ADJ_GRID_20261214 ── one row per field, one column per side: every box keeps
+                    its width (the 8-column grid squeezed SL / TP to nothing, DEF-165) */}
+                <div style={{ display: "grid", gridTemplateColumns: "minmax(64px, 0.7fr) minmax(116px, 1fr) minmax(116px, 1fr)", columnGap: 8, rowGap: 6, alignItems: "center", fontSize: 11, opacity: icV1Config.adjust_on_sl ? 1 : 0.45 }}>
+                  <span style={{ color: colors.text.muted }}>Adjustment buy</span>
                   {["L1", "L2"].map((side) => {
                     const a = (icV1Config.adjust || {})[side] || {};
-                    const dis = !icV1Config.adjust_on_sl || !a.enabled;
-                    return (<Fragment key={side}>
-                      <span style={{ fontWeight: 700, color: colors.text.primary }}>
+                    return (
+                      <label key={side} style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, color: colors.text.primary, cursor: icV1Config.adjust_on_sl ? "pointer" : "default" }}>
+                        <input type="checkbox" checked={!!a.enabled}
+                          disabled={!icV1Config.adjust_on_sl}
+                          onChange={(e) => updateICAdjust(side, "enabled", e.target.checked)} />
                         {side}·ADJ <span style={{ color: "#10b981", fontWeight: 600 }}>B·{side === "L1" ? "CE" : "PE"}</span>
-                      </span>
-                      <input type="checkbox" checked={!!a.enabled}
-                        disabled={!icV1Config.adjust_on_sl}
-                        onChange={(e) => updateICAdjust(side, "enabled", e.target.checked)} />
-                      <Input type="number" min="0" disabled={dis} value={a.lots ?? 24}
-                        onChange={(e) => updateICAdjust(side, "lots", Math.max(0, Number(e.target.value)))} />
-                      <Input type="number" min="0" step="0.5" disabled={dis} value={a.premium_max ?? 85}
-                        onChange={(e) => updateICAdjust(side, "premium_max", Math.max(0, Number(e.target.value)))} />
-                      <div style={{ display: "flex", gap: 3 }}>
-                        <Input type="number" min="0" disabled={dis} value={a.sl_val ?? 25}
-                          onChange={(e) => updateICAdjust(side, "sl_val", Math.max(0, Number(e.target.value)))} />
-                        <Select value={a.sl_mode || "pct"} disabled={dis}
-                          onChange={(e) => updateICAdjust(side, "sl_mode", e.target.value)} style={{ width: 58 }}>
-                          <option value="pct">%</option><option value="pts">pts</option>
-                        </Select>
-                      </div>
-                      <div style={{ display: "flex", gap: 3 }}>
-                        <Input type="number" min="0" disabled={dis} value={a.tp_val ?? 0}
-                          onChange={(e) => updateICAdjust(side, "tp_val", Math.max(0, Number(e.target.value)))} />
-                        <Select value={a.tp_mode || "pct"} disabled={dis}
-                          onChange={(e) => updateICAdjust(side, "tp_mode", e.target.value)} style={{ width: 58 }}>
-                          <option value="pct">%</option><option value="pts">pts</option>
-                        </Select>
-                      </div>
-                      {/* ── IC4_ED2_20261213 ── T */}
-                      <Input type="number" min="0" disabled={dis} value={a.trail_arm ?? 0}
-                        onChange={(e) => updateICAdjust(side, "trail_arm", Math.max(0, Number(e.target.value)))} />
-                      <Input type="number" min="0" disabled={dis} value={a.trail_pct ?? 0}
-                        onChange={(e) => updateICAdjust(side, "trail_pct", Math.max(0, Number(e.target.value)))} />
-                    </Fragment>);
+                        <span style={{ color: colors.text.muted, fontWeight: 400 }}>{a.enabled ? "on" : "off"}</span>
+                      </label>
+                    );
                   })}
+                  {[
+                    { key: "lots", label: "Lots", def: 24, step: "1" },
+                    { key: "premium_max", label: "Prem ≤ ₹", def: 85, step: "0.5", title: "Buy the richest premium at or under this" },
+                    { key: "sl_val", label: "SL", def: 25, step: "1", mode: "sl_mode" },
+                    { key: "tp_val", label: "TP", def: 0, step: "1", mode: "tp_mode", title: "Fixed target; 0 = none (run on the trail alone)" },
+                    { key: "trail_arm", label: "Trail arm %", def: 0, step: "1", title: "Trailing target arms once the buy's minute close is this % above its entry (0 = off)" },
+                    { key: "trail_pct", label: "Trail %", def: 0, step: "1", title: "Armed, the buy closes at the first minute close this % under its best close" },
+                  ].map((row) => (
+                    <Fragment key={row.key}>
+                      <span style={{ color: colors.text.muted }} title={row.title}>{row.label}</span>
+                      {["L1", "L2"].map((side) => {
+                        const a = (icV1Config.adjust || {})[side] || {};
+                        const dis = !icV1Config.adjust_on_sl || !a.enabled;
+                        const num = (
+                          <Input type="number" min="0" step={row.step} disabled={dis} value={a[row.key] ?? row.def}
+                            onChange={(e) => updateICAdjust(side, row.key, Math.max(0, Number(e.target.value)))}
+                            style={{ flex: "1 1 auto", minWidth: 56, width: 0 }} />
+                        );
+                        return (
+                          <div key={side} style={{ display: "flex", gap: 4, minWidth: 0 }}>
+                            {num}
+                            {row.mode && (
+                              <Select value={a[row.mode] || "pct"} disabled={dis}
+                                onChange={(e) => updateICAdjust(side, row.mode, e.target.value)} style={{ flex: "0 0 56px", padding: "5px 4px" }}>
+                                <option value="pct">%</option><option value="pts">pts</option>
+                              </Select>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </Fragment>
+                  ))}
                 </div>
                 {/* ── IC4_ED2_20261213 ── */}
                 <div style={{ marginTop: 6, fontSize: 11, color: colors.text.muted, lineHeight: 1.5 }}>

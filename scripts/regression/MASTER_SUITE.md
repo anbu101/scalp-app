@@ -99,7 +99,7 @@ Not suites (left out): `backend/app/test_selector.py` (a scratch print of pick_s
 | `backend/app/backtest/vet/test_vet_strike_dte.py` | script | 42aa739a3b63 | TC-VET-0389…0393 |
 | `backend/app/backtest/vet/test_vet_vol_unknown.py` | script | cb1c992b6adb | TC-VET-0398…0401 |
 | `backend/app/backtest/vet/test_vet_wing_liquidity.py` | script | dd614dbd7df7 | — |
-| `backend/app/config/test_ic4_icefield_config.py` | pytest | 01a801d0980d | TC-IC4-0201…0204 |
+| `backend/app/config/test_ic4_icefield_config.py` | pytest | 7202e4e4f7f1 | TC-IC4-0201…0204 |
 | `backend/app/config/test_ic_split_invariants.py` | pytest | eb74ca7b5709 | — |
 | `backend/app/db/test_close_conflict.py` | script | ea70efdf5d01 | — |
 | `backend/app/db/test_paper_charges_direction.py` | pytest | f0e7a059d1f0 | TC-PCHG-0001…0006 |
