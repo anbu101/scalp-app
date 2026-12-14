@@ -1377,6 +1377,14 @@ check("TC-MONSRV-0105 the machine page links to Support; the live refresh leaves
       'href="/machine/KEY-RAVI/support">Support →</a>' in mpage and ".keep input" in js105 and "max_size 4MB" in caddy
       and server.MAX_BODY == 4_000_000 and 'FILES="$(ls *.py' in deploy, None)
 
+# ── SUPPORT_REFRESH_FIX_20261215 (DEF-166) ──
+logs106 = admin.get("/machine/KEY-RAVI/support?tab=logs").text
+js106 = admin.get(re.search(r'src="(/static/app\.js[^"]*)"', logs106).group(1)).text
+check("TC-MONSRV-0106 the Logs form starts with Lines = 400, and the live refresh counts a field as typing only when its "
+      "value differs from its default (DEF-166: the Logs tab never refreshed, so an answer looked like 'waiting' until a reload)",
+      'name="tail" value="400"' in logs106 and "n[i].value!==n[i].defaultValue" in js106
+      and "k[j].checked!==k[j].defaultChecked" in js106 and "if(n[i].value)return true" not in js106, None)
+
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
 sys.exit(1 if FAILS else 0)

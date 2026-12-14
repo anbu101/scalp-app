@@ -296,8 +296,8 @@ var last=Date.now(),fails=0,busy=false;
 function tick(){if(!lv)return;var s=Math.max(0,Math.round((Date.now()-last)/1000));
 lv.classList.toggle('bad',fails>1);lv.lastChild.textContent=fails>1?'Reconnecting\\u2026':'Live \\u00b7 updated '+s+' s ago';}
 function typing(){var a=document.activeElement;if(a&&m.contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return true;
-var n=m.querySelectorAll('input[name=note],.keep input:not([type=hidden]):not([type=checkbox]),.keep textarea');for(var i=0;i<n.length;i++){if(n[i].value)return true;}
-var k=m.querySelectorAll('.keep input[type=checkbox]');for(var j=0;j<k.length;j++){if(k[j].checked)return true;}return false;}
+var n=m.querySelectorAll('input[name=note],.keep input:not([type=hidden]):not([type=checkbox]),.keep textarea');for(var i=0;i<n.length;i++){if(n[i].value!==n[i].defaultValue)return true;}
+var k=m.querySelectorAll('.keep input[type=checkbox]');for(var j=0;j<k.length;j++){if(k[j].checked!==k[j].defaultChecked)return true;}return false;}/* SUPPORT_REFRESH_FIX_20261215: a default value (Lines 400) is not typing */
 function badge(){var b=m.querySelector('#nbv');if(!b)return;var n=b.getAttribute('data-n');
 var all=document.querySelectorAll('.nb');for(var i=0;i<all.length;i++){all[i].textContent=n;all[i].hidden=(n==='0');}}
 function poll(){if(!m||busy||document.hidden||typing())return;busy=true;
