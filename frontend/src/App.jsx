@@ -15,6 +15,7 @@ import LevelBreak from "./pages/LevelBreak";   // ── LVB_V1_20261023 ──
 import { ToastProvider, ToastAnimations } from "./components/ToastNotifications";
 import LicenseBanner    from "./components/LicenseBanner";
 import UpdateBanner     from "./components/UpdateBanner";
+import SupportBanner    from "./components/SupportBanner";   // ── SUPPORT_DOOR_20261214 ──
 import LicenseGate      from "./components/LicenseGate";
 import BackendBootGuard from "./components/BackendBootGuard";
 import StatusBar        from "./components/StatusBar";
@@ -483,6 +484,7 @@ export default function App() {
     <>
       <LicenseBanner />
       <UpdateBanner />
+      <SupportBanner />   {/* ── SUPPORT_DOOR_20261214 ── "changed by support" notices */}
       <HashRouter>
         <ToastProvider>
           <ToastAnimations />

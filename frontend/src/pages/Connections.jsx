@@ -19,6 +19,7 @@ import { stratName } from "../strategies/displayNames";   // ── UI_MASK ─�
 import { getApiBase } from "../api/base";
 import AngelAccountCard from "../components/AngelAccountCard"; // ACC2
 import RestartAppButton from "../components/RestartAppButton";   // ── APP_RESTART_20261028 ──
+import RemoteSupportSwitch from "../components/RemoteSupportSwitch";   // ── SUPPORT_DOOR_20261214 ──
 
 /* ─────────────────────────────────────────────
    Tokens (matching Settings page)
@@ -1072,6 +1073,7 @@ export default function Connections() {
                     <Button onClick={() => setEditingZerodha(true)} variant="secondary" style={{ flex: 1 }}>Edit Credentials</Button>
                   </div>
                   <RestartAppButton block />   {/* ── APP_RESTART_20261028 ── */}
+                  <RemoteSupportSwitch />   {/* ── SUPPORT_DOOR_20261214 ── */}
                 </div>
               )}
 
@@ -1109,6 +1111,7 @@ export default function Connections() {
                         <RestartAppButton />
                       </div>
                     </div>
+                    <RemoteSupportSwitch />   {/* ── SUPPORT_DOOR_20261214 ── */}
                   </div>
                   <Button onClick={() => setEditingZerodha(true)} variant="secondary" style={{ width: "100%" }}>Edit Credentials</Button>
                 </div>

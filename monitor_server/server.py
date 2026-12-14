@@ -20,6 +20,12 @@ license server that every app depends on.
   (── FLEET_ADMIN_IN_LICENSE_20261130 ── no admin routes on the portal: approve / remove / channel switch / pause are done on the
    License Admin page, through the internal API below)
   GET/POST /setup/{token}  one-time link: the invited person sets password + authenticator
+  ── SUPPORT_DOOR_20261214 ── (TD-176 piece 6) the support door
+  GET  /machine/{key}/support?tab=   Health (everyone) · Logs · Settings · Actions · Audit (admins): ask the machine, see answers
+  POST /machine/{key}/support/ask    a request (kind + fields) → waits for the machine's shipper (its ingest reply carries it)
+  POST /machine/{key}/support/token  new | revoke a personal admin token for the scalp-support command
+  GET  /api/v1/support/machines, POST /api/v1/support/{key}/ask, GET /api/v1/support/{key}/result/{id}
+                           the same door for scalp-support (Authorization: Bearer sst_… of a portal admin)
 
 ── PORTAL_USERS_ADMIN_20261127 ── accounts are managed from the License Admin page
 (license server :9100 → /admin/portal/*), which calls the internal API below on
@@ -52,9 +58,10 @@ import pages
 import portal_fonts   # ── FLEET_PORTAL_ARCADE_20261127 ──
 import relay
 import store
+import support   # ── SUPPORT_DOOR_20261214 ──
 import watcher   # ── FLEET_WATCH_20261127 ──
 
-MAX_BODY = 2_000_000
+MAX_BODY = 4_000_000   # ── SUPPORT_DOOR_20261214 ── was 2 MB: a support answer rides along with the snapshot
 MAX_EVENTS = 500
 INGEST_PER_MIN = 60
 
@@ -77,6 +84,7 @@ SEC_HEADERS = {
 def _startup() -> None:
     store.init_db()
     accounts.init()            # ── PORTAL_USERS_ADMIN_20261127 ──
+    support.init()             # ── SUPPORT_DOOR_20261214 ──
     _internal_token()
     store.housekeeping()
     store.backfill_strategies()   # ── ALERT_STRATEGY_INFER_20261127 ──
@@ -143,7 +151,20 @@ async def ingest(request: Request):
         store.store_snapshot(lic["key"], body["snapshot"], now)
     if res["new"]:
         relay.submit(dev, res["new"])
-    return {"ok": True, "acked": res["acked"], "enabled": bool(dev.get("enabled", 1))}
+    out = {"ok": True, "acked": res["acked"], "enabled": bool(dev.get("enabled", 1))}
+    # ── SUPPORT_DOOR_20261214 ── the machine's switch state and its answers come in; waiting requests go out
+    try:
+        if isinstance(body.get("support_on"), bool) and bool(dev.get("support_on", 1)) != body["support_on"]:
+            store.set_support_on(lic["key"], body["support_on"])
+            store.audit("machine", "support_switch", f"{lic['key']} remote support {'on' if body['support_on'] else 'off'}")
+        if isinstance(body.get("support_results"), list):
+            support.store_results(lic["key"], body["support_results"], now)
+        reqs = support.pending_for(lic["key"], now)
+        if reqs:
+            out["support"] = reqs
+    except Exception as e:
+        print(f"[SUPPORT] ingest side failed for {lic['key']}: {e!r}")
+    return out
 
 
 @app.get("/healthz")
@@ -504,6 +525,161 @@ def internal_action(request: Request, name: str, action: str):
     if not fn():
         return JSONResponse({"ok": False, "error": f"nothing to {action} for {name}"}, status_code=404)
     return {"ok": True}
+
+
+# ── SUPPORT_DOOR_20261214 ── (TD-176 piece 6) the support door on the portal ──────────────────────
+SUPPORT_TABS = ("health", "logs", "settings", "actions", "audit")
+
+
+def _support_machine(request: Request, key: str):
+    u = _user(request)
+    if not u:
+        return None, None, _to_login()
+    d = store.device(key[:64])
+    if not d or d.get("membership", "in") != "in" or not d.get("last_seen"):
+        return u, None, HTMLResponse(pages.layout("Not found", '<div class="box"><p class="empty">No such machine in the fleet. '
+                                                  '<a href="/">Back to the fleet</a></p></div>', u, "/"), status_code=404)
+    return u, d, None
+
+
+def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "", new_token: str = "", status: int = 200):
+    now = time.time()
+    is_admin = u["role"] == "admin"
+    tab = tab if tab in SUPPORT_TABS else "health"
+    if not is_admin:
+        tab = "health"
+    kinds = {"health": ["health"], "logs": ["logs"], "settings": ["settings"], "actions": ["set", "restart"]}.get(tab)
+    reqs = support.listing(d["key"], kinds, limit=12 if tab != "logs" else 6) if kinds else []
+    audit_rows = store.audit_for(d["key"]) if tab == "audit" else []
+    tokens = support.list_tokens(u["username"]) if (tab == "actions" and is_admin) else []
+    snap = store.snapshots().get(d["key"]) or {}
+    strategies = sorted({str(r.get("id")) for r in ((snap.get("data") or {}).get("rows") or []) if r.get("id")})
+    html = pages.support_page(u, d, tab, reqs, audit_rows, tokens, strategies, now, badge=_badge(now),
+                              partial=_partial(request), error=error, new_token=new_token)
+    return HTMLResponse(html, status_code=status)
+
+
+@app.get("/machine/{key}/support", response_class=HTMLResponse)
+def machine_support(request: Request, key: str, tab: str = "health"):
+    u, d, bad = _support_machine(request, key)
+    if bad is not None:
+        return bad
+    return _support_page(request, u, d, tab)
+
+
+def _support_args(kind: str, f: dict) -> dict:
+    if kind == "logs":
+        if f.get("list"):
+            return {"list": True}
+        return {k: f.get(k, "") for k in ("day", "grep", "from", "to", "tail")} | {"errors": f.get("errors")}
+    if kind == "settings":
+        return {"strategy": f.get("strategy", "")}
+    if kind == "set":
+        return {"strategy": f.get("strategy", ""), "path": f.get("path", ""), "value": f.get("value", ""),
+                "confirm": f.get("confirm")}
+    if kind == "restart":
+        return {"confirm": f.get("confirm")}
+    return {}
+
+
+@app.post("/machine/{key}/support/ask")
+async def machine_support_ask(request: Request, key: str):
+    u, d, bad = _support_machine(request, key)
+    if bad is not None:
+        return bad
+    f = await _form(request)
+    if not _csrf_ok(u, f):
+        return HTMLResponse("Form expired — go back and reload.", status_code=403)
+    kind = str(f.get("kind") or "")[:16]
+    tab = support.TAB_OF.get(kind, "health")
+    if u["role"] != "admin" and kind != "health":
+        return _support_page(request, u, d, "health", error="Viewers can run the health check only.", status=403)
+    try:
+        row = support.create(d["key"], kind, _support_args(kind, f), u["username"], via="portal")
+    except ValueError as e:
+        return _support_page(request, u, d, tab, error=str(e), status=400)
+    store.audit(u["username"], "support_ask", f"{d['key']} {row['summary']}", client_ip(request))
+    return RedirectResponse(f"/machine/{key}/support?tab={tab}", status_code=303)
+
+
+@app.post("/machine/{key}/support/token")
+async def machine_support_token(request: Request, key: str):
+    u, d, bad = _support_machine(request, key)
+    if bad is not None:
+        return bad
+    f = await _form(request)
+    if not _csrf_ok(u, f):
+        return HTMLResponse("Form expired — go back and reload.", status_code=403)
+    if u["role"] != "admin":
+        return _support_page(request, u, d, "health", error="Admins only.", status=403)
+    if f.get("action") == "new":
+        tok = support.new_token(u["username"], f.get("label", "")[:60])
+        store.audit(u["username"], "support_token_new", f"{f.get('label', '')[:60]}", client_ip(request))
+        return _support_page(request, u, d, "actions", new_token=tok)
+    if f.get("action") == "revoke" and support.revoke_token(u["username"], f.get("token_id", "")):
+        store.audit(u["username"], "support_token_revoke", f.get("token_id", "")[:12], client_ip(request))
+    return RedirectResponse(f"/machine/{key}/support?tab=actions", status_code=303)
+
+
+# the same door for scalp-support (a portal admin's personal token)
+def _token_admin(request: Request) -> Optional[dict]:
+    h = request.headers.get("authorization", "")
+    tok = h[7:].strip() if h.lower().startswith("bearer ") else ""
+    t = support.check_token(tok)
+    if not t:
+        return None
+    u = auth.get_user(t["username"])
+    if not u or u["disabled"] or u["role"] != "admin":
+        return None
+    if not _rate_ok("tok:" + t["token_hash"], time.time()):
+        return None
+    return {"username": u["username"], "label": t["label"]}
+
+
+def _token_refused():
+    return JSONResponse({"ok": False, "error": "a valid admin token is required (Authorization: Bearer sst_…)"}, status_code=401)
+
+
+@app.get("/api/v1/support/machines")
+def support_machines(request: Request):
+    if not _token_admin(request):
+        return _token_refused()
+    return {"ok": True, "machines": [{"key": d["key"], "label": d.get("label"), "last_seen": d.get("last_seen"),
+                                      "app_version": d.get("app_version"), "support_on": int(d.get("support_on", 1) or 0)}
+                                     for d in store.devices()]}
+
+
+@app.post("/api/v1/support/{key}/ask")
+async def support_ask_api(request: Request, key: str):
+    who = _token_admin(request)
+    if not who:
+        return _token_refused()
+    d = store.device(key.strip().upper()[:64])
+    if not d or d.get("membership", "in") != "in" or not d.get("last_seen"):
+        return JSONResponse({"ok": False, "error": "no such machine in the fleet"}, status_code=404)
+    try:
+        body = await request.json()
+        assert isinstance(body, dict)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "bad json"}, status_code=400)
+    try:
+        row = support.create(d["key"], str(body.get("kind") or ""), body.get("args"), who["username"], via="cli")
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    store.audit(who["username"], "support_ask", f"{d['key']} {row['summary']} (via Claude / CLI)", client_ip(request))
+    return {"ok": True, "id": row["id"], "exp": row["exp"], "summary": row["summary"]}
+
+
+@app.get("/api/v1/support/{key}/result/{rid}")
+def support_result_api(request: Request, key: str, rid: str):
+    if not _token_admin(request):
+        return _token_refused()
+    support.expire()
+    r = support.get(rid[:64], key.strip().upper()[:64])
+    if not r:
+        return JSONResponse({"ok": False, "error": "no such request"}, status_code=404)
+    return {"ok": True, "id": r["id"], "kind": r["kind"], "status": r["status"], "created": r["created"],
+            "result_at": r.get("result_at"), "result": r.get("result")}
 
 
 def _trade_filters(request: Request) -> dict:

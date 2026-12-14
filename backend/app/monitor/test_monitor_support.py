@@ -1,0 +1,273 @@
+# backend/app/monitor/test_monitor_support.py — ── SUPPORT_DOOR_20261214 ── (TD-176 piece 5)
+# The support door: signatures, the five kinds, the allow-list, the user's switch, the shipper's carry.
+#   cd backend && SCALP_TEST_MODE=1 python3 app/monitor/test_monitor_support.py
+# Runs against a throw-away HOME (nothing here touches the real ~/.scalp-app).
+import json
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve()
+sys.path.insert(0, str(HERE.parents[2]))          # .../backend
+os.environ.setdefault("SCALP_TEST_MODE", "1")
+TMP = Path(tempfile.mkdtemp(prefix="mon_support_"))
+os.environ["HOME"] = str(TMP)                      # Path.home() → TMP (the app's paths derive from it)
+os.environ["USERPROFILE"] = str(TMP)
+os.environ["SCALP_MONITOR_OUTBOX"] = str(TMP / "outbox.db")
+APP = TMP / ".scalp-app"
+for d in ("logs", "strategies", "state", "zerodha", "vps"):
+    (APP / d).mkdir(parents=True, exist_ok=True)
+
+from datetime import datetime, timedelta, timezone   # noqa: E402
+IST = timezone(timedelta(hours=5, minutes=30))
+TODAY = datetime.now(IST).strftime("%Y-%m-%d")
+DAY = "2026-12-10"            # a fixed day: the test's own audit lines land in today's log
+(APP / "logs" / f"{DAY}.log").write_text(
+    "[09:15:01] [VET][ENTRY] NIFTY sell 2 lots\n[09:16:02] [IC][ERROR] GTT failed: margin\n"
+    "[09:16:03] Traceback (most recent call last):\n[09:17:00] [APS][OK] job\n[10:00:00] [VET][EXIT] SL hit\n")
+(APP / "logs" / "2026-12-01.log").write_text("[09:00:00] old day\n")
+(APP / "strategies" / "VET_V1.json").write_text(json.dumps(
+    {"quantity": {"lots": 2}, "trade_execution_mode": "PAPER", "sl": 30, "telegram_bot_token": "T-SECRET"}))
+(APP / "global_config.json").write_text(json.dumps({"trade_on": True}))
+(APP / "app_settings.json").write_text(json.dumps({"theme": "dark", "api_key": "K-SECRET"}))
+(APP / "zerodha" / "credentials.json").write_text(json.dumps({"api_key": "Z-SECRET", "api_secret": "Z-SECRET2"}))
+(APP / "vps" / "backup-status.json").write_text(json.dumps({"state": "ok", "at": "2026-12-14T02:00:00"}))
+
+from app.monitor import outbox, shipper, support   # noqa: E402
+from app.license import license_state              # noqa: E402
+
+license_state.ENTITLEMENTS.clear()
+license_state.ENTITLEMENTS.update({"max_lots": 5, "live_trading": False, "ui_level": "standard", "strategies": ["VET_V1"]})
+support._open_live_legs = lambda: 0                # no LIVE book in this test HOME
+
+FAILS = []
+KEY = "SCLP-TEST-KEY1"
+_ids = [0]
+
+
+def check(name, cond, detail=""):
+    print(("  PASS  " if cond else "  FAIL  ") + name + ("" if cond else f"  [{str(detail)[:400]}]"))
+    if not cond:
+        FAILS.append(name)
+
+
+def req(kind, args=None, by="anbu", exp=None, key=KEY, rid=None):
+    _ids[0] += 1
+    rid = rid or f"req-{_ids[0]:04d}-abcdef"
+    exp = time.time() + 600 if exp is None else exp
+    args = args or {}
+    return {"id": rid, "kind": kind, "args": args, "by": by, "exp": exp, "sig": support.sign(key, rid, kind, exp, args)}
+
+
+def ask(kind, args=None, **kw):
+    return support.handle(req(kind, args, **kw), KEY)
+
+
+# ── signatures ───────────────────────────────────────────────────────
+good = req("health")
+bad = dict(good, sig="00" * 32)
+old = req("health", exp=time.time() - 1000)
+far = req("health", exp=time.time() + 10_000)
+odd = req("nuke")
+check("TC-SUP-0001 a request is accepted only with a fresh HMAC made with this install's licence key",
+      support.verify(good, KEY) is None and support.verify(bad, KEY) == "bad signature"
+      and support.verify(old, KEY) == "request expired" and support.verify(far, KEY) == "expiry too far ahead"
+      and support.verify(odd, KEY).startswith("unknown kind") and support.verify(good, "OTHER-KEY") == "bad signature",
+      [support.verify(x, KEY) for x in (good, bad, old, far, odd)])
+r = support.handle(bad, KEY)
+check("TC-SUP-0002 a refused request is answered with ok=false and the reason, never run",
+      r["ok"] is False and r["error"] == "bad signature" and r["id"] == bad["id"], r)
+
+# ── logs ─────────────────────────────────────────────────────────────
+r = ask("logs", {"day": DAY, "tail": 2})
+r0 = ask("logs", {"tail": 3})
+check("TC-SUP-0003 logs: a day's log (default today), the last N lines, with the file's line count",
+      r0["ok"] and r0["data"]["file"] == f"{TODAY}.log" and r["ok"] and r["data"]["lines"] == ["[09:17:00] [APS][OK] job", "[10:00:00] [VET][EXIT] SL hit"]
+      and r["data"]["total_lines"] == 5 and r["data"]["truncated"] is True, r)
+r = ask("logs", {"day": DAY, "errors": True})
+check("TC-SUP-0004 logs: errors only picks ERROR / Traceback lines", r["ok"] and r["data"]["matched"] == 2
+      and all("ERROR" in ln or "Traceback" in ln for ln in r["data"]["lines"]), r)
+r = ask("logs", {"day": DAY, "grep": "vet", "from": "09:30"})
+check("TC-SUP-0005 logs: a pattern (case-insensitive) and a time window combine",
+      r["ok"] and r["data"]["lines"] == ["[10:00:00] [VET][EXIT] SL hit"], r)
+r1 = ask("logs", {"day": "2026-12-01"})
+r2 = ask("logs", {"day": "2026-11-30"})
+r3 = ask("logs", {"day": "../../etc/passwd"})
+r4 = ask("logs", {"list": True})
+check("TC-SUP-0006 logs: another day by date; a missing day says so; a bad day is refused; the day list",
+      r1["data"]["lines"] == ["[09:00:00] old day"] and r2["data"].get("missing") is True and r3["ok"] is False
+      and {d["file"] for d in r4["data"]["days"]} >= {f"{DAY}.log", "2026-12-01.log"}, (r1, r2, r3, r4))
+
+# ── settings ─────────────────────────────────────────────────────────
+r = ask("settings")
+d = r["data"]
+blob = json.dumps(d)
+check("TC-SUP-0007 settings: every strategy config, the global switch, app settings, licence level and lots paths",
+      r["ok"] and d["strategies"]["VET_V1"]["quantity"]["lots"] == 2 and d["global_config"]["trade_on"] is True
+      and d["app_settings"]["theme"] == "dark" and d["ui_level"] == "standard" and d["lots_paths"]["VET_V1"] == ["quantity.lots"], d)
+check("TC-SUP-0008 settings: broker credentials are never read and anything that looks like a secret is hidden",
+      "Z-SECRET" not in blob and "T-SECRET" not in blob and "K-SECRET" not in blob
+      and d["strategies"]["VET_V1"]["telegram_bot_token"] == "<hidden>" and "zerodha" in d["never_read"], blob[:500])
+
+# ── set ──────────────────────────────────────────────────────────────
+r = ask("set", {"strategy": "VET_V1", "path": "quantity.lots", "value": 7}, by="ravi-friend")
+f = json.loads((APP / "strategies" / "VET_V1.json").read_text())
+baks = list((APP / "strategies").glob("VET_V1.json.bak-support-*"))
+check("TC-SUP-0009 set lots: saved, clamped to the licence cap (5), a .bak kept, before/after reported",
+      r["ok"] and r["data"]["before"] == 2 and r["data"]["after"] == 5 and r["data"]["clamped"] is True
+      and f["quantity"]["lots"] == 5 and f["sl"] == 30 and len(baks) == 1, (r, f, baks))
+n = support.notices()
+check("TC-SUP-0010 set: the user gets a notice naming who changed what",
+      len(n) == 1 and n[0]["by"] == "ravi-friend" and "quantity.lots" in n[0]["text"] and "2" in n[0]["text"], n)
+r = ask("set", {"strategy": "VET_V1", "path": "trade_execution_mode", "value": "LIVE", "confirm": True})
+f = json.loads((APP / "strategies" / "VET_V1.json").read_text())
+check("TC-SUP-0011 set mode: LIVE is refused on a licence without live trading; the file is untouched",
+      r["ok"] is False and "live trading" in r["error"] and f["trade_execution_mode"] == "PAPER", (r, f))
+license_state.ENTITLEMENTS["live_trading"] = True
+r1 = ask("set", {"strategy": "VET_V1", "path": "trade_execution_mode", "value": "LIVE"})
+r2 = ask("set", {"strategy": "VET_V1", "path": "trade_execution_mode", "value": "LIVE", "confirm": True})
+f = json.loads((APP / "strategies" / "VET_V1.json").read_text())
+r3 = ask("set", {"strategy": "VET_V1", "path": "trade_execution_mode", "value": "OFF"})
+f3 = json.loads((APP / "strategies" / "VET_V1.json").read_text())
+check("TC-SUP-0012 set mode: LIVE needs confirm:true even with the entitlement; OFF / PAPER do not",
+      r1["ok"] is False and "confirm" in r1["error"] and r2["ok"] and f["trade_execution_mode"] == "LIVE"
+      and r3["ok"] and f3["trade_execution_mode"] == "OFF", (r1, r2, r3))
+r1 = ask("set", {"strategy": "VET_V1", "path": "sl", "value": 1})
+r2 = ask("set", {"strategy": "VET_V1", "path": "quantity.lots", "value": "many"})
+r3 = ask("set", {"strategy": "NOPE_V9", "path": "quantity.lots", "value": 1})
+f = json.loads((APP / "strategies" / "VET_V1.json").read_text())
+check("TC-SUP-0013 set: a path outside the allow-list, a non-number, or an unknown strategy is refused; nothing saved",
+      all(x["ok"] is False for x in (r1, r2, r3)) and "allow-listed" in r1["error"] and f["sl"] == 30, (r1, r2, r3))
+r = ask("set", {"path": "global.trade_on", "value": False})
+g = json.loads((APP / "global_config.json").read_text())
+check("TC-SUP-0014 set: the global trade switch can be turned off (and on) from the portal",
+      r["ok"] and r["data"]["before"] is True and g["trade_on"] is False, (r, g))
+
+# ── health ───────────────────────────────────────────────────────────
+r = ask("health")
+d = r["data"]
+check("TC-SUP-0015 health: version, uptime, disk, support switch, last backup and the last error lines",
+      r["ok"] and "uptime_s" in d and d["disk"]["total_gb"] > 0 and d["support_on"] is True
+      and d["last_backup"]["state"] == "ok" and isinstance(d["last_errors"], list) and d["license"]["max_lots"] == 5, d)
+
+# ── the switch, replay ───────────────────────────────────────────────
+support.set_enabled(False, by="user")
+r = ask("health")
+support.set_enabled(True, by="user")
+r2 = ask("health")
+check("TC-SUP-0016 remote support OFF: every request is answered with a refusal that names the switch; ON again works",
+      r["ok"] is False and "switched off" in r["error"] and r2["ok"] is True, (r, r2))
+q = req("health")
+a = support.handle(q, KEY)
+b = support.handle(q, KEY)
+check("TC-SUP-0017 the same request id is never run twice (a re-sent request after a restart gets 'ask again')",
+      a["ok"] and b["ok"] is False and "handled before" in b["error"] and outbox.remembered(q["id"]), (a, b))
+
+# ── restart ──────────────────────────────────────────────────────────
+from app.api import system_restart_routes as SR   # noqa: E402
+calls = []
+SR.request_restart = lambda payload: (calls.append((payload, SR.EXIT_DELAY_S)) or (200, {"success": True, "boot_id": "b1", "launcher_pid": None}))
+support._open_live_legs = lambda: 2
+r1 = ask("restart")
+r2 = ask("restart", {"confirm": True})
+support._open_live_legs = lambda: 0
+r3 = ask("restart")
+check("TC-SUP-0018 restart: refused while LIVE legs are open unless confirmed; the exit waits 8 s so the answer ships first",
+      r1["ok"] is False and "2 LIVE" in r1["error"] and r2["ok"] and r2["data"]["restarting"] is True
+      and r3["ok"] and len(calls) == 2 and all(c[0] == {"confirm": "RESTART"} and c[1] == 8.0 for c in calls)
+      and SR.EXIT_DELAY_S == 1.5, (r1, r2, r3, calls))
+
+# ── size cap ─────────────────────────────────────────────────────────
+(APP / "logs" / "2026-12-02.log").write_text("".join(f"[09:00:{i % 60:02d}] " + "x" * 1900 + "\n" for i in range(1200)))
+r = ask("logs", {"day": "2026-12-02", "tail": 5000})
+check("TC-SUP-0019 a huge answer is cut to the newest lines under the size cap, and says so",
+      r["ok"] and r["data"]["truncated"] is True and len(json.dumps(r)) < support.MAX_RESULT_BYTES + 50_000
+      and r["data"]["lines"][-1].startswith("[09:00:59]"), (len(json.dumps(r)), len(r["data"]["lines"])))
+
+# ── the shipper carries requests and answers ─────────────────────────
+outbox._reset_for_tests()
+os.environ["SCALP_MONITOR_OUTBOX"] = str(TMP / "ship.db")
+sent = []
+reply = {"v": {"ok": True, "acked": None, "enabled": True}}
+
+
+class R:
+    def __init__(self, code, body):
+        self.status_code, self._b = code, body
+
+    def json(self):
+        return self._b
+
+
+def post(b):
+    sent.append(b)
+    return R(200, reply["v"])
+
+
+clock = {"t": datetime(2026, 12, 14, 20, 0, tzinfo=IST).timestamp()}   # evening: snapshots every 300 s
+ident = {"key": KEY, "machine_id": "HW-1", "app_version": "12.0.70"}
+sh = shipper.Shipper(clock=lambda: clock["t"], poster=post, snap=lambda: {"market_open": False, "totals": {}},
+                     ident=lambda: dict(ident))
+w0 = sh.step()                                           # first call: snapshot due
+clock["t"] += 5
+w1 = sh.step()                                           # nothing due, poll not due
+n1 = len(sent)
+clock["t"] += 30
+sh.step()                                                # idle poll (30 s)
+n2 = len(sent)
+check("TC-SUP-0020 idle, the shipper still calls the droplet every 30 s (a light poll, no snapshot) so a waiting "
+      "request is found within half a minute; every body says whether remote support is on",
+      n1 == 1 and n2 == 2 and "snapshot" not in sent[1] and sent[1]["events"] == [] and sent[1]["support_on"] is True
+      and w1 == shipper.TICK_S, (n1, n2, sent[-1].keys()))
+reply["v"] = {"ok": True, "acked": None, "enabled": True, "support": [req("health", exp=clock["t"] + 600), req("logs", {"day": DAY, "tail": 1}, exp=clock["t"] + 600)]}
+clock["t"] += 30
+w = sh.step()                                            # the reply carries two requests → handled, answers queued
+reply["v"] = {"ok": True, "acked": None, "enabled": True}
+clock["t"] += 1
+sh.step()                                                # the answers ride along at once
+res = sent[-1].get("support_results")
+check("TC-SUP-0021 requests in the droplet's reply are run at once and the answers go in the very next call (0.5 s)",
+      w == 0.5 and isinstance(res, list) and len(res) == 2 and res[0]["ok"] and res[0]["kind"] == "health"
+      and res[1]["data"]["lines"] == ["[10:00:00] [VET][EXIT] SL hit"] and sh.results == [], (w, res, sh.results))
+clock["t"] += 5
+sh.step()
+check("TC-SUP-0022 after a request the shipper polls every tick for 10 min (an admin is working on the machine)",
+      len(sent) == 5 and "support_results" not in sent[-1], (len(sent), sent[-1].keys()))
+
+# ── the app's own routes ─────────────────────────────────────────────
+import asyncio   # noqa: E402
+from app.api import support_routes as SRt   # noqa: E402
+
+
+class _Req:
+    def __init__(self, body):
+        self._b = body
+
+    async def json(self):
+        if self._b is None:
+            raise ValueError("no json")
+        return self._b
+
+
+def _post_enabled(body):
+    r = asyncio.run(SRt.support_enabled(_Req(body)))
+    return (r.status_code, json.loads(r.body)) if hasattr(r, "status_code") else (200, r)
+
+
+s0 = SRt.support_status()
+off = _post_enabled({"enabled": False})
+bad = _post_enabled({"enabled": "yes"})
+on = _post_enabled({"enabled": True})
+dis = SRt.support_dismiss()
+s1 = SRt.support_status()
+check("TC-SUP-0023 /api/support: status shows the switch and notices; the switch toggles (bad body → 400); dismiss clears",
+      s0["enabled"] is True and len(s0["notices"]) >= 1 and off == (200, {"ok": True, "enabled": False}) and bad[0] == 400
+      and on[1]["enabled"] is True and dis["ok"] and s1["notices"] == [] and support.enabled() is True, (s0, off, bad, on, s1))
+
+print()
+if FAILS:
+    print(f"{len(FAILS)} FAILED: {FAILS}")
+    sys.exit(1)
+print("all support-door checks passed")

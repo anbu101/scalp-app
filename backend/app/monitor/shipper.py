@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
 from app.event_bus.audit_logger import write_audit_log
-from app.monitor import outbox, snapshot
+from app.monitor import outbox, snapshot, support   # ── SUPPORT_DOOR_20261214 ──
 
 MONITOR_IP = "139.59.8.202"
 MONITOR_HOST = "139-59-8-202.sslip.io"
@@ -57,6 +57,11 @@ REFUSED_WAIT_S = 1800
 PAUSED_WAIT_S = 600
 PRUNE_EVERY_S = 3600
 TIMEOUT_S = 10.0
+# ── SUPPORT_DOOR_20261214 ── (TD-176 piece 5) the droplet's reply carries waiting support requests, so the app
+# must call even when it has nothing to send: a light poll (no snapshot) every SUPPORT_POLL_S when idle, and every
+# tick for SUPPORT_FAST_S after a request arrived (an admin is working on this machine).
+SUPPORT_POLL_S = 30
+SUPPORT_FAST_S = 600
 
 
 def endpoint() -> Tuple[str, str, Any]:
@@ -127,6 +132,9 @@ class Shipper:
         self.backoff = TICK_S
         self.next_prune = 0.0
         self.state: Optional[str] = None
+        self.results: list = []                   # ── SUPPORT_DOOR_20261214 ── answers not yet taken by the droplet
+        self.next_poll = 0.0
+        self.support_fast_until = 0.0
 
     def _log_state(self, state: str, msg: str) -> None:
         if state != self.state:
@@ -158,10 +166,17 @@ class Shipper:
                     snapshot._CHIP.clear()   # the snapshot re-reads the header chip, not its 30-s-old answer
             except Exception:
                 pass
-        if not events and not snap_due:
+        poll_due = now >= self.next_poll or bool(self.results)   # ── SUPPORT_DOOR_20261214 ──
+        if not events and not snap_due and not poll_due:
             return TICK_S
         body: Dict[str, Any] = {**ident, "epoch": outbox.epoch(), "events": events,
                                 "dropped": outbox.dropped_total(), "client_ts": now}
+        try:                                                   # ── SUPPORT_DOOR_20261214 ──
+            body["support_on"] = support.enabled()
+        except Exception:
+            body["support_on"] = True
+        if self.results:
+            body["support_results"] = list(self.results[:20])
         legs_hash = None
         if snap_due:
             snap = self.snap()
@@ -191,6 +206,17 @@ class Shipper:
         acked = data.get("acked")
         if acked is not None:
             outbox.mark_sent(int(acked))
+        # ── SUPPORT_DOOR_20261214 ── the droplet has the answers it was sent; run the requests it carries
+        if body.get("support_results"):
+            del self.results[:len(body["support_results"])]
+        reqs = data.get("support")
+        if isinstance(reqs, list) and reqs:
+            self.support_fast_until = now + SUPPORT_FAST_S
+            try:
+                self.results.extend(support.handle_all(reqs, ident.get("key") or "", now))
+            except Exception as e:
+                write_audit_log(f"[SUPPORT] request handling failed: {e!r}")
+        self.next_poll = now + (TICK_S if now < self.support_fast_until else SUPPORT_POLL_S)
         if legs_hash is not None:          # ── FLEET_LIVE_5S_20261127 ── the server has this leg list now
             self.legs_hash, self.legs_sent_at = legs_hash, now
         if snap_due:
@@ -204,6 +230,8 @@ class Shipper:
             self._log_state("paused", "monitor paused this install from the server")
             return float(PAUSED_WAIT_S)
         self._log_state("up", "connected to the fleet monitor")
+        if self.results:
+            return 0.5                       # ── SUPPORT_DOOR_20261214 ── answers go now, not at the next tick
         return 0.5 if len(events) >= BATCH else TICK_S
 
 

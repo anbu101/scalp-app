@@ -278,6 +278,16 @@ padding:7px 0 calc(10px + env(safe-area-inset-bottom));z-index:5}
 .tbl.stack table,.tbl.stack tbody,.tbl.stack tr,.tbl.stack td{display:block}.tbl.stack tr:first-child{display:none}
 .tbl.stack tr{border-bottom:1px solid var(--line);padding:8px 0}.tbl.stack td{border:0;padding:2px 12px}
 .filters label{flex:1 1 40%}.filters .chk{flex:0 1 auto}.filters select,.filters input{width:100%}form.inline input{width:100%}}
+/* ── SUPPORT_DOOR_20261214 ── the Support page */
+.subtabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}.subtabs a{padding:7px 14px;border:1px solid var(--line);border-radius:999px;
+color:var(--mut);font-size:13px;text-decoration:none}.subtabs a.on{border-color:var(--mag);color:var(--fg);box-shadow:0 0 10px rgba(255,60,172,.3)}
+.rbox{padding:10px 14px;border-top:1px solid var(--line)}.rbox:first-of-type{border-top:0}.rhead{font-size:13px;margin-bottom:4px}
+pre.log{margin:6px 0 0;padding:10px 12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;
+color:var(--mut);max-height:520px;overflow:auto;white-space:pre-wrap;word-break:break-word}pre.log b.bad{color:var(--dn);font-weight:600}
+.warnbox.bad{border-left-color:var(--dn);background:rgba(255,77,109,.08);color:var(--fg)}.warnbox.ok{border-left-color:var(--up);background:rgba(57,255,140,.07)}
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;font-size:13px;padding:6px 0}.kv b{color:var(--dim);font-weight:500}
+.tok{font:13px ui-monospace,Menlo,Consolas,monospace;word-break:break-all;padding:8px 10px;background:var(--bg);border-radius:8px;margin-top:6px}
+.filters.keep input,.filters.keep select{min-width:90px}.filters.keep .wide{flex:2 1 220px}
 """
 
 APP_JS = """(function(){
@@ -286,7 +296,8 @@ var last=Date.now(),fails=0,busy=false;
 function tick(){if(!lv)return;var s=Math.max(0,Math.round((Date.now()-last)/1000));
 lv.classList.toggle('bad',fails>1);lv.lastChild.textContent=fails>1?'Reconnecting\\u2026':'Live \\u00b7 updated '+s+' s ago';}
 function typing(){var a=document.activeElement;if(a&&m.contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return true;
-var n=m.querySelectorAll('input[name=note]');for(var i=0;i<n.length;i++){if(n[i].value)return true;}return false;}
+var n=m.querySelectorAll('input[name=note],.keep input:not([type=hidden]):not([type=checkbox]),.keep textarea');for(var i=0;i<n.length;i++){if(n[i].value)return true;}
+var k=m.querySelectorAll('.keep input[type=checkbox]');for(var j=0;j<k.length;j++){if(k[j].checked)return true;}return false;}
 function badge(){var b=m.querySelector('#nbv');if(!b)return;var n=b.getAttribute('data-n');
 var all=document.querySelectorAll('.nb');for(var i=0;i<all.length;i++){all[i].textContent=n;all[i].hidden=(n==='0');}}
 function poll(){if(!m||busy||document.hidden||typing())return;busy=true;
@@ -641,7 +652,8 @@ def machine_page(user, d, s, now, today, channel, alerts, open_legs, events, ser
             + (f'<a href="/alerts?{urlencode({"device": key, "unacked": "1", "days": "7"})}"><span class="tag t-bad">{n_un} unacknowledged</span></a>' if n_un else "")
             + f'</h1><div class="meta">seen {ago(d.get("last_seen"), now)} · v{e(d.get("app_version") or "?")} · {e(d.get("tier") or "")}'
             f' · {("sent to " if d.get("relay", 1) else "not sent to ") + e(channel)}'   # ── FLEET_SWITCH_LABEL_20261127 ──
-            + (f' · numbers from {hms(s.get("ts"))} IST' if s else "") + '</div></div></div>')
+            + (f' · numbers from {hms(s.get("ts"))} IST' if s else "")
+            + f' · <a href="/machine/{e(key)}/support">Support →</a>' + '</div></div></div>')   # ── SUPPORT_DOOR_20261214 ──
     kp = ('<div class="hero">'
           f'<div class="k big"><div><small>MTM today</small><div class="v">{money(mtm) if tot else "—"}</div>'
           f'<div class="s">realised + open, before charges</div></div>{spark(line, 200, 50, "neg" if (mtm or 0) < 0 else "pos")}</div>'
@@ -679,6 +691,142 @@ def machine_page(user, d, s, now, today, channel, alerts, open_legs, events, ser
     feed = _feed(events, {key: d["label"]}, "", "TODAY ON THIS MACHINE")
     body = head + kp + note_html + f'<div class="grid2"><div>{strat}<div class="mt"></div>{legs_box}</div>{feed}</div>'
     return layout(d["label"], body, user, "/", live=True, badge=badge, partial=partial)
+
+
+# ── SUPPORT_DOOR_20261214 ── (TD-176 piece 6) one machine's Support page ──────────────────────────
+SUPPORT_TABS = [("health", "Health"), ("logs", "Logs"), ("settings", "Settings"), ("actions", "Actions"), ("audit", "Audit")]
+_ERR_LINE = re.compile(r"ERROR|CRITICAL|Traceback|Exception|\[ERR", re.I)
+
+
+def _pre(obj: Any, limit: int = 200_000) -> str:
+    txt = obj if isinstance(obj, str) else json.dumps(obj, indent=1, default=str, ensure_ascii=False)
+    if len(txt) > limit:
+        txt = txt[:limit] + "\n… (cut)"
+    return f'<pre class="log">{e(txt)}</pre>'
+
+
+def _val(v: Any) -> str:
+    return "—" if v is None else (str(v) if isinstance(v, (str, int, float, bool)) else json.dumps(v, default=str))
+
+
+def _support_result(r: Dict[str, Any], now: float) -> str:
+    st = r.get("status")
+    who = f'{e(r["by"])}{" via Claude / CLI" if r.get("via") == "cli" else ""}'
+    if st == "pending":
+        return (f'<div class="rbox"><div class="warnbox">⏳ <b>{e(r["summary"])}</b> · asked {ago(r["created"], now)} by {who} · '
+                f'waiting for the machine (it calls in every 5–30 s)</div></div>')
+    if st == "expired":
+        return (f'<div class="rbox"><div class="warnbox bad">⌛ <b>{e(r["summary"])}</b> · asked {hms(r["created"])} by {who} · '
+                f'the machine did not answer within 10 minutes (off? remote support switched off?)</div></div>')
+    res = r.get("result") or {}
+    head = f'<div class="rhead"><b>{e(r["summary"])}</b><span class="muted"> · {hms(r.get("result_at"))} IST · by {who}</span></div>'
+    if not res.get("ok"):
+        return f'<div class="rbox">{head}<div class="warnbox bad">✗ {e(res.get("error") or "failed")}</div></div>'
+    d = res.get("data") or {}
+    k = r["kind"]
+    if k == "logs":
+        if "days" in d:
+            rows = "".join(f'<tr><td>{e(x.get("file"))}</td><td class="r">{int(x.get("size_bytes") or 0):,}</td></tr>' for x in d["days"])
+            return f'<div class="rbox">{head}<div class="tbl"><table><tr><th>Log file</th><th class="r">Bytes</th></tr>{rows}</table></div></div>'
+        lines = d.get("lines") or []
+        meta = (f'{e(d.get("file"))} · {int(d.get("matched") or 0):,} of {int(d.get("total_lines") or 0):,} lines'
+                + (f' · the last {len(lines)} shown' if d.get("truncated") else "") + (" · no such file" if d.get("missing") else ""))
+        body = "".join((f'<b class="bad">{e(ln)}</b>\n' if _ERR_LINE.search(ln) else e(ln) + "\n") for ln in lines)
+        return f'<div class="rbox">{head}<div class="muted small">{meta}</div><pre class="log">{body or "(no lines)"}</pre></div>'
+    if k == "health":
+        kv = "".join(f'<b>{e(kk)}</b><span>{e(json.dumps(v, default=str) if isinstance(v, (dict, list)) else v)}</span>'
+                     for kk, v in d.items() if kk not in ("last_errors",))
+        errs = d.get("last_errors") or []
+        return (f'<div class="rbox">{head}<div class="kv">{kv}</div>'
+                + (f'<div class="muted small">last error lines</div>{_pre(chr(10).join(errs))}' if errs else "") + "</div>")
+    if k == "set":
+        return (f'<div class="rbox">{head}<div class="warnbox ok">✓ {e(d.get("setting"))}: {e(_val(d.get("before")))} → '
+                f'<b>{e(_val(d.get("after")))}</b>{" · clamped to the licence cap" if d.get("clamped") else ""}'
+                + (f' · backup {e(d.get("backup"))}' if d.get("backup") else "") + "</div></div>")
+    if k == "restart":
+        return (f'<div class="rbox">{head}<div class="warnbox ok">✓ restarting · boot {e(d.get("boot_id"))} exits in {e(d.get("exits_in_s"))} s'
+                f' · open LIVE legs: {e(d.get("open_live_legs"))} · {e(d.get("supervised"))}</div></div>')
+    return f'<div class="rbox">{head}{_pre(d)}</div>'
+
+
+def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: float, badge: int = 0,
+                 partial: bool = False, error: str = "", new_token: str = "") -> str:
+    key = d["key"]
+    is_admin = user["role"] == "admin"
+    csrf = f'<input type="hidden" name="csrf" value="{e(user["csrf"])}">'
+    act = f'/machine/{e(key)}/support/ask'
+    on = int(d.get("support_on", 1) if d.get("support_on") is not None else 1)
+    tabs = [t for t in SUPPORT_TABS if is_admin or t[0] == "health"]
+    sub = '<nav class="subtabs">' + "".join(
+        f'<a href="/machine/{e(key)}/support?tab={t}"{" class=on" if t == tab else ""}>{n}</a>' for t, n in tabs) + "</nav>"
+    head = (f'<div class="mhead"><div><a class="back" href="/machine/{e(key)}">← {e(d["label"])}</a>'
+            f'<h1>Support · {e(d["label"])}</h1><div class="meta">remote support <b>{"ON" if on else "OFF"}</b> on the machine'
+            f' · seen {ago(d.get("last_seen"), now)} · v{e(d.get("app_version") or "?")} · {e(d.get("tier") or "")}</div></div></div>')
+    notes = ""
+    if not on:
+        notes += ('<div class="warnbox bad">The user switched remote support off on this machine: every request is refused until '
+                  'it is on again (Connections → Remote support).</div>')
+    if error:
+        notes += f'<div class="warnbox bad">✗ {e(error)}</div>'
+    if new_token:
+        notes += ('<div class="warnbox ok">Your new support token — shown once, copy it now:<div class="tok">' + e(new_token)
+                  + '</div><span class="muted">On your Mac: <code>scalp-support token save ' + e(new_token) + '</code></span></div>')
+    form = ""
+    if tab == "health":
+        form = f'<form class="filters keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="health"><button class="p">Run health check</button></form>'
+    elif tab == "logs":
+        form = (f'<form class="filters keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="logs">'
+                '<label>Day<input name="day" placeholder="today · YYYY-MM-DD · backend" maxlength="12"></label>'
+                '<label class="wide">Pattern (regex, any case)<input name="grep" placeholder="e.g. VET|GTT" maxlength="200"></label>'
+                '<label>From<input name="from" placeholder="09:15" maxlength="5"></label><label>To<input name="to" placeholder="09:30" maxlength="5"></label>'
+                '<label>Lines<input name="tail" value="400" maxlength="5"></label>'
+                '<label class="chk"><input type="checkbox" name="errors" value="1"> errors only</label>'
+                '<button class="p">Read log</button></form>'
+                f'<form class="filters keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="logs">'
+                '<input type="hidden" name="list" value="1"><button class="btn">List log days</button></form>')
+    elif tab == "settings":
+        form = (f'<form class="filters keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="settings">'
+                '<label>Strategy (blank = all)<input name="strategy" list="strats" placeholder="VET_V1" maxlength="20"></label>'
+                '<button class="p">Read settings</button></form>')
+    elif tab == "actions":
+        form = (f'<div class="box"><h4>CHANGE A SETTING</h4><div class="pad"><form class="filters keep" method="post" action="{act}">{csrf}'
+                '<input type="hidden" name="kind" value="set">'
+                '<label>Strategy<input name="strategy" list="strats" placeholder="VET_V1" maxlength="20"></label>'
+                '<label class="wide">Setting<input name="path" list="paths" placeholder="trade_execution_mode · quantity.lots · global.trade_on" maxlength="80"></label>'
+                '<label>Value<input name="value" placeholder="PAPER · 2 · off" maxlength="20"></label>'
+                '<label class="chk"><input type="checkbox" name="confirm" value="1"> I confirm (needed for LIVE)</label>'
+                '<button class="p">Change</button></form>'
+                '<p class="muted small">Lots are clamped to the licence cap on the machine (5 for standard users). A LIVE switch is '
+                'refused on a licence without live trading. The user sees a banner naming you; admin users also get a Telegram note.</p></div></div>'
+                f'<div class="box mt"><h4>RESTART THE APP</h4><div class="pad"><form class="filters keep" method="post" action="{act}">{csrf}'
+                '<input type="hidden" name="kind" value="restart">'
+                '<label class="chk"><input type="checkbox" name="confirm" value="1"> also if LIVE positions are open</label>'
+                '<button class="danger">Restart the app</button></form>'
+                '<p class="muted small">systemd restarts it on a VPS; the relauncher on a laptop. Refused while a LIVE leg is open unless confirmed.</p></div></div>'
+                '<datalist id="paths"><option value="trade_execution_mode"><option value="quantity.lots"><option value="lots"><option value="legs.0.lots">'
+                '<option value="s1.main.lots"><option value="c1.sell.lots"><option value="ce_lots"><option value="global.trade_on"></datalist>')
+        trs = "".join(f'<tr><td>{e(t.get("label") or "(no label)")}</td><td class="muted">{dt(t["created"])}</td>'
+                      f'<td class="muted">{dt(t["last_used"]) if t.get("last_used") else "never"}</td>'
+                      f'<td><form class="inline" method="post" action="/machine/{e(key)}/support/token">{csrf}<input type="hidden" name="action" value="revoke">'
+                      f'<input type="hidden" name="token_id" value="{e(t["id"])}"><button class="danger">Revoke</button></form></td></tr>' for t in tokens)
+        form += (f'<div class="box mt"><h4>YOUR SUPPORT TOKENS <span class="muted">for the scalp-support command (Claude uses it too)</span></h4>'
+                 f'<div class="pad"><div class="tbl"><table><tr><th>Label</th><th>Made</th><th>Last used</th><th></th></tr>{trs}</table></div>'
+                 f'<form class="filters keep" method="post" action="/machine/{e(key)}/support/token">{csrf}<input type="hidden" name="action" value="new">'
+                 '<label>Label<input name="label" placeholder="Anbu MacBook" maxlength="60"></label><button class="btn">New token</button></form>'
+                 '<p class="muted small">A token acts as you on every machine; it is shown once. Revoke it when a laptop is lost.</p></div></div>')
+    if strategies:
+        form += '<datalist id="strats">' + "".join(f'<option value="{e(s)}">' for s in strategies) + "</datalist>"
+    if tab == "audit":
+        trs = "".join(f'<tr><td class="muted">{dt(a["ts"])}</td><td><b>{e(a.get("username") or "")}</b></td><td>{e(a["action"])}</td>'
+                      f'<td>{e(a.get("detail") or "")}</td></tr>' for a in audit_rows)
+        results = (f'<div class="box"><div class="tbl stack"><table><tr><th>Time (IST)</th><th>Who</th><th>Action</th><th>Detail</th></tr>{trs}</table></div></div>'
+                   if trs else '<div class="box"><p class="empty">Nothing recorded for this machine yet.</p></div>')
+    else:
+        inner = "".join(_support_result(r, now) for r in reqs)
+        results = (f'<div class="box">{inner}</div>' if inner
+                   else '<div class="box"><p class="empty">No request yet. Ask the machine above; the answer appears here in a few seconds.</p></div>')
+    body = head + sub + notes + form + results
+    return layout(f"Support · {d['label']}", body, user, "/", live=True, badge=badge, partial=partial)
 
 
 def _device_select(devs, current: str) -> str:

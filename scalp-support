@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""
+scalp-support — ── SUPPORT_DOOR_20261214 ── (TD-176 piece 6)
+Ask a machine in the fleet for its logs, settings or health, change an allow-listed
+setting, or restart its app — from a terminal (or from Claude in a Claude Code session),
+through the Fleet Monitor's support door. Stdlib only.
+
+  scalp-support token save sst_…                 keep a personal admin token (made on the
+                                                 portal: machine → Support → Actions → tokens)
+  scalp-support machines                         every machine: name, key, last seen, support on/off
+  scalp-support logs ravi [--day 2026-12-12 | --day backend] [--grep RE] [--errors]
+                          [--from 09:15 --to 09:30] [--tail 400] [--list]
+  scalp-support settings ravi [VET_V1]
+  scalp-support health ravi
+  scalp-support set ravi VET_V1.quantity.lots 1
+  scalp-support set ravi VET_V1.trade_execution_mode LIVE --confirm
+  scalp-support set ravi global.trade_on off
+  scalp-support restart ravi [--confirm]         --confirm: also with LIVE legs open
+  Options: --json (raw answer), --wait 90 (seconds to wait for the machine), --url https://…
+
+The machine is named by its portal label (case-insensitive, a unique part is enough) or its
+licence key. The token is read from SCALP_SUPPORT_TOKEN, else ~/.scalp-support/token.
+Every request is recorded on the portal's audit trail under the token owner's name, "via cli".
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+DEFAULT_URL = "https://139-59-8-202.sslip.io"
+TOKEN_FILE = Path.home() / ".scalp-support" / "token"
+
+
+def die(msg: str, code: int = 1) -> None:
+    print(f"scalp-support: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def token() -> str:
+    t = os.environ.get("SCALP_SUPPORT_TOKEN", "").strip()
+    if not t and TOKEN_FILE.exists():
+        t = TOKEN_FILE.read_text().strip()
+    if not t:
+        die("no token: run `scalp-support token save sst_…` (made on the portal: machine → Support → Actions)")
+    return t
+
+
+def call(method: str, path: str, body=None, base: str = "") -> dict:
+    url = (base or os.environ.get("SCALP_SUPPORT_URL") or DEFAULT_URL).rstrip("/") + path
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json",
+                                          "User-Agent": "scalp-support"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        try:
+            j = json.loads(e.read().decode())
+        except Exception:
+            j = {}
+        die(j.get("error") or f"HTTP {e.code}", 2)
+    except Exception as e:
+        die(f"cannot reach the portal: {e}", 2)
+    return {}
+
+
+def pick(name: str, base: str) -> dict:
+    ms = call("GET", "/api/v1/support/machines", base=base).get("machines") or []
+    n = name.strip().lower()
+    exact = [m for m in ms if m["key"].lower() == n or (m.get("label") or "").lower() == n]
+    if len(exact) == 1:
+        return exact[0]
+    part = [m for m in ms if n in (m.get("label") or "").lower()]
+    if len(part) == 1:
+        return part[0]
+    if not part and not exact:
+        die(f"no machine called {name!r}; try `scalp-support machines`")
+    die(f"{name!r} matches several machines: " + ", ".join(m["label"] for m in part or exact))
+    return {}
+
+
+def flag(args: list, name: str, default=None, has_value: bool = True):
+    if name in args:
+        i = args.index(name)
+        if has_value:
+            v = args[i + 1] if i + 1 < len(args) else None
+            del args[i:i + 2]
+            return v
+        del args[i]
+        return True
+    return default
+
+
+def wait_result(key: str, rid: str, wait_s: float, base: str) -> dict:
+    t0 = time.time()
+    dots = 0
+    while True:
+        r = call("GET", f"/api/v1/support/{key}/result/{rid}", base=base)
+        if r.get("status") == "done":
+            if dots:
+                print(file=sys.stderr)
+            return r
+        if r.get("status") == "expired":
+            die("the machine did not answer within 10 minutes (is it running? is remote support on?)", 3)
+        if time.time() - t0 > wait_s:
+            if dots:
+                print(file=sys.stderr)
+            die(f"no answer yet after {int(wait_s)} s; the machine calls in every 5–30 s. Ask again, or wait and run:\n"
+                f"  scalp-support result {key} {rid}", 3)
+        print(".", end="", file=sys.stderr, flush=True)
+        dots += 1
+        time.sleep(2)
+
+
+def show(cmd: str, res: dict, raw: bool) -> None:
+    if raw:
+        print(json.dumps(res, indent=1))
+        return
+    if not res.get("ok"):
+        die(f"the machine refused: {res.get('error')}", 4)
+    d = res.get("data") or {}
+    if cmd == "logs":
+        if "days" in d:
+            for x in d["days"]:
+                print(f"{x['file']:<18} {x['size_bytes']:>12,} bytes")
+            return
+        head = f"# {d.get('file')} · {d.get('matched', 0):,} of {d.get('total_lines', 0):,} lines matched"
+        if d.get("truncated"):
+            head += f" · showing the last {len(d.get('lines') or [])}"
+        if d.get("missing"):
+            head += " · NO SUCH FILE"
+        print(head, file=sys.stderr)
+        for ln in d.get("lines") or []:
+            print(ln)
+    elif cmd == "health":
+        for k, v in d.items():
+            if k == "last_errors":
+                continue
+            print(f"{k:<14} {json.dumps(v, default=str) if isinstance(v, (dict, list)) else v}")
+        if d.get("last_errors"):
+            print("\nlast errors:")
+            for ln in d["last_errors"]:
+                print("  " + ln)
+    elif cmd == "set":
+        print(f"{d.get('setting')}: {d.get('before')!r} → {d.get('after')!r}"
+              + (" (clamped to the licence cap)" if d.get("clamped") else "")
+              + (f"\nbackup: {d.get('backup')}" if d.get("backup") else ""))
+    elif cmd == "restart":
+        print(f"restarting (boot {d.get('boot_id')}); the process exits in {d.get('exits_in_s')} s;"
+              f" open LIVE legs: {d.get('open_live_legs')}; {d.get('supervised')}")
+    else:
+        print(json.dumps(d, indent=1, default=str))
+
+
+def main(argv: list) -> None:
+    args = list(argv)
+    raw = bool(flag(args, "--json", False, has_value=False))
+    base = flag(args, "--url", "") or ""
+    wait_s = float(flag(args, "--wait", 90) or 90)
+    if not args or args[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return
+    cmd = args.pop(0)
+    if cmd == "token":
+        if len(args) >= 2 and args[0] == "save":
+            TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+            TOKEN_FILE.write_text(args[1].strip() + "\n")
+            os.chmod(TOKEN_FILE, 0o600)
+            print(f"saved to {TOKEN_FILE}")
+            return
+        die("usage: scalp-support token save sst_…")
+    if cmd == "machines":
+        ms = call("GET", "/api/v1/support/machines", base=base).get("machines") or []
+        for m in ms:
+            seen = time.strftime("%Y-%m-%d %H:%M", time.localtime(m["last_seen"])) if m.get("last_seen") else "never"
+            print(f"{m.get('label') or '':<24} {m['key']:<24} v{m.get('app_version') or '?':<9} seen {seen}  "
+                  f"support {'on' if m.get('support_on', 1) else 'OFF'}")
+        return
+    if cmd == "result":
+        if len(args) < 2:
+            die("usage: scalp-support result <machine-key> <request-id>")
+        show(flag(args, "--kind", "raw") or "raw", wait_result(args[0], args[1], wait_s, base).get("result") or {}, True)
+        return
+    if cmd not in ("logs", "settings", "health", "set", "restart"):
+        die(f"unknown command {cmd!r}; see --help")
+    if not args:
+        die("which machine? e.g. `scalp-support health ravi`")
+    m = pick(args.pop(0), base)
+    body: dict = {}
+    if cmd == "logs":
+        if flag(args, "--list", False, has_value=False):
+            body = {"list": True}
+        else:
+            for k in ("day", "grep", "from", "to", "tail"):
+                v = flag(args, f"--{k}")
+                if v is not None:
+                    body[k] = v
+            if flag(args, "--errors", False, has_value=False):
+                body["errors"] = True
+    elif cmd == "settings":
+        if args:
+            body["strategy"] = args.pop(0)
+    elif cmd == "set":
+        if len(args) < 2:
+            die("usage: scalp-support set <machine> <STRATEGY>.<path> <value> [--confirm]")
+        target, value = args[0], args[1]
+        body["confirm"] = bool(flag(args, "--confirm", False, has_value=False))
+        if target == "global.trade_on":
+            body.update(path=target, value=value)
+        else:
+            strategy, _, path = target.partition(".")
+            if not path:
+                die("the setting is <STRATEGY>.<path>, e.g. VET_V1.quantity.lots or VET_V1.trade_execution_mode")
+            body.update(strategy=strategy, path=path, value=value)
+    elif cmd == "restart":
+        body["confirm"] = bool(flag(args, "--confirm", False, has_value=False))
+    r = call("POST", f"/api/v1/support/{m['key']}/ask", {"kind": cmd, "args": body}, base=base)
+    rid = r.get("id")
+    if not rid:
+        die(f"the portal did not take the request: {r}")
+    print(f"asked {m.get('label')} ({cmd}); waiting for the machine", end="", file=sys.stderr, flush=True)
+    res = wait_result(m["key"], rid, wait_s, base)
+    show(cmd, res.get("result") or {}, raw)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

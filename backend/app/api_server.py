@@ -345,6 +345,8 @@ from app.api.system_restart_routes import router as system_restart_router   # �
 app.include_router(system_restart_router)   # ── APP_RESTART_20261028 ── /api/system/restart, /api/system/boot-id
 from app.api.vps_update_routes import router as vps_update_router   # ── VPS_UPDATER_20261208 ──
 app.include_router(vps_update_router)       # ── VPS_UPDATER_20261208 ── /api/vps/update (VPS under systemd only)
+from app.api.support_routes import router as support_router   # ── SUPPORT_DOOR_20261214 ──
+app.include_router(support_router)          # ── SUPPORT_DOOR_20261214 ── /api/support/* (the user's switch, the banner)
 app.include_router(brk_state_router)
 app.include_router(tvx_router, dependencies=[Depends(_require_admin_ui)])   # ── TVX_V1_20261007 ── TV Alerts (admin)
 app.include_router(backtest_router, dependencies=[Depends(_require_admin_ui)])

@@ -182,6 +182,44 @@ def epoch() -> str:
             c.close()
 
 
+# ── SUPPORT_DOOR_20261214 ── ids of support requests already handled (durable, so a request the
+# droplet re-sends after a restart is never run twice). Kept 2 days.
+SEEN_KEEP_S = 2 * 86400
+
+
+def _seen_table(c) -> None:
+    c.execute("CREATE TABLE IF NOT EXISTS seen_ids (id TEXT PRIMARY KEY, ts REAL NOT NULL)")
+
+
+def remembered(req_id: str) -> bool:
+    try:
+        with _lock:
+            c = _conn()
+            try:
+                _seen_table(c)
+                return c.execute("SELECT 1 FROM seen_ids WHERE id=?", (str(req_id),)).fetchone() is not None
+            finally:
+                c.close()
+    except Exception:
+        return False
+
+
+def remember(req_id: str) -> None:
+    try:
+        with _lock:
+            c = _conn()
+            try:
+                _seen_table(c)
+                now = time.time()
+                c.execute("INSERT OR IGNORE INTO seen_ids (id, ts) VALUES (?,?)", (str(req_id), now))
+                c.execute("DELETE FROM seen_ids WHERE ts < ?", (now - SEEN_KEEP_S,))
+                c.commit()
+            finally:
+                c.close()
+    except Exception:
+        pass
+
+
 def _reset_for_tests() -> None:
     _ready.clear()
     _dropped[0] = 0

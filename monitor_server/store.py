@@ -117,6 +117,8 @@ def init_db() -> None:
         cols = {r[1] for r in c.execute("PRAGMA table_info(devices)")}
         if "relay" not in cols:
             c.execute("ALTER TABLE devices ADD COLUMN relay INTEGER NOT NULL DEFAULT 1")
+        if "support_on" not in cols:      # ── SUPPORT_DOOR_20261214 ── the machine's own "Remote support" switch, as last reported
+            c.execute("ALTER TABLE devices ADD COLUMN support_on INTEGER NOT NULL DEFAULT 1")
         had_membership = "membership" in cols
         if "membership" not in cols:      # ── FLEET_MEMBERSHIP_20261127 ── machines already reporting stay in the fleet
             c.execute("ALTER TABLE devices ADD COLUMN membership TEXT NOT NULL DEFAULT 'in'")
@@ -332,7 +334,8 @@ def fleet_statuses() -> Dict[str, Dict[str, Any]]:
     """── FLEET_FROM_LICENSE_ADMIN_20261127 ── every machine the monitor knows, by licence key, for License Admin."""
     return {d["key"]: {"membership": d.get("membership") or "in", "last_seen": d.get("last_seen"),
                        "label": d.get("label"),
-                       "relay": int(d.get("relay", 1) or 0), "enabled": int(d.get("enabled", 1) or 0)}   # ── FLEET_ADMIN_IN_LICENSE_20261130 ──
+                       "relay": int(d.get("relay", 1) or 0), "enabled": int(d.get("enabled", 1) or 0),   # ── FLEET_ADMIN_IN_LICENSE_20261130 ──
+                       "support_on": int(d.get("support_on", 1) if d.get("support_on") is not None else 1)}   # ── SUPPORT_DOOR_20261214 ──
             for d in devices(include_all=True)}
 
 
@@ -371,6 +374,17 @@ def set_enabled(key: str, enabled: bool) -> None:
 def set_relay(key: str, on: bool) -> None:   # ── FLEET_RELAY_PER_MACHINE_20261127 ──
     with conn() as c:
         c.execute("UPDATE devices SET relay=? WHERE key=?", (1 if on else 0, key))
+
+
+def set_support_on(key: str, on: bool) -> None:   # ── SUPPORT_DOOR_20261214 ──
+    with conn() as c:
+        c.execute("UPDATE devices SET support_on=? WHERE key=?", (1 if on else 0, key))
+
+
+def audit_for(key: str, limit: int = 100) -> List[Dict[str, Any]]:
+    """── SUPPORT_DOOR_20261214 ── the audit rows about one machine (support asks and answers, fleet switches)."""
+    return _rows("SELECT * FROM audit WHERE detail=? OR detail LIKE ? ORDER BY ts DESC LIMIT ?",
+                 (key, key + " %", int(limit)))
 
 
 def snapshots() -> Dict[str, Dict[str, Any]]:

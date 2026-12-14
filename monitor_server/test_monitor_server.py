@@ -1218,6 +1218,165 @@ check("TC-MONSRV-0094 the portal fills the screen at any width (no max-width on 
       and [(int(w), float(z)) for w, z in zooms] == [(1800, 1.1), (2200, 1.25), (2800, 1.5), (3400, 1.8)]
       and "@media (max-width:1100px)" in css94 and "@media (max-width:700px)" in css94, zooms)
 
+# ── SUPPORT_DOOR_20261214 (TD-176 piece 6): the support door on the portal ──────────────────────────
+import support as SUP   # noqa: E402
+import subprocess as _sp   # noqa: E402
+
+
+def ingest2(key, mid, **extra):
+    b = {"key": key, "machine_id": mid, "app_version": "12.0.70", "epoch": "E9", "events": [], **extra}
+    return api.post("/api/v1/ingest", json=b)
+
+
+sup_csrf = auth.session(admin.cookies.get(auth.COOKIE))["csrf"]
+viewer = httpx.Client(base_url=BASE, timeout=10, follow_redirects=False)   # ravi was logged out above
+viewer.post("/login", data={"username": "ravi", "password": "viewer-pass-123", "code": code(sec_v, 30)})
+v_csrf = auth.session(viewer.cookies.get(auth.COOKIE))["csrf"]
+r95 = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "logs", "day": "2026-12-10", "errors": "1",
+                                                        "grep": "GTT", "tail": "50"})
+page95 = admin.get("/machine/KEY-RAVI/support?tab=logs").text
+carried = ingest2("KEY-RAVI", "HW-RAVI").json()
+other = ingest2("KEY-ANBU", "HW-ANBU").json()
+q95 = (carried.get("support") or [{}])[0]
+check("TC-MONSRV-0095 an admin's request waits on the portal ('waiting for the machine') and rides out in THAT machine's next "
+      "ingest reply, signed with its licence key; another machine's reply carries nothing",
+      r95.status_code == 303 and r95.headers["location"].endswith("/support?tab=logs") and "waiting for the machine" in page95
+      and len(carried.get("support") or []) == 1 and q95["kind"] == "logs"
+      and q95["args"] == {"day": "2026-12-10", "errors": True, "grep": "GTT", "tail": 50} and q95["by"] == "anbu"
+      and q95["sig"] == SUP.sign("KEY-RAVI", q95["id"], "logs", q95["exp"], q95["args"])
+      and q95["exp"] - time.time() > 500 and "support" not in other, (r95.status_code, carried, other))
+
+ans = {"id": q95["id"], "ok": True, "ts": time.time(), "kind": "logs",
+       "data": {"file": "2026-12-10.log", "total_lines": 5, "matched": 2, "tail": 50, "truncated": False,
+                "lines": ["[09:16:02] [IC][ERROR] GTT failed: margin <script>", "[09:16:03] GTT retry ok"]}}
+a1 = ingest2("KEY-RAVI", "HW-RAVI", support_results=[ans]).json()
+page96 = admin.get("/machine/KEY-RAVI/support?tab=logs").text
+a2 = ingest2("KEY-RAVI", "HW-RAVI", support_results=[dict(ans, data={"lines": ["LATER"]})]).json()
+page96b = admin.get("/machine/KEY-RAVI/support?tab=logs").text
+with store.conn() as c:
+    au96 = [dict(r) for r in c.execute("SELECT action, username, detail FROM audit WHERE detail LIKE 'KEY-RAVI logs%' ORDER BY id")]
+check("TC-MONSRV-0096 the machine's answer in its next POST is stored once and shown (error lines in red, HTML escaped); "
+      "the ask and the answer are on the audit trail with the admin's name; a second answer for the same id is ignored",
+      "support" not in a1 and "GTT failed: margin &lt;script&gt;" in page96 and '<b class="bad">[09:16:02]' in page96
+      and "2 of 5 lines" in page96 and "LATER" not in page96b
+      and [x["action"] for x in au96] == ["support_ask", "support_result"] and all(x["username"] == "anbu" for x in au96)
+      and "logs 2026-12-10 · errors · grep GTT → ok" in au96[1]["detail"], (a1, au96, page96[:300]))
+
+vp = viewer.get("/machine/KEY-RAVI/support?tab=actions").text
+v1 = viewer.post("/machine/KEY-RAVI/support/ask", data={"csrf": v_csrf, "kind": "logs"})
+v2 = viewer.post("/machine/KEY-RAVI/support/ask", data={"csrf": v_csrf, "kind": "health"})
+pend97 = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
+check("TC-MONSRV-0097 a viewer sees the Health tab only (no Logs / Settings / Actions / Audit), may run the health check and "
+      "nothing else (403)",
+      "Run health check" in vp and "tab=actions\"" not in vp and "tab=logs\"" not in vp and v1.status_code == 403
+      and v2.status_code == 303 and [q["kind"] for q in pend97] == ["health"] and pend97[0]["by"] == "ravi", (v1.status_code, v2.status_code, pend97))
+ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": pend97[0]["id"], "ok": True, "data": {"version": "12.0.70", "uptime_s": 5}}])
+
+s1 = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "set", "strategy": "VET_V1",
+                                                       "path": "trade_execution_mode", "value": "LIVE"})
+s2 = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "set", "strategy": "VET_V1",
+                                                       "path": "quantity.lots", "value": "two"})
+s3 = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "set", "strategy": "VET_V1",
+                                                       "path": "trade_execution_mode", "value": "LIVE", "confirm": "1"})
+s4 = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "restart", "confirm": "1"})
+s5 = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "set", "path": "global.trade_on", "value": "off"})
+pend98 = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
+kinds98 = [(q["kind"], q["args"]) for q in pend98]
+check("TC-MONSRV-0098 Actions: a LIVE switch without the confirmation box and a non-number lots value are refused on the "
+      "portal (400, the reason shown); a confirmed LIVE switch, a restart and the global trade switch go to the machine",
+      s1.status_code == 400 and "confirmation box" in s1.text and s2.status_code == 400 and "whole number" in s2.text
+      and s3.status_code == 303 and s4.status_code == 303 and s5.status_code == 303
+      and kinds98 == [("set", {"strategy": "VET_V1", "path": "trade_execution_mode", "value": "LIVE", "confirm": True}),
+                      ("restart", {"confirm": True}), ("set", {"path": "global.trade_on", "value": False})], (s1.status_code, s2.status_code, kinds98))
+for q in pend98:
+    ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": q["kind"] == "set", "error": "refused: 2 LIVE leg(s) open",
+                                                     "data": {"setting": "VET_V1.trade_execution_mode", "before": "PAPER", "after": "LIVE"}}])
+page98 = admin.get("/machine/KEY-RAVI/support?tab=actions").text
+check("TC-MONSRV-0099 the Actions tab shows each answer: a change as before → after, a refusal in red with the machine's reason",
+      "PAPER → <b>LIVE</b>" in page98 and "✗ refused: 2 LIVE leg(s) open" in page98, page98[:400])
+
+old = SUP.create("KEY-RAVI", "health", {}, "anbu", now=time.time() - 700)
+pend100 = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
+page100 = admin.get("/machine/KEY-RAVI/support?tab=health").text
+check("TC-MONSRV-0100 a request the machine did not pick up within 10 minutes expires: it is never sent and the page says so",
+      old["id"] not in [q["id"] for q in pend100] and SUP.get(old["id"])["status"] == "expired"
+      and "did not answer within 10 minutes" in page100, (pend100, SUP.get(old["id"])["status"]))
+
+ingest2("KEY-RAVI", "HW-RAVI", support_on=False)
+off_page = admin.get("/machine/KEY-RAVI/support").text
+off_fleet = store.fleet_statuses()["KEY-RAVI"]["support_on"]
+ingest2("KEY-RAVI", "HW-RAVI", support_on=True)
+on_page = admin.get("/machine/KEY-RAVI/support").text
+with store.conn() as c:
+    sw = [r[0] for r in c.execute("SELECT detail FROM audit WHERE action='support_switch' ORDER BY id")]
+check("TC-MONSRV-0101 the machine reports its own Remote-support switch in every POST: OFF shows a warning on the Support page "
+      "and on the licence admin's fleet status; each flip is audited once",
+      "switched remote support off" in off_page and off_fleet == 0 and "switched remote support off" not in on_page
+      and "remote support <b>ON</b>" in on_page and sw == ["KEY-RAVI remote support off", "KEY-RAVI remote support on"], (off_fleet, sw))
+
+noauth = api.get("/api/v1/support/machines")
+vtok = viewer.post("/machine/KEY-RAVI/support/token", data={"csrf": v_csrf, "action": "new", "label": "x"})
+tpage = admin.post("/machine/KEY-RAVI/support/token", data={"csrf": sup_csrf, "action": "new", "label": "Anbu MacBook"}).text
+tok = re.search(r"(sst_[A-Za-z0-9_-]{20,})", tpage).group(1)
+H = {"Authorization": f"Bearer {tok}"}
+ms = api.get("/api/v1/support/machines", headers=H).json()
+ask = api.post("/api/v1/support/KEY-RAVI/ask", json={"kind": "settings", "args": {"strategy": "VET_V1"}}, headers=H).json()
+pend102 = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
+r_before = api.get(f"/api/v1/support/KEY-RAVI/result/{ask['id']}", headers=H).json()
+ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": ask["id"], "ok": True, "data": {"strategies": {"VET_V1": {"quantity": {"lots": 2}}}}}])
+r_after = api.get(f"/api/v1/support/KEY-RAVI/result/{ask['id']}", headers=H).json()
+badask = api.post("/api/v1/support/KEY-RAVI/ask", json={"kind": "set", "args": {"strategy": "VET_V1", "path": "trade_execution_mode", "value": "LIVE"}}, headers=H).json()
+nomach = api.post("/api/v1/support/KEY-NOPE/ask", json={"kind": "health"}, headers=H).status_code
+with store.conn() as c:
+    cli_audit = c.execute("SELECT detail FROM audit WHERE action='support_ask' AND detail LIKE '%via Claude / CLI%'").fetchone()[0]
+check("TC-MONSRV-0102 a personal admin token (made on the Actions tab, shown once) drives the same door over the API: machines, "
+      "ask, result (pending → done); no token → 401; a viewer cannot make one; the LIVE rule holds; the audit says 'via Claude / CLI'",
+      noauth.status_code == 401 and vtok.status_code == 403 and tok.startswith("sst_") and "shown once" in tpage
+      and [m["key"] for m in ms["machines"]] and any(m["key"] == "KEY-RAVI" and m["support_on"] == 1 for m in ms["machines"])
+      and ask["ok"] and [q["id"] for q in pend102] == [ask["id"]] and pend102[0]["by"] == "anbu"
+      and r_before["status"] == "pending" and r_after["status"] == "done" and r_after["result"]["data"]["strategies"]["VET_V1"]["quantity"]["lots"] == 2
+      and badask["ok"] is False and "confirmation" in badask["error"] and nomach == 404
+      and cli_audit.startswith("KEY-RAVI settings VET_V1"), (noauth.status_code, vtok.status_code, ask, r_before.get("status"), badask, nomach))
+
+tid = re.search(r'name="token_id" value="([0-9a-f]{12})"', admin.get("/machine/KEY-RAVI/support?tab=actions").text).group(1)
+admin.post("/machine/KEY-RAVI/support/token", data={"csrf": sup_csrf, "action": "revoke", "token_id": tid})
+revoked = api.get("/api/v1/support/machines", headers=H).status_code
+check("TC-MONSRV-0103 a revoked token is refused at once", revoked == 401, revoked)
+
+# the scalp-support command, end to end (the test plays the machine)
+tok2 = re.search(r"(sst_[A-Za-z0-9_-]{20,})", admin.post("/machine/KEY-RAVI/support/token",
+                                                          data={"csrf": sup_csrf, "action": "new", "label": "cli"}).text).group(1)
+cli = str(HERE.parent / "scalp-support")
+env = dict(os.environ, SCALP_SUPPORT_URL=BASE, SCALP_SUPPORT_TOKEN=tok2, HOME=str(TMP))
+m_out = _sp.run([sys.executable, cli, "machines"], env=env, capture_output=True, text=True, timeout=30)
+p = _sp.Popen([sys.executable, cli, "health", "ravi", "--wait", "20"], env=env, stdout=_sp.PIPE, stderr=_sp.PIPE, text=True)
+answered = False
+for _ in range(60):
+    time.sleep(0.25)
+    for q in ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []:
+        if q["kind"] == "health" and q["by"] == "anbu":
+            ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": {
+                "version": "12.0.70", "uptime_s": 42, "disk": {"free_gb": 50.0}, "last_errors": ["[09:16] [IC][ERROR] GTT"]}}])
+            answered = True
+    if answered:
+        break
+out, err = p.communicate(timeout=40)
+bad_cli = _sp.run([sys.executable, cli, "set", "ravi", "VET_V1.trade_execution_mode", "LIVE"], env=env, capture_output=True, text=True, timeout=30)
+check("TC-MONSRV-0104 scalp-support: 'machines' lists the fleet; 'health ravi' finds the machine by name, asks, waits for the "
+      "answer and prints it; a LIVE switch without --confirm is refused by the portal with the reason",
+      m_out.returncode == 0 and "KEY-RAVI" in m_out.stdout and "support on" in m_out.stdout
+      and p.returncode == 0 and answered and "version        12.0.70" in out and "uptime_s       42" in out and "GTT" in out
+      and bad_cli.returncode == 2 and "confirmation" in bad_cli.stderr, (m_out.stdout[:200], m_out.stderr[:200], out[:300], err[:300], bad_cli.stderr[:200]))
+
+mpage = admin.get("/machine/KEY-RAVI").text
+js105 = admin.get(re.search(r'src="(/static/app\.js[^"]*)"', mpage).group(1)).text
+caddy = (HERE / "Caddyfile").read_text()
+deploy = (HERE / "deploy-monitor.command").read_text()
+check("TC-MONSRV-0105 the machine page links to Support; the live refresh leaves a half-filled support form alone (.keep); the "
+      "droplet takes 4 MB a POST (Caddy and the server) so a log answer fits; support.py reaches the droplet with the deploy script",
+      'href="/machine/KEY-RAVI/support">Support →</a>' in mpage and ".keep input" in js105 and "max_size 4MB" in caddy
+      and server.MAX_BODY == 4_000_000 and 'FILES="$(ls *.py' in deploy, None)
+
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
 sys.exit(1 if FAILS else 0)

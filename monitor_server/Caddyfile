@@ -5,8 +5,9 @@
 139-59-8-202.sslip.io {
 	encode gzip
 	request_body {
-		max_size 2MB
+		max_size 4MB
 	}
+	# ── SUPPORT_DOOR_20261214 ── a support answer (a day's log tail) rides in the ingest POST: up to ~1 MB, plus the snapshot
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		-Server
