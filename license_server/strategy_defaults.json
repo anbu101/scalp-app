@@ -278,11 +278,13 @@
     "adjust": {
       "L1": {
         "enabled": true,
-        "premium_max": 100,
+        "premium_max": 120,
         "sl_mode": "pct",
         "sl_val": 30,
         "tp_mode": "pct",
-        "tp_val": 100
+        "tp_val": 0,
+        "trail_arm": 75,
+        "trail_pct": 25
       },
       "L2": {
         "enabled": true,
@@ -290,7 +292,9 @@
         "sl_mode": "pct",
         "sl_val": 30,
         "tp_mode": "pct",
-        "tp_val": 90
+        "tp_val": 0,
+        "trail_arm": 75,
+        "trail_pct": 25
       }
     },
     "adjust_delay_s": 60,
@@ -370,7 +374,7 @@
       "rsi_period": 14
     },
     "second_condor": {
-      "cutoff": "14:00",
+      "cutoff": "14:30",
       "delay_min": 30,
       "enabled": true
     }
@@ -571,6 +575,12 @@
       "weak_open_pct": 0.15,
       "xover_hold_pct": 20
     },
+    "weekend_kicker": {
+      "buy_time": "15:16",
+      "enabled": true,
+      "premium_max": 120,
+      "sell_time": "09:20"
+    },
     "wing_mode": "real_fallback",
     "xover_exit_ref": 55
   },
@@ -623,7 +633,7 @@
     "dte_lot_mult": {},
     "ema_fast1": 10,
     "ema_fast2": 20,
-    "entry_cutoff": "15:00",
+    "entry_cutoff": "14:30",
     "eod_square": false,
     "exit_time": "15:15",
     "flip_guard_enabled": true,
@@ -633,7 +643,7 @@
     "hedge_max_premium": 4.0,
     "leg_action": "SELL",
     "max_entry_dte": 0,
-    "max_trades_per_day": 0,
+    "max_trades_per_day": 2,
     "min_entry_dte": 0,
     "min_entry_volume": 0,
     "premium_max": 0,
