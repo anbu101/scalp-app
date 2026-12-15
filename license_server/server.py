@@ -29,6 +29,9 @@ POST /admin/portal/fleet     {key, ONE of membership: in|out | relay: bool | ena
   POST /backup/upload         a VPS's nightly backup (slim, no broker credentials), HTTPS only
                               (── VPS_OFFSITE_BACKUP_20261208 ── TD-175; vps_backups.py,
                               GET /admin/vps_backups, GET /admin/vps_backups/{id}/{latest|weekly})
+  POST /logs/upload           a VPS's day log (gzip, secrets hidden on the VPS), HTTPS only; kept 14 days
+                              (── VPS_LOG_UPLOAD_20261215 ── TD-234; vps_logs.py,
+                              GET /admin/vps_logs, GET /admin/vps_logs/{id}/{YYYY-MM-DD})
   GET  /admin/list            all licenses (admin)
   GET  /admin/ui              admin web dashboard
   GET  /min_version           PUBLIC - app self-update nudge (advisory only)
@@ -67,6 +70,7 @@ import db
 import engine_lease     # ── ENGINE_LEASE_20261208 ──
 import update_pin       # ── UPDATE_PIN_20261208 ──
 import vps_backups      # ── VPS_OFFSITE_BACKUP_20261208 ──
+import vps_logs         # ── VPS_LOG_UPLOAD_20261215 ──
 import liveness_watch   # ── LIVENESS 2026-09-01 ──
 import notify
 import portal_users   # ── PORTAL_USERS_ADMIN_20261127 ──
@@ -104,7 +108,7 @@ app = FastAPI(title="Scalp License Server", docs_url=None, redoc_url=None)
 # activate / heartbeat / liveness / min_version keep working on :9100 (fallback).
 def _admin_allowed(path: str, scheme: str) -> bool:
     # ── VPS_OFFSITE_BACKUP_20261208 ── user backups never cross in clear either
-    return not path.startswith(("/admin", "/backup")) or scheme == "https"
+    return not path.startswith(("/admin", "/backup", "/logs")) or scheme == "https"   # ── VPS_LOG_UPLOAD_20261215 ── day logs too
 
 
 @app.middleware("http")
@@ -496,6 +500,62 @@ def admin_vps_backup_file(slot: str, which: str, x_admin_secret: str = Header(de
     if p is None:
         raise HTTPException(404, "no such backup")
     return FileResponse(p, media_type="application/gzip", filename=f"scalp-vps-{slot}-{which}.tar.gz")
+
+
+# ── VPS_LOG_UPLOAD_20261215 ── (TD-234) a VPS's day log (vps_logs.py), kept 14 days.
+# Body: the gzipped log. Headers: X-Scalp-Key, X-Scalp-Machine (the machine the licence
+# is bound to), X-Scalp-Day (YYYY-MM-DD), X-Scalp-Label. HTTPS only; Caddy allows 32 MB here.
+@app.post("/logs/upload")
+async def logs_upload(request: Request, x_scalp_key: str = Header(default=""),
+                      x_scalp_machine: str = Header(default=""), x_scalp_day: str = Header(default=""),
+                      x_scalp_label: str = Header(default=""), content_length: int = Header(default=0)):
+    lic = db.get_license(x_scalp_key.strip().upper()) if x_scalp_key else None
+    denial = _validate_common(lic)
+    if denial:
+        return JSONResponse(status_code=403, content=denial)
+    if not lic["machine_id"] or lic["machine_id"] != x_scalp_machine.strip():
+        return JSONResponse(status_code=403, content=_denied("machine_mismatch", "License is bound to a different machine"))
+    try:
+        vps_logs.check_day(x_scalp_day)
+        vps_logs.precheck(content_length)
+    except vps_backups.Refused as e:
+        return JSONResponse(status_code=e.code, content={"ok": False, "error": str(e)})
+    path, f = vps_logs.incoming_file()
+    got = 0
+    try:
+        with f:
+            async for chunk in request.stream():
+                got += len(chunk)
+                if got > min(content_length, vps_logs.MAX_BYTES):
+                    raise vps_backups.Refused(413, "more data than Content-Length")
+                f.write(chunk)
+        if got != content_length:
+            raise vps_backups.Refused(400, f"upload incomplete ({got} of {content_length} bytes)")
+        return await asyncio.to_thread(vps_logs.store, lic["key"], lic["machine_id"],
+                                       (x_scalp_label or lic["label"] or "")[:64], x_scalp_day, path)
+    except vps_backups.Refused as e:
+        path.unlink(missing_ok=True)
+        return JSONResponse(status_code=e.code, content={"ok": False, "error": str(e)})
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+
+
+@app.get("/admin/vps_logs")
+def admin_vps_logs(x_admin_secret: str = Header(default="")):
+    if not hmac.compare_digest(x_admin_secret, ADMIN_SECRET):
+        raise HTTPException(403, "forbidden")
+    return vps_logs.snapshot()
+
+
+@app.get("/admin/vps_logs/{slot}/{day}")
+def admin_vps_log_file(slot: str, day: str, x_admin_secret: str = Header(default="")):
+    if not hmac.compare_digest(x_admin_secret, ADMIN_SECRET):
+        raise HTTPException(403, "forbidden")
+    p = vps_logs.file_for(slot, day)
+    if p is None:
+        raise HTTPException(404, "no such log")
+    return FileResponse(p, media_type="application/gzip", filename=f"scalp-vps-{slot}-{day}.log.gz")
 
 
 @app.get("/admin/liveness")

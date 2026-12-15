@@ -421,6 +421,38 @@ Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--ro
 - Tests `license_server/test_vps_backups.py` (TC-VBK-0001…0010), `vps/test_vps_offsite_backup.py`
   (TC-VPS-0036…0041).
 
+### 10d. Day logs on the licence droplet (VPS_LOG_UPLOAD_20261215, TD-234)
+
+<!-- ── VPS_LOG_UPLOAD_20261215 ── -->
+- Decided by Anbu on 15 Dec 2026: every VPS sends its **day logs** (`~/.scalp-app/logs/YYYY-MM-DD.log`,
+  PAPER activity included) to the licence droplet each night; the welcome sheet tells the user. They feed
+  the log-watching agent (TD-235). Desktop installs send nothing.
+- **When:** at the end of each nightly backup run (16:30 IST), after the off-server copy. The day logs of
+  the last 3 days whose size changed since they were last sent: the 16:30 run sends today so far, the next
+  run the rest of it. Not `backend.log`, not the sub-folders (`cas_observe/`, `vet_spreads/`).
+- **Secrets stay on the VPS:** before sending, token-shaped values are replaced by `<hidden>` (Telegram bot
+  token, Kite access / request token, API key and secret, `Authorization` header, passwords, TOTP) and the
+  licence key by `<licence>`. Instrument tokens and trading lines are kept.
+- **Size:** a busy market day is ~11 MB of log, ~0.7 MB gzipped; 10 users × 14 days ≈ 100 MB.
+- **Upload:** `POST https://139-59-8-202.sslip.io:8443/logs/upload`, gzip body, headers `X-Scalp-Key`,
+  `X-Scalp-Machine` (the machine the licence is bound to), `X-Scalp-Day`. HTTPS only (the plain port
+  answers 404); Caddy allows 32 MB on that path. A day that is older than 14 days, in the future, not
+  gzip, not text, or unpacks past 400 MB is refused.
+- **The droplet keeps 14 days per licence** in `/opt/scalp-license/data/vps_logs/<id>/<day>.log.gz` (the
+  same `<id>` as the backups); each upload removes older days on every machine.
+- **On the VPS:** recorded under `logs` in `backup-status.json` (sent days, failures, how many values were
+  hidden); a failure never touches the backup and the day is sent at the next run. `sudo scalp-backup logs`
+  sends now. `SCALP_LOG_UPLOAD=0` (or `SCALP_BACKUP_OFFSITE=0`) turns it off.
+- **Admin** (on the droplet):
+  ```bash
+  S=$(cat /opt/scalp-license/secrets/admin_secret.txt)
+  curl -s -H "X-Admin-Secret: $S" https://139-59-8-202.sslip.io:8443/admin/vps_logs
+  curl -s -H "X-Admin-Secret: $S" https://139-59-8-202.sslip.io:8443/admin/vps_logs/<id>/<YYYY-MM-DD> | gunzip | less
+  ```
+- **Deploy order:** licence server and the Caddyfile before a VPS runs a release that sends; until then
+  the upload fails (recorded) and the backups carry on.
+- Tests `license_server/test_vps_logs.py` (TC-VLOG-0001…0011).
+
 ### Phase 4: Desktop "Remote mode" + one-engine guard
 - Settings in the desktop app: "Run on this computer" (today) or "Connect to my server" (VPS address).
 - Remote: the shell starts no backend, does not kill port 47321, injects the VPS address, skips Funnel setup.

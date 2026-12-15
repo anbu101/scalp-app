@@ -68,8 +68,9 @@ echo "=================================================================="
 # ── UPDATE_PIN_20261208 ── update_pin.py (updates go to the Min App Ver release)
 # ── VPS_OFFSITE_BACKUP_20261208 ── vps_backups.py (VPS backups kept on this droplet)
 # ── VPS_ONBOARD_20261215 ── onboard.py (TD-231: "+ New user" sets a new user's VPS up from this droplet)
+# ── VPS_LOG_UPLOAD_20261215 ── vps_logs.py (TD-234: each VPS's day logs, kept 14 days)
 # ------------------------------------------------------------------
-for f in server.py db.py signing.py keygen.py notify.py liveness_watch.py engine_lease.py update_pin.py vps_backups.py server_meta.py portal_users.py onboard.py requirements.txt scalp-license.service admin_ui.html strategy_defaults.json; do   # ── MONITOR_DEPLOY_FILES_20261127 ── portal_users.py
+for f in server.py db.py signing.py keygen.py notify.py liveness_watch.py engine_lease.py update_pin.py vps_backups.py vps_logs.py server_meta.py portal_users.py onboard.py requirements.txt scalp-license.service admin_ui.html strategy_defaults.json; do   # ── MONITOR_DEPLOY_FILES_20261127 ── portal_users.py
   if [ ! -f "$f" ]; then
     echo "MISSING file next to this script: $f — aborting."; exit 1
   fi
@@ -100,7 +101,7 @@ fi
 echo ""
 echo "[1/4] Copying files to droplet..."
 ssh $SSH_OPTS "$SSH_USER@$DROPLET_IP" "mkdir -p $REMOTE_DIR"
-scp $SSH_OPTS -q server.py db.py signing.py keygen.py notify.py liveness_watch.py engine_lease.py update_pin.py vps_backups.py server_meta.py portal_users.py onboard.py requirements.txt scalp-license.service admin_ui.html strategy_defaults.json \
+scp $SSH_OPTS -q server.py db.py signing.py keygen.py notify.py liveness_watch.py engine_lease.py update_pin.py vps_backups.py vps_logs.py server_meta.py portal_users.py onboard.py requirements.txt scalp-license.service admin_ui.html strategy_defaults.json \
     "$SSH_USER@$DROPLET_IP:$REMOTE_DIR/"
 echo "      done."
 

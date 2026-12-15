@@ -28,15 +28,20 @@
 # http://139.59.8.202:9100 stays as its fallback until every install is updated.
 # ── VPS_OFFSITE_BACKUP_20261208 ── (TD-175) a VPS's nightly backup upload may be up to 1 GB;
 # every other licence request keeps the 1 MB limit.
+# ── VPS_LOG_UPLOAD_20261215 ── (TD-234) a VPS's gzipped day log may be up to 32 MB on /logs/upload.
 139-59-8-202.sslip.io:8443 {
 	encode gzip
 	@backup_upload path /backup/upload
-	@not_backup_upload not path /backup/upload
+	@log_upload path /logs/upload
+	@not_backup_upload not path /backup/upload /logs/upload
 	request_body @not_backup_upload {
 		max_size 1MB
 	}
 	request_body @backup_upload {
 		max_size 1GB
+	}
+	request_body @log_upload {
+		max_size 32MB
 	}
 	header {
 		Strict-Transport-Security "max-age=31536000"

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # vps/scalp_vps_backup.py — ── VPS_PIN_BACKUP_20261208 ── (TD-174)
 #                           ── VPS_OFFSITE_BACKUP_20261208 ── (TD-175) slim copy uploaded to the licence droplet
+#                           ── VPS_LOG_UPLOAD_20261215 ── (TD-234) day logs sent to the licence droplet
 """
 Nightly backup of the app's data on a VPS (scalp-backup.timer, 16:30 IST, after
 the market closes; a missed run catches up at boot).
@@ -23,8 +24,15 @@ licence. An upload that fails leaves the local backup in place and is recorded
 in backup-status.json ("offsite"); the droplet alerts the admin after 36 h
 without one. SCALP_BACKUP_OFFSITE=0 turns it off.
 
+Day logs (VPS_LOG_UPLOAD_20261215, TD-234): after the copy, the app's day logs
+(logs/YYYY-MM-DD.log, PAPER activity included) of the last 3 days that changed
+since they were last sent go to the droplet (POST /logs/upload, gzip), token-shaped
+values replaced by <hidden> first. The droplet keeps 14 days. Recorded as "logs"
+in backup-status.json; SCALP_LOG_UPLOAD=0 turns it off.
+
   scalp-backup run      make one now (and upload the slim copy)
   scalp-backup upload   upload the slim copy of the newest local backup again
+  scalp-backup logs     send the day logs that changed since they were last sent
   scalp-backup list     the archives, newest first
   scalp-backup status   the last run (also in ROOT/.scalp-app/vps/backup-status.json)
 
@@ -36,9 +44,11 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import gzip   # VPS_LOG_UPLOAD_20261215
 import hashlib
 import json
 import os
+import re   # VPS_LOG_UPLOAD_20261215
 import shutil
 import sqlite3
 import sys
@@ -343,11 +353,137 @@ def _record_offsite(off: dict) -> None:
     write_status(st)
 
 
+# ── VPS_LOG_UPLOAD_20261215: the day logs for the droplet (TD-234) ──
+# Each run sends the app's day logs (logs/YYYY-MM-DD.log, PAPER activity included)
+# of the last LOG_LOOKBACK days whose size changed since they were last sent: the
+# 16:30 run sends today so far, the next run the rest of it. Token-shaped strings
+# are replaced by <hidden> first. The droplet keeps 14 days per licence.
+LOG_LOOKBACK = 3
+LOG_DAY_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.log$")
+_HIDE = [
+    (re.compile(r"(?<!\d)\d{6,12}:[A-Za-z0-9_-]{30,}"), "<hidden>"),                    # Telegram bot token (also inside .../bot<token>/)
+    (re.compile(r"\bSCLP(?:-[A-Z0-9]{4}){3,}\b"), "<licence>"),                          # licence key
+    (re.compile(r"(?i)\b(authorization|x-scalp-key|x-admin-secret)(\"?\s*[:=]\s*\"?)[^\"\r\n,}]+"), r"\1\2<hidden>"),
+    (re.compile(r"(?i)\b(access_token|request_token|refresh_token|public_token|enctoken|api_secret|api_key|"
+                r"bot_token|password|passwd|totp|secret|license_key)(\"?'?\s*[:=]\s*[\"']?)[^\s\"',&}\]]{4,}"),
+     r"\1\2<hidden>"),
+]
+
+
+def scrub(line: str) -> tuple[str, int]:
+    n = 0
+    for rx, rep in _HIDE:
+        line, k = rx.subn(rep, line)
+        n += k
+    return line, n
+
+
+def _log_sent_path() -> Path:
+    return vps_dir() / "log-upload.json"
+
+
+def upload_logs(now: float | None = None) -> dict:
+    """Send the changed day logs to the droplet. Returns the 'logs' status; never raises."""
+    now = time.time() if now is None else now
+    at = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    if os.environ.get("SCALP_LOG_UPLOAD", "1") == "0" or os.environ.get("SCALP_BACKUP_OFFSITE", "1") == "0":
+        return {"state": "off", "at": at}
+    try:
+        key = (app_dir() / "license" / "license_key.txt").read_text().strip()
+    except OSError:
+        key = ""
+    mid = machine_id()
+    if not key or not mid:
+        return {"state": "skipped", "message": "no licence key or machine id", "at": at}
+    if not OFFSITE_URL.startswith("https://"):
+        return {"state": "failed", "message": "the server must be HTTPS", "at": at}
+    try:
+        sent_before = json.loads(_log_sent_path().read_text())
+    except Exception:
+        sent_before = {}
+    today = time.strftime("%Y-%m-%d", time.localtime(now))
+    oldest = time.strftime("%Y-%m-%d", time.localtime(now - (LOG_LOOKBACK - 1) * 86400))
+    todo = []
+    for p in sorted((app_dir() / "logs").glob("*.log")):
+        m = LOG_DAY_RE.match(p.name)
+        if m and oldest <= m.group(1) <= today and p.is_file():
+            size = p.stat().st_size
+            if size and sent_before.get(m.group(1)) != size:
+                todo.append((m.group(1), p, size))
+    sent, failed, hidden = [], {}, 0
+    for day, p, size in todo:
+        tmp = backups_dir() / f".tmp-log-{day}.gz"
+        try:
+            backups_dir().mkdir(parents=True, exist_ok=True)
+            n_hidden = 0
+            with open(p, "r", encoding="utf-8", errors="replace") as src, \
+                    gzip.open(tmp, "wt", encoding="utf-8", compresslevel=6) as dst:
+                read = 0
+                for line in src:
+                    read += len(line.encode("utf-8", "replace"))
+                    line, k = scrub(line)
+                    n_hidden += k
+                    dst.write(line)
+                    if read >= size:
+                        break                          # the app may still be writing: stop at the size seen
+            os.chmod(tmp, 0o600)
+            err = ""
+            for i in range(2):
+                try:
+                    post(OFFSITE_URL + "/logs/upload", tmp,
+                         {"X-Scalp-Key": key, "X-Scalp-Machine": mid, "X-Scalp-Day": day})
+                    err = ""
+                    break
+                except Exception as e:
+                    err = f"{type(e).__name__}: {e}"[:200]
+                    if isinstance(e, BackupError) and str(e).startswith(("HTTP 400", "HTTP 403", "HTTP 413")):
+                        break
+                    if i == 0:
+                        time.sleep(OFFSITE_RETRY_S)
+            if err:
+                failed[day] = err
+                log(f"day log {day} not sent: {err}")
+            else:
+                sent.append(day)
+                sent_before[day] = size
+                hidden += n_hidden
+        except Exception as e:
+            failed[day] = f"{type(e).__name__}: {e}"[:200]
+            log(f"day log {day} not sent: {failed[day]}")
+        finally:
+            tmp.unlink(missing_ok=True)
+    try:
+        vps_dir().mkdir(parents=True, exist_ok=True)
+        keep = {d: s for d, s in sent_before.items() if d >= oldest}
+        _log_sent_path().write_text(json.dumps(keep, indent=1, sort_keys=True))
+    except OSError:
+        pass
+    if sent:
+        log(f"day logs sent: {', '.join(sent)}" + (f" ({hidden} secret-looking values hidden)" if hidden else ""))
+    state = "failed" if failed and not sent else ("partial" if failed else "ok")
+    out = {"state": state, "sent": sent, "at": at}
+    if failed:
+        out["failed"] = failed
+    if hidden:
+        out["hidden"] = hidden
+    return out
+
+
+def _record_logs(res: dict) -> None:
+    try:
+        st = json.loads((vps_dir() / "backup-status.json").read_text())
+    except Exception:
+        st = {}
+    st["logs"] = res
+    write_status(st)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="scalp-backup", description="Scalp Terminal VPS data backup")
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("run")
     sub.add_parser("upload")
+    sub.add_parser("logs")       # VPS_LOG_UPLOAD_20261215
     sub.add_parser("list")
     sub.add_parser("status")
     a = ap.parse_args(argv)
@@ -361,6 +497,7 @@ def main(argv=None) -> int:
                     raise BackupError("another backup is already running")
                 final = run_backup()
                 _record_offsite(upload_offsite(final))   # VPS_OFFSITE_BACKUP_20261208
+                _record_logs(upload_logs())              # VPS_LOG_UPLOAD_20261215
             return 0
         except Exception as e:
             msg = f"{type(e).__name__}: {e}"[:400]
@@ -379,6 +516,11 @@ def main(argv=None) -> int:
         _record_offsite(off)
         print(json.dumps(off))
         return 0 if off["state"] in ("ok", "off") else 1
+    if a.cmd == "logs":                                   # VPS_LOG_UPLOAD_20261215
+        res = upload_logs()
+        _record_logs(res)
+        print(json.dumps(res))
+        return 0 if res["state"] in ("ok", "off") else 1
     if a.cmd == "list":
         for p in archives():
             st = p.stat()

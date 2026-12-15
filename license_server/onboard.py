@@ -540,7 +540,10 @@ def welcome_sheet(st: Dict[str, Any], lic: Optional[Dict[str, Any]] = None) -> D
                   "- Install Tailscale on your phone and laptop (tailscale.com/download), sign in with the same email as below,",
                   ("  and accept the share invite sent to " + (inv.get("email") or v.get("share_email") or "your email")
                    + (f" ({inv['url']})" if inv.get("url") else "")),
-                  "- Your server has a static IP; the app on it trades from there, not from your laptop.", ""]
+                  "- Your server has a static IP; the app on it trades from there, not from your laptop.",
+                  # ── VPS_LOG_UPLOAD_20261215 ── (TD-234) the user is told their day log leaves the server
+                  "- Each night your server sends that day's app log (PAPER trades included) to the Scalp Terminal",
+                  "  support server, where it is kept 14 days, so a problem can be spotted early.", ""]
         lines += ["KITE (developers.kite.trade, your own account)",
                   f"- Redirect URL: https://{dns or host + '.<tailnet>.ts.net'}/zerodha/callback",
                   f"- IP whitelist: {ip}",
@@ -564,7 +567,10 @@ def welcome_sheet(st: Dict[str, Any], lic: Optional[Dict[str, Any]] = None) -> D
                  f"<tr><th>Tailscale</th><td>Install it on your phone and laptop (tailscale.com/download), sign in, and accept the share invite sent to "
                  f"<b>{esc(inv.get('email') or v.get('share_email') or 'your email')}</b>"
                  + (f"<br><small><a href=\"{esc(inv['url'])}\">{esc(inv['url'])}</a></small>" if inv.get("url") else "") + "</td></tr>"
-                 f"<tr><th>Static IP</th><td><code>{esc(ip)}</code> — the app trades from the server, not from your laptop</td></tr></table>"
+                 f"<tr><th>Static IP</th><td><code>{esc(ip)}</code> — the app trades from the server, not from your laptop</td></tr>"
+                 # ── VPS_LOG_UPLOAD_20261215 ──
+                 "<tr><th>Daily log</th><td>Each night your server sends that day's app log (PAPER trades included) to the "
+                 "Scalp Terminal support server, where it is kept 14 days, so a problem can be spotted early</td></tr></table>"
                  f"<h2>Kite (developers.kite.trade, your own account)</h2><table>"
                  f"<tr><th>Redirect URL</th><td><code>https://{esc(dns or host + '.&lt;tailnet&gt;.ts.net')}/zerodha/callback</code></td></tr>"
                  f"<tr><th>IP whitelist</th><td><code>{esc(ip)}</code></td></tr>"
