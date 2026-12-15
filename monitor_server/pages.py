@@ -1295,7 +1295,8 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
                    f'<th>What</th><th>Detail</th></tr>{trs}</table></div></div>'
                    if trs else '<div class="box"><p class="empty">Nothing recorded for this machine yet.</p></div>')
     body = head + sub + notes + form + results
-    return layout(f"Support · {d['label']}", body, user, "/support", live=True, badge=badge, partial=partial)
+    # ── SUPPORT_TOKEN_STAYS_20261215 ── (DEF-177) the page showing a new token (shown once) must not live-refresh: the refresh redrew it without the token within seconds
+    return layout(f"Support · {d['label']}", body, user, "/support", live=not new_token, badge=badge, partial=partial)
 
 
 def _device_select(devs, current: str) -> str:
