@@ -27,6 +27,8 @@ from urllib.parse import urlencode
 from store import IST
 import support_labels   # ── SUPPORT_UX2_20261215 ──
 import support_schema   # ── SUPPORT_MIRROR_20261215 ──
+import debug_link       # ── DEBUG_LINK_20261215 ──
+import known_causes     # ── DEBUG_LINK_20261215 ──
 
 ONLINE_S = 150          # market open: the app checks in every 5 s (v12.0.30+) / 60 s (older); 150 s of slack
 ONLINE_CLOSED_S = 420   # ── FLEET_RELAY_PER_MACHINE_20261127 ── (TD-116) market closed: every 300 s (+ slack)
@@ -1271,15 +1273,20 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
                 '<button class="p">Change</button></form></div></div></details>'
                 '<datalist id="paths"><option value="trade_execution_mode"><option value="quantity.lots"><option value="lots"><option value="legs.0.lots">'
                 '<option value="s1.main.lots"><option value="c1.sell.lots"><option value="ce_lots"><option value="global.trade_on"></datalist>')
-        trs = "".join(f'<tr><td>{e(t.get("label") or "(no label)")}</td><td class="muted">{dt(t["created"])}</td>'
+        trs = "".join(f'<tr><td>{e(t.get("label") or "(no label)")}</td><td>{"read only" if t.get("scope") == "read" else "read and change"}</td>'   # ── DEBUG_LINK_20261215 ──
+                      f'<td class="muted">{dt(t["created"])}</td>'
                       f'<td class="muted">{dt(t["last_used"]) if t.get("last_used") else "never"}</td>'
                       f'<td><form class="inline" method="post" action="/machine/{e(key)}/support/token">{csrf}<input type="hidden" name="action" value="revoke">'
                       f'<input type="hidden" name="token_id" value="{e(t["id"])}"><button class="danger">Revoke</button></form></td></tr>' for t in tokens)
         form += (f'<div class="box mt"><h4>YOUR SUPPORT TOKENS <span class="muted">for the scalp-support command (Claude uses it too)</span></h4>'
-                 f'<div class="pad"><div class="tbl"><table><tr><th>Label</th><th>Made</th><th>Last used</th><th></th></tr>{trs}</table></div>'
+                 f'<div class="pad"><div class="tbl"><table><tr><th>Label</th><th>Can</th><th>Made</th><th>Last used</th><th></th></tr>{trs}</table></div>'
                  f'<form class="filters keep" method="post" action="/machine/{e(key)}/support/token">{csrf}<input type="hidden" name="action" value="new">'
-                 '<label>Label<input name="label" placeholder="Anbu MacBook" maxlength="60"></label><button class="btn">New token</button></form>'
-                 '<p class="muted small">A token acts as you on every machine; it is shown once. Revoke it when a laptop is lost.</p></div></div>')
+                 '<label>Label<input name="label" placeholder="Anbu MacBook" maxlength="60"></label>'
+                 '<label>Can<select name="scope"><option value="full">read and change</option>'   # ── DEBUG_LINK_20261215 ──
+                 '<option value="read">read only (cloud Claude sessions)</option></select></label><button class="btn">New token</button></form>'
+                 '<p class="muted small">A token acts as you on every machine; it is shown once. Revoke it when a laptop is lost. '
+                 'A read-only token reads logs, settings, health and alerts but can never change a setting or restart: '
+                 'give that one to the cloud environment the "Debug with Claude" link opens.</p></div></div>')
         results = _results_box(reqs, now, "No restart or change yet.")
     if strategies and tab == "actions":
         form += '<datalist id="strats">' + "".join(f'<option value="{e(s)}">' for s in strategies) + "</datalist>"
@@ -1303,6 +1310,23 @@ def _device_select(devs, current: str) -> str:
     opts = '<option value="">All machines</option>' + "".join(
         f'<option value="{e(d["key"])}"{" selected" if d["key"] == current else ""}>{e(d["label"])}</option>' for d in devs)
     return f'<label>Machine<select name="device">{opts}</select></label>'
+
+
+# ── DEBUG_LINK_20261215 ── (TD-238) under an alert: the likely cause and fix (as on Telegram) and, for admins, "Debug with Claude"
+def _alert_extra(user, labels, r) -> str:
+    try:
+        d = json.loads(r["data"]) if isinstance(r.get("data"), str) else (r.get("data") or {})
+        dg = known_causes.diagnose(r["kind"], d if isinstance(d, dict) else {})
+        out = ""
+        if dg:
+            out += (f'<div class="muted small">💡 Likely cause: {e(dg["cause"])}</div>'
+                    f'<div class="muted small">🔧 Fix: {e(dg["fix"])}</div>')
+        u = debug_link.url(labels.get(r["device_key"], "a machine"), r) if user.get("role") == "admin" else None
+        if u:
+            out += f'<div><a class="btn" href="{e(u)}" target="_blank" rel="noopener">🛠 Debug with Claude</a></div>'
+        return out
+    except Exception:
+        return ""
 
 
 def alerts_page(user, devs, rows, device, unacked_only, days, strategy: str = "", names=(),   # ── ALERT_STRATEGY_INFER_20261127 ──
@@ -1330,7 +1354,7 @@ def alerts_page(user, devs, rows, device, unacked_only, days, strategy: str = ""
                    f'<input name="note" placeholder="note (optional)" maxlength="300"><button class="danger">Ack</button></form>')
         trs.append(f'<tr><td class="muted">{dt(r["ts"])}</td><td><b>{e(labels.get(r["device_key"], r["device_key"][:8]))}</b></td>'
                    f'<td><span class="chip k-{e(r["kind"])}">{e(r["kind"].replace("_", " "))}</span></td>'
-                   f'<td>{e(r.get("codename") or "")}</td><td>{e(r.get("summary"))}</td><td>{ack}</td></tr>')
+                   f'<td>{e(r.get("codename") or "")}</td><td>{e(r.get("summary"))}{_alert_extra(user, labels, r)}</td><td>{ack}</td></tr>')
     table = (f'<div class="box"><div class="tbl stack"><table><tr><th>Time (IST)</th><th>Machine</th><th>Kind</th><th>Strategy</th>'
              f'<th>Message</th><th>Acknowledged</th></tr>{"".join(trs)}</table></div></div>' if trs
              else '<div class="box"><p class="empty">No alerts in this period.</p></div>')

@@ -67,6 +67,7 @@ import portal_fonts   # ── FLEET_PORTAL_ARCADE_20261127 ──
 import relay
 import store
 import support   # ── SUPPORT_DOOR_20261214 ──
+import debug_link   # ── DEBUG_LINK_20261215 ──
 import health    # ── LOG_AGENT_20261215 ──
 import watcher   # ── FLEET_WATCH_20261127 ──
 
@@ -822,8 +823,9 @@ async def machine_support_token(request: Request, key: str):
     if u["role"] != "admin":
         return _support_page(request, u, d, "health", error="Admins only.", status=403)
     if f.get("action") == "new":
-        tok = support.new_token(u["username"], f.get("label", "")[:60])
-        store.audit(u["username"], "support_token_new", f"{f.get('label', '')[:60]}", client_ip(request))
+        scope = "read" if f.get("scope") == "read" else "full"   # ── DEBUG_LINK_20261215 ──
+        tok = support.new_token(u["username"], f.get("label", "")[:60], scope=scope)
+        store.audit(u["username"], "support_token_new", f"{f.get('label', '')[:60]} ({'read only' if scope == 'read' else 'full'})", client_ip(request))
         return _support_page(request, u, d, "actions", new_token=tok)
     if f.get("action") == "revoke" and support.revoke_token(u["username"], f.get("token_id", "")):
         store.audit(u["username"], "support_token_revoke", f.get("token_id", "")[:12], client_ip(request))
@@ -842,7 +844,10 @@ def _token_admin(request: Request) -> Optional[dict]:
         return None
     if not _rate_ok("tok:" + t["token_hash"], time.time()):
         return None
-    return {"username": u["username"], "label": t["label"]}
+    return {"username": u["username"], "label": t["label"], "scope": t.get("scope", "full")}   # ── DEBUG_LINK_20261215 ──
+
+
+READ_ONLY = "this support token is read-only: it reads logs, settings, health and alerts, but cannot change settings, restart or post reports"
 
 
 def _token_refused():
@@ -871,6 +876,8 @@ async def support_ask_api(request: Request, key: str):
         assert isinstance(body, dict)
     except Exception:
         return JSONResponse({"ok": False, "error": "bad json"}, status_code=400)
+    if who["scope"] == "read" and str(body.get("kind") or "") in ("set", "restart"):   # ── DEBUG_LINK_20261215 ──
+        return JSONResponse({"ok": False, "error": READ_ONLY}, status_code=403)
     try:
         row = support.create(d["key"], str(body.get("kind") or ""), body.get("args"), who["username"], via="cli")
     except ValueError as e:
@@ -903,11 +910,24 @@ def support_digest(request: Request, day: str = ""):
     return {"ok": True, **health.digest(d)}
 
 
+# ── DEBUG_LINK_20261215 ── (TD-238) `scalp-support alert <id>`: what a "Debug with Claude" session starts from
+@app.get("/api/v1/support/alert/{event_id}")
+def support_alert_api(request: Request, event_id: int):
+    if not _token_admin(request):
+        return _token_refused()
+    out = debug_link.alert_detail(event_id)
+    if out is None:
+        return JSONResponse({"ok": False, "error": "no such alert"}, status_code=404)
+    return out
+
+
 @app.post("/api/v1/support/report")
 async def support_report(request: Request):
     who = _token_admin(request)
     if not who:
         return _token_refused()
+    if who["scope"] == "read":   # ── DEBUG_LINK_20261215 ──
+        return JSONResponse({"ok": False, "error": READ_ONLY}, status_code=403)
     try:
         body = await request.json()
         assert isinstance(body, dict)

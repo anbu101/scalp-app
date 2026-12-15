@@ -36,10 +36,11 @@ import urllib.request
 from datetime import datetime
 from html import escape
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 import known_causes   # ── LOG_AGENT_20261215 ──
+import debug_link     # ── DEBUG_LINK_20261215 ── (TD-238)
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -92,27 +93,41 @@ def _text(dev: Dict[str, Any], ev: Dict[str, Any]) -> str:
 
 def plan(dev: Dict[str, Any], new_events: List[Dict[str, Any]], now: float) -> List[str]:
     """The messages to send for this batch (pure; tests call it)."""
+    return [t for t, _ in plan_items(dev, new_events, now)]
+
+
+def _debug(dev: Dict[str, Any], ev: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    try:
+        return debug_link.markup(str(dev.get("label") or "install"), ev)
+    except Exception as e:
+        print(f"[RELAY] debug link skipped: {type(e).__name__}")
+        return None
+
+
+# ── DEBUG_LINK_20261215 ── (TD-238) each fresh alert carries its "Debug with Claude" button (Telegram reply_markup)
+def plan_items(dev: Dict[str, Any], new_events: List[Dict[str, Any]], now: float) -> List[Tuple[str, Optional[dict]]]:
+    """plan() with each message's reply_markup (None for the reconnect and "more alerts" notes)."""
     alerts = [e for e in new_events if e["kind"] in EMOJI]
     if not alerts:
         return []
     key = dev["key"]
     fresh = [e for e in alerts if now - float(e.get("ts") or now) <= STALE_S]
     stale = [e for e in alerts if e not in fresh]
-    out: List[str] = []
+    out: List[Tuple[str, Optional[dict]]] = []
     if stale:
         crit = sum(1 for e in stale if e["kind"] != "SYSTEM_ALERT")
-        out.append(f"🕘 <b>{escape(str(dev.get('label') or 'install'))}</b> reconnected with "
-                   f"{len(stale)} older alert(s) ({crit} critical) — see the Fleet Monitor portal")
+        out.append((f"🕘 <b>{escape(str(dev.get('label') or 'install'))}</b> reconnected with "
+                    f"{len(stale)} older alert(s) ({crit} critical) — see the Fleet Monitor portal", None))
     recent = [t for t in _sent.get(key, []) if t > now - 60]
     for e in fresh:
         if len(recent) < PER_MIN:
-            out.append(_text(dev, e))
+            out.append((_text(dev, e), _debug(dev, e)))
             recent.append(now)
         else:
             _folded[key] = _folded.get(key, 0) + 1
     if _folded.get(key) and len(recent) < PER_MIN:
-        out.append(f"➕ {_folded.pop(key)} more alert(s) from <b>{escape(str(dev.get('label') or 'install'))}</b>"
-                   " — see the Fleet Monitor portal")
+        out.append((f"➕ {_folded.pop(key)} more alert(s) from <b>{escape(str(dev.get('label') or 'install'))}</b>"
+                    " — see the Fleet Monitor portal", None))
         recent.append(now)
     _sent[key] = recent
     return out
@@ -128,12 +143,12 @@ def submit(dev: Dict[str, Any], new_events: List[Dict[str, Any]]) -> int:
         cfg = config()
         if not cfg["bot_token"] or not cfg["targets"]:
             return 0
-        msgs = plan(dev, new_events, time.time())
+        msgs = plan_items(dev, new_events, time.time())
         n = 0
         for t in cfg["targets"]:
-            for m in msgs:
+            for m, mk in msgs:
                 try:
-                    _q.put_nowait((cfg["bot_token"], str(t["chat_id"]), m))
+                    _q.put_nowait((cfg["bot_token"], str(t["chat_id"]), m) + ((mk,) if mk else ()))
                     n += 1
                 except queue.Full:
                     print("[RELAY] queue full — message dropped")
@@ -234,6 +249,16 @@ def _deliver(item: tuple) -> None:
         if _send_photo(token, chat_id, png, caption):
             return
         print("[RELAY] summary card refused twice — sending the text summary")
+    elif len(item) == 4:   # ── DEBUG_LINK_20261215 ── a message with its Debug button: the alert must arrive even if the button is refused
+        token, chat_id, text, mk = item
+        if _send(token, chat_id, text, mk):
+            return
+        time.sleep(2)
+        if _send(token, chat_id, text, mk):
+            return
+        print("[RELAY] message with its Debug button refused twice — sending it without the button")
+        _send(token, chat_id, text)
+        return
     else:
         token, chat_id, text = item
     if not _send(token, chat_id, text):
@@ -241,15 +266,22 @@ def _deliver(item: tuple) -> None:
         _send(token, chat_id, text)
 
 
-def _send(token: str, chat_id: str, text: str) -> bool:
+def _send(token: str, chat_id: str, text: str, markup: Optional[dict] = None) -> bool:
     try:
-        data = urllib.parse.urlencode({"chat_id": chat_id, "text": text, "parse_mode": "HTML",
-                                       "disable_web_page_preview": "true"}).encode()
+        form = {"chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": "true"}
+        if markup:   # ── DEBUG_LINK_20261215 ──
+            form["reply_markup"] = json.dumps(markup, separators=(",", ":"))
+        data = urllib.parse.urlencode(form).encode()
         req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
         with urllib.request.urlopen(req, timeout=8) as r:
             return r.status == 200
     except Exception as e:
-        print(f"[RELAY] send failed: {type(e).__name__}")
+        why = ""
+        try:   # ── DEBUG_LINK_20261215 ── say what Telegram refused (its description; never the URL, which holds the bot token)
+            why = " " + str(json.loads(e.read().decode()).get("description") or "")[:200] if hasattr(e, "read") else ""
+        except Exception:
+            pass
+        print(f"[RELAY] send failed: {type(e).__name__}{why}")
         return False
 
 

@@ -118,7 +118,7 @@ drain()
 r = ingest("KEY-RAVI", "HW-RAVI", [
     {"seq": 1, "ts": NOW - 300, "kind": "CRITICAL", "data": REAL[0][1]},
     {"seq": 2, "ts": NOW - 200, "kind": "SYSTEM_ALERT", "data": QUIET[0][1]}])
-msgs = [m for _, _, m in drain()]
+msgs = [it[2] for it in drain()]   # ── DEBUG_LINK_20261215 ── an alert now queues (token, chat, text, button)
 ip_msg = next((m for m in msgs if "not allowed" in m), "")
 li_msg = next((m for m in msgs if "Kite logged in" in m), "")
 check("TC-LOGAG-0002 an alert a rule knows reaches Telegram within the same minute with 'Likely cause' and 'Fix' lines "

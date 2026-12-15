@@ -58,6 +58,9 @@ CREATE TABLE IF NOT EXISTS support_tokens (
 def init() -> None:
     with store.conn() as c:
         c.executescript(SCHEMA)
+        # ── DEBUG_LINK_20261215 ── (TD-238) a token is "full" (read and change) or "read" (read only: a cloud Claude session)
+        if "scope" not in {r[1] for r in c.execute("PRAGMA table_info(support_tokens)")}:
+            c.execute("ALTER TABLE support_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'full'")
 
 
 # ── signing (the same bytes as the app's support.sign) ───────────────
@@ -325,12 +328,12 @@ def _th(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def new_token(username: str, label: str = "", now: Optional[float] = None) -> str:
+def new_token(username: str, label: str = "", now: Optional[float] = None, scope: str = "full") -> str:
     now = time.time() if now is None else now
     tok = TOKEN_PREFIX + secrets.token_urlsafe(32)
     with store.conn() as c:
-        c.execute("INSERT INTO support_tokens (token_hash, username, label, created) VALUES (?,?,?,?)",
-                  (_th(tok), username, str(label or "")[:60], now))
+        c.execute("INSERT INTO support_tokens (token_hash, username, label, created, scope) VALUES (?,?,?,?,?)",
+                  (_th(tok), username, str(label or "")[:60], now, "read" if scope == "read" else "full"))
     return tok
 
 
@@ -344,14 +347,16 @@ def check_token(token: Optional[str], now: Optional[float] = None) -> Optional[D
             return None
         if not r["last_used"] or now - r["last_used"] > 60:
             c.execute("UPDATE support_tokens SET last_used=? WHERE token_hash=?", (now, r["token_hash"]))
-    return {"username": r["username"], "label": r["label"], "token_hash": r["token_hash"]}
+    return {"username": r["username"], "label": r["label"], "token_hash": r["token_hash"],
+            "scope": "read" if r["scope"] == "read" else "full"}   # ── DEBUG_LINK_20261215 ──
 
 
 def list_tokens(username: str) -> List[Dict[str, Any]]:
     with store.conn() as c:
-        rows = c.execute("SELECT token_hash, label, created, last_used FROM support_tokens WHERE username=?"
+        rows = c.execute("SELECT token_hash, label, created, last_used, scope FROM support_tokens WHERE username=?"
                          " AND revoked_at IS NULL ORDER BY created DESC", (username,)).fetchall()
-    return [{"id": r["token_hash"][:12], "label": r["label"], "created": r["created"], "last_used": r["last_used"]}
+    return [{"id": r["token_hash"][:12], "label": r["label"], "created": r["created"], "last_used": r["last_used"],
+             "scope": "read" if r["scope"] == "read" else "full"}
             for r in rows]
 
 

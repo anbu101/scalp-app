@@ -16,6 +16,8 @@ through the Fleet Monitor's support door. Stdlib only.
   scalp-support set ravi VET_V1.trade_execution_mode LIVE --confirm
   scalp-support set ravi global.trade_on off
   scalp-support restart ravi [--confirm]         --confirm: also with LIVE legs open
+  scalp-support alert 1234                       one alert: machine, likely cause, log window, nearby
+                                                 events (what a "Debug with Claude" session starts from)
   ── LOG_AGENT_20261215 ── (TD-235) the nightly health check
   scalp-support digest [--day 2026-12-15]        every machine's alerts (with likely cause) + VPS day-log errors
   scalp-support report FILE|- [--no-telegram]   save the night's report {day, summary, machines:[{key, status:
@@ -219,6 +221,11 @@ def main(argv: list) -> None:
             body["send"] = False
         out = call("POST", "/api/v1/support/report", body, base=base)
         print(json.dumps(out) if raw else f"report #{out.get('id')} saved; Telegram messages queued: {out.get('telegram')}")
+        return
+    if cmd == "alert":   # ── DEBUG_LINK_20261215 ── (TD-238)
+        if not args or not args[0].isdigit():
+            die("usage: scalp-support alert <alert id>   (the number in the Debug with Claude prompt)")
+        print(json.dumps(call("GET", f"/api/v1/support/alert/{int(args[0])}", base=base), indent=1, ensure_ascii=False))
         return
     if cmd == "result":
         if len(args) < 2:
