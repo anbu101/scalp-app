@@ -298,7 +298,7 @@ color:var(--mut);max-height:520px;overflow:auto;white-space:pre-wrap;word-break:
 .sedit{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:flex-end;margin-bottom:6px}.sfield{display:flex;gap:8px;align-items:flex-end;margin:0}
 .sfield label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim)}.sfield input,.sfield select{min-width:90px}
 .sfield label.chk{flex-direction:row;align-items:center;gap:6px}.mhead .switch{margin:0;display:flex;gap:8px;align-items:flex-end}
-.mir .box.mt{margin-top:14px}.mhead2{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}.mhead2 h4{margin:0}.mcols{display:grid;grid-template-columns:1fr 1fr;gap:12px 22px;align-items:start}@media(max-width:1000px){.mcols{grid-template-columns:1fr}}.mgroup{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--panel)}.mtitle{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin-bottom:8px}.mfield{display:grid;grid-template-columns:minmax(150px,45%) 1fr;gap:10px;align-items:start;padding:7px 0;border-top:1px solid var(--line)}.mfield:first-of-type{border-top:0}.mfield.ind{padding-left:16px}.mfield .ml b{font-size:12px}.mfield .mh{font-size:11px;color:var(--dim);margin-top:3px;line-height:1.35}.mfield .mc{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mfield .mc input[type=text],.mfield .mc input[type=number],.mfield .mc input[type=time],.mfield .mc select{min-width:90px;max-width:170px}.mfield .mc input.wide{max-width:none;width:100%;font-family:ui-monospace,monospace;font-size:11px}.mfield .mc label.chk{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--dim)}.mnote{font-size:11px;color:var(--dim);margin:0 0 8px}.mgrid table td{padding:4px 6px}.mgrid input[type=number]{width:70px}.mgrid .mpair{display:flex;gap:4px;align-items:center}.mgrid td.sell{color:var(--bad)}.mgrid td.buy{color:var(--up)}/* SUPPORT_MIRROR_20261215: the app's Settings page, mirrored */.mhead .switch label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim)}
+.mir .box.mt{margin-top:14px}.mhead2{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}.mhead2 h4{margin:0}.mcols{display:grid;grid-template-columns:1fr 1fr;gap:12px 22px;align-items:start}@media(max-width:1000px){.mcols{grid-template-columns:1fr}}.mgroup{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--panel)}.mtitle{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin-bottom:8px}.mfield{display:grid;grid-template-columns:minmax(150px,45%) 1fr;gap:10px;align-items:start;padding:7px 0;border-top:1px solid var(--line)}.mfield:first-of-type{border-top:0}.mfield.ind{padding-left:16px}.mfield .ml b{font-size:12px}.mfield .mh{font-size:11px;color:var(--dim);margin-top:3px;line-height:1.35}.mfield .mc{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mfield .mc input[type=text],.mfield .mc input[type=number],.mfield .mc input[type=time],.mfield .mc select{min-width:90px;max-width:170px}.mfield .mc input.wide{max-width:none;width:100%;font-family:ui-monospace,monospace;font-size:11px}.mfield .mc label.chk{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--dim)}.mnote{font-size:11px;color:var(--dim);margin:0 0 8px}.mgrid table td{padding:4px 6px}.mgrid input[type=number]{width:70px}.mgrid .mpair{display:flex;gap:4px;align-items:center}.mgrid td.sell{color:var(--bad)}.mgrid td.buy{color:var(--up)}/* SUPPORT_MIRROR_20261215: the app's Settings page, mirrored */.slay{display:grid;grid-template-columns:236px minmax(0,1fr);gap:14px;align-items:start;margin-top:14px}@media(max-width:900px){.slay{grid-template-columns:1fr}}.srail{display:flex;flex-direction:column;gap:4px;position:sticky;top:62px}.sr{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 12px;border-radius:8px;border:1px solid transparent;position:relative;overflow:hidden;text-decoration:none;color:var(--dim)}.sr:hover{text-decoration:none;background:rgba(255,255,255,.04)}.sr.on{background:color-mix(in srgb,var(--ac) 12%,transparent);border-color:color-mix(in srgb,var(--ac) 40%,transparent);color:#fff}.sr .bar{position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--ac);opacity:.55;border-radius:2px 0 0 2px}.sr.on .bar{opacity:1}.sr .dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;background:var(--dim);box-shadow:0 0 6px rgba(164,147,214,.4)}.sr .dot.live{background:var(--up);box-shadow:0 0 6px rgba(57,255,140,.5)}.sr .dot.paper{background:#7c6cf0;box-shadow:0 0 6px rgba(124,108,240,.5)}.sr .txt{min-width:0;display:flex;flex-direction:column}.sr .nm{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sr .sub{font-size:9px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin-top:2px}.others{border:1px dashed var(--line);border-radius:8px;padding:4px}.others summary{cursor:pointer;padding:6px 10px;display:flex;flex-direction:column;list-style:none}.others summary .nm{font-size:13px;font-weight:600;color:var(--dim)}.others summary .sub{font-size:9px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}.sdetail .mir .box{margin-top:0}.mhead2 .mhl{display:flex;align-items:center;gap:10px;min-width:0}.mhead2 .mhr{display:flex;align-items:center;gap:8px}.idchip{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:3px 8px;background:var(--bg)}.mhead2 .nm{font-size:16px}.modechip{font-size:10px;letter-spacing:.08em;font-weight:700;border-radius:4px;padding:3px 8px;border:1px solid var(--line);color:var(--dim)}.modechip.live{color:var(--up);border-color:var(--up)}.modechip.paper{color:#b7adff;border-color:#7c6cf0}.sdetail{min-width:0}.sdetail .mcols{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.sdetail .mgroup{min-width:0}@media(max-width:1200px){.sdetail .mcols{grid-template-columns:minmax(0,1fr)}}/* SUPPORT_RAIL_20261215: the app's Settings rail, one strategy at a time */.mhead .switch label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim)}
 """
 
 APP_JS = """(function(){
@@ -948,9 +948,41 @@ def _grid_html(g: Dict[str, Any], cfg: Any) -> str:
     return f'<div class="tbl mgrid"><table><tr>{head}</tr>{rows}</table></div>'
 
 
+def _mode_cls(mode: Any) -> str:
+    m = str(mode or "").upper()
+    return "live" if m in ("LIVE", "PAPER_LIVE") else "off" if m in ("", "OFF") else "paper"
+
+
+def _mode_label(mode: Any) -> str:
+    m = str(mode or "OFF").upper()
+    return "PAPER+LIVE" if m == "PAPER_LIVE" else m
+
+
+def _rail(sids: List[str], cfgs: Dict[str, Any], pick: str, mode_key: str, href: str) -> str:
+    """── SUPPORT_RAIL_20261215 ── the app's Settings rail: one row per strategy in the app's order (accent bar, mode
+    dot, name, id · codename · mode); switched-off ones fold into Others from two up, as the app does."""
+    def row(sid: str) -> str:
+        cfg = cfgs.get(sid) or {}
+        name, _sub = support_schema.META.get(sid) or [sid, ""]
+        mode = cfg.get(mode_key)
+        ac = support_schema.ACCENT.get(sid, "#7c6cf0")
+        code = _codename(sid)
+        return (f'<a class="sr{" on" if sid == pick else ""}" style="--ac:{e(ac)}" href="{href}&s={e(sid)}"><span class="bar"></span>'
+                f'<span class="dot {_mode_cls(mode)}"></span><span class="txt"><span class="nm">{e(name)}</span>'
+                f'<span class="sub">{e(sid)}{(" · " + e(code)) if code else ""} · {e(_mode_label(mode))}</span></span></a>')
+    off = [s for s in sids if _mode_cls((cfgs.get(s) or {}).get(mode_key)) == "off"]
+    shown, others = (sids, []) if len(off) < 2 else ([s for s in sids if s not in off], off)
+    out = "".join(row(s) for s in shown)
+    if others:
+        out += (f'<details class="others" data-k="others"{" open" if pick in others else ""}><summary><span class="nm">Others</span>'
+                f'<span class="sub">{len(others)} switched off</span></summary>{"".join(row(s) for s in others)}</details>')
+    return f'<nav class="srail">{out}</nav>'
+
+
 def _mirror(sid: str, cfg: Dict[str, Any], csrf: str, save_act: str, mode_key: str, modes: List[str]) -> str:
-    """One strategy as the app's Settings page shows it: its groups, fields and tables, every value editable; the keys
-    the page does not show are under 'Other settings in the file'. One Save per strategy sends only what changed."""
+    """One strategy as the app's Settings page shows it: the app's header (id chip, name, sub, mode chip, Save), then
+    its groups, fields and tables, every value editable; the keys the page does not show sit under 'Other settings in
+    the file'. Save sends only what changed."""
     groups = support_schema.SCHEMA.get(sid) or [{"title": "Execution", "items": [
         {"kind": "field", "label": "Mode", "helper": "OFF = no entry · PAPER = simulated · LIVE = real orders.",
          "ctls": [{"ctl": "mode", "options": list(modes), "path": mode_key}]}]}]
@@ -973,17 +1005,22 @@ def _mirror(sid: str, cfg: Dict[str, Any], csrf: str, save_act: str, mode_key: s
                               else "number" if isinstance(v, (int, float)) else "text", "path": k}, cfg) + "</td></tr>" for k, v in rest)
         body += (f'<details class="hist" data-k="all:{e(sid)}"><summary>Other settings in the file ({len(rest)}) — not on the app\'s '
                  f'Settings page</summary><div class="tbl"><table>{trs}</table></div></details>')
-    name = _codename(sid)
-    mode = str(cfg.get(mode_key) or "OFF")
+    name, sub = support_schema.META.get(sid) or [sid, ""]
+    code = _codename(sid)
+    mode = cfg.get(mode_key)
     return (f'<form class="mir keep" method="post" action="{save_act}">{csrf}<input type="hidden" name="strategy" value="{e(sid)}">'
-            f'<div class="box mt"><div class="mhead2"><h4>{e(sid)}{(" · " + e(name)) if name else ""} <span class="muted">mode {e(mode)}</span></h4>'
-            f'<button class="p">Save changes</button></div><div class="pad mcols">{body}</div></div></form>')
+            f'<div class="box"><div class="mhead2"><div class="mhl"><span class="idchip">{e(sid)}</span><b class="nm">{e(name)}</b>'
+            f'<span class="muted small">{e(sub)}{(" · " + e(code)) if code else ""}</span></div>'
+            f'<div class="mhr"><span class="modechip {_mode_cls(mode)}">{e(_mode_label(mode))}</span><button class="p">Save changes</button></div></div>'
+            f'<div class="pad mcols">{body}</div></div></form>')
 
 
 def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]], setres: Any, now: float,
-                   refreshing: bool = False) -> str:
-    """The Settings tab: the machine's settings laid out as the app's own Settings page (SUPPORT_MIRROR_20261215), only
-    the strategies the licence names, every value editable in place; the changes since the last read listed on top."""
+                   refreshing: bool = False, pick: Optional[str] = None) -> str:
+    """The Settings tab laid out as the app's Settings page (SUPPORT_RAIL_20261215): the global switch on top, then
+    the app's rail of strategies on the left and ONE strategy's settings on the right (?s=<id>; default the first
+    strategy in the app's rail order that is not switched off), every value editable; the changes since the last read
+    listed on top."""
     out = ""
     sets = setres if isinstance(setres, list) else ([setres] if setres else [])
     if sets:
@@ -1005,7 +1042,9 @@ def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]]
     asof = f'as of {hms(sreq.get("result_at"))} IST · v{e(d.get("version") or "?")} · {e(d.get("ui_level") or "")} user'
     trade_on = gc.get("trade_on")
     flip = "off" if trade_on else "on"
-    save_act = act.rsplit("/", 1)[0] + "/save"
+    base = act.rsplit("/", 1)[0]
+    save_act = base + "/save"
+    href = base + "?tab=settings"
     out += (f'<div class="box"><h4>GLOBAL <span class="muted">{asof}</span></h4><div class="pad srow">'
             f'<div>Trading switch: <b class="{"up" if trade_on else "bad"}">{"ON" if trade_on else "OFF"}</b>'
             f' <span class="muted small">(global trade_on — OFF stops every strategy from entering)</span></div>'
@@ -1017,14 +1056,16 @@ def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]]
             + ('<div class="pad"><div class="warnbox">⏳ reading the settings again from the machine (after a change; it answers within 5–30 s) — '
                'what is shown is the copy from before</div></div>' if refreshing else '')
             + '</div>')
-    hidden = []
-    for sid, cfg in (d.get("strategies") or {}).items():
-        if not isinstance(cfg, dict):
-            continue
-        if allowed is not None and "*" not in allowed and sid not in allowed:
-            hidden.append(sid)
-            continue
-        out += _mirror(sid, cfg, csrf, save_act, mode_key, modes)
+    cfgs = {s: c for s, c in (d.get("strategies") or {}).items() if isinstance(c, dict)}
+    hidden = [s for s in cfgs if allowed is not None and "*" not in allowed and s not in allowed]
+    licensed = [s for s in cfgs if s not in hidden]
+    order = {s: i for i, s in enumerate(support_schema.ORDER)}
+    sids = sorted(licensed, key=lambda s: (order.get(s, 999), s))
+    if sids:
+        if pick not in sids:
+            pick = next((s for s in sids if _mode_cls(cfgs[s].get(mode_key)) != "off"), sids[0])
+        out += (f'<div class="slay">{_rail(sids, cfgs, pick, mode_key, href)}'
+                f'<div class="sdetail">{_mirror(pick, cfgs[pick], csrf, save_act, mode_key, modes)}</div></div>')
     if hidden:
         out += (f'<p class="muted small">{len(hidden)} other strategy file{"s" if len(hidden) != 1 else ""} on the machine '
                 f'{"are" if len(hidden) != 1 else "is"} not in this licence and {"are" if len(hidden) != 1 else "is"} not shown: '
@@ -1074,7 +1115,7 @@ def support_home(user, devs, latest: Dict[str, Any], now: float, badge: int = 0,
 
 
 def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: float, badge: int = 0,
-                 partial: bool = False, error: str = "", new_token: str = "", devs=(), sreq=None, setres=None, refreshing=False) -> str:
+                 partial: bool = False, error: str = "", new_token: str = "", devs=(), sreq=None, setres=None, refreshing=False, pick=None) -> str:
     key = d["key"]
     is_admin = user["role"] == "admin"
     csrf = f'<input type="hidden" name="csrf" value="{e(user["csrf"])}">'
@@ -1111,7 +1152,7 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
         form = _logs_form(csrf, act, now, last)
         results = _results_box(reqs, now, "No log read yet. Pick a quick button above, or choose a day and press Read log.")
     elif tab == "settings":
-        results = _settings_view(key, csrf, act, sreq, setres, now, refreshing)
+        results = _settings_view(key, csrf, act, sreq, setres, now, refreshing, pick)   # ── SUPPORT_RAIL_20261215 ──
     elif tab == "actions":
         form = (f'<div class="box"><h4>RESTART THE APP</h4><div class="pad"><form class="filters keep" method="post" action="{act}">{csrf}'
                 '<input type="hidden" name="kind" value="restart">'

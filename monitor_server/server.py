@@ -651,7 +651,7 @@ async def machine_support_save(request: Request, key: str):
         return _support_page(request, u, d, "settings", error="; ".join(errors)[:600], status=400, auto=False)
     if not made:
         return _support_page(request, u, d, "settings", error="Nothing changed.", status=400, auto=False)
-    return RedirectResponse(f"/machine/{key}/support?tab=settings", status_code=303)
+    return RedirectResponse(f"/machine/{key}/support?tab=settings&s={sid}", status_code=303)   # ── SUPPORT_RAIL_20261215 ──
 
 
 def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "", new_token: str = "", status: int = 200,
@@ -673,7 +673,8 @@ def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "",
         sreq, setres, refreshing = _settings_auto_ask(u, d, now, ask=auto)   # ── SUPPORT_UX3_20261215 ──
     html = pages.support_page(u, d, tab, reqs, audit_rows, tokens, strategies, now, badge=_badge(now),
                               partial=_partial(request), error=error, new_token=new_token, devs=store.devices(),
-                              sreq=sreq, setres=setres, refreshing=refreshing)
+                              sreq=sreq, setres=setres, refreshing=refreshing,
+                              pick=(request.query_params.get("s") or "").strip().upper() or None)   # ── SUPPORT_RAIL_20261215 ──
     return HTMLResponse(html, status_code=status)
 
 

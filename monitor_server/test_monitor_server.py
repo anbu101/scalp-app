@@ -1437,7 +1437,7 @@ sdata = {"version": "12.0.70", "ui_level": "standard", "support_on": True, "enti
                         "BB_V1": {"trade_execution_mode": "OFF", "lots": 1}}}
 for q in auto:
     ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": sdata}])
-s111b = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+s111b = admin.get("/machine/KEY-RAVI/support?tab=settings&s=VET_V1").text   # SUPPORT_RAIL_20261215: one strategy at a time
 pend111b = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
 chg = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "set", "strategy": "VET_V1", "path": "quantity.lots", "value": "3"})
 pend111c = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
@@ -1471,7 +1471,8 @@ check("TC-MONSRV-0113 a log answer opens scrolled to its newest lines (app.js sc
 
 
 # ── SUPPORT_UX2_20261215 (TD-222): licensed strategies only, the app's field names, sections that stay open, Day that stays ──
-s114 = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+s114 = admin.get("/machine/KEY-RAVI/support?tab=settings&s=VET_V1").text
+s115 = admin.get("/machine/KEY-RAVI/support?tab=settings&s=TMA_V2").text   # SUPPORT_RAIL_20261215
 check("TC-MONSRV-0114 the Settings tab shows only the strategies the licence names (the app's own rule: no list → all); the "
       "other strategy files on the machine are named in one line, not shown as cards",
       "VET_V1 · Velvet" in s114 and "TMA_V2 · Timberwolf" in s114 and "BB_V1 · Bobbin" not in s114
@@ -1480,8 +1481,8 @@ check("TC-MONSRV-0114 the Settings tab shows only the strategies the licence nam
 check("TC-MONSRV-0115 settings are named as in the app's Settings page (cut_neg_mtm_eod → 'At EOD, Daily', s1.main.lots → "
       "'Spread 1 · main leg · Lots'), a name the app has no label for is spelled out ('Exits · Stop loss'), the file key is "
       "shown small under it, and a yes/no shows as ON / OFF; the table comes from scripts/gen_support_labels.py and is current",
-      "At EOD, Daily" in s114 and 'class="mtitle">Legs (sell = monitored · hedge = follows)<' in s114 and "Exits · Stop loss" in s114
-      and 'name="f.cut_neg_mtm_eod"' in s114 and '<option value="false" selected>Carry all overnight</option>' in s114
+      "At EOD, Daily" in s115 and 'class="mtitle">Legs (sell = monitored · hedge = follows)<' in s115 and "Exits · Stop loss" in s114
+      and 'name="f.cut_neg_mtm_eod"' in s115 and '<option value="false" selected>Carry all overnight</option>' in s115
       and _sp.run([sys.executable, os.path.join(HERE, "..", "scripts", "gen_support_labels.py"), "--check"],
                   capture_output=True, text=True).returncode == 0, None)
 
@@ -1532,7 +1533,7 @@ sdata2 = dict(sdata, entitlements={"max_lots": 50, "live_trading": True, "strate
                                                           "legs": [_leg(1, "SELL", "CE"), _leg(2, "SELL", "PE"), _leg(3, "BUY", "CE"), _leg(4, "BUY", "PE")]}))
 for q in [q for q in (ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []) if q["kind"] == "settings"]:
     ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": sdata2}])
-s119 = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+s119 = admin.get("/machine/KEY-RAVI/support?tab=settings&s=IC_V4").text
 ic119 = s119[s119.index('name="strategy" value="IC_V4"'):]   # the Ionic card and what follows it
 check("TC-MONSRV-0119 the Settings tab lays a strategy out as the app's Settings page does: the same groups in order (Execution, "
       "Adjustment…, Legs…, Sizing & Ops), the same labels and helper texts, a legs table with sides, every value filled in; the "
@@ -1572,6 +1573,39 @@ check("TC-MONSRV-0122 Save with nothing changed says so (400); a LIVE mode witho
       "a viewer cannot save (403)",
       sv122.status_code == 400 and "Nothing changed." in sv122.text and sv122b.status_code == 400 and "confirmation box" in sv122b.text
       and sv122c.status_code == 403, (sv122.status_code, sv122b.status_code, sv122c.status_code))
+
+# ── SUPPORT_RAIL_20261215: the app's Settings rail — one strategy at a time ──
+server._ingest_hits.pop("KEY-RAVI", None)   # the suite's ingests are far past the per-minute limit by now
+admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "settings"})   # the Ionic answer again (0121 answered with sdata)
+for q in [q for q in (ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []) if q["kind"] == "settings"]:
+    ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": sdata2}])
+s123 = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+rail123 = s123[s123.index('<nav class="srail">'): s123.index("</nav>", s123.index('<nav class="srail">'))]
+names123 = re.findall(r'<span class="nm">([^<]*)</span>', rail123)
+s123v = admin.get("/machine/KEY-RAVI/support?tab=settings&s=VET_V1").text
+check("TC-MONSRV-0123 the Settings tab has the app's rail on the left (the licensed strategies in the app's order, each with its "
+      "name, id · codename · mode and a mode dot) and ONE strategy's settings on the right: by default the first in rail order that is "
+      "not OFF, else ?s=<id>; the rail row of the shown strategy is marked; the header is the app's (id chip, name, sub, mode chip)",
+      names123 == ["Iron Condor V4", "TMA V2", "VET V1"] and 'class="sr on" style="--ac:#0ea5e9" href="/machine/KEY-RAVI/support?tab=settings&s=IC_V4"' in rail123
+      and "IC_V4 · Icefield · PAPER" in rail123 and '<span class="dot paper"></span>' in rail123
+      and 'name="strategy" value="IC_V4"' in s123 and 'name="strategy" value="VET_V1"' not in s123
+      and 'name="strategy" value="VET_V1"' in s123v and 'name="strategy" value="IC_V4"' not in s123v
+      and '<span class="idchip">VET_V1</span><b class="nm">VET V1</b><span class="muted small">NIFTY 5m trend · buy or sell, intraday or carry · Velvet</span>' in s123v
+      and '<span class="modechip paper">PAPER</span>' in s123v, (names123, rail123[:300]))
+server._ingest_hits.pop("KEY-RAVI", None)
+admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "settings"})
+sdata3 = dict(sdata2, strategies=dict(sdata2["strategies"], VET_V1=dict(sdata2["strategies"]["VET_V1"], trade_execution_mode="OFF"),
+                                       TMA_V2=dict(sdata2["strategies"]["TMA_V2"], trade_execution_mode="OFF")))
+for q in [q for q in (ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []) if q["kind"] == "settings"]:
+    ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": sdata3}])
+s124 = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+s124v = admin.get("/machine/KEY-RAVI/support?tab=settings&s=VET_V1").text
+sv124 = admin.post("/machine/KEY-RAVI/support/save", data={"csrf": sup_csrf, "strategy": "VET_V1", "f.quantity.lots": "4", "t.quantity.lots": "int"})
+check("TC-MONSRV-0124 two or more switched-off strategies fold into an Others group (n switched off) that opens when the shown "
+      "strategy is inside it, as the app's rail does; Save comes back to the same strategy",
+      '<details class="others" data-k="others"><summary><span class="nm">Others</span><span class="sub">2 switched off</span>' in s124
+      and '<details class="others" data-k="others" open>' in s124v and '<span class="dot off"></span>' in s124v
+      and sv124.status_code == 303 and sv124.headers["location"].endswith("tab=settings&s=VET_V1"), (sv124.status_code, sv124.headers.get("location")))
 
 
 uv.should_exit = True
