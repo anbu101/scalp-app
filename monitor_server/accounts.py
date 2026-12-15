@@ -13,6 +13,7 @@ is the same link for an existing account.
   complete(token, pw, pw2, code) finish setup → login session, or an error string
   listing()                      accounts + pending invites for the admin page
   set_disabled / unlock / remove / cancel_invite
+  set_role(username, role, by)   viewer ↔ admin in place (refused if no active admin would be left)   ── PORTAL_ROLE_20261215 ──
 """
 
 from __future__ import annotations
@@ -184,6 +185,26 @@ def unlock(username: str, by: str = "admin") -> bool:
     if n:
         store.audit(by, "unlock", username)
     return bool(n)
+
+
+def set_role(username: str, role: str, by: str = "admin") -> Union[bool, str]:
+    """── PORTAL_ROLE_20261215 ── (TD-229) viewer ↔ admin for an existing account. Takes effect on their next page (the
+    session reads the role from users every time); password, authenticator and sessions stay. False = no such account;
+    a string = refused (bad role, or it would leave no active admin)."""
+    if role not in ("viewer", "admin"):
+        return "Role must be viewer or admin."
+    with store.conn() as c:
+        r = c.execute("SELECT role FROM users WHERE username=?", (username,)).fetchone()
+        if r is None:
+            return False
+        if r["role"] == role:
+            return True
+        if role == "viewer" and not c.execute(
+                "SELECT COUNT(*) FROM users WHERE role='admin' AND disabled=0 AND username<>?", (username,)).fetchone()[0]:
+            return f"{username} is the last active admin — make someone else admin first."
+        c.execute("UPDATE users SET role=? WHERE username=?", (role, username))
+    store.audit(by, "role", f"{username} → {role}")
+    return True
 
 
 def remove(username: str, by: str = "admin") -> bool:

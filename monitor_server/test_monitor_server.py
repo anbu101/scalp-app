@@ -1690,6 +1690,31 @@ check("TC-MONSRV-0130 a Save the portal refuses (LIVE without the confirm box) c
 for q in pend130:
     ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": {"setting": "IC_V4.trade_execution_mode", "before": "PAPER", "after": "LIVE"}}])
 
+# ── PORTAL_ROLE_20261215 (TD-229): viewer ↔ admin in place, from the License Admin page's Make admin / Make viewer ──
+ck131 = viewer.cookies.get(auth.COOKIE)
+r131a = api.post("/internal/users/ravi/make_admin", headers=IH)
+role_live = (auth.session(ck131) or {}).get("role")
+lst131 = [x for x in api.get("/internal/users", headers=IH).json()["users"] if x["username"] == "ravi"][0]["role"]
+r131b = api.post("/internal/users/ravi/make_viewer", headers=IH)
+role_back = (auth.session(ck131) or {}).get("role")
+r131c = api.post("/internal/users/nobody131/make_admin", headers=IH)
+with store.conn() as c:
+    aud131 = [r["detail"] for r in c.execute("SELECT detail FROM audit WHERE action='role' ORDER BY ts")]
+    admins131 = [r["username"] for r in c.execute("SELECT username FROM users WHERE role='admin' AND disabled=0 ORDER BY username")]
+for a in admins131[1:]:
+    accounts.set_role(a, "viewer", "test")
+last131 = api.post(f"/internal/users/{admins131[0]}/make_viewer", headers=IH)
+still131 = auth.get_user(admins131[0])["role"]
+for a in admins131[1:]:
+    accounts.set_role(a, "admin", "test")
+check("TC-MONSRV-0131 Make admin / Make viewer change a portal account's role in place: the user's live session sees the "
+      "new role at once (no new password or authenticator), the list shows it, each change is audited; an unknown user → "
+      "404; demoting the last active admin is refused (400) and nothing changes",
+      r131a.status_code == 200 and role_live == "admin" and lst131 == "admin" and r131b.status_code == 200
+      and role_back == "viewer" and r131c.status_code == 404 and aud131[-2:] == ["ravi → admin", "ravi → viewer"]
+      and len(admins131) >= 1 and last131.status_code == 400 and "last active admin" in last131.text and still131 == "admin",
+      (r131a.text, role_live, lst131, r131b.text, role_back, r131c.status_code, aud131[-2:], admins131, last131.text, still131))
+
 
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")

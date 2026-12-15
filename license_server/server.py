@@ -17,7 +17,7 @@ Endpoints:
   POST /admin/set_min_version set the lowest app version considered current
 GET  /admin/portal/users     Fleet Monitor portal accounts + pending links   ── PORTAL_USERS_ADMIN_20261127 ──
 POST /admin/portal/invite    {username, role} → one-time setup link (no password here)
-POST /admin/portal/action    {username, action: reset|disable|enable|unlock|remove|cancel_invite}
+POST /admin/portal/action    {username, action: reset|disable|enable|unlock|remove|cancel_invite|make_admin|make_viewer}   ── PORTAL_ROLE_20261215 ──
 GET  /admin/portal/fleet     each licence's Fleet Monitor status                ── FLEET_FROM_LICENSE_ADMIN_20261127 ──
 POST /admin/portal/fleet     {key, ONE of membership: in|out | relay: bool | enabled: bool} for a machine that has reported
                              (── NO_PREAPPROVE_20261128 ── no pre-approval; ── FLEET_ADMIN_IN_LICENSE_20261130 ── the portal has no admin controls)

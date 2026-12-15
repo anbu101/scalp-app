@@ -24,7 +24,8 @@ from typing import Any, Dict, Optional, Tuple
 
 MONITOR_URL = os.environ.get("LICSRV_MONITOR_URL", "http://127.0.0.1:9200")
 TOKEN_FILE = Path(os.environ.get("LICSRV_MONITOR_TOKEN", "/opt/scalp-monitor/secrets/internal_token.txt"))
-ACTIONS = ("reset", "disable", "enable", "unlock", "remove", "cancel_invite")
+ACTIONS = ("reset", "disable", "enable", "unlock", "remove", "cancel_invite",
+           "make_admin", "make_viewer")   # ── PORTAL_ROLE_20261215 ── role in place (TD-229)
 
 
 def _token() -> Optional[str]:

@@ -824,6 +824,8 @@ async function loadPortalUsers() {
       const acts = [puBtn("Reset", u.username, "reset")];
       if (u.status === "locked") acts.push(puBtn("Unlock", u.username, "unlock"));
       acts.push(u.disabled ? puBtn("Enable", u.username, "enable") : puBtn("Disable", u.username, "disable"));
+      acts.push(u.role === "admin" ? puBtn("Make viewer", u.username, "make_viewer")      // ── PORTAL_ROLE_20261215 ──
+                                   : puBtn("Make admin", u.username, "make_admin"));
       acts.push(puBtn("Remove", u.username, "remove", "danger"));
       rows.push(`<tr><td class="mono">${esc(u.username)}</td>
         <td>${u.role === "admin" ? puBadge("b-admin", "ADMIN") : "viewer"}</td>
@@ -869,7 +871,9 @@ async function portalAction(user, action) {
   const ask = { remove: `Remove ${user}'s portal account? They are signed out at once.`,
                 disable: `Disable ${user}? They are signed out at once and cannot sign in until enabled.`,
                 reset: `Make a reset link for ${user}? Their current password and authenticator keep working until they use it.`,
-                cancel_invite: `Cancel the invite for ${user}? The link stops working.` }[action];
+                cancel_invite: `Cancel the invite for ${user}? The link stops working.`,
+                make_admin: `Make ${user} an admin? They can then pause / resume installs and use the support door. Their sign-in stays.`,   // ── PORTAL_ROLE_20261215 ──
+                make_viewer: `Make ${user} a viewer? They keep their sign-in but lose admin actions at once.` }[action];
   if (ask && !confirm(ask)) return;
   try {
     const d = await call("/admin/portal/action", { username: user, action });

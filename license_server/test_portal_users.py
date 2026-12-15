@@ -5,6 +5,7 @@
 # ── FLEET_FROM_LICENSE_ADMIN_20261127 ── TC-LICPU-0010…0011
 # ── NO_PREAPPROVE_20261128 ── TC-LICPU-0012
 # ── FLEET_ADMIN_IN_LICENSE_20261130 ── TC-LICPU-0013
+# ── PORTAL_ROLE_20261215 ── TC-LICPU-0014
 # The License Admin page manages Fleet Monitor portal accounts: the license
 # server forwards /admin/portal/* to the monitor's internal API with its token.
 # A fake monitor (http.server on a free port) records what it receives.
@@ -157,6 +158,18 @@ check("TC-LICPU-0013 License Admin sends the channel switch and Pause / Resume t
       and all(t in (HERE / "admin_ui.html").read_text() for t in ("fleetSwitch(", "Stop sending to ", "Pause sending",
                                                                   "Resume sending", "Don't add", "fleetChannel")),
       (rel, ena, both, none_, SEEN[n1:]))
+
+# ── PORTAL_ROLE_20261215 ── (TD-229) Make admin / Make viewer
+n2 = len(SEEN)
+mk = [status_of(lambda a=a: server.admin_portal_action(server.PortalActionRequest(username="Dhivakar_Arunachalam", action=a),
+                                                       x_admin_secret=A)) for a in ("make_admin", "make_viewer")]
+ui14 = (HERE / "admin_ui.html").read_text()
+check("TC-LICPU-0014 License Admin forwards Make admin / Make viewer to the monitor (/internal/users/<name>/make_admin|"
+      "make_viewer); each user row shows the one that applies, and it asks first (TD-229)",
+      [c for c, _ in mk] == [200, 200] and [x["path"] for x in SEEN[n2:]] ==
+      ["/internal/users/dhivakar_arunachalam/make_admin", "/internal/users/dhivakar_arunachalam/make_viewer"]
+      and 'puBtn("Make viewer", u.username, "make_viewer")' in ui14 and 'puBtn("Make admin", u.username, "make_admin")' in ui14
+      and "make_admin: `Make ${user} an admin?" in ui14 and "make_viewer: `Make ${user} a viewer?" in ui14, (mk, SEEN[n2:]))
 mon.shutdown()
 mon.server_close()
 down = status_of(lambda: server.admin_portal_users(x_admin_secret=A))

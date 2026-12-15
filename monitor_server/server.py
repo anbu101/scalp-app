@@ -34,6 +34,7 @@ license server that every app depends on.
   GET  /internal/users                    accounts + pending links
   POST /internal/users/invite             {username, role} → {url, expires}
   POST /internal/users/{name}/{action}    reset | disable | enable | unlock | remove | cancel_invite
+                                         | make_admin | make_viewer   ── PORTAL_ROLE_20261215 ── role in place
   GET  /internal/fleet                    every machine's fleet status by licence key   ── FLEET_FROM_LICENSE_ADMIN_20261127 ──
   POST /internal/fleet/{key}             ONE of {membership: in|out} | {relay: 0|1} | {enabled: 0|1} for a machine that has
                                          reported (── NO_PREAPPROVE_20261128 ── no pre-approval; ── FLEET_ADMIN_IN_LICENSE_20261130 ── relay / enabled)
@@ -516,6 +517,14 @@ def internal_action(request: Request, name: str, action: str):
         if isinstance(out, str):
             return JSONResponse({"ok": False, "error": out}, status_code=400)
         return {"ok": True, **out}
+    # ── PORTAL_ROLE_20261215 ── (TD-229) viewer ↔ admin in place
+    if action in ("make_admin", "make_viewer"):
+        out = accounts.set_role(name, action[len("make_"):], by)
+        if isinstance(out, str):
+            return JSONResponse({"ok": False, "error": out}, status_code=400)
+        if not out:
+            return JSONResponse({"ok": False, "error": f"nothing to {action} for {name}"}, status_code=404)
+        return {"ok": True}
     fn = {"disable": lambda: accounts.set_disabled(name, True, by),
           "enable": lambda: accounts.set_disabled(name, False, by),
           "unlock": lambda: accounts.unlock(name, by),
