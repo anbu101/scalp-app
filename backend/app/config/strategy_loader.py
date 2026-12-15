@@ -884,7 +884,7 @@ DEFAULT_STRATEGY_CONFIGS = {
     "TMA_V2": {
         "trade_execution_mode": "PAPER",
         "trade_mode": "POSITIONAL",        # INTRADAY | POSITIONAL
-        "cut_neg_mtm_eod": False,          # frozen study: carry all
+        "cut_neg_mtm_eod": True,           # ── TMA2_CUT_DEFAULT_20261215 ── Bible Ed 1: carry winners, cut losers (was False: carry all)
         "session_start": "09:15",
         "session_end":   "15:10",          # ── TMA2_DEFAULTS_TR_20261211 ── was 15:00 (L)
         "exit_time":     "15:15",

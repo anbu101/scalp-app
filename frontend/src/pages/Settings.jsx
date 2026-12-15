@@ -178,7 +178,7 @@ const DEFAULT_TMA_CONFIG = {
 const DEFAULT_TMA2_CONFIG = {
   trade_execution_mode: "PAPER",
   trade_mode: "POSITIONAL",
-  cut_neg_mtm_eod: false,
+  cut_neg_mtm_eod: true,   // ── TMA2_CUT_DEFAULT_20261215 ── carry winners, cut losers (Bible Ed 1)
   session_start: "09:15",
   session_end: "15:10",   // ── TMA2_DEFAULTS_TR_20261211 ── Bible Ed 1 setup is the default (was 15:00, TP ₹10, hedge ₹5, rules off)
   exit_time: "15:25",

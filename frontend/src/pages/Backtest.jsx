@@ -1640,7 +1640,7 @@ export default function Backtest() {
   const [tma2EntryFill, setTma2EntryFill] = useState(tma2Saved.entryFill ?? "NEXT_CLOSE");   // ── TMA2_ENTRY_FILL_20261109 ──
   const [tma2DteMult, setTma2DteMult] = useState(tma2Saved.dteMult ?? "");   // ── TMA2_DTE_LOTS_20260922 ──
   const [tma2TradeMode, setTma2TradeMode] = useState(tma2Saved.tradeMode ?? "INTRADAY");   // ── POSITIONAL ──
-  const [tma2MtmCut, setTma2MtmCut] = useState(tma2Saved.mtmCut ?? false);   // ── NEG_MTM_EOD_CUT ──
+  const [tma2MtmCut, setTma2MtmCut] = useState(tma2Saved.mtmCut ?? true);   // ── NEG_MTM_EOD_CUT ── ── TMA2_CUT_DEFAULT_20261215 ── ON unless saved
   const [tma2Rules, setTma2Rules] = useState({ ...TMA2_TREND_RULES_SUGGESTED, ...(tma2Saved.rules || {}) });   // ── TMA2_DEFAULTS_TR_20261211 ── first run: Suggested   // ── TMA2_TREND_RULES_20261211 ──
   const [tma2Kick, setTma2Kick] = useState({ enabled: true, premium_max: 120, ...(tma2Saved.kick || {}) });   // ── TMA2_WEEKEND_KICKER_20261214 ── (TD-216)
   const [tma2SessStart, setTma2SessStart] = useState(tma2Saved.sessStart ?? "09:15");
