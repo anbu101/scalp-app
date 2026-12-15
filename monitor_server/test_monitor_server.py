@@ -14,6 +14,7 @@
 #                                        ── FLEET_FROM_LICENSE_ADMIN_20261127 ── TC-MONSRV-0071…0073
 #                                        ── FLEET_MTM_AND_SUMMARY_20261127 ── 0019/0047/0053 reworded (MTM; booked-first summary), 0074
 #                                        ── FLEET_DAY_RANGE_20261215 ── (TD-239, DEF-180) TC-MONSRV-0133…0134
+#                                        ── FLEET_DAY_MACHINES_20261215 ── (TD-240) TC-MONSRV-0135
 #
 # The Fleet Monitor service end to end: the real FastAPI app under uvicorn on
 # a free local port (no Starlette TestClient), a throw-away monitor.db and a
@@ -1802,6 +1803,26 @@ check("TC-MONSRV-0134 Trades are listed newest entry first (the In column), a tr
       od == ["B2", "B1", "C1", "A1", "D1"]
       and tp.find(">B2<") < tp.find(">B1<") < tp.find(">C1<") < tp.find(">A1<") < tp.find(">D1<") and tp.find(">B2<") > 0
       and "Newest entry first" in tp, (od, tp[-1500:]))
+
+
+# ── FLEET_DAY_MACHINES_20261215 ── (TD-240) Day summary: pick machines (several), none ticked = all
+m1 = admin.get("/day?from=2026-10-05&to=2026-10-08&device=RGB")
+m2 = admin.get("/day?from=2026-10-05&to=2026-10-08&device=RGA&device=RGB")
+m3 = admin.get("/day?day=2026-10-06&device=RGA")
+m4 = admin.get("/day?from=2026-10-05&to=2026-10-08&device=NOPE")
+check("TC-MONSRV-0135 Day summary machine filter: a tick box per machine; one ticked shows only that machine's card and "
+      "totals; several ticked add up those; works for one day too; the ticks stay ticked and the quick picks keep them; "
+      "an unknown machine is ignored (all shown)",
+      m1.status_code == 200 and "<h3>Range B</h3>" in m1.text and "<h3>Range A</h3>" not in m1.text
+      and "+₹2,000" in m1.text and "+₹2,900" not in m1.text and 'value="RGB" checked' in m1.text
+      and 'value="RGA" checked' not in m1.text and 'type="checkbox" name="device" value="RGA"' in m1.text
+      and "device=RGB" in m1.text[m1.text.find(">Show<"):m1.text.find("</form>", m1.text.find(">Show<"))]
+      and "<h3>Range A</h3>" in m2.text and "<h3>Range B</h3>" in m2.text and "+₹2,900" in m2.text
+      and 'value="RGA" checked' in m2.text and 'value="RGB" checked' in m2.text
+      and m3.status_code == 200 and "<h3>Range A</h3>" in m3.text and "<h3>Range B</h3>" not in m3.text
+      and "Open P&amp;L (not booked)" in m3.text and 'value="RGA" checked' in m3.text
+      and m4.status_code == 200 and "+₹2,900" in m4.text,
+      (m1.text[-2500:], m3.text[:300]))
 
 
 uv.should_exit = True

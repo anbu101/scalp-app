@@ -1437,11 +1437,12 @@ def timeline_page(user, devs, rows, day, device, badge: int = 0, partial: bool =
     return layout("Timeline", '<h1>Timeline</h1>' + filt + table, user, "/timeline", live=live, badge=badge, partial=partial)
 
 
-def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = False, live: bool = False) -> str:
+def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = False, live: bool = False,
+             picked=()) -> str:   # ── FLEET_DAY_MACHINES_20261215 ── picked: the machines ticked (none = all)
     """── FLEET_MTM_AND_SUMMARY_20261127 ── the app's Daily Summary: BOOKED (realised) P&L first, then charges and
     net after charges; open legs and their unrealised P&L shown apart, never as the day's result."""
     labels = {d["key"]: d["label"] for d in devs}
-    filt = _day_filters(day, day)   # ── FLEET_DAY_RANGE_20261215 ── From / To: pick a period
+    filt = _day_filters(day, day, devs, picked)   # ── FLEET_DAY_RANGE_20261215 ── From / To  ── FLEET_DAY_MACHINES_20261215 ── machines
     cards, fleet_r, fleet_n = [], 0.0, 0.0
     for s in sorted(sums, key=lambda x: labels.get(x["device_key"], "")):
         t = s["totals"] or {}
@@ -1476,16 +1477,20 @@ def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = Fals
 
 
 # ── FLEET_DAY_RANGE_20261215 ── (TD-239) the Day summary for a period
-def _day_filters(d_from: str, d_to: str) -> str:
-    """From / To and quick picks (today, this week from Monday, this month, last 30 days)."""
+def _day_filters(d_from: str, d_to: str, devs=(), picked=()) -> str:
+    """From / To, a tick box per machine (none ticked = all; several may be) and quick picks (today, this week
+    from Monday, this month, last 30 days) that keep the ticks. ── FLEET_DAY_MACHINES_20261215 ── (TD-240) machines"""
     from datetime import timedelta
     t = datetime.strptime(now_ist_day(), "%Y-%m-%d")
     picks = (("Today", t, t), ("This week", t - timedelta(days=t.weekday()), t),
              ("This month", t.replace(day=1), t), ("Last 30 days", t - timedelta(days=29), t))
-    links = "".join(f'<a href="/day?{urlencode({"from": a.strftime("%Y-%m-%d"), "to": b.strftime("%Y-%m-%d")})}">{n}</a>'
-                       for n, a, b in picks)
+    keep = [("device", k) for k in picked]
+    links = "".join(f'<a href="/day?{urlencode([("from", a.strftime("%Y-%m-%d")), ("to", b.strftime("%Y-%m-%d"))] + keep)}">{n}</a>'
+                    for n, a, b in picks)
+    boxes = "".join(f'<label class="chk"><input type="checkbox" name="device" value="{e(d["key"])}"'
+                    f'{" checked" if d["key"] in picked else ""}> {e(d["label"])}</label>' for d in devs)
     return (f'<form class="filters" method="get"><label>From<input type="date" name="from" value="{e(d_from)}"></label>'
-            f'<label>To<input type="date" name="to" value="{e(d_to)}"></label>'
+            f'<label>To<input type="date" name="to" value="{e(d_to)}"></label>{boxes}'
             f'<button class="p">Show</button>{links}</form>')
 
 
@@ -1497,7 +1502,7 @@ def _f(v: Any) -> float:
 
 
 def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, partial: bool = False,
-                   live: bool = False) -> str:
+                   live: bool = False, picked=()) -> str:   # ── FLEET_DAY_MACHINES_20261215 ──
     """Booked (realised) P&L, charges and closed trades added up over the days from d_from to d_to, from each
     machine's last snapshot of each day (the app's Daily Summary): fleet totals, a card per machine with its
     strategies, and one row per day. Open legs are a single day's matter: pick a day to see them."""
@@ -1554,7 +1559,7 @@ def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, parti
               f'<tr><td><b>Total</b></td><td></td><td class="r"><b>{sum(d["n"] for d in per_day.values())}</b></td>'
               f'<td class="r">{money(fleet_r)}</td><td class="r">{money(-fleet_ch)}</td>'
               f'<td class="r">{money(fleet_r - fleet_ch)}</td></tr></table></div></div>' if day_rows else "")
-    body = ('<h1>Day summary</h1>' + _day_filters(d_from, d_to)
+    body = ('<h1>Day summary</h1>' + _day_filters(d_from, d_to, devs, picked)   # ── FLEET_DAY_MACHINES_20261215 ──
             + f'<p class="muted">{e(d_from)} to {e(d_to)} · {len(per_day)} day(s) with a summary</p>'
             + f'<div class="kgrid">{_kpi("Fleet booked (LIVE)", money(fleet_r), "before charges")}'
             f'{_kpi("After charges", money(fleet_r - fleet_ch))}{_kpi("Machines reporting", str(len(per_dev)))}</div>'

@@ -1031,13 +1031,23 @@ def day_summary(request: Request, day: str = ""):
         d_from, d_to = d_to, d_from
     if (datetime.strptime(d_to, "%Y-%m-%d") - datetime.strptime(d_from, "%Y-%m-%d")).days > 365:
         d_from = (datetime.strptime(d_to, "%Y-%m-%d") - timedelta(days=365)).strftime("%Y-%m-%d")
+    # ── FLEET_DAY_MACHINES_20261215 ── (TD-240) ?device=KEY, repeated: only those machines (none ticked = all)
+    devs = store.devices()
+    known = {d["key"] for d in devs}
+    pick = [k for k in dict.fromkeys(x[:64] for x in q.getlist("device")) if k in known]
+
+    def only(rows):
+        return [r for r in rows if r["device_key"] in pick] if pick else rows
+
+    def only_c(c):
+        return {k: v for k, v in c.items() if k in pick} if pick else c
     if d_from != d_to:
-        return pages.day_range_page(u, store.devices(), store.day_summaries_between(d_from, d_to),
-                                    store.event_counts(d_from, d_to), d_from, d_to, badge=_badge(),
-                                    partial=_partial(request), live=d_to == today)
+        return pages.day_range_page(u, devs, only(store.day_summaries_between(d_from, d_to)),
+                                    only_c(store.event_counts(d_from, d_to)), d_from, d_to, badge=_badge(),
+                                    partial=_partial(request), live=d_to == today, picked=pick)
     day = d_from
-    return pages.day_page(u, store.devices(), store.day_summaries(day), store.event_counts(day), day,
-                          badge=_badge(), partial=_partial(request), live=day == today)
+    return pages.day_page(u, devs, only(store.day_summaries(day)), only_c(store.event_counts(day)), day,
+                          badge=_badge(), partial=_partial(request), live=day == today, picked=pick)
 
 
 # ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) POST /devices/{key}/membership | relay | enabled removed: the portal has no admin controls.
