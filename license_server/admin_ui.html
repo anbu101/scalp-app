@@ -279,6 +279,10 @@
     <input id="fNotes" style="width:100%" placeholder="optional">
     <!-- ── VPS_ONBOARD_20261215 ── (TD-231) the VPS box: unticked = the licence and a welcome sheet only -->
     <div class="vpsBox" id="fVpsWrap">
+      <!-- ── ONBOARD_NAMES_20261215 ── the welcome sheet's support contact: typed for the first user, prefilled after -->
+      <label>Support contact on the welcome sheet</label>
+      <input id="fContact" style="width:100%" placeholder="e.g. Anbu · Telegram @anbu · +91 …">
+      <div class="vpsNote" style="margin-top:2px">Kept for the next user; change it here any time.</div>
       <label class="tick"><input type="checkbox" id="fVps" onchange="onbToggle()"> Set up a VPS for this user</label>
       <div id="fVpsBox" style="display:none">
         <div id="fVpsSetup"></div>
@@ -811,7 +815,9 @@ async function submitForm() {
       /* ── VPS_ONBOARD_20261215 ── one call: the licence, then the setup run (VPS steps only when the box is ticked) */
       const vps = onbVpsBody(errEl, strategies, body);
       if (vps === undefined) return;
-      const d = await call("/admin/onboard/start", {license: body, vps});
+      const support_contact = document.getElementById("fContact").value.trim();   /* ── ONBOARD_NAMES_20261215 ── */
+      if (!support_contact) { errEl.textContent = "Enter the support contact for the welcome sheet (it is kept for the next user)."; return; }
+      const d = await call("/admin/onboard/start", {license: body, vps, support_contact});
       document.getElementById("newKey").textContent = d.license.key;
       document.getElementById("keyResult").style.display = "";
       document.getElementById("formGo").style.display = "none";
@@ -843,13 +849,19 @@ let onbSetup = null, onbJobs = {}, onbKey = null, onbTimer = null, onbState = nu
 const ONB_STEPS = [["license","Licence"],["ts_key","Tailscale key"],["install","Install"],["fleet","Fleet Monitor"],
   ["strategies","Starting strategies"],["ts_settings","Tailscale settings"],["checks","Checks"],["welcome","Welcome sheet"]];
 const ONB_IC = {done:"✓", running:"⏳", failed:"✗", skipped:"–", pending:"·"};
-function onbHost(label) {
-  const first = String(label || "").trim().split(/[\s,\-–/|(]+/)[0] || "";
-  const w = first.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 20);
-  return w ? "scalp-" + w : "";
+function onbHost(label) {   /* ── ONBOARD_NAMES_20261215 ── as hostname_for: scalp-ravi, taken → scalp-ravi-k, then scalp-ravi-2 … */
+  const words = String(label || "").trim().split(/[\s,\-–/|(]+/).map(w => w.toLowerCase().replace(/[^a-z0-9]+/g, "")).filter(Boolean);
+  if (!words.length) return "";
+  const base = "scalp-" + words[0].slice(0, 20);
+  const taken = new Set(((onbSetup && onbSetup.taken_hostnames) || []).map(s => String(s).toLowerCase()));
+  const tries = [base].concat(words.length > 1 ? [base + "-" + words[1][0]] : []);
+  for (let n = 2; n < 100; n++) tries.push(base + "-" + n);
+  return tries.find(h => !taken.has(h)) || base;
 }
 async function onbLoadSetup() {
   try { onbSetup = await call("/admin/onboard/setup"); } catch (e) { onbSetup = null; }
+  const c = document.getElementById("fContact");   /* ── ONBOARD_NAMES_20261215 ── prefilled from the last user */
+  if (c && !c.value && onbSetup) c.value = onbSetup.support_contact || "";
   onbRenderSetup();
 }
 function onbRenderSetup() {
@@ -863,9 +875,6 @@ function onbRenderSetup() {
       <div class="vpsRow"><input id="fTsKey" type="password" class="mono" placeholder="tskey-api-…">
       <button class="small" type="button" onclick="onbSaveTsKey()">Save key</button></div></div>`;
   }
-  h += `<div class="vpsNote">Support contact on welcome sheets</div><div class="vpsRow">
-    <input id="fContact" value="${esc(onbSetup.support_contact || "")}" placeholder="e.g. Anbu, Telegram @…">
-    <button class="small" type="button" onclick="onbSaveContact()">Save</button></div>`;
   box.innerHTML = h;
 }
 async function onbSaveTsKey() {
@@ -874,15 +883,11 @@ async function onbSaveTsKey() {
   catch (e) { toast("Tailscale key: " + e.message); }
   onbLoadSetup();
 }
-async function onbSaveContact() {
-  try { await call("/admin/onboard/support_contact", {value: document.getElementById("fContact").value.trim()}); toast("Saved ✓"); }
-  catch (e) { toast("Contact: " + e.message); }
-}
 function onbReset() {
   document.getElementById("fVpsWrap").style.display = "";
   document.getElementById("fVps").checked = false;
   document.getElementById("fVpsBox").style.display = "none";
-  for (const id of ["fVpsIp", "fVpsHost", "fVpsEmail"]) document.getElementById(id).value = "";
+  for (const id of ["fVpsIp", "fVpsHost", "fVpsEmail", "fContact"]) document.getElementById(id).value = "";
   document.getElementById("fVpsLive").checked = false;
   document.getElementById("fVpsTest").textContent = "";
   onbLoadSetup();

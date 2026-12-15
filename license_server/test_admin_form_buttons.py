@@ -60,6 +60,7 @@ __FUNCS__
   const out = {};
   openCreate();
   document.getElementById("fLabel").value = "New user";
+  document.getElementById("fContact").value = "Anbu";   // ── ONBOARD_NAMES_20261215 ── the welcome sheet contact
   await submitForm();
   out.afterCreate = {go: el("formGo").style.display, key: el("keyResult").style.display};
   openEdit("SCLP-TEST-0001");

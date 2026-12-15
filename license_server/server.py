@@ -803,6 +803,7 @@ _ONB_KEY = re.compile(r"^[A-Z0-9-]{4,64}$")
 class OnboardStart(StrictModel):
     license: CreateRequest
     vps: dict | None = None
+    support_contact: str | None = Field(default=None, max_length=200)   # ── ONBOARD_NAMES_20261215 ── welcome sheet; kept for the next user
 
 
 class OnboardIp(StrictModel):
@@ -870,6 +871,15 @@ def admin_onboard_start(req: OnboardStart, x_admin_secret: str | None = Header(d
             raise HTTPException(400, str(e))
         if not onboard.ts_api_key():
             raise HTTPException(400, "no Tailscale API key on the droplet yet — paste one in the VPS box first")
+        try:   # ── ONBOARD_NAMES_20261215 ──
+            onboard.check_name_free(vps["hostname"], req.license.label)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    contact = (req.support_contact or "").strip()   # ── ONBOARD_NAMES_20261215 ── entered once, prefilled after
+    if not contact and not str(db.get_setting("onboard_support_contact", "") or "").strip():
+        raise HTTPException(400, "enter the support contact for the welcome sheet (it is kept for the next user)")
+    if contact:
+        db.set_setting("onboard_support_contact", contact)
     out = admin_create(req.license, x_admin_secret)
     st = onboard.start(out["license"], vps)
     return {"status": "ok", "license": out["license"], "job": st}

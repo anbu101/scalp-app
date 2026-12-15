@@ -1,5 +1,6 @@
 # license_server/test_onboard.py
 # ── VPS_ONBOARD_20261215 ── (TD-231) TC-LICONB-0001…0014
+# ── ONBOARD_NAMES_20261215 ── server names never clash, support contact typed once: TC-LICONB-0018…0021
 # "+ New user" on the License Admin page: the licence plus, optionally, a VPS the droplet sets up step by step
 # (onboard.py). Everything outside this process is faked: the Tailscale API and the Fleet Monitor are local
 # http.servers that record what they receive, ssh is a small script that answers like the installer and the
@@ -42,6 +43,7 @@ def check(n, c, d=""):
 
 # ── fakes: Tailscale API, Fleet Monitor, ssh ─────────────────────────
 TS_SEEN, MON_SEEN = [], []
+TS_JOINED = []   # ONBOARD_NAMES: machines appear on the fake tailnet only once an auth key was made
 MON_STATE = {"fail_path": None, "reported": True}
 INV = [0]
 
@@ -65,10 +67,11 @@ class TS(BaseHTTPRequestHandler):
         TS_SEEN.append({"method": method, "path": self.path, "auth": self.headers.get("authorization"), "body": body})
         p = self.path
         if method == "POST" and p == "/api/v2/tailnet/-/keys":
+            TS_JOINED.append(1)
             return _reply(self, 200, {"id": "k1", "key": f"tskey-auth-ONE{len(TS_SEEN)}"})
         if method == "GET" and p == "/api/v2/tailnet/-/devices":
             return _reply(self, 200, {"devices": [{"id": "d-legacy", "nodeId": "n1", "hostname": "scalp-ravi",
-                                                   "name": "scalp-ravi.tail1234.ts.net."}]})
+                                                   "name": "scalp-ravi.tail1234.ts.net."}] if TS_JOINED else []})
         if method == "POST" and p == "/api/v2/device/n1/key":
             return _reply(self, 200, {})
         if method == "POST" and p == "/api/v2/device/n1/device-invites":
@@ -259,6 +262,13 @@ check("TC-LICONB-0003 without the admin secret → 401; with a VPS but no Tailsc
       s_noauth[0] == 401 and s_nots[0] == 400 and "Tailscale API key" in str(s_nots[1]) and s_bad[0] == 400 and n1 == n0,
       (s_noauth, s_nots, s_bad, n0, n1))
 
+# ── 0018 support contact typed for the first user ────────────────────
+n0 = len(db.list_licenses())
+s_noc = status_of(lambda: server.admin_onboard_start(server.OnboardStart(license=lic_req(label="Zed"), vps=None), A))
+check("TC-LICONB-0018 the first New user with no support contact typed (and none kept) is refused with a sentence and "
+      "creates no licence",
+      s_noc[0] == 400 and "support contact" in str(s_noc[1]) and len(db.list_licenses()) == n0, (s_noc,))
+
 # ── 0004 the Tailscale key is write-only ───────────────────────────
 s_badkey = status_of(lambda: server.admin_onboard_ts_key(server.OnboardText(value="not-a-key"), A))
 s_key = status_of(lambda: server.admin_onboard_ts_key(server.OnboardText(value="tskey-api-TESTKEY1234567890"), A))
@@ -349,6 +359,33 @@ check("TC-LICONB-0011 with the VPS box unticked the form does what it did before
       and "STRATEGIES ON YOUR LICENCE\n- IC_V4\n- VET_V1" in st2["welcome"]["text"] and "—" not in st2["welcome"]["text"],
       (st2["steps"], st2["welcome"]["text"]))
 
+# ── 0019 contact kept for the next user ────────────────────────────────
+o19 = server.admin_onboard_start(server.OnboardStart(license=lic_req(label="Meena", email=""), vps=None,
+                                                     support_contact="  Anbu · Telegram @anbu_support  "), A)
+st19 = wait(o19["license"]["key"])
+o19b = server.admin_onboard_start(server.OnboardStart(license=lic_req(label="Gopal", email=""), vps=None), A)
+st19b = wait(o19b["license"]["key"])
+check("TC-LICONB-0019 a support contact typed in the form goes on that user's welcome sheet and is kept: the next user "
+      "without one gets the same contact, and the form's setup answer prefills it",
+      "Support: Anbu · Telegram @anbu_support" in st19["welcome"]["text"]
+      and "Support: Anbu · Telegram @anbu_support" in st19b["welcome"]["text"]
+      and server.admin_onboard_setup(A)["support_contact"] == "Anbu · Telegram @anbu_support",
+      (st19["welcome"]["text"][-120:], st19b["welcome"]["text"][-120:]))
+
+# ── 0020 server names never clash ───────────────────────────────────
+n0 = len(db.list_licenses())
+s_clash = status_of(lambda: server.admin_onboard_start(server.OnboardStart(license=lic_req(label="Ravi Kumar"), vps=VPS), A))
+taken = server.admin_onboard_setup(A)["taken_hostnames"]
+check("TC-LICONB-0020 server names: scalp-<first name>, and when that is taken the next word's initial, then a number; a "
+      "name already on the tailnet or used by another setup is refused with a free one to use, before any licence is made; "
+      "the form's setup answer lists the names in use",
+      onboard.hostname_for("Ravi Kumar", {"scalp-ravi"}) == "scalp-ravi-k"
+      and onboard.hostname_for("Ravi", {"scalp-ravi"}) == "scalp-ravi-2"
+      and onboard.hostname_for("Ravi Kumar", {"scalp-ravi", "scalp-ravi-k"}) == "scalp-ravi-2"
+      and onboard.hostname_for("Ravi Kumar", set()) == "scalp-ravi"
+      and s_clash[0] == 400 and "scalp-ravi is already used" in str(s_clash[1]) and "use scalp-ravi-k" in str(s_clash[1])
+      and len(db.list_licenses()) == n0 and "scalp-ravi" in taken, (s_clash, taken))
+
 # ── 0012 a failed step stops the run; Retry step resumes there ────────
 (TMP / "ssh_mode").write_text("install_fail")
 o3 = server.admin_onboard_start(server.OnboardStart(license=lic_req(label="Kumar"), vps={**VPS, "hostname": "scalp-kumar"}), A)
@@ -431,6 +468,9 @@ let onbSetup = {tailscale_key_present: true};
 __F__
 const out = {};
 out.hosts = [onbHost("Ravi - cousin"), onbHost("  Priya K."), onbHost("")];
+onbSetup.taken_hostnames = ["scalp-ravi", "SCALP-PRIYA"];
+out.taken = [onbHost("Ravi Kumar"), onbHost("Priya"), onbHost("Arun")];
+delete onbSetup.taken_hostnames;
 const err = {textContent: ""};
 out.none = onbVpsBody(err, [], {});
 el("fVps").checked = true; el("fVpsIp").value = "203.0.113.10"; el("fVpsHost").value = "scalp-ravi"; el("fVpsEmail").value = "r@x.io";
@@ -455,8 +495,15 @@ console.log(JSON.stringify(out));
               "ip": "203.0.113.10", "hostname": "scalp-ravi", "share_email": "r@x.io", "confirm_live": True,
               "strategies": {"IC_V4": {"mode": "LIVE", "lots": 2}, "VET_V1": {"mode": "PAPER", "lots": None}}},
           (o, r.stderr[-400:]))
+    check("TC-LICONB-0021 in the page: the suggested server name skips names in use the same way (scalp-ravi taken → "
+          "scalp-ravi-k; scalp-priya taken → scalp-priya-2); the support contact field sits in the New user form, is "
+          "prefilled from the last user, and Create sends it (an empty one is refused in the form)",
+          o.get("taken") == ["scalp-ravi-k", "scalp-priya-2", "scalp-arun"]
+          and all(x in HTML for x in ('id="fContact"', "onbSetup.support_contact", "{license: body, vps, support_contact}",
+                                      "Enter the support contact for the welcome sheet"))
+          and "onbSaveContact" not in HTML, o)
 else:
-    print("  SKIP  TC-LICONB-0016 (node not installed)")
+    print("  SKIP  TC-LICONB-0016 / 0021 (node not installed)")
 
 # ── 0017 deploy ships the module ─────────────────────────────────────
 dep = (HERE / "deploy-license-server.command").read_text()

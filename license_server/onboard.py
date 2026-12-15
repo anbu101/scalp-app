@@ -103,11 +103,48 @@ def _now() -> float:
 
 
 # ── validation ────────────────────────────────────────────────────────
-def hostname_for(label: str) -> str:
-    """scalp-<first word of the label>, lowercase, letters/digits/hyphens."""
-    first = re.split(r"[\s,\-–/|(]+", (label or "").strip())[0] if (label or "").strip() else ""
-    first = re.sub(r"[^a-z0-9]+", "", first.lower())[:20]
-    return f"scalp-{first}" if first else ""
+def hostname_for(label: str, taken: Any = ()) -> str:
+    """scalp-<first word of the label>, lowercase, letters/digits/hyphens. ── ONBOARD_NAMES_20261215 ── (Anbu 15 Dec: scalp-<first name>)
+    when that name is taken: + the next word's initial (scalp-ravi-k), then a number (scalp-ravi-2, -3 …)."""
+    words = [re.sub(r"[^a-z0-9]+", "", w.lower()) for w in re.split(r"[\s,\-–/|(]+", (label or "").strip())]
+    words = [w for w in words if w]
+    if not words:
+        return ""
+    base = f"scalp-{words[0][:20]}"
+    taken = {str(t).lower() for t in (taken or ())}
+    tries = [base] + ([f"{base}-{words[1][0]}"] if len(words) > 1 else []) + [f"{base}-{n}" for n in range(2, 100)]
+    return next((h for h in tries if h not in taken), base)
+
+
+def ts_device_names() -> set:
+    """── ONBOARD_NAMES_20261215 ── every machine name on the tailnet (raises RuntimeError when Tailscale can't be read)."""
+    out = _ts("GET", f"/tailnet/{TS_TAILNET}/devices")
+    names = set()
+    for d in ((out or {}).get("devices") if isinstance(out, dict) else None) or []:
+        for n in (str(d.get("hostname") or ""), str(d.get("name") or "").split(".")[0]):
+            if n:
+                names.add(n.lower())
+    return names
+
+
+def taken_hostnames(tailnet: bool = True) -> set:
+    """── ONBOARD_NAMES_20261215 ── names a new server can't take: every setup not removed, and (tailnet=True) every machine on the tailnet —
+    Tailscale would quietly call a second scalp-ravi scalp-ravi-1, and the run would then find the OLD machine."""
+    out = {str((st.get("vps") or {}).get("hostname") or "").lower() for st in db.onboard_list()
+           if st.get("vps") and not st.get("removed")} - {""}
+    return out | ts_device_names() if tailnet else out
+
+
+def check_name_free(hostname: str, label: str) -> None:
+    """── ONBOARD_NAMES_20261215 ── refuse a server name already in use, with a free one to use instead."""
+    try:
+        taken = taken_hostnames()
+    except RuntimeError as e:
+        raise ValueError(f"could not read the tailnet's machines to check the server name ({e}) — try again")
+    if hostname in taken:
+        alt = hostname_for(label, taken) or hostname_for(hostname.replace("scalp-", "", 1), taken)
+        raise ValueError(f"the server name {hostname} is already used (a machine on the tailnet or another user's setup) "
+                         f"— use {alt}")
 
 
 def clean_vps(vps: Any, strategies: List[str], max_lots: Optional[int] = None) -> Dict[str, Any]:
@@ -191,7 +228,15 @@ def setup_info() -> Dict[str, Any]:
         pub = f"(could not make the key: {e})"
     return {"ssh_public_key": pub, "tailscale_key_present": bool(ts_api_key()), "tailnet": TS_TAILNET,
             "support_contact": str(db.get_setting("onboard_support_contact", "") or ""),
+            "taken_hostnames": _taken_for_page(),   # ── ONBOARD_NAMES_20261215 ──
             "lots_paths": LOTS_PATHS, "installer_url": INSTALLER_URL}
+
+
+def _taken_for_page() -> List[str]:
+    try:
+        return sorted(taken_hostnames(tailnet=bool(ts_api_key())))
+    except RuntimeError:
+        return sorted(taken_hostnames(tailnet=False))
 
 
 # ── ssh ──────────────────────────────────────────────────────────────
