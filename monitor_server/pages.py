@@ -28,6 +28,7 @@ from store import IST
 import support_labels   # ── SUPPORT_UX2_20261215 ──
 import support_schema   # ── SUPPORT_MIRROR_20261215 ──
 import debug_link       # ── DEBUG_LINK_20261215 ──
+import tg_commands      # ── TG_CHANNEL_20261215 ──
 import known_causes     # ── DEBUG_LINK_20261215 ──
 
 ONLINE_S = 150          # market open: the app checks in every 5 s (v12.0.30+) / 60 s (older); 150 s of slack
@@ -1220,14 +1221,22 @@ def _tg_box(key, csrf, links) -> str:
                    f'<td><form class="inline" method="post" action="/machine/{e(key)}/support/token">{csrf}'
                    f'<input type="hidden" name="action" value="tgunlink"><input type="hidden" name="tg_user_id" value="{e(x["tg_user_id"])}">'
                    '<button class="danger">Unlink</button></form></td></tr>' for x in links)
-    return ('<div class="box mt"><h4>TELEGRAM COMMANDS <span class="muted">/status · /pause · /resume · /exitall in the '
-            'admins\' group</span></h4><div class="pad">'
+    return ('<div class="box mt"><h4>TELEGRAM COMMANDS <span class="muted">in the alerts channel or a private chat with '
+            + e(tg_commands.bot_name()) + '</span></h4><div class="pad">'   # ── TG_CHANNEL_20261215 ──
+            '<table class="small"><tr><td><code>/status</code></td><td>every machine · <code>/status vps</code> one machine</td></tr>'
+            '<tr><td><code>/pause vps</code></td><td>no new entries (open positions keep their stops and exits)</td></tr>'
+            '<tr><td><code>/resume vps</code></td><td>new entries again</td></tr>'
+            '<tr><td><code>/exitall vps</code></td><td>KILL every LIVE strategy: close all, check flat, switch to PAPER</td></tr>'
+            '<tr><td><code>/help</code></td><td>this list, in Telegram</td></tr></table>'
+
             + (f'<div class="tbl"><table><tr><th>Your linked Telegram account</th><th>Linked</th><th></th></tr>{rows}</table></div>'
                if rows else '<p class="muted">No Telegram account is linked to you yet.</p>')
             + f'<form class="filters keep" method="post" action="/machine/{e(key)}/support/token">{csrf}'
             '<input type="hidden" name="action" value="tglink"><button class="btn">Get a link code</button></form>'
-            '<p class="muted small">Send <code>/link CODE</code> in the admins\' group within 10 minutes. Only linked admins are '
-            'obeyed; /pause, /resume and /exitall ask first with a button only you can press.</p></div></div>')
+            '<p class="muted small">Send <code>/link CODE</code> to ' + e(tg_commands.bot_name()) + ' in a private chat within '
+            '10 minutes. Only portal admins linked to Telegram are obeyed; /pause, /resume and /exitall ask first with a Yes '
+            'button only a linked admin can press. In the private chat, type <code>/</code> to pick a command from the menu.</p>'
+            '</div></div>')
 
 
 def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: float, badge: int = 0,
@@ -1262,7 +1271,9 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
         notes += f'<div class="warnbox bad">✗ {e(error)}</div>'
     if link_code:   # ── TG_COMMANDS_20261215 ──
         notes += ('<div class="warnbox ok">Your Telegram link code — 10 minutes, once:<div class="tok">' + e(link_code)
-                  + '</div><span class="muted">In the admins\' Telegram group send: <code>/link ' + e(link_code) + '</code></span></div>')
+                  + '</div><span class="muted">Send it to ' + e(tg_commands.bot_name()) + ' in a <b>private chat</b> (open the bot, '
+                  'press Start): <code>/link ' + e(link_code) + '</code> — never in the channel or a group, where others '
+                  'could use it.</span></div>')   # ── TG_CHANNEL_20261215 ──
     if new_token:
         notes += ('<div class="warnbox ok">Your new support token — shown once, copy it now:<div class="tok">' + e(new_token)
                   + '</div><span class="muted">On your Mac: <code>scalp-support token save ' + e(new_token) + '</code></span></div>')

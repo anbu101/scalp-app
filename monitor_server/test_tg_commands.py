@@ -1,6 +1,7 @@
-# monitor_server/test_tg_commands.py — ── TG_COMMANDS_20261215 ── (TD-236) TC-TGCMD-0001..0011
+# monitor_server/test_tg_commands.py — ── TG_COMMANDS_20261215 ── (TD-236) TC-TGCMD-0001..0014
 # Telegram commands in the admins' group: /link, /status, /pause, /resume, /exitall with a confirm button, sent to
-# the machine through the support door. Fake Telegram (no network), throw-away databases.
+# the machine through the support door. ── TG_CHANNEL_20261215 ── (DEF-178) also a CHANNEL (posts without a sender)
+# and a private chat; /link only in a private chat; the '/' menu. Fake Telegram (no network), throw-away databases.
 #   python3 monitor_server/test_tg_commands.py
 import json
 import os
@@ -80,10 +81,21 @@ STRANGER = {"id": 222, "first_name": "Someone"}
 _u = [0]
 
 
-def msg(text, frm=ANBU, chat="-100777", age=0):
+def msg(text, frm=ANBU, chat="-100777", age=0, ctype="supergroup"):
     _u[0] += 1
     return {"update_id": _u[0], "message": {"message_id": 900 + _u[0], "date": int(time.time() - age), "text": text,
-                                             "chat": {"id": int(chat)}, "from": frm}}
+                                             "chat": {"id": int(chat), "type": ctype}, "from": frm}}
+
+
+def dm(text, frm=ANBU):   # a private chat with the bot
+    return msg(text, frm=frm, chat=str(frm["id"]), ctype="private")
+
+
+def post(text, chat="-100777", age=0):   # a channel post: no sender
+    _u[0] += 1
+    return {"update_id": _u[0], "channel_post": {"message_id": 700 + _u[0], "date": int(time.time() - age), "text": text,
+                                                  "chat": {"id": int(chat), "type": "channel", "title": "Market Makers"},
+                                                  "sender_chat": {"id": int(chat)}}}
 
 
 def press(data, frm=ANBU):
@@ -113,11 +125,11 @@ check("TC-TGCMD-0001", ok, "a command from a Telegram account not linked to a po
 # ── TC-TGCMD-0002 linking: the portal gives a code; /link binds; a wrong or used code fails; a viewer cannot link to commands
 code = T.new_link_code("anbu")
 CALLS.clear()
-bad = T.handle_update(msg("/link 00000000"), CFG, spawn=spawn)
-good = T.handle_update(msg(f"/link {code}"), CFG, spawn=spawn)
-again = T.handle_update(msg(f"/link {code}", frm=STRANGER), CFG, spawn=spawn)
+bad = T.handle_update(dm("/link 00000000"), CFG, spawn=spawn)
+good = T.handle_update(dm(f"/link {code}"), CFG, spawn=spawn)
+again = T.handle_update(dm(f"/link {code}", frm=STRANGER), CFG, spawn=spawn)
 vcode = T.new_link_code("viewer1")
-T.handle_update(msg(f"/link {vcode}", frm={"id": 333, "first_name": "V"}), CFG, spawn=spawn)
+T.handle_update(dm(f"/link {vcode}", frm={"id": 333, "first_name": "V"}), CFG, spawn=spawn)
 vstat = T.handle_update(msg("/status", frm={"id": 333, "first_name": "V"}), CFG, spawn=spawn)
 ok = (bad == "link refused" and good == "link ok" and again == "link refused" and T.admin_for(111) == "anbu"
       and T.admin_for(222) is None and vstat == "refused: not linked" and "Linked to portal admin <b>anbu</b>" in "\n".join(said()))
@@ -243,7 +255,7 @@ class _Stop(Exception):
     pass
 
 
-T.handle_update(msg(f"/link {T.new_link_code('anbu')}"), CFG, spawn=spawn)   # TC-0009 unlinked it
+T.handle_update(dm(f"/link {T.new_link_code('anbu')}"), CFG, spawn=spawn)   # TC-0009 unlinked it
 polls = []
 _seq = [msg("/status")]
 
@@ -262,6 +274,7 @@ def loop_api(token, method, params=None, timeout=10):
     return True, {"username": "ScalpTerminalBot"}
 
 
+T._menu_set[0] = False
 naps = []
 _keep_loop = (T._api, T.time.sleep)
 T._api = loop_api
@@ -272,13 +285,59 @@ try:
 except _Stop:
     pass
 T._api, T.time.sleep = _keep_loop
+LOOP_CALLS = list(CALLS)
 ok = (len(polls) == 3 and "offset" not in polls[0] and polls[1].get("offset") == _seq[0]["update_id"] + 1
       and polls[2].get("offset") == _seq[0]["update_id"] + 1 and polls[0]["timeout"] == 25
-      and polls[0]["allowed_updates"] == ["message", "callback_query"]
+      and polls[0]["allowed_updates"] == ["message", "channel_post", "callback_query"]
       and any(m == "sendMessage" and "Fleet" in p.get("text", "") for m, p in CALLS) and 60 in naps)
 check("TC-TGCMD-0011", ok, "the poller long-polls getUpdates (25 s, messages and button presses only), confirms each update "
       "with the next offset, answers the command, and backs off 60 s when Telegram says another reader has the bot",
       (polls, naps))
+
+# ── TC-TGCMD-0012 /link outside a private chat: refused and the code cancelled
+code12 = T.new_link_code("anbu")
+CALLS.clear()
+r12a = T.handle_update(post(f"/link {code12}"), CFG, spawn=spawn)
+r12b = T.handle_update(dm(f"/link {code12}", frm={"id": 444, "first_name": "Eve"}), CFG, spawn=spawn)
+code12b = T.new_link_code("anbu")
+r12c = T.handle_update(msg(f"/link {code12b}"), CFG, spawn=spawn)
+ok = (r12a == "refused: link outside a private chat" and "I cancelled that one" in said()[0] and "private chat" in said()[0]
+      and r12b == "link refused" and T.admin_for(444) is None and r12c == "refused: link outside a private chat")
+check("TC-TGCMD-0012", ok, "/link posted in the channel or a group is refused and that code is cancelled (nobody who saw it "
+      "can use it); the reply says to send it in a private chat with the bot", (r12a, r12b, r12c, said()[:1]))
+
+# ── TC-TGCMD-0013 a channel post: answered; pause asks; only a linked admin's press counts
+CALLS.clear()
+SPAWNED.clear()
+r13s = T.handle_update(post("/status"), CFG, spawn=spawn)
+r13 = T.handle_update(post("/pause ravi vps"), CFG, spawn=spawn)
+q13 = [p for m, p in CALLS if m == "sendMessage"][-1]
+cb13 = q13["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+n0 = len(support.listing("SCLP-RAVI-AAAA-BBBB", ["set"], limit=50))
+r13x = T.handle_update(press(cb13, frm=STRANGER), CFG, spawn=spawn)
+r13y = T.handle_update(press(cb13), CFG, spawn=spawn)
+last = support.listing("SCLP-RAVI-AAAA-BBBB", ["set"], limit=50)
+old = T.handle_update(post("/status", age=600), CFG, spawn=spawn)
+other = T.handle_update(post("/status", chat="-100999"), CFG, spawn=spawn)
+ok = (r13s == "status" and "Fleet" in said()[0] and r13 == "asked pause" and "A linked portal admin answers" in q13["text"]
+      and r13x == "refused: not linked" and r13y == "sent pause" and len(last) == n0 + 1 and last[0]["by"] == "anbu"
+      and last[0]["args"] == {"path": "global.trade_on", "value": False} and old == "ignored: old"
+      and other == "ignored: not an alert chat")
+check("TC-TGCMD-0013", ok, "the alert chat is a channel: /status posted there is answered; /pause asks with Yes / Cancel; "
+      "a press by someone not linked is refused; a linked admin's press sends it, recorded as that admin; old posts and "
+      "other channels are ignored", (r13s, r13, r13x, r13y, len(last) - n0, old, other))
+
+# ── TC-TGCMD-0014 a private chat with the bot: a linked admin's commands work there; the "/" menu is registered
+CALLS.clear()
+r14 = T.handle_update(dm("/status vps"), CFG, spawn=spawn)
+r14b = T.handle_update(dm("/status", frm=STRANGER), CFG, spawn=spawn)
+r14h = T.handle_update(dm("/help"), CFG, spawn=spawn)
+menu = [p for m, p in LOOP_CALLS if m == "setMyCommands"]
+names = [c["command"] for c in (menu[0]["commands"] if menu else [])]
+ok = (r14 == "status" and "Ravi VPS" in said()[0] and r14b == "refused: not linked" and r14h == "help"
+      and "/exitall" in said()[-1] and names == ["status", "pause", "resume", "exitall", "link", "help"])
+check("TC-TGCMD-0014", ok, "in a private chat with the bot a linked admin's commands work and others are refused; "
+      "/help lists every command; the poller registers the commands for Telegram's '/' menu", (r14, r14b, r14h, names))
 
 uv.should_exit = True
 n_ok = sum(RESULTS)

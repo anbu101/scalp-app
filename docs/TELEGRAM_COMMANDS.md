@@ -1,7 +1,8 @@
-# Telegram commands (TD-236, TG_COMMANDS_20261215)
+# Telegram commands (TD-236, TG_COMMANDS_20261215; channel fix TG_CHANNEL_20261215)
 
-The Fleet Monitor bot answers commands in the admins' Telegram group, the chat where it posts the
-fleet's alerts. Commands go to a machine through the support door: signed and audited, and refused
+The Fleet Monitor bot (@ScalpTerminalBot) answers commands in the chat where it posts the fleet's
+alerts (the "Market Makers" channel) and in a private chat with it. The private chat is the easiest
+place: type `/` there and Telegram shows the command menu. `/help` lists the commands anywhere. Commands go to a machine through the support door: signed and audited, and refused
 when the user has switched remote support off.
 
 | Command | What it does |
@@ -21,14 +22,21 @@ matches several machines, the bot asks which one.
 Only a Telegram account linked to an enabled portal **admin**. To link yours:
 
 1. Portal → any machine → Support → Actions → *Telegram commands* → **Get a link code**.
-2. Within 10 minutes, send `/link <the 8 digits>` in the admins' group.
+2. Within 10 minutes, open a **private chat** with @ScalpTerminalBot, press Start and send
+   `/link <the 8 digits>`. Never post a code in the channel or a group. The bot cancels a code
+   posted where others can see it.
 
 Unlink in the same box. A Telegram account linked to a viewer, or not linked, is refused.
 
+**In the channel:** a channel post doesn't say who wrote it, and only the channel's admins can post.
+So a command posted there is accepted, and its **Yes** button is what's checked: the press must come
+from a linked portal admin, and it is recorded as that admin. A subscriber who isn't linked can see
+the posts, but their press is refused.
+
 ## Confirmation and timing
 
-`/pause`, `/resume` and `/exitall` first ask with **Yes / Cancel**. Only the sender can press, and
-only within 60 seconds. The machine then picks the request up on its next report:
+`/pause`, `/resume` and `/exitall` first ask with **Yes / Cancel**, answered within 60 seconds:
+in a private chat by the sender, in the channel by any linked admin. The machine then picks the request up on its next report:
 
 - about 5 s while it has open positions
 - up to 30 s when idle

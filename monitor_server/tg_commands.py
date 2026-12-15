@@ -1,7 +1,7 @@
 """── TG_COMMANDS_20261215 ── (TD-236) Telegram commands in the admins' group, through the support door.
 
 The Fleet Monitor bot (the one that posts the fleet's alerts) reads the commands sent to it in the chats it posts
-to (monitor.json telegram_targets) and answers there:
+to (monitor.json telegram_targets: a group or a CHANNEL) and in a private chat with it, and answers there:
 
   /status [machine]     every machine in one line each, or one machine's strategies (from its latest report;
                         nothing is asked of the machine)
@@ -10,11 +10,16 @@ to (monitor.json telegram_targets) and answers there:
   /resume <machine>     "Trading on" back on
   /exitall <machine>    the app's KILL on every LIVE strategy of that machine: close every live position in
                         the strategy's own safe order, cancel its GTTs, verify flat, then switch it to PAPER
-  /link CODE            tie your Telegram account to your portal admin (code from Support → Actions)
+  /link CODE            tie your Telegram account to your portal admin (code from Support → Actions) — ONLY in a
+                        private chat with the bot; a code posted in a group or channel is cancelled
   /help
 
+── TG_CHANNEL_20261215 ── (DEF-178) the alert chat is a channel: a channel post has no sender, so a command posted
+there is accepted (only the channel's admins can post) and the Yes button is checked instead — the press says who
+pressed, and it must be a linked portal admin. setMyCommands puts the commands in Telegram's "/" menu.
+
 Only a Telegram account linked to an enabled portal ADMIN is obeyed. /pause, /resume and /exitall ask first with
-a button that only the sender can press, within 60 s; the request then goes to the machine like any support
+a button that only the sender (in a channel: any linked admin) can press, within 60 s; the request then goes to the machine like any support
 request (signed, audited, refused when the user switched remote support off) and the answer is posted back.
 An /exitall request lives 2 minutes, not 10: an emergency exit must not fire long after it was asked.
 
@@ -49,7 +54,17 @@ HELP = ("<b>Fleet commands</b>\n"
         "/pause <i>machine</i> — no new entries (open positions keep their exits)\n"
         "/resume <i>machine</i> — new entries again\n"
         "/exitall <i>machine</i> — KILL every LIVE strategy: close all, verify flat, switch to PAPER\n"
-        "A machine is named by a unique part of its portal name, e.g. <code>/status vps</code>.")
+        "/help — this list\n"
+        "A machine is named by a unique part of its portal name, e.g. <code>/status vps</code>. "
+        "pause / resume / exitall ask first with a Yes button that only a linked portal admin can press.\n"
+        "Tip: in a private chat with me, type / to pick a command from the menu.")
+# ── TG_CHANNEL_20261215 ── Telegram's "/" menu (private chats and groups)
+COMMANDS = [{"command": "status", "description": "every machine, or /status <machine>"},
+            {"command": "pause", "description": "/pause <machine> - no new entries"},
+            {"command": "resume", "description": "/resume <machine> - new entries again"},
+            {"command": "exitall", "description": "/exitall <machine> - KILL every LIVE strategy"},
+            {"command": "link", "description": "/link CODE - link your portal admin (private chat only)"},
+            {"command": "help", "description": "the command list"}]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tg_links (tg_user_id TEXT PRIMARY KEY, username TEXT NOT NULL, tg_name TEXT,
@@ -61,6 +76,11 @@ _pending: Dict[str, Dict[str, Any]] = {}
 _lock = threading.Lock()
 _me: Dict[str, Any] = {}
 _started = [False]
+_menu_set = [False]
+
+
+def bot_name() -> str:
+    return "@" + str(_me["username"]) if _me.get("username") else "the alerts bot"
 
 
 def init() -> None:
@@ -137,6 +157,14 @@ def _link(code: str, tg_user: Dict[str, Any], now: float) -> Optional[str]:
                   " ON CONFLICT(tg_user_id) DO UPDATE SET username=excluded.username, tg_name=excluded.tg_name,"
                   " linked=excluded.linked", (str(tg_user["id"]), r["username"], name[:60], now))
     return r["username"]
+
+
+def _cancel_code(text: str) -> bool:
+    code = re.sub(r"\D", "", text or "")
+    if len(code) != 8:
+        return False
+    with store.conn() as c:
+        return c.execute("DELETE FROM tg_link_codes WHERE code=?", (code,)).rowcount > 0
 
 
 def admin_for(tg_user_id: Any) -> Optional[str]:
@@ -234,11 +262,13 @@ def handle_update(u: Dict[str, Any], cfg: Dict[str, Any], now: Optional[float] =
     try:
         if isinstance(u.get("callback_query"), dict):
             return _on_button(u["callback_query"], token, now, spawn)
-        m = u.get("message") if isinstance(u.get("message"), dict) else None
+        m = next((u[k] for k in ("message", "channel_post") if isinstance(u.get(k), dict)), None)   # ── TG_CHANNEL_20261215 ──
         if not m or not isinstance(m.get("text"), str) or not m["text"].startswith("/"):
             return None
         chat = str((m.get("chat") or {}).get("id"))
-        if chat not in _targets(cfg):
+        ctype = str((m.get("chat") or {}).get("type") or "")
+        private, channel = ctype == "private", ctype == "channel"
+        if not private and chat not in _targets(cfg):
             return "ignored: not an alert chat"
         if now - float(m.get("date") or 0) > MSG_MAX_AGE_S:
             return "ignored: old"
@@ -249,6 +279,12 @@ def handle_update(u: Dict[str, Any], cfg: Dict[str, Any], now: Optional[float] =
         cmd, arg = cmd.lower(), " ".join(words[1:])[:60]
         frm = m.get("from") or {}
         mid = m.get("message_id")
+        if cmd == "link" and not private:   # ── TG_CHANNEL_20261215 ── a code others can see is cancelled
+            gone = _cancel_code(arg)
+            _say(token, chat, "✗ Never post a link code where others can see it"
+                 + (" — I cancelled that one" if gone else "") + f". Get a new code on the portal and send "
+                 f"<code>/link CODE</code> to me in a private chat: open {_esc(bot_name())} and press Start.", mid)
+            return "refused: link outside a private chat"
         if cmd == "link":
             who = _link(arg, frm, now) if frm.get("id") else None
             _say(token, chat, f"✅ Linked to portal admin <b>{_esc(who)}</b>." if who else
@@ -258,17 +294,17 @@ def handle_update(u: Dict[str, Any], cfg: Dict[str, Any], now: Optional[float] =
             return f"link {'ok' if who else 'refused'}"
         if cmd not in ("status", "pause", "resume", "exitall", "help", "start"):
             return None
-        who = admin_for(frm.get("id"))
-        if not who:
+        who = None if channel else admin_for(frm.get("id"))   # a channel post has no sender: the Yes press is checked
+        if not who and not channel:
             _say(token, chat, "✗ Not linked. A portal admin gets a code on any machine → Support → Actions "
-                 "(Telegram commands) and sends <code>/link CODE</code> here.", mid)
+                 f"(Telegram commands) and sends <code>/link CODE</code> to {_esc(bot_name())} in a private chat.", mid)
             return "refused: not linked"
         if cmd in ("help", "start"):
             _say(token, chat, HELP, mid)
             return "help"
         if cmd == "status":
             _say(token, chat, status_text(arg, now), mid)
-            store.audit(who, "telegram_status", arg or "fleet", "telegram")
+            store.audit(who or "(channel)", "telegram_status", arg or "fleet", "telegram")
             return "status"
         d, cands = find_machine(arg)
         if d is None:
@@ -278,14 +314,16 @@ def handle_update(u: Dict[str, Any], cfg: Dict[str, Any], now: Optional[float] =
         with _lock:
             for k in [k for k, p in _pending.items() if p["exp"] < now]:
                 _pending.pop(k, None)
-            _pending[nonce] = {"cmd": cmd, "key": d["key"], "label": d.get("label"), "tg": str(frm.get("id")),
+            _pending[nonce] = {"cmd": cmd, "key": d["key"], "label": d.get("label"),
+                               "tg": str(frm.get("id")) if who else None,   # None: any linked admin may answer
                                "who": who, "chat": chat, "exp": now + CONFIRM_S, "mid": mid}
         warn = ("\nEvery LIVE strategy on it is KILLed: all its positions closed at market, GTTs cancelled, "
                 "checked flat, then switched to PAPER." if cmd == "exitall" else
                 "\nOpen positions keep their stops and exits." if cmd == "pause" else "")
         _say(token, chat, f"{'🛑' if cmd == 'exitall' else '⏸' if cmd == 'pause' else '▶️'} "
-             f"<b>{_esc(who)}</b>: {ACTIONS[cmd]} <b>{_esc(d.get('label'))}</b>?{warn}\n"
-             f"Only you can answer, within {CONFIRM_S} s.", mid,
+             + (f"<b>{_esc(who)}</b>: " if who else "") + f"{ACTIONS[cmd]} <b>{_esc(d.get('label'))}</b>?{warn}\n"
+             + (f"Only you can answer, within {CONFIRM_S} s." if who else
+                f"A linked portal admin answers, within {CONFIRM_S} s."), mid,
              buttons=[[{"text": "✅ Yes, " + ("exit all" if cmd == "exitall" else cmd), "callback_data": f"tgc:{nonce}:y"},
                        {"text": "Cancel", "callback_data": f"tgc:{nonce}:n"}]])
         return f"asked {cmd}"
@@ -302,19 +340,26 @@ def _on_button(q: Dict[str, Any], token: str, now: float, spawn) -> str:
     if not data.startswith("tgc:"):
         return "ignored: button"
     _, nonce, yn = (data.split(":") + ["", ""])[:3]
+    presser = str((q.get("from") or {}).get("id"))
     with _lock:
         p = _pending.get(nonce)
-        if p and str((q.get("from") or {}).get("id")) != p["tg"]:
+        if p and p["tg"] and presser != p["tg"]:
             _api(token, "answerCallbackQuery", {"callback_query_id": qid, "text": f"Only {p['who']} can answer this."})
             return "refused: not the asker"
+        if p and not p["tg"] and not admin_for(presser):   # ── TG_CHANNEL_20261215 ── posted in a channel
+            _api(token, "answerCallbackQuery", {"callback_query_id": qid,
+                                                "text": "Only a portal admin linked to Telegram can answer this."})
+            return "refused: not linked"
         p = _pending.pop(nonce, None)
     if not p or p["exp"] < now:
         _api(token, "answerCallbackQuery", {"callback_query_id": qid, "text": "Expired — send the command again."})
         _api(token, "editMessageReplyMarkup", {"chat_id": chat, "message_id": mid, "reply_markup": {"inline_keyboard": []}})
         return "refused: expired"
-    if admin_for((q.get("from") or {}).get("id")) != p["who"]:
+    by = admin_for(presser)
+    if not by or (p["who"] and by != p["who"]):
         _api(token, "answerCallbackQuery", {"callback_query_id": qid, "text": "Your link to the portal is gone."})
         return "refused: not linked"
+    p["who"] = by
     _api(token, "answerCallbackQuery", {"callback_query_id": qid})
     if yn != "y":
         _api(token, "editMessageText", {"chat_id": chat, "message_id": mid, "parse_mode": "HTML",
@@ -398,7 +443,9 @@ def _loop() -> None:
             ok, me = _api(token, "getMe")
             if ok and isinstance(me, dict):
                 _me.update(me)
-        p: Dict[str, Any] = {"timeout": 25, "allowed_updates": ["message", "callback_query"]}
+        if not _menu_set[0]:   # ── TG_CHANNEL_20261215 ── the "/" menu
+            _menu_set[0], _ = _api(token, "setMyCommands", {"commands": COMMANDS})
+        p: Dict[str, Any] = {"timeout": 25, "allowed_updates": ["message", "channel_post", "callback_query"]}
         if offset is not None:
             p["offset"] = offset
         ok, res = _api(token, "getUpdates", p, timeout=35)
