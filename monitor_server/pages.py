@@ -1344,6 +1344,12 @@ def _device_select(devs, current: str) -> str:
     return f'<label>Machine<select name="device">{opts}</select></label>'
 
 
+# ── FLEET_TRADES_MACHINES_20261215 ── (TD-241) a tick box per machine, one or several (none ticked = all): Day summary and Trades
+def _device_ticks(devs, picked) -> str:
+    return "".join(f'<label class="chk"><input type="checkbox" name="device" value="{e(d["key"])}"'
+                   f'{" checked" if d["key"] in picked else ""}> {e(d["label"])}</label>' for d in devs)
+
+
 # ── DEBUG_LINK_20261215 ── (TD-238) under an alert: the likely cause and fix (as on Telegram) and, for admins, "Debug with Claude"
 def _alert_extra(user, labels, r) -> str:
     try:
@@ -1395,11 +1401,11 @@ def alerts_page(user, devs, rows, device, unacked_only, days, strategy: str = ""
 
 def trades_page(user, devs, legs, f, badge: int = 0) -> str:
     labels = {d["key"]: d["label"] for d in devs}
-    filt = (f'<form class="filters" method="get">{_device_select(devs, f["device"])}'
+    filt = (f'<form class="filters" method="get">{_device_ticks(devs, f["device"])}'   # ── FLEET_TRADES_MACHINES_20261215 ──
             f'<label>Strategy<input name="strategy" value="{e(f["strategy"])}" placeholder="e.g. IC_V2"></label>'
             f'<label>From<input type="date" name="from" value="{e(f["from"])}"></label>'
             f'<label>To<input type="date" name="to" value="{e(f["to"])}"></label><button class="p">Show</button>'
-            f'<a href="/trades.csv?{urlencode(f)}">⬇ Download CSV</a></form>')
+            f'<a href="/trades.csv?{urlencode(f, doseq=True)}">⬇ Download CSV</a></form>')   # ── FLEET_TRADES_MACHINES_20261215 ── every ticked machine
     trs, net, n_open = [], 0.0, 0
     for r in legs:
         x = r["data"]
@@ -1487,8 +1493,7 @@ def _day_filters(d_from: str, d_to: str, devs=(), picked=()) -> str:
     keep = [("device", k) for k in picked]
     links = "".join(f'<a href="/day?{urlencode([("from", a.strftime("%Y-%m-%d")), ("to", b.strftime("%Y-%m-%d"))] + keep)}">{n}</a>'
                     for n, a, b in picks)
-    boxes = "".join(f'<label class="chk"><input type="checkbox" name="device" value="{e(d["key"])}"'
-                    f'{" checked" if d["key"] in picked else ""}> {e(d["label"])}</label>' for d in devs)
+    boxes = _device_ticks(devs, picked)   # ── FLEET_TRADES_MACHINES_20261215 ──
     return (f'<form class="filters" method="get"><label>From<input type="date" name="from" value="{e(d_from)}"></label>'
             f'<label>To<input type="date" name="to" value="{e(d_to)}"></label>{boxes}'
             f'<button class="p">Show</button>{links}</form>')

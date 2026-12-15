@@ -448,11 +448,16 @@ def events(day: str, device_key: Optional[str], kinds: Iterable[str], limit: int
     return _rows(sql, tuple(args))
 
 
-def legs(day_from: str, day_to: str, device_key: Optional[str], strategy_id: Optional[str],
+def legs(day_from: str, day_to: str, device_key: Any, strategy_id: Optional[str],
          limit: int = 2000) -> List[Dict[str, Any]]:
     sql = f"SELECT * FROM legs WHERE ((day>=? AND day<=?) OR is_open=1) AND {IN_FLEET}"   # ── FLEET_MEMBERSHIP_20261127 ──
     args: list = [day_from, day_to]
-    if device_key:
+    if isinstance(device_key, (list, tuple)):   # ── FLEET_TRADES_MACHINES_20261215 ── (TD-241) several machines; empty = all
+        keys = [str(k) for k in device_key if k][:50]
+        if keys:
+            sql += f" AND device_key IN ({','.join('?' * len(keys))})"
+            args.extend(keys)
+    elif device_key:
         sql += " AND device_key=?"
         args.append(device_key)
     if strategy_id:

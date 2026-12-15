@@ -15,6 +15,7 @@
 #                                        ── FLEET_MTM_AND_SUMMARY_20261127 ── 0019/0047/0053 reworded (MTM; booked-first summary), 0074
 #                                        ── FLEET_DAY_RANGE_20261215 ── (TD-239, DEF-180) TC-MONSRV-0133…0134
 #                                        ── FLEET_DAY_MACHINES_20261215 ── (TD-240) TC-MONSRV-0135
+#                                        ── FLEET_TRADES_MACHINES_20261215 ── (TD-241) TC-MONSRV-0136
 #
 # The Fleet Monitor service end to end: the real FastAPI app under uvicorn on
 # a free local port (no Starlette TestClient), a throw-away monitor.db and a
@@ -1823,6 +1824,30 @@ check("TC-MONSRV-0135 Day summary machine filter: a tick box per machine; one ti
       and "Open P&amp;L (not booked)" in m3.text and 'value="RGA" checked' in m3.text
       and m4.status_code == 200 and "+₹2,900" in m4.text,
       (m1.text[-2500:], m3.text[:300]))
+
+
+# ── FLEET_TRADES_MACHINES_20261215 ── (TD-241) Trades: pick machines (several), none ticked = all; the CSV follows the ticks
+with store.conn() as c:
+    c.execute("INSERT OR REPLACE INTO devices (key, label, tier, first_seen, last_seen, epoch, relay, membership) "
+              "VALUES ('ORD2', 'Order Two', 'STANDARD', ?, ?, 'E', 0, 'in')", (time.time(), time.time()))
+store.store_snapshot("ORD2", {"day": store.ist_day(E0), "totals": {}, "rows": [], "legs": [
+    {"id": "M1", "strategy_id": "IC_V4", "symbol": "Z9", "entry_ts": E0 + 700, "exit_ts": E0 + 800, "net": 7}]}, time.time())
+q136 = f"from={store.ist_day(E0)}&to={store.ist_day(E0)}"
+t1 = admin.get(f"/trades?device=ORD2&{q136}").text
+t2 = admin.get(f"/trades?device=ORD&device=ORD2&{q136}").text
+t3 = admin.get(f"/trades?{q136}").text
+c2 = admin.get(f"/trades.csv?device=ORD&device=ORD2&{q136}").text
+c1 = admin.get(f"/trades.csv?device=ORD2&{q136}").text
+check("TC-MONSRV-0136 Trades machine filter: a tick box per machine; one ticked shows only its legs; two ticked show "
+      "both, newest entry first; none ticked shows every machine; the ticks stay ticked and Download CSV carries "
+      "every ticked machine; the CSV follows the same machines",
+      ">Z9<" in t1 and ">B2<" not in t1 and 'value="ORD2" checked' in t1 and 'value="ORD" checked' not in t1
+      and 'type="checkbox" name="device" value="ORD"' in t1 and "<select name=\"device\">" not in t1
+      and t2.find(">Z9<") < t2.find(">B2<") and t2.find(">Z9<") > 0 and ">D1<" in t2
+      and 'value="ORD" checked' in t2 and 'value="ORD2" checked' in t2 and "device=ORD&device=ORD2" in t2
+      and ">Z9<" in t3 and ">B2<" in t3 and 'checked' not in t3[t3.find('<form class="filters"'):t3.find(">Show<")]
+      and ",Z9," in c2 and ",B2," in c2 and ",Z9," in c1 and ",B2," not in c1,
+      (t2[-1500:], c2[:500]))
 
 
 uv.should_exit = True

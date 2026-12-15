@@ -967,7 +967,9 @@ def _trade_filters(request: Request) -> dict:
     d_to = _day(q.get("to", ""), d_from if q.get("from") else today)
     if d_to < d_from:
         d_from, d_to = d_to, d_from
-    return {"device": q.get("device", "")[:64], "strategy": q.get("strategy", "").strip().upper()[:40],
+    # ── FLEET_TRADES_MACHINES_20261215 ── (TD-241) ?device=KEY, repeated: one or several machines (none = all)
+    devices = [k for k in dict.fromkeys(x[:64] for x in q.getlist("device")) if k][:50]
+    return {"device": devices, "strategy": q.get("strategy", "").strip().upper()[:40],
             "from": d_from, "to": d_to}
 
 
