@@ -19,6 +19,10 @@
 #   TC-EXEC-0291  every GTT builder: exact refusals, lot check, last price, direct path, answer shapes
 #   TC-EXEC-0292  an unclear failure: looked up first, then watched (relay and direct)
 #   TC-EXEC-0303  a GTT never goes out on an old stored price (DAY2_FEED_20261201)
+#   TC-EXEC-0304  modify_order direct path      TC-EXEC-0305  GTT on a live price under Rs 1, 2 attempts
+#   TC-EXEC-0306  cancel_gtt relay timeout       TC-EXEC-0307  relay modify answer
+#   TC-EXEC-0308  relays list beats an old url   TC-EXEC-0309  avg price, TP lot, direct GTT id, LTP retries
+#   (MUT_EXEC_GAPS_20261212, TD-199 / DEF-158: lines the 12 Dec mutation run found untested)
 #
 # Run: python3 test_zerodha_relay_contract.py
 import http.server
@@ -1229,6 +1233,121 @@ def test_0303_gtt_fresh_store_and_caller_price_need_no_kite_call(monkeypatch):
     K.ltp = lambda k: asked.append(k) or {k: {"last_price": 86.0}}
     assert executor().place_gtt_oco(SYM, 130, 80, 130) == "901"      # OCO path too
     assert A.reqs[-1]["body"]["last_price"] == 86.0 and asked == [f"NFO:{SYM}"]
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# ── MUT_EXEC_GAPS_20261212 ── (TD-199, DEF-158) gaps the weekly mutation run
+# of 12 Dec found: changes to these lines went unnoticed by every suite.
+# ════════════════════════════════════════════════════════════════════════════
+# TC-EXEC-0304 — modify_order with no relay goes to Kite directly, same params
+def test_0304_modify_order_direct_path():
+    set_cfg(None)                                        # no relay: the direct path
+    ex = executor()
+    assert ex.modify_order("O77", 23.45, symbol=SYM) == "O77"
+    assert K.calls == [("modify_order", (), {"variety": "regular", "order_id": "O77", "price": 23.45})]
+    assert A.reqs == []
+    K.raise_on["modify_order"] = RuntimeError("order completed")
+    assert ex.modify_order("O78", 2.5) is None           # a Kite refusal is a failed re-peg
+    assert K.calls[-1] == ("modify_order", (), {"variety": "regular", "order_id": "O78", "price": 2.5})
+    assert any(m.startswith("[ZERODHA-MODIFY-FAIL] ORDER_ID=O78") for m in LOG), LOG
+
+
+# TC-EXEC-0305 — a GTT goes out on a live price under Rs 1; Kite is asked twice, not more
+@pytest.mark.parametrize("name", list(GTTS))
+def test_0305_gtt_live_price_under_one_rupee(name, monkeypatch):
+    meth, pkw, price, last, op, msg, (small_p, small_last) = GTTS[name]
+    K.ltp = lambda k: {k: {"last_price": small_last}}
+    _store(monkeypatch, lambda cls, s: None)              # no stored price: the live one decides
+    assert getattr(executor(), meth)(SYM, 130, **{pkw: small_p}) == "901"
+    assert A.reqs[-1]["body"]["last_price"] == small_last
+
+
+@pytest.mark.parametrize("fails,placed", [(1, True), (2, False)])
+def test_0305_gtt_live_price_two_attempts(fails, placed, monkeypatch):
+    asked = []
+
+    def _ltp(k):
+        asked.append(k)
+        if len(asked) <= fails:
+            raise RuntimeError("kite busy")
+        return {k: {"last_price": 101.0}}
+    K.ltp = _ltp
+    _store(monkeypatch, lambda cls, s: None)
+    if placed:
+        assert executor().place_gtt_sl_only_short(SYM, 130, 142) == "901"
+        assert len(asked) == 2
+    else:                                                 # two failures: no GTT, no third call
+        _raises(lambda: executor().place_gtt_sl_only_short(SYM, 130, 142), GTTS["sl_short"][5]["no_ltp"])
+        assert len(asked) == 2 and A.reqs == []
+
+
+# TC-EXEC-0306 — cancelling a GTT through the relay never waits past the relay timeout
+def test_0306_cancel_gtt_times_out(monkeypatch):
+    monkeypatch.setattr(ZE.RelayClient, "TIMEOUT", 0.3)
+    A.script.append(("hang", None))
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        _client().cancel_gtt(901)
+    assert A.reqs[-1]["path"] == "/relay/gtt/901"
+
+
+# TC-EXEC-0307 — relay answers: modify returns the relay's order id; an answer without one
+#                falls back to the caller's id, and to "" when neither has one
+def test_0307_relay_modify_answer():
+    c = _client()
+    A.script.append((200, json.dumps({"order_id": "NEW1"})))
+    assert c.modify_order(variety="regular", order_id="O9", price=1) == "NEW1"
+    A.script.append((200, "{}"))
+    assert c.modify_order(variety="regular", price=1) == ""
+
+
+# TC-EXEC-0308 — relay_config.json: a config with a relays list keeps it even when an old
+#                single 'url' is still in the file
+def test_0308_config_relays_list_wins_over_old_url():
+    set_cfg({"enabled": True, "url": "http://old", "secret": "s0",
+             "relays": [{"url": A.url, "host": "A", "secret": "sek"}]})
+    cfg = ZE._load_relay_config()
+    assert [r["url"] for r in cfg["relays"]] == [A.url]
+    assert "[RELAY] Migrated single-relay config to multi-relay format" not in LOG
+
+
+# TC-EXEC-0309 — order and price helpers
+def test_0309_avg_price_missing_is_zero():
+    K.book = [{"order_id": "O2", "status": "REJECTED", "average_price": None}]
+    assert executor().get_last_avg_price("O2") == 0.0     # no fill price is 0, never a made-up 1
+
+
+def test_0309_tp_gtt_one_unit_is_a_lot_error():
+    with pytest.raises(RuntimeError) as e:
+        executor().place_gtt_tp_only_long(SYM, 1, 120, last_price=100)
+    assert "TP_GTT_INVALID_QTY qty=1 lot_size=65" in str(e.value) and A.reqs == []
+
+
+def test_0309_tp_gtt_direct_answers():
+    set_cfg(None)
+    assert executor().place_gtt_tp_only_long(SYM, 130, 120, last_price=100) == "77"
+    K.place_gtt = lambda **k: 78                          # an answer that is just the id
+    assert executor().place_gtt_tp_only_long(SYM, 130, 120, last_price=100) == "78"
+
+
+def test_0309_resolve_ltp_live_price_under_one_rupee_kept(monkeypatch):
+    K.ltp = lambda k: {k: {"last_price": 0.5}}
+    monkeypatch.setattr(ZE.LTPStore, "get", classmethod(lambda cls, s: 9.9))
+    assert executor()._resolve_ltp(SYM) == 0.5            # the live price, not the stored one
+
+
+def test_0309_resolve_ltp_retries_by_default_even_when_slow(monkeypatch):
+    asked = []
+
+    def _down(k):
+        asked.append(k)
+        raise RuntimeError("kite down")
+    K.ltp = _down
+    monkeypatch.setattr(ZE.LTPStore, "get", classmethod(lambda cls, s: None))
+    ex = executor()
+    ex.SLOW_CALL_S = 0                                    # every failure counts as slow
+    assert ex._resolve_ltp(SYM) is None and len(asked) == 3          # entries: all 3 attempts
+    asked.clear()
+    assert ex._resolve_ltp(SYM, stop_when_slow=True) is None and len(asked) == 1   # exits: stop
 
 
 if __name__ == "__main__":
