@@ -107,6 +107,20 @@ timedatectl set-timezone Asia/Kolkata 2>/dev/null || true
 timedatectl set-ntp true 2>/dev/null || true
 ok "timezone $(timedatectl show -p Timezone --value 2>/dev/null || echo '?')"
 
+  # >>> ipv4-preference  (KITE_IPV4_20261215, DEF-174)
+  # Kite Connect whitelists this VPS by its IPv4. A box that also has a public IPv6 reaches api.kite.trade over
+  # IPv6 first and Zerodha refuses the order ("IP … is not allowed to place orders for this app"). Prefer IPv4 for
+  # outbound connections (glibc getaddrinfo). Idempotent; a backup of the file is kept. Not skipped by --no-harden.
+GAI="${SCALP_GAI_CONF:-/etc/gai.conf}"
+if grep -qE '^precedence ::ffff:0:0/96 +100' "$GAI" 2>/dev/null; then
+  ok "IPv4 preferred for outbound connections (already set in ${GAI})"
+else
+  if [ -f "$GAI" ] && [ ! -f "${GAI}.bak-KITE_IPV4_20261215" ]; then cp "$GAI" "${GAI}.bak-KITE_IPV4_20261215"; fi
+  printf '\n# KITE_IPV4_20261215: prefer IPv4 for outbound connections — Kite Connect whitelists this VPS by its IPv4;\n# over IPv6 Zerodha refuses orders (IC_V4 LIVE entry, 15 Dec 2026). Written by install-scalp-vps.sh.\nprecedence ::ffff:0:0/96  100\n' >> "$GAI"
+  ok "IPv4 preferred for outbound connections (${GAI}) — Kite's IP whitelist holds the IPv4; restart the app if it was running"
+fi
+  # <<< ipv4-preference
+
 if ! id "$APP_USER" >/dev/null 2>&1; then
   adduser --disabled-password --gecos "" "$APP_USER" >/dev/null
   ok "user ${APP_USER} created"

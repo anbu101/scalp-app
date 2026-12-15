@@ -358,5 +358,33 @@ check("TC-VPS-0019 installer: with no SSH key installed, SSH settings are left a
       r.returncode == 0 and conf == OLD_CONF and log == "" and "password login left ON" in r.stdout,
       (r.returncode, r.stdout, r.stderr, conf, log))
 
+
+# ── KITE_IPV4_20261215 (DEF-174): the installer's IPv4-preference block, run on a temp gai.conf ──
+GAI_BLOCK = SSH_SRC[SSH_SRC.index("  # >>> ipv4-preference"):SSH_SRC.index("  # <<< ipv4-preference")]
+
+
+def run_gai_block(prev):
+    t = Path(tempfile.mkdtemp(prefix="vps_gai_"))
+    gai = t / "gai.conf"
+    if prev is not None:
+        gai.write_text(prev)
+    script = "set -euo pipefail\nok() { echo \"OK $*\"; }\nwarn() { echo \"WARN $*\"; }\n" + GAI_BLOCK + "\necho END\n"
+    r = subprocess.run(["bash", "-c", script], env=dict(os.environ, SCALP_GAI_CONF=str(gai)), capture_output=True, text=True)
+    return r, (gai.read_text() if gai.exists() else None), (gai.parent / "gai.conf.bak-KITE_IPV4_20261215").exists()
+
+
+r20, conf20, bak20 = run_gai_block("#\n# Configuration for getaddrinfo(3).\n#precedence ::ffff:0:0/96  100\n")
+check("TC-VPS-0020 installer: on a stock gai.conf (the IPv4 line only as a comment) it appends `precedence ::ffff:0:0/96  100` "
+      "with the KITE_IPV4 note, keeps a backup, and says Kite's whitelist holds the IPv4",
+      r20.returncode == 0 and "END" in r20.stdout and conf20.rstrip().endswith("precedence ::ffff:0:0/96  100")
+      and conf20.startswith("#\n# Configuration for getaddrinfo(3).\n") and "KITE_IPV4_20261215" in conf20 and bak20
+      and "IPv4 preferred for outbound connections" in r20.stdout, (r20.returncode, r20.stdout, r20.stderr, conf20))
+r21, conf21, bak21 = run_gai_block(conf20)
+check("TC-VPS-0021 installer: run again on a file that already has the line, it changes nothing and reports 'already set'",
+      r21.returncode == 0 and conf21 == conf20 and not bak21 and "already set" in r21.stdout, (r21.returncode, r21.stdout))
+r22, conf22, bak22 = run_gai_block(None)
+check("TC-VPS-0022 installer: with no gai.conf at all, the file is created with the line and no backup is made",
+      r22.returncode == 0 and conf22 is not None and "precedence ::ffff:0:0/96  100" in conf22 and not bak22, (r22.returncode, r22.stdout))
+
 print(f"\n{OK[0]} passed, {len(FAILS)} failed")
 sys.exit(1 if FAILS else 0)

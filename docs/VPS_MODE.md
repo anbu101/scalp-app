@@ -138,6 +138,11 @@ SCALP_V1 was removed from it (DEF-137 had hidden the Save button; fixed and depl
    VPS IP whitelisted. **Never copy his Mac's data or `relay_config.json` to the VPS before that
    weekend:** LIVE modes plus a whitelisted relay would mean two engines trading one account.
 
+**15 Dec 2026:** v12.0.72 installed via `scalp-update`. Ionic switched to LIVE from the Fleet Monitor Support page
+(confirm box ticked); its first LIVE entry at 09:18 was refused by Zerodha because the VPS reached Kite over its IPv6
+while only the IPv4 is whitelisted (DEF-174). Fixed by preferring IPv4 in `/etc/gai.conf` (section 4) and restarting
+the app; verified Kite is reached from the whitelisted IPv4 as the app user.
+
 ---
 
 ## 3. Hostinger VPS plans (read 29 Nov 2026, Black Friday prices)
@@ -174,6 +179,12 @@ Source: https://www.hostinger.com/pricing/vps-hosting (24-month term, the only o
 - **Never set a Tailscale exit node on the VPS**: Kite traffic must leave from the whitelisted public IP.
 - **Users who stay on their Mac/PC still need the relay droplet.**
 - **Anbu's own droplet stays**: it runs the licence server and Fleet Monitor for the whole fleet.
+- **Prefer IPv4 on the VPS** (KITE_IPV4_20261215, DEF-174, 15 Dec 2026). Kite's whitelist holds the VPS's IPv4, but a
+  Hostinger box also has a public IPv6 and reaches `api.kite.trade` over IPv6 first; Zerodha then refuses the order
+  ("IP … is not allowed to place orders for this app"). Ionic's first LIVE entry on Dhivakar's VPS failed this way
+  and was unwound, no leg filled. Fix: `precedence ::ffff:0:0/96  100` in `/etc/gai.conf`, then restart the app. The
+  installer writes it now (idempotent, backup kept); Dhivakar's VPS got it by hand the same day. Kite's profile page
+  takes up to two whitelisted IPs, so the IPv6 can be added there as a second line too.
 - The optional secondary relay loses its point: if the VPS is down, the whole app is down.
 
 ---
@@ -447,7 +458,8 @@ Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--ro
 
 1. Non-trading day, all strategies flat, app closed on the Mac.
 2. VPS ready (phase 1 installer, or phase 0 by hand). Tailscale signed in to the user's tailnet.
-3. Whitelist the VPS IP at developers.kite.trade (IP whitelist).
+3. Whitelist the VPS IP at developers.kite.trade (IP whitelist). The installer makes the VPS prefer IPv4 (section 4);
+   check with `curl -s -o /dev/null -w '%{local_ip}\n' https://api.kite.trade/` that it shows the whitelisted IPv4.
 4. Change the Kite app's redirect URL to `https://<vps-name>.<tailnet>.ts.net/zerodha/callback`.
 5. Copy `~/.scalp-app` without `backtest/` to the VPS.
 6. Move the licence to the VPS; Anbu adds the VPS to the fleet.
@@ -542,7 +554,8 @@ The app opens on it until each step is done; each step has a ✓ and can be skip
   **No.** Each machine gets its own licence key, and nothing ties a key to a Kite account, so two
   machines with two keys can both trade one account. The phase 4 one-engine guard is needed.
   **Built 8 Dec** (ENGINE_LEASE_20261208, section 10 phase 4).
-- Kite's IP whitelist: how many IPs per app, and how quickly a change takes effect?
+- ~~Kite's IP whitelist: how many IPs per app~~ **Two** (the profile page: "up to 2 IP addresses, one per line",
+  seen 15 Dec 2026). How quickly a change takes effect is still unknown.
 - Who looks after each user's VPS (each user, or Anbu for all)? Who pays?
   Needed before onboarding the next user (section 11a, with "whose tailnet").
 - Linux release build: PyInstaller binary or source + venv?
