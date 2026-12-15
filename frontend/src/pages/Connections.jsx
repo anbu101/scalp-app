@@ -52,6 +52,7 @@ const STRATEGY_ACCENT = {
   EMC_V1:    "#e11d48",   // ── EMC_V1_LIVE_20261011 ──
   BRK_V1:    "#f59e0b",   // ── BRK_V1 ──
   TSG_V1:    "#d946ef",   // ── TSG_V1 ──
+  TSG_V2:    "#a855f7",   // ── TSG_V2_20261216 ──
 };
 
 /* Strategy options for the MULTI-SELECT filter (exact strategy-id values).
@@ -73,6 +74,7 @@ const STRATEGY_OPTIONS = [
   { value: "EMC_V1",    title: "EMC V1" },   // ── EMC_V1_LIVE_20261011 ──
   { value: "BRK_V1",    title: "BRK V1" },   // ── BRK_V1 ──
   { value: "TSG_V1",    title: "TSG V1" },   // ── TSG_V1 ──
+  { value: "TSG_V2",    title: "TSG V2" },   // ── TSG_V2_20261216 ──
 ];
 
 /* The FOUR collapsed notification types. */

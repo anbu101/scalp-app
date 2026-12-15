@@ -312,4 +312,14 @@ STRATEGIES = {
         "slots": [],
     },
     # ── TSG_V1 END ──
+    # ── TSG_V2_20261216 ── TSG_V2 "Tigris 2": same standalone runtime pattern
+    # (app/engine/tsg/tsg_v2_manager + tsg_v2_core, tsg_runtime.tsg_v2_runtime,
+    # app/api/tsg_v2_state_routes.py, strategy_loader default). Ships PAPER.
+    "TSG_V2": {
+        "enabled": True,
+        "broker": "ZERODHA",
+        "timeframe": "1m",
+        "timeframe_sec": 60,
+        "slots": [],
+    },
 }

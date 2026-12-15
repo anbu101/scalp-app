@@ -34,7 +34,7 @@ STRATS = [
     # core four (fleet-wide live changes cover these)
     ("IC_V2",  dict(eng=["engine/ic"], key="ic", core=True, also=["IC_V1", "IC_V4"])),   # IC4_ICEFIELD_20261211: + Icefield
     ("TMA_V2", dict(eng=["engine/tma2"], key="tma2", tests=r"tma2|tma_v2", core=True)),
-    ("TSG_V1", dict(eng=["engine/tsg"], key="tsg", core=True)),
+    ("TSG_V1", dict(eng=["engine/tsg"], key="tsg", core=True, also=["TSG_V2"])),   # TSG_V2_20261216: + Tigris 2
     ("VET_V1", dict(eng=["engine/vet"], key="vet", core=True)),
     # other live / paper strategies
     ("EMC_V1", dict(eng=["engine/emc"], key="emc")),

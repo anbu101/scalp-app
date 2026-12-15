@@ -38,7 +38,7 @@ const V1 = "SCALP_V1", V3 = "SCALP_V3", V5 = "SCALP_V5";
 // ── WICK_PST_V1_REMOVAL ── WICK_V1 and PST_V1 removed. SweepBuilder is a
 // LAUNCHER (every axis here enqueues a real run), so unlike the display-only
 // label/colour maps elsewhere, nothing about them is retained.
-const HA = "HA_V1", IC = "IC_V1", TMA = "TMA_V1", TMA2 = "TMA_V2", TSG = "TSG_V1", GC = "GC_V1", VAP = "VAP_V1", VET = "VET_V1", BRK = "BRK_V1", ORB = "ORB_V1", STFC = "STFC_V1", FVG = "FVG_V1", EMC = "EMC_V1";   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── BRK_V1_UI_20260830 ── ── ORB_PCT_20260903 ──
+const HA = "HA_V1", IC = "IC_V1", TMA = "TMA_V1", TMA2 = "TMA_V2", TSG = "TSG_V1", TSG2 = "TSG_V2" /* ── TSG_V2_20261216 ── */, GC = "GC_V1", VAP = "VAP_V1", VET = "VET_V1", BRK = "BRK_V1", ORB = "ORB_V1", STFC = "STFC_V1", FVG = "FVG_V1", EMC = "EMC_V1";   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── BRK_V1_UI_20260830 ── ── ORB_PCT_20260903 ──
 const _hm = (t) => (/^\d{1,2}:\d{2}$/.test(t.trim()) ? { v: t.trim() } : { err: `"${t}" must be HH:MM` });
 
 /* ── SWEEP_AXES BEGIN ── the sweepable parameter axes. Each axis knows which
@@ -66,7 +66,7 @@ const _conds = (tok) => {
 };
 // ── LOT_COMP_20260924 ── calendar-stepped lot compounding, every strategy
 // this launcher knows. Either axis at 0 clears BOTH keys (= OFF).
-const LOT_COMP_STRATS = [V1, V3, V5, HA, IC, TMA, TMA2, TSG, GC, VAP, VET, BRK, ORB, STFC, FVG, EMC];   // ── EMC_V1_20261011 ──
+const LOT_COMP_STRATS = [V1, V3, V5, HA, IC, TMA, TMA2, TSG, TSG2, GC, VAP, VET, BRK, ORB, STFC, FVG, EMC];   // ── EMC_V1_20261011 ──
 const _lotCompApply = (key, other) => (c, v) => {
   if (v > 0) c[key] = Math.floor(v);
   else { delete c[key]; delete c[other]; }
@@ -487,53 +487,53 @@ const AXES = [
     apply: applyFgEnd, fmt: fmtFgEnd },
   // ── TSG_V1 — entry time and the MTM target ARE the strategy; caps apply
   // per action across both legs of that action (config legs carry action).
-  { key: "tsg_entry", label: "Entry time", strategies: [TSG],
+  { key: "tsg_entry", label: "Entry time", strategies: [TSG, TSG2],
     hint: "09:16, 09:30, 10:00, 10:30", parse: _hm,
     apply: (c, v) => { c.entry_time = v; }, fmt: (v) => `entry ${v}` },
-  { key: "tsg_exit", label: "Exit (EOD) time", strategies: [TSG],
+  { key: "tsg_exit", label: "Exit (EOD) time", strategies: [TSG, TSG2],
     hint: "15:00, 15:15, 15:25", parse: _hm,
     apply: (c, v) => { c.exit_time = v; }, fmt: (v) => `EOD ${v}` },
-  { key: "tsg_mtm", label: "MTM target ₹", strategies: [TSG],
+  { key: "tsg_mtm", label: "MTM target ₹", strategies: [TSG, TSG2],
     hint: "3000, 5000, 8000, 12000", parse: _num,
     apply: (c, v) => { c.mtm_target = v; }, fmt: (v) => `MTM≥${v}` },
   // ── TSG_SL_PER_LOT_20261015 ── per-lot axis (the form's own unit). The old
   // basket-total axis keeps its key + meaning so saved sweeps still mean what they
   // meant: it drops the per-lot key from that combo so the total actually applies.
-  { key: "tsg_mtm_sl_lot", label: "MTM SL ₹/lot", strategies: [TSG],
+  { key: "tsg_mtm_sl_lot", label: "MTM SL ₹/lot", strategies: [TSG, TSG2],
     hint: "2500, 3000, 3500, 4500", parse: _num,
     apply: (c, v) => { c.mtm_sl_per_lot = Math.abs(v); delete c.mtm_sl; }, fmt: (v) => `SL ${Math.abs(v)}/lot` },
-  { key: "tsg_mtm_sl", label: "MTM SL ₹ (basket total, legacy)", strategies: [TSG],
+  { key: "tsg_mtm_sl", label: "MTM SL ₹ (basket total, legacy)", strategies: [TSG, TSG2],
     hint: "15000, 25000, 35000", parse: _num,
     apply: (c, v) => { c.mtm_sl = Math.abs(v); delete c.mtm_sl_per_lot; }, fmt: (v) => `MTMSL ${Math.abs(v)}` },   // ── TSG_MTM_SL ──
-  { key: "tsg_mtm_sl_basis", label: "MTM SL basis", strategies: [TSG],
+  { key: "tsg_mtm_sl_basis", label: "MTM SL basis", strategies: [TSG, TSG2],
     hint: "DAILY, POSITION", parse: (s) => String(s).trim().toUpperCase(),
     apply: (c, v) => { c.mtm_sl_basis = (v === "POSITION" ? "POSITION" : "DAILY"); }, fmt: (v) => `SLbasis ${v === "POSITION" ? "pos" : "day"}` },   // ── TSG_MTM_BASIS_20260821 ──
-  { key: "tsg_iv_sl", label: "IV SL %", strategies: [TSG],
+  { key: "tsg_iv_sl", label: "IV SL %", strategies: [TSG, TSG2],
     hint: "30, 35, 40, 45", parse: _num,
     apply: (c, v) => { c.iv_sl_pct = Math.abs(v); }, fmt: (v) => `IVSL ${Math.abs(v)}%` },   // ── TSG_IV_SL ──
   // ── IC_MIN_ENTRY_IV ── same config key, same DECIMAL unit, so the axis
   // serves IC as well as TSG. Key left as tsg_iv13 on purpose: renaming it
   // would orphan every saved sweep that already references it.
-  { key: "tsg_iv13", label: "Min entry IV", strategies: [TSG, IC],
+  { key: "tsg_iv13", label: "Min entry IV", strategies: [TSG, TSG2, IC],
     hint: "0, 0.08, 0.10, 0.12", parse: _num,
     apply: (c, v) => { c.min_entry_iv = Math.abs(v); }, fmt: (v) => (v > 0 ? `IVfloor ${Math.abs(v)}` : "IVfloor off") },   // ── TSG_IV13 / IC_MIN_ENTRY_IV ──
-  { key: "tsg_iv12", label: "IV keep hedge (0/1)", strategies: [TSG],
+  { key: "tsg_iv12", label: "IV keep hedge (0/1)", strategies: [TSG, TSG2],
     hint: "0, 1", parse: _num,
     apply: (c, v) => { c.iv_keep_hedge = !!v; }, fmt: (v) => (v ? "IV12keep" : "IV12pair") },   // ── TSG_IV12 ──
-  { key: "tsg_trail_arm", label: "Trail arm ₹", strategies: [TSG],
+  { key: "tsg_trail_arm", label: "Trail arm ₹", strategies: [TSG, TSG2],
     hint: "15000, 20000, 25000", parse: _num,
     apply: (c, v) => { c.mtm_trail_arm = Math.abs(v); }, fmt: (v) => `Tarm ${Math.abs(v)}` },   // ── TSG_TRAIL ──
-  { key: "tsg_trail_gb", label: "Trail giveback ₹", strategies: [TSG],
+  { key: "tsg_trail_gb", label: "Trail giveback ₹", strategies: [TSG, TSG2],
     hint: "6000, 8000, 10000", parse: _num,
     apply: (c, v) => { c.mtm_trail_giveback = Math.abs(v); }, fmt: (v) => `Tgb ${Math.abs(v)}` },   // ── TSG_TRAIL ──
-  { key: "tsg_iv_delta", label: "IV SL Δ pts", strategies: [TSG],
+  { key: "tsg_iv_delta", label: "IV SL Δ pts", strategies: [TSG, TSG2],
     hint: "5, 8, 12, 15", parse: _num,
     apply: (c, v) => { c.iv_sl_delta_pts = Math.abs(v); c.iv_sl_pct = 0; }, fmt: (v) => `IVSL +${Math.abs(v)}pts` },   // ── TSG_IV_SL_DELTA ──
-  { key: "tsg_short_prem", label: "Sell premium <", strategies: [TSG],
+  { key: "tsg_short_prem", label: "Sell premium <", strategies: [TSG, TSG2],
     hint: "60, 85, 110", parse: _num,
     apply: (c, v) => { (c.legs || []).forEach((l) => { if (l.action === "SELL") l.premium_max = v; }); },
     fmt: (v) => `sPrem<${v}` },
-  { key: "tsg_hedge_prem", label: "Hedge premium <", strategies: [TSG],
+  { key: "tsg_hedge_prem", label: "Hedge premium <", strategies: [TSG, TSG2],
     hint: "3, 5, 8, 12", parse: _num,
     apply: (c, v) => { (c.legs || []).forEach((l) => { if (l.action === "BUY") l.premium_max = v; }); },
     fmt: (v) => `hPrem<${v}` },

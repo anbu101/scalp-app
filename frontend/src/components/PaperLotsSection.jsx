@@ -41,7 +41,7 @@ export function adminPaperRows(id, cfg) {
       return [R("lots", "Total lots")];
     case "BB_V2":
       return [R("ce_lots", "CE lots"), R("pe_lots", "PE lots")];
-    case "TSG_V1":
+    case "TSG_V1": case "TSG_V2":   // ── TSG_V2_20261216 ──
       return [R("lots", "Lots"), R("expiry_lots", "Expiry-day lots")];
     case "TMA_V1":
       return [R("c1.sell.lots", "SELL leg lots"), R("c1.buy.lots", "HEDGE leg lots")];

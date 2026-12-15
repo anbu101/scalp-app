@@ -956,6 +956,49 @@ DEFAULT_STRATEGY_CONFIGS = {
         ],
     },
     # ── TSG_V1 END ──
+    # ── TSG_V2_20261216 BEGIN ──
+    # TSG_V2 "Tigris 2" — TSG_V1 + wings ₹5, IV stop Δ4.5 pts, profit bank
+    # ₹4,500/lot (₹45k at 10 lots) re-striking the shorts until 14:30, and a
+    # CE BUY ≤ ₹100 after an IV stop and after the basket SL (trail: armed
+    # at +75 %, exits 25 % under its best close), exit 15:29. Study
+    # 2026-12-15 on the TSG_V1 export 2020-01..2026-12 at ₹0 slippage:
+    # Net ₹53.4L → ₹80.3L, max DD ₹3.44L → ₹3.43L, losing months 13 → 11.
+    # Ships PAPER: LIVE is the user's Settings flip.
+    "TSG_V2": {
+        "trade_execution_mode": "PAPER",
+        "entry_time": "09:16",
+        "exit_time": "15:29",
+        "entry_late_grace_s": 120,
+        "lots": 10,
+        "expiry_lots": 0,         # 0 = same as lots (the study traded 10 lots every day)
+        "lot_size": 65,
+        "mtm_sl_per_lot": 3500,
+        "mtm_sl": 35000,          # read-only mirror = per-lot × lots
+        "mtm_sl_hard_mult": 1.05,
+        "mtm_target": 0,
+        "iv_sl_delta_pts": 4.5,
+        "iv_sl_pct": 0,
+        "min_entry_iv": 0.10,
+        "mtm_bank_per_lot": 4500,          # ₹ per lot; bank = this × the day's lots (0 = off)
+        "bank_reentry_cutoff": "14:30",
+        "bank_max_per_day": 0,
+        "adj_buy_ce_max": 100,             # CE adjustment buy: highest premium ≤ this (0 = off)
+        "adj_buy_pe_max": 0,               # PE adjustment buy off (study: puts did not pay)
+        "adj_after_iv_sl": True,
+        "adj_after_mtm_sl": True,
+        "adj_sl_pct": 0,
+        "adj_tp_pct": 0,
+        "adj_trail_arm_pct": 75,
+        "adj_trail_giveback_pct": 25,
+        "adj_cutoff": "",
+        "legs": [
+            {"id": "L1", "action": "SELL", "opt_type": "CE", "premium_max": 120},
+            {"id": "L2", "action": "SELL", "opt_type": "PE", "premium_max": 120},
+            {"id": "L3", "action": "BUY", "opt_type": "CE", "premium_max": 5},
+            {"id": "L4", "action": "BUY", "opt_type": "PE", "premium_max": 5},
+        ],
+    },
+    # ── TSG_V2_20261216 END ──
 }
 
 
@@ -1239,7 +1282,7 @@ def _load_strategy_config_ex_uncached(strategy_id: str):   # ── SCALP_BT_CFG
     # so today's stop is unchanged to the rupee. `mtm_sl` is then rewritten
     # as a read-only mirror (per-lot × lots) for readers showing the total.
     # --------------------------------------------------
-    if strategy_id == "TSG_V1":
+    if strategy_id in ("TSG_V1", "TSG_V2"):   # ── TSG_V2_20261216 ──
         try:
             _lots = max(1, int(merged.get("lots") or 1))
             if (str(cfg.get("mtm_sl_per_lot") if cfg.get("mtm_sl_per_lot") is not None else "").strip() == ""

@@ -112,7 +112,35 @@ def _reason_text(status, msg, limit=220) -> str:
 # one after another, so each poll interval delays the next leg.
 _ENTRY_POLL_S = 0.3
 
+def _sid(o) -> str:
+    """── TSG_V2_20261216 ── the strategy id of a manager (TSG_V1 for a
+    stand-in object without one — tests call methods on SimpleNamespace)."""
+    return getattr(o, "STRATEGY_ID", STRATEGY_ID)
+
+
+def _tg(o) -> str:
+    """── TSG_V2_20261216 ── the audit-log tag of a manager ("TSG" = TSG_V1)."""
+    return getattr(o, "_TAG", "TSG")
+
+
 class TsgManager:
+    # ── TSG_V2_20261216 ── one manager class for the Tigris family: TSG_V1
+    # keeps every id, file name, message and log tag it had; a subclass
+    # (tsg_v2_manager.TsgV2Manager) sets its own and adds its rules.
+    STRATEGY_ID = STRATEGY_ID
+    CORE_CLS = TsgDayCore
+    _TAG = "TSG"
+
+    def _session_path(self) -> Path:
+        """TSG_V1: the module's SESSION_PATH (read at call time, so a test's
+        patch holds); any other id: STATE_DIR/<id>_session.json."""
+        if _sid(self) == "TSG_V1":
+            return SESSION_PATH
+        return STATE_DIR / f"{_sid(self)}_session.json"
+
+    def _configure_core(self, core, cfg: dict, lots: int) -> None:
+        """Hook: a subclass sets its own rules on the day's core (TSG_V1: none)."""
+        return None
 
     def __init__(self, executor=None, quote_fn: Optional[Callable] = None):
         """executor: ZerodhaOrderExecutor (None in pure-paper startup —
@@ -150,7 +178,7 @@ class TsgManager:
         self._sleep, self._clock = time.sleep, time.time   # test-injectable
         # ── BROKER_TRUTH_20261114 ── tell the other strategies what we hold
         try:
-            _BT.LEDGER.register(STRATEGY_ID, self._ledger_view)
+            _BT.LEDGER.register(_sid(self), self._ledger_view)
         except Exception:
             pass
         self._restore_session()
@@ -166,7 +194,7 @@ class TsgManager:
     # ── config ──────────────────────────────────────────────────────────
     def _cfg(self) -> dict:
         try:
-            return load_strategy_config(STRATEGY_ID) or {}
+            return load_strategy_config(_sid(self)) or {}
         except Exception:
             return {}
 
@@ -211,19 +239,19 @@ class TsgManager:
         if self.latched_today():
             return False
         if self.has_open_day():
-            write_audit_log("[TSG][ENTRY] open book — entry blocked")
+            write_audit_log(f"[{_tg(self)}][ENTRY] open book — entry blocked")
             return False
         try:
-            if is_day_blocked(STRATEGY_ID):
-                write_audit_log("[TSG][ENTRY] day blocked — NO ENTRY")
+            if is_day_blocked(_sid(self)):
+                write_audit_log(f"[{_tg(self)}][ENTRY] day blocked — NO ENTRY")
                 self._entry_date = today
                 return False
         except Exception:
             pass
         try:
-            if check_strategy_max_loss(STRATEGY_ID):
+            if check_strategy_max_loss(_sid(self)):
                 self._alert("TSG_MAX_LOSS",
-                            "TSG_V1 max-loss guard active — NO ENTRY today",
+                            f"{_sid(self)} max-loss guard active — NO ENTRY today",
                             severity="warning", mode=mode.lower())
                 self._entry_date = today
                 return False
@@ -233,7 +261,7 @@ class TsgManager:
         expiry, rows, ltp = chain if chain else (None, [], {})
         if not expiry or not rows:
             self._alert("TSG_NO_CHAIN",
-                        "TSG_V1: chain snapshot unavailable — NO ENTRY "
+                        f"{_sid(self)}: chain snapshot unavailable — NO ENTRY "
                         "today (fail closed)", severity="warning",
                         mode=mode.lower())
             self._entry_date = today
@@ -266,7 +294,7 @@ class TsgManager:
         self._token_by_sym = meta
         self._expiry_iso = str(expiry)
 
-        core = TsgDayCore(
+        core = self.CORE_CLS(
             # ── TSG_SL_PER_LOT_20261015 ── per-lot × the day's lots (expiry lots
             # included); a never-migrated config keeps the LD5a ratio rule.
             mtm_sl=resolve_mtm_sl(cfg, lots, base_lots),
@@ -276,8 +304,9 @@ class TsgManager:
             iv_sl_delta_pts=abs(float(cfg.get("iv_sl_delta_pts", 4) or 0)),
             entry_date=today,
         )
+        self._configure_core(core, cfg, lots)   # ── TSG_V2_20261216 ──
         write_audit_log(   # ── TSG_SL_PER_LOT_20261015 ──
-            f"[TSG][SL] day SL ₹{core.mtm_sl:,.0f} = "
+            f"[{_tg(self)}][SL] day SL ₹{core.mtm_sl:,.0f} = "
             + (f"₹{abs(float(cfg.get('mtm_sl_per_lot') or 0)):,.0f}/lot × {lots} lots"
                if cfg.get("mtm_sl_per_lot") is not None and str(cfg.get("mtm_sl_per_lot")).strip() != ""
                else f"legacy total × {risk_scale:.2f}")
@@ -290,7 +319,7 @@ class TsgManager:
         self._entry_date = today
         if planned is None:
             self._alert("TSG_SKIP",
-                        f"TSG_V1 skipped today: {core.skip_reason}",
+                        f"{_sid(self)} skipped today: {core.skip_reason}",
                         severity="warning", mode=mode.lower())
             self._persist()
             return False
@@ -300,7 +329,7 @@ class TsgManager:
         _cfg_n = len(self._legs_cfg(cfg))
         _absent = [n for n in core.wing_notes if " ABSENT " in n]
         for _n in core.wing_notes:
-            write_audit_log(f"[TSG][WING] {_n}")
+            write_audit_log(f"[{_tg(self)}][WING] {_n}")
         if _absent and str(cfg.get("wing_absent_policy", "SKIP")
                            ).upper() != "ENTER":
             core.state = D_SKIPPED
@@ -309,13 +338,13 @@ class TsgManager:
             for _l in planned:
                 core.legs.pop(_l.leg_id, None)
             self._alert("TSG_WING_MISSING",
-                        f"TSG_V1 NO ENTRY today: {core.skip_reason}",
+                        f"{_sid(self)} NO ENTRY today: {core.skip_reason}",
                         severity="error", mode=mode.lower())
             self._persist()
             return False
         if core.wing_notes or len(planned) < _cfg_n:
             self._alert("TSG_WING_MISSING" if _absent else "TSG_WING_FALLBACK",
-                        f"TSG_V1 entering {len(planned)}/{_cfg_n} legs: "
+                        f"{_sid(self)} entering {len(planned)}/{_cfg_n} legs: "
                         + "; ".join(core.wing_notes or
                                     [f"{_cfg_n - len(planned)} leg(s) not planned"]),
                         severity="error" if _absent else "warning",
@@ -344,15 +373,15 @@ class TsgManager:
                                         f"{floor:g} — dead low-vol day "
                                         f"(IV13)")
                     self._alert("TSG_SKIP",
-                                f"TSG_V1 NO ENTRY: {core.skip_reason}",
+                                f"{_sid(self)} NO ENTRY: {core.skip_reason}",
                                 severity="warning", mode=mode.lower())
-                    write_audit_log(f"[TSG][IV_FLOOR] {core.skip_reason}")
+                    write_audit_log(f"[{_tg(self)}][IV_FLOOR] {core.skip_reason}")
                     self._persist()
                     return False
-                write_audit_log(f"[TSG][IV_FLOOR] entry IV {_mean:.3f} >= "
+                write_audit_log(f"[{_tg(self)}][IV_FLOOR] entry IV {_mean:.3f} >= "
                                 f"{floor:g} — clear to enter")
             else:
-                write_audit_log("[TSG][IV_FLOOR] entry IVs unsolvable — "
+                write_audit_log(f"[{_tg(self)}][IV_FLOOR] entry IVs unsolvable — "
                                 "fail-open (entering)")
 
         self._paper = (mode != "LIVE")
@@ -367,7 +396,7 @@ class TsgManager:
                 ok = self._enter_live(planned, entry_px)
             finally:
                 try:
-                    _BT.LEDGER.release(STRATEGY_ID)
+                    _BT.LEDGER.release(_sid(self))
                 except Exception:
                     pass
         if ok:
@@ -375,7 +404,7 @@ class TsgManager:
             self._persist()
             _rs = (f" risk×{risk_scale:.2f} (SL ₹{core.mtm_sl:,.0f})"
                    if abs(risk_scale - 1.0) > 1e-9 else "")
-            self._notify(f"TSG_V1 ENTERED ({'paper' if self._paper else 'LIVE'})"
+            self._notify(f"{_sid(self)} ENTERED ({'paper' if self._paper else 'LIVE'})"
                          f" lots={lots}{' [EXPIRY-DAY]' if is_expiry else ''}{_rs}: "
                          + ", ".join(f"{l.leg_id} {l.action} {l.symbol}"
                                      for l in planned)
@@ -396,7 +425,7 @@ class TsgManager:
                 tok = int((self._token_by_sym.get(l.symbol) or {})
                           .get("instrument_token") or 0)
                 insert_paper_trade(
-                    paper_trade_id=pid, strategy_name=STRATEGY_ID,
+                    paper_trade_id=pid, strategy_name=_sid(self),
                     trade_mode="PAPER", symbol=l.symbol, token=tok,
                     side=l.opt_type, entry_price=float(px),
                     candle_ts=_ts(), sl_price=0.0, tp_price=0.0, rr=0.0,
@@ -406,8 +435,8 @@ class TsgManager:
                     group_id=None, trade_class=l.leg_id)
                 self._paper_row_ids[l.leg_id] = pid
             except Exception as e:
-                write_audit_log(f"[TSG][PAPER][ROW_FAIL] {l.leg_id}: {e!r}")
-        write_audit_log("[TSG][ENTRY][PAPER] day OPEN")
+                write_audit_log(f"[{_tg(self)}][PAPER][ROW_FAIL] {l.leg_id}: {e!r}")
+        write_audit_log(f"[{_tg(self)}][ENTRY][PAPER] day OPEN")
         return True
 
     # ── BROKER_TRUTH_20261114 BEGIN ──
@@ -430,7 +459,7 @@ class TsgManager:
         """Reserve the day's contracts before the first order so other
         strategies treat them as shared until our own state shows them."""
         try:
-            _BT.LEDGER.reserve(STRATEGY_ID, {
+            _BT.LEDGER.reserve(_sid(self), {
                 l.symbol: (-int(l.qty) if l.is_short else int(l.qty)) for l in planned})
         except Exception:
             pass
@@ -440,7 +469,7 @@ class TsgManager:
         """LD3: buys before sells; all-or-unwind (IC D6)."""
         if self.executor is None:
             self._alert("TSG_NO_EXECUTOR",
-                        "TSG_V1 LIVE entry impossible — executor missing",
+                        f"{_sid(self)} LIVE entry impossible — executor missing",
                         severity="error", mode="live")
             self._core.state = D_ABORTED
             return False
@@ -457,7 +486,7 @@ class TsgManager:
                     if not callable(getattr(self.executor, m, None))]
         if _missing:
             self._alert("TSG_EXEC_CONTRACT",
-                        f"TSG_V1 LIVE entry blocked — executor missing "
+                        f"{_sid(self)} LIVE entry blocked — executor missing "
                         f"{', '.join(_missing)} (no orders placed)",
                         severity="error", mode="live")
             self._core.state = D_ABORTED
@@ -490,7 +519,7 @@ class TsgManager:
                          if res["filled_qty"] > 0 else "")
                 _unw = ", ".join(unwound) if unwound else "nothing open"
                 self._alert("TSG_ENTRY_UNWIND",
-                            f"TSG_V1 LIVE entry failed at {lid} "
+                            f"{_sid(self)} LIVE entry failed at {lid} "
                             f"({leg.action} {leg.symbol} x{leg.qty}) — {_why}"
                             f"{_part} · unwound: {_unw}",
                             severity="error", mode="live")
@@ -498,7 +527,7 @@ class TsgManager:
                 return False
             self._core.leg_filled(lid, res["avg"])
             self._book_live_row(leg)          # ── TSG_LIVE_BOOK ──
-        write_audit_log("[TSG][ENTRY][LIVE] day OPEN")
+        write_audit_log(f"[{_tg(self)}][ENTRY][LIVE] day OPEN")
         return True
 
     # ── TSG_ENTRY_REPEG BEGIN ──────────────────────────────────────────
@@ -540,7 +569,7 @@ class TsgManager:
                 leg.entry_order_id = oid
             return res
         except Exception as e:
-            write_audit_log(f"[TSG][ENTRY][{leg.leg_id}][PLACE_FAIL] {e!r}")
+            write_audit_log(f"[{_tg(self)}][ENTRY][{leg.leg_id}][PLACE_FAIL] {e!r}")
             # ── TSG_ENTRY_TEARDOWN_20260825 ── if an order_id exists, a
             # working order may exist at the broker: cancel + read back
             # (adopting a raced fill) instead of walking away — the exact
@@ -553,7 +582,7 @@ class TsgManager:
                     return res
                 except Exception as e2:
                     write_audit_log(
-                        f"[TSG][ENTRY][{leg.leg_id}][TEARDOWN_FAIL] {e2!r}")
+                        f"[{_tg(self)}][ENTRY][{leg.leg_id}][TEARDOWN_FAIL] {e2!r}")
             fail["reason"] = _reason_text("PLACE_FAIL", repr(e))   # ── FLEET_EOD_ALERT_FIX_20260908 ──
             return fail
 
@@ -589,7 +618,7 @@ class TsgManager:
                             or time.time() - _hb[0] >= 1.0:          # ── ENTRY_FAST_CONFIRM_20261109 ──
                         _hb[0] = time.time()
                         write_audit_log(
-                            f"[TSG][ENTRY_WAIT] leg={leg.leg_id} order_id={oid} "
+                            f"[{_tg(self)}][ENTRY_WAIT] leg={leg.leg_id} order_id={oid} "
                             f"status={status or 'PENDING'} filled={filled}/{leg.qty} "
                             f"attempt={attempt}/{max_repegs} "
                             f"limit={cur_limit} elapsed={time.time() - t0:.0f}s")
@@ -604,7 +633,7 @@ class TsgManager:
                         # never reached the alert).
                         reason = _reason_text(status, st.get("status_message"))
                         write_audit_log(
-                            f"[TSG][ENTRY][{leg.leg_id}] order {status} "
+                            f"[{_tg(self)}][ENTRY][{leg.leg_id}] order {status} "
                             f"broker-side — no re-peg possible ({reason})")
                         return {"ok": False, "avg": None,
                                 "filled_qty": filled, "reason": reason}
@@ -625,7 +654,7 @@ class TsgManager:
                                    or self.executor.fresh_buy_entry_limit)(leg.symbol))
                     if fresh is None:
                         write_audit_log(
-                            f"[TSG][ENTRY_REPEG] leg={leg.leg_id} "
+                            f"[{_tg(self)}][ENTRY_REPEG] leg={leg.leg_id} "
                             f"attempt={attempt}"
                             f" — no fresh quote, keeping limit {cur_limit}")
                         continue
@@ -636,7 +665,7 @@ class TsgManager:
                     if (cur_limit is not None
                             and abs(new_limit - cur_limit) < 0.049):
                         write_audit_log(
-                            f"[TSG][ENTRY_REPEG] leg={leg.leg_id} "
+                            f"[{_tg(self)}][ENTRY_REPEG] leg={leg.leg_id} "
                             f"attempt={attempt}"
                             f" — price unchanged ({new_limit} ~ {cur_limit}), "
                             f"waiting another slice")
@@ -645,19 +674,19 @@ class TsgManager:
                                                     symbol=leg.symbol)
                     if ok is None:
                         write_audit_log(
-                            f"[TSG][ENTRY_REPEG] leg={leg.leg_id} "
+                            f"[{_tg(self)}][ENTRY_REPEG] leg={leg.leg_id} "
                             f"attempt={attempt}"
                             f" — MODIFY failed, keeping limit {cur_limit}")
                         continue
                     write_audit_log(
-                        f"[TSG][ENTRY_REPEG] leg={leg.leg_id} "
+                        f"[{_tg(self)}][ENTRY_REPEG] leg={leg.leg_id} "
                         f"attempt={attempt} "
                         f"order_id={oid} {cur_limit} -> {new_limit} "
                         f"(ref={ref} src={src})")
                     cur_limit = new_limit
                 except Exception as e:
                     write_audit_log(
-                        f"[TSG][ENTRY_REPEG] leg={leg.leg_id} "
+                        f"[{_tg(self)}][ENTRY_REPEG] leg={leg.leg_id} "
                         f"attempt={attempt}"
                         f" — re-peg step failed ({e!r}), keeping limit "
                         f"{cur_limit}")
@@ -667,7 +696,7 @@ class TsgManager:
             # that goes wrong while an entry order is working may skip the
             # cancel/readback below.
             write_audit_log(
-                f"[TSG][ENTRY][{leg.leg_id}][WAIT_LOOP_FAIL] {e!r} — "
+                f"[{_tg(self)}][ENTRY][{leg.leg_id}][WAIT_LOOP_FAIL] {e!r} — "
                 f"falling through to cancel/readback")
         # exhausted (or wait-loop failure) → cancel, then read back the
         # post-cancel fill state (D5) — shared with the PLACE_FAIL path.
@@ -682,7 +711,7 @@ class TsgManager:
         try:
             self.executor.cancel_order(oid, symbol=leg.symbol)
         except Exception as e:
-            write_audit_log(f"[TSG][ENTRY][{leg.leg_id}][CANCEL_FAIL] {e!r}")
+            write_audit_log(f"[{_tg(self)}][ENTRY][{leg.leg_id}][CANCEL_FAIL] {e!r}")
         filled, avg, status = 0, 0.0, ""
         smsg = ""                        # ── FLEET_EOD_ALERT_FIX_20260908 ──
         cancel_t0 = time.time()
@@ -696,7 +725,7 @@ class TsgManager:
                 if status == "COMPLETE":
                     # cancel raced a full fill — the leg is actually ours
                     write_audit_log(
-                        f"[TSG][ENTRY][{leg.leg_id}] cancel raced a "
+                        f"[{_tg(self)}][ENTRY][{leg.leg_id}] cancel raced a "
                         f"COMPLETE fill — accepting leg")
                     return {"ok": True,
                             "avg": avg if avg > 0 else cur_limit,
@@ -712,12 +741,12 @@ class TsgManager:
             # confirmed, say so LOUDLY instead of a silent filled=0.
             self._alert(
                 "TSG_ENTRY_ORDER_UNRESOLVED",
-                f"TSG_V1: entry order {oid} on {leg.leg_id} ({leg.symbol}) "
+                f"{_sid(self)}: entry order {oid} on {leg.leg_id} ({leg.symbol}) "
                 f"NOT confirmed cancelled — it may still be working at the "
                 f"broker. CHECK KITE ORDERS NOW",
                 severity="error", mode="live")
         write_audit_log(
-            f"[TSG][ENTRY][{leg.leg_id}] entry timed out — cancelled "
+            f"[{_tg(self)}][ENTRY][{leg.leg_id}] entry timed out — cancelled "
             f"(filled={filled}/{leg.qty} avg={avg})")
         return {"ok": False,
                 "avg": avg if filled > 0 else None,
@@ -735,7 +764,7 @@ class TsgManager:
         the executor's lot-size validation."""
         try:
             write_audit_log(
-                f"[TSG][ENTRY_PARTIAL] leg={leg.leg_id} {leg.symbol} "
+                f"[{_tg(self)}][ENTRY_PARTIAL] leg={leg.leg_id} {leg.symbol} "
                 f"residual={filled_qty} — flattening before unwind")
             if leg.is_short:
                 oid = self.executor.place_buy_exit(
@@ -749,25 +778,25 @@ class TsgManager:
             if avg is None and r.outcome == "UNRESOLVED":
                 self._alert(
                     "TSG_PARTIAL_STUCK",
-                    f"TSG_V1: residual flatten order {oid} on {leg.leg_id} "
+                    f"{_sid(self)}: residual flatten order {oid} on {leg.leg_id} "
                     f"({leg.symbol}) could not be confirmed filled OR "
                     f"cancelled — CANCEL IT in Kite and CHECK POSITIONS NOW",
                     severity="error", mode="live")
             if avg is None:
                 self._alert(
                     "TSG_PARTIAL_STUCK",
-                    f"TSG_V1: partial entry residual on {leg.leg_id} "
+                    f"{_sid(self)}: partial entry residual on {leg.leg_id} "
                     f"({leg.symbol} qty={filled_qty}) could not be "
                     f"confirmed flat — CHECK KITE POSITIONS NOW",
                     severity="error", mode="live")
             else:
                 write_audit_log(
-                    f"[TSG][ENTRY_PARTIAL] {leg.leg_id} residual flat "
+                    f"[{_tg(self)}][ENTRY_PARTIAL] {leg.leg_id} residual flat "
                     f"@ {avg}")
         except Exception as e:
             self._alert(
                 "TSG_PARTIAL_STUCK",
-                f"TSG_V1: flatten of partial entry residual FAILED for "
+                f"{_sid(self)}: flatten of partial entry residual FAILED for "
                 f"{leg.leg_id} ({leg.symbol} qty={filled_qty}): {e!r} — "
                 f"CHECK KITE POSITIONS NOW",
                 severity="error", mode="live")
@@ -805,7 +834,7 @@ class TsgManager:
                         s_ = p.get("tradingsymbol")
                         if s_ not in syms:
                             continue
-                        others = _BT.LEDGER.others(s_, STRATEGY_ID)
+                        others = _BT.LEDGER.others(s_, _sid(self))
                         if others is None:
                             continue
                         if int(p.get("quantity") or 0) != int(others):
@@ -816,7 +845,7 @@ class TsgManager:
                             f"qty={p.get('quantity')}" for p in leaks)
                         self._alert(
                             "TSG_ORPHAN_POSITION",
-                            f"TSG_V1: broker shows OPEN position(s) after "
+                            f"{_sid(self)}: broker shows OPEN position(s) after "
                             f"abort/unwind: {det} — UNTRACKED by the app, "
                             f"CLOSE MANUALLY IN KITE NOW",
                             severity="error", mode="live")
@@ -913,7 +942,7 @@ class TsgManager:
                 leg, leg.entry_price, ltp.get(sib) if sib else None, spot)
             self._core.set_entry_iv(lid, iv)
             if iv is None and leg.is_short:
-                write_audit_log(f"[TSG][IV] entry IV unsolvable for {lid} — "
+                write_audit_log(f"[{_tg(self)}][IV] entry IV unsolvable for {lid} — "
                                 f"unmonitored today (parity: "
                                 f"iv_entry_solve_fail)")
 
@@ -991,14 +1020,14 @@ class TsgManager:
                     {i: self._core.legs[i].last_mark
                      for i in self._core.open_ids()})
             except Exception as e:
-                write_audit_log(f"[TSG][HARD_STOP][EVAL_FAIL] {e!r}")
+                write_audit_log(f"[{_tg(self)}][HARD_STOP][EVAL_FAIL] {e!r}")
                 dec = None
             if dec is not None:
                 reason, ids = dec
                 _mtm = self._core.day_mtm({i: self._core.legs[i].last_mark
                                            for i in ids})
                 write_audit_log(
-                    f"[TSG][HARD_STOP] day MTM {_mtm:,.0f} ≤ "
+                    f"[{_tg(self)}][HARD_STOP] day MTM {_mtm:,.0f} ≤ "
                     f"-{self._core.hard_stop_level():,.0f} "
                     f"(SL {self._core.mtm_sl:,.0f} × "
                     f"{max(1.0, self._core.mtm_sl_hard_mult):.2f}) — "
@@ -1013,7 +1042,7 @@ class TsgManager:
             return {s: float(v) for s, v in
                     (self._quote_fn(symbols) or {}).items() if v}
         except Exception as e:
-            write_audit_log(f"[TSG][QUOTES_FAIL] {e!r}")
+            write_audit_log(f"[{_tg(self)}][QUOTES_FAIL] {e!r}")
             return {}
 
     # ── EXIT EXECUTION ──────────────────────────────────────────────────
@@ -1046,7 +1075,7 @@ class TsgManager:
                    exit_order_id: Optional[str] = None) -> None:
         self._core.leg_exited(leg.leg_id, px, reason, ts=_ts())
         if not self._paper:
-            _BT.exit_intent_done(STRATEGY_ID, leg.leg_id)   # ── EXIT_INTENT_20261115 ──
+            _BT.exit_intent_done(_sid(self), leg.leg_id)   # ── EXIT_INTENT_20261115 ──
         try:
             pid = self._paper_row_ids.get(leg.leg_id)
             if self._paper and pid is not None:
@@ -1055,7 +1084,7 @@ class TsgManager:
                     exit_reason=reason,
                     trade_direction="SHORT" if leg.is_short else "LONG")
         except Exception as e:
-            write_audit_log(f"[TSG][PAPER][CLOSE_FAIL] {leg.leg_id}: {e!r}")
+            write_audit_log(f"[{_tg(self)}][PAPER][CLOSE_FAIL] {leg.leg_id}: {e!r}")
         # ── TSG_LIVE_BOOK ── close the trades row so the day's realized P&L
         # survives the session file, which is deleted on the next day's boot.
         try:
@@ -1064,13 +1093,13 @@ class TsgManager:
                 close_trade(trade_id=tid, exit_price=float(px),
                             exit_order_id=exit_order_id, exit_reason=reason)
         except Exception as e:
-            write_audit_log(f"[TSG][LIVE][CLOSE_FAIL] {leg.leg_id}: {e!r}")
+            write_audit_log(f"[{_tg(self)}][LIVE][CLOSE_FAIL] {leg.leg_id}: {e!r}")
         pnl = leg.pnl()
-        self._notify(f"TSG_V1 EXIT {leg.leg_id} {leg.symbol} {reason} "
+        self._notify(f"{_sid(self)} EXIT {leg.leg_id} {leg.symbol} {reason} "
                      f"@ {px} (pnl {pnl:+.0f})" if pnl is not None else
-                     f"TSG_V1 EXIT {leg.leg_id} {reason} @ {px}")
+                     f"{_sid(self)} EXIT {leg.leg_id} {reason} @ {px}")
         if self._core.state == D_CLOSED:
-            self._notify(f"TSG_V1 DAY CLOSED — realized "
+            self._notify(f"{_sid(self)} DAY CLOSED — realized "
                          f"{self._core.realized:+.0f}")
 
     # ── TSG_EXIT_CONFIRM_20261026 BEGIN ─────────────────────────────────
@@ -1097,12 +1126,12 @@ class TsgManager:
     def _observed_qty(self, symbol: str) -> Optional[int]:
         """── BROKER_TRUTH_20261114 ── broker net qty that is certainly OURS;
         None when unreadable OR another strategy holds the same contract."""
-        return _BT.own_net_qty(self.executor, symbol, STRATEGY_ID,
+        return _BT.own_net_qty(self.executor, symbol, _sid(self),
                                log=write_audit_log)
 
     def _flat_proven(self, leg: TsgLeg) -> bool:
         """── FLAT_NEEDS_PROOF_20261115 ── see broker_truth.flat_proven."""
-        return _BT.flat_proven(self.executor, leg.symbol, STRATEGY_ID, leg.is_short,
+        return _BT.flat_proven(self.executor, leg.symbol, _sid(self), leg.is_short,
                                clock=self._clock, log=write_audit_log)
 
     def _last_fill(self, symbol: str, txn: str) -> Optional[float]:
@@ -1136,13 +1165,13 @@ class TsgManager:
         if core is None or self.executor is None:
             return
         try:
-            notes = _BT.exit_intents(STRATEGY_ID)
+            notes = _BT.exit_intents(_sid(self))
         except Exception:
             return
         for lid, rec in notes.items():
             leg = core.legs.get(lid)
             if leg is None or leg.state != L_OPEN:
-                _BT.exit_intent_done(STRATEGY_ID, lid)
+                _BT.exit_intent_done(_sid(self), lid)
                 continue
             if lid in self._exit_working or rec.get("run") == self._run_id:
                 continue                      # the session / this run already knows its order
@@ -1153,7 +1182,7 @@ class TsgManager:
                 self._exit_working[lid] = str(o.get("order_id"))
                 self._pending_exits.setdefault(lid, rec.get("reason") or "RESTART")
                 _BT.claim_orders([str(o.get("order_id"))])
-                write_audit_log(f"[TSG][EXIT][INTENT_FOUND] {lid} {leg.symbol} order "
+                write_audit_log(f"[{_tg(self)}][EXIT][INTENT_FOUND] {lid} {leg.symbol} order "
                                 f"{o.get('order_id')} ({o.get('status')}) sent before the "
                                 f"restart — driving it, not sending another")
                 self._persist()
@@ -1162,8 +1191,8 @@ class TsgManager:
                 self._pending_exits.setdefault(lid, rec.get("reason") or "RESTART")
             else:
                 self._pending_exits.setdefault(lid, rec.get("reason") or "RESTART")
-                _BT.exit_intent_done(STRATEGY_ID, lid)
-                write_audit_log(f"[TSG][EXIT][INTENT_NOT_SENT] {lid} {leg.symbol} — the "
+                _BT.exit_intent_done(_sid(self), lid)
+                write_audit_log(f"[{_tg(self)}][EXIT][INTENT_NOT_SENT] {lid} {leg.symbol} — the "
                                 f"exit noted before the restart never reached the broker")
 
     def _drain_exits(self) -> None:
@@ -1180,7 +1209,7 @@ class TsgManager:
         for lid in order:
             leg = core.legs[lid]
             if self._hedge_held(leg):
-                write_audit_log(f"[TSG][EXIT][HEDGE_HELD] {lid} {leg.symbol} — "
+                write_audit_log(f"[{_tg(self)}][EXIT][HEDGE_HELD] {lid} {leg.symbol} — "
                                 f"its short is still open")
                 continue
             if self._market_close(leg, self._pending_exits[lid]):
@@ -1229,7 +1258,7 @@ class TsgManager:
                 # ── EXIT_INTENT_20261115 ── write down "an exit is on its way"
                 # under the tag it will carry: if the app dies before the id
                 # below is saved, the restart finds this order, not a 2nd one.
-                with _IG.order_tag(_BT.exit_intent_note(STRATEGY_ID, lid, leg.symbol, txn, qty, reason,
+                with _IG.order_tag(_BT.exit_intent_note(_sid(self), lid, leg.symbol, txn, qty, reason,
                                                          now=self._clock(), run=self._run_id)):
                     if leg.is_short:
                         oid = self.executor.place_buy_exit(leg.symbol, qty, reason)
@@ -1260,7 +1289,7 @@ class TsgManager:
             if not flat:
                 return self._exit_stuck(leg, reason, why or "exit did not fill")
         except Exception as e:
-            write_audit_log(f"[TSG][EXIT][{lid}][FAIL] {e!r}")
+            write_audit_log(f"[{_tg(self)}][EXIT][{lid}][FAIL] {e!r}")
             return self._exit_stuck(leg, reason, f"exit order failed: {e}")
         q = sum(f[0] for f in fills)
         px = (sum(f[0] * f[1] for f in fills) / q) if q else \
@@ -1268,14 +1297,14 @@ class TsgManager:
         self._exit_fills.pop(lid, None)
         if self._exit_alerted_at.pop(lid, None):
             self._alert("TSG_EXIT_RECOVERED",
-                        f"TSG_V1: {lid} {leg.symbol} exit now CONFIRMED @ {px:.2f}",
+                        f"{_sid(self)}: {lid} {leg.symbol} exit now CONFIRMED @ {px:.2f}",
                         severity="warning", mode="live")
         self._book_exit(leg, px, reason,
                         exit_order_id=(str(oid) if oid else None))
         return True
 
     def _exit_stuck(self, leg: TsgLeg, reason: str, why: str) -> bool:
-        write_audit_log(f"[TSG][EXIT][STUCK] {leg.leg_id} {leg.symbol} {reason}: "
+        write_audit_log(f"[{_tg(self)}][EXIT][STUCK] {leg.leg_id} {leg.symbol} {reason}: "
                         f"{why} — nothing booked, retrying next minute")
         now = time.time()
         if now - self._exit_alerted_at.get(leg.leg_id, 0) >= _EXIT_REALERT_S:
@@ -1288,7 +1317,7 @@ class TsgManager:
                          f"manually: BUY {leg.symbol} FIRST, then SELL {hs}."
                          if hs else " SHORT STILL OPEN.")
             self._alert("TSG_EXIT_STUCK",
-                        f"TSG_V1 {reason}: exit of {leg.leg_id} {leg.symbol} "
+                        f"{_sid(self)} {reason}: exit of {leg.leg_id} {leg.symbol} "
                         f"x{leg.qty} NOT CONFIRMED — {why}.{extra} App retries "
                         f"every minute.", severity="error", mode="live")
         return False
@@ -1339,13 +1368,13 @@ class TsgManager:
         """
         try:
             if self._group_id is None:
-                self._group_id = f"TSG_V1_{self._entry_date or _now_ist().date().isoformat()}"
+                self._group_id = f"{_sid(self)}_{self._entry_date or _now_ist().date().isoformat()}"
             tid = str(uuid.uuid4())
             tok = int((self._token_by_sym.get(leg.symbol) or {})
                       .get("instrument_token") or 0)
             insert_trade(
-                trade_id=tid, strategy_id=STRATEGY_ID,
-                slot=f"{STRATEGY_ID}_{leg.leg_id}",
+                trade_id=tid, strategy_id=_sid(self),
+                slot=f"{_sid(self)}_{leg.leg_id}",
                 symbol=leg.symbol, token=tok,
                 entry_price=float(leg.entry_price or 0.0), qty=leg.qty,
                 buy_order_id=leg.entry_order_id or "TSG",
@@ -1358,7 +1387,7 @@ class TsgManager:
             )
             self._live_row_ids[leg.leg_id] = tid
         except Exception as e:
-            write_audit_log(f"[TSG][LIVE][ROW_FAIL] {leg.leg_id}: {e!r}")
+            write_audit_log(f"[{_tg(self)}][LIVE][ROW_FAIL] {leg.leg_id}: {e!r}")
     # ── TSG_LIVE_BOOK END ──────────────────────────────────────────────
 
     # ── persistence (LD6, ic_carry_store pattern) ───────────────────────
@@ -1391,24 +1420,24 @@ class TsgManager:
                 json.dump(payload, f)
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, SESSION_PATH)
+            os.replace(tmp, self._session_path())
         except Exception as e:
-            write_audit_log(f"[TSG][PERSIST_FAIL] {e!r}")
+            write_audit_log(f"[{_tg(self)}][PERSIST_FAIL] {e!r}")
 
     def _restore_session(self) -> None:
         try:
-            if not SESSION_PATH.exists():
+            if not self._session_path().exists():
                 return
-            payload = json.loads(SESSION_PATH.read_text())
+            payload = json.loads(self._session_path().read_text())
             today = _now_ist().date().isoformat()
             if payload.get("entry_date") != today:
-                write_audit_log("[TSG][RESTORE] stale session "
+                write_audit_log(f"[{_tg(self)}][RESTORE] stale session "
                                 f"({payload.get('entry_date')}) — cleared "
                                 "(TSG holds nothing overnight)")
-                SESSION_PATH.unlink(missing_ok=True)
+                self._session_path().unlink(missing_ok=True)
                 return
             core = payload.get("core")
-            self._core = TsgDayCore.from_state(core) if core else None
+            self._core = self.CORE_CLS.from_state(core) if core else None
             self._entry_date = payload.get("entry_date")
             self._paper = bool(payload.get("paper", True))
             self._expiry_iso = payload.get("expiry") or ""
@@ -1426,17 +1455,17 @@ class TsgManager:
                                 (payload.get("exit_fills") or {}).items()}
             self._exit_settled = set(payload.get("exit_settled") or [])   # ── EXIT_INTENT_20261115 ──
             try:                                   # ── EXIT_INTENT_20261115 ──
-                for _lid, _rec in _BT.exit_intents(STRATEGY_ID).items():
+                for _lid, _rec in _BT.exit_intents(_sid(self)).items():
                     _lg = self._core.legs.get(_lid) if self._core else None
                     if (_lg is not None and _lg.state == L_OPEN and not self._paper
                             and _rec.get("run") != self._run_id):
                         self._pending_exits.setdefault(_lid, _rec.get("reason") or "RESTART")
             except Exception:
                 pass
-            write_audit_log(f"[TSG][RESTORE] same-day session restored "
+            write_audit_log(f"[{_tg(self)}][RESTORE] same-day session restored "
                             f"(state={self._core.state if self._core else '-'})")
         except Exception as e:
-            write_audit_log(f"[TSG][RESTORE_FAIL] {e!r} — starting clean")
+            write_audit_log(f"[{_tg(self)}][RESTORE_FAIL] {e!r} — starting clean")
 
     # ── TSG_STALE_SWEEP BEGIN ──────────────────────────────────────────
     def _sweep_stale_live_rows(self) -> None:
@@ -1478,7 +1507,7 @@ class TsgManager:
                   AND exit_time IS NULL
                   AND entry_time < ?
                 """,
-                (STRATEGY_ID, midnight),
+                (_sid(self), midnight),
             ).fetchall()
             if not rows:
                 return
@@ -1487,16 +1516,16 @@ class TsgManager:
                 close_trade(trade_id=tid, exit_price=None,
                             exit_order_id=None, exit_reason="STALE_SWEEP")
                 write_audit_log(
-                    f"[TSG][STALE_SWEEP] closed stuck row trade_id={tid} "
+                    f"[{_tg(self)}][STALE_SWEEP] closed stuck row trade_id={tid} "
                     f"slot={r[1]} sym={r[2]} entry_ts={r[3]}")
             record_alert(
                 "TSG_STALE_SWEEP",
-                f"TSG_V1: closed {len(rows)} stale open row(s) from a "
+                f"{_sid(self)}: closed {len(rows)} stale open row(s) from a "
                 f"previous day (lost session). P&L for those legs is NOT "
                 f"recorded — reconcile from the Kite orderbook.",
-                severity="warning", strategy_id=STRATEGY_ID, mode="live")
+                severity="warning", strategy_id=_sid(self), mode="live")
         except Exception as e:
-            write_audit_log(f"[TSG][STALE_SWEEP_FAIL] {e!r}")
+            write_audit_log(f"[{_tg(self)}][STALE_SWEEP_FAIL] {e!r}")
     # ── TSG_STALE_SWEEP END ────────────────────────────────────────────
 
     # ── GROUP_ENTRY BEGIN ──────────────────────────────────────────────
@@ -1529,7 +1558,7 @@ class TsgManager:
             if self._core.mtm_target:
                 risk.append(["Target", f"+₹{self._core.mtm_target:,.0f}"])
             notify_group_entry({
-                "strategy_id":    STRATEGY_ID,   # label = codename (UI_MASK)
+                "strategy_id":    _sid(self),   # label = codename (UI_MASK)
                 "mode":           "paper" if self._paper else "live",
                 "expiry":         self._expiry_iso,
                 "lots":           lots,
@@ -1542,7 +1571,7 @@ class TsgManager:
                 "legs":           legs,
             })
         except Exception as e:
-            write_audit_log(f"[TSG][TG_ENTRY_FAIL] {e!r}")
+            write_audit_log(f"[{_tg(self)}][TG_ENTRY_FAIL] {e!r}")
     # ── GROUP_ENTRY END ────────────────────────────────────────────────
 
     # ── GROUP_EXIT BEGIN ───────────────────────────────────────────────
@@ -1590,7 +1619,7 @@ class TsgManager:
                 note = (f"{len(stuck)} leg(s) unconfirmed ({', '.join(stuck)})"
                         f" — retrying next tick")
             notify_group_exit({
-                "strategy_id": STRATEGY_ID,   # label = codename (UI_MASK)
+                "strategy_id": _sid(self),   # label = codename (UI_MASK)
                 "mode":        "paper" if self._paper else "live",
                 "expiry":      self._expiry_iso,
                 "reason":      reason,
@@ -1600,7 +1629,7 @@ class TsgManager:
                 "footer":      "gross, before charges",
             })
         except Exception as e:
-            write_audit_log(f"[TSG][TG_EXIT_FAIL] {e!r}")
+            write_audit_log(f"[{_tg(self)}][TG_EXIT_FAIL] {e!r}")
     # ── GROUP_EXIT END ─────────────────────────────────────────────────
 
     # ── TG_ALERTS BEGIN ────────────────────────────────────────────────
@@ -1616,21 +1645,21 @@ class TsgManager:
         """
         m = mode or ("paper" if self._paper else "live")
         record_alert(code, msg, severity=severity,
-                     strategy_id=STRATEGY_ID, mode=m)
+                     strategy_id=_sid(self), mode=m)
         try:
             from app.api.telegram_api import notify_critical
             notify_critical({"severity": severity, "message": msg,
-                             "strategy_id": STRATEGY_ID})
+                             "strategy_id": _sid(self)})
         except Exception as e:
-            write_audit_log(f"[TSG][TG_ALERT_FAIL] {code}: {e!r}")
+            write_audit_log(f"[{_tg(self)}][TG_ALERT_FAIL] {code}: {e!r}")
     # ── TG_ALERTS END ──────────────────────────────────────────────────
 
     # ── notifications (best-effort) ─────────────────────────────────────
     def _notify(self, msg: str) -> None:
-        write_audit_log(f"[TSG] {msg}")
+        write_audit_log(f"[{_tg(self)}] {msg}")
         try:
             record_alert("TSG_EVENT", msg, severity="info",
-                         strategy_id=STRATEGY_ID,
+                         strategy_id=_sid(self),
                          mode="paper" if self._paper else "live")
         except Exception:
             pass

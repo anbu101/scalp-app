@@ -25,3 +25,20 @@ def tsg_live_eod_job():
             write_audit_log(f"[TSG][EOD_JOB] squared off {n} leg(s)")
     except Exception as e:
         write_audit_log(f"[TSG][EOD_JOB][ERR] {e!r}")
+
+def tsg_v2_live_eod_job():
+    """── TSG_V2_20261216 ── the same belt for TSG_V2 (cron at its exit, 15:29)."""
+    from app.utils.market_hours import is_trading_day
+    if not is_trading_day():
+        write_audit_log("[EOD][TSG2] non-trading day — no-op")
+        return
+    try:
+        from app.engine.tsg.tsg_runtime import get_tsg2_manager
+        gm = get_tsg2_manager()
+        if gm is None:
+            return
+        n = gm.square_off_all("EOD")
+        if n:
+            write_audit_log(f"[TSG2][EOD_JOB] squared off {n} leg(s)")
+    except Exception as e:
+        write_audit_log(f"[TSG2][EOD_JOB][ERR] {e!r}")

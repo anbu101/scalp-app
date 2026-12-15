@@ -408,6 +408,18 @@ export const getTSGV1State = async () => {
 export const squareOffTSGV1 = () =>
   api("/api/tsg_v1/square_off", { method: "POST" });
 // ── TSG_V1 END ──
+// ── TSG_V2_20261216 ── TSG_V2 "Tigris 2" (same shape + bank / adj blocks)
+export const getTSGV2State = async () => {
+  try {
+    return await api("/api/tsg_v2/state");
+  } catch {
+    return { mode: "OFF", engine_up: false, day: null,
+             entry_time: "09:16", exit_time: "15:29", lots: 10,
+             expiry_lots: 0, mtm_sl: 35000, latched_today: false };
+  }
+};
+export const squareOffTSGV2 = () =>
+  api("/api/tsg_v2/square_off", { method: "POST" });
 
 // ── KILL_SWITCH BEGIN ── per-strategy emergency stop. Eligibility is one
 // call for ALL strategies (KillSwitch polls it); the POST returns the full

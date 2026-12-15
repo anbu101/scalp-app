@@ -47,7 +47,8 @@ IST_OFFSET = 5 * 3600 + 30 * 60
 STRAT_SHORT = {
     "SCALP_V1": "V1", "SCALP_V3": "V3", "SCALP_V5": "V5",
     "HA_V1": "HA", "HA_SELL": "HAS", "WICK_V1": "WICK",
-    "IC_V1": "IC", "TSG_V1": "TSG", "PST_V1": "PST", "PST_SELL": "PSTS", "PST_HEDGE": "PSTH",
+    "IC_V1": "IC", "TSG_V1": "TSG", "TSG_V2": "TSG2",  # ── TSG_V2_20261216 ──
+    "PST_V1": "PST", "PST_SELL": "PSTS", "PST_HEDGE": "PSTH",
     "TMA_V2": "TMA2",
     "VET_V1": "VET",   # ── VET_V1 2026-08-29 ──
     "BRK_V1": "BRK",   # ── BRK_V1_20260830 ──

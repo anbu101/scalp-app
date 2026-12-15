@@ -23,6 +23,7 @@
  *                             in history was V2 semantics)
  *     IC_V3     → Ionic      (I…C, ends 'c' = V3, SCALP rule)
  *     TSG_V1    → Tigris     (T…S, G in the tail)
+ *     TSG_V2    → Tigris 2   (TSG_V1 + bank re-strike + CE adjustment buys)
  *     BB_V1     → Bobbin     (B-o-B…, ends short = V1)
  *     BB_V2     → Baobab     (B…B, the "other" B word = V2)
  *     HA_V1     → Harbor     (H-A…)
@@ -47,6 +48,7 @@ export const STRATEGY_DISPLAY = {
   IC_V4:     { real: "Iron Condor V4", code: "Icefield", sub: "NIFTY weekly" },   // ── IC4_ICEFIELD_20261211 ── Icarus + second condor + RSI hold   // ── IC3_BACKTEST_20261205 ── backtest only
   // ── EXS_REMOVE_20261208 ── EXS_V1 "Exodus" removed from the app (TD-169)
   TSG_V1:    { real: "Time Strangle", code: "Tigris",   sub: "NIFTY weekly" },
+  TSG_V2:    { real: "Time Strangle V2", code: "Tigris 2", sub: "NIFTY weekly" },   // ── TSG_V2_20261216 ──
   GC_V1:     { real: "GC V1",         code: "Glacier",  sub: "NIFTY options" },
   BB_V1:     { real: "BB V1",         code: "Bobbin",   sub: "BANKNIFTY options" },
   BB_V2:     { real: "BB V2",         code: "Baobab",   sub: "BANKNIFTY options" },

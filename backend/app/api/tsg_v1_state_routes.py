@@ -29,16 +29,27 @@ router = APIRouter(tags=["tsg-v1"])
 STRATEGY_ID = "TSG_V1"
 
 
-def _cfg() -> dict:
+def _cfg(sid: str = STRATEGY_ID) -> dict:
     try:
-        return load_strategy_config(STRATEGY_ID) or {}
+        return load_strategy_config(sid) or {}
     except Exception:
         return {}
 
 
+def _default_getters():
+    from app.engine.tsg.tsg_runtime import get_tsg_manager, get_tsg_engine
+    return get_tsg_manager(), get_tsg_engine()
+
+
 @router.get("/api/tsg_v1/state")
 def tsg_v1_state():
-    cfg = _cfg()
+    return build_state(STRATEGY_ID, _default_getters)
+
+
+def build_state(sid: str, getters) -> dict:
+    """── TSG_V2_20261216 ── the panel state of one Tigris-family strategy
+    (TSG_V1 here; tsg_v2_state_routes reuses it). getters() -> (manager, engine)."""
+    cfg = _cfg(sid)
     out = {
         "mode": str(cfg.get("trade_execution_mode", "OFF")).upper(),
         "engine_up": False,
@@ -55,10 +66,8 @@ def tsg_v1_state():
         "latched_today": False,
     }
     try:
-        from app.engine.tsg.tsg_runtime import get_tsg_manager, \
-            get_tsg_engine
-        gm = get_tsg_manager()
-        out["engine_up"] = get_tsg_engine() is not None
+        gm, eng = getters()
+        out["engine_up"] = eng is not None
         if gm is None:
             return out
         out["latched_today"] = gm.latched_today()

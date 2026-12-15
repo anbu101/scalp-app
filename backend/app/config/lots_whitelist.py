@@ -27,6 +27,7 @@ LOTS_PATHS = {
     # cap to it exactly like every other entry (non-admin ceiling 5).
     # 0/blank keeps the LD5 meaning: fall back to `lots`.
     "TSG_V1":    ["lots", "expiry_lots"],
+    "TSG_V2":    ["lots", "expiry_lots"],   # ── TSG_V2_20261216 ──
     "TMA_V1":    ["c1.sell.lots", "c1.buy.lots"],
     "TMA_V2":    ["s1.main.lots", "s1.hedge.lots"],
     # ── VET_V1 2026-08-29 ── one lots path drives BOTH legs (the wing,

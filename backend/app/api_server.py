@@ -84,6 +84,7 @@ from app.api.scalp_v3_state_routes import router as scalp_v3_state_router
 from app.api.scalpv5_state_routes import router as scalpv5_state_router
 from app.api.ic_state_routes import router as ic_state_router   # ← IC_SPLIT (shared V1/V2)
 from app.api.tsg_v1_state_routes import router as tsg_v1_state_router  # ← NEW (TSG_V1)
+from app.api.tsg_v2_state_routes import router as tsg_v2_state_router  # ── TSG_V2_20261216 ──
 from app.api.tma_state_routes import router as tma_state_router       # ← NEW (TMA_V1)
 from app.api.tma2_state_routes import router as tma2_state_router     # ← NEW (TMA_V2)
 from app.api.orb_state_routes import router as orb_state_router       # ← NEW (ORB_V1)
@@ -147,7 +148,7 @@ from app.jobs.scalp_v3_live_eod import scalp_v3_live_eod_job   # ← NEW (SCALP_
 from app.jobs.scalpv5_live_eod import (scalpv5_live_eod_job,     # ← NEW (SCALP_V5)
                                        scalpv5_eod_tick)   # ── SCALP_V5_LIVE_EOD_SETTINGS_20260826 ──
 from app.jobs.ic_live_eod import ic_live_eod_job, ic_morning_job  # ← IC_SPLIT (shared V1/V2)
-from app.jobs.tsg_live_eod import tsg_live_eod_job  # ← NEW (TSG_V1)
+from app.jobs.tsg_live_eod import tsg_live_eod_job, tsg_v2_live_eod_job  # ← NEW (TSG_V1) ── TSG_V2_20261216 ──
 from app.jobs.tma_live_eod import tma_live_eod_job             # ← NEW (TMA_V1)
 from app.jobs.tma2_live_eod import tma2_live_eod_job           # ← NEW (TMA_V2)
 from app.jobs.orb_live_eod import orb_live_eod_job             # ← NEW (ORB_V1)
@@ -235,7 +236,7 @@ from app.engine.scalpv5.scalpv5_selection_loop import scalpv5_selection_loop
 # ── PST_REMOVAL_20260909 ── PST_SELL / PST_HEDGE retired: selection loop, EOD job and
 # state router removed (engine/pst keeps only the shared helpers).
 from app.engine.ic.ic_runtime import ic_runtime, IC_STRATEGY_IDS  # ← IC_SPLIT (shared V1/V2)
-from app.engine.tsg.tsg_runtime import tsg_v1_runtime          # ← NEW (TSG_V1)
+from app.engine.tsg.tsg_runtime import tsg_v1_runtime, tsg_v2_runtime   # ← NEW (TSG_V1) ── TSG_V2_20261216 ──
 from app.engine.tma.tma_selection_loop import tma_selection_loop  # ← NEW (TMA_V1)
 from app.engine.tma2.tma2_selection_loop import tma2_selection_loop  # ← NEW (TMA_V2)
 from app.engine.orb.orb_runtime import orb_v1_runtime                 # ← NEW (ORB_V1)
@@ -327,6 +328,7 @@ app.include_router(scalp_v3_state_router)
 app.include_router(scalpv5_state_router)
 app.include_router(ic_state_router)
 app.include_router(tsg_v1_state_router)
+app.include_router(tsg_v2_state_router)   # ── TSG_V2_20261216 ──
 app.include_router(tma_state_router)
 app.include_router(tma2_state_router)
 app.include_router(orb_state_router)
@@ -736,9 +738,9 @@ async def _run_heavy_startup():
             )
             continue
 
-        if strategy_id == "TSG_V1":
+        if strategy_id in ("TSG_V1", "TSG_V2"):   # ── TSG_V2_20261216 ──
             write_audit_log(
-                "[SYSTEM] TSG_V1 deferred — launched via standalone runtime"
+                f"[SYSTEM] {strategy_id} deferred — launched via standalone runtime"
             )
             continue
         if strategy_id in ("IC_V1", "IC_V2", "IC_V4"):   # ── IC_SPLIT ── ── IC4_ICEFIELD_20261211 ──
@@ -959,6 +961,10 @@ async def _run_heavy_startup():
         scheduler.add_job(
             tsg_live_eod_job, trigger="cron", hour=15, minute=26,
             id="tsg_v1_live_eod_squareoff", replace_existing=True,
+        )
+        scheduler.add_job(   # ── TSG_V2_20261216 ── belt to the engine's backstop at its 15:29 exit
+            tsg_v2_live_eod_job, trigger="cron", hour=15, minute=29,
+            id="tsg_v2_live_eod_squareoff", replace_existing=True,
         )
         # IC carry morning (ONE_NIGHT_MAX instances only): fires 09:08 IST —
         # pre-market GTT teardown (first-candle rule), waits to
@@ -1212,6 +1218,12 @@ async def _run_heavy_startup():
             _supervise(asyncio.create_task(tsg_v1_runtime(zerodha_manager)), "tsg_v1_runtime")
             write_audit_log("[SYSTEM] TSG_V1 standalone runtime launched")
     # ── TSG_V1 END ──
+    # ── TSG_V2_20261216 ── TSG_V2 ("Tigris 2") beside it, same gates
+    with _boot_guard("launch TSG_V2"):
+        if STRATEGIES.get("TSG_V2", {}).get("enabled", False) and \
+                license_state.license_allows_strategy("TSG_V2"):
+            _supervise(asyncio.create_task(tsg_v2_runtime(zerodha_manager)), "tsg_v2_runtime")
+            write_audit_log("[SYSTEM] TSG_V2 standalone runtime launched")
 
     # ── IC END ──
 

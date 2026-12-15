@@ -39,6 +39,7 @@ const STRATEGIES = [
   { id: "LVB_V1",   name: "LVB V1",        accent: "#0ea5e9" },   // ── LVB_V1_20261023 ── (added 2026-10-23)
   { id: "BRK_V1",   name: "BRK V1",        accent: "#f59e0b" },   // ── BRK_V1 ── (added 2026-09-02)
   { id: "TSG_V1",   name: "TSG V1",        accent: "#d946ef" },   // ── TSG_V1 ──
+  { id: "TSG_V2",   name: "TSG V2",        accent: "#a855f7" },   // ── TSG_V2_20261216 ──
 ];
 
 function Toggle({ checked, onChange, disabled, size = "md", mixed = false, testid }) {   // ── SETTINGS_OTHERS_20261117 ── mixed: knob centred

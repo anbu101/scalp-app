@@ -55,14 +55,14 @@ from app.api import closed_recent_routes as _cr
 router = APIRouter(tags=["fleet"])
 
 # Same order as StrategyHost.ACTIVE_STRATEGY_IDS (the Settings rail order).
-FLEET_IDS = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "TSG_V1", "BB_V1",
+FLEET_IDS = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "TSG_V1", "TSG_V2", "BB_V1",
              "BB_V2", "HA_V1", "TMA_V1", "TMA_V2", "VET_V1", "BRK_V1", "ORB_V1",
              "EMC_V1",   # ── EMC_V1_LIVE_20261011 ──
              "LVB_V1"]   # ── LVB_V1_20261023 ──
 PRIVATE_TABLES = {"TMA_V1": "tma_trades", "TMA_V2": "tma2_trades", "VET_V1": "vet_trades"}
 # Multi-leg strategies: one POSITION = the legs entered within BASKET_WINDOW_S
 # of each other (closed_recent's clustering), never one row per leg.
-BASKET_STRATEGIES = {"TSG_V1", "IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA_V2"}   # ── IC4_ICEFIELD_20261211 ──
+BASKET_STRATEGIES = {"TSG_V1", "TSG_V2", "IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA_V2"}   # ── IC4_ICEFIELD_20261211 ──
 BOOKS = ("LIVE", "PAPER")
 FLEET_KEY = {"LIVE": "__LIVE__", "PAPER": "__PAPER__"}
 IST_OFF = 5 * 3600 + 30 * 60
@@ -350,11 +350,11 @@ def _mark(symbol: str, now: int):
 def _stop_for(sid: str, book: str) -> Optional[float]:
     """Rupee stop for the row, NEGATIVE (a level the MTM falls to). Only
     where the strategy exposes one; None otherwise (shown as —)."""
-    if sid != "TSG_V1":
+    if sid not in ("TSG_V1", "TSG_V2"):
         return None
     try:
-        from app.engine.tsg.tsg_runtime import get_tsg_manager
-        gm = get_tsg_manager()
+        from app.engine.tsg import tsg_runtime as _tr   # ── TSG_V2_20261216 ──
+        gm = _tr.get_tsg_manager() if sid == "TSG_V1" else _tr.get_tsg2_manager()
         snap = gm.snapshot() if gm is not None else None
         if snap and snap.get("mtm_sl"):
             return -abs(float(snap["mtm_sl"]))          # the day's EFFECTIVE level (LD5a)

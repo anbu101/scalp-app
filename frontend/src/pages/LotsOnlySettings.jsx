@@ -33,7 +33,7 @@ import { colors, spacing, typography, alpha } from "../tokens";   // ── THEM
 /* ── ordering + accents: same fixed order as the host rail; accent hues
    match STRATEGY_ACCENT on the admin page where defined ─────────────── */
 const ORDERED_IDS = [
-  "SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "TSG_V1",
+  "SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "TSG_V1", "TSG_V2",
   "BB_V1", "BB_V2", "HA_V1", "TMA_V1", "TMA_V2",
   "VET_V1",
   "ORB_V1",   // ── ORB_V1 ──
@@ -43,7 +43,7 @@ const ORDERED_IDS = [
 
 const ACCENT = {
   SCALP_V1: "#f59e0b", SCALP_V3: "#ec4899", SCALP_V5: "#06b6d4",
-  IC_V1: "#14b8a6", IC_V2: "#6366f1", IC_V4: "#0ea5e9", TSG_V1: "#eab308",   // ── IC_SPLIT ──
+  IC_V1: "#14b8a6", IC_V2: "#6366f1", IC_V4: "#0ea5e9", TSG_V1: "#eab308", TSG_V2: "#a855f7",   // ── IC_SPLIT ──
   BB_V1: "#3b82f6", BB_V2: "#3b82f6", HA_V1: "#14b8a6",
   TMA_V1: "#8b5cf6", TMA_V2: "#c084fc",
   VET_V1: "#34d399",
@@ -64,6 +64,8 @@ const LOTS_FIELDS = {
               { label: "PE Lots", helper: "Lot count for PE-side trades", paths: ["pe_lots"] }],
   TSG_V1:    [{ label: "Number of Lots", helper: "Applies to every position this strategy opens", paths: ["lots"] },
               // ── TSG_EXPIRY_LOTS ── 0 = use the same count as above
+              { label: "Expiry-Day Lots", helper: "Used only on expiry day · 0 = same as Number of Lots", paths: ["expiry_lots"] }],
+  TSG_V2:    [{ label: "Number of Lots", helper: "Applies to every position this strategy opens", paths: ["lots"] },   // ── TSG_V2_20261216 ──
               { label: "Expiry-Day Lots", helper: "Used only on expiry day · 0 = same as Number of Lots", paths: ["expiry_lots"] }],
   TMA_V1:    [{ label: "Number of Lots", helper: "Applies to both legs of every position", paths: ["c1.sell.lots", "c1.buy.lots"] }],
   TMA_V2:    [{ label: "Number of Lots", helper: "Applies to both legs of every position", paths: ["s1.main.lots", "s1.hedge.lots"] }],

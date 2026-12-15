@@ -91,7 +91,7 @@ def _row_path(strategy_id: str, cfg: dict, *, side, symbol, trade_class,
         s = _side_of(side, symbol)
         return "ce_lots" if s == "CE" else "pe_lots" if s == "PE" else None
 
-    if strategy_id == "TSG_V1":
+    if strategy_id in ("TSG_V1", "TSG_V2"):   # ── TSG_V2_20261216 ──
         exp = _int(cfg.get("expiry_lots"))
         if exp <= 0:
             return "lots"                         # live never uses expiry_lots

@@ -218,6 +218,19 @@ export const STRATEGY_REGISTRY = [
     },
   },
   // ── TSG_V1 END ──
+  // ── TSG_V2_20261216 ── TSG_V2 "Tigris 2": TSG_V1 + bank re-strike + CE adjustment buys
+  {
+    id: "TSG_V2",
+    label: "TSG V2",
+    broker: "ZERODHA",
+    timeframe: "1m",
+    modeSupported: ["PAPER", "LIVE"],
+    capabilities: {
+      hasSelection: false,
+      hasSlots:     false,
+      hasCEPE:      false,
+    },
+  },
 
 ];
 

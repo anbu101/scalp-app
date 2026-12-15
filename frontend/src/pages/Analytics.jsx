@@ -121,6 +121,7 @@ const STRATEGIES = [
   { id: "LVB_V1",    label: "LVB V1",    color: "#0ea5e9", desc: "Your spot levels · a 5m close through a level buys a \u20B9150–200 weekly option (NIFTY / SENSEX) · SL % on premium · TP on spot from the limit · flat by your EOD" },   // ── LVB_V1_20261023 ──
   { id: "BRK_V1",    label: "BRK V1",    color: "#f59e0b", desc: "09:25 nearest-below \u20B9180 breakout · buy the side closing \u2265\u20B9180 at 09:30 · SL \u221216 / TP +46 · EOD 15:15 · optional 10:25 second session" },   // ── BRK_V1 ──
   { id: "TSG_V1",    label: "TSG V1",    color: "#d946ef", desc: "09:16 time strangle · 2 shorts ≤85 + 2 wings ≤5 · day-MTM SL + IV breaker (Δ+4) + EOD" },   // ── TSG_V1 ──
+  { id: "TSG_V2",    label: "TSG V2",    color: "#a855f7", desc: "09:16 time strangle · shorts ≤120 + wings ≤5 · SL ₹3.5k/lot + IV stop (Δ+4.5) · bank ₹4.5k/lot re-strike ≤14:30 · CE buy ≤100 after a stop · EOD 15:29" },   // ── TSG_V2_20261216 ──
 ];
 
 /* IC leg-role labels, keyed on trade_class (leg_id) written by the backend. */
@@ -274,8 +275,8 @@ const IC_STRATEGY_IDS = ["IC_V1", "IC_V2", "IC_V4"];   // ── IC4_ICEFIELD_20
 // card: legs sharing a group_id render as ONE position (short + its wing).
 // Tigris books L1..L4 like Icarus; Timberwolf / Velvet book a short and a
 // hedge per group. Each kind gets its own title.
-const GROUPED_STRATEGY_IDS = ["IC_V1", "IC_V2", "IC_V4", "TSG_V1", "TMA_V2", "VET_V1"];
-const GROUP_TITLE = { IC_V1: "Condor", IC_V2: "Condor", IC_V4: "Condor", TSG_V1: "Strangle", TMA_V2: "Spread", VET_V1: "Spread" };
+const GROUPED_STRATEGY_IDS = ["IC_V1", "IC_V2", "IC_V4", "TSG_V1", "TSG_V2", "TMA_V2", "VET_V1"];
+const GROUP_TITLE = { IC_V1: "Condor", IC_V2: "Condor", IC_V4: "Condor", TSG_V1: "Strangle", TSG_V2: "Strangle", TMA_V2: "Spread", VET_V1: "Spread" };
 const isICRow = (t) => IC_STRATEGY_IDS.includes(t.strategy_id)
   || (GROUPED_STRATEGY_IDS.includes(t.strategy_id) && !!t.group_id);
 

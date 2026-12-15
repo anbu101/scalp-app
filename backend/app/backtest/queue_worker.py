@@ -451,7 +451,7 @@ def _dispatch_run_impl(*, strategy_id, underlying, df, dt, config, progress_cb, 
                 # ── ABORT_REASON_PASSTHROUGH ── same contract as the IC arm
                 "aborted": tma2.get("aborted"), "reason": tma2.get("reason")}
 
-    if strategy_id == "TSG_V1":
+    if strategy_id in ("TSG_V1", "TSG_V2"):   # ── TSG_V2_20261216 ── same runner, V2 rules by config
         # ── TSG_V1 ── time strangle + hedges: 4 legs at a fixed entry time,
         # combined-MTM target OR EOD exit, no per-leg SL/TP. Keep this chain
         # in sync with backtest_routes — two hand-maintained copies.

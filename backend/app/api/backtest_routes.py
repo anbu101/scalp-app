@@ -196,8 +196,8 @@ def run_start(req: RunRequest):
     # surface. ── PST_REMOVAL_20260909 ── PST_SELL / PST_HEDGE retired too; the whole
     # pst_v1_engine signal stack is gone (pst_indicators stays: TMA/VET use it).
     # ── HA_SELL_REMOVAL_20260922 ── HA_SELL retired (never used); backtest_ha_sell_runner.py deleted.
-    if req.strategy_id not in ("SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V3", "IC_V4", "TSG_V1", "GC_V1", "TMA_V1", "TMA_V2", "VAP_V1", "VET_V1", "BB_V1", "BB_V2", "CBO_V1", "BRK_V1", "ORV_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1"):   # ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──   # ── IC3_BACKTEST_20261205 ──
-        raise HTTPException(400, "Supported: SCALP_V1, SCALP_V3, SCALP_V5, HA_V1, IC_V1, IC_V2, IC_V3, IC_V4, TSG_V1, GC_V1, TMA_V1, TMA_V2, VAP_V1, VET_V1, BB_V1, BB_V2, CBO_V1, BRK_V1, ORV_V1, ORB_V1, STFC_V1, FVG_V1, EMC_V1")
+    if req.strategy_id not in ("SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V3", "IC_V4", "TSG_V1", "TSG_V2", "GC_V1", "TMA_V1", "TMA_V2", "VAP_V1", "VET_V1", "BB_V1", "BB_V2", "CBO_V1", "BRK_V1", "ORV_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1"):   # ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──   # ── IC3_BACKTEST_20261205 ──
+        raise HTTPException(400, "Supported: SCALP_V1, SCALP_V3, SCALP_V5, HA_V1, IC_V1, IC_V2, IC_V3, IC_V4, TSG_V1, TSG_V2, GC_V1, TMA_V1, TMA_V2, VAP_V1, VET_V1, BB_V1, BB_V2, CBO_V1, BRK_V1, ORV_V1, ORB_V1, STFC_V1, FVG_V1, EMC_V1")
     try:
         df = datetime.strptime(req.date_from, "%Y-%m-%d").date()
         dt = datetime.strptime(req.date_to, "%Y-%m-%d").date()
@@ -601,7 +601,7 @@ def run_start(req: RunRequest):
                         "aborted": vet.get("aborted"), "reason": vet.get("reason"),
                     }
                     # ── VET_V1 END ──
-                elif req.strategy_id == "TSG_V1":
+                elif req.strategy_id in ("TSG_V1", "TSG_V2"):   # ── TSG_V2_20261216 ── same runner, V2 rules by config
                     # ── TSG_V1 BEGIN ── time strangle + hedges: 4 legs at a
                     # fixed entry time, combined-MTM target OR EOD exit. No
                     # per-leg SL/TP. Keep this chain in sync with

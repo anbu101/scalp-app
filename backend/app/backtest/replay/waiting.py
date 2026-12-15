@@ -581,6 +581,7 @@ EXPLAINERS = {
     "VET_V1": _vet,
     "EMC_V1": _emc,
     "TSG_V1": _timed("TSG_V1", "sells the strangle"),
+    "TSG_V2": _timed("TSG_V2", "sells the strangle"),   # ── TSG_V2_20261216 ──
     "IC_V1": _timed("IC_V1", "sells the iron condor"),
     "IC_V2": _timed("IC_V2", "sells the iron condor"),
     "IC_V4": _timed("IC_V4", "sells the iron condor"),
@@ -943,6 +944,7 @@ HOLD_EXPLAINERS = {
     "VET_V1": _vet_hold,
     "EMC_V1": _emc_hold,
     "TSG_V1": _timed_hold("TSG_V1", "short strangle"),
+    "TSG_V2": _timed_hold("TSG_V2", "short strangle"),   # ── TSG_V2_20261216 ──
     "IC_V1": _timed_hold("IC_V1", "iron condor"),
     "IC_V2": _timed_hold("IC_V2", "iron condor"),
     "IC_V4": _timed_hold("IC_V4", "iron condor"),

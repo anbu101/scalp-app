@@ -25,6 +25,7 @@ export const SELF_RENDERING = new Set(["IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA
 // Column wording per strategy; everything else is the shared default.
 const LABELS = {
   TSG_V1:   { entryLabel: "Credit", exitLabel: "Debit", emptyText: "No closed strangles yet." },
+  TSG_V2:   { entryLabel: "Credit", exitLabel: "Debit", emptyText: "No closed strangles yet." },   // ── TSG_V2_20261216 ──
   SCALP_V1: { entryLabel: "Sold @", exitLabel: "Covered @" },
 };
 

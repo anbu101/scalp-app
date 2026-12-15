@@ -1111,6 +1111,7 @@ REGISTRY = {
     "BB_V1": _bb,
     "BB_V2": _bb,
     "TSG_V1": _tsg,
+    "TSG_V2": _tsg,   # ── TSG_V2_20261216 ──
     "IC_V1": _ic,
     "IC_V2": _ic,
     "IC_V4": _ic,

@@ -101,6 +101,7 @@ KILL_STRATEGIES = [
     "EMC_V1",   # ── EMC_V1_LIVE_20261011 ── adapter registered by emc_runtime at boot
     "BRK_V1",   # ── BRK_V1 ── adapter registered by brk_runtime at boot
     "TSG_V1",   # LD7: adapter registered by tsg_runtime at boot,
+    "TSG_V2",   # ── TSG_V2_20261216 ── adapter registered by tsg_v2_runtime at boot
 ]
 
 _LOCKS: Dict[str, threading.Lock] = {sid: threading.Lock() for sid in KILL_STRATEGIES}
@@ -223,6 +224,12 @@ def _v_tsg() -> int:
     return len(core.open_ids()) if core is not None else 0
 
 
+def _v_tsg2() -> int:   # ── TSG_V2_20261216 ──
+    m = _runtime_mgr("app.engine.tsg.tsg_runtime", "_MANAGER2")
+    core = getattr(m, "_core", None)
+    return len(core.open_ids()) if core is not None else 0
+
+
 def _v_lvb() -> int:
     return len(getattr(_runtime_mgr("app.engine.lvb.lvb_runtime"), "pos", None) or {})
 
@@ -251,6 +258,7 @@ _VERIFIERS: Dict[str, Callable[[], int]] = {
     "ORB_V1":   _v_pos("app.engine.orb.orb_runtime"),
     "EMC_V1":   _v_pos("app.engine.emc.emc_runtime"),
     "TSG_V1":   _v_tsg,
+    "TSG_V2":   _v_tsg2,   # ── TSG_V2_20261216 ──
     "LVB_V1":   _v_lvb,
     "GC_V1":    _v_gc,
 }

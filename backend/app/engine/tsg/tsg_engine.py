@@ -60,6 +60,10 @@ class TsgEngine:
 
     def __init__(self, manager: TsgManager, broker_manager):
         self.gm = manager
+        # ── TSG_V2_20261216 ── one engine class for the Tigris family: the id,
+        # config and log tag come from the manager (TSG_V1: unchanged)
+        self.sid = getattr(manager, "STRATEGY_ID", STRATEGY_ID)
+        self.tag = getattr(manager, "_TAG", "TSG")
         self.broker = broker_manager
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -74,16 +78,16 @@ class TsgEngine:
             return
         self._running = True
         self._thread = threading.Thread(target=self._loop,
-                                        name="tsg-engine", daemon=True)
+                                        name=("tsg-engine" if self.sid == STRATEGY_ID else f"{self.sid.lower()}-engine"), daemon=True)
         self._thread.start()
-        write_audit_log("[TSG][ENGINE] started")
+        write_audit_log(f"[{self.tag}][ENGINE] started")
 
     def stop(self):
         self._running = False
 
     def _cfg(self) -> dict:
         try:
-            return load_strategy_config(STRATEGY_ID) or {}
+            return load_strategy_config(self.sid) or {}
         except Exception:
             return {}
 
@@ -97,7 +101,7 @@ class TsgEngine:
                 # NEVER silent (2026-08-03 lesson: the first live entry
                 # attempt failed with no log line — only the manager's
                 # generic NO_ENTRY alert). Name the actual cause.
-                write_audit_log("[TSG][CHAIN_FAIL] data kite unavailable "
+                write_audit_log(f"[{self.tag}][CHAIN_FAIL] data kite unavailable "
                                 "(broker not connected / not logged in)")
                 return (None, [], {})
             # Creds are BEST-EFFORT (IC _data_creds pattern, off the kite
@@ -116,7 +120,7 @@ class TsgEngine:
             return snapshot_weekly_chain(kite, api_key, access_token,
                                          strike_range=rng)
         except Exception as e:
-            write_audit_log(f"[TSG][CHAIN_FAIL] {e!r}")
+            write_audit_log(f"[{self.tag}][CHAIN_FAIL] {e!r}")
             return (None, [], {})
 
     def _data_creds(self, kite=None):
@@ -159,7 +163,7 @@ class TsgEngine:
                 pass
             return out
         except Exception as e:
-            write_audit_log(f"[TSG][QUOTE_FAIL] {e!r}")
+            write_audit_log(f"[{self.tag}][QUOTE_FAIL] {e!r}")
             return {}
 
     # ── main loop ───────────────────────────────────────────────────────
@@ -169,7 +173,7 @@ class TsgEngine:
             try:
                 sleep_s = self._step(now_ist())
             except Exception as e:
-                write_audit_log(f"[TSG][ENGINE][STEP_ERR] {e!r}")
+                write_audit_log(f"[{self.tag}][ENGINE][STEP_ERR] {e!r}")
                 sleep_s = IDLE_POLL_S
             time.sleep(max(0.5, sleep_s))
 
@@ -187,11 +191,11 @@ class TsgEngine:
                 d = now.date().isoformat()
                 if self._non_trading_logged != d:
                     self._non_trading_logged = d
-                    write_audit_log("[TSG][GATE] non-trading day "
+                    write_audit_log(f"[{self.tag}][GATE] non-trading day "
                                     f"({d}) — engine idle")
                 return 60.0
         except Exception as e:
-            write_audit_log(f"[TSG][GATE_ERR] {e!r} — proceeding as "
+            write_audit_log(f"[{self.tag}][GATE_ERR] {e!r} — proceeding as "
                             f"trading day")
         # ── TRADING_DAY_GATE_20260816 END ──
         cfg = self._cfg()
@@ -205,19 +209,19 @@ class TsgEngine:
         if now.strftime("%H:%M") >= exit_hm and self.gm.has_open_day():
             n = self.gm.square_off_all("EOD")
             if n:
-                write_audit_log(f"[TSG][EOD] squared off {n} leg(s)")
+                write_audit_log(f"[{self.tag}][EOD] squared off {n} leg(s)")
             return OPEN_POLL_S
 
         # 1. entry window
         if not self.gm.latched_today() and not self.gm.has_open_day():
             st = entry_window_state(now, entry_hm, grace_s)
             if st == "IN_WINDOW":
-                mode, degraded = resolve_execution_mode(STRATEGY_ID)
+                mode, degraded = resolve_execution_mode(self.sid)
                 if degraded:
                     record_alert("TSG_MODE_DEGRADED",
-                                 "TSG_V1 config unreadable — degraded to "
+                                 f"{self.sid} config unreadable — degraded to "
                                  "PAPER for today's entry",
-                                 severity="error", strategy_id=STRATEGY_ID,
+                                 severity="error", strategy_id=self.sid,
                                  mode="paper")
                 if str(cfg.get("trade_execution_mode", "OFF")).upper() \
                         == "OFF":
@@ -226,7 +230,7 @@ class TsgEngine:
                 return OPEN_POLL_S
             if st == "LATE" and self._late_alert_date != today:
                 self._late_alert_date = today
-                write_audit_log("[TSG][ENTRY] window missed — day skipped")
+                write_audit_log(f"[{self.tag}][ENTRY] window missed — day skipped")
             return IDLE_POLL_S
 
         # 2. minute evaluator (LD2): hh:mm with second >= 2, once per minute
@@ -247,6 +251,6 @@ class TsgEngine:
                 try:
                     self.gm.refresh_display()
                 except Exception as e:
-                    write_audit_log(f"[TSG][DISPLAY_ERR] {e!r}")
+                    write_audit_log(f"[{self.tag}][DISPLAY_ERR] {e!r}")
             return 1.0
         return IDLE_POLL_S

@@ -61,6 +61,7 @@ const ACCENT = {
   TMA_V1: "#8b5cf6",   // ── TMA_V1 ── violet-500 (distinct from every accent above)
   TMA_V2: "#c084fc",   // ── TMA_V2 ── purple-400 (distinct from every accent above)
   TSG_V1: "#d946ef",   // ── TSG_V1 ── fuchsia-500 (distinct from every accent above)
+  TSG_V2: "#a855f7",   // ── TSG_V2_20261216 ──
   GC_V1: "#38bdf8",    // ── GC_V1 ── sky-400
   VET_V1: "#f97316",   // ── VET_V1 ── orange-500 (distinct from every accent above)
   ORB_V1: "#f59e0b",   // ── ORB_V1 ──
@@ -72,6 +73,7 @@ const STRAT_LABEL = {
   TMA_V1: "TMA",   // ── TMA_V1 ──
   TMA_V2: "TMA2",  // ── TMA_V2 ──
   TSG_V1: "TSG",   // ── TSG_V1 ──
+  TSG_V2: "TSG2",   // ── TSG_V2_20261216 ──
   GC_V1: "GC",     // ── GC_V1 ──
   VET_V1: "VET",   // ── VET_V1 ──
   ORB_V1: "ORB",   // ── ORB_V1 ──
@@ -83,7 +85,7 @@ const STRAT_LABEL = {
 // ── WICK_PST_V1_REMOVAL ── WICK_V1 / PST_V1 dropped from the launcher (their
 // runners are gone). The colour + short-label maps above deliberately keep
 // their entries so archived runs still plot and label correctly.
-const LAUNCHABLE = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA_V2", "TSG_V1"];   // ── PST_REMOVAL_20260909 ── PST launch chips removed
+const LAUNCHABLE = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA_V2", "TSG_V1", "TSG_V2"];   // ── PST_REMOVAL_20260909 ── PST launch chips removed
 
 // Lot sizes for the premium-notional exposure estimate (qty = lots × lot size).
 const LOT_SIZE = { NIFTY: 65, BANKNIFTY: 30 };

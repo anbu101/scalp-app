@@ -117,6 +117,30 @@
 # files is modified — TSG is import-only downstream of them. If an IC
 # refactor ever renames those helpers this file fails LOUD at import.
 # ── TSG_V1 END ──
+#
+# ── TSG_V2_20261216 BEGIN ── ADJUSTMENT BUY (TSG_V2 "Tigris 2"; off for TSG_V1)
+#   adj_buy_ce_max / adj_buy_pe_max (₹, 0 = off per type): after a stop, BUY
+#   one option of the type named below, the highest REAL premium ≤ that cap
+#   (the RESTRIKE ladder pick), same qty as the stopped short, adj_delay_min
+#   minutes later (default 1 = the next minute's close). It is a leg of the
+#   basket: day MTM, the MTM SL / hard stop and the bank all count it; the
+#   bank never closes it (bank closes SELL legs only).
+#     * adj_after_iv_sl: after an IV_SL, the type of each crossed short.
+#     * adj_after_mtm_sl: after the basket MTM SL (minute close or hard
+#       stop), the type of the short with the worst loss per unit at that
+#       minute. The basket stays closed; only the buy runs on, under its own
+#       exits, until EOD ("post-SL": no basket SL / bank / IV any more).
+#   Exits of a buy (per 1m close, after the bank check, before IV):
+#     ADJ_SL     close ≤ entry × (1 − adj_sl_pct/100)          (0 = off)
+#     ADJ_TP     close ≥ entry × (1 + adj_tp_pct/100)          (0 = off)
+#     ADJ_TRAIL  best close ≥ entry × (1 + adj_trail_arm_pct/100) and then
+#                close ≤ best × (1 − adj_trail_giveback_pct/100) (arm 0 = off)
+#   No buy lands on the EOD minute or after adj_cutoff ("HH:MM", blank = none).
+#   Rows: id "<root>ADJ<n>", direction BUY, entry at the landing minute.
+#   Study 2026-12-15 (TSG_V1 export 2020-01..2026-12, ₹0 slippage): CE cap
+#   100, PE off, after IV + after SL, arm 75 / give 25, with wings ₹5, IV Δ
+#   4.5, bank ₹45k RESTRIKE ≤14:30: Net ₹53.4L → ₹80.3L, DD ₹3.44L → ₹3.43L.
+# ── TSG_V2_20261216 END ──
 # ══════════════════════════════════════════════════════════════════════
 
 from __future__ import annotations
@@ -149,6 +173,30 @@ DEFAULT_TSG_LEGS = [
     {"id": "L3", "action": "BUY",  "opt_type": "CE", "lots": 1, "premium_max": 5},
     {"id": "L4", "action": "BUY",  "opt_type": "PE", "lots": 1, "premium_max": 5},
 ]
+
+# ── TSG_V2_20261216 ── TSG_V2 ("Tigris 2") backtest rules = the 2026-12-15 study
+# pick (Bible TSG_V2 Edition 1). A TSG_V2 run starts from these; any key the
+# caller sends wins. strategy_loader holds the live/paper twin.
+TSG_V2_BT_DEFAULTS = {
+    "entry_time": "09:16", "exit_time": "15:29",
+    "mtm_target": 0, "mtm_sl_per_lot": 3500, "mtm_sl_basis": "DAILY",
+    "mtm_check": "intrabar", "mtm_sl_hard_mult": 1.05,
+    "iv_sl_pct": 0, "iv_sl_delta_pts": 4.5, "iv_keep_hedge": False,
+    "min_entry_iv": 0.10, "mtm_trail_arm": 0, "mtm_trail_giveback": 0,
+    "mtm_bank_target": 45000, "bank_mode": "RESTRIKE", "bank_max_per_day": 0,
+    "bank_reentry_cutoff": "14:30",
+    "adj_buy_ce_max": 100, "adj_buy_pe_max": 0,
+    "adj_after_iv_sl": True, "adj_after_mtm_sl": True,
+    "adj_sl_pct": 0, "adj_tp_pct": 0,
+    "adj_trail_arm_pct": 75, "adj_trail_giveback_pct": 25, "adj_delay_min": 1,
+    "adj_cutoff": "",
+    "legs": [
+        {"id": "L1", "action": "SELL", "opt_type": "CE", "lots": 10, "premium_max": 120},
+        {"id": "L2", "action": "SELL", "opt_type": "PE", "lots": 10, "premium_max": 120},
+        {"id": "L3", "action": "BUY",  "opt_type": "CE", "lots": 10, "premium_max": 5},
+        {"id": "L4", "action": "BUY",  "opt_type": "PE", "lots": 10, "premium_max": 5},
+    ],
+}
 
 
 def norm_tsg_leg(raw: dict) -> dict:
@@ -241,6 +289,16 @@ def simulate_tsg_day(
     adverse_by_minute: Optional[Dict[int, Dict[str, tuple]]] = None,
     mtm_check: str = "close",              # "close" | "intrabar"
     mtm_sl_hard_mult: float = 1.05,        # ── TSG_MTM_INTRABAR_FIX1_20261101 ── live hard-stop multiple (0 = intrabar off)
+    # ── TSG_V2_20261216 ── adjustment BUY after a stop (module note); all off by default
+    adj_caps: Optional[Dict[str, float]] = None,     # {"CE": 100, "PE": 0}
+    adj_after_iv: bool = True,
+    adj_after_sl: bool = False,
+    adj_sl_pct: float = 0.0,
+    adj_tp_pct: float = 0.0,
+    adj_trail_arm_pct: float = 0.0,
+    adj_trail_pct: float = 25.0,
+    adj_delay: int = 1,
+    adj_cutoff_ts: Optional[int] = None,             # same unit as `minutes`
 ) -> dict:
     """Per-leg exit engine for the basket.
 
@@ -335,12 +393,79 @@ def simulate_tsg_day(
         open_ids.remove(i)
 
     day_reason = "EOD"
+    # ── TSG_V2_20261216 ── adjustment-buy state
+    adj_caps = {k: float(v or 0) for k, v in (adj_caps or {}).items()}
+    adj_on = any(v > 0 for v in adj_caps.values())
+    adj_delay = max(1, int(adj_delay or 1))
+    adj_pend: List[tuple] = []        # (minute, opt_type, src leg id, "IV"|"SL")
+    post_sl = False                   # basket stopped; only adjustment buys run on
+
+    def _adj_sched(mi: int, src: str, kind: str) -> None:
+        mn = mi + adj_delay
+        if mn >= len(minutes) - 1:
+            return                                    # never on / after the EOD minute
+        if adj_cutoff_ts is not None and minutes[mn] > adj_cutoff_ts:
+            return
+        ot = str(spec[src].get("opt_type") or "")
+        if adj_caps.get(ot, 0.0) > 0:
+            adj_pend.append((minutes[mn], ot, src, kind))
+
+    def _adj_sched_sl(mi: int, m: int) -> None:
+        ls = [x for x in exits if exits[x]["ts"] == m and spec[x]["action"] == "SELL"]
+        if ls:
+            w = max(ls, key=lambda x: exits[x]["price"] - spec[x]["entry_price"])
+            _adj_sched(mi, w, "SL")
+
+    def _adj_exits(m: int, marks: Dict[str, float]) -> None:
+        for i in [x for x in list(open_ids) if spec[x].get("adj")]:
+            px = _mk(i, marks)
+            e = spec[i]["entry_price"]
+            spec[i]["adj_best"] = max(spec[i]["adj_best"], px)
+            best = spec[i]["adj_best"]
+            why = None
+            if adj_sl_pct > 0 and px <= e * (1 - adj_sl_pct / 100.0):
+                why = "ADJ_SL"
+            elif adj_tp_pct > 0 and px >= e * (1 + adj_tp_pct / 100.0):
+                why = "ADJ_TP"
+            elif (adj_trail_arm_pct > 0 and best >= e * (1 + adj_trail_arm_pct / 100.0)
+                  and px <= best * (1 - adj_trail_pct / 100.0)):
+                why = "ADJ_TRAIL"
+            if why:
+                _close(i, m, why, marks)
     # ── TSG_MTM_INTRABAR_FIX1_20261101 ── previous minute's prices per open leg
     # (entry price before the first minute) + whether the hard stop fired.
     prev_px: Dict[str, float] = {ls["id"]: float(ls["entry_price"]) for ls in leg_specs}
     hard_stop = False
     for mi, m in enumerate(minutes):
         marks = marks_by_minute[m]
+        # ── TSG_V2_20261216 ── adjustment buys due this minute land first
+        if adj_pend:
+            for (_m0, ot, src_id, _kind) in [x for x in adj_pend if x[0] == m]:
+                rr = None
+                if restrike_fn is not None:
+                    try:
+                        rr = restrike_fn(m, ot, adj_caps.get(ot, 0.0))
+                    except Exception:
+                        rr = None
+                if not rr or m not in (rr.get("marks") or {}):
+                    continue
+                nid = f"{src_id.split('#')[0]}ADJ{len(reentries)}"
+                for mm, px in rr["marks"].items():
+                    if mm in marks_by_minute and mm >= m:
+                        marks_by_minute[mm][nid] = float(px)
+                ep = float(rr["marks"][m])
+                spec[nid] = dict(spec[src_id], id=nid, action="BUY",
+                                 entry_price=ep, adj=True, adj_best=ep)
+                open_ids.append(nid)
+                reentries[nid] = {"src_id": src_id, "root": src_id.split("#")[0],
+                                  "ts": m, "entry_price": ep,
+                                  "qty": spec[nid]["qty"], "symbol": rr.get("symbol"),
+                                  "strike": rr.get("strike"), "expiry": rr.get("expiry"),
+                                  "action": "BUY"}
+            adj_pend[:] = [x for x in adj_pend if x[0] != m]
+        if post_sl:
+            _adj_exits(m, marks)
+            continue
         # ── TSG_BANK_20260911 ── pending re-entry lands at this minute
         if pending is not None and pending[0] == m:
             for src in pending[1]:
@@ -458,6 +583,10 @@ def simulate_tsg_day(
                     _close(i, m, "MTM_SL", {**marks, **_hit})
                 day_reason = "MTM_SL"
                 hard_stop = True
+                if adj_on and adj_after_sl:          # ── TSG_V2_20261216 ──
+                    _adj_sched_sl(mi, m)
+                    post_sl = True
+                    continue
                 break
         prev_px = {i: _mk(i, marks) for i in open_ids}
         # ── TSG_MTM_INTRABAR_FIX1_20261101 END ──
@@ -466,6 +595,10 @@ def simulate_tsg_day(
             for i in list(open_ids):
                 _close(i, m, "MTM_SL", marks)
             day_reason = "MTM_SL"
+            if adj_on and adj_after_sl:              # ── TSG_V2_20261216 ──
+                _adj_sched_sl(mi, m)
+                post_sl = True
+                continue
             break
         if mtm_target > 0 and mtm >= mtm_target:
             for i in list(open_ids):
@@ -493,6 +626,8 @@ def simulate_tsg_day(
                     _close(i, m, "MTM_BANK", marks)
                 banks += 1
                 pending = (m_next, closed)
+        if adj_on:                                   # ── TSG_V2_20261216 ──
+            _adj_exits(m, marks)
         if iv_armed:
             ivs = iv_by_minute.get(m) or {}
             crossed = [i for i in list(open_ids)
@@ -510,6 +645,9 @@ def simulate_tsg_day(
                     h = hedge_map.get(i)
                     if h and h in open_ids:
                         _close(h, m, "IV_SL_HEDGE", marks)
+                if adj_on and adj_after_iv:          # ── TSG_V2_20261216 ──
+                    for i in crossed:
+                        _adj_sched(mi, i, "IV")
                 iv_armed = False                      # IV4: one-shot
                 if not open_ids:
                     day_reason = "IV_SL"
@@ -686,6 +824,8 @@ def _run_tsg_backtest_impl(
         from app.backtest.engine.backtest_selector import expected_expiry_for_day
 
     cfg = config_override or {}
+    if strategy_id == "TSG_V2":   # ── TSG_V2_20261216 ── the edition's rules fill any key a caller left out
+        cfg = {**TSG_V2_BT_DEFAULTS, **cfg}
     entry_min = _hm_to_min(cfg.get("entry_time", "09:16"), 9 * 60 + 16)
     exit_min = _hm_to_min(cfg.get("exit_time", "15:25"), 15 * 60 + 25)
     mtm_target = float(cfg.get("mtm_target", 5000) or 0)
@@ -729,6 +869,19 @@ def _run_tsg_backtest_impl(
     bank_cutoff_min = _hm_to_min(cfg.get("bank_reentry_cutoff", "14:30"),
                                  14 * 60 + 30)
     bank_diag_level = mtm_bank_target if mtm_bank_target > 0 else 1000.0
+    # ── TSG_V2_20261216 ── adjustment BUY after a stop (module note)
+    adj_caps = {"CE": abs(float(cfg.get("adj_buy_ce_max", 0) or 0)),
+                "PE": abs(float(cfg.get("adj_buy_pe_max", 0) or 0))}
+    adj_after_iv = bool(cfg.get("adj_after_iv_sl", True))
+    adj_after_sl = bool(cfg.get("adj_after_mtm_sl", False))
+    adj_sl_pct = abs(float(cfg.get("adj_sl_pct", 0) or 0))
+    adj_tp_pct = abs(float(cfg.get("adj_tp_pct", 0) or 0))
+    adj_trail_arm_pct = abs(float(cfg.get("adj_trail_arm_pct", 0) or 0))
+    adj_trail_pct = abs(float(cfg.get("adj_trail_giveback_pct", 25) or 0))
+    adj_delay = max(1, int(cfg.get("adj_delay_min", 1) or 1))
+    _adj_cut = str(cfg.get("adj_cutoff", "") or "").strip()
+    adj_cutoff_min = _hm_to_min(_adj_cut, -1) if _adj_cut else -1
+    adj_cutoff_min = None if adj_cutoff_min < 0 else adj_cutoff_min
     from app.backtest.engine.dte_lots import parse_dte_lot_mult   # ── DTE_LOT_MULT_20260911 ──
     dte_lot_mult = parse_dte_lot_mult(cfg.get("dte_lot_mult"))
     skew_mult = float(cfg.get("skew_mult", 1.0) or 1.0)
@@ -894,6 +1047,7 @@ def _run_tsg_backtest_impl(
         "bank_reentry_cutoff": cfg.get("bank_reentry_cutoff", "14:30"),
         "bank_events": 0, "bank_days": 0, "bank_reentry_fail": 0,
         "bank_reentry_legs": 0,
+        "adj_buy_legs": 0,                     # ── TSG_V2_20261216 ──
         "bank_sl_basis_warning": bool(mtm_bank_target > 0
                                       and mtm_sl_basis != "POSITION"),
         "bank_diag_level": bank_diag_level,
@@ -1408,7 +1562,14 @@ def _run_tsg_backtest_impl(
                                # day's clock; a bare minute-of-day never
                                # compared true against epoch minutes.
                                bank_reentry_cutoff_ts=day_start + bank_cutoff_min * 60,
-                               restrike_fn=_restrike)
+                               restrike_fn=_restrike,
+                               # ── TSG_V2_20261216 ── adjustment BUY (off unless a cap > 0)
+                               adj_caps=adj_caps, adj_after_iv=adj_after_iv,
+                               adj_after_sl=adj_after_sl, adj_sl_pct=adj_sl_pct,
+                               adj_tp_pct=adj_tp_pct, adj_trail_arm_pct=adj_trail_arm_pct,
+                               adj_trail_pct=adj_trail_pct, adj_delay=adj_delay,
+                               adj_cutoff_ts=(None if adj_cutoff_min is None
+                                              else day_start + adj_cutoff_min * 60))
 
         diag["days_entered"] += 1
         # ── TSG_BANK_20260911 ── bank + peak/give-back diag
@@ -1416,7 +1577,9 @@ def _run_tsg_backtest_impl(
             diag["bank_events"] += int(res["banks"])
             diag["bank_days"] += 1
         diag["bank_reentry_fail"] += int(res.get("bank_reentry_fail") or 0)
-        diag["bank_reentry_legs"] += len(res.get("reentries") or {})
+        _re = (res.get("reentries") or {}).values()   # ── TSG_V2_20261216 ── adjustment buys counted apart
+        diag["bank_reentry_legs"] += sum(1 for v in _re if v.get("action") != "BUY")
+        diag["adj_buy_legs"] += sum(1 for v in _re if v.get("action") == "BUY")
         if res["peak_mtm"] >= bank_diag_level:
             diag["peak_ge_level_days"] += 1
             if res["mtm_final"] < bank_diag_level:
@@ -1462,7 +1625,7 @@ def _run_tsg_backtest_impl(
         for new_id, info in (res.get("reentries") or {}).items():
             root = info["root"]
             l0 = next(l for l in day_legs if l["id"] == root)
-            leg2 = dict(l0, id=new_id)
+            leg2 = dict(l0, id=new_id, action=info.get("action", l0["action"]))   # ── TSG_V2_20261216 ── adjustment rows are BUYs
             ex = res["exits"][new_id]
             if info.get("symbol"):                      # RESTRIKE
                 _emit(leg=leg2, symbol=info["symbol"], strike=info.get("strike"),

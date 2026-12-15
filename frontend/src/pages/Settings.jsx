@@ -356,6 +356,31 @@ const DEFAULT_TSG_CONFIG = {
   ],
 };
 // ── TSG_V1 END ──
+// ── TSG_V2_20261216 ── TSG_V2 "Tigris 2" — mirrors strategy_loader (Bible TSG_V2 Edition 1)
+const DEFAULT_TSG2_CONFIG = {
+  ...DEFAULT_TSG_CONFIG,
+  exit_time: "15:29",
+  lots: 10,
+  expiry_lots: 0,
+  iv_sl_delta_pts: 4.5,
+  mtm_bank_per_lot: 4500,
+  bank_reentry_cutoff: "14:30",
+  bank_max_per_day: 0,
+  adj_buy_ce_max: 100,
+  adj_buy_pe_max: 0,
+  adj_after_iv_sl: true,
+  adj_after_mtm_sl: true,
+  adj_sl_pct: 0,
+  adj_tp_pct: 0,
+  adj_trail_arm_pct: 75,
+  adj_trail_giveback_pct: 25,
+  legs: [
+    { id: "L1", action: "SELL", opt_type: "CE", premium_max: 120 },
+    { id: "L2", action: "SELL", opt_type: "PE", premium_max: 120 },
+    { id: "L3", action: "BUY", opt_type: "CE", premium_max: 5 },
+    { id: "L4", action: "BUY", opt_type: "PE", premium_max: 5 },
+  ],
+};
 
 // ── PST_REMOVAL_20260909 ── PST default config object removed (PST_SELL / PST_HEDGE retired).
 
@@ -781,6 +806,7 @@ const STRATEGY_META = {
   EMC_V1:   { name: "EMC V1",       sub: "EMA 7/20 cross · sealed · flat by 15:15" },   // ── EMC_V1_LIVE_20261011 ──
   BRK_V1:   { name: "BRK V1",       sub: "09:25 \u20B9180 breakout · SL 16 / TP 46 · EOD 15:15" },   // ── BRK_V1 ──
   TSG_V1:   { name: "TSG V1",       sub: "NIFTY weekly · 09:16 time strangle" },   // ── TSG_V1 ──
+  TSG_V2:   { name: "TSG V2",       sub: "Tigris 2 · bank re-strike + CE buy after a stop" },   // ── TSG_V2_20261216 ──
   BB_V1:    { name: "BB V1",        sub: "BANKNIFTY options" },
   BB_V2:    { name: "BB V2",        sub: "BANKNIFTY options" },
   HA_V1:    { name: "Heikin Ashi",  sub: "NIFTY options" },
@@ -1048,7 +1074,10 @@ function AdminSettings() {
   const [tsgStatus, setTsgStatus] = useState("");
   const [tsgSaving, setTsgSaving] = useState(false);
   // ── TSG_V1 END ──
-  useEffect(() => { loadScalp(); loadBB(); loadBBV2(); loadHA(); loadScalpV3(); loadScalpV5(); IC_SIDS.forEach(loadIC); loadTMA(); loadTMA2(); loadTSG(); loadVET(); loadBRK(); loadORB(); loadEMC(); }, []);   // ── EMC_V1_LIVE_20261011 ── loadEMC   // ← TSG_V1, TMA_V2, VET_V1, BRK_V1 added
+  const [tsg2Config, setTsg2Config] = useState(null);   // ── TSG_V2_20261216 ──
+  const [tsg2Status, setTsg2Status] = useState("");
+  const [tsg2Saving, setTsg2Saving] = useState(false);
+  useEffect(() => { loadScalp(); loadBB(); loadBBV2(); loadHA(); loadScalpV3(); loadScalpV5(); IC_SIDS.forEach(loadIC); loadTMA(); loadTMA2(); loadTSG(); loadTSG2(); loadVET(); loadBRK(); loadORB(); loadEMC(); }, []);   // ── EMC_V1_LIVE_20261011 ── loadEMC   // ← TSG_V1, TMA_V2, VET_V1, BRK_V1 added
 
   // ── SCALP_V1 load / update / save ──────────
   async function loadScalp() {
@@ -1463,6 +1492,33 @@ function AdminSettings() {
     } finally { setTsgSaving(false); }
   }
   // ── TSG_V1 END ──
+  // ── TSG_V2_20261216 BEGIN ── same pattern, own config id
+  async function loadTSG2() {
+    try {
+      const d = await getStrategyConfig("TSG_V2");
+      const legs = DEFAULT_TSG2_CONFIG.legs.map((dl, i) => ({
+        ...dl, ...((d?.legs || [])[i] || {}),
+      }));
+      setTsg2Config({ ...DEFAULT_TSG2_CONFIG, ...d, legs });
+    } catch { setTsg2Config({ ...DEFAULT_TSG2_CONFIG }); }
+  }
+  function updateTSG2(path, value) {
+    const u = structuredClone(tsg2Config);
+    path.reduce((o, k, i) => { if (i === path.length - 1) o[k] = value; return o[k]; }, u);
+    setTsg2Config(u);
+  }
+  async function saveTSG2() {
+    setTsg2Saving(true);
+    try {
+      const _slLot = Math.abs(Number(tsg2Config.mtm_sl_per_lot) || 0);
+      await saveStrategyConfig("TSG_V2", { ...tsg2Config, mtm_sl_per_lot: _slLot,
+        mtm_sl: _slLot * Math.max(1, Number(tsg2Config.lots) || 1) });
+      setTsg2Status("success"); setTimeout(() => setTsg2Status(""), 3000);
+    } catch {
+      setTsg2Status("error");  setTimeout(() => setTsg2Status(""), 3000);
+    } finally { setTsg2Saving(false); }
+  }
+  // ── TSG_V2_20261216 END ──
 
 
   // ── SCALP_V5 load / update / save ──────────
@@ -1502,7 +1558,7 @@ function AdminSettings() {
   // ── RENDER_GUARD ── every config dereferenced below (mode list, save
   // map, panels) must be non-null here, or the page crashes on first
   // paint before the loaders resolve. Adding a strategy = adding it here.
-  if (!scalpConfig || !bbConfig || !bbV2Config || !haConfig || !scalpV3Config || !scalpV5Config || !icConfigs.IC_V1 || !icConfigs.IC_V2 || !icConfigs.IC_V4 || !tmaConfig || !tma2Config || !tsgConfig || !vetConfig || !brkConfig || !orbConfig || !emcConfig) {   /* ── EMC_V1_LIVE_20261011 ── emcConfig in the first-paint gate */   // ← TSG_V1, TMA_V2, BRK_V1, ORB_V1 added — ── ORB_BOOTFIX_20260904 ── a config missing from this gate crashes Settings on first paint (orbConfig was null at render)
+  if (!scalpConfig || !bbConfig || !bbV2Config || !haConfig || !scalpV3Config || !scalpV5Config || !icConfigs.IC_V1 || !icConfigs.IC_V2 || !icConfigs.IC_V4 || !tmaConfig || !tma2Config || !tsgConfig || !tsg2Config || !vetConfig || !brkConfig || !orbConfig || !emcConfig) {   /* ── EMC_V1_LIVE_20261011 ── emcConfig in the first-paint gate */   // ← TSG_V1, TMA_V2, BRK_V1, ORB_V1 added — ── ORB_BOOTFIX_20260904 ── a config missing from this gate crashes Settings on first paint (orbConfig was null at render)
     return (
       <div style={{ padding: settingsSpacing.xxl, background: colors.bg.page, color: colors.text.primary, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>   {/* ── THEME_KOLAM_P2_20260906 ── */}
         <span style={{ fontSize: 13, color: colors.text.muted }}>Loading settings…</span>
@@ -1598,6 +1654,7 @@ function AdminSettings() {
     { id: "EMC_V1",   mode: emcConfig.trade_execution_mode },   // ── EMC_V1_LIVE_20261011 ──
     { id: "BRK_V1",   mode: brkConfig.trade_execution_mode },   // ── BRK_V1 ──
     { id: "TSG_V1",   mode: tsgConfig.trade_execution_mode },   // ── TSG_V1 ──
+    { id: "TSG_V2",   mode: tsg2Config.trade_execution_mode },   // ── TSG_V2_20261216 ──
     { id: "BB_V1",    mode: bbConfig.trade_execution_mode },
     { id: "BB_V2",    mode: bbV2Config.trade_execution_mode },
     { id: "HA_V1",    mode: haConfig.trade_execution_mode },
@@ -1646,6 +1703,7 @@ function AdminSettings() {
     EMC_V1:   { mode: emcConfig.trade_execution_mode,     onSave: saveEMC,     saving: emcSaving,     status: emcStatus },   // ── EMC_V1_LIVE_20261011 ──
     BRK_V1:   { mode: brkConfig.trade_execution_mode,     onSave: saveBRK,     saving: brkSaving,     status: brkStatus },   // ── BRK_V1 ──
     TSG_V1:   { mode: tsgConfig.trade_execution_mode,     onSave: saveTSG,     saving: tsgSaving,     status: tsgStatus },   // ── TSG_V1 ──
+    TSG_V2:   { mode: tsg2Config.trade_execution_mode,    onSave: saveTSG2,    saving: tsg2Saving,    status: tsg2Status },   // ── TSG_V2_20261216 ──
     BB_V1:    { mode: bbConfig.trade_execution_mode,     onSave: saveBB,      saving: bbSaving,     status: bbStatus },
     BB_V2:    { mode: bbV2Config.trade_execution_mode,   onSave: saveBBV2,    saving: bbV2Saving,   status: bbV2Status },
     HA_V1:    { mode: haConfig.trade_execution_mode,     onSave: saveHA,      saving: haSaving,     status: haStatus },
@@ -3141,6 +3199,148 @@ function AdminSettings() {
               {/* ── TSG_V1 END ── */}
             </>);
 
+      case "TSG_V2": return (<>
+              {/* ── TSG_V2_20261216 BEGIN ── TSG_V2 (Tigris 2): the TSG_V1 form on its own config + backtest-validated defaults; every rule
+                  evaluated at 1m closes for backtest parity (LD2). */}
+              <Group title="Execution">
+                <Field label="Mode" helper="OFF = no entry · PAPER = simulated fills at the evaluated 1m close · LIVE = real market orders (Phase 2; requires paper validation first). Ships PAPER.">
+                  <ModeToggle value={tsg2Config.trade_execution_mode}
+                    onChange={(v) => updateTSG2(["trade_execution_mode"], v)}
+                    modes={ALL_MODES} />
+                </Field>
+                <Field label="Entry Time" helper="Strikes picked from the live chain + all 4 legs entered at this instant (IST). One entry/day; no qualifying short strike → day skipped with an alert.">
+                  <Input value={tsg2Config.entry_time}
+                    onChange={(e) => updateTSG2(["entry_time"], e.target.value)}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Exit (EOD) Time" helper="Everything still open squares off at this instant. Continuous backstop + 15:29 cron (scheduler-death mitigation).">
+                  <Input value={tsg2Config.exit_time}
+                    onChange={(e) => updateTSG2(["exit_time"], e.target.value)}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Lots" helper="Per leg, all 4 legs. Lot size 65 (NIFTY).">
+                  <Input type="number" value={tsg2Config.lots}
+                    onChange={(e) => updateTSG2(["lots"], Number(e.target.value))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Expiry-Day Lots" helper="OPTIONAL (LD5): on the contract's OWN expiry day, use this lot count instead (0/blank = same as Lots). The MTM SL follows automatically (₹ per lot × these lots — e.g. 15 × ₹3,500 → ₹52,500); the MTM target scales by the lots ratio (LD5a). Backtest evidence: expiry days carry ~3.3× per-day expectancy at near-equal SL rate. Mind the margin.">
+                  <Input type="number" value={tsg2Config.expiry_lots}
+                    onChange={(e) => updateTSG2(["expiry_lots"], Number(e.target.value))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+              </Group>
+              <Group title="Risk (basket-level — no per-leg SL/TP)">
+                {/* ── TSG_SL_PER_LOT_20261015 ── entered once per lot; the basket stop follows the lots */}
+                <Field label="MTM SL ₹ per lot" helper="Set once — the basket stop is computed from the lots the day actually trades: exit ALL legs the first 1m close where combined day MTM (realized + unrealized) ≤ −(this × the day's lots). Lots on a normal day, Expiry-Day Lots on expiry day. ₹3,500/lot (= ₹35,000 @ 10 lots). 0 = off. IV knobs don't scale (vol pts are lot-independent).">
+                  {(() => {
+                    const pl = Math.abs(Number(tsg2Config.mtm_sl_per_lot) || 0);
+                    const n = Math.max(1, Number(tsg2Config.lots) || 1);
+                    const ex = Number(tsg2Config.expiry_lots) || 0;
+                    const inr = (v) => "₹" + Math.round(v).toLocaleString("en-IN");
+                    return (
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                        <Input type="number" min="0" step="100" value={tsg2Config.mtm_sl_per_lot ?? 0}
+                          onChange={(e) => updateTSG2(["mtm_sl_per_lot"], Math.abs(Number(e.target.value) || 0))}
+                          style={{ maxWidth: 110 }} />
+                        <span style={{ fontSize: 11, color: colors.text.muted, fontVariantNumeric: "tabular-nums" }}>
+                          {pl > 0
+                            ? <>= <b style={{ color: colors.text.secondary }}>{inr(pl * n)}</b> at {n} lot{n === 1 ? "" : "s"}{ex > 0 && ex !== n ? <> · <b style={{ color: colors.text.secondary }}>{inr(pl * ex)}</b> on expiry day ({ex} lots)</> : null}</>
+                            : "SL off"}
+                        </span>
+                      </div>
+                    );
+                  })()}
+                </Field>
+                {/* ── TSG_HARD_STOP_20260911 ── */}
+                <Field label="Hard stop × SL" helper="INTRA-MINUTE runaway guard (live + paper). The MTM SL is checked once per 1m close (backtest parity); a spike inside the minute can overshoot it (2026-09-11: ₹3,500 booked −4,228). Every ~4s the app also checks day MTM ≤ −SL × this and exits ALL legs at once if breached. 1.05 → −3,675 on a ₹3,500 SL. Clamped to ≥ 1.0 so it never fires before the minute SL would; 0 = off. Kept above 1.0 on purpose: at exactly 1.0 an intra-minute wick that recovers would exit live where the backtest never did.">
+                  <Input type="number" step="0.01" min="0" value={tsg2Config.mtm_sl_hard_mult ?? 1.05}
+                    onChange={(e) => updateTSG2(["mtm_sl_hard_mult"], Number(e.target.value))}
+                    style={{ maxWidth: 110 }} />
+                </Field>
+                <Field label="MTM Target ₹" helper="0 = off (validated: the ₹1L target fired twice in 6.5y — inert; kept for parity).">
+                  <Input type="number" value={tsg2Config.mtm_target}
+                    onChange={(e) => updateTSG2(["mtm_target"], Number(e.target.value))}
+                    style={{ maxWidth: 110 }} />
+                </Field>
+                <Field label="IV SL Δ pts" helper="RELATIVE IV breaker: a LOSING short whose strike IV rises this many vol points above its OWN entry IV exits with its hedge (one-shot/day; winners never IV-closed). TSG_V2: 4.5 (study 2026-12-15).">
+                  <Input type="number" value={tsg2Config.iv_sl_delta_pts}
+                    onChange={(e) => updateTSG2(["iv_sl_delta_pts"], Number(e.target.value))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="IV SL % (absolute)" helper="Legacy absolute level; 0 = off. Only used when Δ pts is 0.">
+                  <Input type="number" value={tsg2Config.iv_sl_pct}
+                    onChange={(e) => updateTSG2(["iv_sl_pct"], Number(e.target.value))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Min Entry IV (0 = off)" helper="IV13/LD11 ENTRY-IV FLOOR: at 09:16, solve both shorts' IVs from the live chain BEFORE placing anything; if the mean is below this decimal, skip the whole day (panel shows the rejection + alert fires). Validated 0.10: +5.9% net at unchanged drawdown, walk-forward pass — skips 'dead' low-vol days where premium-capped strikes sit too close to spot. Unsolvable IVs → enters anyway (fail-open).">
+                  <Input type="number" step="0.01" value={tsg2Config.min_entry_iv}
+                    onChange={(e) => updateTSG2(["min_entry_iv"], Number(e.target.value))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+              </Group>
+              <Group title="Legs (premium caps)">
+                {tsg2Config.legs.map((l, i) => (
+                  <Field key={l.id} label={`${l.id} ${l.action} ${l.opt_type} — premium ≤`}
+                    helper={l.action === "SELL"
+                      ? "Short: highest premium ≤ cap. No candidate → day skipped."
+                      : "Wing: highest premium ≤ cap. No candidate → wing absent (short exits alone on IV)."}>
+                    <Input type="number" value={l.premium_max}
+                      onChange={(e) => updateTSG2(["legs", i, "premium_max"], Number(e.target.value))}
+                      style={{ maxWidth: 90 }} />
+                  </Field>
+                ))}
+              </Group>
+              <Group title="TSG V2 rules — profit bank + adjustment buy">
+                <Field label="Profit bank ₹ per lot" helper="When day MTM rises this × the day's lots above the last bank (₹4,500 × 10 lots = ₹45,000), the open shorts are bought back — their wings stay — and re-sold the next minute at the highest premium ≤ their cap. A re-sold short has no IV stop. Unlimited banks a day. 0 = off.">
+                  <Input type="number" min="0" step="250" value={tsg2Config.mtm_bank_per_lot ?? 0}
+                    onChange={(e) => updateTSG2(["mtm_bank_per_lot"], Math.abs(Number(e.target.value) || 0))}
+                    style={{ maxWidth: 110 }} />
+                </Field>
+                <Field label="Bank re-sale cutoff" helper="No bank when the re-sale minute would be later than this (IST).">
+                  <Input value={tsg2Config.bank_reentry_cutoff ?? "14:30"}
+                    onChange={(e) => updateTSG2(["bank_reentry_cutoff"], e.target.value)}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Adjustment buy: CE premium ≤ ₹" helper="After a stop, BUY one CE at the next minute — the highest premium ≤ this, same quantity as the short. It counts in day MTM (SL and bank) but the bank never closes it. 0 = off.">
+                  <Input type="number" min="0" value={tsg2Config.adj_buy_ce_max ?? 0}
+                    onChange={(e) => updateTSG2(["adj_buy_ce_max"], Math.abs(Number(e.target.value) || 0))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Adjustment buy: PE premium ≤ ₹" helper="The same for puts. 0 = off (the study: put buys added drawdown).">
+                  <Input type="number" min="0" value={tsg2Config.adj_buy_pe_max ?? 0}
+                    onChange={(e) => updateTSG2(["adj_buy_pe_max"], Math.abs(Number(e.target.value) || 0))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Buy after" helper="IV stop: the type of the short the IV stop closed. Basket SL: the type of the short that lost most; the basket stays closed and only the buy runs on to the exit time.">
+                  <div style={{ display: "flex", gap: 16 }}>
+                    <label style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: colors.text.secondary, userSelect: "none", cursor: "pointer" }}>
+                      <input type="checkbox" checked={tsg2Config.adj_after_iv_sl !== false}
+                        onChange={(e) => updateTSG2(["adj_after_iv_sl"], e.target.checked)}
+                        style={{ width: 13, height: 13, accentColor: colors.primary, flexShrink: 0 }} />
+                      the IV stop
+                    </label>
+                    <label style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: colors.text.secondary, userSelect: "none", cursor: "pointer" }}>
+                      <input type="checkbox" checked={!!tsg2Config.adj_after_mtm_sl}
+                        onChange={(e) => updateTSG2(["adj_after_mtm_sl"], e.target.checked)}
+                        style={{ width: 13, height: 13, accentColor: colors.primary, flexShrink: 0 }} />
+                      the basket SL
+                    </label>
+                  </div>
+                </Field>
+                <Field label="Buy trail: arms at + %" helper="The buy's trailing exit arms once a 1m close is this % above its entry (75 → ₹100 buy arms at ₹175). 0 = no trail (exits with the basket / at the exit time).">
+                  <Input type="number" min="0" value={tsg2Config.adj_trail_arm_pct ?? 75}
+                    onChange={(e) => updateTSG2(["adj_trail_arm_pct"], Math.abs(Number(e.target.value) || 0))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Buy trail: gives back %" helper="Once armed, the buy exits on the first 1m close this % under its best close (25).">
+                  <Input type="number" min="0" value={tsg2Config.adj_trail_giveback_pct ?? 25}
+                    onChange={(e) => updateTSG2(["adj_trail_giveback_pct"], Math.abs(Number(e.target.value) || 0))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+              </Group>
+              {/* ── TSG_V2_20261216 END ── */}
+            </>);
+
       // ── IC_SPLIT ── ONE body for BOTH instances. Local aliases bind the
       // shared markup to this sid's config + updaters; V2-only controls
       // (exit mode / carry times / adjustments) are gated on icSid below.
@@ -3552,6 +3752,7 @@ function AdminSettings() {
     VET_V1:   [vetConfig, setVetConfig],
     BRK_V1:   [brkConfig, setBrkConfig],
     TSG_V1:   [tsgConfig, setTsgConfig],
+    TSG_V2:   [tsg2Config, setTsg2Config],   // ── TSG_V2_20261216 ──
     IC_V1:    [icConfigs.IC_V1, (fn) => setICConfigs((p) => ({ ...p, IC_V1: fn(p.IC_V1) }))],
     IC_V2:    [icConfigs.IC_V2, (fn) => setICConfigs((p) => ({ ...p, IC_V2: fn(p.IC_V2) }))],
     IC_V4:    [icConfigs.IC_V4, (fn) => setICConfigs((p) => ({ ...p, IC_V4: fn(p.IC_V4) }))],   // ── IC4_ICEFIELD_20261211 ──

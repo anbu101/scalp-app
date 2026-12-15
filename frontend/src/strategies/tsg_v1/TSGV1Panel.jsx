@@ -40,6 +40,7 @@ const MONO = "'SF Mono', 'Roboto Mono', Menlo, monospace";
 const REASON_COLOR = {
   MTM_SL: C.red, MTM_TARGET: C.green, IV_SL: C.amber, IV_SL_HEDGE: C.amber,
   EOD: C.textSec, UNWIND: C.red, KILL: C.red, MANUAL: C.textSec,
+  MTM_BANK: C.green, ADJ_TRAIL: C.green, ADJ_TP: C.green, ADJ_SL: C.red,   // ── TSG_V2_20261216 ──
 };
 
 const inr = (v, sign = true) =>
@@ -66,7 +67,12 @@ function ivCell(l, showParams = true) {   // ── UI_MASK ──
   );
 }
 
-export default function TSGV1Panel() {
+// ── TSG_V2_20261216 ── one panel for the Tigris family: TSG_V2 passes its own
+// id, state/square-off calls, title and accent (TSGV2Panel.jsx); TSG_V1 renders
+// exactly as before with no props.
+export default function TSGV1Panel({ sid = "TSG_V1", fetchState = getTSGV1State,
+  doSquareOff: squareOffCall = squareOffTSGV1, title = "TSG V1 · Time Strangle",
+  accent = ACCENT, extra = null } = {}) {
   // ── UI_MASK ── fail-OPEN until first license read (Phase 3 convention)
   const { loaded: licenseLoaded, isAdminUi } = useEntitlements();
   const showParams = !licenseLoaded || isAdminUi;
@@ -78,7 +84,7 @@ export default function TSGV1Panel() {
   useEffect(() => {
     let live = true;
     const tick = async () => {
-      const s = await getTSGV1State();
+      const s = await fetchState();
       if (live) setSt(s);
     };
     tick();
@@ -97,13 +103,13 @@ export default function TSGV1Panel() {
     clearTimeout(armTimer.current);
     setArmed(false);
     try {
-      const r = await squareOffTSGV1();
+      const r = await squareOffCall();
       setBanner(r?.ok ? `Squared off ${r.closed} leg(s)` : `Failed: ${r?.reason || "?"}`);
     } catch (e) { setBanner(`Failed: ${e?.message || e}`); }
     setTimeout(() => setBanner(""), 6000);
   };
 
-  if (!st) return <div style={{ color: C.muted, padding: 16 }}>TSG_V1 loading…</div>;
+  if (!st) return <div style={{ color: C.muted, padding: 16 }}>{sid} loading…</div>;
 
   const day = st.day;
   const legs = day?.legs || [];
@@ -118,9 +124,9 @@ export default function TSGV1Panel() {
     <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 10, padding: spacing?.md ?? 14 }}>
       {/* header */}
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-        <div style={{ fontWeight: 800, color: ACCENT, fontSize: 15 }}>{showParams ? "TSG V1 · Time Strangle" : stratName("TSG_V1", false)}</div>   {/* ── UI_MASK ── */}
+        <div style={{ fontWeight: 800, color: accent, fontSize: 15 }}>{showParams ? title : stratName(sid, false)}</div>   {/* ── UI_MASK ── */}
         <span style={{ fontSize: 11, fontWeight: 700, color: modeColor, border: `1px solid ${modeColor}`, borderRadius: 5, padding: "1px 7px" }}>{st.mode}</span>
-        <BrokerChip strategyId="TSG_V1" /> {/* ACC2_W3 */}
+        <BrokerChip strategyId={sid} /> {/* ACC2_W3 */}
         {day && (
           <span style={{ fontSize: 11, fontWeight: 700, color: day.skip_reason ? C.amber : C.green, border: `1px solid ${day.skip_reason ? C.amber : C.border}`, borderRadius: 5, padding: "1px 7px", background: C.bgSurf }}>
             {day.skip_reason ? "NO ENTRY" : day.state}
@@ -202,11 +208,12 @@ export default function TSGV1Panel() {
             </tbody>
           </table>
 
+          {extra && showParams ? extra(st) : null}{/* ── TSG_V2_20261216 ── rule strip */}
           {/* footer (IC-style) */}
           <div style={{ marginTop: 10, display: "flex", alignItems: "center", gap: 10 }}>
             <span style={{ fontSize: 11, color: C.muted }}>gross, before charges</span>
             {day.paper && (
-              <span style={{ fontSize: 10, fontWeight: 700, color: ACCENT, border: `1px solid ${ACCENT}`, borderRadius: 5, padding: "1px 7px" }}>PAPER FILLS</span>
+              <span style={{ fontSize: 10, fontWeight: 700, color: accent, border: `1px solid ${accent}`, borderRadius: 5, padding: "1px 7px" }}>PAPER FILLS</span>
             )}
             {banner && <span style={{ fontSize: 11, color: C.amber }}>{banner}</span>}
             {nOpen > 0 && (

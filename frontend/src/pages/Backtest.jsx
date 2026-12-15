@@ -742,6 +742,7 @@ export function describeConfig(cfg) {
   else if (Number(cfg.mtm_sl) > 0) add("MTM SL", `-₹${cfg.mtm_sl}${cfg.mtm_sl_basis ? (cfg.mtm_sl_basis === "POSITION" ? " ·pos" : " ·day") : ""}`);   // ── TSG_MTM_SL / TSG_MTM_BASIS_20260821 ──
   if (Number(cfg.min_entry_iv) > 0) add("IV floor", `entry ≥ ${cfg.min_entry_iv}`);   // ── TSG_IV13 ──
   if (cfg.iv_keep_hedge) add("IV12", "keep hedge");   // ── TSG_IV12 ──
+  if (Number(cfg.adj_buy_ce_max) > 0 || Number(cfg.adj_buy_pe_max) > 0) add("Buy after stop", `CE≤${cfg.adj_buy_ce_max || 0} PE≤${cfg.adj_buy_pe_max || 0}${cfg.adj_after_iv_sl !== false ? " ·IV" : ""}${cfg.adj_after_mtm_sl ? " ·SL" : ""} · trail ${cfg.adj_trail_arm_pct || 0}/${cfg.adj_trail_giveback_pct || 0}`);   // ── TSG_V2_20261216 ──
   if (Number(cfg.mtm_trail_arm) > 0 && Number(cfg.mtm_trail_giveback) > 0) add("Trail", `arm ₹${cfg.mtm_trail_arm} / gb ₹${cfg.mtm_trail_giveback}`);   // ── TSG_TRAIL ──
   if (dteMultChip(cfg)) add("DTE lots", dteMultChip(cfg));   // ── DTE_LOT_MULT_20260911 ──
   if (Number(cfg.mtm_bank_target) > 0) add("Bank", `₹${cfg.mtm_bank_target} · ${cfg.bank_mode === "RESTRIKE" ? "restrike" : "same"}${Number(cfg.bank_max_per_day) > 0 ? ` ×${cfg.bank_max_per_day}` : ""}${cfg.bank_reentry_cutoff ? ` ≤${cfg.bank_reentry_cutoff}` : ""}`);   // ── TSG_BANK_20260911 ──
@@ -1349,10 +1350,35 @@ const DEFAULT_TSG_LEGS = [
   { id: "L3", action: "BUY", opt_type: "CE", lots: 1, premium_max: 5 },
   { id: "L4", action: "BUY", opt_type: "PE", lots: 1, premium_max: 5 },
 ];
-function loadTsgParams() {
-  try { return JSON.parse(localStorage.getItem(TSG_LS_KEY)) || {}; } catch { return {}; }
+function loadTsgParams(key = TSG_LS_KEY) {
+  try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
 }
 // ── TSG_V1 END ──
+// ── TSG_V2_20261216 BEGIN ── TSG_V2 "Tigris 2" shares the TSG form; each id keeps
+// its own saved values (own LS key) and the form swaps them when the strategy
+// changes. TSG_V2 starts on its Edition 1 set (= backtest_tsg_runner
+// TSG_V2_BT_DEFAULTS); TSG_V1's fallbacks are the form's long-standing ones.
+const TSG2_LS_KEY = "scalp_backtest_tsg_v2";
+const TSG_FORM_DEFAULTS = {
+  TSG_V1: { entryTime: "09:16", exitTime: "15:25", mtmTarget: 5000, mtmSlPerLot: 3500, mtmSlBasis: "DAILY",
+    mtmCheck: "intrabar", hardMult: 1.05, ivSlPct: 0, ivSlDelta: 0, ivKeepHedge: false, minEntryIv: 0,
+    trailArm: 0, trailGb: 8000, legs: DEFAULT_TSG_LEGS, skewMult: 1.0, shortSkewMult: 1.0, bankTarget: 0,
+    bankMode: "SAME", bankMax: 0, bankCutoff: "14:30", dteMult: "",
+    adjCe: 0, adjPe: 0, adjAfterIv: true, adjAfterSl: false, adjTrailArm: 0, adjTrailGb: 25 },
+  TSG_V2: { entryTime: "09:16", exitTime: "15:29", mtmTarget: 0, mtmSlPerLot: 3500, mtmSlBasis: "DAILY",
+    mtmCheck: "intrabar", hardMult: 1.05, ivSlPct: 0, ivSlDelta: 4.5, ivKeepHedge: false, minEntryIv: 0.10,
+    trailArm: 0, trailGb: 0, skewMult: 1.0, shortSkewMult: 1.0, bankTarget: 45000,
+    bankMode: "RESTRIKE", bankMax: 0, bankCutoff: "14:30", dteMult: "",
+    legs: [
+      { id: "L1", action: "SELL", opt_type: "CE", lots: 10, premium_max: 120 },
+      { id: "L2", action: "SELL", opt_type: "PE", lots: 10, premium_max: 120 },
+      { id: "L3", action: "BUY", opt_type: "CE", lots: 10, premium_max: 5 },
+      { id: "L4", action: "BUY", opt_type: "PE", lots: 10, premium_max: 5 },
+    ],
+    adjCe: 100, adjPe: 0, adjAfterIv: true, adjAfterSl: true, adjTrailArm: 75, adjTrailGb: 25 },
+};
+const tsgLsKey = (sid) => (sid === "TSG_V2" ? TSG2_LS_KEY : TSG_LS_KEY);
+// ── TSG_V2_20261216 END ──
 
 // ── GC_V1 BEGIN ── first-candle breakout-retest with SL-flip re-entry
 // (spot signals @ selectable timeframe, option BUY/SELL execution).
@@ -1383,7 +1409,7 @@ export default function Backtest() {
   const [strategyId, setStrategyId] = useState(
      // ── WICK_PST_V1_REMOVAL ── WICK_V1 / PST_V1 dropped; a stale saved id
      // now falls through to SCALP_V1 instead of selecting a dead strategy.
-     ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "TSG_V1", "GC_V1", "TMA_V1", "TMA_V2", "VET_V1", "CBO_V1", "BRK_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1", "IC_V3", "IC_V4"].includes(saved.strategyId) /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 removed: stale saved selection falls back to SCALP_V1 */ ? saved.strategyId : "SCALP_V1"
+     ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "TSG_V1", "TSG_V2", "GC_V1", "TMA_V1", "TMA_V2", "VET_V1", "CBO_V1", "BRK_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1", "IC_V3", "IC_V4"].includes(saved.strategyId) /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 removed: stale saved selection falls back to SCALP_V1 */ ? saved.strategyId : "SCALP_V1"
   );
   const isHedge = strategyId === "SCALP_V3";
   const isV3 = strategyId === "SCALP_V3";   // ── V3_RISK_LIMITS ──
@@ -1476,7 +1502,8 @@ export default function Backtest() {
     } finally { setIcMarginBusy(false); }
   }, [icLegs, icAdjust, icAdjustOn, isICV2]);
   // ── TSG_V1 BEGIN ── time strangle + hedges (entry/exit/MTM target + leg grid)
-  const isTSG = strategyId === "TSG_V1";
+  const isTSG = strategyId === "TSG_V1" || strategyId === "TSG_V2";   // ── TSG_V2_20261216 ── one form, two ids
+  const isTSG2 = strategyId === "TSG_V2";
   const [tsgEntryTime, setTsgEntryTime] = useState(tsgSaved.entryTime ?? "09:16");
   const [tsgExitTime, setTsgExitTime] = useState(tsgSaved.exitTime ?? "15:25");
   const [tsgMtmTarget, setTsgMtmTarget] = useState(tsgSaved.mtmTarget ?? 5000);
@@ -1512,9 +1539,37 @@ export default function Backtest() {
     Array.isArray(tsgSaved.legs) && tsgSaved.legs.length === 4 ? tsgSaved.legs : DEFAULT_TSG_LEGS);
   const [tsgSkewMult, setTsgSkewMult] = useState(tsgSaved.skewMult ?? 1.0);
   const [tsgShortSkewMult, setTsgShortSkewMult] = useState(tsgSaved.shortSkewMult ?? 1.0);
+  // ── TSG_V2_20261216 ── adjustment buy (runner keys adj_*); TSG_V1 leaves it off
+  const [tsgAdjCe, setTsgAdjCe] = useState(tsgSaved.adjCe ?? 0);
+  const [tsgAdjPe, setTsgAdjPe] = useState(tsgSaved.adjPe ?? 0);
+  const [tsgAdjAfterIv, setTsgAdjAfterIv] = useState(tsgSaved.adjAfterIv ?? true);
+  const [tsgAdjAfterSl, setTsgAdjAfterSl] = useState(tsgSaved.adjAfterSl ?? false);
+  const [tsgAdjTrailArm, setTsgAdjTrailArm] = useState(tsgSaved.adjTrailArm ?? 0);
+  const [tsgAdjTrailGb, setTsgAdjTrailGb] = useState(tsgSaved.adjTrailGb ?? 25);
+  // Which id's values the form holds now; the save effect writes to that id's key.
+  const tsgFormFor = useRef("TSG_V1");
   useEffect(() => {
-    try { localStorage.setItem(TSG_LS_KEY, JSON.stringify({ entryTime: tsgEntryTime, exitTime: tsgExitTime, mtmTarget: tsgMtmTarget, mtmSlPerLot: tsgMtmSlLot, mtmSlBasis: tsgMtmSlBasis, mtmCheck: tsgMtmCheck, hardMult: tsgHardMult, ivSlPct: tsgIvSlPct, ivSlDelta: tsgIvSlDelta, ivKeepHedge: tsgIvKeepHedge, minEntryIv: tsgMinEntryIv, trailArm: tsgTrailArm, trailGb: tsgTrailGb, workers: tsgWorkers, legs: tsgLegs, skewMult: tsgSkewMult, shortSkewMult: tsgShortSkewMult, bankTarget: tsgBankTarget, bankMode: tsgBankMode, bankMax: tsgBankMax, bankCutoff: tsgBankCutoff, dteMult: tsgDteMult })); } catch { /* ignore */ }   // ── TSG_BANK_20260911 / DTE_LOT_MULT_20260911 ──
-  }, [tsgEntryTime, tsgExitTime, tsgMtmTarget, tsgMtmSlLot, tsgMtmSlBasis, tsgMtmCheck, tsgHardMult, tsgIvSlPct, tsgIvSlDelta, tsgIvKeepHedge, tsgMinEntryIv, tsgTrailArm, tsgTrailGb, tsgWorkers, tsgLegs, tsgSkewMult, tsgShortSkewMult, tsgBankTarget, tsgBankMode, tsgBankMax, tsgBankCutoff, tsgDteMult]);   // ── TSG_MTM_BASIS_20260821 ──
+    try { localStorage.setItem(tsgLsKey(tsgFormFor.current), JSON.stringify({ adjCe: tsgAdjCe, adjPe: tsgAdjPe, adjAfterIv: tsgAdjAfterIv, adjAfterSl: tsgAdjAfterSl, adjTrailArm: tsgAdjTrailArm, adjTrailGb: tsgAdjTrailGb, entryTime: tsgEntryTime, exitTime: tsgExitTime, mtmTarget: tsgMtmTarget, mtmSlPerLot: tsgMtmSlLot, mtmSlBasis: tsgMtmSlBasis, mtmCheck: tsgMtmCheck, hardMult: tsgHardMult, ivSlPct: tsgIvSlPct, ivSlDelta: tsgIvSlDelta, ivKeepHedge: tsgIvKeepHedge, minEntryIv: tsgMinEntryIv, trailArm: tsgTrailArm, trailGb: tsgTrailGb, workers: tsgWorkers, legs: tsgLegs, skewMult: tsgSkewMult, shortSkewMult: tsgShortSkewMult, bankTarget: tsgBankTarget, bankMode: tsgBankMode, bankMax: tsgBankMax, bankCutoff: tsgBankCutoff, dteMult: tsgDteMult })); } catch { /* ignore */ }   // ── TSG_BANK_20260911 / DTE_LOT_MULT_20260911 ──
+  }, [tsgEntryTime, tsgExitTime, tsgMtmTarget, tsgMtmSlLot, tsgMtmSlBasis, tsgMtmCheck, tsgHardMult, tsgIvSlPct, tsgIvSlDelta, tsgIvKeepHedge, tsgMinEntryIv, tsgTrailArm, tsgTrailGb, tsgWorkers, tsgLegs, tsgSkewMult, tsgShortSkewMult, tsgBankTarget, tsgBankMode, tsgBankMax, tsgBankCutoff, tsgDteMult, tsgAdjCe, tsgAdjPe, tsgAdjAfterIv, tsgAdjAfterSl, tsgAdjTrailArm, tsgAdjTrailGb]);   // ── TSG_MTM_BASIS_20260821 ── ── TSG_V2_20261216 ──
+  // Declared AFTER the save effect: on a first paint as TSG_V2 the save effect
+  // still writes TSG_V1's values to TSG_V1's key before this swaps the form.
+  useEffect(() => {
+    if ((strategyId !== "TSG_V1" && strategyId !== "TSG_V2") || tsgFormFor.current === strategyId) return;
+    const d = TSG_FORM_DEFAULTS[strategyId];
+    const p = { ...d, ...loadTsgParams(tsgLsKey(strategyId)) };
+    tsgFormFor.current = strategyId;
+    setTsgEntryTime(p.entryTime); setTsgExitTime(p.exitTime); setTsgMtmTarget(p.mtmTarget);
+    setTsgMtmSlLot(p.mtmSlPerLot); setTsgMtmSlBasis(p.mtmSlBasis === "POSITION" ? "POSITION" : "DAILY");
+    setTsgMtmCheck(p.mtmCheck === "close" ? "close" : "intrabar"); setTsgHardMult(p.hardMult);
+    setTsgIvSlPct(p.ivSlPct); setTsgIvSlDelta(p.ivSlDelta); setTsgIvKeepHedge(!!p.ivKeepHedge);
+    setTsgMinEntryIv(p.minEntryIv); setTsgTrailArm(p.trailArm); setTsgTrailGb(p.trailGb);
+    setTsgLegs(Array.isArray(p.legs) && p.legs.length === 4 ? p.legs : d.legs);
+    setTsgSkewMult(p.skewMult); setTsgShortSkewMult(p.shortSkewMult);
+    setTsgBankTarget(p.bankTarget); setTsgBankMode(p.bankMode === "RESTRIKE" ? "RESTRIKE" : "SAME");
+    setTsgBankMax(p.bankMax); setTsgBankCutoff(p.bankCutoff); setTsgDteMult(p.dteMult);
+    setTsgAdjCe(p.adjCe); setTsgAdjPe(p.adjPe); setTsgAdjAfterIv(p.adjAfterIv !== false); setTsgAdjAfterSl(!!p.adjAfterSl);
+    setTsgAdjTrailArm(p.adjTrailArm); setTsgAdjTrailGb(p.adjTrailGb);
+  }, [strategyId]);
   const setTsgLeg = useCallback((idx, key, val) => {
     setTsgLegs((prev) => prev.map((l, i) => (i === idx ? { ...l, [key]: val } : l)));
   }, []);
@@ -2706,7 +2761,7 @@ export default function Backtest() {
         max_loss_month: Math.abs(Number(gcMaxLossMonth)) || 0,   // ── GC_MONTH_CAP ── 0 = off
       };
     }
-    if (sid === "TSG_V1") {
+    if (sid === "TSG_V1" || sid === "TSG_V2") {   // ── TSG_V2_20261216 ── same form, V2 adds adj_*
       // ── TSG_V1 ── legs carry lots + caps; shared form fields are not read.
       // No SL/TP keys by design — the runner has no per-leg levels to feed.
       return {
@@ -2732,6 +2787,14 @@ export default function Backtest() {
         skew_mult: Number(tsgSkewMult) || 1.0,
         short_skew_mult: Number(tsgShortSkewMult) || 1.0,
         legs: tsgLegs.map((l) => ({ ...l, lots: Number(l.lots), premium_max: Number(l.premium_max) })),
+        ...(sid === "TSG_V2" ? {   // ── TSG_V2_20261216 ── adjustment buy
+          adj_buy_ce_max: Math.abs(Number(tsgAdjCe)) || 0,
+          adj_buy_pe_max: Math.abs(Number(tsgAdjPe)) || 0,
+          adj_after_iv_sl: !!tsgAdjAfterIv,
+          adj_after_mtm_sl: !!tsgAdjAfterSl,
+          adj_trail_arm_pct: Math.abs(Number(tsgAdjTrailArm)) || 0,
+          adj_trail_giveback_pct: Math.abs(Number(tsgAdjTrailGb)) || 0,
+        } : {}),
       };
     }
     if (sid === "IC_V1" || sid === "IC_V2" || sid === "IC_V4") {   // ── IC4_ICEFIELD_20261211 ──
@@ -2909,6 +2972,7 @@ export default function Backtest() {
       ic3,   // ── IC3_BACKTEST_20261205 ── stale-closure rule
       icNextOpenTime, icExpiryExitTime, icAdjustOn, icAdjustDelay, icAdjust, icAdjustOnly,   // ── IC_V2 ──
       icWorkers, icMinEntryIv, icShortTpSkipExp, icAdjFill, icExpiryContract, icHedgeFlat, icOpenDrop, icSecond, icRsi,   // ── IC4_ICEFIELD_20261211 ──  ── IC2_HEDGE_FLAT_20261117 ── ── IC2_EXPIRY_NEXT_20261103 ── ── IC_PARALLEL / IC_MIN_ENTRY_IV / IC2_SHORT_TP_SKIP_EXP_20261015 / IC_ADJ_FILL_OPEN_20261101 ── stale-closure rule: buildConfig reads them, so they land here
+      tsgAdjCe, tsgAdjPe, tsgAdjAfterIv, tsgAdjAfterSl, tsgAdjTrailArm, tsgAdjTrailGb,   // ── TSG_V2_20261216 ── stale-closure rule
       tsgBankTarget, tsgBankMode, tsgBankMax, tsgBankCutoff, tsgDteMult,   // ── TSG_BANK_20260911 / DTE_LOT_MULT_20260911 ── stale-closure rule
       tsgEntryTime, tsgExitTime, tsgMtmTarget, tsgMtmSlLot, tsgMtmSlBasis, tsgMtmCheck, tsgHardMult, tsgIvSlPct, tsgIvSlDelta, tsgIvKeepHedge, tsgMinEntryIv, tsgTrailArm, tsgTrailGb, tsgWorkers, tsgLegs, tsgSkewMult, tsgShortSkewMult,   // ── TSG_V1 / TSG_MTM_SL / TSG_MTM_BASIS_20260821 / TSG_IV_SL(+DELTA) / TSG_IV12 / TSG_IV13 / TSG_TRAIL / TSG_PARALLEL ──
       gcExitTime, gcMaxTrades, gcPremMax, gcLots, gcMode, gcMaxProfitDay, gcMaxLossDay, gcTf, gcSignalMode, gcSlLookback, gcC1RangePct, gcC1Skip, gcMaxSlPct, gcEntryCutoff, gcHedgePremMax, gcMaxLossTrade, gcMaxProfitTrade, gcMaxLossMonth,   // ── GC_V1 / GC_C1_SKIP / GC_C1_RANGE_GATE / GC_SL_CAP / GC_ENTRY_CUTOFF / GC_HEDGE / GC_TRADE_CAPS ── stale-closure rule stale-closure rule: buildConfig reads them, so they land here in the SAME commit
@@ -3370,7 +3434,7 @@ export default function Backtest() {
             : isGC
             ? `GC_V1 · NIFTY spot signals @ ${gcTf}m (C1 breakout close → retest touch entry; SL = lookback-${gcSlLookback} candle close-beyond level; SL-flip re-entry chain) · option ${gcMode === "SELL" ? "SELL opposite side" : "BUY signal side"} <${gcPremMax} · cap ${gcMaxTrades}/day · EOD ${gcExitTime}`
             : isTSG
-            ? `TSG_V1 · NIFTY · TIME STRANGLE + HEDGES (SELL body + BUY wings, premium-capped) · entry ${tsgEntryTime} (prev-candle close) · no per-leg SL/TP · exit when combined MTM ≥ ₹${tsgMtmTarget}${Number(tsgMtmSlLot) > 0 ? ` or ≤ -₹${Math.abs(tsgMtmSlLot)}/lot × lots${tsgMtmSlBasis === "POSITION" ? " (open-legs)" : ""}` : ""} else EOD ${tsgExitTime}`
+            ? `${strategyId} · NIFTY · TIME STRANGLE + HEDGES${isTSG2 ? ` · bank ₹${tsgBankTarget} ${tsgBankMode.toLowerCase()} ≤${tsgBankCutoff} · buy CE≤${tsgAdjCe} PE≤${tsgAdjPe} after ${[tsgAdjAfterIv ? "IV stop" : "", tsgAdjAfterSl ? "basket SL" : ""].filter(Boolean).join(" + ") || "—"}` : ""} (SELL body + BUY wings, premium-capped) · entry ${tsgEntryTime} (prev-candle close) · no per-leg SL/TP · exit when combined MTM ≥ ₹${tsgMtmTarget}${Number(tsgMtmSlLot) > 0 ? ` or ≤ -₹${Math.abs(tsgMtmSlLot)}/lot × lots${tsgMtmSlBasis === "POSITION" ? " (open-legs)" : ""}` : ""} else EOD ${tsgExitTime}`
             : isICV2
             ? `IC_V2 · NIFTY · IRON CONDOR + SL-ADJUSTMENT · entry ${icEntryTime} (3rd-candle close) · on a short's SL: partner→cost AND buy same-side after ${icAdjustDelay}s · carries overnight, closes at next ${icNextOpenTime} OPEN · ${icExpiryContract === "next" ? "expiry day: next week's contract, carried" : `expiry day ${icExpiryExitTime}`}`
             : isIC
@@ -3641,6 +3705,7 @@ export default function Backtest() {
           { id: "IC_V4", label: "IC V4", sub: "Icefield" },   // ── IC4_ICEFIELD_20261211 ──
           { id: "IC_V3", label: "IC V3", sub: "3-day strangle" },   // ── IC3_BACKTEST_20261205 ──
           { id: "TSG_V1", label: "TSG V1", sub: "time strangle" },   // ── TSG_V1 ──
+          { id: "TSG_V2", label: "TSG V2", sub: "Tigris 2 · bank + buy" },   // ── TSG_V2_20261216 ──
           { id: "GC_V1", label: "GC V1", sub: "first-candle retest" },   // ── GC_V1 ──
           { id: "TMA_V1", label: "TMA V1", sub: "3-EMA cross" },   // ── TMA_V1 ──
           { id: "TMA_V2", label: "TMA V2", sub: "4-EMA stack" },   // ── TMA_V2 ──
@@ -4887,6 +4952,16 @@ export default function Backtest() {
                   ))}
                 </tbody>
               </table>
+              {isTSG2 && (   /* ── TSG_V2_20261216 ── adjustment buy */
+                <div style={{ display: "flex", gap: spacing.md, marginTop: spacing.md, flexWrap: "wrap" }}>
+                  <Field label="Buy CE ≤ ₹ after a stop (0 = off)"><input type="number" min="0" style={inputStyle} value={tsgAdjCe} onChange={(e) => setTsgAdjCe(Number(e.target.value))} title="After a stop, BUY one CE at the next minute — the highest premium ≤ this, same quantity as the short. Counts in day MTM; the bank never closes it." /></Field>
+                  <Field label="Buy PE ≤ ₹ (0 = off)"><input type="number" min="0" style={inputStyle} value={tsgAdjPe} onChange={(e) => setTsgAdjPe(Number(e.target.value))} /></Field>
+                  <Field label="Buy after IV stop"><label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, cursor: "pointer" }}><input type="checkbox" checked={!!tsgAdjAfterIv} onChange={(e) => setTsgAdjAfterIv(e.target.checked)} /> the stopped short's type</label></Field>
+                  <Field label="Buy after basket SL"><label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, cursor: "pointer" }}><input type="checkbox" checked={!!tsgAdjAfterSl} onChange={(e) => setTsgAdjAfterSl(e.target.checked)} /> the worst short's type; the buy runs on alone</label></Field>
+                  <Field label="Buy trail arms at + %"><input type="number" min="0" style={inputStyle} value={tsgAdjTrailArm} onChange={(e) => setTsgAdjTrailArm(Number(e.target.value))} title="Arms once a 1m close is this % above the buy's entry (0 = no trail)" /></Field>
+                  <Field label="Buy trail gives back %"><input type="number" min="0" style={inputStyle} value={tsgAdjTrailGb} onChange={(e) => setTsgAdjTrailGb(Number(e.target.value))} title="Once armed, exits on the first 1m close this % under its best close" /></Field>
+                </div>
+              )}
               <div style={{ marginTop: 6, fontSize: 11, color: colors.text.tertiary }}>
                 Entry every day at the entry time · shorts pick the highest premium ≤ cap, hedges likewise · no strike ≤ cap → synthetic (Black-Scholes anchored to the cheapest real strike's IV, SYN- tagged; a ₹5 hedge is synthetic on most non-expiry days — the ATM±10 corpus band rarely holds it) · no per-leg SL/TP · exit ALL legs the first minute combined gross MTM ≥ target (MTM_TARGET) or ≤ −SL (MTM_SL), else EOD. Optional IV SL: a LOSING short whose strike’s implied vol reaches the level exits with its hedge (one-shot per day; winning shorts are never IV-closed); survivors keep running under the day MTM target/SL.
               </div>

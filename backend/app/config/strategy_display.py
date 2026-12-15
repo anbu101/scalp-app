@@ -45,6 +45,7 @@ STRATEGY_DISPLAY = {
     "IC_V3":     ("Iron Condor V3", "Ionic"),   # ── IC3_BACKTEST_20261205 ── backtest only; mirror of displayNames.js
     # ── EXS_REMOVE_20261208 ── EXS_V1 "Exodus" removed from the app (TD-169)
     "TSG_V1":    ("Time Strangle",  "Tigris"),
+    "TSG_V2":    ("Time Strangle V2", "Tigris 2"),   # ── TSG_V2_20261216 ── mirror of displayNames.js
     "GC_V1":     ("GC V1",          "Glacier"),
     "BB_V1":     ("BB V1",          "Bobbin"),
     "BB_V2":     ("BB V2",          "Baobab"),
