@@ -2575,7 +2575,7 @@ function AdminSettings() {
                 Mode and lots apply from the NEXT entry (an open position keeps the mode and size it was opened with);
                 DTE × lots is read once when the day arms. OFF stops new entries and an open position is still managed
                 to its exit. Engine exits only (no broker-side stop while the app is down). Promotion gate: one month of PAPER with realised slippage and
-                expectancy measured against the backtest's ₹3,719/trade (Edition E) before LIVE. Doctrine: <i>EMC_V1_Ember_Bible_EdE_20261212.pdf</i>{/* ── EMC_BIBLE_EDE_20261212 ── */} (the 2026-10-11 seal: <i>EMC_V1_Strategy_Bible_20261011.pdf</i>).
+                expectancy measured against the backtest's ₹3,562/trade (Edition E, data to 11 Dec 2026){/* ── EMC_FORM_EDE_20261215 ── */} before LIVE. Doctrine: <i>EMC_V1_Ember_Bible_EdE_20261212.pdf</i>{/* ── EMC_BIBLE_EDE_20261212 ── */} (the 2026-10-11 seal: <i>EMC_V1_Strategy_Bible_20261011.pdf</i>).
               </div>
               {/* ── EMC_V1_LIVE_20261011 END ── */}
             </>);

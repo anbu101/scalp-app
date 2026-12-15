@@ -29,6 +29,7 @@ import TradeReplay from "../components/replay/TradeReplay";   // ── TRADE_RE
 import RecorderPanel from "./backtest/RecorderPanel";   // ── CHECKS_LAYOUT_20261029 ──
 import ParityPanel from "./backtest/ParityPanel";   // ── PARITY_V1_20261030 ──
 import { fmtIcSl } from "./backtest/paramFormat";
+import { emcFormFromSaved } from "../strategies/emc/emcFormDefaults";   // ── EMC_FORM_EDE_20261215 ──
 import { lotCompChip, lotCompOf, lotSizeOf, fmtL, fyTaxOf } from "./backtest/lotCompounding";   // ── LOT_COMP_TAX_20260924 ──   // ── LOT_COMP_20260924 ── ── LOT_COMP_MAX_20260924 ── ── LOT_COMP_EQ_20260924 ──   // ── IC_IV_SL ──
 
 const LS_KEY = "scalp_backtest_params_v1";
@@ -1305,7 +1306,8 @@ function loadStfcParams() {
 // ── EMC_V1_20261011 BEGIN ── EMA 9/21 spot → option cross (EMC_V1). Own LS key.
 const EMC_LS_KEY = "scalp_backtest_emc_v1";
 function loadEmcParams() {
-  try { return JSON.parse(localStorage.getItem(EMC_LS_KEY)) || {}; } catch { return {}; }
+  // ── EMC_FORM_EDE_20261215 ── Edition E defaults; a form saved before 15 Dec 2026 moves to Edition E once (lots kept)
+  try { return emcFormFromSaved(JSON.parse(localStorage.getItem(EMC_LS_KEY))); } catch { return emcFormFromSaved(null); }
 }
 // ── EMC_V1_20261011 END ──
 // ── IC3_BACKTEST_20261205 BEGIN ── IC_V3 ("Ionic"), backtest only. Own LS key.
@@ -1930,8 +1932,8 @@ export default function Backtest() {
   const isEMC = strategyId === "EMC_V1";
   const [emcSpotTf, setEmcSpotTf] = useState(emcSaved.spotTf ?? 5);
   const [emcOptTf, setEmcOptTf] = useState(emcSaved.optTf ?? 5);
-  const [emcFast, setEmcFast] = useState(emcSaved.fast ?? 9);
-  const [emcSlow, setEmcSlow] = useState(emcSaved.slow ?? 21);
+  const [emcFast, setEmcFast] = useState(emcSaved.fast ?? 7);   // ── EMC_FORM_EDE_20261215 ── Bible Ed E
+  const [emcSlow, setEmcSlow] = useState(emcSaved.slow ?? 20);
   const [emcOptCheck, setEmcOptCheck] = useState(emcSaved.optCheck ?? "intrabar");
   const [emcDir, setEmcDir] = useState(emcSaved.dir ?? "BOTH");
   const [emcSelMin, setEmcSelMin] = useState(emcSaved.selMin ?? 150);
@@ -1940,37 +1942,37 @@ export default function Backtest() {
   const [emcFill, setEmcFill] = useState(emcSaved.fill ?? "next_open");
   const [emcOptMinBars, setEmcOptMinBars] = useState(emcSaved.optMinBars ?? 0);
   const [emcOptWarm, setEmcOptWarm] = useState(emcSaved.optWarm ?? 3);
-  const [emcSl, setEmcSl] = useState(emcSaved.sl ?? 20);
-  const [emcTp, setEmcTp] = useState(emcSaved.tp ?? 40);
+  const [emcSl, setEmcSl] = useState(emcSaved.sl ?? 31);
+  const [emcTp, setEmcTp] = useState(emcSaved.tp ?? 100);
   const [emcTrailOn, setEmcTrailOn] = useState(emcSaved.trailOn ?? false);
   const [emcTrailTrig, setEmcTrailTrig] = useState(emcSaved.trailTrig ?? 20);
   const [emcTrailGap, setEmcTrailGap] = useState(emcSaved.trailGap ?? 15);
   const [emcXover, setEmcXover] = useState(emcSaved.xover ?? true);
-  const [emcCutoff, setEmcCutoff] = useState(emcSaved.cutoff ?? "14:30");
+  const [emcCutoff, setEmcCutoff] = useState(emcSaved.cutoff ?? "14:00");
   const [emcEod, setEmcEod] = useState(emcSaved.eod ?? "15:15");
   const [emcMaxDay, setEmcMaxDay] = useState(emcSaved.maxDay ?? 0);
-  const [emcMaxLoss, setEmcMaxLoss] = useState(emcSaved.maxLoss ?? 0);
+  const [emcMaxLoss, setEmcMaxLoss] = useState(emcSaved.maxLoss ?? 4);
   const [emcLots, setEmcLots] = useState(emcSaved.lots ?? 1);
   const [emcLotSize, setEmcLotSize] = useState(emcSaved.lotSize ?? 0);
   const [emcSkipExpiry, setEmcSkipExpiry] = useState(emcSaved.skipExpiry ?? false);
   const [emcDteMult, setEmcDteMult] = useState(emcSaved.dteMult ?? "");
   const [emcGapCross, setEmcGapCross] = useState(emcSaved.gapCross ?? true);
-  const [emcSkipFrom, setEmcSkipFrom] = useState(emcSaved.skipFrom ?? "");   // ── EMC_V1_BLACKOUT_20261011 ── arming blackout [from, to)
-  const [emcSkipTo, setEmcSkipTo] = useState(emcSaved.skipTo ?? "");
+  const [emcSkipFrom, setEmcSkipFrom] = useState(emcSaved.skipFrom ?? "09:30");   // ── EMC_V1_BLACKOUT_20261011 ── arming blackout [from, to)
+  const [emcSkipTo, setEmcSkipTo] = useState(emcSaved.skipTo ?? "11:00");
   const [emcCarry, setEmcCarry] = useState(emcSaved.carry ?? false);
   // ── EMC_E_SEAL_20261212 ── Edition E rules (blank / off = the 2026-10-11 seal)
-  const [emcArmHyst, setEmcArmHyst] = useState(emcSaved.armHyst ?? 0);
-  const [emcRearmTp, setEmcRearmTp] = useState(emcSaved.rearmTp ?? false);
-  const [emcBlkNoEntry, setEmcBlkNoEntry] = useState(emcSaved.blkNoEntry ?? false);
-  const [emcExpSl, setEmcExpSl] = useState(emcSaved.expSl ?? 0);
-  const [emcExpCutoff, setEmcExpCutoff] = useState(emcSaved.expCutoff ?? "");
+  const [emcArmHyst, setEmcArmHyst] = useState(emcSaved.armHyst ?? 0.0075);
+  const [emcRearmTp, setEmcRearmTp] = useState(emcSaved.rearmTp ?? true);
+  const [emcBlkNoEntry, setEmcBlkNoEntry] = useState(emcSaved.blkNoEntry ?? true);
+  const [emcExpSl, setEmcExpSl] = useState(emcSaved.expSl ?? 18);
+  const [emcExpCutoff, setEmcExpCutoff] = useState(emcSaved.expCutoff ?? "13:15");
   // ── EMC_SELL_20261012 ── leg action + optional protective wing (backtest only)
   const [emcLeg, setEmcLeg] = useState(emcSaved.leg ?? "BUY");
   const [emcHedgeOn, setEmcHedgeOn] = useState(emcSaved.hedgeOn ?? false);
   const [emcHedgeMax, setEmcHedgeMax] = useState(emcSaved.hedgeMax ?? 5);
   const [emcHedgeSynth, setEmcHedgeSynth] = useState(emcSaved.hedgeSynth ?? true);   // ── EMC_CARRY_20261012 ── backtest-only carry overnight   // ── EMC_V1_FIX1_20261011 ── count first-candle (overnight-gap) crosses
   useEffect(() => {
-    try { localStorage.setItem(EMC_LS_KEY, JSON.stringify({ spotTf: emcSpotTf, optTf: emcOptTf, fast: emcFast, slow: emcSlow, optCheck: emcOptCheck, dir: emcDir, selMin: emcSelMin, selMax: emcSelMax, selPick: emcSelPick, fill: emcFill, optMinBars: emcOptMinBars, optWarm: emcOptWarm, sl: emcSl, tp: emcTp, trailOn: emcTrailOn, trailTrig: emcTrailTrig, trailGap: emcTrailGap, xover: emcXover, cutoff: emcCutoff, eod: emcEod, maxDay: emcMaxDay, maxLoss: emcMaxLoss, lots: emcLots, lotSize: emcLotSize, skipExpiry: emcSkipExpiry, dteMult: emcDteMult, gapCross: emcGapCross, skipFrom: emcSkipFrom, skipTo: emcSkipTo, carry: emcCarry, leg: emcLeg, hedgeOn: emcHedgeOn, hedgeMax: emcHedgeMax, hedgeSynth: emcHedgeSynth, armHyst: emcArmHyst, rearmTp: emcRearmTp, blkNoEntry: emcBlkNoEntry, expSl: emcExpSl, expCutoff: emcExpCutoff })); } catch { /* ignore */ }
+    try { localStorage.setItem(EMC_LS_KEY, JSON.stringify({ ed: "E", spotTf: emcSpotTf, optTf: emcOptTf, fast: emcFast, slow: emcSlow, optCheck: emcOptCheck, dir: emcDir, selMin: emcSelMin, selMax: emcSelMax, selPick: emcSelPick, fill: emcFill, optMinBars: emcOptMinBars, optWarm: emcOptWarm, sl: emcSl, tp: emcTp, trailOn: emcTrailOn, trailTrig: emcTrailTrig, trailGap: emcTrailGap, xover: emcXover, cutoff: emcCutoff, eod: emcEod, maxDay: emcMaxDay, maxLoss: emcMaxLoss, lots: emcLots, lotSize: emcLotSize, skipExpiry: emcSkipExpiry, dteMult: emcDteMult, gapCross: emcGapCross, skipFrom: emcSkipFrom, skipTo: emcSkipTo, carry: emcCarry, leg: emcLeg, hedgeOn: emcHedgeOn, hedgeMax: emcHedgeMax, hedgeSynth: emcHedgeSynth, armHyst: emcArmHyst, rearmTp: emcRearmTp, blkNoEntry: emcBlkNoEntry, expSl: emcExpSl, expCutoff: emcExpCutoff })); } catch { /* ignore */ }
   }, [emcSpotTf, emcOptTf, emcFast, emcSlow, emcOptCheck, emcDir, emcSelMin, emcSelMax, emcSelPick, emcFill, emcOptMinBars, emcOptWarm, emcSl, emcTp, emcTrailOn, emcTrailTrig, emcTrailGap, emcXover, emcCutoff, emcEod, emcMaxDay, emcMaxLoss, emcLots, emcLotSize, emcSkipExpiry, emcDteMult, emcGapCross, emcSkipFrom, emcSkipTo, emcCarry, emcLeg, emcHedgeOn, emcHedgeMax, emcHedgeSynth, emcArmHyst, emcRearmTp, emcBlkNoEntry, emcExpSl, emcExpCutoff]);   // ── EMC_E_SEAL_20261212 ──   /* ── EMC_SELL_20261012 ── */   // ── EMC_V1_BLACKOUT_20261011 ── ── EMC_CARRY_20261012 ──   // ── EMC_V1_FIX1_20261011 ──
   // ── EMC_V1_20261011 END ──
   // ── IC3_BACKTEST_20261205 BEGIN ── one state object (buildConfig dep: ic3)
@@ -2380,7 +2382,7 @@ export default function Backtest() {
       // paramFormat detection key (no other Backtest config carries both).
       return {
         spot_tf: Number(emcSpotTf) || 5, opt_tf: Number(emcOptTf) || 5,
-        ema_fast: Number(emcFast) || 9, ema_slow: Number(emcSlow) || 21,
+        ema_fast: Number(emcFast) || 7, ema_slow: Number(emcSlow) || 20,   // ── EMC_FORM_EDE_20261215 ──
         warmup_sessions: 5, opt_warmup_sessions: Number(emcOptWarm) || 0,
         opt_min_bars: Number(emcOptMinBars) || 0, opt_check: emcOptCheck,
         direction: emcDir,
@@ -3651,7 +3653,7 @@ export default function Backtest() {
           { id: "ORB_V1", label: "ORB V1", sub: "ORB breakout" },   // ── ORB_V1_UI_20260903 ──
           { id: "STFC_V1", label: "STFC V1", sub: "SuperTrend flip-confirm" },   // ── STFC_OPT_20260913 ──
           { id: "FVG_V1", label: "FVG V1", sub: "FVG retest" },   // ── FVG_V1_20260916 ──
-          { id: "EMC_V1", label: "EMC V1", sub: "EMA 9/21 spot→option" },   // ── EMC_V1_20261011 ──
+          { id: "EMC_V1", label: "EMC V1", sub: "EMA 7/20 spot→option" },   // ── EMC_FORM_EDE_20261215 ──   // ── EMC_V1_20261011 ──
         ].map((o) => {
           const active = strategyId === o.id;
           return (
