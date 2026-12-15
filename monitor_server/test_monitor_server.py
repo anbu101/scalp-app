@@ -13,6 +13,7 @@
 #                                        ── FLEET_MEMBERSHIP_20261127 ── TC-MONSRV-0065…0070
 #                                        ── FLEET_FROM_LICENSE_ADMIN_20261127 ── TC-MONSRV-0071…0073
 #                                        ── FLEET_MTM_AND_SUMMARY_20261127 ── 0019/0047/0053 reworded (MTM; booked-first summary), 0074
+#                                        ── FLEET_DAY_RANGE_20261215 ── (TD-239, DEF-180) TC-MONSRV-0133…0134
 #
 # The Fleet Monitor service end to end: the real FastAPI app under uvicorn on
 # a free local port (no Starlette TestClient), a throw-away monitor.db and a
@@ -1742,6 +1743,65 @@ check("TC-MONSRV-0132 the onboarding door: only with the internal token (403 oth
       and g132a["via"] == "license-admin" and g132b["status"] == "done" and g132b["result"]["ok"] is True
       and g132c.status_code == 404 and any("set IC_V4.trade_execution_mode = 'PAPER'" in a for a in aud132),
       (r132a.status_code, r132b.text, r132c.text, r132d.text, r132e.text, g132a, g132b, g132c.status_code, aud132[-3:]))
+
+
+# ── FLEET_DAY_RANGE_20261215 ── (TD-239, DEF-180) Day summary for a period; Trades in entry order
+dev("RGA", "Range A", False, time.time())
+dev("RGB", "Range B", False, time.time())
+with store.conn() as c:
+    c.execute("UPDATE devices SET membership='in' WHERE key IN ('RGA', 'RGB')")
+    for k, d, tot, rows in [
+            ("RGA", "2026-10-05", {"realised": 1000, "charges": 100, "closed_trades": 2},
+             [{"id": "IC_V4", "codename": "Icefield", "realised": 1000, "closed_trades": 2}]),
+            ("RGA", "2026-10-06", {"realised": -400, "charges": 50, "closed_trades": 1},
+             [{"id": "IC_V4", "codename": "Icefield", "realised": -400, "closed_trades": 1},
+              {"id": "VET_V1", "codename": "Velvet", "state": "IDLE", "realised": 0, "closed_trades": 0}]),
+            ("RGA", "2026-10-08", {"realised": 300, "charges": 20, "closed_trades": 1},
+             [{"id": "VET_V1", "codename": "Velvet", "realised": 300, "closed_trades": 1}]),
+            ("RGB", "2026-10-06", {"realised": 2000, "charges": 200, "closed_trades": 3},
+             [{"id": "IC_V4", "codename": "Icefield", "realised": 2000, "closed_trades": 3}]),
+            ("RGA", "2026-10-09", {"realised": 5000, "charges": 1, "closed_trades": 9}, [])]:
+        c.execute("INSERT OR REPLACE INTO day_summary (device_key, day, ts, totals, rows) VALUES (?,?,?,?,?)",
+                  (k, d, time.time(), _json.dumps(tot), _json.dumps(rows)))
+rg = admin.get("/day?from=2026-10-05&to=2026-10-08")
+rg_rev = admin.get("/day?from=2026-10-08&to=2026-10-05")
+rg_one = admin.get("/day?day=2026-10-06")
+rg_long = admin.get("/day?from=2020-01-01&to=2026-10-08")
+cardA = rg.text[rg.text.find("<h3>Range A</h3>"):rg.text.find("<h3>Range B</h3>")]
+check("TC-MONSRV-0133 Day summary for a period (From / To): booked, charges and net after charges added up over "
+      "the days for the fleet, each machine (with its strategies) and one row per day newest first linking to that "
+      "day; a day outside the period is left out; From after To is swapped; one day still shows open legs; a span "
+      "past a year is cut to 366 days",
+      rg.status_code == 200 and "Fleet booked (LIVE)" in rg.text and "+₹2,900" in rg.text and "+₹2,530" in rg.text
+      and "2026-10-05 to 2026-10-08" in rg.text and "3 day(s) with a summary" in rg.text
+      and "3 day(s) reported" in cardA and "<b>Icefield</b></td><td class=\"r\">3</td>" in cardA and "+₹600" in cardA
+      and "<b>Velvet</b>" in cardA and "+₹5,000" not in rg.text
+      and rg.text.find('href="/day?day=2026-10-08"') < rg.text.find('href="/day?day=2026-10-06"')
+      < rg.text.find('href="/day?day=2026-10-05"') and "BY DAY" in rg.text
+      and rg_rev.text.count("+₹2,900") == rg.text.count("+₹2,900")
+      and rg_one.status_code == 200 and "Open P&amp;L (not booked)" in rg_one.text and "BY DAY" not in rg_one.text
+      and 'name="from" value="2026-10-06"' in rg_one.text and 'name="to" value="2026-10-06"' in rg_one.text
+      and "2025-10-08 to 2026-10-08" in rg_long.text,
+      (rg.status_code, rg.text[-2500:], rg_long.text[:200]))
+
+E0 = 1789000000   # a fixed epoch: legs entered at E0 + n minutes
+with store.conn() as c:
+    c.execute("INSERT OR REPLACE INTO devices (key, label, tier, first_seen, last_seen, epoch, relay, membership) "
+              "VALUES ('ORD', 'Order Mac', 'STANDARD', ?, ?, 'E', 0, 'in')", (time.time(), time.time()))
+store.store_snapshot("ORD", {"day": store.ist_day(E0), "totals": {}, "rows": [], "legs": [
+    {"id": "L1", "strategy_id": "VET_V1", "symbol": "A1", "entry_ts": E0, "exit_ts": E0 + 9000, "net": -1},
+    {"id": "L2", "strategy_id": "IC_V4", "symbol": "B1", "entry_ts": E0 + 600, "exit_ts": E0 + 1200, "net": 2},
+    {"id": "L3", "strategy_id": "IC_V4", "symbol": "B2", "entry_ts": E0 + 600, "open": True},
+    {"id": "L4", "strategy_id": "TMA_V2", "symbol": "C1", "entry_ts": E0 + 300, "exit_ts": E0 + 400, "net": 3},
+    {"id": "L5", "strategy_id": "VET_V1", "symbol": "D1", "entry_ts": E0 - 86400, "exit_ts": E0 + 60, "net": 4}]},
+    time.time())
+od = [r["data"]["symbol"] for r in store.legs(store.ist_day(E0), store.ist_day(E0), "ORD", None)]
+tp = admin.get(f"/trades?device=ORD&from={store.ist_day(E0)}&to={store.ist_day(E0)}").text
+check("TC-MONSRV-0134 Trades are listed newest entry first (the In column), a trade's legs together with its open "
+      "legs first; a leg carried from the day before comes last; the page and the CSV follow the same order",
+      od == ["B2", "B1", "C1", "A1", "D1"]
+      and tp.find(">B2<") < tp.find(">B1<") < tp.find(">C1<") < tp.find(">A1<") < tp.find(">D1<") and tp.find(">B2<") > 0
+      and "Newest entry first" in tp, (od, tp[-1500:]))
 
 
 uv.should_exit = True

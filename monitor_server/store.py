@@ -458,7 +458,10 @@ def legs(day_from: str, day_to: str, device_key: Optional[str], strategy_id: Opt
     if strategy_id:
         sql += " AND strategy_id=?"
         args.append(strategy_id)
-    sql += " ORDER BY COALESCE(exit_ts, entry_ts) DESC LIMIT ?"
+    # ── FLEET_DAY_RANGE_20261215 ── (DEF-180) newest ENTRY first, the "In" column: a trade's legs sit together (open legs first,
+    # then the latest exit); was the latest of exit/entry, which matched neither column and looked unsorted
+    sql += (" ORDER BY COALESCE(entry_ts, exit_ts, 0) DESC, device_key, strategy_id,"
+            " COALESCE(exit_ts, 9000000000000) DESC, leg_id LIMIT ?")
     args.append(int(limit))
     out = []
     for r in _rows(sql, tuple(args)):
@@ -501,12 +504,29 @@ def day_summaries(day: str) -> List[Dict[str, Any]]:
     return out
 
 
-def event_counts(day: str) -> Dict[str, Dict[str, int]]:
-    """Per device: trade events streamed that day (for the summary's check)."""
+def day_summaries_between(day_from: str, day_to: str) -> List[Dict[str, Any]]:
+    """── FLEET_DAY_RANGE_20261215 ── (TD-239) every in-fleet machine's day summary from day_from to day_to (both included),
+    oldest day first: the Day summary page adds them up for a period."""
+    out = []
+    for r in _rows(f"SELECT * FROM day_summary WHERE day>=? AND day<=? AND {IN_FLEET} ORDER BY day, device_key",
+                   (day_from, day_to)):
+        try:
+            r["totals"] = json.loads(r["totals"] or "{}")
+            r["rows"] = json.loads(r["rows"] or "[]")
+        except Exception:
+            r["totals"], r["rows"] = {}, []
+        out.append(r)
+    return out
+
+
+def event_counts(day: str, day_to: Optional[str] = None) -> Dict[str, Dict[str, int]]:
+    """Per device: trade events streamed that day (for the summary's check); with day_to, from day to day_to
+    (both included). ── FLEET_DAY_RANGE_20261215 ──"""
     start = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=IST).timestamp()
+    end = datetime.strptime(day_to or day, "%Y-%m-%d").replace(tzinfo=IST).timestamp() + 86400
     out: Dict[str, Dict[str, int]] = {}
     for r in _rows(f"SELECT device_key, kind, COUNT(*) AS n FROM events WHERE ts>=? AND ts<? AND {IN_FLEET}"   # ── FLEET_MEMBERSHIP_20261127 ──
-                   " GROUP BY device_key, kind", (start, start + 86400)):
+                   " GROUP BY device_key, kind", (start, end)):
         out.setdefault(r["device_key"], {})[r["kind"]] = r["n"]
     return out
 

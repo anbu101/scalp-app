@@ -1022,7 +1022,20 @@ def day_summary(request: Request, day: str = ""):
     if not u:
         return _to_login()
     today = pages.now_ist_day()
-    day = _day(day, today)
+    # ── FLEET_DAY_RANGE_20261215 ── (TD-239) a period: ?from=&to= (both included, at most 366 days); ?day= or from == to is one
+    # day, shown as before (open legs and all)
+    q = request.query_params
+    d_from = _day(q.get("from", "") or day, today)
+    d_to = _day(q.get("to", ""), d_from)
+    if d_to < d_from:
+        d_from, d_to = d_to, d_from
+    if (datetime.strptime(d_to, "%Y-%m-%d") - datetime.strptime(d_from, "%Y-%m-%d")).days > 365:
+        d_from = (datetime.strptime(d_to, "%Y-%m-%d") - timedelta(days=365)).strftime("%Y-%m-%d")
+    if d_from != d_to:
+        return pages.day_range_page(u, store.devices(), store.day_summaries_between(d_from, d_to),
+                                    store.event_counts(d_from, d_to), d_from, d_to, badge=_badge(),
+                                    partial=_partial(request), live=d_to == today)
+    day = d_from
     return pages.day_page(u, store.devices(), store.day_summaries(day), store.event_counts(day), day,
                           badge=_badge(), partial=_partial(request), live=day == today)
 

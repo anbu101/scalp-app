@@ -1419,7 +1419,7 @@ def trades_page(user, devs, legs, f, badge: int = 0) -> str:
              f'<th class="r">Net</th><th>Reason</th></tr>{"".join(trs)}</table></div></div>' if trs
              else '<div class="box"><p class="empty">No live trades for these filters.</p></div>')
     note = ('<p class="foot">Read from each machine\'s trade tables (the same numbers as its Dashboard); '
-            'net is after charges where the machine has them.</p>')
+            'net is after charges where the machine has them. Newest entry first.</p>')   # ── FLEET_DAY_RANGE_20261215 ──
     return layout("Trades", '<h1>Trades</h1>' + filt + head + table + note, user, "/trades", badge=badge)
 
 
@@ -1441,8 +1441,7 @@ def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = Fals
     """── FLEET_MTM_AND_SUMMARY_20261127 ── the app's Daily Summary: BOOKED (realised) P&L first, then charges and
     net after charges; open legs and their unrealised P&L shown apart, never as the day's result."""
     labels = {d["key"]: d["label"] for d in devs}
-    filt = (f'<form class="filters" method="get"><label>Day<input type="date" name="day" value="{e(day)}"></label>'
-            f'<button class="p">Show</button></form>')
+    filt = _day_filters(day, day)   # ── FLEET_DAY_RANGE_20261215 ── From / To: pick a period
     cards, fleet_r, fleet_n = [], 0.0, 0.0
     for s in sorted(sums, key=lambda x: labels.get(x["device_key"], "")):
         t = s["totals"] or {}
@@ -1473,6 +1472,99 @@ def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = Fals
             + (f'<div class="cards">{"".join(cards)}</div>' if cards else '<div class="box"><p class="empty">No snapshot for this day.</p></div>')
             + '<p class="foot">Booked = realised P&amp;L of trades closed that day, before '
               'charges (the app\'s Daily Summary). Open legs are not counted in it.</p>')
+    return layout("Day summary", body, user, "/day", live=live, badge=badge, partial=partial)
+
+
+# ── FLEET_DAY_RANGE_20261215 ── (TD-239) the Day summary for a period
+def _day_filters(d_from: str, d_to: str) -> str:
+    """From / To and quick picks (today, this week from Monday, this month, last 30 days)."""
+    from datetime import timedelta
+    t = datetime.strptime(now_ist_day(), "%Y-%m-%d")
+    picks = (("Today", t, t), ("This week", t - timedelta(days=t.weekday()), t),
+             ("This month", t.replace(day=1), t), ("Last 30 days", t - timedelta(days=29), t))
+    links = "".join(f'<a href="/day?{urlencode({"from": a.strftime("%Y-%m-%d"), "to": b.strftime("%Y-%m-%d")})}">{n}</a>'
+                       for n, a, b in picks)
+    return (f'<form class="filters" method="get"><label>From<input type="date" name="from" value="{e(d_from)}"></label>'
+            f'<label>To<input type="date" name="to" value="{e(d_to)}"></label>'
+            f'<button class="p">Show</button>{links}</form>')
+
+
+def _f(v: Any) -> float:
+    try:
+        return float(v or 0)
+    except Exception:
+        return 0.0
+
+
+def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, partial: bool = False,
+                   live: bool = False) -> str:
+    """Booked (realised) P&L, charges and closed trades added up over the days from d_from to d_to, from each
+    machine's last snapshot of each day (the app's Daily Summary): fleet totals, a card per machine with its
+    strategies, and one row per day. Open legs are a single day's matter: pick a day to see them."""
+    labels = {d["key"]: d["label"] for d in devs}
+    per_dev: Dict[str, Dict[str, Any]] = {}
+    per_day: Dict[str, Dict[str, Any]] = {}
+    for s in sums:
+        t = s["totals"] or {}
+        r_, ch, n = _f(t.get("realised")), _f(t.get("charges")), int(_f(t.get("closed_trades")))
+        m = per_dev.setdefault(s["device_key"], {"r": 0.0, "ch": 0.0, "n": 0, "days": 0, "ts": 0.0, "st": {}})
+        m["r"] += r_
+        m["ch"] += ch
+        m["n"] += n
+        m["days"] += 1
+        m["ts"] = max(m["ts"], _f(s.get("ts")))
+        for row in s["rows"] or []:
+            if not (_f(row.get("closed_trades")) or _f(row.get("realised"))):
+                continue
+            st = m["st"].setdefault(str(row.get("codename") or row.get("id")), [0, 0.0])
+            st[0] += int(_f(row.get("closed_trades")))
+            st[1] += _f(row.get("realised"))
+        d = per_day.setdefault(s["day"], {"r": 0.0, "ch": 0.0, "n": 0, "m": 0})
+        d["r"] += r_
+        d["ch"] += ch
+        d["n"] += n
+        d["m"] += 1
+    fleet_r = sum(m["r"] for m in per_dev.values())
+    fleet_ch = sum(m["ch"] for m in per_dev.values())
+    cards = []
+    for key, m in sorted(per_dev.items(), key=lambda kv: labels.get(kv[0], "")):
+        c = counts.get(key, {})
+        rows = "".join(f'<tr><td><b>{e(name)}</b></td><td class="r">{v[0]}</td><td class="r">{money(v[1])}</td></tr>'
+                       for name, v in sorted(m["st"].items(), key=lambda kv: -kv[1][1]))
+        cards.append(
+            f'<div class="card"><h3>{e(labels.get(key, key[:8]))}</h3>'
+            f'<div class="meta">{m["days"]} day(s) reported · last snapshot {dt(m["ts"])} IST · events streamed: '
+            f'{c.get("TRADE_ENTRY", 0) + c.get("GROUP_ENTRY", 0)} entries, {c.get("TRADE_EXIT", 0) + c.get("GROUP_EXIT", 0)} exits, '
+            f'{c.get("CRITICAL", 0) + c.get("ORDER_REJECTED", 0)} critical</div>'
+            f'<div class="nums"><div><small>Booked (realised)</small>{money(m["r"])}</div>'
+            f'<div><small>Charges</small>{money(-m["ch"])}</div>'
+            f'<div><small>Net after charges</small>{money(m["r"] - m["ch"])}</div>'
+            f'<div><small>Closed trades</small>{m["n"]}</div>'
+            f'<div><small>Days reported</small>{m["days"]}</div>'
+            f'<div><small>Net per day</small>{money((m["r"] - m["ch"]) / m["days"]) if m["days"] else "—"}</div></div>'
+            + (f'<div class="tbl"><table><tr><th>Strategy</th><th class="r">Closed</th><th class="r">Booked</th></tr>'
+               f'{rows}</table></div>' if rows else '<p class="muted">No live trades.</p>') + '</div>')
+    day_rows = "".join(
+        f'<tr><td><a href="/day?day={e(k)}">{e(k)}</a></td><td class="r">{d["m"]}</td><td class="r">{d["n"]}</td>'
+        f'<td class="r">{money(d["r"])}</td><td class="r">{money(-d["ch"])}</td><td class="r">{money(d["r"] - d["ch"])}</td></tr>'
+        for k, d in sorted(per_day.items(), reverse=True))
+    by_day = (f'<div class="box mt"><h4>BY DAY <span class="muted">newest first · open a day for its open legs</span></h4>'
+              f'<div class="tbl"><table><tr><th>Day</th><th class="r">Machines</th><th class="r">Closed</th>'
+              f'<th class="r">Booked</th><th class="r">Charges</th><th class="r">Net after charges</th></tr>{day_rows}'
+              f'<tr><td><b>Total</b></td><td></td><td class="r"><b>{sum(d["n"] for d in per_day.values())}</b></td>'
+              f'<td class="r">{money(fleet_r)}</td><td class="r">{money(-fleet_ch)}</td>'
+              f'<td class="r">{money(fleet_r - fleet_ch)}</td></tr></table></div></div>' if day_rows else "")
+    body = ('<h1>Day summary</h1>' + _day_filters(d_from, d_to)
+            + f'<p class="muted">{e(d_from)} to {e(d_to)} · {len(per_day)} day(s) with a summary</p>'
+            + f'<div class="kgrid">{_kpi("Fleet booked (LIVE)", money(fleet_r), "before charges")}'
+            f'{_kpi("After charges", money(fleet_r - fleet_ch))}{_kpi("Machines reporting", str(len(per_dev)))}</div>'
+            '<div class="mt"></div>'
+            + (f'<div class="cards">{"".join(cards)}</div>' if cards else
+               '<div class="box"><p class="empty">No snapshot in this period.</p></div>')
+            + by_day
+            + '<p class="foot">Booked = realised P&amp;L of trades closed in the period, before charges: each day\'s '
+              'Daily Summary (the machine\'s last snapshot of that day) added up. Open legs are not counted; open a '
+              'single day to see them.</p>')
     return layout("Day summary", body, user, "/day", live=live, badge=badge, partial=partial)
 
 
