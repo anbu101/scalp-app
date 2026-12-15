@@ -1673,6 +1673,23 @@ check("TC-MONSRV-0129 the rail's per-strategy accent colours are stylesheet rule
       "the portal's CSP (style-src 'self') blocked style=\"--ac:…\", so every rail row drew the same colour (DEF-172)",
       ".sr[data-sid=IC_V4]{--ac:" in css129 and ".sr[data-sid=TMA_V2]{--ac:" in css129 and 'data-sid="IC_V4"' in s126 and 'style="--ac' not in s126, None)
 
+# ── SUPPORT_SAVE_ERR_20261215 (DEF-173): a refused Save stays on the strategy that was being saved, on a page address that lives ──
+sv130 = admin.post("/machine/KEY-RAVI/support/save", data={"csrf": sup_csrf, "strategy": "IC_V4", "f.trade_execution_mode": "LIVE", "t.trade_execution_mode": "str"})
+js130 = admin.get(re.search(r'src="(/static/app\.js[^"]*)"', sv130.text).group(1)).text
+sv130b = admin.post("/machine/KEY-RAVI/support/save", data={"csrf": sup_csrf, "strategy": "IC_V4", "f.trade_execution_mode": "LIVE", "t.trade_execution_mode": "str", "confirm": "1"})
+pend130 = [q for q in (ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []) if q["kind"] == "set" and q["args"].get("strategy") == "IC_V4"]
+check("TC-MONSRV-0130 a Save the portal refuses (LIVE without the confirm box) comes back with the reason on the SAME strategy "
+      "(Ionic stays picked in the rail and shown), and the page names its real address (#pgurl) so app.js puts it in the "
+      "address bar and refreshes from it instead of GETting /support/save (no 'Reconnecting…'); the same Save with the "
+      "confirm box ticked goes to the machine as a confirmed LIVE set",
+      sv130.status_code == 400 and "confirmation box" in sv130.text and 'name="strategy" value="IC_V4"' in sv130.text
+      and 'class="sr on" data-sid="IC_V4"' in sv130.text and 'id="pgurl" data-url="/machine/KEY-RAVI/support?tab=settings&amp;s=IC_V4"' in sv130.text
+      and "function purl()" in js130 and "history.replaceState(null,'',pu)" in js130 and "fetch(purl()," in js130
+      and sv130b.status_code == 303 and [(q["args"]["strategy"], q["args"]["value"], q["args"]["confirm"]) for q in pend130] == [("IC_V4", "LIVE", True)],
+      (sv130.status_code, [(q["args"]) for q in pend130]))
+for q in pend130:
+    ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": {"setting": "IC_V4.trade_execution_mode", "before": "PAPER", "after": "LIVE"}}])
+
 
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")

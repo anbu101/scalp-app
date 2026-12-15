@@ -312,6 +312,7 @@ var k=m.querySelectorAll('.keep input[type=checkbox],.keep input[type=radio]');f
 var s=m.querySelectorAll('.keep select');for(var q=0;q<s.length;q++){var dd=0;for(var o=0;o<s[q].options.length;o++){if(s[q].options[o].defaultSelected){dd=o;break;}}if(s[q].selectedIndex!==dd)return true;}/* SUPPORT_UX2_20261215: a drop-down away from its default is typing too */return false;}/* SUPPORT_REFRESH_FIX_20261215: a default value (Lines 400) is not typing */
 function opened(){var r=[],ds=m.querySelectorAll('details[open][data-k]');for(var i=0;i<ds.length;i++)r.push(ds[i].getAttribute('data-k'));return r;}
 function reopen(op){for(var i=0;i<op.length;i++){var el=m.querySelector('details[data-k="'+op[i]+'"]');if(el)el.open=true;}}/* SUPPORT_UX2_20261215: a refresh keeps every opened section open */
+function purl(){var p=m.querySelector('#pgurl');return p?p.getAttribute('data-url'):location.href;}/* SUPPORT_SAVE_ERR_20261215 */
 function tails(){var p=m.querySelectorAll('pre.log[data-tail]');for(var i=0;i<p.length;i++){p[i].scrollTop=p[i].scrollHeight;}}
 function fv(f,p){var els=f.querySelectorAll('[name="f.'+p+'"]');if(!els.length)return null;var el=els[0];if(el.type==='checkbox')return el.checked;
 if(el.type==='radio'){for(var i=0;i<els.length;i++)if(els[i].checked)return els[i].value;return '';}return el.value;}
@@ -329,11 +330,11 @@ if(!on.length&&cb.length){cb[0].checked=true;on.push(cb[0].getAttribute('data-op
 function badge(){var b=m.querySelector('#nbv');if(!b)return;var n=b.getAttribute('data-n');
 var all=document.querySelectorAll('.nb');for(var i=0;i<all.length;i++){all[i].textContent=n;all[i].hidden=(n==='0');}}
 function poll(){if(!m||busy||document.hidden||typing())return;busy=true;
-fetch(location.href,{headers:{'X-Partial':'1'},credentials:'same-origin',cache:'no-store'}).then(function(r){
+fetch(purl(),{headers:{'X-Partial':'1'},credentials:'same-origin',cache:'no-store'}).then(function(r){
 if(r.redirected||r.url.indexOf('/login')>=0){location.href='/login';return null;}if(!r.ok)throw new Error(r.status);return r.text();
 }).then(function(t){if(t===null)return;if(t!==m.getAttribute('data-h')){var op=opened();m.innerHTML=t;m.setAttribute('data-h',t);reopen(op);badge();tails();conds();}
 last=Date.now();fails=0;}).catch(function(){fails++;}).then(function(){busy=false;tick();});}
-if(m){tails();conds();document.addEventListener('input',conds);document.addEventListener('change',conds);setInterval(poll,%d);setInterval(tick,1000);document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});}
+if(m){var pu=purl();if(pu!==location.pathname+location.search)history.replaceState(null,'',pu);tails();conds();document.addEventListener('input',conds);document.addEventListener('change',conds);setInterval(poll,%d);setInterval(tick,1000);document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});}
 })();""" % LIVE_POLL_MS
 
 def _ver(text: str) -> str:
@@ -1229,6 +1230,10 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
             f'<h1>Support · {e(d["label"])}</h1><div class="meta">remote support <b>{"ON" if on else "OFF"}</b> on the machine'
             f' · seen {ago(d.get("last_seen"), now)} · v{e(d.get("app_version") or "?")} · {e(d.get("tier") or "")}'
             f' · <a href="/machine/{e(key)}">machine page →</a></div></div>{switch}</div>')
+    # ── SUPPORT_SAVE_ERR_20261215 (DEF-173): the page's real address — a refused POST renders this page at /support/save or
+    # /support/ask; app.js puts this address in the address bar and refreshes from it, so the live refresh keeps working.
+    purl = f"/machine/{key}/support?tab={tab}" + (f"&s={pick}" if tab == "settings" and pick else "")
+    head += f'<span id="pgurl" data-url="{e(purl)}" hidden></span>'
     notes = ""
     if not on:
         notes += ('<div class="warnbox bad">The user switched remote support off on this machine: every request is refused until '

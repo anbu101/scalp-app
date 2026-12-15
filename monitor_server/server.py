@@ -625,7 +625,7 @@ async def machine_support_save(request: Request, key: str):
     data = ((done or {}).get("result") or {}).get("data") or {}
     cfg = (data.get("strategies") or {}).get(sid) if done and done.get("status") == "done" else None
     if not isinstance(cfg, dict):
-        return _support_page(request, u, d, "settings", error="Read the settings first (Read again), then save.", status=400, auto=False)
+        return _support_page(request, u, d, "settings", error="Read the settings first (Read again), then save.", status=400, auto=False, pick=sid)
     confirm = f.get("confirm") in ("1", "on", "true")
     made, errors = [], []
     for k, raw in f.items():
@@ -648,14 +648,14 @@ async def machine_support_save(request: Request, key: str):
         except ValueError as ex:
             errors.append(f"{path}: {ex}")
     if errors:
-        return _support_page(request, u, d, "settings", error="; ".join(errors)[:600], status=400, auto=False)
+        return _support_page(request, u, d, "settings", error="; ".join(errors)[:600], status=400, auto=False, pick=sid)
     if not made:
-        return _support_page(request, u, d, "settings", error="Nothing changed.", status=400, auto=False)
+        return _support_page(request, u, d, "settings", error="Nothing changed.", status=400, auto=False, pick=sid)
     return RedirectResponse(f"/machine/{key}/support?tab=settings&s={sid}", status_code=303)   # ── SUPPORT_RAIL_20261215 ──
 
 
 def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "", new_token: str = "", status: int = 200,
-                  auto: bool = True):
+                  auto: bool = True, pick: str = ""):   # ── SUPPORT_SAVE_ERR_20261215: pick = the strategy a refused Save was on ──
     now = time.time()
     is_admin = u["role"] == "admin"
     tab = tab if tab in SUPPORT_TABS else "health"
@@ -674,7 +674,7 @@ def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "",
     html = pages.support_page(u, d, tab, reqs, audit_rows, tokens, strategies, now, badge=_badge(now),
                               partial=_partial(request), error=error, new_token=new_token, devs=store.devices(),
                               sreq=sreq, setres=setres, refreshing=refreshing,
-                              pick=(request.query_params.get("s") or "").strip().upper() or None)   # ── SUPPORT_RAIL_20261215 ──
+                              pick=pick or (request.query_params.get("s") or "").strip().upper() or None)   # ── SUPPORT_RAIL_20261215 / SUPPORT_SAVE_ERR_20261215 ──
     return HTMLResponse(html, status_code=status)
 
 
