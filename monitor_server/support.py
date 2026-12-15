@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional
 
 import store
 
-KINDS = ("logs", "settings", "health", "set", "restart")
+KINDS = ("logs", "settings", "health", "set", "restart", "kill")   # ── TG_COMMANDS_20261215 ── kill = /exitall (Telegram)
 MAX_AGE_S = 600
 KEEP_S = 30 * 86400             # answers (logs can be large) are kept a month; the audit table keeps the who/what 400 days
 MAX_RESULT_BYTES = 1_200_000
@@ -187,6 +187,16 @@ def clean_args(kind: str, args: Any) -> Dict[str, Any]:
         if a.get("confirm") in (True, 1, "1", "on", "true"):
             out["confirm"] = True
         return out
+    if kind == "kill":   # ── TG_COMMANDS_20261215 ──
+        if a.get("confirm") not in (True, 1, "1", "on", "true"):
+            raise ValueError("exit all needs confirm: true")
+        out["confirm"] = True
+        s = str(a.get("strategy") or "").strip().upper()
+        if s:
+            if not re.match(r"^[A-Z0-9_]{2,20}$", s):
+                raise ValueError("strategy looks wrong")
+            out["strategy"] = s
+        return out
     return out
 
 
@@ -209,6 +219,8 @@ def summary(kind: str, args: Dict[str, Any]) -> str:
         return "logs " + " · ".join(bits)
     if kind == "settings":
         return "settings" + (f" {args['strategy']}" if args.get("strategy") else "")
+    if kind == "kill":   # ── TG_COMMANDS_20261215 ──
+        return "exit all (KILL)" + (f" {args['strategy']}" if args.get("strategy") else "")
     return kind
 
 

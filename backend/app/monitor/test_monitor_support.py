@@ -295,6 +295,30 @@ f2 = json.loads((APP / "strategies" / "VET_V1.json").read_text())
 check("TC-SUP-0026 set: Velvet's wing price keeps the wing flag in step, as the app's page does (0 → wing off, 4.5 → on)",
       h1["ok"] and f1["hedge_enabled"] is False and h2["ok"] and f2["hedge_max_premium"] == 4.5 and f2["hedge_enabled"] is True, (h1, h2))
 
+# ── TG_COMMANDS_20261215 ── kill: /exitall from the admins' Telegram group runs the app's KILL
+from app.execution import kill_switch as KS   # noqa: E402
+_kc = []
+_keep_ks = (KS.eligibility, KS.kill)
+KS.eligibility = lambda: {"IC_V4": {"eligible": True, "mode": "LIVE", "in_flight": False},
+                          "VET_V1": {"eligible": False, "mode": "PAPER", "in_flight": False},
+                          "TMA_V2": {"eligible": True, "mode": "LIVE", "in_flight": True}}
+KS.kill = lambda sid: _kc.append(sid) or {"ok": True}
+support._open_live_legs = lambda: 3
+k0 = ask("kill", {})
+k1 = ask("kill", {"confirm": True})
+for _ in range(50):
+    if _kc:
+        break
+    time.sleep(0.1)
+k2 = ask("kill", {"confirm": True, "strategy": "XX_V9"})
+KS.eligibility, KS.kill = _keep_ks
+support._open_live_legs = lambda: 0
+check("TC-SUP-0027 kill: needs confirm:true; starts the app's KILL in the background for every LIVE strategy not already "
+      "being killed, answers at once with what it started, tells the user (banner); an unknown strategy is refused",
+      not k0["ok"] and "confirm" in k0["error"] and k1["ok"] and k1["data"]["started"] == ["IC_V4"]
+      and k1["data"]["already_running"] == ["TMA_V2"] and k1["data"]["open_live_legs"] == 3 and _kc == ["IC_V4"]
+      and any("Exit all" in n["text"] for n in support.notices()) and not k2["ok"], (k0, k1, k2, _kc))
+
 print()
 if FAILS:
     print(f"{len(FAILS)} FAILED: {FAILS}")

@@ -1,0 +1,286 @@
+# monitor_server/test_tg_commands.py — ── TG_COMMANDS_20261215 ── (TD-236) TC-TGCMD-0001..0011
+# Telegram commands in the admins' group: /link, /status, /pause, /resume, /exitall with a confirm button, sent to
+# the machine through the support door. Fake Telegram (no network), throw-away databases.
+#   python3 monitor_server/test_tg_commands.py
+import json
+import os
+import re
+import sqlite3
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TMP = Path(tempfile.mkdtemp(prefix="tgcmd_"))
+(TMP / "secrets").mkdir()
+os.environ.update(MONSRV_DB=str(TMP / "monitor.db"), MONSRV_LICENSE_DB=str(TMP / "licenses.db"),
+                  MONSRV_SECRETS_DIR=str(TMP / "secrets"), MONSRV_LICENSE_TELEGRAM=str(TMP / "tg.json"),
+                  MONSRV_INSECURE_COOKIE="1", MONSRV_NO_WATCHER="1", MONSRV_LATEST_URLS="", MONSRV_NEW_MACHINES="auto")
+(TMP / "secrets" / "monitor.json").write_text(json.dumps({"bot_token": "1:FAKE", "telegram_targets": [{"chat_id": "-100777"}]}))
+sys.path.insert(0, str(HERE))
+with sqlite3.connect(TMP / "licenses.db") as c:
+    c.execute("CREATE TABLE licenses (key TEXT PRIMARY KEY, label TEXT, tier TEXT, machine_id TEXT, revoked INTEGER)")
+    c.execute("INSERT INTO licenses VALUES ('SCLP-RAVI-AAAA-BBBB', 'Ravi VPS', 'STANDARD', 'HW-RAVI', 0)")
+    c.execute("INSERT INTO licenses VALUES ('SCLP-RAVI-CCCC-DDDD', 'Ravi Mac', 'STANDARD', 'HW-RAVI2', 0)")
+
+import socket       # noqa: E402
+import threading    # noqa: E402
+import httpx        # noqa: E402
+import uvicorn      # noqa: E402
+import auth          # noqa: E402
+import relay         # noqa: E402
+import server        # noqa: E402
+import store         # noqa: E402
+import support       # noqa: E402
+import tg_commands as T   # noqa: E402
+
+relay._ensure_worker = lambda: None
+RESULTS = []
+
+
+def check(tc, ok, what, extra=""):
+    RESULTS.append(bool(ok))
+    print(("  PASS" if ok else "  FAIL") + f"  {tc} {what}" + ("" if ok else f"  [{str(extra)[:500]}]"))
+
+
+CALLS = []
+
+
+def fake_api(token, method, params=None, timeout=10):
+    CALLS.append((method, params or {}))
+    if method == "sendMessage":
+        return True, {"message_id": 500 + len(CALLS)}
+    return True, True
+
+
+T._api = fake_api
+T._me.update({"username": "ScalpTerminalBot"})
+_s = socket.socket(); _s.bind(("127.0.0.1", 0)); PORT = _s.getsockname()[1]; _s.close()
+uv = uvicorn.Server(uvicorn.Config(server.app, host="127.0.0.1", port=PORT, log_level="warning"))
+threading.Thread(target=uv.run, daemon=True).start()
+for _ in range(100):
+    if uv.started:
+        break
+    time.sleep(0.05)
+web = httpx.Client(base_url=f"http://127.0.0.1:{PORT}", timeout=10, follow_redirects=False)
+now = time.time()
+for key, mid in (("SCLP-RAVI-AAAA-BBBB", "HW-RAVI"), ("SCLP-RAVI-CCCC-DDDD", "HW-RAVI2")):
+    web.post("/api/v1/ingest", json={"key": key, "machine_id": mid, "app_version": "12.0.73", "epoch": "E1", "events": []})
+with store.conn() as c:
+    c.execute("INSERT OR REPLACE INTO snapshot (device_key, ts, data) VALUES (?,?,?)",
+              ("SCLP-RAVI-AAAA-BBBB", now, json.dumps({"broker": {"logged_in": True}, "totals": {"net": -1234.5, "realised": -2000,
+               "unrealised": 765.5, "open_legs": 3}, "rows": [{"id": "IC_V4", "codename": "Icefield", "mode": "LIVE", "state": "OPEN",
+               "open_legs": 3, "net": -1234.5}]})))
+ADMIN_SEC = auth.add_user("anbu", "admin-pass-12345", "admin")
+auth.add_user("viewer1", "viewer-pass-12345", "viewer")
+CFG = relay.config()
+ANBU = {"id": 111, "first_name": "Anbu"}
+STRANGER = {"id": 222, "first_name": "Someone"}
+_u = [0]
+
+
+def msg(text, frm=ANBU, chat="-100777", age=0):
+    _u[0] += 1
+    return {"update_id": _u[0], "message": {"message_id": 900 + _u[0], "date": int(time.time() - age), "text": text,
+                                             "chat": {"id": int(chat)}, "from": frm}}
+
+
+def press(data, frm=ANBU):
+    _u[0] += 1
+    return {"update_id": _u[0], "callback_query": {"id": f"cb{_u[0]}", "data": data, "from": frm,
+                                                    "message": {"message_id": 77, "chat": {"id": -100777}}}}
+
+
+def said():
+    return [p.get("text", "") for m, p in CALLS if m in ("sendMessage", "editMessageText")]
+
+
+SPAWNED = []
+spawn = lambda f, *a: SPAWNED.append((f, a))   # noqa: E731
+
+# ── TC-TGCMD-0001 not linked → refused; outside the alert chat or old → ignored
+CALLS.clear()
+r1 = T.handle_update(msg("/status"), CFG, spawn=spawn)
+r2 = T.handle_update(msg("/exitall vps", chat="-100999"), CFG, spawn=spawn)
+r3 = T.handle_update(msg("/status", age=600), CFG, spawn=spawn)
+r4 = T.handle_update(msg("/status@OtherBot"), CFG, spawn=spawn)
+ok = (r1 == "refused: not linked" and "Not linked" in said()[0] and r2 == "ignored: not an alert chat"
+      and r3 == "ignored: old" and r4 == "ignored: another bot" and len(said()) == 1)
+check("TC-TGCMD-0001", ok, "a command from a Telegram account not linked to a portal admin is refused with how to link; "
+      "commands outside the alert chats, older than 2 minutes or addressed to another bot are ignored", (r1, r2, r3, r4, said()))
+
+# ── TC-TGCMD-0002 linking: the portal gives a code; /link binds; a wrong or used code fails; a viewer cannot link to commands
+code = T.new_link_code("anbu")
+CALLS.clear()
+bad = T.handle_update(msg("/link 00000000"), CFG, spawn=spawn)
+good = T.handle_update(msg(f"/link {code}"), CFG, spawn=spawn)
+again = T.handle_update(msg(f"/link {code}", frm=STRANGER), CFG, spawn=spawn)
+vcode = T.new_link_code("viewer1")
+T.handle_update(msg(f"/link {vcode}", frm={"id": 333, "first_name": "V"}), CFG, spawn=spawn)
+vstat = T.handle_update(msg("/status", frm={"id": 333, "first_name": "V"}), CFG, spawn=spawn)
+ok = (bad == "link refused" and good == "link ok" and again == "link refused" and T.admin_for(111) == "anbu"
+      and T.admin_for(222) is None and vstat == "refused: not linked" and "Linked to portal admin <b>anbu</b>" in "\n".join(said()))
+check("TC-TGCMD-0002", ok, "/link with the portal's one-time code ties the Telegram account to that admin; a wrong or used code "
+      "is refused; an account linked to a viewer is not obeyed", (bad, good, again, vstat))
+
+# ── TC-TGCMD-0003 /status
+CALLS.clear()
+T.handle_update(msg("/status"), CFG, spawn=spawn)
+T.handle_update(msg("/status vps"), CFG, spawn=spawn)
+T.handle_update(msg("/status ravi"), CFG, spawn=spawn)
+s = said()
+ok = (len(s) == 3 and "Ravi VPS" in s[0] and "Ravi Mac" in s[0] and "3 open legs" in s[0] and "LIVE: Icefield" in s[0]
+      and "−₹1,234" in s[0] and "Icefield (IC_V4) LIVE" in s[1] and "Kite logged in" in s[1] and "Which machine?" in s[2])
+check("TC-TGCMD-0003", ok, "/status lists every machine (seen, open legs, net today, LIVE strategies); /status <machine> its "
+      "strategies; an ambiguous name asks which machine", s)
+
+# ── TC-TGCMD-0004 /pause asks with buttons; only the asker can press; Yes sends set global.trade_on off
+CALLS.clear()
+T.handle_update(msg("/pause vps"), CFG, spawn=spawn)
+ask_p = [p for m, p in CALLS if m == "sendMessage"][-1]
+btns = ask_p["reply_markup"]["inline_keyboard"][0]
+nonce = btns[0]["callback_data"].split(":")[1]
+other = T.handle_update(press(btns[0]["callback_data"], frm=STRANGER), CFG, spawn=spawn)
+SPAWNED.clear()
+yes = T.handle_update(press(btns[0]["callback_data"]), CFG, spawn=spawn)
+reqs = support.listing("SCLP-RAVI-AAAA-BBBB", None, limit=5)
+ok = ("pause new entries on <b>Ravi VPS</b>" in ask_p["text"] and "keep their stops" in ask_p["text"]
+      and other == "refused: not the asker" and yes == "sent pause" and len(reqs) == 1
+      and reqs[0]["kind"] == "set" and reqs[0]["args"] == {"path": "global.trade_on", "value": False}
+      and reqs[0]["via"] == "telegram" and reqs[0]["by"] == "anbu" and len(SPAWNED) == 1)
+check("TC-TGCMD-0004", ok, "/pause <machine> asks first with Yes / Cancel; another member's press is refused; Yes queues "
+      "'set global.trade_on = off' for that machine as the linked admin, via telegram", (ask_p.get("text"), other, yes, reqs[:1]))
+
+# ── TC-TGCMD-0005 the answer is posted back
+f, a = SPAWNED[0]
+rid = a[4]
+support.store_results("SCLP-RAVI-AAAA-BBBB", [{"id": rid, "ok": True, "kind": "set", "ts": time.time(),
+                                                "data": {"setting": "global.trade_on", "before": True, "after": False}}])
+CALLS.clear()
+f(*a, sleep=lambda s: None)
+ok = said() and "Trading on True → False" in said()[-1] and "open positions keep their exits" in said()[-1]
+check("TC-TGCMD-0005", ok, "the machine's answer is posted back under the command: 'Trading on True → False'", said())
+
+# ── TC-TGCMD-0006 Cancel and expiry
+CALLS.clear()
+T.handle_update(msg("/resume vps"), CFG, spawn=spawn)
+cb = [p for m, p in CALLS if m == "sendMessage"][-1]["reply_markup"]["inline_keyboard"][0]
+cancel = T.handle_update(press(cb[1]["callback_data"]), CFG, spawn=spawn)
+T.handle_update(msg("/resume vps"), CFG, spawn=spawn)
+cb2 = [p for m, p in CALLS if m == "sendMessage"][-1]["reply_markup"]["inline_keyboard"][0]
+late = T.handle_update(press(cb2[0]["callback_data"]), CFG, now=time.time() + 61, spawn=spawn)
+n_req = len(support.listing("SCLP-RAVI-AAAA-BBBB", None, limit=10))
+ok = cancel == "cancelled" and late == "refused: expired" and n_req == 1
+check("TC-TGCMD-0006", ok, "Cancel sends nothing; a Yes pressed after 60 s is refused as expired and sends nothing", (cancel, late, n_req))
+
+# ── TC-TGCMD-0007 /exitall: the warning, a 'kill' request that lives 2 minutes, flat watch
+CALLS.clear()
+SPAWNED.clear()
+T.handle_update(msg("/exitall vps"), CFG, spawn=spawn)
+ask_x = [p for m, p in CALLS if m == "sendMessage"][-1]
+T.handle_update(press(ask_x["reply_markup"]["inline_keyboard"][0][0]["callback_data"]), CFG, spawn=spawn)
+kr = [r for r in support.listing("SCLP-RAVI-AAAA-BBBB", ["kill"], limit=5)]
+f, a = SPAWNED[0]
+support.store_results("SCLP-RAVI-AAAA-BBBB", [{"id": kr[0]["id"], "ok": True, "kind": "kill", "ts": time.time(),
+                                                "data": {"started": ["IC_V4"], "open_live_legs": 3}}])
+with store.conn() as c:
+    c.execute("UPDATE snapshot SET ts=?, data=? WHERE device_key=?", (time.time() + 5, json.dumps({"totals": {"open_legs": 0}, "rows": []}),
+                                                                      "SCLP-RAVI-AAAA-BBBB"))
+CALLS.clear()
+f(*a, sleep=lambda s: None)
+ok = ("EXIT ALL live positions on <b>Ravi VPS</b>" in ask_x["text"] and "switched to PAPER" in ask_x["text"]
+      and len(kr) == 1 and kr[0]["args"] == {"confirm": True} and kr[0]["exp"] - kr[0]["created"] <= 121
+      and "KILL started for IC_V4" in said()[0] and "reports flat" in said()[-1])
+check("TC-TGCMD-0007", ok, "/exitall warns what KILL does, queues one confirmed 'kill' request that expires in 2 minutes, "
+      "posts 'KILL started for …' and then 'reports flat' once the machine's report shows 0 open legs",
+      (ask_x.get("text"), kr[:1], said()))
+
+# ── TC-TGCMD-0008 answers for an old app, an offline machine, nothing LIVE
+p = {"cmd": "exitall", "label": "Ravi VPS"}
+t_old = T.result_text(p, {"status": "done", "result": {"ok": False, "error": "unknown kind 'kill'"}})
+t_off = T.result_text(p, {"status": "expired", "result": None})
+t_none = T.result_text(p, {"status": "done", "result": {"ok": True, "data": {"started": []}}})
+t_off2 = T.result_text(p, {"status": "done", "result": {"ok": False, "error": "remote support is switched off on this machine"}})
+ok = ("too old for /exitall" in t_old and "did not pick the request up" in t_off and "Kite app" in t_off
+      and "nothing LIVE to exit" in t_none and "remote support is switched off" in t_off2)
+check("TC-TGCMD-0008", ok, "the answer says so when the machine's app is too old for /exitall, did not pick the request up "
+      "in time, had nothing LIVE, or has remote support switched off", (t_old, t_off, t_none, t_off2))
+
+# ── TC-TGCMD-0009 the portal: link code (page does not live-refresh), linked list, unlink; kill refused for read-only tokens
+sess = auth.login("anbu", "admin-pass-12345", auth.totp_at(ADMIN_SEC, int(time.time() // 30)), "127.0.0.1")
+ok9 = False
+extra = ""
+if sess:
+    web.cookies.set(auth.COOKIE, sess["token"])
+    csrf = auth.session(sess["token"])["csrf"]
+    pg = web.post("/machine/SCLP-RAVI-AAAA-BBBB/support/token", data={"csrf": csrf, "action": "tglink"})
+    m = re.search(r'<div class="tok">(\d{8})</div>', pg.text)
+    actions = web.get("/machine/SCLP-RAVI-AAAA-BBBB/support?tab=actions").text
+    un = web.post("/machine/SCLP-RAVI-AAAA-BBBB/support/token", data={"csrf": csrf, "action": "tgunlink", "tg_user_id": "111"})
+    ro = support.new_token("anbu", "cloud", scope="read")
+    k_ro = web.post("/api/v1/support/SCLP-RAVI-AAAA-BBBB/ask", headers={"Authorization": f"Bearer {ro}"},
+                    json={"kind": "kill", "args": {"confirm": True}})
+    ok9 = (m is not None and "<main data-live" not in pg.text and "TELEGRAM COMMANDS" in actions and "Anbu" in actions
+           and un.status_code == 303 and T.admin_for(111) is None and k_ro.status_code == 403)
+    extra = (bool(m), "<main data-live" in pg.text, "TELEGRAM COMMANDS" in actions, un.status_code, T.admin_for(111), k_ro.status_code)
+check("TC-TGCMD-0009", ok9, "Support → Actions: 'Get a link code' shows an 8-digit code on a page that does not live-refresh; "
+      "the box lists the linked Telegram account and Unlink removes it; a read-only token cannot ask for 'kill'", extra)
+
+# ── TC-TGCMD-0010 kill requests: confirm required; the summary; the poller stays off in tests
+try:
+    support.clean_args("kill", {})
+    no_confirm = False
+except ValueError:
+    no_confirm = True
+ok = (no_confirm and support.clean_args("kill", {"confirm": True}) == {"confirm": True}
+      and support.summary("kill", {"confirm": True}).startswith("exit all") and T._started[0] is False)
+check("TC-TGCMD-0010", ok, "a 'kill' request needs confirm: true; it reads 'exit all (KILL)'; the Telegram poller does not "
+      "start in tests (MONSRV_NO_WATCHER)", (no_confirm, T._started[0]))
+
+# ── TC-TGCMD-0011 the poller: getUpdates with the offset after each update; a refusal (e.g. another reader) backs off
+class _Stop(Exception):
+    pass
+
+
+T.handle_update(msg(f"/link {T.new_link_code('anbu')}"), CFG, spawn=spawn)   # TC-0009 unlinked it
+polls = []
+_seq = [msg("/status")]
+
+
+def loop_api(token, method, params=None, timeout=10):
+    CALLS.append((method, params or {}))
+    if method == "getUpdates":
+        polls.append(dict(params or {}))
+        if len(polls) == 1:
+            return True, list(_seq)
+        if len(polls) == 2:
+            return False, "Conflict: terminated by other getUpdates request"
+        raise _Stop()
+    if method == "sendMessage":
+        return True, {"message_id": 1}
+    return True, {"username": "ScalpTerminalBot"}
+
+
+naps = []
+_keep_loop = (T._api, T.time.sleep)
+T._api = loop_api
+T.time.sleep = lambda s: naps.append(s)
+CALLS.clear()
+try:
+    T._loop()
+except _Stop:
+    pass
+T._api, T.time.sleep = _keep_loop
+ok = (len(polls) == 3 and "offset" not in polls[0] and polls[1].get("offset") == _seq[0]["update_id"] + 1
+      and polls[2].get("offset") == _seq[0]["update_id"] + 1 and polls[0]["timeout"] == 25
+      and polls[0]["allowed_updates"] == ["message", "callback_query"]
+      and any(m == "sendMessage" and "Fleet" in p.get("text", "") for m, p in CALLS) and 60 in naps)
+check("TC-TGCMD-0011", ok, "the poller long-polls getUpdates (25 s, messages and button presses only), confirms each update "
+      "with the next offset, answers the command, and backs off 60 s when Telegram says another reader has the bot",
+      (polls, naps))
+
+uv.should_exit = True
+n_ok = sum(RESULTS)
+print(f"\n{n_ok} passed, {len(RESULTS) - n_ok} failed")
+sys.exit(0 if all(RESULTS) else 1)

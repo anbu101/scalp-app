@@ -69,6 +69,7 @@ import store
 import support   # ── SUPPORT_DOOR_20261214 ──
 import debug_link   # ── DEBUG_LINK_20261215 ──
 import health    # ── LOG_AGENT_20261215 ──
+import tg_commands   # ── TG_COMMANDS_20261215 ──
 import watcher   # ── FLEET_WATCH_20261127 ──
 
 MAX_BODY = 4_000_000   # ── SUPPORT_DOOR_20261214 ── was 2 MB: a support answer rides along with the snapshot
@@ -96,12 +97,14 @@ def _startup() -> None:
     accounts.init()            # ── PORTAL_USERS_ADMIN_20261127 ──
     support.init()             # ── SUPPORT_DOOR_20261214 ──
     health.init()              # ── LOG_AGENT_20261215 ──
+    tg_commands.init()         # ── TG_COMMANDS_20261215 ──
     _internal_token()
     store.housekeeping()
     store.backfill_strategies()   # ── ALERT_STRATEGY_INFER_20261127 ──
     watcher.init()             # ── FLEET_WATCH_20261127 ── (TD-112) offline / daily summary / reminders
     if os.environ.get("MONSRV_NO_WATCHER") != "1":
         watcher.start()
+        tg_commands.start()    # ── TG_COMMANDS_20261215 ── (TD-236) the admins' group commands
 
 
 @app.middleware("http")
@@ -714,7 +717,7 @@ async def machine_support_save(request: Request, key: str):
 
 
 def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "", new_token: str = "", status: int = 200,
-                  auto: bool = True, pick: str = ""):   # ── SUPPORT_SAVE_ERR_20261215: pick = the strategy a refused Save was on ──
+                  auto: bool = True, pick: str = "", link_code: str = ""):   # ── SUPPORT_SAVE_ERR_20261215: pick = the strategy a refused Save was on ──
     now = time.time()
     is_admin = u["role"] == "admin"
     tab = tab if tab in SUPPORT_TABS else "health"
@@ -732,7 +735,8 @@ def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "",
         sreq, setres, refreshing = _settings_auto_ask(u, d, now, ask=auto)   # ── SUPPORT_UX3_20261215 ──
     html = pages.support_page(u, d, tab, reqs, audit_rows, tokens, strategies, now, badge=_badge(now),
                               partial=_partial(request), error=error, new_token=new_token, devs=store.devices(),
-                              sreq=sreq, setres=setres, refreshing=refreshing,
+                              sreq=sreq, setres=setres, refreshing=refreshing, link_code=link_code,   # ── TG_COMMANDS_20261215 ──
+                              tg_links=(tg_commands.links_for(u["username"]) if (tab == "actions" and is_admin) else []),
                               pick=pick or (request.query_params.get("s") or "").strip().upper() or None)   # ── SUPPORT_RAIL_20261215 / SUPPORT_SAVE_ERR_20261215 ──
     return HTMLResponse(html, status_code=status)
 
@@ -827,6 +831,12 @@ async def machine_support_token(request: Request, key: str):
         tok = support.new_token(u["username"], f.get("label", "")[:60], scope=scope)
         store.audit(u["username"], "support_token_new", f"{f.get('label', '')[:60]} ({'read only' if scope == 'read' else 'full'})", client_ip(request))
         return _support_page(request, u, d, "actions", new_token=tok)
+    if f.get("action") == "tglink":   # ── TG_COMMANDS_20261215 ── a one-time code for /link in the admins' group
+        code = tg_commands.new_link_code(u["username"])
+        store.audit(u["username"], "telegram_link_code", "", client_ip(request))
+        return _support_page(request, u, d, "actions", link_code=code)
+    if f.get("action") == "tgunlink" and tg_commands.unlink(u["username"], f.get("tg_user_id", "")):
+        store.audit(u["username"], "telegram_unlink", f.get("tg_user_id", "")[:20], client_ip(request))
     if f.get("action") == "revoke" and support.revoke_token(u["username"], f.get("token_id", "")):
         store.audit(u["username"], "support_token_revoke", f.get("token_id", "")[:12], client_ip(request))
     return RedirectResponse(f"/machine/{key}/support?tab=actions", status_code=303)
@@ -876,7 +886,7 @@ async def support_ask_api(request: Request, key: str):
         assert isinstance(body, dict)
     except Exception:
         return JSONResponse({"ok": False, "error": "bad json"}, status_code=400)
-    if who["scope"] == "read" and str(body.get("kind") or "") in ("set", "restart"):   # ── DEBUG_LINK_20261215 ──
+    if who["scope"] == "read" and str(body.get("kind") or "") in ("set", "restart", "kill"):   # ── DEBUG_LINK_20261215 ──
         return JSONResponse({"ok": False, "error": READ_ONLY}, status_code=403)
     try:
         row = support.create(d["key"], str(body.get("kind") or ""), body.get("args"), who["username"], via="cli")

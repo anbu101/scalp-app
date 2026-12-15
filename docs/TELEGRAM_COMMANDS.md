@@ -1,0 +1,49 @@
+# Telegram commands (TD-236, TG_COMMANDS_20261215)
+
+The Fleet Monitor bot answers commands in the admins' Telegram group, the chat where it posts the
+fleet's alerts. Commands go to a machine through the support door: signed and audited, and refused
+when the user has switched remote support off.
+
+| Command | What it does |
+|---|---|
+| `/status` | Every machine on one line: last seen, open legs, net today, LIVE strategies |
+| `/status vps` | One machine: its strategies, mode, state, open legs, net; Kite logged in or not |
+| `/pause vps` | No new entries on that machine (the app's global "Trading on" off). Open positions keep their stops and exits |
+| `/resume vps` | "Trading on" back on |
+| `/exitall vps` | The app's KILL on every LIVE strategy of that machine: close every live position in the strategy's own safe order, cancel its GTTs, check flat, then switch it to PAPER |
+| `/help` | The list |
+
+A machine is named by a unique part of its portal name (`vps`, `dhivakar mac`). When a name
+matches several machines, the bot asks which one.
+
+## Who is obeyed
+
+Only a Telegram account linked to an enabled portal **admin**. To link yours:
+
+1. Portal → any machine → Support → Actions → *Telegram commands* → **Get a link code**.
+2. Within 10 minutes, send `/link <the 8 digits>` in the admins' group.
+
+Unlink in the same box. A Telegram account linked to a viewer, or not linked, is refused.
+
+## Confirmation and timing
+
+`/pause`, `/resume` and `/exitall` first ask with **Yes / Cancel**. Only the sender can press, and
+only within 60 seconds. The machine then picks the request up on its next report:
+
+- about 5 s while it has open positions
+- up to 30 s when idle
+
+An `/exitall` request expires after 2 minutes, so an emergency exit never fires long after it was
+asked. The bot posts the machine's answer. After an exit-all it also posts when the machine
+reports 0 open legs, or warns after 3 minutes if it still has some.
+
+`/exitall` needs the app release after v12.0.72 on the machine. An older app answers that it is too
+old, and nothing happens there.
+
+## Notes
+
+- One reader per bot: the Fleet Monitor reads this bot's messages. The bot is also the app's bot on
+  Anbu's Mac. The app's "send hi to find your chat" (Setup screen, Telegram settings) no longer sees
+  new chats for this bot; type the chat id instead.
+- Every command and answer is on the portal's audit trail and on the machine's Support → Audit tab.
+- `MONSRV_NO_TGCMD=1` in the scalp-monitor service environment turns the commands off.

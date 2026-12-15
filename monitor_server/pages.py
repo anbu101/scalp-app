@@ -1214,8 +1214,25 @@ def support_home(user, devs, latest: Dict[str, Any], now: float, badge: int = 0,
     return layout("Support", body, user, "/support", live=True, badge=badge, partial=partial)
 
 
+# ── TG_COMMANDS_20261215 ── (TD-236) Support → Actions: link a Telegram account for the admins' group commands
+def _tg_box(key, csrf, links) -> str:
+    rows = "".join(f'<tr><td>{e(x.get("tg_name") or x["tg_user_id"])}</td><td class="muted">{dt(x["linked"])}</td>'
+                   f'<td><form class="inline" method="post" action="/machine/{e(key)}/support/token">{csrf}'
+                   f'<input type="hidden" name="action" value="tgunlink"><input type="hidden" name="tg_user_id" value="{e(x["tg_user_id"])}">'
+                   '<button class="danger">Unlink</button></form></td></tr>' for x in links)
+    return ('<div class="box mt"><h4>TELEGRAM COMMANDS <span class="muted">/status · /pause · /resume · /exitall in the '
+            'admins\' group</span></h4><div class="pad">'
+            + (f'<div class="tbl"><table><tr><th>Your linked Telegram account</th><th>Linked</th><th></th></tr>{rows}</table></div>'
+               if rows else '<p class="muted">No Telegram account is linked to you yet.</p>')
+            + f'<form class="filters keep" method="post" action="/machine/{e(key)}/support/token">{csrf}'
+            '<input type="hidden" name="action" value="tglink"><button class="btn">Get a link code</button></form>'
+            '<p class="muted small">Send <code>/link CODE</code> in the admins\' group within 10 minutes. Only linked admins are '
+            'obeyed; /pause, /resume and /exitall ask first with a button only you can press.</p></div></div>')
+
+
 def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: float, badge: int = 0,
-                 partial: bool = False, error: str = "", new_token: str = "", devs=(), sreq=None, setres=None, refreshing=False, pick=None) -> str:
+                 partial: bool = False, error: str = "", new_token: str = "", devs=(), sreq=None, setres=None, refreshing=False, pick=None,
+                 link_code: str = "", tg_links=()) -> str:
     key = d["key"]
     is_admin = user["role"] == "admin"
     csrf = f'<input type="hidden" name="csrf" value="{e(user["csrf"])}">'
@@ -1243,6 +1260,9 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
                   'it is on again (Connections → Remote support).</div>')
     if error:
         notes += f'<div class="warnbox bad">✗ {e(error)}</div>'
+    if link_code:   # ── TG_COMMANDS_20261215 ──
+        notes += ('<div class="warnbox ok">Your Telegram link code — 10 minutes, once:<div class="tok">' + e(link_code)
+                  + '</div><span class="muted">In the admins\' Telegram group send: <code>/link ' + e(link_code) + '</code></span></div>')
     if new_token:
         notes += ('<div class="warnbox ok">Your new support token — shown once, copy it now:<div class="tok">' + e(new_token)
                   + '</div><span class="muted">On your Mac: <code>scalp-support token save ' + e(new_token) + '</code></span></div>')
@@ -1287,6 +1307,7 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
                  '<p class="muted small">A token acts as you on every machine; it is shown once. Revoke it when a laptop is lost. '
                  'A read-only token reads logs, settings, health and alerts but can never change a setting or restart: '
                  'give that one to the cloud environment the "Debug with Claude" link opens.</p></div></div>')
+        form += _tg_box(key, csrf, tg_links)   # ── TG_COMMANDS_20261215 ──
         results = _results_box(reqs, now, "No restart or change yet.")
     if strategies and tab == "actions":
         form += '<datalist id="strats">' + "".join(f'<option value="{e(s)}">' for s in strategies) + "</datalist>"
@@ -1303,7 +1324,7 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
                    if trs else '<div class="box"><p class="empty">Nothing recorded for this machine yet.</p></div>')
     body = head + sub + notes + form + results
     # ── SUPPORT_TOKEN_STAYS_20261215 ── (DEF-177) the page showing a new token (shown once) must not live-refresh: the refresh redrew it without the token within seconds
-    return layout(f"Support · {d['label']}", body, user, "/support", live=not new_token, badge=badge, partial=partial)
+    return layout(f"Support · {d['label']}", body, user, "/support", live=not (new_token or link_code), badge=badge, partial=partial)
 
 
 def _device_select(devs, current: str) -> str:

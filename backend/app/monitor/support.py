@@ -57,7 +57,7 @@ from typing import Any, Dict, List, Optional
 from app.event_bus.audit_logger import write_audit_log
 from app.monitor import outbox
 
-KINDS = ("logs", "settings", "health", "set", "restart")
+KINDS = ("logs", "settings", "health", "set", "restart", "kill")   # ── TG_COMMANDS_20261215 ── kill = /exitall
 MAX_AGE_S = 600                 # a request expires 10 min after the portal made it
 CLOCK_SLACK_S = 120             # a machine clock up to 2 min off is tolerated
 MAX_RESULT_BYTES = 900_000      # one answer (the droplet takes 4 MB a POST)
@@ -587,6 +587,41 @@ def do_restart(args: Dict[str, Any], by: str) -> Dict[str, Any]:
             "supervised": "systemd" if body.get("launcher_pid") is None else "relauncher"}
 
 
+# ── TG_COMMANDS_20261215 ── (TD-236) /exitall from the admins' Telegram group: the app's own KILL on every LIVE strategy
+def do_kill(args: Dict[str, Any], by: str) -> Dict[str, Any]:
+    """Start the KILL (close all, cancel GTTs, verify flat, then PAPER) for every eligible strategy, or the one named,
+    in the background; answer at once with what was started (the droplet then watches the report for flat)."""
+    if args.get("confirm") is not True:
+        raise ValueError("refused: exit all needs confirm: true")
+    from app.execution import kill_switch
+    elig = kill_switch.eligibility()
+    want = str(args.get("strategy") or "").strip().upper()
+    if want and want not in elig:
+        raise ValueError(f"unknown strategy {want}")
+    sids = [s for s, e in elig.items() if e.get("eligible") and not e.get("in_flight") and (not want or s == want)]
+    busy = [s for s, e in elig.items() if e.get("eligible") and e.get("in_flight") and (not want or s == want)]
+    n = _open_live_legs()
+
+    def run() -> None:
+        for sid in sids:
+            try:
+                r = kill_switch.kill(sid)
+                write_audit_log(f"[SUPPORT] KILL {sid} (exit all by {by}): ok={r.get('ok')} "
+                                f"{str(r.get('error') or r.get('detail') or '')[:200]}")
+            except Exception as e:
+                write_audit_log(f"[SUPPORT] KILL {sid} (exit all by {by}) failed: {e!r}"[:300])
+
+    if sids:
+        threading.Thread(target=run, name="support-exit-all", daemon=True).start()
+        write_audit_log(f"[SUPPORT] exit all requested by support ({by}): KILL {', '.join(sids)}; open LIVE legs: {n}")
+        try:
+            add_notice(f"Exit all (KILL) started by support for {', '.join(sids)}", by)
+        except Exception:
+            pass
+    return {"started": sids, "already_running": busy, "open_live_legs": n,
+            "note": "" if sids or busy else "no strategy is LIVE on this machine"}
+
+
 # ── the door ─────────────────────────────────────────────────────────
 def handle(req: Any, key: str, now: Optional[float] = None) -> Dict[str, Any]:
     """One request → one result {"id", "ok", "data"|"error", "ts", "by"}. Never raises."""
@@ -620,6 +655,8 @@ def handle(req: Any, key: str, now: Optional[float] = None) -> Dict[str, Any]:
             data = do_set(args, by)
         elif kind == "restart":
             data = do_restart(args, by)
+        elif kind == "kill":   # ── TG_COMMANDS_20261215 ──
+            data = do_kill(args, by)
         else:
             raise ValueError("unknown kind")
         res.update(ok=True, data=data)
