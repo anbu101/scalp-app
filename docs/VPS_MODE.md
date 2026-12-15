@@ -543,7 +543,12 @@ The app opens on it until each step is done; each step has a ✓ and can be skip
 #### Build order
 
 1. ~~Installer: `--ts-authkey`, `--hostname`, `--license-key` (small).~~ **Done 15 Dec** (TD-230).
-2. `onboard-vps.command` with its checks and the welcome page.
+2. ~~`onboard-vps.command` with its checks and the welcome page.~~ **Built 15 Dec as "+ New user" on the License
+   Admin page** (VPS_ONBOARD_20261215, TD-231): no command on Anbu's Mac; the droplet runs the steps (licence,
+   Tailscale key, install over SSH with the TD-230 flags, Fleet Monitor, starting strategies through the support
+   door, key expiry off + share invite, checks, welcome sheet). Once per droplet: paste a Tailscale API access token in
+   the VPS box (kept in `secrets/tailscale_api_key.txt`, never shown again), and add the droplet's SSH public key (shown
+   in the box) at each Hostinger purchase. Code: `license_server/onboard.py`; tests `license_server/test_onboard.py`.
 3. The first-run setup screen in the app.
 4. A phone check of every page, starting with the setup screen.
 

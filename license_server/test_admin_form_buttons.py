@@ -54,6 +54,7 @@ const loadLicenses = () => {};
 const toast = () => {};
 const calls = [];
 async function call(path, body) { calls.push([path, body]); return {license: {key: "SCLP-NEW-0002"}}; }
+const onbReset = () => {}, onbHide = () => {}, onbVpsBody = () => null, onbAfterCreate = () => {};   // ── VPS_ONBOARD_20261215 ──
 __FUNCS__
 (async () => {
   const out = {};

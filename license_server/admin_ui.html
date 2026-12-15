@@ -87,6 +87,28 @@
            background:var(--surface); border:1px solid var(--border); border-radius:8px;
            padding:9px 16px; font-size:13px; display:none; z-index:99; }
   .stat { color:var(--sec); font-size:12.5px; }
+  /* ── VPS_ONBOARD_20261215 ── New user: VPS box, setup run, row badges */
+  .vpsBox { border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-top:12px; background:var(--surface); }
+  .vpsBox > label.tick { display:flex; gap:8px; align-items:center; margin:0; color:var(--text); font-weight:600; cursor:pointer; }
+  .vpsGrid { width:100%; border-collapse:collapse; margin-top:6px; font-size:12.5px; }
+  .vpsGrid td { padding:3px 4px; border-top:1px solid var(--border); }
+  .vpsGrid select, .vpsGrid input { width:100%; padding:3px 5px; }
+  .vpsNote { font-size:12px; color:var(--sec); margin-top:6px; word-break:break-all; }
+  .vpsWarn { font-size:12px; color:var(--amberT); margin-top:6px; }
+  .onbSteps { list-style:none; padding:0; margin:10px 0; }
+  .onbSteps li { display:flex; gap:10px; padding:6px 0; border-top:1px solid var(--border); font-size:13px; }
+  .onbSteps .ic { width:18px; text-align:center; flex:none; }
+  .onbSteps .nt { color:var(--sec); font-size:12px; white-space:pre-wrap; word-break:break-word; }
+  .onbSteps li.failed .nt { color:var(--redT); }
+  .onbSteps li.running .ic { color:var(--amberT); }
+  .onbSteps li.done .ic { color:var(--greenT); }
+  #onbRun .modal { max-width:620px; }
+  #form .modal { max-width:560px; }
+  .vpsBox button.small { white-space:nowrap; flex:none; }
+  .vpsRow { display:flex; gap:6px; align-items:center; margin-top:4px; }
+  .vpsRow input { flex:1; min-width:0; }
+  #onbWelcome { width:100%; min-height:170px; font-family:ui-monospace,Menlo,monospace; font-size:12px;
+                background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:8px; }
 </style>
 </head>
 <body>
@@ -97,7 +119,7 @@
   <span class="spacer"></span>
   <input id="search" placeholder="Search name / key / phone / email…" style="width:240px" oninput="render()">
   <button onclick="loadLicenses()">↻ Refresh</button>
-  <button class="primary" onclick="openCreate()">+ New License</button>
+  <button class="primary" onclick="openCreate()">+ New user</button>
   <span style="display:flex;align-items:center;gap:5px;border-left:1px solid var(--border);padding-left:10px;margin-left:2px">
       <label style="margin:0;color:var(--sec);font-size:11px;white-space:nowrap">Min App Ver</label>
       <input id="minVer" class="mono" placeholder="—" style="width:78px;padding:5px 7px"
@@ -255,6 +277,27 @@
     </div>
     <label>Notes</label>
     <input id="fNotes" style="width:100%" placeholder="optional">
+    <!-- ── VPS_ONBOARD_20261215 ── (TD-231) the VPS box: unticked = the licence and a welcome sheet only -->
+    <div class="vpsBox" id="fVpsWrap">
+      <label class="tick"><input type="checkbox" id="fVps" onchange="onbToggle()"> Set up a VPS for this user</label>
+      <div id="fVpsBox" style="display:none">
+        <div id="fVpsSetup"></div>
+        <div class="row2">
+          <div><label>Server public IP</label><input id="fVpsIp" class="mono" style="width:100%" placeholder="203.0.113.10"></div>
+          <div><label>Server name</label><input id="fVpsHost" class="mono" style="width:100%" placeholder="scalp-ravi"></div>
+        </div>
+        <label>Share the server with (Tailscale email)</label>
+        <input id="fVpsEmail" type="email" style="width:100%" placeholder="the user's email">
+        <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+          <button class="small" type="button" onclick="onbTest()">Test connection</button>
+          <span id="fVpsTest" class="vpsNote" style="margin:0"></span>
+        </div>
+        <label>Starting mode and lots</label>
+        <table class="vpsGrid"><tbody id="fVpsStrats"></tbody></table>
+        <label class="tick" style="font-weight:400;font-size:12.5px;margin-top:8px;display:flex;gap:6px;align-items:center">
+          <input type="checkbox" id="fVpsLive"> I confirm the strategies set to LIVE start trading real money once the user connects Kite</label>
+      </div>
+    </div>
     <div id="formErr" class="err"></div>
     <div id="keyResult" style="display:none">
       <div class="keyReveal mono" id="newKey" onclick="copyText(this.textContent)" title="Click to copy"></div>
@@ -263,6 +306,20 @@
     <footer>
       <button onclick="closeForm()">Close</button>
       <button class="primary" id="formGo" onclick="submitForm()">Create</button>
+    </footer>
+  </div>
+</div>
+
+<!-- ── VPS_ONBOARD_20261215 ── (TD-231) the setup run: each step ticks off; a failed step stops with Retry step -->
+<div id="onbRun" class="overlay" style="display:none">
+  <div class="modal">
+    <h2 id="onbTitle">Setting up</h2>
+    <p class="sub" id="onbSub"></p>
+    <ul class="onbSteps" id="onbSteps"></ul>
+    <div id="onbExtra"></div>
+    <footer>
+      <button type="button" id="onbRetry" style="display:none" onclick="onbRetry()">Retry step</button>
+      <button class="primary" type="button" onclick="onbClose()">Close</button>
     </footer>
   </div>
 </div>
@@ -502,6 +559,7 @@ async function loadLicenses(silent) {
     licenses = d.licenses || [];
     render();
     loadFleet();   // ── FLEET_FROM_LICENSE_ADMIN_20261127 ──
+    loadOnb();    // ── VPS_ONBOARD_20261215 ──
     return true;
   } catch(e) {
     if (!silent) toast("Load failed: " + e.message);
@@ -570,6 +628,7 @@ function render() {
           : `<button class="small danger" onclick="doRevoke('${l.key}','${esc(l.label)}')">Revoke</button>`}
         <button class="small" onclick="doRebind('${l.key}')">Rebind</button>
         ${fleetCell(l)}
+        ${onbCell(l)}
       </div></td>`;   /* ── FLEET_FROM_LICENSE_ADMIN_20261127 ── */
     tbody.appendChild(tr);
   }
@@ -667,6 +726,7 @@ function buildChips(selected) {
         wrap.querySelector('[data-id="*"]')?.classList.remove("on");
         c.classList.toggle("on");
       }
+      if (typeof onbRenderStrats === "function") onbRenderStrats();   /* ── VPS_ONBOARD_20261215 ── */
     };
     wrap.appendChild(c);
   };
@@ -678,8 +738,8 @@ const chipValues = () =>
 
 function openCreate() {
   editingKey = null;
-  document.getElementById("formTitle").textContent = "New License";
-  document.getElementById("formSub").textContent = "Key is generated on create — copy and send it.";
+  document.getElementById("formTitle").textContent = "New user";   /* ── VPS_ONBOARD_20261215 ── */
+  document.getElementById("formSub").textContent = "Key is generated on create. Tick the VPS box to have the droplet set up their server too.";
   document.getElementById("formGo").textContent = "Create";
   document.getElementById("formGo").style.display = "";   /* ── ADMIN_SAVE_BTN_20261208 ── DEF-137: a create hid the button; show it again */
   document.getElementById("fLabel").value = "";
@@ -695,6 +755,7 @@ function openCreate() {
   document.getElementById("keyResult").style.display = "none";
   document.getElementById("formErr").textContent = "";
   buildChips(["SCALP_V1"]);
+  onbReset();   /* ── VPS_ONBOARD_20261215 ── */
   document.getElementById("form").style.display = "flex";
 }
 
@@ -722,6 +783,7 @@ function openEdit(key) {
   document.getElementById("keyResult").style.display = "none";
   document.getElementById("formErr").textContent = "";
   buildChips(l.entitlements?.strategies || []);
+  onbHide();   /* ── VPS_ONBOARD_20261215 ── the VPS box is for new users only */
   document.getElementById("form").style.display = "flex";
 }
 function closeForm(){ document.getElementById("form").style.display="none"; loadLicenses(); }
@@ -746,11 +808,15 @@ async function submitForm() {
       const maxLotsRaw = document.getElementById("fMaxLots").value.trim();   /* ── MAX_LOTS ── */
       if (maxLotsRaw) body.max_lots = parseInt(maxLotsRaw, 10);
       if (!body.label) { errEl.textContent = "Label is required."; return; }
-      const d = await call("/admin/create", body);
+      /* ── VPS_ONBOARD_20261215 ── one call: the licence, then the setup run (VPS steps only when the box is ticked) */
+      const vps = onbVpsBody(errEl, strategies, body);
+      if (vps === undefined) return;
+      const d = await call("/admin/onboard/start", {license: body, vps});
       document.getElementById("newKey").textContent = d.license.key;
       document.getElementById("keyResult").style.display = "";
       document.getElementById("formGo").style.display = "none";
       loadLicenses();
+      onbAfterCreate(d.license.key);
     } else {
       const editMaxLots = document.getElementById("fMaxLots").value.trim();   /* ── MAX_LOTS ── */
       const body = {
@@ -771,6 +837,187 @@ async function submitForm() {
     }
   } catch(e) { errEl.textContent = e.message; }
 }
+
+/* ── VPS_ONBOARD_20261215 BEGIN ── (TD-231) "+ New user": the VPS box, the setup run, and Check / Re-send invite / Remove VPS */
+let onbSetup = null, onbJobs = {}, onbKey = null, onbTimer = null, onbState = null;
+const ONB_STEPS = [["license","Licence"],["ts_key","Tailscale key"],["install","Install"],["fleet","Fleet Monitor"],
+  ["strategies","Starting strategies"],["ts_settings","Tailscale settings"],["checks","Checks"],["welcome","Welcome sheet"]];
+const ONB_IC = {done:"✓", running:"⏳", failed:"✗", skipped:"–", pending:"·"};
+function onbHost(label) {
+  const first = String(label || "").trim().split(/[\s,\-–/|(]+/)[0] || "";
+  const w = first.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 20);
+  return w ? "scalp-" + w : "";
+}
+async function onbLoadSetup() {
+  try { onbSetup = await call("/admin/onboard/setup"); } catch (e) { onbSetup = null; }
+  onbRenderSetup();
+}
+function onbRenderSetup() {
+  const box = document.getElementById("fVpsSetup");
+  if (!box) return;
+  if (!onbSetup) { box.innerHTML = '<div class="vpsWarn">Could not read the droplet\'s setup (SSH key, Tailscale key).</div>'; return; }
+  let h = `<div class="vpsNote">Add this key at Hostinger when buying the VPS (SSH key), so the droplet can log in:
+    <span class="key mono" onclick="copyText(onbSetup.ssh_public_key)" title="Click to copy">${esc(onbSetup.ssh_public_key)}</span></div>`;
+  if (!onbSetup.tailscale_key_present) {
+    h += `<div class="vpsWarn">No Tailscale API key on the droplet yet (Tailscale admin console → Settings → Keys → Generate access token).
+      <div class="vpsRow"><input id="fTsKey" type="password" class="mono" placeholder="tskey-api-…">
+      <button class="small" type="button" onclick="onbSaveTsKey()">Save key</button></div></div>`;
+  }
+  h += `<div class="vpsNote">Support contact on welcome sheets</div><div class="vpsRow">
+    <input id="fContact" value="${esc(onbSetup.support_contact || "")}" placeholder="e.g. Anbu, Telegram @…">
+    <button class="small" type="button" onclick="onbSaveContact()">Save</button></div>`;
+  box.innerHTML = h;
+}
+async function onbSaveTsKey() {
+  const el = document.getElementById("fTsKey");
+  try { await call("/admin/onboard/tailscale_key", {value: el.value.trim()}); el.value = ""; toast("Tailscale key saved ✓"); }
+  catch (e) { toast("Tailscale key: " + e.message); }
+  onbLoadSetup();
+}
+async function onbSaveContact() {
+  try { await call("/admin/onboard/support_contact", {value: document.getElementById("fContact").value.trim()}); toast("Saved ✓"); }
+  catch (e) { toast("Contact: " + e.message); }
+}
+function onbReset() {
+  document.getElementById("fVpsWrap").style.display = "";
+  document.getElementById("fVps").checked = false;
+  document.getElementById("fVpsBox").style.display = "none";
+  for (const id of ["fVpsIp", "fVpsHost", "fVpsEmail"]) document.getElementById(id).value = "";
+  document.getElementById("fVpsLive").checked = false;
+  document.getElementById("fVpsTest").textContent = "";
+  onbLoadSetup();
+}
+function onbHide() { document.getElementById("fVpsWrap").style.display = "none"; }
+function onbToggle() {
+  const on = document.getElementById("fVps").checked;
+  document.getElementById("fVpsBox").style.display = on ? "" : "none";
+  if (!on) return;
+  const host = document.getElementById("fVpsHost"), mail = document.getElementById("fVpsEmail");
+  if (!host.value) host.value = onbHost(document.getElementById("fLabel").value);
+  if (!mail.value) mail.value = document.getElementById("fEmail").value.trim();
+  onbRenderStrats();
+}
+function onbRenderStrats() {
+  const tb = document.getElementById("fVpsStrats");
+  if (!tb) return;
+  const keep = {};
+  tb.querySelectorAll("[data-sid]").forEach(r => { keep[r.dataset.sid] = {mode: r.querySelector("select").value, lots: r.querySelector("input").value}; });
+  let ids = chipValues();
+  if (ids.includes("*")) ids = ALL_STRATEGIES.slice();
+  tb.innerHTML = ids.map(sid => {
+    const k = keep[sid] || {mode: "PAPER", lots: ""};
+    return `<tr data-sid="${esc(sid)}"><td class="mono">${esc(sid)}</td>
+      <td><select>${["OFF","PAPER","LIVE"].map(m => `<option${m === k.mode ? " selected" : ""}>${m}</option>`).join("")}</select></td>
+      <td><input type="number" min="1" placeholder="default lots" value="${esc(k.lots)}"></td></tr>`;
+  }).join("") || '<tr><td class="dim">Pick strategies above first.</td></tr>';
+}
+/* null = no VPS; undefined = the box is not right (the message is in errEl); else the vps body */
+function onbVpsBody(errEl, strategies, body) {
+  if (!document.getElementById("fVps").checked) return null;
+  const ip = document.getElementById("fVpsIp").value.trim();
+  const hostname = document.getElementById("fVpsHost").value.trim().toLowerCase();
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) { errEl.textContent = "Enter the server's public IP (four numbers, like 203.0.113.10)."; return undefined; }
+  if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(hostname)) { errEl.textContent = "Server name: lowercase letters, digits and hyphens (like scalp-ravi)."; return undefined; }
+  const strat = {};
+  document.querySelectorAll("#fVpsStrats [data-sid]").forEach(r => {
+    const lots = r.querySelector("input").value.trim();
+    strat[r.dataset.sid] = {mode: r.querySelector("select").value, lots: lots ? parseInt(lots, 10) : null};
+  });
+  const live = Object.keys(strat).filter(s => strat[s].mode === "LIVE");
+  const confirm_live = document.getElementById("fVpsLive").checked;
+  if (live.length && !confirm_live) { errEl.textContent = `Starting ${live.join(", ")} in LIVE needs the confirmation box ticked.`; return undefined; }
+  if (onbSetup && !onbSetup.tailscale_key_present) { errEl.textContent = "Save the Tailscale API key in the VPS box first."; return undefined; }
+  return {ip, hostname, share_email: document.getElementById("fVpsEmail").value.trim(), strategies: strat, confirm_live};
+}
+async function onbTest() {
+  const out = document.getElementById("fVpsTest");
+  out.textContent = "logging in…";
+  try {
+    const r = await call("/admin/onboard/test", {ip: document.getElementById("fVpsIp").value.trim()});
+    out.textContent = r.ok ? "✓ " + r.note : "✗ " + r.error;
+  } catch (e) { out.textContent = "✗ " + e.message; }
+}
+async function loadOnb() {
+  try { onbJobs = (await call("/admin/onboard/jobs")).jobs || {}; } catch (e) { onbJobs = {}; }
+  render();
+}
+function onbCell(l) {
+  const j = onbJobs[l.key];
+  if (!j) return "";
+  const k = `data-k="${esc(l.key)}"`;
+  const cls = j.status === "done" ? "b-active" : j.status === "failed" ? "b-revoked" : j.status === "removed" ? "b-unact" : "b-expired";
+  const what = j.vps ? `VPS ${j.hostname}` : "Welcome sheet";
+  let h = `<div style="flex-basis:100%;margin-top:4px"><span class="badge ${cls}" title="New user setup">${esc(what)} · ${esc(j.status)}</span></div>`
+        + `<button class="small" ${k} onclick="onbOpen(this.dataset.k)">${j.vps ? "Setup" : "Welcome sheet"}</button>`;
+  if (j.vps && !j.removed) {
+    h += `<button class="small" ${k} onclick="onbAction(this.dataset.k,'check')">Check</button>`
+       + `<button class="small" ${k} onclick="onbAction(this.dataset.k,'reinvite')">Re-send invite</button>`
+       + `<button class="small danger" ${k} onclick="onbAction(this.dataset.k,'remove_vps')">Remove VPS</button>`;
+  }
+  return h;
+}
+function onbAfterCreate(key) { onbOpen(key); }
+function onbOpen(key) {
+  onbKey = key;
+  document.getElementById("onbRun").style.display = "flex";
+  onbPoll();
+}
+function onbClose() {
+  document.getElementById("onbRun").style.display = "none";
+  clearTimeout(onbTimer); onbKey = null;
+  loadLicenses();
+}
+async function onbPoll() {
+  clearTimeout(onbTimer);
+  if (!onbKey) return;
+  try { onbState = await call("/admin/onboard/" + encodeURIComponent(onbKey)); }
+  catch (e) { document.getElementById("onbSub").textContent = "Could not read the setup: " + e.message; return; }
+  onbRenderRun(onbState);
+  if (onbState.status === "running") onbTimer = setTimeout(onbPoll, 3000);
+  else loadOnb();
+}
+function onbRenderRun(st) {
+  const v = st.vps || {};
+  document.getElementById("onbTitle").textContent = (st.vps ? "Setting up " : "Welcome sheet — ") + (st.label || st.key);
+  document.getElementById("onbSub").textContent = st.vps ? `${v.hostname} · ${v.ip} · ${st.key}` : st.key;
+  document.getElementById("onbSteps").innerHTML = ONB_STEPS.filter(([s]) => st.vps || !["skipped"].includes(((st.steps || {})[s] || {}).status)).map(([s, t]) => {
+    const x = (st.steps || {})[s] || {status: "pending", note: ""};
+    return `<li class="${esc(x.status)}"><span class="ic">${ONB_IC[x.status] || "·"}</span><div><b>${esc(t)}</b>
+      ${x.note ? `<div class="nt">${esc(x.note)}</div>` : ""}</div></li>`;
+  }).join("");
+  document.getElementById("onbRetry").style.display = st.status === "failed" ? "" : "none";
+  const f = st.facts || {};
+  let h = "";
+  if (f.checks) h += `<details${st.status === "failed" ? " open" : ""}><summary>Checks</summary><ul class="onbSteps">${f.checks.map(c =>
+        `<li class="${c.ok ? "done" : "failed"}"><span class="ic">${c.ok ? "✓" : "✗"}</span><div>${esc(c.name)}<div class="nt">${esc(c.note)}</div></div></li>`).join("")}</ul></details>`;
+  if (f.install_tail) h += `<details><summary>Installer output (last lines)</summary><pre class="nt" style="max-height:200px;overflow:auto">${esc(f.install_tail)}</pre></details>`;
+  if (f.removed_note) h += `<div class="vpsWarn">${esc(f.removed_note)}</div>`;
+  if (st.welcome) h += `<label>Welcome sheet</label><textarea id="onbWelcome" readonly>${esc(st.welcome.text)}</textarea>
+      <div style="display:flex;gap:8px;margin-top:6px"><button type="button" onclick="copyText(onbState.welcome.text)">Copy message</button>
+      <button type="button" onclick="onbPdf()">Download PDF</button></div>`;
+  document.getElementById("onbExtra").innerHTML = h;
+}
+function onbPdf() {
+  if (!onbState || !onbState.welcome) return;
+  const page = onbState.welcome.html.replace("</body>", "<script>window.onload=function(){window.print()}<\/script></body>");
+  window.open(URL.createObjectURL(new Blob([page], {type: "text/html"})), "_blank");
+}
+async function onbRetry() {
+  try { await call("/admin/onboard/" + encodeURIComponent(onbKey) + "/retry", {}); } catch (e) { toast("Retry: " + e.message); }
+  onbPoll();
+}
+async function onbAction(key, what) {
+  const l = licenses.find(x => x.key === key) || {};
+  if (what === "remove_vps" && !confirm(`Remove the VPS of ${l.label || key}?\n\nIts Tailscale share invite is deleted and it leaves the Fleet Monitor. `
+      + `The licence stays (use Revoke for that); cancel the server at Hostinger yourself.`)) return;
+  try {
+    await call("/admin/onboard/" + encodeURIComponent(key) + "/action", {action: what});
+    toast({check: "Checking…", reinvite: "New invite sent ✓", remove_vps: "VPS removed ✓"}[what]);
+    if (what === "check") onbOpen(key);
+  } catch (e) { toast(what + ": " + e.message); }
+  loadOnb();
+}
+/* ── VPS_ONBOARD_20261215 END ── */
 
 /* ---------- min app version (update nudge) ---------- */
 async function loadMinVersion() {

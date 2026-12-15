@@ -18,6 +18,9 @@ Endpoints:
 GET  /admin/portal/users     Fleet Monitor portal accounts + pending links   ── PORTAL_USERS_ADMIN_20261127 ──
 POST /admin/portal/invite    {username, role} → one-time setup link (no password here)
 POST /admin/portal/action    {username, action: reset|disable|enable|unlock|remove|cancel_invite|make_admin|make_viewer}   ── PORTAL_ROLE_20261215 ──
+POST /admin/onboard/start    {license, vps|null} → licence + the setup run (── VPS_ONBOARD_20261215 ── TD-231; also
+                             GET /admin/onboard/setup|jobs|{key}, POST /admin/onboard/test|tailscale_key|support_contact,
+                             POST /admin/onboard/{key}/retry|action)
 GET  /admin/portal/fleet     each licence's Fleet Monitor status                ── FLEET_FROM_LICENSE_ADMIN_20261127 ──
 POST /admin/portal/fleet     {key, ONE of membership: in|out | relay: bool | enabled: bool} for a machine that has reported
                              (── NO_PREAPPROVE_20261128 ── no pre-approval; ── FLEET_ADMIN_IN_LICENSE_20261130 ── the portal has no admin controls)
@@ -727,6 +730,128 @@ def admin_portal_fleet_set(req: PortalFleetRequest, x_admin_secret: str | None =
         raise HTTPException(400, "membership must be in or out")
     body = {k: (1 if v is True else 0 if v is False else v) for k, v in given.items()}
     return _portal(portal_users.forward("POST", f"/internal/fleet/{key}", body))
+
+
+# ── VPS_ONBOARD_20261215 BEGIN ── (TD-231) "+ New user": the licence plus, optionally, a VPS this droplet sets up
+# (onboard.py runs the steps in a thread; state in licenses.db). Every route is admin-only and, like all /admin/*,
+# HTTPS-only. The Tailscale API key is write-only here: no route ever returns it.
+import onboard   # noqa: E402
+
+_ONB_KEY = re.compile(r"^[A-Z0-9-]{4,64}$")
+
+
+class OnboardStart(StrictModel):
+    license: CreateRequest
+    vps: dict | None = None
+
+
+class OnboardIp(StrictModel):
+    ip: str = Field(max_length=15)
+
+
+class OnboardText(StrictModel):
+    value: str = Field(default="", max_length=300)
+
+
+class OnboardAction(StrictModel):
+    action: str = Field(max_length=20)
+
+
+def _onb_key(key: str) -> str:
+    key = (key or "").strip().upper()
+    if not _ONB_KEY.match(key):
+        raise HTTPException(400, "bad licence key")
+    return key
+
+
+@app.get("/admin/onboard/setup")
+def admin_onboard_setup(x_admin_secret: str | None = Header(default=None)):
+    _require_admin(x_admin_secret)
+    return onboard.setup_info()
+
+
+@app.post("/admin/onboard/tailscale_key")
+def admin_onboard_ts_key(req: OnboardText, x_admin_secret: str | None = Header(default=None)):
+    _require_admin(x_admin_secret)
+    try:
+        onboard.set_ts_api_key(req.value)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"status": "ok", "tailscale_key_present": True}
+
+
+@app.post("/admin/onboard/support_contact")
+def admin_onboard_contact(req: OnboardText, x_admin_secret: str | None = Header(default=None)):
+    _require_admin(x_admin_secret)
+    db.set_setting("onboard_support_contact", req.value.strip())
+    return {"status": "ok"}
+
+
+@app.post("/admin/onboard/test")
+def admin_onboard_test(req: OnboardIp, x_admin_secret: str | None = Header(default=None)):
+    _require_admin(x_admin_secret)
+    return onboard.test_connection(req.ip.strip())
+
+
+@app.post("/admin/onboard/start")
+def admin_onboard_start(req: OnboardStart, x_admin_secret: str | None = Header(default=None)):
+    """The New user form: the VPS box is checked first, so a refused box creates no licence."""
+    _require_admin(x_admin_secret)
+    _validate_contact(req.license.phone, req.license.email)
+    vps = None
+    if req.vps is not None:
+        tier = (req.license.tier or "STANDARD").upper()
+        strategies = (req.license.strategies if req.license.strategies is not None
+                      else list((db.TIER_DEFAULTS.get(tier) or {}).get("strategies") or []))
+        cap = None if tier == "ADMIN" else (req.license.max_lots or 5)
+        try:
+            vps = onboard.clean_vps(req.vps, strategies, cap)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if not onboard.ts_api_key():
+            raise HTTPException(400, "no Tailscale API key on the droplet yet — paste one in the VPS box first")
+    out = admin_create(req.license, x_admin_secret)
+    st = onboard.start(out["license"], vps)
+    return {"status": "ok", "license": out["license"], "job": st}
+
+
+@app.get("/admin/onboard/jobs")
+def admin_onboard_jobs(x_admin_secret: str | None = Header(default=None)):
+    _require_admin(x_admin_secret)
+    return {"jobs": onboard.jobs()}
+
+
+@app.get("/admin/onboard/{key}")
+def admin_onboard_job(key: str, x_admin_secret: str | None = Header(default=None)):
+    _require_admin(x_admin_secret)
+    st = onboard.job(_onb_key(key))
+    if not st:
+        raise HTTPException(404, "no setup for this licence")
+    return st
+
+
+@app.post("/admin/onboard/{key}/retry")
+def admin_onboard_retry(key: str, x_admin_secret: str | None = Header(default=None)):
+    _require_admin(x_admin_secret)
+    try:
+        return onboard.retry(_onb_key(key))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/admin/onboard/{key}/action")
+def admin_onboard_action(key: str, req: OnboardAction, x_admin_secret: str | None = Header(default=None)):
+    """Later, from the licence row: check (the checks again), reinvite (a new share invite), remove_vps."""
+    _require_admin(x_admin_secret)
+    if req.action not in ("check", "reinvite", "remove_vps"):
+        raise HTTPException(400, "unknown action")
+    try:
+        return onboard.action(_onb_key(key), req.action)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(502, str(e))
+# ── VPS_ONBOARD_20261215 END ──
 
 
 ADMIN_UI_FILE = Path(__file__).resolve().parent / "admin_ui.html"

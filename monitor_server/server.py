@@ -36,6 +36,8 @@ license server that every app depends on.
   POST /internal/users/{name}/{action}    reset | disable | enable | unlock | remove | cancel_invite
                                          | make_admin | make_viewer   ── PORTAL_ROLE_20261215 ── role in place
   GET  /internal/fleet                    every machine's fleet status by licence key   ── FLEET_FROM_LICENSE_ADMIN_20261127 ──
+  POST /internal/support/{key}           {kind: set|restart|health|settings, args} from License Admin's onboarding run
+  GET  /internal/support/{key}/{rid}     that request and its answer   (── VPS_ONBOARD_20261215 ── TD-231)
   POST /internal/fleet/{key}             ONE of {membership: in|out} | {relay: 0|1} | {enabled: 0|1} for a machine that has
                                          reported (── NO_PREAPPROVE_20261128 ── no pre-approval; ── FLEET_ADMIN_IN_LICENSE_20261130 ── relay / enabled)
 """
@@ -505,6 +507,47 @@ async def internal_fleet_set(request: Request, key: str):
             store.set_enabled(key, on)
             store.audit(_by(request), "resume" if on else "pause", key)
     return {"ok": True, "fleet": store.fleet_statuses().get(key), "channel": relay.target_label()}
+
+
+# ── VPS_ONBOARD_20261215 ── (TD-231) License Admin's onboarding run sets a new machine's starting strategies through
+# the support door (the same signed requests the portal's Settings page makes) and reads the answer back.
+ONBOARD_KINDS = ("set", "restart", "health", "settings")
+
+
+@app.post("/internal/support/{key}")
+async def internal_support_create(request: Request, key: str):
+    if not _internal_ok(request):
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    kind = str((body or {}).get("kind") or "")
+    if kind not in ONBOARD_KINDS:
+        return JSONResponse({"ok": False, "error": "onboarding may ask set / restart / health / settings only"}, status_code=400)
+    key = key.strip().upper()[:64]
+    d = store.device(key)
+    if not d or not d.get("last_seen"):
+        return JSONResponse({"ok": False, "error": "this machine has not reported yet"}, status_code=400)
+    if d.get("membership", "in") != "in":
+        return JSONResponse({"ok": False, "error": "this machine is not in the fleet"}, status_code=400)
+    try:
+        row = support.create(key, kind, body.get("args") or {}, "onboarding", via="license-admin")
+    except ValueError as ex:
+        return JSONResponse({"ok": False, "error": str(ex)}, status_code=400)
+    store.audit("license-admin", "support_ask", f"{key} {row['summary']}", "license-admin")
+    return {"ok": True, "request": row}
+
+
+@app.get("/internal/support/{key}/{rid}")
+def internal_support_get(request: Request, key: str, rid: str):
+    if not _internal_ok(request):
+        return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+    support.expire()
+    r = support.get(rid[:64], key.strip().upper()[:64])
+    if not r:
+        return JSONResponse({"ok": False, "error": "no such request"}, status_code=404)
+    return {"ok": True, "request": r}
 
 
 @app.post("/internal/users/{name}/{action}")

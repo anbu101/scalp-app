@@ -1716,6 +1716,34 @@ check("TC-MONSRV-0131 Make admin / Make viewer change a portal account's role in
       (r131a.text, role_live, lst131, r131b.text, role_back, r131c.status_code, aud131[-2:], admins131, last131.text, still131))
 
 
+# ── VPS_ONBOARD_20261215 ── (TD-231) License Admin's onboarding run asks a new machine through the support door
+r132a = api.post("/internal/support/KEY-RAVI", json={"kind": "set", "args": {}}, headers={"X-Internal-Token": "wrong" * 8})
+r132b = api.post("/internal/support/KEY-NOPE", json={"kind": "set", "args": {"strategy": "IC_V4", "path": "trade_execution_mode",
+                                                                         "value": "PAPER"}}, headers=IH)
+r132c = api.post("/internal/support/KEY-RAVI", json={"kind": "logs", "args": {}}, headers=IH)
+store.set_membership("KEY-RAVI", "in")
+r132d = api.post("/internal/support/KEY-RAVI", json={"kind": "set", "args": {"strategy": "IC_V4", "path": "trade_execution_mode",
+                                                                         "value": "LIVE"}}, headers=IH)
+r132e = api.post("/internal/support/KEY-RAVI", json={"kind": "set", "args": {"strategy": "IC_V4", "path": "trade_execution_mode",
+                                                                         "value": "PAPER"}, "by": "x"}, headers=IH)
+rid132 = (r132e.json().get("request") or {}).get("id", "")
+g132a = api.get(f"/internal/support/KEY-RAVI/{rid132}", headers=IH).json()["request"]
+import support as _sup132   # noqa: E402
+_sup132.store_results("KEY-RAVI", [{"id": rid132, "ok": True, "data": {"ok": 1}}])
+g132b = api.get(f"/internal/support/KEY-RAVI/{rid132}", headers=IH).json()["request"]
+g132c = api.get("/internal/support/KEY-ANBU/" + rid132, headers=IH)
+aud132 = [r["detail"] for r in store.audit_for("KEY-RAVI")]
+check("TC-MONSRV-0132 the onboarding door: only with the internal token (403 otherwise); only for a machine that has reported "
+      "(400); only set / restart / health / settings (logs → 400); a LIVE switch without confirm is refused as on the portal; "
+      "a set becomes a pending request by 'onboarding' via license-admin, audited, and reads back done with the machine's "
+      "answer; another machine's key cannot read it (404)",
+      r132a.status_code == 403 and r132b.status_code == 400 and r132c.status_code == 400 and r132d.status_code == 400
+      and "confirm" in r132d.text and r132e.status_code == 200 and g132a["status"] == "pending" and g132a["by"] == "onboarding"
+      and g132a["via"] == "license-admin" and g132b["status"] == "done" and g132b["result"]["ok"] is True
+      and g132c.status_code == 404 and any("set IC_V4.trade_execution_mode = 'PAPER'" in a for a in aud132),
+      (r132a.status_code, r132b.text, r132c.text, r132d.text, r132e.text, g132a, g132b, g132c.status_code, aud132[-3:]))
+
+
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
 sys.exit(1 if FAILS else 0)

@@ -367,3 +367,31 @@ def get_global_overrides() -> dict:
 def set_global_overrides(co: dict) -> None:
     set_setting(GLOBAL_OVERRIDES_KEY, co)
 # ── CFG_OVERRIDE END ──
+
+
+# ── VPS_ONBOARD_20261215 ── (TD-231) one onboarding run per licence; its state as JSON (onboard.py)
+def _onboard_table(c) -> None:
+    c.execute("CREATE TABLE IF NOT EXISTS onboard_jobs (key TEXT PRIMARY KEY, state_json TEXT NOT NULL,"
+              " updated_at TEXT NOT NULL)")
+
+
+def onboard_put(key: str, state: dict) -> None:
+    with _conn() as c:
+        _onboard_table(c)
+        c.execute("INSERT INTO onboard_jobs (key, state_json, updated_at) VALUES (?,?,?)"
+                  " ON CONFLICT(key) DO UPDATE SET state_json=excluded.state_json, updated_at=excluded.updated_at",
+                  (key, json.dumps(state, default=str), _now_iso()))
+
+
+def onboard_get(key: str) -> dict | None:
+    with _conn() as c:
+        _onboard_table(c)
+        r = c.execute("SELECT state_json FROM onboard_jobs WHERE key=?", (key,)).fetchone()
+    return json.loads(r["state_json"]) if r else None
+
+
+def onboard_list() -> list[dict]:
+    with _conn() as c:
+        _onboard_table(c)
+        rows = c.execute("SELECT state_json FROM onboard_jobs ORDER BY updated_at DESC").fetchall()
+    return [json.loads(r["state_json"]) for r in rows]
