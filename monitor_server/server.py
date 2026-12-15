@@ -1044,9 +1044,12 @@ def day_summary(request: Request, day: str = ""):
     def only_c(c):
         return {k: v for k, v in c.items() if k in pick} if pick else c
     if d_from != d_to:
+        # ── FLEET_DAY_ANALYTICS_20261215 ── (TD-242) ?view= an analytics tab; the trade legs are read only for those tabs
+        view = q.get("view", "summary")[:20]
+        legs = store.legs(d_from, d_to, pick, None, limit=50000) if view not in ("", "summary") else None
         return pages.day_range_page(u, devs, only(store.day_summaries_between(d_from, d_to)),
                                     only_c(store.event_counts(d_from, d_to)), d_from, d_to, badge=_badge(),
-                                    partial=_partial(request), live=d_to == today, picked=pick)
+                                    partial=_partial(request), live=d_to == today, picked=pick, legs=legs, view=view)
     day = d_from
     return pages.day_page(u, devs, only(store.day_summaries(day)), only_c(store.event_counts(day)), day,
                           badge=_badge(), partial=_partial(request), live=day == today, picked=pick)

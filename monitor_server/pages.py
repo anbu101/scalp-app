@@ -29,6 +29,7 @@ import support_labels   # ── SUPPORT_UX2_20261215 ──
 import support_schema   # ── SUPPORT_MIRROR_20261215 ──
 import debug_link       # ── DEBUG_LINK_20261215 ──
 import tg_commands      # ── TG_CHANNEL_20261215 ──
+import day_analytics    # ── FLEET_DAY_ANALYTICS_20261215 ──
 import known_causes     # ── DEBUG_LINK_20261215 ──
 
 ONLINE_S = 150          # market open: the app checks in every 5 s (v12.0.30+) / 60 s (older); 150 s of slack
@@ -348,6 +349,7 @@ def _ver(text: str) -> str:
 
 
 CSS += "".join(f".sr[data-sid={sid}]{{--ac:{ac}}}" for sid, ac in support_schema.ACCENT.items())   # SUPPORT_ONE2ONE_20261215 (DEF-172): the rail accents as stylesheet rules; an inline style="--ac:" is blocked by the CSP (style-src self)
+CSS += ".eqc{width:100%;height:auto;display:block}"   # ── FLEET_DAY_ANALYTICS_20261215 ── the Day summary equity curve
 CSS_VER = _ver(CSS)
 JS_VER = _ver(APP_JS)
 CSS_URL = f"/static/app.css?v={CSS_VER}"
@@ -1425,7 +1427,7 @@ def trades_page(user, devs, legs, f, badge: int = 0) -> str:
              f'<th class="r">Net</th><th>Reason</th></tr>{"".join(trs)}</table></div></div>' if trs
              else '<div class="box"><p class="empty">No live trades for these filters.</p></div>')
     note = ('<p class="foot">Read from each machine\'s trade tables (the same numbers as its Dashboard); '
-            'net is after charges where the machine has them. Newest entry first.</p>')   # ── FLEET_DAY_RANGE_20261215 ──
+            'net is after charges where the machine has them. In the order entered, oldest first.</p>')   # ── FLEET_DAY_RANGE_20261215 ── ── FLEET_DAY_ANALYTICS_20261215 ── (DEF-181)
     return layout("Trades", '<h1>Trades</h1>' + filt + head + table + note, user, "/trades", badge=badge)
 
 
@@ -1507,7 +1509,8 @@ def _f(v: Any) -> float:
 
 
 def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, partial: bool = False,
-                   live: bool = False, picked=()) -> str:   # ── FLEET_DAY_MACHINES_20261215 ──
+                   live: bool = False, picked=(), legs=None,
+                   view: str = "summary") -> str:   # ── FLEET_DAY_MACHINES_20261215 ── ── FLEET_DAY_ANALYTICS_20261215 ── legs, view
     """Booked (realised) P&L, charges and closed trades added up over the days from d_from to d_to, from each
     machine's last snapshot of each day (the app's Daily Summary): fleet totals, a card per machine with its
     strategies, and one row per day. Open legs are a single day's matter: pick a day to see them."""
@@ -1564,8 +1567,14 @@ def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, parti
               f'<tr><td><b>Total</b></td><td></td><td class="r"><b>{sum(d["n"] for d in per_day.values())}</b></td>'
               f'<td class="r">{money(fleet_r)}</td><td class="r">{money(-fleet_ch)}</td>'
               f'<td class="r">{money(fleet_r - fleet_ch)}</td></tr></table></div></div>' if day_rows else "")
-    body = ('<h1>Day summary</h1>' + _day_filters(d_from, d_to, devs, picked)   # ── FLEET_DAY_MACHINES_20261215 ──
-            + f'<p class="muted">{e(d_from)} to {e(d_to)} · {len(per_day)} day(s) with a summary</p>'
+    view = day_analytics.view_of(view)
+    top = ('<h1>Day summary</h1>' + _day_filters(d_from, d_to, devs, picked)   # ── FLEET_DAY_MACHINES_20261215 ──
+           + f'<p class="muted">{e(d_from)} to {e(d_to)} · {len(per_day)} day(s) with a summary</p>'
+           + day_analytics.subtabs(view, d_from, d_to, picked))   # ── FLEET_DAY_ANALYTICS_20261215 ── (TD-242) the analytics tabs
+    if view != "summary":
+        return layout("Day summary", top + day_analytics.render(view, sums, legs or [], d_from, d_to), user, "/day",
+                      live=live, badge=badge, partial=partial)
+    body = (top
             + f'<div class="kgrid">{_kpi("Fleet booked (LIVE)", money(fleet_r), "before charges")}'
             f'{_kpi("After charges", money(fleet_r - fleet_ch))}{_kpi("Machines reporting", str(len(per_dev)))}</div>'
             '<div class="mt"></div>'

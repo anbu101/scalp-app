@@ -475,6 +475,7 @@ def legs(day_from: str, day_to: str, device_key: Any, strategy_id: Optional[str]
         except Exception:
             r["data"] = {}
         out.append(r)
+    out.reverse()   # ── FLEET_DAY_ANALYTICS_20261215 ── (DEF-181) in the order entered, oldest first: SQL picks the newest `limit`
     return out
 
 

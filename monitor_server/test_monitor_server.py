@@ -16,6 +16,7 @@
 #                                        ── FLEET_DAY_RANGE_20261215 ── (TD-239, DEF-180) TC-MONSRV-0133…0134
 #                                        ── FLEET_DAY_MACHINES_20261215 ── (TD-240) TC-MONSRV-0135
 #                                        ── FLEET_TRADES_MACHINES_20261215 ── (TD-241) TC-MONSRV-0136
+#                                        ── FLEET_DAY_ANALYTICS_20261215 ── (TD-242, DEF-181) TC-MONSRV-0137…0138, 0134/0136 reworded
 #
 # The Fleet Monitor service end to end: the real FastAPI app under uvicorn on
 # a free local port (no Starlette TestClient), a throw-away monitor.db and a
@@ -1799,11 +1800,12 @@ store.store_snapshot("ORD", {"day": store.ist_day(E0), "totals": {}, "rows": [],
     time.time())
 od = [r["data"]["symbol"] for r in store.legs(store.ist_day(E0), store.ist_day(E0), "ORD", None)]
 tp = admin.get(f"/trades?device=ORD&from={store.ist_day(E0)}&to={store.ist_day(E0)}").text
-check("TC-MONSRV-0134 Trades are listed newest entry first (the In column), a trade's legs together with its open "
-      "legs first; a leg carried from the day before comes last; the page and the CSV follow the same order",
-      od == ["B2", "B1", "C1", "A1", "D1"]
-      and tp.find(">B2<") < tp.find(">B1<") < tp.find(">C1<") < tp.find(">A1<") < tp.find(">D1<") and tp.find(">B2<") > 0
-      and "Newest entry first" in tp, (od, tp[-1500:]))
+check("TC-MONSRV-0134 Trades are listed in the order entered, oldest first (the In column; FLEET_DAY_ANALYTICS_20261215, DEF-181), "
+      "a trade's legs together with its open legs last; a leg carried from the day before comes first; the page "
+      "and the CSV follow the same order",
+      od == ["D1", "A1", "C1", "B1", "B2"]
+      and tp.find(">D1<") < tp.find(">A1<") < tp.find(">C1<") < tp.find(">B1<") < tp.find(">B2<") and tp.find(">D1<") > 0
+      and "In the order entered, oldest first" in tp, (od, tp[-1500:]))
 
 
 # ── FLEET_DAY_MACHINES_20261215 ── (TD-240) Day summary: pick machines (several), none ticked = all
@@ -1843,11 +1845,57 @@ check("TC-MONSRV-0136 Trades machine filter: a tick box per machine; one ticked 
       "every ticked machine; the CSV follows the same machines",
       ">Z9<" in t1 and ">B2<" not in t1 and 'value="ORD2" checked' in t1 and 'value="ORD" checked' not in t1
       and 'type="checkbox" name="device" value="ORD"' in t1 and "<select name=\"device\">" not in t1
-      and t2.find(">Z9<") < t2.find(">B2<") and t2.find(">Z9<") > 0 and ">D1<" in t2
+      and t2.find(">B2<") < t2.find(">Z9<") and t2.find(">B2<") > 0 and ">D1<" in t2   # FLEET_DAY_ANALYTICS_20261215: oldest first
       and 'value="ORD" checked' in t2 and 'value="ORD2" checked' in t2 and "device=ORD&device=ORD2" in t2
       and ">Z9<" in t3 and ">B2<" in t3 and 'checked' not in t3[t3.find('<form class="filters"'):t3.find(">Show<")]
       and ",Z9," in c2 and ",B2," in c2 and ",Z9," in c1 and ",B2," not in c1,
       (t2[-1500:], c2[:500]))
+
+
+# ── FLEET_DAY_ANALYTICS_20261215 ── (TD-242) Day summary analytics tabs for a period + machines; (DEF-181) Trades oldest entry first
+import day_analytics as _da   # noqa: E402
+from datetime import datetime as _dtm   # noqa: E402
+
+
+def _ist(s):
+    return int(_dtm.strptime(s, "%Y-%m-%d %H:%M").replace(tzinfo=store.IST).timestamp())
+
+
+with store.conn() as c:
+    for lid, day, ets, xts, net, why in [("A1", "2026-10-05", "2026-10-05 10:00", "2026-10-05 10:30", 500, "TP"),
+                                         ("A2", "2026-10-05", "2026-10-05 10:00", "2026-10-05 11:00", -100, "SL"),
+                                         ("A3", "2026-10-06", "2026-10-06 14:00", "2026-10-06 14:20", -300, "SL")]:
+        d = {"id": lid, "symbol": "S" + lid, "entry_ts": _ist(ets), "exit_ts": _ist(xts), "net": net, "reason": why}
+        c.execute("INSERT OR REPLACE INTO legs (device_key, leg_id, strategy_id, day, entry_ts, exit_ts, is_open, data,"
+                  " updated_at) VALUES ('RGA', ?, 'IC_V4', ?, ?, ?, 0, ?, ?)",
+                  (lid, day, d["entry_ts"], d["exit_ts"], _json.dumps(d), time.time()))
+P137 = "/day?from=2026-10-05&to=2026-10-08&device=RGA&view="
+v = {k: admin.get(P137 + k).text for k in ("kpis", "equity", "strategies", "exits", "time", "weekly", "monthly", "bogus")}
+all_k = admin.get("/day?from=2026-10-05&to=2026-10-08&view=kpis").text
+summ = admin.get("/day?from=2026-10-05&to=2026-10-08&device=RGA").text
+check("TC-MONSRV-0137 Day summary analytics tabs for a period and the ticked machines: Advanced KPIs by day (net after "
+      "charges, win days, best / worst day, profit factor, max drawdown with its days, return ÷ max DD) and by trade "
+      "(legs entered together = one trade: trades, win rate, expectancy, win/loss size, largest win / loss, holds); "
+      "equity curve + drawdown chart; strategies; exit reasons; time of day + weekday; weekly; monthly; the tabs keep "
+      "the filters; an unknown tab is the Summary; no machine ticked = all machines",
+      "+₹730" in v["kpis"] and "66.7%" in v["kpis"] and "+₹900" in v["kpis"] and "−₹450" in v["kpis"]
+      and "2026-10-05 → 2026-10-06" in v["kpis"] and "2.62" in v["kpis"] and "1.62" in v["kpis"]
+      and "50.0%" in v["kpis"] and "+₹50" in v["kpis"] and "+₹400" in v["kpis"] and "−₹300" in v["kpis"]
+      and "1.33" in v["kpis"] and "40m" in v["kpis"] and "BY TRADE" in v["kpis"]
+      and '<svg class="eqc"' in v["equity"] and "End: <span class=\"pos\">+₹730</span>" in v["equity"]
+      and "DRAWDOWN" in v["equity"]
+      and "<b>Icefield</b></td><td class=\"r\">3</td><td class=\"r\"><span class=\"pos\">+₹600</span>" in v["strategies"]
+      and "<b>Velvet</b>" in v["strategies"] and "+₹100" in v["strategies"]
+      and "<b>TP</b></td><td class=\"r\">1</td>" in v["exits"] and "<b>SL</b></td><td class=\"r\">2</td>" in v["exits"]
+      and "−₹400" in v["exits"]
+      and "10:00–10:59" in v["time"] and "14:00–14:59" in v["time"] and "<b>Mon</b>" in v["time"] and "<b>Tue</b>" in v["time"]
+      and "Week of 05 Oct 2026" in v["weekly"] and "+₹730" in v["weekly"] and "<b>Oct 2026</b>" in v["monthly"]
+      and "BY DAY" in v["bogus"] and 'class=on>Summary<' in v["bogus"]
+      and "view=kpis&device=RGA" in summ and "BY DAY" in summ and "+₹2,530" in all_k,
+      ({k: x[-600:] for k, x in v.items() if k in ("kpis", "strategies")}))
+check("TC-MONSRV-0138 analytics with no Daily Summary and no trade in the period say so instead of empty tiles",
+      "No snapshot or trade in this period" in admin.get("/day?from=2026-09-01&to=2026-09-03&view=kpis").text
+      and _da.view_of("x") == "summary" and _da.periods([], "weekly") == [])
 
 
 uv.should_exit = True
