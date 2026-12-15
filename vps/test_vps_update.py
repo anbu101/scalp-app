@@ -1,6 +1,8 @@
 # vps/test_vps_update.py
 # ── VPS_UPDATER_20261208 ── (TD-171) TC-VPS-0001…0015
 # ── VPS_SSH_FALLBACK_20261208 ── (DEF-141) TC-VPS-0016…0019 installer SSH block
+# ── KITE_IPV4_20261215 ── (DEF-174) TC-VPS-0020…0022 installer IPv4-preference block
+# ── VPS_ONBOARD_FLAGS_20261215 ── (TD-230) TC-VPS-0023…0032 installer --ts-authkey / --hostname / --license-key
 # The VPS updater (vps/scalp_vps_update.py): signature check, install beside the
 # running version, venv reuse, switch, restart, health check, roll-back, pruning.
 # Hermetic: a temp ROOT, releases signed with a throw-away key, restart and health
@@ -385,6 +387,96 @@ check("TC-VPS-0021 installer: run again on a file that already has the line, it 
 r22, conf22, bak22 = run_gai_block(None)
 check("TC-VPS-0022 installer: with no gai.conf at all, the file is created with the line and no backup is made",
       r22.returncode == 0 and conf22 is not None and "precedence ::ffff:0:0/96  100" in conf22 and not bak22, (r22.returncode, r22.stdout))
+
+
+# ── VPS_ONBOARD_FLAGS_20261215 (TD-230): --ts-authkey / --hostname / --license-key ──
+TS_BLOCK = SSH_SRC[SSH_SRC.index("  # >>> tailscale-signin"):SSH_SRC.index("  # <<< tailscale-signin")]
+LIC_BLOCK = SSH_SRC[SSH_SRC.index("# >>> license-activate"):SSH_SRC.index("# <<< license-activate")]
+PRELUDE = ("set -euo pipefail\nok() { echo \"OK $*\"; }\nwarn() { echo \"WARN $*\"; }\nsay() { echo \"== $*\"; }\n"
+           "die() { echo \"DIE $*\" >&2; exit 1; }\n")
+
+
+def stub(t, name, body):
+    (t / "bin" / name).write_text("#!/bin/sh\n" + body + "\n")
+    (t / "bin" / name).chmod(0o755)
+
+
+def run_ts_block(signed_in, authkey="", hostname="", up_rc=0):
+    t = Path(tempfile.mkdtemp(prefix="vps_ts_"))
+    (t / "bin").mkdir()
+    stub(t, "tailscale", f'echo "$*" >> {t}/ts.log\ncase "$1" in status) exit {0 if signed_in else 1} ;; up) exit {up_rc} ;; esac\nexit 0')
+    script = PRELUDE + f'TS_AUTHKEY="{authkey}"\nTS_HOSTNAME="{hostname}"\n' + TS_BLOCK + "\necho END\n"
+    r = subprocess.run(["bash", "-c", script], env=dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"]),
+                       capture_output=True, text=True)
+    log = (t / "ts.log").read_text() if (t / "ts.log").exists() else ""
+    return r, log
+
+
+r23, log23 = run_ts_block(False, authkey="tskey-auth-abc", hostname="scalp-ravi")
+check("TC-VPS-0023 installer: signed out + --ts-authkey + --hostname -> `tailscale up --authkey=… --hostname=…` (no link to open), "
+      "reports the sign-in, no `tailscale set`",
+      r23.returncode == 0 and "up --authkey=tskey-auth-abc --hostname=scalp-ravi" in log23 and "set " not in log23
+      and "signed in to the tailnet with the auth key as scalp-ravi" in r23.stdout and "open the link" not in r23.stdout,
+      (r23.returncode, r23.stdout, r23.stderr, log23))
+r24, log24 = run_ts_block(True, hostname="scalp-ravi")
+check("TC-VPS-0024 installer: already signed in + --hostname -> only `tailscale set --hostname=…`, no `tailscale up`",
+      r24.returncode == 0 and "set --hostname=scalp-ravi" in log24 and "up" not in log24.replace("status", "")
+      and "machine name set to scalp-ravi" in r24.stdout, (r24.returncode, r24.stdout, log24))
+r25, log25 = run_ts_block(False)
+check("TC-VPS-0025 installer: signed out with no auth key -> the interactive `tailscale up` with the 'open the link' message, as before",
+      r25.returncode == 0 and log25.strip().splitlines()[-1] == "up" and "open the link below" in r25.stdout, (r25.returncode, r25.stdout, log25))
+r26, log26 = run_ts_block(False, authkey="tskey-auth-old", up_rc=1)
+check("TC-VPS-0026 installer: a refused auth key stops the install with a message naming the key (expired or used)",
+      r26.returncode == 1 and "auth key failed" in r26.stderr and "END" not in r26.stdout, (r26.returncode, r26.stdout, r26.stderr))
+
+
+def run_lic_block(key="SCLP-AAAA-BBBB-CCCC", cur_key=None, token=False, answer='{"status":"ok","message":"Activated"}',
+                  curl_rc=0, healthy=True):
+    t = Path(tempfile.mkdtemp(prefix="vps_lic_"))
+    (t / "bin").mkdir()
+    lic = t / ".scalp-app" / "license"
+    lic.mkdir(parents=True)
+    if cur_key is not None:
+        (lic / "license_key.txt").write_text(cur_key)
+    if token:
+        (lic / "token.jwt").write_text("x.y.z")
+    stub(t, "curl", f'echo "$*" >> {t}/curl.log\n[ {curl_rc} -eq 0 ] || exit {curl_rc}\nprintf %s \'{answer}\'')
+    stub(t, "systemctl", f'echo "$*" >> {t}/systemctl.log')
+    stub(t, "runuser", f'echo "$*" >> {t}/runuser.log\nexit {0 if healthy else 1}')
+    script = PRELUDE + f'HOME_DIR="{t}"\nAPP_USER=scalp\nPORT=47321\nCUR=12.0.72\nLICENSE_KEY="{key}"\n' + LIC_BLOCK + "\necho END\n"
+    r = subprocess.run(["bash", "-c", script], env=dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"]),
+                       capture_output=True, text=True)
+    rd = lambda n: (t / n).read_text() if (t / n).exists() else ""   # noqa: E731
+    return r, rd("curl.log"), rd("systemctl.log"), rd("runuser.log")
+
+
+r27, c27, s27, u27 = run_lic_block()
+check("TC-VPS-0027 installer: --license-key on a fresh server -> POST /system/license/activate with the key through the running "
+      "app, then one `systemctl restart scalp.service` and a wait-healthy; reports 'healthy and licensed'",
+      r27.returncode == 0 and "END" in r27.stdout and 'http://127.0.0.1:47321/system/license/activate' in c27
+      and '{"key":"SCLP-AAAA-BBBB-CCCC"}' in c27 and s27.strip() == "restart scalp.service"
+      and "wait-healthy --version 12.0.72" in u27 and "healthy and licensed on v12.0.72" in r27.stdout,
+      (r27.returncode, r27.stdout, r27.stderr, c27, s27, u27))
+r28, c28, s28, u28 = run_lic_block(cur_key="SCLP-AAAA-BBBB-CCCC", token=True)
+check("TC-VPS-0028 installer: run again with the same key already activated (key file + token) -> no activate call, no restart, "
+      "'already activated'",
+      r28.returncode == 0 and c28 == "" and s28 == "" and "already activated" in r28.stdout, (r28.returncode, r28.stdout, c28, s28))
+r29, c29, s29, u29 = run_lic_block(answer='{"status":"revoked","message":"License revoked"}')
+check("TC-VPS-0029 installer: a denied activation -> no restart, the install still finishes, the warning carries the server's "
+      "status and message",
+      r29.returncode == 0 and "END" in r29.stdout and s29 == "" and "licence NOT activated (revoked: License revoked)" in r29.stdout,
+      (r29.returncode, r29.stdout, s29))
+r30, c30, s30, u30 = run_lic_block(curl_rc=7)
+check("TC-VPS-0030 installer: the app not answering the activate call -> no restart, warning says the app did not answer",
+      r30.returncode == 0 and s30 == "" and "the app did not answer" in r30.stdout, (r30.returncode, r30.stdout, r30.stderr))
+r31, c31, s31, u31 = run_lic_block(cur_key="SCLP-AAAA-BBBB-CCCC", token=False)
+check("TC-VPS-0031 installer: a key file with no token (written but never activated) is activated again, not treated as done",
+      r31.returncode == 0 and "/system/license/activate" in c31 and "restart scalp.service" in s31, (r31.returncode, c31, s31))
+HELP = "\n".join(SSH_SRC.splitlines()[1:30])
+check("TC-VPS-0032 installer: the three flags are parsed and shown by --help with the other options",
+      all(f"{o}) {v}=\"$2\"; shift 2 ;;" in SSH_SRC for o, v in (("--ts-authkey", "TS_AUTHKEY"), ("--hostname", "TS_HOSTNAME"), ("--license-key", "LICENSE_KEY")))
+      and "sed -n '2,30p'" in SSH_SRC and all(o in HELP for o in ("--ts-authkey", "--hostname", "--license-key", "--uninstall"))
+      and "grep -qE '^SCLP(-[A-Z0-9]{4}){3}$'" in SSH_SRC, HELP)
 
 print(f"\n{OK[0]} passed, {len(FAILS)} failed")
 sys.exit(1 if FAILS else 0)

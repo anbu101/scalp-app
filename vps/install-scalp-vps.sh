@@ -2,6 +2,7 @@
 # vps/install-scalp-vps.sh — ── VPS_UPDATER_20261208 ── (TD-171)
 #                            ── VPS_SSH_FALLBACK_20261208 ── (DEF-141) SSH check failure restores the old file
 #                            ── VPS_PIN_BACKUP_20261208 ── (TD-174) Min App Ver release; nightly backups
+#                            ── VPS_ONBOARD_FLAGS_20261215 ── (TD-230) --ts-authkey / --hostname / --license-key
 # Installs Scalp Terminal on a fresh Ubuntu 22.04 / 24.04 VPS (x86_64), or
 # repairs / migrates an existing install. Safe to run again.
 #
@@ -23,6 +24,9 @@
 #   --tarball F --sig F    install a local release file (testing); --pubkey F for a test key
 #   --no-harden            skip ufw / SSH / unattended-upgrades changes
 #   --no-tailscale         skip Tailscale and Funnel (the UI is then unreachable until you add it)
+#   --ts-authkey K         sign in to Tailscale with a one-use auth key: no link to open (unattended installs)
+#   --hostname N           the server's Tailscale machine name, e.g. scalp-ravi (lowercase letters, digits, hyphens)
+#   --license-key K        activate the licence SCLP-XXXX-XXXX-XXXX once the app answers, then restart it once
 #   --uninstall            remove the service, units, releases and command (keeps ~/.scalp-app data)
 set -euo pipefail
 
@@ -32,6 +36,7 @@ APP_USER="scalp"
 HOME_DIR="/home/${APP_USER}"
 PORT=47321
 VERSION=""; TARBALL=""; SIG=""; PUBKEY=""; HARDEN=1; TAILSCALE=1; UNINSTALL=0
+TS_AUTHKEY=""; TS_HOSTNAME=""; LICENSE_KEY=""   # VPS_ONBOARD_FLAGS_20261215
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -41,8 +46,11 @@ while [ $# -gt 0 ]; do
     --pubkey) PUBKEY="$(readlink -f "$2")"; shift 2 ;;
     --no-harden) HARDEN=0; shift ;;
     --no-tailscale) TAILSCALE=0; shift ;;
+    --ts-authkey) TS_AUTHKEY="$2"; shift 2 ;;
+    --hostname) TS_HOSTNAME="$2"; shift 2 ;;
+    --license-key) LICENSE_KEY="$2"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -62,6 +70,17 @@ case "${OS_ID}:${OS_VER}" in
   *) warn "tested on Ubuntu 22.04 / 24.04; this is ${OS_ID} ${OS_VER}" ;;
 esac
 if [ -n "$TARBALL" ] && [ -z "$SIG" ]; then die "--tarball needs --sig"; fi
+# ── VPS_ONBOARD_FLAGS_20261215 (TD-230): the unattended-onboarding flags are checked before anything runs ──
+if [ -n "$TS_HOSTNAME" ] && ! printf '%s' "$TS_HOSTNAME" | grep -qE '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'; then
+  die "--hostname must be lowercase letters, digits and hyphens (for example scalp-ravi): ${TS_HOSTNAME}"
+fi
+if [ -n "$LICENSE_KEY" ]; then
+  LICENSE_KEY="$(printf '%s' "$LICENSE_KEY" | tr '[:lower:]' '[:upper:]')"
+  printf '%s' "$LICENSE_KEY" | grep -qE '^SCLP(-[A-Z0-9]{4}){3}$' || die "--license-key must look like SCLP-XXXX-XXXX-XXXX"
+fi
+if [ "$TAILSCALE" = 0 ] && { [ -n "$TS_AUTHKEY" ] || [ -n "$TS_HOSTNAME" ]; }; then
+  warn "--no-tailscale given: --ts-authkey / --hostname are ignored"
+fi
 
 # ── uninstall ─────────────────────────────────────────────────────────
 if [ "$UNINSTALL" = 1 ]; then
@@ -193,10 +212,24 @@ if [ "$TAILSCALE" = 1 ]; then
   if ! command -v tailscale >/dev/null 2>&1; then
     curl -fsSL https://tailscale.com/install.sh | sh
   fi
+  # >>> tailscale-signin — VPS_ONBOARD_FLAGS_20261215 (TD-230); vps/test_vps_update.py runs this block
+  # --ts-authkey signs the server in without anyone opening a link (unattended onboarding from the
+  # droplet); --hostname names it on the tailnet. On a server already signed in only the name is set.
   if ! tailscale status >/dev/null 2>&1; then
-    echo "   Sign this server in to YOUR tailnet: open the link below on your Mac/phone."
-    tailscale up
+    if [ -n "$TS_AUTHKEY" ]; then
+      # shellcheck disable=SC2086
+      tailscale up --authkey="$TS_AUTHKEY" ${TS_HOSTNAME:+--hostname=$TS_HOSTNAME} \
+        || die "tailscale up with the auth key failed (key expired or already used?) — make a new one and run this again"
+      ok "signed in to the tailnet with the auth key${TS_HOSTNAME:+ as ${TS_HOSTNAME}}"
+    else
+      echo "   Sign this server in to YOUR tailnet: open the link below on your Mac/phone."
+      # shellcheck disable=SC2086
+      tailscale up ${TS_HOSTNAME:+--hostname=$TS_HOSTNAME}
+    fi
+  elif [ -n "$TS_HOSTNAME" ]; then
+    tailscale set --hostname="$TS_HOSTNAME" && ok "Tailscale machine name set to ${TS_HOSTNAME}"
   fi
+  # <<< tailscale-signin
   EXIT_NODE="$(tailscale status --json | python3 -c 'import json,sys;d=json.load(sys.stdin);print((d.get("ExitNodeStatus") or {}).get("ID",""))')"
   [ -z "$EXIT_NODE" ] || die "this server uses a Tailscale exit node: Kite would see the wrong IP. Turn it off: tailscale set --exit-node="
   TS_NAME="$(tailscale status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')"
@@ -393,11 +426,43 @@ else
   warn "not answering yet — look at: journalctl -u scalp -n 50"
 fi
 
+# >>> license-activate — VPS_ONBOARD_FLAGS_20261215 (TD-230); vps/test_vps_update.py runs this block
+# Writing license_key.txt alone would not do: the licence server answers heartbeats for a key only
+# after /activate bound it to this machine. So activate through the running app's own endpoint, then
+# restart it once: strategies launch at app start from the licence it has (docs/VPS_MODE.md, 2a).
+if [ -n "$LICENSE_KEY" ]; then
+  say "Licence"
+  LIC_DIR="${HOME_DIR}/.scalp-app/license"
+  if [ "$(cat "${LIC_DIR}/license_key.txt" 2>/dev/null)" = "$LICENSE_KEY" ] && [ -s "${LIC_DIR}/token.jwt" ]; then
+    ok "licence ${LICENSE_KEY} already activated on this server"
+  else
+    LIC_OUT="$(curl -fsS --max-time 20 -H 'Content-Type: application/json' -d "{\"key\":\"${LICENSE_KEY}\"}" \
+      "${SCALP_APP_API:-http://127.0.0.1:${PORT}}/system/license/activate" 2>/dev/null \
+      || echo '{"status":"error","message":"the app did not answer"}')"
+    LIC_STATUS="$(printf '%s' "$LIC_OUT" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("status",""))' 2>/dev/null || echo error)"
+    LIC_MSG="$(printf '%s' "$LIC_OUT" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("message",""))' 2>/dev/null || true)"
+    if [ "$LIC_STATUS" = "ok" ]; then
+      ok "licence activated — restarting the app so the licensed strategies start"
+      systemctl restart scalp.service
+      if runuser -u "$APP_USER" -- env HOME="$HOME_DIR" python3 "${HOME_DIR}/current/vps/scalp_vps_update.py" \
+           wait-healthy --version "$CUR" --timeout 180 >/dev/null; then
+        ok "healthy and licensed on v${CUR}"
+      else
+        warn "not answering yet after the restart — look at: journalctl -u scalp -n 50"
+      fi
+    else
+      warn "licence NOT activated (${LIC_STATUS}: ${LIC_MSG:-no message}) — enter the key in the app, or run this again with --license-key"
+    fi
+  fi
+fi
+# <<< license-activate
+
 IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')"
 say "Done"
 [ -n "$TS_NAME" ] && echo "   Open the app:          http://${TS_NAME%%.*}:${PORT}   (any device on your tailnet)"
 [ -n "$TS_NAME" ] && echo "   Kite redirect URL:     https://${TS_NAME}/zerodha/callback"
 echo "   Kite IP whitelist:     ${IP:-<the server public IP>}   (only when this server places LIVE orders)"
+[ -n "$LICENSE_KEY" ] || echo "   Licence:               enter the key in the app, or run this again with --license-key SCLP-…"
 echo "   Updates:               the app's banner (Update & Restart), or: sudo scalp-update install"
 echo "   Backups:               nightly 16:30 IST in ${HOME_DIR}/backups   ·   sudo scalp-backup list"
 echo "   Logs:                  journalctl -u scalp -f   ·   ${HOME_DIR}/.scalp-app/logs/"

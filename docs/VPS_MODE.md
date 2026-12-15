@@ -494,9 +494,12 @@ account.
 2. Makes a one-use Tailscale pre-auth key (Tailscale API) for the hostname `scalp-<name>`.
 3. SSHes in as root with Anbu's key and runs the installer unattended:
    `install-scalp-vps.sh --ts-authkey <key> --hostname scalp-<name> --license-key <key>`.
-   The installer needs these flags added: `--ts-authkey` (runs `tailscale up --authkey`, no
-   link to open), `--hostname`, and `--license-key` (writes `~/.scalp-app/license/license_key.txt`
-   so the app starts already licensed).
+   The installer has these flags since 15 Dec (VPS_ONBOARD_FLAGS_20261215, TD-230): `--ts-authkey`
+   (runs `tailscale up --authkey`, no link to open), `--hostname` (`tailscale set --hostname` on a
+   server already signed in), and `--license-key` (once the app answers, activates through its own
+   `/system/license/activate`, then restarts it once so the licensed strategies start; writing
+   `license_key.txt` alone would not do, the server refuses heartbeats for a key never activated).
+   A run with the same key again changes nothing. Tests TC-VPS-0023…0032.
 4. Adds the machine to Fleet Monitor.
 5. Shares the Tailscale node with the user's email (Tailscale "share node").
 6. Checks: `/health` answers, the backup timer is on, the first off-server backup reached the
@@ -539,7 +542,7 @@ The app opens on it until each step is done; each step has a ✓ and can be skip
 
 #### Build order
 
-1. Installer: `--ts-authkey`, `--hostname`, `--license-key` (small).
+1. ~~Installer: `--ts-authkey`, `--hostname`, `--license-key` (small).~~ **Done 15 Dec** (TD-230).
 2. `onboard-vps.command` with its checks and the welcome page.
 3. The first-run setup screen in the app.
 4. A phone check of every page, starting with the setup screen.
