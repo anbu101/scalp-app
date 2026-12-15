@@ -4,6 +4,8 @@ import { useEffect, useState, useCallback, useLayoutEffect, useRef } from "react
 import Dashboard    from "./pages/Dashboard";
 import Settings     from "./pages/Settings";
 import Connections from "./pages/Connections";
+import Setup from "./pages/Setup";   // ── SETUP_SCREEN_20261215 ── (TD-232)
+import SetupGate from "./components/SetupGate";   // ── SETUP_SCREEN_20261215 ──
 import Analytics    from "./pages/Analytics";
 import PaperTrades  from "./pages/PaperTrades";
 import Backtest from "./pages/Backtest";
@@ -492,6 +494,7 @@ export default function App() {
             <NotificationProvider health={health}>
             <BackendBootGuard>
               <LicenseGate>
+                <SetupGate>   {/* ── SETUP_SCREEN_20261215 ── first-run Setup until it is finished */}
                 <KeyboardShortcuts />
                 <Navigation health={health} />
                 {isMobile && <MobileNotificationBell />}
@@ -505,9 +508,11 @@ export default function App() {
                   <Route path="/tv-alerts"  element={<AdminOnlyTvAlerts />} />   {/* ── TVX_V1_20261007 ── */}
                   <Route path="/levels"     element={<AdminOnlyLevels />} />   {/* ── LVB_V1_20261023 ── */}
                   <Route path="/connections"  element={<Connections />} />
+                  <Route path="/setup"        element={<Setup />} />   {/* ── SETUP_SCREEN_20261215 ── */}
                 </Routes>
                 {isMobile && <MobilePnLStrip />}
                 {isMobile && <BottomTabBar health={health} />}
+                </SetupGate>
               </LicenseGate>
             </BackendBootGuard>
             {!isMobile && <StatusBar health={health} />}

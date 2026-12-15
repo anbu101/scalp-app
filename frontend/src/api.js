@@ -281,6 +281,19 @@ export const setTradeSideMode = (mode) =>
 export const getLicenseStatus = () =>
   api("/system/license");
 
+// ── SETUP_SCREEN_20261215 ── (TD-232) the first-run Setup screen (pages/Setup.jsx; backend app/api/setup_routes.py)
+export const getSetupStatus = () => api("/api/setup/status");
+export const setupKiteApp = () => api("/api/setup/kite_app", { method: "POST", body: JSON.stringify({ done: true }) });
+export const setupKiteKeys = (api_key, api_secret) =>
+  api("/api/setup/kite_keys", { method: "POST", body: JSON.stringify({ api_key, api_secret }) });
+export const setupKitePaste = (url) => api("/api/setup/kite_paste", { method: "POST", body: JSON.stringify({ url }) });
+export const setupTelegram = (bot_token) => api("/api/setup/telegram", { method: "POST", body: JSON.stringify({ bot_token }) });
+export const setupTelegramSkip = () => api("/api/setup/telegram_skip", { method: "POST", body: "{}" });
+export const getSetupStrategies = () => api("/api/setup/strategies");
+export const setupStrategy = (strategy_id, mode, lots, confirm_live) =>
+  api("/api/setup/strategy", { method: "POST", body: JSON.stringify({ strategy_id, mode, lots, confirm_live }) });
+export const setupComplete = () => api("/api/setup/complete", { method: "POST", body: "{}" });
+
 export const getGlobalConfig = () =>
   api("/api/global_config");
 

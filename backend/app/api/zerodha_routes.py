@@ -209,6 +209,29 @@ def configure(payload: dict):
     return {"configured": True}
 
 
+# ── SETUP_SCREEN_20261215 BEGIN ── (TD-232) one login path for the Kite callback and for the Setup
+# screen's "Paste the address after login" (/api/setup/kite_paste). Same steps as before, plus the
+# account's id and name kept in ~/.scalp-app/zerodha/profile.json so Setup can say who is logged in.
+def complete_login(request_token: str) -> dict:
+    """Exchange a request_token for today's session. Raises with Kite's message on failure."""
+    creds = load_credentials()
+    if not creds:
+        raise RuntimeError("Zerodha credentials are not set up")
+    kite = KiteConnect(api_key=creds["api_key"])
+    data = kite.generate_session(
+        request_token=request_token,
+        api_secret=creds["api_secret"],
+    )
+
+    save_access_token(data["access_token"])
+    enable_trading()
+    zerodha_manager.refresh()
+    from app.config.setup_store import save_profile
+    save_profile(data.get("user_id"), data.get("user_name") or data.get("user_shortname"))
+    return {"user_id": str(data.get("user_id") or ""), "user_name": str(data.get("user_name") or "")}
+# ── SETUP_SCREEN_20261215 END ──
+
+
 @router.get("/callback")
 def callback(request: Request, request_token: str, state: str = ""):
     """
@@ -233,15 +256,7 @@ def callback(request: Request, request_token: str, state: str = ""):
         )
 
     try:
-        kite = KiteConnect(api_key=creds["api_key"])
-        data = kite.generate_session(
-            request_token=request_token,
-            api_secret=creds["api_secret"],
-        )
-
-        save_access_token(data["access_token"])
-        enable_trading()
-        zerodha_manager.refresh()
+        complete_login(request_token)   # ── SETUP_SCREEN_20261215 ── shared with the Setup screen's paste fallback
 
         print("✅ ZERODHA LOGIN SUCCESS")
         return _zerodha_result_page(

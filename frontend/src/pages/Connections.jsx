@@ -989,6 +989,7 @@ export default function Connections() {
         <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, lineHeight: 1.2 }}>Connections</h1>
         <p style={{ margin: 0, marginTop: spacing.xs, fontSize: 13, color: colors.text.secondary }}>
           Manage external service integrations
+          {" · "}<a href="#/setup" style={{ color: colors.primary }}>Setup guide</a>   {/* ── SETUP_SCREEN_20261215 ── */}
         </p>
       </div>
 

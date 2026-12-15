@@ -549,7 +549,11 @@ The app opens on it until each step is done; each step has a ✓ and can be skip
    door, key expiry off + share invite, checks, welcome sheet). Once per droplet: paste a Tailscale API access token in
    the VPS box (kept in `secrets/tailscale_api_key.txt`, never shown again), and add the droplet's SSH public key (shown
    in the box) at each Hostinger purchase. Code: `license_server/onboard.py`; tests `license_server/test_onboard.py`.
-3. The first-run setup screen in the app.
+3. ~~The first-run setup screen in the app.~~ **Built 15 Dec** (SETUP_SCREEN_20261215, TD-232): `pages/Setup.jsx`
+   behind `components/SetupGate.jsx`, server side `backend/app/api/setup_routes.py`. Five steps (four for standard
+   users); the Kite key is checked with Kite's login page before it is saved, the secret at the first login;
+   "Paste the address after login" logs in when the callback never arrives. An install that already had Kite keys
+   is marked set up, so updating users never see it. Reopen any time from Connections → Setup guide (`#/setup`).
 4. A phone check of every page, starting with the setup screen.
 
 ---
