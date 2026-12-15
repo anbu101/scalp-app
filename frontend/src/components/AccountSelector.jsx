@@ -30,6 +30,7 @@ const rowStyle = {
 // ── THEME_PHASE2B_20260831 ── theme-aware (was a fixed near-black select that stayed
 // black under the light theme).
 const selectStyle = {
+  maxWidth: "100%",   // ── UI_ROLES_20261215 ── the longest option made it wider than a phone card
   padding: "6px 10px", borderRadius: 6, fontSize: 13,
   background: colors.bg.input, color: colors.text.primary,
   border: `1px solid ${colors.border.light}`,

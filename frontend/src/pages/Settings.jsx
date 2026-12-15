@@ -11,7 +11,7 @@ import AccountSelector from "../components/AccountSelector"; // ACC2
 import PaperLotsSection, { adminPaperRows, isPaperLive } from "../components/PaperLotsSection";   // ── PAPER_LOTS_20261030 ──
 // ── UI_MASK ── non-admin licenses get the lots-only settings surface
 import LotsOnlySettings from "./LotsOnlySettings";
-import DebugPanel from "../components/DebugPanel";   // ── DASH_TIDY_20261126 ── admin Settings only
+// ── UI_ROLES_20261215 ── the Debug button (components/DebugPanel) is no longer shown — unused
 // ── CAS_2026 ── single source of truth for session boundaries
 import { MARKET_START_HM, FNO_END_HM } from "../marketSession";
 
@@ -3747,8 +3747,7 @@ function AdminSettings() {
 
       </div>
 
-      {/* ── DASH_TIDY_20261126 ── moved from the Dashboard; AdminSettings renders for admin licences only */}
-      <DebugPanel />
+      {/* ── UI_ROLES_20261215 ── the Debug button was removed (unused) */}
     </div>
   );
 }

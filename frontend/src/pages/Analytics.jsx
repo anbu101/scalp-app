@@ -139,7 +139,8 @@ const safeNum = (v) => (typeof v === "number" && isFinite(v) ? v : 0);
 function fmtInr(v) {
   if (v == null) return "—";
   const abs = Math.abs(Math.round(v));
-  return `₹${abs.toLocaleString("en-IN")}`;
+  // ── UI_ROLES_20261215 ── a loss carries its minus (callers add only "+" for a profit; before, a loss was a bare red number)
+  return `${Math.round(v) < 0 ? "−" : ""}₹${abs.toLocaleString("en-IN")}`;
 }
 
 function fmtPct(v, dec = 2) {

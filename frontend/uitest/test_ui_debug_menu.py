@@ -74,14 +74,9 @@ with sync_playwright() as p:
         errs += pg._errors
         ctx.close()
 
-    ctx, pg = open_app(b, path="#/settings")
-    wait_for(lambda: pills(pg) == 1)
-    n = pills(pg)
-    opened = False
-    if n == 1:
-        pg.locator("[data-testid=debug-open]").click()
-        opened = wait_for(lambda: pg.get_by_text("Debug Tools").first.is_visible(), 5)
-    check("TC-DBG-0004", n == 1 and opened, f"admin Settings: one Debug pill ({n}); clicking it opens Debug Tools ({opened})")
+    ctx, pg = open_app(b, path="#/settings")   # ── UI_ROLES_20261215 ── the Debug pill was removed (unused)
+    time.sleep(2.0)
+    check("TC-DBG-0004", pills(pg) == 0, f"admin Settings: no Debug pill ({pills(pg)})")
     errs += pg._errors
     ctx.close()
 

@@ -304,13 +304,15 @@ function SaveButton({ onClick, saving, status, disabled }) {
 const LABEL_W = 160;
 
 function Field({ label: lbl, helper, children }) {
+  const isMobile = useIsMobile();   // ── UI_ROLES_20261215 ── on a phone the label sits above its control (the 160 px label column cut LIVE off)
   return (
     <div style={{
-      display: "flex", alignItems: "flex-start", gap: spacing.lg,
+      display: "flex", flexDirection: isMobile ? "column" : "row",
+      alignItems: isMobile ? "stretch" : "flex-start", gap: isMobile ? spacing.sm : spacing.lg,
       padding: `${spacing.md}px 0`,
       borderBottom: `1px solid ${colors.border.dark}`,
     }}>
-      <div style={{ width: LABEL_W, flexShrink: 0 }}>
+      <div style={{ width: isMobile ? "auto" : LABEL_W, flexShrink: 0 }}>
         <div style={{ fontSize: 13, fontWeight: 500, color: colors.text.primary }}>{lbl}</div>
         {helper && (
           <div style={{ fontSize: 10.5, color: colors.text.muted, marginTop: 3, lineHeight: 1.4 }}>
