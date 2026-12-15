@@ -39,6 +39,7 @@ MAX_RESULT_BYTES = 1_200_000
 MODE_KEY = "trade_execution_mode"
 MODE_VALUES = ("OFF", "PAPER", "LIVE", "PAPER_LIVE")
 LIVE_MODES = ("LIVE", "PAPER_LIVE")
+VTYPES = ("bool", "int", "float", "str", "json")   # ── SUPPORT_MIRROR_20261215 ── how a set value is typed
 TOKEN_PREFIX = "sst_"
 TAB_OF = {"logs": "logs", "settings": "settings", "health": "health", "set": "actions", "restart": "actions"}
 
@@ -142,6 +143,32 @@ def clean_args(kind: str, args: Any) -> Dict[str, Any]:
                 raise ValueError(f"mode must be one of {', '.join(MODE_VALUES)}")
             if v in LIVE_MODES and a.get("confirm") not in (True, 1, "1", "on", "true"):
                 raise ValueError("switching a strategy to LIVE needs the confirmation box ticked")
+        elif str(a.get("vtype") or "") in VTYPES:   # ── SUPPORT_MIRROR_20261215 ── any setting, typed as the file has it
+            vt = str(a.get("vtype"))
+            out["vtype"] = vt
+            if vt == "bool":
+                if isinstance(v, str):
+                    v = v.strip().lower() in ("1", "true", "on", "yes")
+                if not isinstance(v, bool):
+                    raise ValueError("value must be on or off")
+            elif vt in ("int", "float"):
+                if isinstance(v, bool) or v is None:
+                    raise ValueError("value must be a number")
+                try:
+                    fv = float(v)
+                except (TypeError, ValueError):
+                    raise ValueError("value must be a number")
+                v = int(fv) if vt == "int" and fv == int(fv) else fv
+            elif vt == "json":
+                if isinstance(v, str):
+                    try:
+                        v = json.loads(v)
+                    except ValueError:
+                        raise ValueError("value must be JSON")
+                if not isinstance(v, (dict, list)):
+                    raise ValueError("value must be a JSON list or object")
+            else:
+                v = str(v if v is not None else "")[:400]
         else:
             try:
                 v = int(str(v).strip())

@@ -26,6 +26,7 @@ from urllib.parse import urlencode
 
 from store import IST
 import support_labels   # ── SUPPORT_UX2_20261215 ──
+import support_schema   # ── SUPPORT_MIRROR_20261215 ──
 
 ONLINE_S = 150          # market open: the app checks in every 5 s (v12.0.30+) / 60 s (older); 150 s of slack
 ONLINE_CLOSED_S = 420   # ── FLEET_RELAY_PER_MACHINE_20261127 ── (TD-116) market closed: every 300 s (+ slack)
@@ -297,7 +298,7 @@ color:var(--mut);max-height:520px;overflow:auto;white-space:pre-wrap;word-break:
 .sedit{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:flex-end;margin-bottom:6px}.sfield{display:flex;gap:8px;align-items:flex-end;margin:0}
 .sfield label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim)}.sfield input,.sfield select{min-width:90px}
 .sfield label.chk{flex-direction:row;align-items:center;gap:6px}.mhead .switch{margin:0;display:flex;gap:8px;align-items:flex-end}
-.mhead .switch label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim)}
+.mir .box.mt{margin-top:14px}.mhead2{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}.mhead2 h4{margin:0}.mcols{display:grid;grid-template-columns:1fr 1fr;gap:12px 22px;align-items:start}@media(max-width:1000px){.mcols{grid-template-columns:1fr}}.mgroup{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--panel)}.mtitle{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin-bottom:8px}.mfield{display:grid;grid-template-columns:minmax(150px,45%) 1fr;gap:10px;align-items:start;padding:7px 0;border-top:1px solid var(--line)}.mfield:first-of-type{border-top:0}.mfield.ind{padding-left:16px}.mfield .ml b{font-size:12px}.mfield .mh{font-size:11px;color:var(--dim);margin-top:3px;line-height:1.35}.mfield .mc{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mfield .mc input[type=text],.mfield .mc input[type=number],.mfield .mc input[type=time],.mfield .mc select{min-width:90px;max-width:170px}.mfield .mc input.wide{max-width:none;width:100%;font-family:ui-monospace,monospace;font-size:11px}.mfield .mc label.chk{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--dim)}.mnote{font-size:11px;color:var(--dim);margin:0 0 8px}.mgrid table td{padding:4px 6px}.mgrid input[type=number]{width:70px}.mgrid .mpair{display:flex;gap:4px;align-items:center}.mgrid td.sell{color:var(--bad)}.mgrid td.buy{color:var(--up)}/* SUPPORT_MIRROR_20261215: the app's Settings page, mirrored */.mhead .switch label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim)}
 """
 
 APP_JS = """(function(){
@@ -861,14 +862,132 @@ def _logs_form(csrf: str, act: str, now: float, last: Optional[Dict[str, Any]] =
             'The form keeps your last read.</p></div></div>')
 
 
-def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]], setres: Optional[Dict[str, Any]], now: float,
+def _pget(obj: Any, dotted: str) -> Any:
+    cur = obj
+    for seg in str(dotted).split("."):
+        if isinstance(cur, list) and seg.isdigit():
+            cur = cur[int(seg)] if int(seg) < len(cur) else None
+        elif isinstance(cur, dict):
+            cur = cur.get(seg)
+        else:
+            return None
+        if cur is None:
+            return None
+    return cur
+
+
+def _vtype_of(v: Any, ctl: Optional[Dict[str, Any]] = None) -> str:
+    if isinstance(v, bool):
+        return "bool"
+    if isinstance(v, int):
+        return "int"
+    if isinstance(v, float):
+        return "float"
+    if isinstance(v, (dict, list)):
+        return "json"
+    if v is None and ctl:
+        return {"number": "float" if isinstance(ctl.get("step"), float) else "int", "bool": "bool", "json": "json"}.get(ctl["ctl"], "str")
+    return "str"
+
+
+def _ctl(c: Dict[str, Any], cfg: Any) -> str:
+    """One control of the mirrored Settings page, bound to its config path (f.<path>; t.<path> says the type)."""
+    path = c["path"]
+    cur = _pget(cfg, path)
+    if cur is None and "default" in c:
+        cur = c["default"]
+    vt = c.get("vtype") or _vtype_of(cur, c)
+    n = e(path)
+    t = f'<input type="hidden" name="t.{n}" value="{vt}">'
+    kind = c["ctl"]
+    if kind in ("mode", "select"):
+        opts = [[m, m] for m in c["options"]] if kind == "mode" else c["options"]
+        curs = ("true" if cur else "false") if vt == "bool" else ("" if cur is None else str(cur))
+        o = "".join(f'<option value="{e(str(v))}"{" selected" if str(v) == curs else ""}>{e(str(lbl))}</option>' for v, lbl in opts)
+        return f'<select name="f.{n}">{o}</select>{t}'
+    if kind == "number":
+        attrs = "".join(f' {k}="{c[k]}"' for k in ("min", "max", "step") if k in c)
+        if "step" not in c and vt == "float":
+            attrs += ' step="any"'
+        return f'<input type="number" name="f.{n}" value="{e(_val(cur)) if cur is not None else ""}"{attrs}>{t}'
+    if kind == "bool":
+        return f'<input type="checkbox" name="f.{n}" value="true"{" checked" if cur else ""}><input type="hidden" name="f.{n}" value="false">{t}'
+    if kind == "json":
+        return (f'<input type="text" class="wide" name="f.{n}" value="{e(json.dumps(cur) if cur is not None else "")}" '
+                f'placeholder="{e(c.get("hint", ""))}">{t}')
+    return f'<input type="text" name="f.{n}" value="{e("" if cur is None else str(cur))}">{t}'   # text / time
+
+
+def _field_html(f: Dict[str, Any], cfg: Any) -> str:
+    parts = [_ctl(c, cfg) for c in f["ctls"]]
+    ctls = " <span class=\"muted small\">to</span> ".join(parts) if len(parts) == 2 and all(c["ctl"] == "time" for c in f["ctls"]) else " ".join(parts)
+    if any(c["ctl"] == "mode" for c in f["ctls"]):
+        ctls += ' <label class="chk"><input type="checkbox" name="confirm" value="1"> confirm (LIVE)</label>'
+    return (f'<div class="mfield{" ind" if f.get("indent") else ""}"><div class="ml"><b>{e(f["label"])}</b>'
+            + (f'<div class="mh">{e(f["helper"])}</div>' if f.get("helper") else "") + f'</div><div class="mc">{ctls}</div></div>')
+
+
+def _grid_html(g: Dict[str, Any], cfg: Any) -> str:
+    head = "".join(f"<th>{e(h)}</th>" for h in g["head"])
+    rows = ""
+    for r in g["rows"]:
+        cells = f'<td class="{e(r.get("cls", ""))}"><b>{e(r["label"])}</b></td>'
+        if r.get("side"):
+            leg = _pget(cfg, r["side"]) or {}
+            act = str(leg.get("action") or "")
+            cells += f'<td class="{"sell" if act == "SELL" else "buy"}">{"S" if act == "SELL" else "B"}·{e(str(leg.get("opt_type") or ""))}</td>'
+        for c in r["cells"]:
+            if "text" in c:
+                cells += f'<td class="muted small">{e(c["text"])}</td>'
+            else:
+                h = _ctl(c, cfg)
+                if c.get("unit"):
+                    h += _ctl({"ctl": "select", "path": c["unit"]["path"], "options": c["unit"]["options"]}, cfg)
+                cells += f'<td><div class="mpair">{h}</div></td>'
+        rows += f"<tr>{cells}</tr>"
+    return f'<div class="tbl mgrid"><table><tr>{head}</tr>{rows}</table></div>'
+
+
+def _mirror(sid: str, cfg: Dict[str, Any], csrf: str, save_act: str, mode_key: str, modes: List[str]) -> str:
+    """One strategy as the app's Settings page shows it: its groups, fields and tables, every value editable; the keys
+    the page does not show are under 'Other settings in the file'. One Save per strategy sends only what changed."""
+    groups = support_schema.SCHEMA.get(sid) or [{"title": "Execution", "items": [
+        {"kind": "field", "label": "Mode", "helper": "OFF = no entry · PAPER = simulated · LIVE = real orders.",
+         "ctls": [{"ctl": "mode", "options": list(modes), "path": mode_key}]}]}]
+    covered = set(support_schema.paths(sid)) | {mode_key}
+    body = ""
+    for g in groups:
+        items = ""
+        for it in g["items"]:
+            if it["kind"] == "field":
+                items += _field_html(it, cfg)
+            elif it["kind"] == "grid":
+                items += _grid_html(it, cfg)
+            else:
+                items += f'<p class="mnote">{e(it["text"])}</p>'
+        body += f'<div class="mgroup"><div class="mtitle">{e(g["title"])}</div>{items}</div>'
+    rest = [(k, v) for k, v in _flat(cfg) if k not in covered and not any(k.startswith(p + ".") for p in covered)]
+    if rest:
+        trs = "".join(f'<tr><td>{e(support_labels.label(sid, k))}<div class="muted small">{e(k)}</div></td><td>'
+                      + _ctl({"ctl": "bool" if isinstance(v, bool) else "json" if isinstance(v, (dict, list))
+                              else "number" if isinstance(v, (int, float)) else "text", "path": k}, cfg) + "</td></tr>" for k, v in rest)
+        body += (f'<details class="hist" data-k="all:{e(sid)}"><summary>Other settings in the file ({len(rest)}) — not on the app\'s '
+                 f'Settings page</summary><div class="tbl"><table>{trs}</table></div></details>')
+    name = _codename(sid)
+    mode = str(cfg.get(mode_key) or "OFF")
+    return (f'<form class="mir keep" method="post" action="{save_act}">{csrf}<input type="hidden" name="strategy" value="{e(sid)}">'
+            f'<div class="box mt"><div class="mhead2"><h4>{e(sid)}{(" · " + e(name)) if name else ""} <span class="muted">mode {e(mode)}</span></h4>'
+            f'<button class="p">Save changes</button></div><div class="pad mcols">{body}</div></div></form>')
+
+
+def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]], setres: Any, now: float,
                    refreshing: bool = False) -> str:
-    """The Settings tab: the licensed strategies as cards, named as in the app, the allow-listed fields editable in place.
-    ── SUPPORT_UX2_20261215 ── only the strategies the licence names (the app's own rule), the app's field names,
-    and sections that stay open across the live refresh."""
+    """The Settings tab: the machine's settings laid out as the app's own Settings page (SUPPORT_MIRROR_20261215), only
+    the strategies the licence names, every value editable in place; the changes since the last read listed on top."""
     out = ""
-    if setres is not None:
-        out += f'<div class="box">{_support_result(setres, now)}</div>'
+    sets = setres if isinstance(setres, list) else ([setres] if setres else [])
+    if sets:
+        out += '<div class="box">' + "".join(_support_result(r, now) for r in sets) + "</div>"
     if sreq is None:
         return out + '<div class="box"><p class="empty">No settings read yet. Press Read settings.</p></div>'
     if sreq.get("status") == "pending":
@@ -879,7 +998,6 @@ def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]]
         return out + f'<div class="box">{_support_result(sreq, now)}</div>'
     d = res.get("data") or {}
     gc = d.get("global_config") or {}
-    lots_paths = d.get("lots_paths") or {}
     modes = d.get("mode_values") or ["OFF", "PAPER", "LIVE", "PAPER_LIVE"]
     mode_key = d.get("mode_key") or "trade_execution_mode"
     ent = d.get("entitlements") or {}
@@ -887,6 +1005,7 @@ def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]]
     asof = f'as of {hms(sreq.get("result_at"))} IST · v{e(d.get("version") or "?")} · {e(d.get("ui_level") or "")} user'
     trade_on = gc.get("trade_on")
     flip = "off" if trade_on else "on"
+    save_act = act.rsplit("/", 1)[0] + "/save"
     out += (f'<div class="box"><h4>GLOBAL <span class="muted">{asof}</span></h4><div class="pad srow">'
             f'<div>Trading switch: <b class="{"up" if trade_on else "bad"}">{"ON" if trade_on else "OFF"}</b>'
             f' <span class="muted small">(global trade_on — OFF stops every strategy from entering)</span></div>'
@@ -896,47 +1015,23 @@ def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]]
             f'<form class="inline" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="settings"><button class="btn">Read again</button></form>'
             '</div>'
             + ('<div class="pad"><div class="warnbox">⏳ reading the settings again from the machine (after a change; it answers within 5–30 s) — '
-               'what is shown is the copy from before</div></div>' if refreshing else '')   # ── SUPPORT_UX3_20261215 ──
+               'what is shown is the copy from before</div></div>' if refreshing else '')
             + '</div>')
     hidden = []
-
-    def show(v: Any) -> str:
-        if isinstance(v, bool):
-            return "ON" if v else "OFF"
-        return _val(v)
-
     for sid, cfg in (d.get("strategies") or {}).items():
         if not isinstance(cfg, dict):
             continue
         if allowed is not None and "*" not in allowed and sid not in allowed:
             hidden.append(sid)
             continue
-        name = _codename(sid)
-        mode = str(cfg.get(mode_key) or "OFF")
-        mopts = "".join(f'<option value="{e(m)}"{" selected" if m == mode else ""}>{e(m)}</option>' for m in modes)
-        edit = (f'<form class="inline sfield keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="set">'
-                f'<input type="hidden" name="strategy" value="{e(sid)}"><input type="hidden" name="path" value="{e(mode_key)}">'
-                f'<label>{e(support_labels.label(sid, mode_key))}<select name="value">{mopts}</select></label>'
-                '<label class="chk"><input type="checkbox" name="confirm" value="1"> confirm (LIVE)</label><button class="p">Change</button></form>')
-        for p in lots_paths.get(sid) or []:
-            cur = cfg
-            for part in p.split("."):
-                cur = cur.get(part) if isinstance(cur, dict) else (cur[int(part)] if isinstance(cur, list) and part.isdigit() and int(part) < len(cur) else None)
-            edit += (f'<form class="inline sfield keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="set">'
-                     f'<input type="hidden" name="strategy" value="{e(sid)}"><input type="hidden" name="path" value="{e(p)}">'
-                     f'<label>{e(support_labels.label(sid, p))}<input name="value" type="number" min="0" max="1000" value="{e(_val(cur)) if cur is not None else ""}"></label>'
-                     '<button class="btn">Change</button></form>')
-        rows = _flat(cfg)
-        trs = "".join(f'<tr><td>{e(support_labels.label(sid, k))}<div class="muted small">{e(k)}</div></td><td>{e(show(v))}</td></tr>'
-                      for k, v in rows)
-        out += (f'<div class="box mt"><h4>{e(sid)}{(" · " + e(name)) if name else ""} <span class="muted">mode {e(mode)}</span></h4>'
-                f'<div class="pad"><div class="sedit">{edit}</div>'
-                f'<details class="hist" data-k="all:{e(sid)}"><summary>All settings ({len(rows)})</summary><div class="tbl"><table>'
-                f'<tr><th>Setting <span class="muted">(as named in the app · in the file)</span></th><th>Value</th></tr>{trs}</table></div></details></div></div>')
+        out += _mirror(sid, cfg, csrf, save_act, mode_key, modes)
     if hidden:
         out += (f'<p class="muted small">{len(hidden)} other strategy file{"s" if len(hidden) != 1 else ""} on the machine '
                 f'{"are" if len(hidden) != 1 else "is"} not in this licence and {"are" if len(hidden) != 1 else "is"} not shown: '
                 f'{e(", ".join(sorted(hidden)))}.</p>')
+
+    def show(v: Any) -> str:
+        return ("ON" if v else "OFF") if isinstance(v, bool) else _val(v)
     extra = ""
     if d.get("app_settings"):
         rows = _flat(d["app_settings"])
@@ -948,9 +1043,10 @@ def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]]
                   + "".join(f'<tr><td class="muted">{e(k)}</td><td>{e(show(v))}</td></tr>' for k, v in _flat(ent)) + "</table></div></details>")
     if extra:
         out += f'<div class="box mt"><h4>MACHINE</h4><div class="pad">{extra}</div></div>'
-    out += ('<p class="muted small">Lots are clamped to the licence cap on the machine (5 for standard users). A LIVE mode needs the '
-            'confirm box and a licence with live trading. Every change is audited, backed up on the machine, and shown to the user '
-            'in a banner naming you.</p>')
+    out += ('<p class="muted small">Save changes sends only the fields you changed, one change at a time, each audited, backed up on the '
+            'machine and shown to the user in a banner naming you. Lots are clamped to the licence cap on the machine; a LIVE mode needs the '
+            'confirm box and a licence with live trading. A machine on an app older than 12.0.72 accepts the mode, lots and the trading '
+            'switch only.</p>')
     return out
 
 

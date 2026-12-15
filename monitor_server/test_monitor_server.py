@@ -1447,12 +1447,12 @@ for q in pend111c:
 s111c = admin.get("/machine/KEY-RAVI/support?tab=settings").text
 pend111d = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
 check("TC-MONSRV-0111 Settings tab: opening it reads the machine's settings by itself ('Reading the settings…'); the answer "
-      "shows one card per strategy with its codename, the mode as a drop-down and each allow-listed lots field as a number box "
-      "with Change, the rest folded under 'All settings'; the global trading switch with Turn off; a fresh copy is not re-read; "
+      "shows one card per strategy with its codename, laid out as the app's Settings page (SUPPORT_MIRROR_20261215: mode drop-down, "
+      "lots box, the rest under 'Other settings in the file'); the global trading switch with Turn off; a fresh copy is not re-read; "
       "a change goes out as a set request and lands on the Settings tab, and after its answer the settings are read again",
       "Reading the settings" in s111 and len(auto) == 1 and auto[0]["by"] == "anbu"
-      and "VET_V1 · Velvet" in s111b and '<option value="PAPER" selected>' in s111b and 'name="path" value="quantity.lots"' in s111b
-      and 'value="2"' in s111b and "All settings (4)" in s111b and "Trading switch" in s111b and "Turn off" in s111b
+      and "VET_V1 · Velvet" in s111b and '<option value="PAPER" selected>' in s111b and 'name="f.quantity.lots" value="2"' in s111b
+      and 'data-k="all:VET_V1"' in s111b and "Trading switch" in s111b and "Turn off" in s111b
       and "App settings (1)" in s111b and not [q for q in pend111b if q["kind"] == "settings"]
       and chg.status_code == 303 and chg.headers["location"].endswith("tab=settings")
       and [q["kind"] for q in pend111c] == ["set"] and "2 → <b>3</b>" in s111c
@@ -1480,8 +1480,8 @@ check("TC-MONSRV-0114 the Settings tab shows only the strategies the licence nam
 check("TC-MONSRV-0115 settings are named as in the app's Settings page (cut_neg_mtm_eod → 'At EOD, Daily', s1.main.lots → "
       "'Spread 1 · main leg · Lots'), a name the app has no label for is spelled out ('Exits · Stop loss'), the file key is "
       "shown small under it, and a yes/no shows as ON / OFF; the table comes from scripts/gen_support_labels.py and is current",
-      "At EOD, Daily" in s114 and "Spread 1 · main leg · Lots" in s114 and "Exits · Stop loss" in s114
-      and '<div class="muted small">cut_neg_mtm_eod</div></td><td>OFF</td>' in s114
+      "At EOD, Daily" in s114 and 'class="mtitle">Legs (sell = monitored · hedge = follows)<' in s114 and "Exits · Stop loss" in s114
+      and 'name="f.cut_neg_mtm_eod"' in s114 and '<option value="false" selected>Carry all overnight</option>' in s114
       and _sp.run([sys.executable, os.path.join(HERE, "..", "scripts", "gen_support_labels.py"), "--check"],
                   capture_output=True, text=True).returncode == 0, None)
 
@@ -1489,7 +1489,7 @@ js116 = admin.get(re.search(r'src="(/static/app\.js[^"]*)"', s114).group(1)).tex
 check("TC-MONSRV-0116 the live refresh keeps every opened section open (details keyed by data-k, re-opened after each render) "
       "and holds off while a drop-down (Day, Show, Lines, Mode, the machine picker) is away from its default — so 'All "
       "settings' no longer folds while you read it and Day no longer jumps back to Today",
-      'data-k="all:VET_V1"' in s114 and 'class="inline sfield keep"' in s114 and 'class="inline switch keep"' in s114
+      'data-k="all:VET_V1"' in s114 and 'class="mir keep"' in s114
       and "details[open][data-k]" in js116 and "el.open=true" in js116 and ".keep select" in js116
       and "defaultSelected" in js116, None)
 
@@ -1523,6 +1523,55 @@ check("TC-MONSRV-0118 the Logs form keeps the last read as its defaults (day, er
       q118.status_code == 303 and f'<option value="{yday}" selected>' in l118 and '<option value="errors" selected>' in l118
       and 'name="grep" value="VET"' in l118 and 'name="from" type="time" step="60" value="09:15"' in l118
       and 'name="to" type="time" step="60" value="09:30"' in l118 and '<option value="1000" selected>' in l118, None)
+
+# ── SUPPORT_MIRROR_20261215 (TD-224): the Settings tab mirrors the app's Settings page; every field editable, one Save per strategy ──
+admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "settings"})   # Read again; the answer carries an Ionic too
+_leg = lambda i, a, o: {"id": f"L{i}", "action": a, "opt_type": o, "lots": 10, "premium_max": 60, "sl_val": 100, "sl_mode": "pct", "tp_val": 50, "tp_mode": "pct"}
+sdata2 = dict(sdata, entitlements={"max_lots": 50, "live_trading": True, "strategies": ["VET_V1", "TMA_V2", "IC_V4"]},
+              strategies=dict(sdata["strategies"], IC_V4={"trade_execution_mode": "PAPER", "entry_time": "09:18", "exit_mode": "NEXT_OPEN",
+                                                          "legs": [_leg(1, "SELL", "CE"), _leg(2, "SELL", "PE"), _leg(3, "BUY", "CE"), _leg(4, "BUY", "PE")]}))
+for q in [q for q in (ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []) if q["kind"] == "settings"]:
+    ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": sdata2}])
+s119 = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+ic119 = s119[s119.index('name="strategy" value="IC_V4"'):]   # the Ionic card and what follows it
+check("TC-MONSRV-0119 the Settings tab lays a strategy out as the app's Settings page does: the same groups in order (Execution, "
+      "Adjustment…, Legs…, Sizing & Ops), the same labels and helper texts, a legs table with sides, every value filled in; the "
+      "schema is generated from Settings.jsx and is current",
+      ic119.index('class="mtitle">Execution<') < ic119.index('class="mtitle">Adjustment (on short stop exit)<') < ic119.index('class="mtitle">Legs (L1/L2 short')
+      < ic119.index('class="mtitle">Sizing &amp; Ops<')
+      and "<b>Entry Time</b>" in s119 and "Strikes picked + all 4 legs entered at this instant (IST). One entry/day." in s119
+      and '<td class="sell">S·CE</td>' in s119 and 'name="f.legs.0.lots" value="10"' in s119 and "<th>Prem ≤ ₹</th>" in s119
+      and 'name="f.entry_time" value="09:18"' in s119 and '<option value="NEXT_OPEN" selected>' in s119 and 'class="mir keep"' in s119
+      and _sp.run([sys.executable, os.path.join(HERE, "..", "scripts", "gen_support_schema.py"), "--check"],
+                  capture_output=True, text=True).returncode == 0, None)
+
+sv120 = admin.post("/machine/KEY-RAVI/support/save", data={"csrf": sup_csrf, "strategy": "VET_V1", "f.trade_execution_mode": "PAPER",
+                                                           "t.trade_execution_mode": "str", "f.quantity.lots": "2", "t.quantity.lots": "int",
+                                                           "f.exits.sl": "120", "t.exits.sl": "int", "f.eod_square": "true", "t.eod_square": "bool",
+                                                           "f.dte_lot_mult": '{"0": 0, "4+": 2}', "t.dte_lot_mult": "json"})
+pend120 = [q for q in (ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []) if q["kind"] == "set"]
+args120 = sorted(((q["args"]["path"], q["args"]["value"], q["args"].get("vtype")) for q in pend120))
+check("TC-MONSRV-0120 Save changes sends only what differs from the machine's last answer, one typed set request per field "
+      "(unchanged mode and lots are not sent; a number, a new yes/no and a DTE table as JSON are)",
+      sv120.status_code == 303 and args120 == [("dte_lot_mult", {"0": 0, "4+": 2}, "json"), ("eod_square", True, "bool"), ("exits.sl", 120, "int")],
+      (sv120.status_code, args120))
+for q in pend120:
+    ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": {"setting": f"VET_V1.{q['args']['path']}", "before": None, "after": q["args"]["value"]}}])
+s120 = admin.get("/machine/KEY-RAVI/support?tab=settings").text
+pend120b = [q for q in (ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []) if q["kind"] == "settings"]
+for q in pend120b:
+    ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": sdata}])
+check("TC-MONSRV-0121 after the machine confirms, the changes are listed on the Settings tab and the settings are read again",
+      "VET_V1.exits.sl" in s120 and "VET_V1.eod_square" in s120 and "VET_V1.dte_lot_mult" in s120 and "reading the settings again" in s120
+      and len(pend120b) == 1, len(pend120b))
+
+sv122 = admin.post("/machine/KEY-RAVI/support/save", data={"csrf": sup_csrf, "strategy": "VET_V1", "f.quantity.lots": "2", "t.quantity.lots": "int"})
+sv122b = admin.post("/machine/KEY-RAVI/support/save", data={"csrf": sup_csrf, "strategy": "VET_V1", "f.trade_execution_mode": "LIVE", "t.trade_execution_mode": "str"})
+sv122c = viewer.post("/machine/KEY-RAVI/support/save", data={"csrf": v_csrf, "strategy": "VET_V1", "f.quantity.lots": "3", "t.quantity.lots": "int"})
+check("TC-MONSRV-0122 Save with nothing changed says so (400); a LIVE mode without the confirm box is refused with the reason; "
+      "a viewer cannot save (403)",
+      sv122.status_code == 400 and "Nothing changed." in sv122.text and sv122b.status_code == 400 and "confirmation box" in sv122b.text
+      and sv122c.status_code == 403, (sv122.status_code, sv122b.status_code, sv122c.status_code))
 
 
 uv.should_exit = True

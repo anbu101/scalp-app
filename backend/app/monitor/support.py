@@ -482,15 +482,66 @@ def do_set(args: Dict[str, Any], by: str) -> Dict[str, Any]:
         clamped = v2 != n
         new_value = v2
     else:
-        raise ValueError(f"{path!r} is not an allow-listed setting for {strategy}: "
-                         f"{MODE_KEY} or one of {', '.join(_lots_paths(strategy)) or '(no lots paths)'}")
+        # ── SUPPORT_MIRROR_20261215 ── any other setting of the strategy file, typed as the file has it (the
+        # portal's Settings tab mirrors the app's page); a key the file does not have needs vtype to be created.
+        if SECRET_KEY_RE.search(path):
+            raise ValueError(f"{path!r} is not a setting support may change")
+        cur = _path_get(cfg, path)
+        vt = str(args.get("vtype") or "")
+        if cur is None and vt not in VTYPES:
+            raise ValueError(f"{path!r} is not a setting of {strategy} (its file has no such key); the allow-listed quick paths "
+                             f"are {MODE_KEY}, {', '.join(_lots_paths(strategy)) or '(no lots paths)'} and global.trade_on")
+        new_value = _coerce_setting(cur, vt, value)
     before = _path_get(cfg, path)
     bak = _backup(_get_strategy_path(strategy))
     _path_set(cfg, path, new_value)
+    if strategy == "VET_V1" and path == "hedge_max_premium":   # the app's page keeps the wing flag in step with the price
+        cfg["hedge_enabled"] = bool(float(new_value or 0) > 0)
     save_strategy_config(strategy, cfg)
     text = f"{strategy} {path}: {before!r} → {new_value!r}" + (" (clamped to the licence cap)" if clamped else "")
     _announce(text, by)
     return {"setting": f"{strategy}.{path}", "before": before, "after": new_value, "clamped": clamped, "backup": bak}
+
+
+VTYPES = ("bool", "int", "float", "str", "json")
+
+
+def _coerce_setting(cur: Any, vt: str, value: Any) -> Any:
+    """── SUPPORT_MIRROR_20261215 ── the value a support change carries, typed as the file has the key (or as vtype
+    says for a new key); ValueError says what is wrong. A whole number stays int; a fraction on an int key is kept
+    as a number, as the app's own Settings page would save it."""
+    kind = vt or ("bool" if isinstance(cur, bool) else "int" if isinstance(cur, int) else "float" if isinstance(cur, float)
+                  else "json" if isinstance(cur, (dict, list)) else "str")
+    if kind == "bool":
+        if isinstance(value, bool):
+            return value
+        s = str(value).strip().lower()
+        if s in ("true", "on", "1", "yes"):
+            return True
+        if s in ("false", "off", "0", "no"):
+            return False
+        raise ValueError(f"{'must be true or false'}")
+    if kind in ("int", "float"):
+        if isinstance(value, bool):
+            raise ValueError("must be a number")
+        try:
+            f = float(value)
+        except (TypeError, ValueError):
+            raise ValueError("must be a number")
+        return int(f) if f == int(f) else f
+    if kind == "json":
+        v = value
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except ValueError:
+                raise ValueError("must be JSON")
+        if not isinstance(v, (dict, list)):
+            raise ValueError("must be a list or an object")
+        if isinstance(cur, (dict, list)) and type(v) is not type(cur):
+            raise ValueError(f"must stay a {type(cur).__name__}")
+        return v
+    return str(value if value is not None else "")[:400]
 
 
 def _announce(text: str, by: str) -> None:

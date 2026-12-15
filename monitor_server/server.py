@@ -45,6 +45,7 @@ import csv
 import io
 import os
 import secrets
+import json   # ── SUPPORT_MIRROR_20261215 ──
 import time
 from datetime import datetime, timedelta   # ── SUPPORT_UX_20261215 ──
 from typing import Optional
@@ -544,16 +545,16 @@ def _support_machine(request: Request, key: str):
 
 
 def _settings_auto_ask(u: dict, d: dict, now: float, ask: bool = True):
-    """── SUPPORT_UX3_20261215 ── (the newest settings answer to show, the newest change result, a fresh read on its way?)
-    The machine is asked only when there is no answer at all, the last one expired a while ago, or a change landed
-    after it — never on a timer, so the page being read stays put (DEF-169); Read again asks any time."""
+    """── SUPPORT_UX3 / SUPPORT_MIRROR_20261215 ── (the settings answer to show, the changes since it, a fresh read on
+    its way?). The machine is asked only when there is no answer at all, the last one expired a while ago, or a change
+    landed after it — never on a timer; Read again asks any time."""
     rows = [r for r in support.listing(d["key"], ["settings"], limit=8) if not (r.get("args") or {}).get("strategy")]
     pending = next((r for r in rows if r["status"] == "pending"), None)
     done = next((r for r in rows if r["status"] == "done"), None)
-    sets = support.listing(d["key"], ["set"], limit=1)
-    setres = sets[0] if sets else None
-    stale = done is None or bool(setres and setres["status"] == "done"
-                                 and float(setres.get("result_at") or 0) > float(done.get("result_at") or 0))
+    since = float(done.get("result_at") or 0) if done else 0.0
+    sets = [r for r in support.listing(d["key"], ["set"], limit=12)
+            if r["status"] == "pending" or float(r.get("created") or 0) > since or (not done and now - float(r.get("created") or 0) < 600)]
+    stale = done is None or any(r["status"] == "done" and float(r.get("result_at") or 0) > since for r in sets)
     expired_lately = bool(rows and rows[0]["status"] == "expired" and now - float(rows[0].get("created") or 0) < 1200)
     if (stale and pending is None and not expired_lately and ask and u["role"] == "admin"
             and int(d.get("support_on", 1) if d.get("support_on") is not None else 1)):
@@ -562,11 +563,95 @@ def _settings_auto_ask(u: dict, d: dict, now: float, ask: bool = True):
             store.audit(u["username"], "support_ask", f"{d['key']} {pending['summary']} (auto)")
         except ValueError:
             pass
-    if setres and setres["status"] == "done" and now - float(setres.get("result_at") or 0) > 600:
-        setres = None   # an old change is history, not news
     if done is not None:
-        return done, setres, pending is not None
-    return pending or (rows[0] if rows else None), setres, False
+        return done, sets, pending is not None
+    return pending or (rows[0] if rows else None), sets, False
+
+
+VTYPES = ("bool", "int", "float", "str", "json")
+
+
+def _coerce(vt: str, raw: str):
+    """A form value → the typed value a set request carries (ValueError says what is wrong)."""
+    s = str(raw if raw is not None else "").strip()
+    if vt == "bool":
+        if s.lower() in ("true", "on", "1", "yes"):
+            return True
+        if s.lower() in ("false", "off", "0", "no", ""):
+            return False
+        raise ValueError("must be on or off")
+    if vt in ("int", "float"):
+        try:
+            f = float(s)
+        except ValueError:
+            raise ValueError("must be a number")
+        return int(f) if vt == "int" and f == int(f) else f
+    if vt == "json":
+        try:
+            v = json.loads(s) if s else None
+        except ValueError:
+            raise ValueError("must be JSON, e.g. {\"0\": 0, \"4+\": -3}")
+        if not isinstance(v, (dict, list)):
+            raise ValueError("must be a JSON list or object")
+        return v
+    return s
+
+
+def _same(cur, val) -> bool:
+    if cur is None:
+        return val in ("", None)
+    if isinstance(cur, bool) or isinstance(val, bool):
+        return cur is val
+    if isinstance(cur, (int, float)) and isinstance(val, (int, float)):
+        return float(cur) == float(val)
+    return cur == val
+
+
+@app.post("/machine/{key}/support/save")
+async def machine_support_save(request: Request, key: str):
+    """── SUPPORT_MIRROR_20261215 ── one Save on a mirrored strategy page: every field that differs from the machine's
+    last answer becomes a set request (typed as the file has it); unchanged fields are not sent."""
+    u, d, bad = _support_machine(request, key)
+    if bad is not None:
+        return bad
+    f = await _form(request)
+    if not _csrf_ok(u, f):
+        return HTMLResponse("Form expired — go back and reload.", status_code=403)
+    if u["role"] != "admin":
+        return _support_page(request, u, d, "health", error="Admins only.", status=403, auto=False)
+    sid = str(f.get("strategy") or "").strip().upper()
+    now = time.time()
+    done, _sets, _r = _settings_auto_ask(u, d, now, ask=False)
+    data = ((done or {}).get("result") or {}).get("data") or {}
+    cfg = (data.get("strategies") or {}).get(sid) if done and done.get("status") == "done" else None
+    if not isinstance(cfg, dict):
+        return _support_page(request, u, d, "settings", error="Read the settings first (Read again), then save.", status=400, auto=False)
+    confirm = f.get("confirm") in ("1", "on", "true")
+    made, errors = [], []
+    for k, raw in f.items():
+        if not k.startswith("f."):
+            continue
+        path = k[2:]
+        vt = str(f.get("t." + path) or "str")
+        try:
+            val = _coerce(vt if vt in VTYPES else "str", raw)
+        except ValueError as ex:
+            errors.append(f"{path}: {ex}")
+            continue
+        if _same(pages._pget(cfg, path), val):
+            continue
+        try:
+            row = support.create(d["key"], "set", {"strategy": sid, "path": path, "value": val, "vtype": vt, "confirm": confirm},
+                                 u["username"], via="portal")
+            store.audit(u["username"], "support_ask", f"{d['key']} {row['summary']}", client_ip(request))
+            made.append(path)
+        except ValueError as ex:
+            errors.append(f"{path}: {ex}")
+    if errors:
+        return _support_page(request, u, d, "settings", error="; ".join(errors)[:600], status=400, auto=False)
+    if not made:
+        return _support_page(request, u, d, "settings", error="Nothing changed.", status=400, auto=False)
+    return RedirectResponse(f"/machine/{key}/support?tab=settings", status_code=303)
 
 
 def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "", new_token: str = "", status: int = 200,

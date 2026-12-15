@@ -134,11 +134,11 @@ f3 = json.loads((APP / "strategies" / "VET_V1.json").read_text())
 check("TC-SUP-0012 set mode: LIVE needs confirm:true even with the entitlement; OFF / PAPER do not",
       r1["ok"] is False and "confirm" in r1["error"] and r2["ok"] and f["trade_execution_mode"] == "LIVE"
       and r3["ok"] and f3["trade_execution_mode"] == "OFF", (r1, r2, r3))
-r1 = ask("set", {"strategy": "VET_V1", "path": "sl", "value": 1})
+r1 = ask("set", {"strategy": "VET_V1", "path": "nope_key", "value": 1})   # SUPPORT_MIRROR_20261215: any key the file has is settable
 r2 = ask("set", {"strategy": "VET_V1", "path": "quantity.lots", "value": "many"})
 r3 = ask("set", {"strategy": "NOPE_V9", "path": "quantity.lots", "value": 1})
 f = json.loads((APP / "strategies" / "VET_V1.json").read_text())
-check("TC-SUP-0013 set: a path outside the allow-list, a non-number, or an unknown strategy is refused; nothing saved",
+check("TC-SUP-0013 set: a key the file does not have, a non-number for lots, or an unknown strategy is refused; nothing saved",
       all(x["ok"] is False for x in (r1, r2, r3)) and "allow-listed" in r1["error"] and f["sl"] == 30, (r1, r2, r3))
 r = ask("set", {"path": "global.trade_on", "value": False})
 g = json.loads((APP / "global_config.json").read_text())
@@ -265,6 +265,35 @@ s1 = SRt.support_status()
 check("TC-SUP-0023 /api/support: status shows the switch and notices; the switch toggles (bad body → 400); dismiss clears",
       s0["enabled"] is True and len(s0["notices"]) >= 1 and off == (200, {"ok": True, "enabled": False}) and bad[0] == 400
       and on[1]["enabled"] is True and dis["ok"] and s1["notices"] == [] and support.enabled() is True, (s0, off, bad, on, s1))
+
+# ── SUPPORT_MIRROR_20261215 (TD-224) ── any setting of the strategy file, typed as the file has it ──
+(APP / "strategies" / "VET_V1.json").write_text(json.dumps(
+    {"quantity": {"lots": 2}, "trade_execution_mode": "PAPER", "sl": 30, "entry_cutoff": "14:30", "eod_square": False,
+     "hedge_max_premium": 4, "hedge_enabled": True, "atm_offset_by_dte": {"0": 0, "4+": -3}, "telegram_bot_token": "T-SECRET"}))
+m1 = ask("set", {"strategy": "VET_V1", "path": "entry_cutoff", "value": "15:00"})
+m2 = ask("set", {"strategy": "VET_V1", "path": "sl", "value": "45"})
+m3 = ask("set", {"strategy": "VET_V1", "path": "eod_square", "value": "true", "vtype": "bool"})
+m4 = ask("set", {"strategy": "VET_V1", "path": "sl", "value": "lots"})
+fm = json.loads((APP / "strategies" / "VET_V1.json").read_text())
+check("TC-SUP-0024 set: any key of the strategy file, typed as the file has it — a time string stays text, '45' on a number "
+      "becomes 45, 'true' on a yes/no becomes true; a word on a number is refused and nothing is saved",
+      m1["ok"] and fm["entry_cutoff"] == "15:00" and m2["ok"] and fm["sl"] == 45 and m3["ok"] and fm["eod_square"] is True
+      and m4["ok"] is False and "number" in m4["error"] and m2["data"]["before"] == 30, (m1, m2, m3, m4))
+n1 = ask("set", {"strategy": "VET_V1", "path": "brand_new", "value": "7"})
+n2 = ask("set", {"strategy": "VET_V1", "path": "brand_new", "value": "7", "vtype": "int"})
+n3 = ask("set", {"strategy": "VET_V1", "path": "telegram_bot_token", "value": "x"})
+n4 = ask("set", {"strategy": "VET_V1", "path": "atm_offset_by_dte", "value": "{\"0\": 0, \"4+\": -2}", "vtype": "json"})
+fm = json.loads((APP / "strategies" / "VET_V1.json").read_text())
+check("TC-SUP-0025 set: a key the file does not have is refused unless vtype says what to create; a secret-looking key is "
+      "refused; a JSON object replaces a nested object",
+      n1["ok"] is False and "no such key" in n1["error"] and n2["ok"] and fm["brand_new"] == 7 and n3["ok"] is False
+      and fm["telegram_bot_token"] == "T-SECRET" and n4["ok"] and fm["atm_offset_by_dte"] == {"0": 0, "4+": -2}, (n1, n2, n3, n4))
+h1 = ask("set", {"strategy": "VET_V1", "path": "hedge_max_premium", "value": "0"})
+f1 = json.loads((APP / "strategies" / "VET_V1.json").read_text())
+h2 = ask("set", {"strategy": "VET_V1", "path": "hedge_max_premium", "value": "4.5"})
+f2 = json.loads((APP / "strategies" / "VET_V1.json").read_text())
+check("TC-SUP-0026 set: Velvet's wing price keeps the wing flag in step, as the app's page does (0 → wing off, 4.5 → on)",
+      h1["ok"] and f1["hedge_enabled"] is False and h2["ok"] and f2["hedge_max_premium"] == 4.5 and f2["hedge_enabled"] is True, (h1, h2))
 
 print()
 if FAILS:
