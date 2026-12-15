@@ -2359,7 +2359,7 @@ function AdminSettings() {
                   exits in the same minute. Both legs must be sized — the spread is
                   all-or-nothing. Stop/target 0 disables that level.
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "72px 1fr 1fr 1fr 1fr", gap: 6, alignItems: "center", fontSize: 11 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "72px minmax(64px, 1fr) minmax(64px, 1fr) minmax(126px, 1fr) minmax(126px, 1fr)", gap: 6, alignItems: "center", fontSize: 11, overflowX: "auto", paddingBottom: 2 /* ── PHONE_FIT_20261215 ── */ }}>
                   <span style={{ color: colors.text.muted }}>Leg</span>
                   <span style={{ color: colors.text.muted }}>Lots</span>
                   <span style={{ color: colors.text.muted }}>Prem ≤ ₹</span>
@@ -2870,7 +2870,7 @@ function AdminSettings() {
                   exits in the same minute. Both legs must be sized — the spread is
                   all-or-nothing. Stop/target 0 disables that level.
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "72px 1fr 1fr 1fr 1fr", gap: 6, alignItems: "center", fontSize: 11 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "72px minmax(64px, 1fr) minmax(64px, 1fr) minmax(126px, 1fr) minmax(126px, 1fr)", gap: 6, alignItems: "center", fontSize: 11, overflowX: "auto", paddingBottom: 2 /* ── PHONE_FIT_20261215 ── */ }}>
                   <span style={{ color: colors.text.muted }}>Leg</span>
                   <span style={{ color: colors.text.muted }}>Lots</span>
                   <span style={{ color: colors.text.muted }}>Prem ≤ ₹</span>
@@ -3359,7 +3359,7 @@ function AdminSettings() {
                   Move-To-Cost trigger: one short stopping out re-pins the other to its own
                   entry. Lots 0 disables a leg (0 on L3/L4 = pure short strangle).
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "56px 62px 1fr 1fr 1fr 1fr", gap: 6, alignItems: "center", fontSize: 11 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "56px 62px minmax(64px, 1fr) minmax(64px, 1fr) minmax(122px, 1fr) minmax(122px, 1fr)", gap: 6, alignItems: "center", fontSize: 11, overflowX: "auto", paddingBottom: 2 /* ── PHONE_FIT_20261215 ── */ }}>
                   <span style={{ color: colors.text.muted }}>Leg</span>
                   <span style={{ color: colors.text.muted }}>Side</span>
                   <span style={{ color: colors.text.muted }}>Lots</span>

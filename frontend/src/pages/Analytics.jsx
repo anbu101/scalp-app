@@ -1789,7 +1789,7 @@ export default function Analytics() {
         display: "flex", flexDirection: "column", gap: 12,
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-          <div style={{ display: "flex", gap: 2, background: C.bg, padding: 3, borderRadius: 7, border: `1px solid ${C.borderDim}` }}>
+          <div style={{ display: "flex", gap: 2, background: C.bg, padding: 3, borderRadius: 7, border: `1px solid ${C.borderDim}`, maxWidth: "100%", overflowX: "auto" /* ── PHONE_FIT_20261215 ── */ }}>
             {[
               ["today",     "Today"],
               ["yesterday", "Yesterday"],
@@ -1923,7 +1923,7 @@ export default function Analytics() {
           <div style={{
             display: "flex", gap: 4, marginBottom: 14,
             background: C.bgCard, padding: 4, borderRadius: 8,
-            border: `1px solid ${C.border}`, width: "fit-content",
+            border: `1px solid ${C.border}`, width: "fit-content", maxWidth: "100%", overflowX: "auto",   /* ── PHONE_FIT_20261215 ── */
           }}>
             {[
               ["trades",    `📋 Trades (${closedCountDisplay})${openCountDisplay ? ` · ${openCountDisplay} open` : ""}`],

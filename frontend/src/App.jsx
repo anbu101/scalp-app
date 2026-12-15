@@ -412,7 +412,7 @@ const navItems = [
 function MobileNotificationBell() {
   return (
     <div style={{
-      position: "fixed",
+      position: "absolute",   // ── PHONE_FIT_20261215 ── scrolls away with the page header instead of covering cards
       top: "calc(8px + env(safe-area-inset-top))",
       right: 10,
       zIndex: 201,
