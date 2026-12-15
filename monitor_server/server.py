@@ -71,6 +71,7 @@ import debug_link   # ── DEBUG_LINK_20261215 ──
 import health    # ── LOG_AGENT_20261215 ──
 import tg_commands   # ── TG_COMMANDS_20261215 ──
 import watcher   # ── FLEET_WATCH_20261127 ──
+import day_analytics   # ── FLEET_LEDGER_20261215 ──
 
 MAX_BODY = 4_000_000   # ── SUPPORT_DOOR_20261214 ── was 2 MB: a support answer rides along with the snapshot
 MAX_EVENTS = 500
@@ -163,9 +164,12 @@ async def ingest(request: Request):
     res = store.store_events(lic["key"], epoch, events[:MAX_EVENTS], now)
     if isinstance(body.get("snapshot"), dict):
         store.store_snapshot(lic["key"], body["snapshot"], now)
+    led = store.store_ledger(lic["key"], body["ledger"], now) if isinstance(body.get("ledger"), list) else None   # ── FLEET_LEDGER_20261215 ──
     if res["new"]:
         relay.submit(dev, res["new"])
     out = {"ok": True, "acked": res["acked"], "enabled": bool(dev.get("enabled", 1))}
+    if led is not None:
+        out["ledger_acked"] = led   # ── FLEET_LEDGER_20261215 ── the machine marks that many rows sent
     # ── SUPPORT_DOOR_20261214 ── the machine's switch state and its answers come in; waiting requests go out
     try:
         if isinstance(body.get("support_on"), bool) and bool(dev.get("support_on", 1)) != body["support_on"]:
@@ -1047,9 +1051,16 @@ def day_summary(request: Request, day: str = ""):
         # ── FLEET_DAY_ANALYTICS_20261215 ── (TD-242) ?view= an analytics tab; the trade legs are read only for those tabs
         view = q.get("view", "summary")[:20]
         legs = store.legs(d_from, d_to, pick, None, limit=50000) if view not in ("", "summary") else None
-        return pages.day_range_page(u, devs, only(store.day_summaries_between(d_from, d_to)),
+        sums = only(store.day_summaries_between(d_from, d_to))
+        an = None   # ── FLEET_LEDGER_20261215 ── (TD-244) a machine that sends its ledger: the analytics read it, as its Analytics page
+        if legs is not None:
+            cov = store.ledger_devices()
+            a_s, a_l = day_analytics.merge(sums, legs, store.ledger_between(d_from, d_to, pick), cov)
+            an = (a_s, a_l, cov)
+        return pages.day_range_page(u, devs, sums,
                                     only_c(store.event_counts(d_from, d_to)), d_from, d_to, badge=_badge(),
-                                    partial=_partial(request), live=d_to == today, picked=pick, legs=legs, view=view)
+                                    partial=_partial(request), live=d_to == today, picked=pick, legs=legs, view=view,
+                                    an=an)
     day = d_from
     return pages.day_page(u, devs, only(store.day_summaries(day)), only_c(store.event_counts(day)), day,
                           badge=_badge(), partial=_partial(request), live=day == today, picked=pick)

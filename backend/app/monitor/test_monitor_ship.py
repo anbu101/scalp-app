@@ -1,6 +1,7 @@
 # backend/app/monitor/test_monitor_ship.py — ── FLEET_MONITOR_20261127 ── (TD-110) TC-MON-0001…0027
 #                                           ── FLEET_OPEN_CADENCE_20261127 ── (TD-119) TC-MON-0028
 #                                           ── KITE_STATUS_PORTAL_20261127 ── (TD-112) TC-MON-0029…0030
+#                                           ── FLEET_LEDGER_20261215 ── (TD-244) TC-MON-0035…0036
 #
 # The app half of the Fleet Monitor: the outbox, the LIVE-only taps in
 # api/telegram_api.py, the snapshot, the shipper's cadence / ack / back-off,
@@ -502,6 +503,90 @@ check("TC-MON-0034 before 09:10 (snapshot every 5 min), a Kite login / logout / 
       and went.get("trade_ready") is True and quiet == shipper.TICK_S and len(sent34) == 4,
       (n_first, n_same, n_change, n_after, n_off, went, quiet, len(sent34)))
 
+
+# ── FLEET_LEDGER_20261215 ── (TD-244) the trade ledger: every closed LIVE leg, as Analytics reads it, sent to the Fleet Monitor
+from app.monitor import ledger  # noqa: E402
+hist = [{"trade_id": "vet_trades:7", "strategy_id": "VET_V1", "tradingsymbol": "NIFTY25DEC24000CE", "state": "CLOSED",
+         "trade_direction": "SHORT", "qty": 75, "entry_price": 100.0, "exit_price": 80.0, "pnl_value": 1500.0,
+         "total_charges": 61.234, "net_pnl": 1438.77, "charges_est": False, "entry_time": 1765000000,
+         "exit_time": 1765090000, "exit_reason": "TP", "group_id": "G1"},
+        {"trade_id": "T9", "strategy_id": "IC_V4", "symbol": "X", "state": "CLOSED", "qty": 65, "entry_price": 10,
+         "exit_price": 12, "pnl_value": 130.0, "entry_time": 1765000100, "exit_time": 1765000200},
+        {"trade_id": "T10", "strategy_id": "IC_V4", "state": "OPEN", "entry_time": 1765000300, "pnl_value": None},
+        {"trade_id": None, "id": 4, "strategy_id": "BB_V1", "state": "CLOSED", "pnl_value": -20.0, "entry_time": 1765000400}]
+r0 = ledger.row_of(hist[0])
+mapped = [ledger.row_of(h) for h in hist]
+reads = [0]
+book = [list(m for m in mapped if m)]
+
+
+def reader35():
+    reads[0] += 1
+    return [dict(r) for r in book[0]]
+
+
+L = ledger.Ledger(reader=reader35)
+t1 = L.take(1000.0)
+L.acked(t1)
+t2 = L.take(1010.0)                      # sent, scan not due: nothing, no read
+book[0][1] = dict(book[0][1], exit_price=12.5, gross=162.5)
+t3 = L.take(1010.0 + ledger.SCAN_S)      # next scan: only the changed row
+L.refused(1400.0)
+t4 = L.take(1401.0)                      # refused: not again before the next scan
+import inspect as _insp  # noqa: E402
+src35 = _insp.getsource(ledger.read_all)
+check("TC-MON-0035 the ledger is every closed LIVE leg as the app's Analytics page reads it (/trades/history: "
+      "_query_trades + _with_charges): gross, charges, net, times, reason, group; open rows skipped; a row without a "
+      "trade id gets one; after the droplet acks, only new or changed rows go, at the next 5-min scan; a refused batch "
+      "waits for the next scan (TD-244)",
+      r0["trade_id"] == "vet_trades:7" and r0["gross"] == 1500.0 and r0["charges"] == 61.23 and r0["net"] == 1438.77
+      and r0["direction"] == "SHORT" and r0["entry_ts"] == 1765000000 and r0["exit_ts"] == 1765090000
+      and r0["reason"] == "TP" and r0["group_id"] == "G1" and r0["symbol"] == "NIFTY25DEC24000CE"
+      and mapped[1]["net"] == 130.0 and mapped[1]["charges"] is None and mapped[2] is None
+      and mapped[3]["trade_id"] == "BB_V1:4:1765000400"
+      and len(t1) == 3 and t2 == [] and [r["trade_id"] for r in t3] == ["T9"] and t4 == [] and reads[0] == 2
+      and "_query_trades" in src35 and "_with_charges" in src35,
+      (r0, mapped, t1, t2, t3, t4, reads))
+
+big = [{"trade_id": f"L{i}", "strategy_id": "TMA_V2", "net": float(i)} for i in range(350)]
+posts36 = []
+mode36 = ["ack"]
+
+
+def poster36(body):
+    posts36.append(body)
+    n = len(body.get("ledger") or [])
+    return R(200, {"ok": True, "acked": None, "enabled": True, **({"ledger_acked": n} if mode36[0] == "ack" else {})})
+
+
+clk36 = [datetime(2026, 12, 13, 20, 0, tzinfo=timezone(timedelta(hours=5, minutes=30))).timestamp()]
+sh36 = shipper.Shipper(clock=lambda: clk36[0], poster=poster36, ident=lambda: dict(ident), broker=lambda now: None,
+                       snap=lambda: {"market_open": False, "totals": {}}, ledger=ledger.Ledger(reader=lambda: big))
+w1 = sh36.step()
+n1 = len(posts36[-1].get("ledger") or [])
+clk36[0] += w1
+w2 = sh36.step()
+n2 = len(posts36[-1].get("ledger") or [])
+np36 = len(posts36)
+clk36[0] += 5
+sh36.step()                                     # all acked, no scan due: no ledger in any POST
+quiet36 = all("ledger" not in b for b in posts36[np36:])
+old = shipper.Shipper(clock=lambda: clk36[0], poster=poster36, ident=lambda: dict(ident), broker=lambda now: None,
+                      snap=lambda: {"market_open": False, "totals": {}}, ledger=ledger.Ledger(reader=lambda: big[:5]))
+mode36[0] = "old"
+old.step()
+k = len(posts36)
+for _ in range(3):
+    clk36[0] += 5
+    old.step()
+again = sum(1 for b in posts36[k:] if b.get("ledger"))
+check("TC-MON-0036 the shipper sends the ledger with its normal POST: 300 rows, the rest 2 s later (inside the "
+      "droplet's 60 a minute), nothing more once all are acked; a droplet that does not answer ledger_acked (older "
+      "server) is not sent the rows again every tick (TD-244)",
+      n1 == 300 and w1 == 2.0 and n2 == 50 and w2 != 2.0 and quiet36 and again == 0
+      and shipper.Shipper().ledger.reader is None,
+      (n1, w1, n2, w2, quiet36, again))
+
 shutil.rmtree(TMP, ignore_errors=True)
-print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({34 - len(FAILS)}/34)")
+print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({36 - len(FAILS)}/36)")   # ── FLEET_LEDGER_20261215 ──
 sys.exit(1 if FAILS else 0)

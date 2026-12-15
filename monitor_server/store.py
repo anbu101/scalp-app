@@ -104,6 +104,11 @@ CREATE TABLE IF NOT EXISTS mtm_points (
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, username TEXT, action TEXT NOT NULL,
   detail TEXT, ip TEXT);
+-- ── FLEET_LEDGER_20261215 ── (TD-244) each machine's trade ledger: every closed LIVE leg, as its Analytics page reads it
+CREATE TABLE IF NOT EXISTS ledger (
+  device_key TEXT NOT NULL, trade_id TEXT NOT NULL, strategy_id TEXT, entry_ts INTEGER, exit_ts INTEGER,
+  entry_day TEXT, exit_day TEXT, data TEXT NOT NULL, updated_at REAL NOT NULL, PRIMARY KEY (device_key, trade_id));
+CREATE INDEX IF NOT EXISTS ledger_entry_day ON ledger (entry_day);
 """
 
 
@@ -523,6 +528,66 @@ def day_summaries_between(day_from: str, day_to: str) -> List[Dict[str, Any]]:
             r["totals"], r["rows"] = {}, []
         out.append(r)
     return out
+
+
+# ── FLEET_LEDGER_20261215 ── (TD-244) the machines' trade ledgers
+MAX_LEDGER = 1000
+LEDGER_NUM = ("qty", "entry_price", "exit_price", "gross", "charges", "net")
+LEDGER_STR = (("trade_id", 120), ("strategy_id", 40), ("symbol", 60), ("direction", 5), ("reason", 60), ("group_id", 80))
+
+
+def store_ledger(device_key: str, rows: Any, now: float) -> int:
+    """Keeps each row by machine + trade id (a resend replaces it). Returns how many rows were read, kept or
+    not (a malformed one is skipped, never asked for again): the machine marks that many sent."""
+    if not isinstance(rows, list):
+        return 0
+    rows = rows[:MAX_LEDGER]
+    with conn() as c:
+        for r in rows:
+            if not isinstance(r, dict) or not str(r.get("trade_id") or "").strip():
+                continue
+            x: Dict[str, Any] = {k: (str(r[k])[:n] if r.get(k) is not None else None) for k, n in LEDGER_STR}
+            for k in LEDGER_NUM:
+                try:
+                    x[k] = round(float(r[k]), 2) if r.get(k) is not None else None
+                except Exception:
+                    x[k] = None
+            ets, xts = None, None
+            try:
+                ets = int(float(r.get("entry_ts") or 0)) or None
+                xts = int(float(r.get("exit_ts") or 0)) or None
+            except Exception:
+                pass
+            x.update(entry_ts=ets, exit_ts=xts, charges_est=bool(r.get("charges_est")))
+            c.execute("INSERT OR REPLACE INTO ledger (device_key, trade_id, strategy_id, entry_ts, exit_ts, entry_day,"
+                      " exit_day, data, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                      (device_key, x["trade_id"], x["strategy_id"] or "", ets, xts, ist_day(ets or xts),
+                       ist_day(xts or ets), json.dumps(x, separators=(",", ":")), now))
+    return len(rows)
+
+
+def ledger_between(day_from: str, day_to: str, device_keys: Any = ()) -> List[Dict[str, Any]]:
+    """In-fleet machines' ledger rows ENTERED from day_from to day_to (both included), as the app's Analytics
+    counts them; device_keys = only those machines (empty = all)."""
+    sql = f"SELECT * FROM ledger WHERE entry_day>=? AND entry_day<=? AND {IN_FLEET}"
+    args: list = [day_from, day_to]
+    keys = [str(k) for k in (device_keys or []) if k][:50]
+    if keys:
+        sql += f" AND device_key IN ({','.join('?' * len(keys))})"
+        args.extend(keys)
+    out = []
+    for r in _rows(sql + " ORDER BY entry_ts, trade_id", tuple(args)):
+        try:
+            r["data"] = json.loads(r["data"])
+        except Exception:
+            r["data"] = {}
+        out.append(r)
+    return out
+
+
+def ledger_devices() -> set:
+    """Machines that have sent their ledger (any row, any day)."""
+    return {r["device_key"] for r in _rows("SELECT DISTINCT device_key FROM ledger")}
 
 
 def event_counts(day: str, day_to: Optional[str] = None) -> Dict[str, Dict[str, int]]:

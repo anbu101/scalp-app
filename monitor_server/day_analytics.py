@@ -6,6 +6,8 @@ Two sources, each named on the page:
   by trade  the machines' trade legs closed in the period (net after charges where the machine has them). Legs of
             one strategy on one machine entered in the same second are one trade.
 Tabs: Advanced KPIs · Equity curve · Strategies · Exit reasons · Time of day · Weekly · Monthly.
+── FLEET_LEDGER_20261215 ── (TD-244) A machine that sends its trade ledger (every closed LIVE leg, as its Analytics page reads
+it) is read from the ledger instead, counted on the day each trade was ENTERED, as on the app: merge().
 Pure functions; pages.py draws the page around them. SVG uses presentation attributes only (the CSP allows no
 inline style).
 """
@@ -16,7 +18,8 @@ from statistics import median
 from typing import Any, Dict, Iterable, List, Optional
 from urllib.parse import urlencode
 
-from store import IST
+from store import IST, ist_day
+from strategies import codename   # ── FLEET_LEDGER_20261215 ──
 
 VIEWS = [("summary", "Summary"), ("kpis", "Advanced KPIs"), ("equity", "Equity curve"), ("strategies", "Strategies"),
          ("exits", "Exit reasons"), ("time", "Time of day"), ("weekly", "Weekly"), ("monthly", "Monthly")]
@@ -60,14 +63,51 @@ def trades(legs: Iterable[Dict[str, Any]], d_from: str, d_to: str) -> List[Dict[
         if x.get("open") or r.get("is_open") or not (d_from <= str(r.get("day") or "") <= d_to):
             continue
         ets, xts = int(_f(x.get("entry_ts"))), int(_f(x.get("exit_ts")))
-        t = by.setdefault((r["device_key"], r.get("strategy_id") or "", ets),
+        t = by.setdefault((r["device_key"], r.get("strategy_id") or "", x.get("group") or ets),   # ── FLEET_LEDGER_20261215 ── a ledger group
                           {"device": r["device_key"], "strategy": r.get("strategy_id") or "", "entry_ts": ets,
                            "exit_ts": xts, "net": 0.0, "legs": 0, "reason": ""})
+        if ets and (not t["entry_ts"] or ets < t["entry_ts"]):
+            t["entry_ts"] = ets
         t["net"] += _f(x.get("net"))
         t["legs"] += 1
         if xts >= t["exit_ts"]:
             t["exit_ts"], t["reason"] = xts, str(x.get("reason") or "")
     return sorted(by.values(), key=lambda t: t["entry_ts"])
+
+
+def from_ledger(rows: Iterable[Dict[str, Any]]) -> tuple:
+    """── FLEET_LEDGER_20261215 ── ledger rows → (day sums, legs) in the shapes above, each on the day the trade was ENTERED:
+    booked = gross, charges as the machine has them (booked, else the Zerodha model), one closed per leg."""
+    by: Dict[tuple, Dict[str, Any]] = {}
+    legs = []
+    for r in rows:
+        x = r.get("data") or {}
+        dev, sid = r["device_key"], str(r.get("strategy_id") or "")
+        day = r.get("entry_day") or ist_day(x.get("entry_ts")) or ""
+        s = by.setdefault((dev, day), {"device_key": dev, "day": day,
+                                       "totals": {"realised": 0.0, "charges": 0.0, "closed_trades": 0}, "st": {}})
+        gross, ch = _f(x.get("gross")), _f(x.get("charges"))
+        s["totals"]["realised"] += gross
+        s["totals"]["charges"] += ch
+        s["totals"]["closed_trades"] += 1
+        row = s["st"].setdefault(sid, {"id": sid, "codename": codename(sid) or sid, "closed_trades": 0, "realised": 0.0})
+        row["closed_trades"] += 1
+        row["realised"] += gross
+        legs.append({"device_key": dev, "strategy_id": sid, "day": day, "is_open": 0,
+                     "data": {"entry_ts": x.get("entry_ts"), "exit_ts": x.get("exit_ts"), "net": gross - ch,
+                              "reason": x.get("reason"), "group": x.get("group_id")}})
+    sums = [{"device_key": s["device_key"], "day": s["day"], "totals": s["totals"], "rows": list(s["st"].values())}
+            for s in sorted(by.values(), key=lambda s: (s["day"], s["device_key"]))]
+    return sums, legs
+
+
+def merge(sums: List[Dict[str, Any]], legs: List[Dict[str, Any]], ledger_rows: Iterable[Dict[str, Any]],
+          covered: Iterable[str]) -> tuple:
+    """── FLEET_LEDGER_20261215 ── machines in `covered` (they send their ledger) come from the ledger; the others keep their Daily
+    Summary and snapshot legs."""
+    cov = set(covered)
+    ls, ll = from_ledger(r for r in ledger_rows if r["device_key"] in cov)
+    return ([s for s in sums if s["device_key"] not in cov] + ls, [g for g in legs if g["device_key"] not in cov] + ll)
 
 
 def closed_legs(legs: Iterable[Dict[str, Any]], d_from: str, d_to: str) -> List[Dict[str, Any]]:
@@ -307,13 +347,30 @@ def equity_svg(days: List[Dict[str, Any]], w: int = 1000, h: int = 300) -> tuple
     return main, dd
 
 
-def render(view: str, sums: List[Dict[str, Any]], legs: List[Dict[str, Any]], d_from: str, d_to: str) -> str:
+def render(view: str, sums: List[Dict[str, Any]], legs: List[Dict[str, Any]], d_from: str, d_to: str,
+           ledger_names: Iterable[str] = (), other_names: Iterable[str] = ()) -> str:   # ── FLEET_LEDGER_20261215 ──
+    from pages import e
+    ledger_names, other_names = list(ledger_names), list(other_names)
+    if not ledger_names:
+        return _render(view, sums, legs, d_from, d_to, None)
+    note = ('<p class="foot">Read from each machine\'s own trade database, as its Analytics page reads it: every '
+            'closed LIVE leg, counted on the day it was <b>entered</b>; net = gross − charges (booked, else the Zerodha '
+            f'model). Legs of one group are one trade. Machines: {e(", ".join(ledger_names))}.'
+            + (f' {e(", ".join(other_names))}: no ledger yet (older app), so its Daily Summary and trade legs, '
+               'counted on the day trades closed.' if other_names else "") + '</p>')
+    out = _render(view, sums, legs, d_from, d_to, note)
+    return out if view in ("kpis", "equity") or "class=\"empty\"" in out else out + note
+
+
+def _render(view: str, sums: List[Dict[str, Any]], legs: List[Dict[str, Any]], d_from: str, d_to: str,
+            src: Optional[str]) -> str:
     from pages import e, money
     days = daily(sums)
     trs = trades(legs, d_from, d_to)
     note = ('<p class="foot">By day = each machine\'s Daily Summary (its last snapshot of the day), net = booked − '
             'charges. By trade = the trade legs closed in the period, net after charges where the machine has them; '
             'legs of one strategy entered in the same second are one trade. Open legs are not counted.</p>')
+    note = src or note   # ── FLEET_LEDGER_20261215 ──
     if not days and not trs:
         return '<div class="box"><p class="empty">No snapshot or trade in this period.</p></div>'
     if view == "kpis":

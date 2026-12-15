@@ -17,6 +17,7 @@
 #                                        ── FLEET_DAY_MACHINES_20261215 ── (TD-240) TC-MONSRV-0135
 #                                        ── FLEET_TRADES_MACHINES_20261215 ── (TD-241) TC-MONSRV-0136
 #                                        ── FLEET_DAY_ANALYTICS_20261215 ── (TD-242, DEF-181) TC-MONSRV-0137…0138, 0134/0136 reworded
+#                                        ── FLEET_LEDGER_20261215 ── (TD-244) TC-MONSRV-0139…0140
 #
 # The Fleet Monitor service end to end: the real FastAPI app under uvicorn on
 # a free local port (no Starlette TestClient), a throw-away monitor.db and a
@@ -1896,6 +1897,65 @@ check("TC-MONSRV-0137 Day summary analytics tabs for a period and the ticked mac
 check("TC-MONSRV-0138 analytics with no Daily Summary and no trade in the period say so instead of empty tiles",
       "No snapshot or trade in this period" in admin.get("/day?from=2026-09-01&to=2026-09-03&view=kpis").text
       and _da.view_of("x") == "summary" and _da.periods([], "weekly") == [])
+
+
+# ── FLEET_LEDGER_20261215 ── (TD-244) each machine's trade ledger: stored by trade id, read by the analytics as the app's Analytics
+with sqlite3.connect(TMP / "licenses.db") as c:
+    c.execute("INSERT OR REPLACE INTO licenses VALUES ('KEY-LEDG', 'Ledger Mac', 'STANDARD', 'HW-LEDG', 0)")
+LR = [{"trade_id": "vet_trades:1", "strategy_id": "VET_V1", "entry_ts": _ist("2026-10-05 10:00"),
+       "exit_ts": _ist("2026-10-05 11:00"), "gross": 400, "charges": 20, "net": 380, "reason": "TP", "group_id": "G1"},
+      {"trade_id": "vet_trades:2", "strategy_id": "VET_V1", "entry_ts": _ist("2026-10-05 10:00"),
+       "exit_ts": _ist("2026-10-05 11:00"), "gross": -100, "charges": 10, "net": -110, "reason": "TP", "group_id": "G1"},
+      {"trade_id": "ic4:9", "strategy_id": "IC_V4", "entry_ts": _ist("2026-10-04 15:00"),
+       "exit_ts": _ist("2026-10-05 10:00"), "gross": 1000, "charges": 50, "net": 950, "reason": "SC"},
+      {"trade_id": "tma2_trades:3", "strategy_id": "TMA_V2", "entry_ts": _ist("2026-10-08 14:00"),
+       "exit_ts": _ist("2026-10-12 09:20"), "gross": -400, "charges": 30, "net": -430, "reason": "SL"},
+      {"strategy_id": "BAD"}, "junk"]
+store.NEW_MACHINES = "approval"
+r139a = ingest2("KEY-LEDG", "HW-LEDG", ledger=LR)                 # a new machine waits for approval: nothing kept
+store.NEW_MACHINES = "auto"
+n139a = len(store.ledger_between("2026-10-01", "2026-10-31", ["KEY-LEDG"]))
+with store.conn() as c:
+    c.execute("UPDATE devices SET membership='in' WHERE key='KEY-LEDG'")
+    c.execute("INSERT OR REPLACE INTO day_summary (device_key, day, ts, totals, rows) VALUES ('KEY-LEDG', '2026-10-06', ?,"
+              " ?, '[]')", (time.time(), _json.dumps({"realised": 99999, "charges": 1, "closed_trades": 5})))
+r139b = ingest2("KEY-LEDG", "HW-LEDG", ledger=LR)
+LR[3] = dict(LR[3], gross=-500, net=-530)
+r139c = ingest2("KEY-LEDG", "HW-LEDG", ledger=[LR[3]])            # changed on the machine: replaced, not doubled
+r139d = ingest2("KEY-LEDG", "HW-LEDG")                            # no ledger: no ledger_acked
+got = store.ledger_between("2026-10-05", "2026-10-08", ["KEY-LEDG"])
+check("TC-MONSRV-0139 the ingest keeps each machine's trade ledger by trade id: a resend replaces the row, a malformed "
+      "row is skipped but counted (ledger_acked = rows read, so the machine stops sending it), a machine not in the "
+      "fleet keeps nothing and gets no ledger_acked; rows are found by the day they were entered (TD-244)",
+      r139a.status_code == 200 and "ledger_acked" not in r139a.json() and n139a == 0
+      and r139b.json().get("ledger_acked") == 6 and r139c.json().get("ledger_acked") == 1
+      and "ledger_acked" not in r139d.json()
+      and sorted(g["trade_id"] for g in got) == ["tma2_trades:3", "vet_trades:1", "vet_trades:2"]
+      and [g["data"]["net"] for g in got if g["trade_id"] == "tma2_trades:3"] == [-530.0]
+      and len(store.ledger_between("2026-10-01", "2026-10-31", ["KEY-LEDG"])) == 4
+      and "KEY-LEDG" in store.ledger_devices() and "RGA" not in store.ledger_devices(),
+      (r139a.json(), r139b.json(), r139c.json(), r139d.json(), got))
+
+P140 = "/day?from=2026-10-05&to=2026-10-08&device=KEY-LEDG&view="
+k140 = admin.get(P140 + "kpis").text
+s140 = admin.get(P140 + "strategies").text
+x140 = admin.get(P140 + "exits").text
+mix = admin.get("/day?from=2026-10-05&to=2026-10-08&device=KEY-LEDG&device=RGA&view=kpis").text
+sum140 = admin.get("/day?from=2026-10-05&to=2026-10-08&device=KEY-LEDG").text
+rga140 = admin.get("/day?from=2026-10-05&to=2026-10-08&device=RGA&view=kpis").text
+check("TC-MONSRV-0140 the analytics tabs read a machine's trade ledger when it sends one, as the app's Analytics: "
+      "trades counted on the day they were entered (one entered the day before the period is out, one closed after "
+      "it is in), net = gross − charges, a group's legs are one trade, its Daily Summary is not used there; the note "
+      "names the machines on the ledger and those on an older app; the Summary tab and a machine with no ledger are "
+      "as before (TD-244)",
+      "−₹260" in k140 and "−₹200" in k140 and "own trade database" in k140 and "Ledger Mac" in k140
+      and "99,999" not in k140 and ">2<" in k140.split("BY TRADE")[1][:400]
+      and "<b>Velvet</b>" in s140 and "<b>Timberwolf</b>" in s140 and "Icefield" not in s140
+      and "own trade database" in s140 and "<b>SL</b>" in x140 and "<b>SC</b>" not in x140
+      and "Range A: no ledger yet" in mix and "+₹470" in mix
+      and "99,999" in sum140 and "own trade database" not in sum140
+      and "+₹730" in rga140 and "own trade database" not in rga140,
+      (k140[-1500:], mix[-800:]))
 
 
 uv.should_exit = True

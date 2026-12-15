@@ -15,6 +15,9 @@
 # as the app's own Dashboard, which polls the same numbers every 5 s). The leg list goes only when a leg opened,
 # closed or changed, or LEGS_FULL_S after the last one; otherwise "legs_same": true (the server keeps its legs). The server acks the highest seq it stored; only
 # those rows are marked sent, so a lost reply resends (the server de-dups).
+# ── FLEET_LEDGER_20261215 ── (TD-244) LEDGER. Every closed LIVE leg, read as the app's Analytics page reads it (monitor/ledger.py),
+# rides along: new or changed rows after a scan every 5 min, 300 per POST; the whole history after a start (the
+# droplet keeps rows by machine + trade id). Marked sent only when the droplet answers "ledger_acked".
 #
 # FAILURE. Never raises into the app. Transport errors back off 5 s → 5 min;
 # a refused key/machine waits REFUSED_WAIT_S. One audit line per state change.
@@ -30,6 +33,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from app.event_bus.audit_logger import write_audit_log
 from app.monitor import outbox, snapshot, support   # ── SUPPORT_DOOR_20261214 ──
+from app.monitor import ledger as ledger_mod   # ── FLEET_LEDGER_20261215 ──
 
 MONITOR_IP = "139.59.8.202"
 MONITOR_HOST = "139-59-8-202.sslip.io"
@@ -117,7 +121,7 @@ class Shipper:
     """One instance per process. step() does one cycle synchronously and
     returns the seconds to wait before the next; tests drive it directly."""
 
-    def __init__(self, clock=time.time, poster=None, snap=None, ident=None, broker=None):
+    def __init__(self, clock=time.time, poster=None, snap=None, ident=None, broker=None, ledger=None):   # ── FLEET_LEDGER_20261215 ── ledger
         self.clock = clock
         self.poster = poster or post
         self.snap = snap or snapshot.build
@@ -135,6 +139,7 @@ class Shipper:
         self.results: list = []                   # ── SUPPORT_DOOR_20261214 ── answers not yet taken by the droplet
         self.next_poll = 0.0
         self.support_fast_until = 0.0
+        self.ledger = ledger or ledger_mod.Ledger()   # ── FLEET_LEDGER_20261215 ── (TD-244) the trade ledger
 
     def _log_state(self, state: str, msg: str) -> None:
         if state != self.state:
@@ -167,7 +172,11 @@ class Shipper:
             except Exception:
                 pass
         poll_due = now >= self.next_poll or bool(self.results)   # ── SUPPORT_DOOR_20261214 ──
-        if not events and not snap_due and not poll_due:
+        try:                                                   # ── FLEET_LEDGER_20261215 ── rows the droplet still needs
+            lrows = self.ledger.take(now)
+        except Exception:
+            lrows = []
+        if not events and not snap_due and not poll_due and not lrows:
             return TICK_S
         body: Dict[str, Any] = {**ident, "epoch": outbox.epoch(), "events": events,
                                 "dropped": outbox.dropped_total(), "client_ts": now}
@@ -177,6 +186,8 @@ class Shipper:
             body["support_on"] = True
         if self.results:
             body["support_results"] = list(self.results[:20])
+        if lrows:
+            body["ledger"] = lrows                             # ── FLEET_LEDGER_20261215 ──
         legs_hash = None
         if snap_due:
             snap = self.snap()
@@ -206,6 +217,12 @@ class Shipper:
         acked = data.get("acked")
         if acked is not None:
             outbox.mark_sent(int(acked))
+        if lrows:                                              # ── FLEET_LEDGER_20261215 ── only what the droplet stored
+            n = data.get("ledger_acked")
+            if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+                self.ledger.acked(lrows[:n])
+            else:
+                self.ledger.refused(now)               # an older droplet: again at the next scan, not every tick
         # ── SUPPORT_DOOR_20261214 ── the droplet has the answers it was sent; run the requests it carries
         if body.get("support_results"):
             del self.results[:len(body["support_results"])]
@@ -232,6 +249,8 @@ class Shipper:
         self._log_state("up", "connected to the fleet monitor")
         if self.results:
             return 0.5                       # ── SUPPORT_DOOR_20261214 ── answers go now, not at the next tick
+        if lrows and self.ledger.pending:
+            return 2.0                       # ── FLEET_LEDGER_20261215 ── the rest of the backfill, inside the droplet's 60 / min
         return 0.5 if len(events) >= BATCH else TICK_S
 
 

@@ -1510,7 +1510,8 @@ def _f(v: Any) -> float:
 
 def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, partial: bool = False,
                    live: bool = False, picked=(), legs=None,
-                   view: str = "summary") -> str:   # ── FLEET_DAY_MACHINES_20261215 ── ── FLEET_DAY_ANALYTICS_20261215 ── legs, view
+                   view: str = "summary", an=None) -> str:   # ── FLEET_DAY_MACHINES_20261215 ── ── FLEET_DAY_ANALYTICS_20261215 ── legs, view
+    # ── FLEET_LEDGER_20261215 ── an = (sums, legs, machines with a ledger) for the analytics tabs
     """Booked (realised) P&L, charges and closed trades added up over the days from d_from to d_to, from each
     machine's last snapshot of each day (the app's Daily Summary): fleet totals, a card per machine with its
     strategies, and one row per day. Open legs are a single day's matter: pick a day to see them."""
@@ -1572,8 +1573,12 @@ def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, parti
            + f'<p class="muted">{e(d_from)} to {e(d_to)} · {len(per_day)} day(s) with a summary</p>'
            + day_analytics.subtabs(view, d_from, d_to, picked))   # ── FLEET_DAY_ANALYTICS_20261215 ── (TD-242) the analytics tabs
     if view != "summary":
-        return layout("Day summary", top + day_analytics.render(view, sums, legs or [], d_from, d_to), user, "/day",
-                      live=live, badge=badge, partial=partial)
+        a_s, a_l, cov = an if an else (sums, legs or [], set())   # ── FLEET_LEDGER_20261215 ──
+        keys = list(picked) or [d["key"] for d in devs]
+        return layout("Day summary", top + day_analytics.render(
+            view, a_s, a_l, d_from, d_to, ledger_names=[labels.get(k, k) for k in keys if k in cov],
+            other_names=[labels.get(k, k) for k in keys if k not in cov]), user, "/day",
+            live=live, badge=badge, partial=partial)
     body = (top
             + f'<div class="kgrid">{_kpi("Fleet booked (LIVE)", money(fleet_r), "before charges")}'
             f'{_kpi("After charges", money(fleet_r - fleet_ch))}{_kpi("Machines reporting", str(len(per_dev)))}</div>'
