@@ -23,6 +23,10 @@ license server that every app depends on.
   ── SUPPORT_DOOR_20261214 ── (TD-176 piece 6) the support door
   GET  /machine/{key}/support?tab=   Health (everyone) · Logs · Settings · Actions · Audit (admins): ask the machine, see answers
   POST /machine/{key}/support/ask    a request (kind + fields) → waits for the machine's shipper (its ingest reply carries it)
+  ── LOG_AGENT_20261215 ── (TD-235) the nightly health check, done by a scheduled Claude task on Anbu's plan
+  GET  /api/v1/support/digest?day=   every machine's alerts (with the known-cause diagnosis) + VPS day-log errors (admin token)
+  POST /api/v1/support/report        the report it writes back → the Health page + the Telegram targets
+  GET  /health                       the reports
   POST /machine/{key}/support/token  new | revoke a personal admin token for the scalp-support command
   GET  /api/v1/support/machines, POST /api/v1/support/{key}/ask, GET /api/v1/support/{key}/result/{id}
                            the same door for scalp-support (Authorization: Bearer sst_… of a portal admin)
@@ -63,6 +67,7 @@ import portal_fonts   # ── FLEET_PORTAL_ARCADE_20261127 ──
 import relay
 import store
 import support   # ── SUPPORT_DOOR_20261214 ──
+import health    # ── LOG_AGENT_20261215 ──
 import watcher   # ── FLEET_WATCH_20261127 ──
 
 MAX_BODY = 4_000_000   # ── SUPPORT_DOOR_20261214 ── was 2 MB: a support answer rides along with the snapshot
@@ -89,6 +94,7 @@ def _startup() -> None:
     store.init_db()
     accounts.init()            # ── PORTAL_USERS_ADMIN_20261127 ──
     support.init()             # ── SUPPORT_DOOR_20261214 ──
+    health.init()              # ── LOG_AGENT_20261215 ──
     _internal_token()
     store.housekeeping()
     store.backfill_strategies()   # ── ALERT_STRATEGY_INFER_20261127 ──
@@ -883,6 +889,45 @@ def support_result_api(request: Request, key: str, rid: str):
         return JSONResponse({"ok": False, "error": "no such request"}, status_code=404)
     return {"ok": True, "id": r["id"], "kind": r["kind"], "status": r["status"], "created": r["created"],
             "result_at": r.get("result_at"), "result": r.get("result")}
+
+
+# ── LOG_AGENT_20261215 ── (TD-235 layer 2) the nightly health check: a scheduled Claude task on Anbu's plan
+# reads the digest, writes the report back; the report goes to the Health page and the Telegram targets.
+@app.get("/api/v1/support/digest")
+def support_digest(request: Request, day: str = ""):
+    who = _token_admin(request)
+    if not who:
+        return _token_refused()
+    d = _day(day, pages.now_ist_day())
+    store.audit(who["username"], "health_digest", d, client_ip(request))
+    return {"ok": True, **health.digest(d)}
+
+
+@app.post("/api/v1/support/report")
+async def support_report(request: Request):
+    who = _token_admin(request)
+    if not who:
+        return _token_refused()
+    try:
+        body = await request.json()
+        assert isinstance(body, dict)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "bad json"}, status_code=400)
+    try:
+        rep = health.save_report(str(body.get("day") or ""), who["username"], body)
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    sent = relay.broadcast(health.telegram_text(rep)) if body.get("send", True) else 0
+    store.audit(who["username"], "health_report", f"{rep['day']} #{rep['id']} (via Claude / CLI)", client_ip(request))
+    return {"ok": True, "id": rep["id"], "telegram": sent}
+
+
+@app.get("/health", response_class=HTMLResponse)
+def health_page(request: Request):
+    u = _user(request)
+    if not u:
+        return _to_login()
+    return pages.health_page(u, health.reports(30), badge=_badge())
 
 
 def _trade_filters(request: Request) -> dict:

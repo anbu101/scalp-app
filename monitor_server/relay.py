@@ -39,6 +39,8 @@ from pathlib import Path
 from typing import Any, Dict, List
 from zoneinfo import ZoneInfo
 
+import known_causes   # ── LOG_AGENT_20261215 ──
+
 IST = ZoneInfo("Asia/Kolkata")
 
 SECRETS_DIR = Path(os.environ.get("MONSRV_SECRETS_DIR", Path(__file__).resolve().parent / "secrets"))
@@ -81,6 +83,9 @@ def _text(dev: Dict[str, Any], ev: Dict[str, Any]) -> str:
     if d.get("symbol"):
         lines.append(f"Symbol: <code>{escape(str(d['symbol']))}</code>")
     lines.append(escape(str(d.get("message") or ""))[:900])
+    dg = known_causes.diagnose(ev["kind"], d)   # ── LOG_AGENT_20261215 ── (TD-235 layer 1) likely cause + fix
+    if dg:
+        lines += [f"💡 <i>Likely cause:</i> {escape(dg['cause'])}", f"🔧 <i>Fix:</i> {escape(dg['fix'])}"]
     lines.append(datetime.fromtimestamp(float(ev.get("ts") or time.time()), IST).strftime("Time: %H:%M:%S IST"))
     return "\n".join(x for x in lines if x)
 

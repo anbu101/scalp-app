@@ -351,7 +351,8 @@ CSS_URL = f"/static/app.css?v={CSS_VER}"
 JS_URL = f"/static/app.js?v={JS_VER}"
 
 NAV = [("/", "Fleet", "▦"), ("/alerts", "Alerts", "⚠"), ("/trades", "Trades", "☰"), ("/timeline", "Timeline", "◷"),
-       ("/day", "Day summary", "▤"), ("/support", "Support", "✚")]   # ── SUPPORT_UX_20261215 ──
+       ("/day", "Day summary", "▤"), ("/support", "Support", "✚"),
+       ("/health", "Health", "♥")]   # ── SUPPORT_UX_20261215 ── ── LOG_AGENT_20261215 ── Health
 
 
 def layout(title: str, body: str, user: Optional[Dict[str, Any]], active: str = "", live: bool = False,
@@ -1416,6 +1417,29 @@ def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = Fals
             + '<p class="foot">Booked = realised P&amp;L of trades closed that day, before '
               'charges (the app\'s Daily Summary). Open legs are not counted in it.</p>')
     return layout("Day summary", body, user, "/day", live=live, badge=badge, partial=partial)
+
+
+# ── LOG_AGENT_20261215 ── (TD-235) the nightly health reports written by the scheduled Claude task
+def health_page(user, reports, badge: int = 0) -> str:
+    if not reports:
+        body = ('<div class="box"><p class="empty">No health report yet. Each evening after the close a scheduled '
+                'Claude task reads every machine\'s alerts and day log and writes one here.</p></div>')
+    else:
+        body = ""
+        for r in reports:
+            att = [m for m in r["machines"] if m["status"] == "attention"]
+            rows = "".join(
+                f'<tr><td><b>{e(m["label"])}</b></td><td><span class="chip k-{"CRITICAL" if m["status"] == "attention" else "TRADE_EXIT"}">'
+                f'{"attention" if m["status"] == "attention" else "ok"}</span></td><td>{e(m["text"])}</td></tr>'
+                for m in sorted(r["machines"], key=lambda m: (m["status"] != "attention", m["label"])))
+            body += (f'<div class="box"><h4>{e(r["day"])} · {len(r["machines"]) - len(att)} ok, {len(att)} need attention'
+                     f' <span class="muted">· by {e(r["author"])} at {e(dt(r["created"]))}</span></h4>'
+                     f'<p>{e(r["summary"])}</p>'
+                     + (f'<div class="tbl stack"><table><tr><th>Machine</th><th>Status</th><th>What happened · cause · fix</th></tr>'
+                        f'{rows}</table></div>' if rows else "") + '</div>')
+    note = ('<p class="foot">Written by a scheduled Claude task from each machine\'s alerts and day log. It never changes '
+            'a machine: a fix is applied by an admin through the machine\'s Support page.</p>')
+    return layout("Health", '<h1>Health</h1>' + body + note, user, "/health", badge=badge)
 
 
 def now_ist_day(now: Optional[float] = None) -> str:

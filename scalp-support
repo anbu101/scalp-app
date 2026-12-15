@@ -16,6 +16,10 @@ through the Fleet Monitor's support door. Stdlib only.
   scalp-support set ravi VET_V1.trade_execution_mode LIVE --confirm
   scalp-support set ravi global.trade_on off
   scalp-support restart ravi [--confirm]         --confirm: also with LIVE legs open
+  ── LOG_AGENT_20261215 ── (TD-235) the nightly health check
+  scalp-support digest [--day 2026-12-15]        every machine's alerts (with likely cause) + VPS day-log errors
+  scalp-support report FILE|- [--no-telegram]   save the night's report {day, summary, machines:[{key, status:
+                                                 ok|attention, text}]} → portal Health page + the admins' Telegram
   Options: --json (raw answer), --wait 90 (seconds to wait for the machine), --url https://…
 
 The machine is named by its portal label (case-insensitive, a unique part is enough) or its
@@ -181,6 +185,25 @@ def main(argv: list) -> None:
             seen = time.strftime("%Y-%m-%d %H:%M", time.localtime(m["last_seen"])) if m.get("last_seen") else "never"
             print(f"{m.get('label') or '':<24} {m['key']:<24} v{m.get('app_version') or '?':<9} seen {seen}  "
                   f"support {'on' if m.get('support_on', 1) else 'OFF'}")
+        return
+    # ── LOG_AGENT_20261215 ── (TD-235) the nightly health check (a scheduled Claude task runs these)
+    if cmd == "digest":
+        day = flag(args, "--day", "") or ""
+        out = call("GET", "/api/v1/support/digest" + (f"?day={day}" if day else ""), base=base)
+        print(json.dumps(out, indent=1, ensure_ascii=False))
+        return
+    if cmd == "report":
+        no_tg = bool(flag(args, "--no-telegram", False, has_value=False))
+        src = args[0] if args else "-"
+        try:
+            body = json.loads(sys.stdin.read() if src == "-" else Path(src).read_text())
+            assert isinstance(body, dict)
+        except Exception as e:
+            die(f"report: not a JSON object ({e})")
+        if no_tg:
+            body["send"] = False
+        out = call("POST", "/api/v1/support/report", body, base=base)
+        print(json.dumps(out) if raw else f"report #{out.get('id')} saved; Telegram messages queued: {out.get('telegram')}")
         return
     if cmd == "result":
         if len(args) < 2:
