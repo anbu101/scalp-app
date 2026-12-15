@@ -1447,12 +1447,12 @@ for q in pend111c:
 s111c = admin.get("/machine/KEY-RAVI/support?tab=settings").text
 pend111d = ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
 check("TC-MONSRV-0111 Settings tab: opening it reads the machine's settings by itself ('Reading the settings…'); the answer "
-      "shows one card per strategy with its codename, laid out as the app's Settings page (SUPPORT_MIRROR_20261215: mode drop-down, "
-      "lots box, the rest under 'Other settings in the file'); the global trading switch with Turn off; a fresh copy is not re-read; "
+      "shows one card per strategy with its codename, laid out as the app's Settings page (SUPPORT_ONE2ONE_20261215: the app's mode "
+      "toggle, lots box, nothing the app's page does not show); the global trading switch with Turn off; a fresh copy is not re-read; "
       "a change goes out as a set request and lands on the Settings tab, and after its answer the settings are read again",
       "Reading the settings" in s111 and len(auto) == 1 and auto[0]["by"] == "anbu"
-      and "VET_V1 · Velvet" in s111b and '<option value="PAPER" selected>' in s111b and 'name="f.quantity.lots" value="2"' in s111b
-      and 'data-k="all:VET_V1"' in s111b and "Trading switch" in s111b and "Turn off" in s111b
+      and "VET_V1 · Velvet" in s111b and 'name="f.trade_execution_mode" value="PAPER" checked' in s111b and 'name="f.quantity.lots" value="2"' in s111b
+      and "Other settings in the file" not in s111b and "Trading switch" in s111b and "Turn off" in s111b
       and "App settings (1)" in s111b and not [q for q in pend111b if q["kind"] == "settings"]
       and chg.status_code == 303 and chg.headers["location"].endswith("tab=settings")
       and [q["kind"] for q in pend111c] == ["set"] and "2 → <b>3</b>" in s111c
@@ -1479,9 +1479,9 @@ check("TC-MONSRV-0114 the Settings tab shows only the strategies the licence nam
       and "1 other strategy file on the machine is not in this licence and is not shown: BB_V1." in s114, None)
 
 check("TC-MONSRV-0115 settings are named as in the app's Settings page (cut_neg_mtm_eod → 'At EOD, Daily', s1.main.lots → "
-      "'Spread 1 · main leg · Lots'), a name the app has no label for is spelled out ('Exits · Stop loss'), the file key is "
-      "shown small under it, and a yes/no shows as ON / OFF; the table comes from scripts/gen_support_labels.py and is current",
-      "At EOD, Daily" in s115 and 'class="mtitle">Legs (sell = monitored · hedge = follows)<' in s115 and "Exits · Stop loss" in s114
+      "'Spread 1 · main leg · Lots'; SUPPORT_ONE2ONE_20261215: a key the app's page does not show is not drawn at all), and a "
+      "yes/no shows as the app's words; the label table comes from scripts/gen_support_labels.py and is current",
+      "At EOD, Daily" in s115 and 'class="mtitle">Legs (sell = monitored · hedge = follows)<' in s115 and "Exits · Stop loss" not in s114
       and 'name="f.cut_neg_mtm_eod"' in s115 and '<option value="false" selected>Carry all overnight</option>' in s115
       and _sp.run([sys.executable, os.path.join(HERE, "..", "scripts", "gen_support_labels.py"), "--check"],
                   capture_output=True, text=True).returncode == 0, None)
@@ -1490,7 +1490,7 @@ js116 = admin.get(re.search(r'src="(/static/app\.js[^"]*)"', s114).group(1)).tex
 check("TC-MONSRV-0116 the live refresh keeps every opened section open (details keyed by data-k, re-opened after each render) "
       "and holds off while a drop-down (Day, Show, Lines, Mode, the machine picker) is away from its default — so 'All "
       "settings' no longer folds while you read it and Day no longer jumps back to Today",
-      'data-k="all:VET_V1"' in s114 and 'class="mir keep"' in s114
+      'class="mir keep"' in s114
       and "details[open][data-k]" in js116 and "el.open=true" in js116 and ".keep select" in js116
       and "defaultSelected" in js116, None)
 
@@ -1586,7 +1586,7 @@ s123v = admin.get("/machine/KEY-RAVI/support?tab=settings&s=VET_V1").text
 check("TC-MONSRV-0123 the Settings tab has the app's rail on the left (the licensed strategies in the app's order, each with its "
       "name, id · codename · mode and a mode dot) and ONE strategy's settings on the right: by default the first in rail order that is "
       "not OFF, else ?s=<id>; the rail row of the shown strategy is marked; the header is the app's (id chip, name, sub, mode chip)",
-      names123 == ["Iron Condor V4", "TMA V2", "VET V1"] and 'class="sr on" style="--ac:#0ea5e9" href="/machine/KEY-RAVI/support?tab=settings&s=IC_V4"' in rail123
+      names123 == ["Iron Condor V4", "TMA V2", "VET V1"] and 'class="sr on" data-sid="IC_V4" href="/machine/KEY-RAVI/support?tab=settings&s=IC_V4"' in rail123
       and "IC_V4 · Icefield · PAPER" in rail123 and '<span class="dot paper"></span>' in rail123
       and 'name="strategy" value="IC_V4"' in s123 and 'name="strategy" value="VET_V1"' not in s123
       and 'name="strategy" value="VET_V1"' in s123v and 'name="strategy" value="IC_V4"' not in s123v
@@ -1612,6 +1612,66 @@ css125 = httpx.get(f"{BASE}/static/app.css").text
 check("TC-MONSRV-0125 the Settings rail is sticky only beside the settings (min-width 901px); in the one-column layout it scrolls "
       "with the page instead of sitting over the strategy's fields",
       "@media(min-width:901px){.srail{position:sticky;top:62px}}" in css125 and "gap:4px;position:sticky" not in css125, None)
+
+# ── SUPPORT_ONE2ONE_20261215 (DEF-171): the Settings tab is the app's Settings page, field for field ──
+import html as _html      # noqa: E402
+import importlib.util as _ilu      # noqa: E402
+_gs = _ilu.spec_from_file_location("gen_support_schema", os.path.join(HERE, "..", "scripts", "gen_support_schema.py"))
+_g = _ilu.module_from_spec(_gs)
+_gs.loader.exec_module(_g)
+_jsx = open(os.path.join(HERE, "..", "frontend", "src", "pages", "Settings.jsx"), encoding="utf-8").read()
+_sch = _g.extract(_jsx)
+_lab = lambda sid: [it["label"] for g in _sch[sid] for it in g["items"] if it["kind"] == "field"]
+_page_labels = lambda s, sid: [_html.unescape(x) for x in re.findall(r'<div class="ml"><b>(.*?)</b>', s[s.index(f'name="strategy" value="{sid}"'):s.index("</form>", s.index(f'name="strategy" value="{sid}"'))])]
+s126 = admin.get("/machine/KEY-RAVI/support?tab=settings&s=IC_V4").text
+s126b = admin.get("/machine/KEY-RAVI/support?tab=settings&s=TMA_V2").text
+ic126 = s126[s126.index('name="strategy" value="IC_V4"'):]
+_hid = re.search(r'<div class="mfield ind" data-when=\'([^\']*)\' hidden><div class="ml"><b>Exit Time</b>', ic126)
+js126 = admin.get(re.search(r'src="(/static/app\.js[^"]*)"', s126).group(1)).text
+check("TC-MONSRV-0126 one strategy on the Settings tab shows exactly the fields the app's Settings page shows, in the app's order "
+      "(Ionic: 25 of the page's 26 Field tags — the Icarus-only Exit Time is not drawn; Timberwolf: 13), nothing else — no 'Other "
+      "settings in the file' fold; the app's yes/no boxes (Margin Guard, Adjust on Stop, Close Hedges When Flat) sit in their "
+      "groups; Mode is the app's segmented toggle; a field the app hides (legacy Exit Time while Exit Mode is NEXT_OPEN) is hidden "
+      "with its rule on data-when; a field the app greys out (Delay (s) while Adjust on Stop is off) is disabled with its rule on "
+      "data-dis (a disabled field is not posted, so Save leaves it as it is); app.js re-judges both rules on every change",
+      _page_labels(s126, "IC_V4") == _lab("IC_V4") and len(_lab("IC_V4")) == 25 and _page_labels(s126b, "TMA_V2") == _lab("TMA_V2") and len(_lab("TMA_V2")) == 13
+      and "Other settings in the file" not in s126 and "Other settings in the file" not in s126b
+      and 'name="f.margin_guard"' in ic126 and 'name="f.adjust_on_sl"' in ic126 and 'name="f.hedge_close_when_flat"' in ic126
+      and '<label class="segb PAPER"><input type="radio" name="f.trade_execution_mode" value="PAPER" checked>' in ic126
+      and _hid is not None and _json.loads(_html.unescape(_hid.group(1))) == [["exit_mode", "ne", "NEXT_OPEN", "NEXT_OPEN"]]
+      and 'name="f.adjust_delay_s" value="60" min="0" disabled>' in ic126 and "data-dis='[[&quot;adjust_on_sl&quot;, &quot;falsy&quot;]]'" in ic126
+      and "data-when" in js126 and "data-dis" in js126 and "data-multi" in js126 and "conds()" in js126,
+      (_page_labels(s126, "IC_V4"), _lab("IC_V4"), _page_labels(s126b, "TMA_V2"), bool(_hid)))
+
+_bad1 = re.sub(r'(<Field label="Entry Time"[^>]*>\s*)<Input', r"\1<Foo", _jsx, count=1)
+_bad2 = _jsx.replace("{!!scalpConfig.ema_gate?.enabled && (<>", "{weird() && (<>", 1)
+def _fails(src):
+    try:
+        _g.extract(src)
+        return ""
+    except SystemExit as ex:
+        return str(ex)
+check("TC-MONSRV-0127 the schema generator refuses to leave the portal short of the app: a Field it cannot bind to a control, or a "
+      "show/hide condition it cannot read around fields, stops the run with the field named (so a Settings page change that the "
+      "portal would not mirror fails the build instead of passing silently); --check on the committed schema passes",
+      "cannot bind the field 'Entry Time'" in _fails(_bad1) and "cannot read the condition" in _fails(_bad2) and _fails(_jsx) == "", (_fails(_bad1), _fails(_bad2)))
+
+_eod = re.findall(r'<div class="mfield[^"]*" data-when=\'[^\']*\'( hidden)?><div class="ml"><b>At EOD, Daily</b>', s126b)
+_multi = pages._ctl({"ctl": "multi", "path": "entry_conditions", "options": [["COND1", "COND1"], ["COND2", "COND2"]]}, {"entry_conditions": ["COND2"]})
+check("TC-MONSRV-0128 either/or fields follow the app: Timberwolf's 'At EOD, Daily' exists twice (Positional drop-down / Intraday "
+      "sentence) and exactly one is hidden for the file's trade_mode; the trend-rule boxes are disabled while Trend rules is off; "
+      "a pick-many control (Entry Conditions) is one button per option behind a JSON field, and the server judges or / lt / eq "
+      "rules as the page does",
+      len(_eod) == 2 and _eod.count(" hidden") == 1 and "data-dis='[[&quot;trend_rules.enabled&quot;, &quot;falsy&quot;]]'" in s126b
+      and 'data-opt="COND2" checked' in _multi and 'data-opt="COND1">' in _multi and 'value="[&quot;COND2&quot;]"' in _multi
+      and pages._cond_ok({"a": 0, "b": {"enabled": True}}, [["or", [[["a", "truthy"]], [["b.enabled", "truthy"]]]]])
+      and not pages._cond_ok({"lots": 1}, [["lots", "ge", 2]]) and pages._cond_ok({}, [["exit_mode", "eq", "NEXT_OPEN", "NEXT_OPEN"]])
+      and not pages._cond_ok({"x": "SELL"}, [["x", "ne", "SELL"]]), (_eod, _multi[:200]))
+
+css129 = httpx.get(f"{BASE}/static/app.css").text
+check("TC-MONSRV-0129 the rail's per-strategy accent colours are stylesheet rules (.sr[data-sid=…]{--ac:…}), not inline styles — "
+      "the portal's CSP (style-src 'self') blocked style=\"--ac:…\", so every rail row drew the same colour (DEF-172)",
+      ".sr[data-sid=IC_V4]{--ac:" in css129 and ".sr[data-sid=TMA_V2]{--ac:" in css129 and 'data-sid="IC_V4"' in s126 and 'style="--ac' not in s126, None)
 
 
 uv.should_exit = True

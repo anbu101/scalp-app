@@ -298,7 +298,7 @@ color:var(--mut);max-height:520px;overflow:auto;white-space:pre-wrap;word-break:
 .sedit{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:flex-end;margin-bottom:6px}.sfield{display:flex;gap:8px;align-items:flex-end;margin:0}
 .sfield label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim)}.sfield input,.sfield select{min-width:90px}
 .sfield label.chk{flex-direction:row;align-items:center;gap:6px}.mhead .switch{margin:0;display:flex;gap:8px;align-items:flex-end}
-.mir .box.mt{margin-top:14px}.mhead2{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}.mhead2 h4{margin:0}.mcols{display:grid;grid-template-columns:1fr 1fr;gap:12px 22px;align-items:start}@media(max-width:1000px){.mcols{grid-template-columns:1fr}}.mgroup{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--panel)}.mtitle{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin-bottom:8px}.mfield{display:grid;grid-template-columns:minmax(150px,45%) 1fr;gap:10px;align-items:start;padding:7px 0;border-top:1px solid var(--line)}.mfield:first-of-type{border-top:0}.mfield.ind{padding-left:16px}.mfield .ml b{font-size:12px}.mfield .mh{font-size:11px;color:var(--dim);margin-top:3px;line-height:1.35}.mfield .mc{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mfield .mc input[type=text],.mfield .mc input[type=number],.mfield .mc input[type=time],.mfield .mc select{min-width:90px;max-width:170px}.mfield .mc input.wide{max-width:none;width:100%;font-family:ui-monospace,monospace;font-size:11px}.mfield .mc label.chk{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--dim)}.mnote{font-size:11px;color:var(--dim);margin:0 0 8px}.mgrid table td{padding:4px 6px}.mgrid input[type=number]{width:70px}.mgrid .mpair{display:flex;gap:4px;align-items:center}.mgrid td.sell{color:var(--bad)}.mgrid td.buy{color:var(--up)}/* SUPPORT_MIRROR_20261215: the app's Settings page, mirrored */.slay{display:grid;grid-template-columns:236px minmax(0,1fr);gap:14px;align-items:start;margin-top:14px}@media(max-width:900px){.slay{grid-template-columns:1fr}}.srail{display:flex;flex-direction:column;gap:4px}@media(min-width:901px){.srail{position:sticky;top:62px}}/* SUPPORT_RAIL_FIX_20261215: the rail sticks only beside the settings, never over them */.sr{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 12px;border-radius:8px;border:1px solid transparent;position:relative;overflow:hidden;text-decoration:none;color:var(--dim)}.sr:hover{text-decoration:none;background:rgba(255,255,255,.04)}.sr.on{background:color-mix(in srgb,var(--ac) 12%,transparent);border-color:color-mix(in srgb,var(--ac) 40%,transparent);color:#fff}.sr .bar{position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--ac);opacity:.55;border-radius:2px 0 0 2px}.sr.on .bar{opacity:1}.sr .dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;background:var(--dim);box-shadow:0 0 6px rgba(164,147,214,.4)}.sr .dot.live{background:var(--up);box-shadow:0 0 6px rgba(57,255,140,.5)}.sr .dot.paper{background:#7c6cf0;box-shadow:0 0 6px rgba(124,108,240,.5)}.sr .txt{min-width:0;display:flex;flex-direction:column}.sr .nm{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sr .sub{font-size:9px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin-top:2px}.others{border:1px dashed var(--line);border-radius:8px;padding:4px}.others summary{cursor:pointer;padding:6px 10px;display:flex;flex-direction:column;list-style:none}.others summary .nm{font-size:13px;font-weight:600;color:var(--dim)}.others summary .sub{font-size:9px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}.sdetail .mir .box{margin-top:0}.mhead2 .mhl{display:flex;align-items:center;gap:10px;min-width:0}.mhead2 .mhr{display:flex;align-items:center;gap:8px}.idchip{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:3px 8px;background:var(--bg)}.mhead2 .nm{font-size:16px}.modechip{font-size:10px;letter-spacing:.08em;font-weight:700;border-radius:4px;padding:3px 8px;border:1px solid var(--line);color:var(--dim)}.modechip.live{color:var(--up);border-color:var(--up)}.modechip.paper{color:#b7adff;border-color:#7c6cf0}.sdetail{min-width:0}.sdetail .mcols{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.sdetail .mgroup{min-width:0}@media(max-width:1200px){.sdetail .mcols{grid-template-columns:minmax(0,1fr)}}/* SUPPORT_RAIL_20261215: the app's Settings rail, one strategy at a time */.mhead .switch label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim)}
+.mir .box.mt{margin-top:14px}.mhead2{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}.mhead2 h4{margin:0}.mcols{display:grid;grid-template-columns:1fr 1fr;gap:12px 22px;align-items:start}@media(max-width:1000px){.mcols{grid-template-columns:1fr}}.mgroup{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--panel)}.mtitle{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin-bottom:8px}.mfield{display:grid;grid-template-columns:minmax(150px,45%) 1fr;gap:10px;align-items:start;padding:7px 0;border-top:1px solid var(--line)}.mfield:first-of-type{border-top:0}.mfield.ind{padding-left:16px}.mfield .ml b{font-size:12px}.mfield .mh{font-size:11px;color:var(--dim);margin-top:3px;line-height:1.35}.mfield .mc{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.mfield .mc input[type=text],.mfield .mc input[type=number],.mfield .mc input[type=time],.mfield .mc select{min-width:90px;max-width:170px}.mfield .mc input.wide{max-width:none;width:100%;font-family:ui-monospace,monospace;font-size:11px}.mfield .mc label.chk{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--dim)}.mnote{font-size:11px;color:var(--dim);margin:0 0 8px}.mgrid table td{padding:4px 6px}.mgrid input[type=number]{width:70px}.mgrid .mpair{display:flex;gap:4px;align-items:center}.mgrid td.sell{color:var(--bad)}.mgrid td.buy{color:var(--up)}/* SUPPORT_MIRROR_20261215: the app's Settings page, mirrored */.slay{display:grid;grid-template-columns:236px minmax(0,1fr);gap:14px;align-items:start;margin-top:14px}@media(max-width:900px){.slay{grid-template-columns:1fr}}.srail{display:flex;flex-direction:column;gap:4px}@media(min-width:901px){.srail{position:sticky;top:62px}}/* SUPPORT_RAIL_FIX_20261215: the rail sticks only beside the settings, never over them */.seg{display:inline-flex;gap:3px;background:rgba(0,0,0,.28);padding:3px;border-radius:6px;border:1px solid var(--line)}.segb{position:relative;padding:4px 14px;border-radius:4px;font-size:11px;font-weight:600;color:var(--dim);cursor:pointer;text-transform:uppercase;letter-spacing:.3px;--sel:#7c6cf0;user-select:none}.segb input{position:absolute;opacity:0;width:0;height:0;margin:0}.segb:has(input:checked){background:var(--sel);color:#fff}.segb.OFF{--sel:#8f7fc2}.segb.OFF:has(input:checked){color:#15102a}.segb.LIVE{--sel:#1f9d55}.segb.PAPER_LIVE{--sel:#b8860b}.segb:has(input:disabled){opacity:.45;cursor:not-allowed}.mir input:disabled,.mir select:disabled{opacity:.5;cursor:not-allowed}.mfield[hidden],.mgroup[hidden]{display:none}.dz{display:inline-flex;gap:4px;align-items:center}/* SUPPORT_ONE2ONE_20261215: the app's toggles, disabled and hidden fields */.sr{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 12px;border-radius:8px;border:1px solid transparent;position:relative;overflow:hidden;text-decoration:none;color:var(--dim)}.sr:hover{text-decoration:none;background:rgba(255,255,255,.04)}.sr.on{background:color-mix(in srgb,var(--ac) 12%,transparent);border-color:color-mix(in srgb,var(--ac) 40%,transparent);color:#fff}.sr .bar{position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--ac);opacity:.55;border-radius:2px 0 0 2px}.sr.on .bar{opacity:1}.sr .dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;background:var(--dim);box-shadow:0 0 6px rgba(164,147,214,.4)}.sr .dot.live{background:var(--up);box-shadow:0 0 6px rgba(57,255,140,.5)}.sr .dot.paper{background:#7c6cf0;box-shadow:0 0 6px rgba(124,108,240,.5)}.sr .txt{min-width:0;display:flex;flex-direction:column}.sr .nm{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sr .sub{font-size:9px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin-top:2px}.others{border:1px dashed var(--line);border-radius:8px;padding:4px}.others summary{cursor:pointer;padding:6px 10px;display:flex;flex-direction:column;list-style:none}.others summary .nm{font-size:13px;font-weight:600;color:var(--dim)}.others summary .sub{font-size:9px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}.sdetail .mir .box{margin-top:0}.mhead2 .mhl{display:flex;align-items:center;gap:10px;min-width:0}.mhead2 .mhr{display:flex;align-items:center;gap:8px}.idchip{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:3px 8px;background:var(--bg)}.mhead2 .nm{font-size:16px}.modechip{font-size:10px;letter-spacing:.08em;font-weight:700;border-radius:4px;padding:3px 8px;border:1px solid var(--line);color:var(--dim)}.modechip.live{color:var(--up);border-color:var(--up)}.modechip.paper{color:#b7adff;border-color:#7c6cf0}.sdetail{min-width:0}.sdetail .mcols{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.sdetail .mgroup{min-width:0}@media(max-width:1200px){.sdetail .mcols{grid-template-columns:minmax(0,1fr)}}/* SUPPORT_RAIL_20261215: the app's Settings rail, one strategy at a time */.mhead .switch label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim)}
 """
 
 APP_JS = """(function(){
@@ -308,19 +308,32 @@ function tick(){if(!lv)return;var s=Math.max(0,Math.round((Date.now()-last)/1000
 lv.classList.toggle('bad',fails>1);lv.lastChild.textContent=fails>1?'Reconnecting\\u2026':'Live \\u00b7 updated '+s+' s ago';}
 function typing(){var a=document.activeElement;if(a&&m.contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return true;
 var n=m.querySelectorAll('input[name=note],.keep input:not([type=hidden]):not([type=checkbox]),.keep textarea');for(var i=0;i<n.length;i++){if(n[i].value!==n[i].defaultValue)return true;}
-var k=m.querySelectorAll('.keep input[type=checkbox]');for(var j=0;j<k.length;j++){if(k[j].checked!==k[j].defaultChecked)return true;}
+var k=m.querySelectorAll('.keep input[type=checkbox],.keep input[type=radio]');for(var j=0;j<k.length;j++){if(k[j].checked!==k[j].defaultChecked)return true;}
 var s=m.querySelectorAll('.keep select');for(var q=0;q<s.length;q++){var dd=0;for(var o=0;o<s[q].options.length;o++){if(s[q].options[o].defaultSelected){dd=o;break;}}if(s[q].selectedIndex!==dd)return true;}/* SUPPORT_UX2_20261215: a drop-down away from its default is typing too */return false;}/* SUPPORT_REFRESH_FIX_20261215: a default value (Lines 400) is not typing */
 function opened(){var r=[],ds=m.querySelectorAll('details[open][data-k]');for(var i=0;i<ds.length;i++)r.push(ds[i].getAttribute('data-k'));return r;}
 function reopen(op){for(var i=0;i<op.length;i++){var el=m.querySelector('details[data-k="'+op[i]+'"]');if(el)el.open=true;}}/* SUPPORT_UX2_20261215: a refresh keeps every opened section open */
 function tails(){var p=m.querySelectorAll('pre.log[data-tail]');for(var i=0;i<p.length;i++){p[i].scrollTop=p[i].scrollHeight;}}
+function fv(f,p){var els=f.querySelectorAll('[name="f.'+p+'"]');if(!els.length)return null;var el=els[0];if(el.type==='checkbox')return el.checked;
+if(el.type==='radio'){for(var i=0;i<els.length;i++)if(els[i].checked)return els[i].value;return '';}return el.value;}
+function truthy(v){return v===true||(v!==false&&v!==null&&v!==''&&v!=='false'&&v!=='0');}
+function ok(f,c){if(c===true)return true;for(var i=0;i<c.length;i++){var a=c[i];
+if(a[0]==='or'){var any=false;for(var j=0;j<a[1].length;j++)if(ok(f,a[1][j])){any=true;break;}if(!any)return false;continue;}
+var v=fv(f,a[0]);if(v===null)continue;if(a.length>3&&(v===''||v===null))v=a[3];var n=parseFloat(v),r=true;
+switch(a[1]){case 'truthy':r=truthy(v);break;case 'falsy':r=!truthy(v);break;case 'eq':r=String(v)===String(a[2]);break;case 'ne':r=String(v)!==String(a[2]);break;
+case 'gt':r=n>a[2];break;case 'ge':r=n>=a[2];break;case 'lt':r=n<a[2];break;case 'le':r=n<=a[2];break;}if(!r)return false;}return true;}
+function conds(){var fs=m.querySelectorAll('form.mir');for(var k=0;k<fs.length;k++){var f=fs[k];
+var w=f.querySelectorAll('[data-when]');for(var i=0;i<w.length;i++)w[i].hidden=!ok(f,JSON.parse(w[i].getAttribute('data-when')));
+var d=f.querySelectorAll('[data-dis]');for(var q=0;q<d.length;q++){var off=ok(f,JSON.parse(d[q].getAttribute('data-dis')));var ins=d[q].querySelectorAll('input,select');for(var j=0;j<ins.length;j++)ins[j].disabled=off;}
+var mu=f.querySelectorAll('[data-multi]');for(var u=0;u<mu.length;u++){var cb=mu[u].querySelectorAll('input[data-opt]'),on=[];for(var x=0;x<cb.length;x++)if(cb[x].checked)on.push(cb[x].getAttribute('data-opt'));
+if(!on.length&&cb.length){cb[0].checked=true;on.push(cb[0].getAttribute('data-opt'));}mu[u].querySelector('input[type=hidden]').value=JSON.stringify(on);}}}/* SUPPORT_ONE2ONE_20261215: the app's show / disable rules, judged live on the form */
 function badge(){var b=m.querySelector('#nbv');if(!b)return;var n=b.getAttribute('data-n');
 var all=document.querySelectorAll('.nb');for(var i=0;i<all.length;i++){all[i].textContent=n;all[i].hidden=(n==='0');}}
 function poll(){if(!m||busy||document.hidden||typing())return;busy=true;
 fetch(location.href,{headers:{'X-Partial':'1'},credentials:'same-origin',cache:'no-store'}).then(function(r){
 if(r.redirected||r.url.indexOf('/login')>=0){location.href='/login';return null;}if(!r.ok)throw new Error(r.status);return r.text();
-}).then(function(t){if(t===null)return;if(t!==m.getAttribute('data-h')){var op=opened();m.innerHTML=t;m.setAttribute('data-h',t);reopen(op);badge();tails();}
+}).then(function(t){if(t===null)return;if(t!==m.getAttribute('data-h')){var op=opened();m.innerHTML=t;m.setAttribute('data-h',t);reopen(op);badge();tails();conds();}
 last=Date.now();fails=0;}).catch(function(){fails++;}).then(function(){busy=false;tick();});}
-if(m){tails();setInterval(poll,%d);setInterval(tick,1000);document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});}
+if(m){tails();conds();document.addEventListener('input',conds);document.addEventListener('change',conds);setInterval(poll,%d);setInterval(tick,1000);document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});}
 })();""" % LIVE_POLL_MS
 
 def _ver(text: str) -> str:
@@ -330,6 +343,7 @@ def _ver(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
 
 
+CSS += "".join(f".sr[data-sid={sid}]{{--ac:{ac}}}" for sid, ac in support_schema.ACCENT.items())   # SUPPORT_ONE2ONE_20261215 (DEF-172): the rail accents as stylesheet rules; an inline style="--ac:" is blocked by the CSP (style-src self)
 CSS_VER = _ver(CSS)
 JS_VER = _ver(APP_JS)
 CSS_URL = f"/static/app.css?v={CSS_VER}"
@@ -890,8 +904,52 @@ def _vtype_of(v: Any, ctl: Optional[Dict[str, Any]] = None) -> str:
     return "str"
 
 
+def _cond_ok(cfg: Any, atoms: Any) -> bool:
+    """── SUPPORT_ONE2ONE_20261215 ── the page's show / disable conditions, judged on the file's values (app.js judges the
+    same lists live, on the form's values): an AND-list of [path, op, value?, default?]; ["or", [list, list]] is any-of."""
+    if atoms is True:
+        return True
+    for a in atoms or []:
+        if a[0] == "or":
+            if not any(_cond_ok(cfg, alt) for alt in a[1]):
+                return False
+            continue
+        v = _pget(cfg, a[0])
+        if v in (None, "") and len(a) > 3:
+            v = a[3]
+        op = a[1]
+        x = a[2] if len(a) > 2 else None
+        try:
+            n = float(v) if v not in (None, "", True, False) else (1.0 if v is True else 0.0)
+        except (TypeError, ValueError):
+            n = 0.0
+        truthy = v not in (None, False, "", 0, "false", "0")
+        sv = str(v if v is not None else "")
+        if op == "truthy":
+            r = truthy
+        elif op == "falsy":
+            r = not truthy
+        elif op == "eq":
+            r = sv == str(x)
+        elif op == "ne":
+            r = sv != str(x)
+        elif op in ("gt", "ge", "lt", "le"):
+            r = {"gt": n > float(x), "ge": n >= float(x), "lt": n < float(x), "le": n <= float(x)}[op]
+        else:
+            r = True
+        if not r:
+            return False
+    return True
+
+
+SUB_RE = re.compile(r"\{(\w+)\}")   # {lots} in a suffix / {id} in a per-leg label
+MODE_TEXT = {"OFF": "⏸ Off", "PAPER": "🧪 Paper", "LIVE": "🟢 Live", "PAPER_LIVE": "🧪+🟢 Paper+Live"}   # the app's ModeToggle words
+
+
 def _ctl(c: Dict[str, Any], cfg: Any) -> str:
-    """One control of the mirrored Settings page, bound to its config path (f.<path>; t.<path> says the type)."""
+    """One control of the mirrored Settings page, bound to its config path (f.<path>; t.<path> says the type). The app's
+    toggles (Mode, Trade Side) are segmented buttons; a list pick (Entry Conditions) is one button per option behind a
+    JSON field; a disabled rule rides on data-dis (judged here for the first paint, by app.js afterwards)."""
     path = c["path"]
     cur = _pget(cfg, path)
     if cur is None and "default" in c:
@@ -900,31 +958,72 @@ def _ctl(c: Dict[str, Any], cfg: Any) -> str:
     n = e(path)
     t = f'<input type="hidden" name="t.{n}" value="{vt}">'
     kind = c["ctl"]
-    if kind in ("mode", "select"):
-        opts = [[m, m] for m in c["options"]] if kind == "mode" else c["options"]
+    dis = c.get("dis")
+    off = dis is True or (dis is not None and _cond_ok(cfg, dis))
+    d = " disabled" if off else ""
+    if kind in ("mode", "seg"):
+        opts = [[m, MODE_TEXT.get(m, m)] for m in c["options"]] if kind == "mode" else c["options"]
+        curs = "" if cur is None else str(cur)
+        o = "".join(f'<label class="segb {e(str(v))}"><input type="radio" name="f.{n}" value="{e(str(v))}"{" checked" if str(v) == curs else ""}{d}>'
+                    f'{e(str(lbl))}</label>' for v, lbl in opts)
+        h = f'<span class="seg{" mode" if kind == "mode" else ""}">{o}</span>{t}'
+    elif kind == "select":
         curs = ("true" if cur else "false") if vt == "bool" else ("" if cur is None else str(cur))
-        o = "".join(f'<option value="{e(str(v))}"{" selected" if str(v) == curs else ""}>{e(str(lbl))}</option>' for v, lbl in opts)
-        return f'<select name="f.{n}">{o}</select>{t}'
-    if kind == "number":
+        o = "".join(f'<option value="{e(str(v))}"{" selected" if str(v) == curs else ""}>{e(str(lbl))}</option>' for v, lbl in c["options"])
+        h = f'<select name="f.{n}"{d}>{o}</select>{t}'
+    elif kind == "number":
         attrs = "".join(f' {k}="{c[k]}"' for k in ("min", "max", "step") if k in c)
         if "step" not in c and vt == "float":
             attrs += ' step="any"'
-        return f'<input type="number" name="f.{n}" value="{e(_val(cur)) if cur is not None else ""}"{attrs}>{t}'
-    if kind == "bool":
-        return f'<input type="checkbox" name="f.{n}" value="true"{" checked" if cur else ""}><input type="hidden" name="f.{n}" value="false">{t}'
-    if kind == "json":
-        return (f'<input type="text" class="wide" name="f.{n}" value="{e(json.dumps(cur) if cur is not None else "")}" '
-                f'placeholder="{e(c.get("hint", ""))}">{t}')
-    return f'<input type="text" name="f.{n}" value="{e("" if cur is None else str(cur))}">{t}'   # text / time
+        h = f'<input type="number" name="f.{n}" value="{e(_val(cur)) if cur is not None else ""}"{attrs}{d}>{t}'
+    elif kind == "bool":
+        h = f'<input type="checkbox" name="f.{n}" value="true"{" checked" if cur else ""}{d}><input type="hidden" name="f.{n}" value="false"{d}>{t}'
+        if c.get("text"):
+            h = f'<label class="chk">{h} {e(c["text"])}</label>'
+    elif kind == "multi":
+        sel = [str(x) for x in (cur if isinstance(cur, list) else [])]
+        o = "".join(f'<label class="segb"><input type="checkbox" data-opt="{e(str(v))}"{" checked" if str(v) in sel else ""}{d}>{e(str(lbl))}</label>'
+                    for v, lbl in c["options"])
+        h = (f'<span class="seg multi" data-multi="1">{o}<input type="hidden" name="f.{n}" value="{e(json.dumps(sel))}"{d}></span>'
+             f'<input type="hidden" name="t.{n}" value="json">')
+    elif kind == "json":
+        h = (f'<input type="text" class="wide" name="f.{n}" value="{e(json.dumps(cur) if cur is not None else "")}" '
+             f'placeholder="{e(c.get("hint", ""))}"{d}>{t}')
+    else:
+        h = f'<input type="text" name="f.{n}" value="{e("" if cur is None else str(cur))}"{d}>{t}'   # text / time
+    if c.get("suffix"):
+        sfx = SUB_RE.sub(lambda m: _val(_pget(cfg, m.group(1))), c["suffix"])
+        h += f' <span class="muted small">{e(sfx)}</span>'
+    if dis is not None and dis is not True:
+        h = f'<span class="dz" data-dis=\'{e(json.dumps(dis))}\'>{h}</span>'
+    return h
 
 
 def _field_html(f: Dict[str, Any], cfg: Any) -> str:
     parts = [_ctl(c, cfg) for c in f["ctls"]]
     ctls = " <span class=\"muted small\">to</span> ".join(parts) if len(parts) == 2 and all(c["ctl"] == "time" for c in f["ctls"]) else " ".join(parts)
+    if not parts and f.get("text"):
+        ctls = f'<span class="muted small">{e(f["text"])}</span>'   # a field that only says something (the app shows a sentence)
     if any(c["ctl"] == "mode" for c in f["ctls"]):
         ctls += ' <label class="chk"><input type="checkbox" name="confirm" value="1"> confirm (LIVE)</label>'
-    return (f'<div class="mfield{" ind" if f.get("indent") else ""}"><div class="ml"><b>{e(f["label"])}</b>'
+    when = f.get("when")
+    w = f' data-when=\'{e(json.dumps(when))}\'{"" if _cond_ok(cfg, when) else " hidden"}' if when else ""
+    return (f'<div class="mfield{" ind" if f.get("indent") else ""}"{w}><div class="ml"><b>{e(f["label"])}</b>'
             + (f'<div class="mh">{e(f["helper"])}</div>' if f.get("helper") else "") + f'</div><div class="mc">{ctls}</div></div>')
+
+
+def _repeat_html(it: Dict[str, Any], cfg: Any) -> str:
+    """A field the app draws once per element of a list (TSG legs: one premium cap per leg, labelled from the leg)."""
+    out = ""
+    for i, el in enumerate(_pget(cfg, it["over"]) or []):
+        if not isinstance(el, dict):
+            continue
+        label = SUB_RE.sub(lambda m: _val(el.get(m.group(1))), it["label"])
+        helper = it["helper"].get(str(el.get("action") or ""), it["helper"].get("*", "")) if isinstance(it.get("helper"), dict) else it.get("helper", "")
+        c = dict(it["ctl"])
+        c["path"] = c["path"].replace("{i}", str(i))
+        out += _field_html({"label": label, "helper": helper, "ctls": [c]}, cfg)
+    return out
 
 
 def _grid_html(g: Dict[str, Any], cfg: Any) -> str:
@@ -942,7 +1041,7 @@ def _grid_html(g: Dict[str, Any], cfg: Any) -> str:
             else:
                 h = _ctl(c, cfg)
                 if c.get("unit"):
-                    h += _ctl({"ctl": "select", "path": c["unit"]["path"], "options": c["unit"]["options"]}, cfg)
+                    h += _ctl({"ctl": "select", "path": c["unit"]["path"], "options": c["unit"]["options"], "dis": c.get("dis")}, cfg)
                 cells += f'<td><div class="mpair">{h}</div></td>'
         rows += f"<tr>{cells}</tr>"
     return f'<div class="tbl mgrid"><table><tr>{head}</tr>{rows}</table></div>'
@@ -967,7 +1066,7 @@ def _rail(sids: List[str], cfgs: Dict[str, Any], pick: str, mode_key: str, href:
         mode = cfg.get(mode_key)
         ac = support_schema.ACCENT.get(sid, "#7c6cf0")
         code = _codename(sid)
-        return (f'<a class="sr{" on" if sid == pick else ""}" style="--ac:{e(ac)}" href="{href}&s={e(sid)}"><span class="bar"></span>'
+        return (f'<a class="sr{" on" if sid == pick else ""}" data-sid="{e(sid)}" href="{href}&s={e(sid)}"><span class="bar"></span>'
                 f'<span class="dot {_mode_cls(mode)}"></span><span class="txt"><span class="nm">{e(name)}</span>'
                 f'<span class="sub">{e(sid)}{(" · " + e(code)) if code else ""} · {e(_mode_label(mode))}</span></span></a>')
     off = [s for s in sids if _mode_cls((cfgs.get(s) or {}).get(mode_key)) == "off"]
@@ -980,13 +1079,13 @@ def _rail(sids: List[str], cfgs: Dict[str, Any], pick: str, mode_key: str, href:
 
 
 def _mirror(sid: str, cfg: Dict[str, Any], csrf: str, save_act: str, mode_key: str, modes: List[str]) -> str:
-    """One strategy as the app's Settings page shows it: the app's header (id chip, name, sub, mode chip, Save), then
-    its groups, fields and tables, every value editable; the keys the page does not show sit under 'Other settings in
-    the file'. Save sends only what changed."""
+    """One strategy as the app's Settings page shows it, 1:1 (SUPPORT_ONE2ONE_20261215): the app's header (id chip, name,
+    sub, mode chip, Save), then its groups, fields and tables in the app's order, the same fields shown, hidden or
+    disabled on the same conditions, every value editable. Nothing the app's page does not show is drawn — the keys the
+    page never shows stay in the file untouched. Save sends only what changed."""
     groups = support_schema.SCHEMA.get(sid) or [{"title": "Execution", "items": [
         {"kind": "field", "label": "Mode", "helper": "OFF = no entry · PAPER = simulated · LIVE = real orders.",
          "ctls": [{"ctl": "mode", "options": list(modes), "path": mode_key}]}]}]
-    covered = set(support_schema.paths(sid)) | {mode_key}
     body = ""
     for g in groups:
         items = ""
@@ -995,16 +1094,13 @@ def _mirror(sid: str, cfg: Dict[str, Any], csrf: str, save_act: str, mode_key: s
                 items += _field_html(it, cfg)
             elif it["kind"] == "grid":
                 items += _grid_html(it, cfg)
+            elif it["kind"] == "repeat":
+                items += _repeat_html(it, cfg)
             else:
                 items += f'<p class="mnote">{e(it["text"])}</p>'
-        body += f'<div class="mgroup"><div class="mtitle">{e(g["title"])}</div>{items}</div>'
-    rest = [(k, v) for k, v in _flat(cfg) if k not in covered and not any(k.startswith(p + ".") for p in covered)]
-    if rest:
-        trs = "".join(f'<tr><td>{e(support_labels.label(sid, k))}<div class="muted small">{e(k)}</div></td><td>'
-                      + _ctl({"ctl": "bool" if isinstance(v, bool) else "json" if isinstance(v, (dict, list))
-                              else "number" if isinstance(v, (int, float)) else "text", "path": k}, cfg) + "</td></tr>" for k, v in rest)
-        body += (f'<details class="hist" data-k="all:{e(sid)}"><summary>Other settings in the file ({len(rest)}) — not on the app\'s '
-                 f'Settings page</summary><div class="tbl"><table>{trs}</table></div></details>')
+        when = g.get("when")
+        w = f' data-when=\'{e(json.dumps(when))}\'{"" if _cond_ok(cfg, when) else " hidden"}' if when else ""
+        body += f'<div class="mgroup"{w}><div class="mtitle">{e(g["title"])}</div>{items}</div>'
     name, sub = support_schema.META.get(sid) or [sid, ""]
     code = _codename(sid)
     mode = cfg.get(mode_key)
