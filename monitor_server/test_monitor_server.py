@@ -1607,6 +1607,12 @@ check("TC-MONSRV-0124 two or more switched-off strategies fold into an Others gr
       and '<details class="others" data-k="others" open>' in s124v and '<span class="dot off"></span>' in s124v
       and sv124.status_code == 303 and sv124.headers["location"].endswith("tab=settings&s=VET_V1"), (sv124.status_code, sv124.headers.get("location")))
 
+# ── SUPPORT_RAIL_FIX_20261215 (DEF-170): the rail sticks only in the two-column layout ──
+css125 = httpx.get(f"{BASE}/static/app.css").text
+check("TC-MONSRV-0125 the Settings rail is sticky only beside the settings (min-width 901px); in the one-column layout it scrolls "
+      "with the page instead of sitting over the strategy's fields",
+      "@media(min-width:901px){.srail{position:sticky;top:62px}}" in css125 and "gap:4px;position:sticky" not in css125, None)
+
 
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
