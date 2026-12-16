@@ -9,6 +9,7 @@
 #                              ── TEST_HOME_GUARD_20261127 ── CL-22 (DEF-113)
 #                              ── TRACK_BT_TOOLS_20261206 ── CL-23 (DEF-135)
 #                              ── VPS_LINUX_SIGN_20261208 ── CL-24 (DEF-140)
+#                              ── DEPLOY_TAG_GUARD_20261216 ── CL-25 (DEF-185)
 #
 # The reliability checklist. Each item has
 #   trigger  — something you can read from the staged diff (paths + added lines)
@@ -561,6 +562,33 @@ def cl24(ctx):
                        f"(env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD …)")
     return True, out, f"{len(hits)} npx line(s) checked"
 
+
+# ── CL-25 a release script deletes a tag only after proving its build failed ── DEPLOY_TAG_GUARD_20261216 ── (DEF-185)
+TAG_DELETE = re.compile(r"""\bgit\s+push\b[^#\n]*(?:\s--delete\s+(?:\S+\s+)?["']?(?:refs/tags/|\$\{?\w*TAG|v\d)"""
+                        r"""|\s["']?:refs/tags/)|\bgh\s+release\s+delete\b""")
+RUN_CHECK = re.compile(r"\bgh\s+run\s+list\b")
+
+
+def shell_script(p):
+    return p.endswith((".command", ".sh"))
+
+
+def cl25(ctx):
+    hits = added(ctx, shell_script, TAG_DELETE)
+    if not hits:
+        return False, [], ""
+    out = []
+    for p, n, _ in hits:
+        f = next(f for f in ctx.files if f.path == p)
+        lines = f.new_text().splitlines()
+        first = next((i for i, t in enumerate(lines, 1) if RUN_CHECK.search(t) and not t.strip().startswith("#")), None)
+        if first is None or first > n:
+            out.append(f"{p}:{n} deletes a remote tag / GitHub release with no `gh run list` check of the tag's "
+                       f"build before it: a tag whose build is queued, running or succeeded is someone's live "
+                       f"release (DEF-185: a piped 'y' deleted another session's v12.0.78 mid-build). Delete only "
+                       f"a failed / cancelled build of HEAD, and confirm with the tag's name, not y/N.")
+    return True, out, f"{len(hits)} tag / release delete line(s) checked"
+
 ITEMS = [
     dict(id="CL-01", kind="auto", title="No hard-coded credentials", fn=cl01,
          trigger="an added line assigns a 16+ character literal to a key / secret / token / password name",
@@ -676,4 +704,12 @@ ITEMS = [
                "TAURI_SIGNING_* env (env -u …) because it passes the key with -f",
          incidents="DEF-140 (8 Dec: v12.0.51's Linux job ran npx @tauri-apps/cli@2, by then 2.13, which refused "
                    "-f together with the TAURI_SIGNING_PRIVATE_KEY env; no Linux package was published)"),
+    dict(id="CL-25", kind="auto", title="A release script deletes a tag only after proving its build failed", fn=cl25,
+         trigger="an added line in a .command / .sh script deletes a remote tag (git push … :refs/tags/… or "
+                 "--delete) or a GitHub release (gh release delete)",
+         check="the script checks the tag's build with `gh run list` before that line (a run queued, running or "
+               "succeeded is someone's live release; only a failed / cancelled build of HEAD may be deleted)",
+         incidents="DEF-185 (16 Dec: deploy-scalp.command found nothing to commit, so a piped 'y' answered "
+                   "'Delete existing tag (and release)?': it deleted another session's v12.0.78 tag and "
+                   "scalp-app release while that build ran)"),
 ]

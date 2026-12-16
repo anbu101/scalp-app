@@ -10,6 +10,7 @@
 #                                     ── TEST_HOME_GUARD_20261127 ── (DEF-113) TC-GATE-0077…0079 (CL-22); 0038/0040 count 22 items
 #                                     ── TRACK_BT_TOOLS_20261206 ── (DEF-135) TC-GATE-0082…0085 (CL-23); 0038/0040 count 23 items
 #                                     ── VPS_LINUX_SIGN_20261208 ── (DEF-140) TC-GATE-0086…0088 (CL-24); 0038/0040 count 24 items
+#                                     ── DEPLOY_TAG_GUARD_20261216 ── (DEF-185) TC-GATE-0089…0091 (CL-25); 0038/0040 count 25 items
 #
 # Checks of the diff-triggered checklist (scripts/checklist/items.py) and the commit gate
 # (scripts/hooks/reliability_checklist.py) in throw-away git repos — never this repo's index.
@@ -369,8 +370,8 @@ git(d, "commit", "-qm", "c1", "--no-verify")
 rc, out = cli("--range", "HEAD~1..HEAD")
 chk("TC-GATE-0037", "--range A..B replays a past commit", rc == 1 and "CL-02 fail" in out, out)
 rc, out = cli("--list")
-chk("TC-GATE-0038", "--list shows 24 items, each with trigger, check and incidents",
-    "24 items" in out and out.count("incidents:") == 24 and out.count("trigger:") == 24, out[:300])
+chk("TC-GATE-0038", "--list shows 25 items, each with trigger, check and incidents",
+    "25 items" in out and out.count("incidents:") == 25 and out.count("trigger:") == 25, out[:300])
 commit(d, "x")
 rc, out = cli("--report")
 chk("TC-GATE-0039", "--report summarises the log", rc == 0 and "commits logged" in out, out)
@@ -425,12 +426,29 @@ rc, out, fin = one(d, "scripts/build.sh", "npx eslint .\n")
 chk("TC-GATE-0088", "CL-24: npx outside .github/workflows does not trigger it", status_of(fin, "CL-24") is None, fin)
 shutil.rmtree(d, ignore_errors=True)
 
+# ── DEPLOY_TAG_GUARD_20261216 ── CL-25: a release script proves the tag's build failed before deleting it (DEF-185) ──
+d = repo()
+DEL = ('read -r -p "Delete existing tag (and release) and re-create? [y/N]: " REUSE\n'
+       'git push origin ":refs/tags/${TAG}"\ngh release delete "$TAG" --yes\n')
+rc, out, fin = one(d, "deploy-x.command", "#!/usr/bin/env bash\nTAG=v1.2.3\n" + DEL)
+chk("TC-GATE-0089", "CL-25: a .command that deletes a remote tag and release with no build check fails (DEF-185)",
+    status_of(fin, "CL-25") == "fail" and "gh run list" in out and "deploy-x.command:4" in out and "deploy-x.command:5" in out, (fin, out[-500:]))
+rc, out, fin = one(d, "deploy-y.command", "#!/usr/bin/env bash\nTAG=v1.2.3\n"
+                   "state=$(gh run list --workflow build-release.yml --branch \"$TAG\" --json status)\n" + DEL)
+chk("TC-GATE-0090", "CL-25: the same deletes after a `gh run list` check of the tag's build pass",
+    status_of(fin, "CL-25") == "pass", (fin, out[-500:]))
+rc, out, fin = one(d, ".github/workflows/clean.yml", "jobs:\n  x:\n    steps:\n      - run: gh release delete v1 --yes\n")
+rc2, out2, fin2 = one(d, "deploy-z.sh", "git push origin --delete my-branch\ngit tag -d v1\n# gh release delete v1\n")
+chk("TC-GATE-0091", "CL-25: a workflow, a branch delete, a local tag delete or a comment does not trigger it",
+    status_of(fin, "CL-25") is None and status_of(fin2, "CL-25") is None, (fin, fin2))
+shutil.rmtree(d, ignore_errors=True)
+
 # ── items.py itself ──────────────────────────────────────────────────
 ns = {}
 exec(compile(open(ITEMS).read(), ITEMS, "exec"), ns)
 ids = [i["id"] for i in ns["ITEMS"]]
-chk("TC-GATE-0040", "items: unique ids CL-01…CL-24, kind auto|ack, every item names its incidents",
-    ids == [f"CL-{n:02d}" for n in range(1, 25)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
+chk("TC-GATE-0040", "items: unique ids CL-01…CL-25, kind auto|ack, every item names its incidents",
+    ids == [f"CL-{n:02d}" for n in range(1, 26)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
                                                          and i["trigger"] and i["check"] for i in ns["ITEMS"]), ids)
 
 print("\n" + ("ALL RELIABILITY CHECKLIST CHECKS PASSED" if F == 0 else f"{F} FAILURES"))
