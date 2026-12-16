@@ -6,6 +6,7 @@
 # ── NO_PREAPPROVE_20261128 ── TC-LICPU-0012
 # ── FLEET_ADMIN_IN_LICENSE_20261130 ── TC-LICPU-0013
 # ── PORTAL_ROLE_20261215 ── TC-LICPU-0014
+# ── TRADES_CHANNEL_20261216 ── TC-LICPU-0015
 # The License Admin page manages Fleet Monitor portal accounts: the license
 # server forwards /admin/portal/* to the monitor's internal API with its token.
 # A fake monitor (http.server on a free port) records what it receives.
@@ -158,6 +159,16 @@ check("TC-LICPU-0013 License Admin sends the channel switch and Pause / Resume t
       and all(t in (HERE / "admin_ui.html").read_text() for t in ("fleetSwitch(", "Stop sending to ", "Pause sending",
                                                                   "Resume sending", "Don't add", "fleetChannel")),
       (rel, ena, both, none_, SEEN[n1:]))
+
+# ── TRADES_CHANNEL_20261216 ── (TD-252) the machine's "Trades to <channel>" switch
+n3 = len(SEEN)
+trd = status_of(lambda: server.admin_portal_fleet_set(server.PortalFleetRequest(key="SCLP-AB12", trades=False), x_admin_secret=A))
+trd2 = status_of(lambda: server.admin_portal_fleet_set(server.PortalFleetRequest(key="SCLP-AB12", trades=True, relay=True), x_admin_secret=A))
+check("TC-LICPU-0015 License Admin sends a machine's trades switch to the monitor (trades 0/1, alone; with another change → 400); the page shows Send trades to / Stop trades to <channel> and 'trades not sent' (TD-252)",
+      trd[0] == 200 and trd2[0] == 400 and [x["body"] for x in SEEN[n3:]] == [{"trades": 0}]
+      and all(t in (HERE / "admin_ui.html").read_text() for t in ("fleetSwitch(this.dataset.k,'trades'", "Stop trades to ",
+                                                                  "Send trades to ", "trades not sent")),
+      (trd, trd2, SEEN[n3:]))
 
 # ── PORTAL_ROLE_20261215 ── (TD-229) Make admin / Make viewer
 n2 = len(SEEN)

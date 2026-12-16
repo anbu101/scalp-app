@@ -22,7 +22,7 @@ POST /admin/onboard/start    {license, vps|null} → licence + the setup run (�
                              GET /admin/onboard/setup|jobs|{key}, POST /admin/onboard/test|tailscale_key|support_contact,
                              POST /admin/onboard/{key}/retry|action)
 GET  /admin/portal/fleet     each licence's Fleet Monitor status                ── FLEET_FROM_LICENSE_ADMIN_20261127 ──
-POST /admin/portal/fleet     {key, ONE of membership: in|out | relay: bool | enabled: bool} for a machine that has reported
+POST /admin/portal/fleet     {key, ONE of membership: in|out | relay: bool | enabled: bool | trades: bool (── TRADES_CHANNEL_20261216 ──)} for a machine that has reported
                              (── NO_PREAPPROVE_20261128 ── no pre-approval; ── FLEET_ADMIN_IN_LICENSE_20261130 ── the portal has no admin controls)
   POST /engine_lease          key + machine_id + account hash -> one LIVE engine per broker account
                               (── ENGINE_LEASE_20261208 ── TD-172; GET /admin/engine_leases lists them)
@@ -769,6 +769,7 @@ class PortalFleetRequest(BaseModel):
     membership: str | None = Field(default=None, max_length=8)
     relay: bool | None = None       # ── FLEET_ADMIN_IN_LICENSE_20261130 ── the machine's "Send to <channel>" switch
     enabled: bool | None = None     # ── FLEET_ADMIN_IN_LICENSE_20261130 ── Pause / Resume its sending
+    trades: bool | None = None      # ── TRADES_CHANNEL_20261216 ── (TD-252) its LIVE trades to <channel>
 
 
 @app.get("/admin/portal/fleet")
@@ -784,9 +785,10 @@ def admin_portal_fleet_set(req: PortalFleetRequest, x_admin_secret: str | None =
     if not re.match(r"^[A-Z0-9-]{4,64}$", key):
         raise HTTPException(400, "bad licence key")
     # ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) one change per call: membership, the channel switch, or Pause
-    given = {k: v for k, v in (("membership", req.membership), ("relay", req.relay), ("enabled", req.enabled)) if v is not None}
+    given = {k: v for k, v in (("membership", req.membership), ("relay", req.relay), ("enabled", req.enabled),
+                               ("trades", req.trades)) if v is not None}   # ── TRADES_CHANNEL_20261216 ──
     if len(given) != 1:
-        raise HTTPException(400, "send exactly one of membership / relay / enabled")
+        raise HTTPException(400, "send exactly one of membership / relay / enabled / trades")
     if "membership" in given and given["membership"] not in ("in", "out"):
         raise HTTPException(400, "membership must be in or out")
     body = {k: (1 if v is True else 0 if v is False else v) for k, v in given.items()}

@@ -122,6 +122,11 @@ def init_db() -> None:
         cols = {r[1] for r in c.execute("PRAGMA table_info(devices)")}
         if "relay" not in cols:
             c.execute("ALTER TABLE devices ADD COLUMN relay INTEGER NOT NULL DEFAULT 1")
+        if "trades" not in cols:   # ── TRADES_CHANNEL_20261216 ── (TD-252) "Trades to <channel>": machines already in the fleet start
+            # as their alert switch is (Anbu's own Macs stay quiet); new machines start ON
+            c.execute("ALTER TABLE devices ADD COLUMN trades INTEGER NOT NULL DEFAULT 1")
+            if "relay" in cols:
+                c.execute("UPDATE devices SET trades=relay")
         if "support_on" not in cols:      # ── SUPPORT_DOOR_20261214 ── the machine's own "Remote support" switch, as last reported
             c.execute("ALTER TABLE devices ADD COLUMN support_on INTEGER NOT NULL DEFAULT 1")
         had_membership = "membership" in cols
@@ -340,6 +345,7 @@ def fleet_statuses() -> Dict[str, Dict[str, Any]]:
     return {d["key"]: {"membership": d.get("membership") or "in", "last_seen": d.get("last_seen"),
                        "label": d.get("label"),
                        "relay": int(d.get("relay", 1) or 0), "enabled": int(d.get("enabled", 1) or 0),   # ── FLEET_ADMIN_IN_LICENSE_20261130 ──
+                       "trades": int(d.get("trades", 1) if d.get("trades") is not None else 1),   # ── TRADES_CHANNEL_20261216 ──
                        "support_on": int(d.get("support_on", 1) if d.get("support_on") is not None else 1)}   # ── SUPPORT_DOOR_20261214 ──
             for d in devices(include_all=True)}
 
@@ -374,6 +380,11 @@ def device(key: str) -> Optional[Dict[str, Any]]:
 def set_enabled(key: str, enabled: bool) -> None:
     with conn() as c:
         c.execute("UPDATE devices SET enabled=? WHERE key=?", (1 if enabled else 0, key))
+
+
+def set_trades(key: str, on: bool) -> None:   # ── TRADES_CHANNEL_20261216 ── (TD-252)
+    with conn() as c:
+        c.execute("UPDATE devices SET trades=? WHERE key=?", (1 if on else 0, key))
 
 
 def set_relay(key: str, on: bool) -> None:   # ── FLEET_RELAY_PER_MACHINE_20261127 ──

@@ -660,9 +660,10 @@ function fleetCell(l) {
   const k = `data-k="${esc(l.key)}"`;
   let btn = "";
   if (m === "in") {
-    const on = f.relay !== 0, live = f.enabled !== 0;
+    const on = f.relay !== 0, live = f.enabled !== 0, tr = f.trades !== 0;   /* ── TRADES_CHANNEL_20261216 ── */
     btn = `<button class="small" ${k} onclick="fleetSet(this.dataset.k,'out')">Remove from fleet</button>`
         + `<button class="small" ${k} onclick="fleetSwitch(this.dataset.k,'relay',${on ? 0 : 1})">${on ? "Stop sending to " : "Send to "}${esc(fleetChannel)}</button>`
+        + `<button class="small" ${k} onclick="fleetSwitch(this.dataset.k,'trades',${tr ? 0 : 1})">${tr ? "Stop trades to " : "Send trades to "}${esc(fleetChannel)}</button>`   /* ── TRADES_CHANNEL_20261216 ── */
         + `<button class="small" ${k} onclick="fleetSwitch(this.dataset.k,'enabled',${live ? 0 : 1})">${live ? "Pause sending" : "Resume sending"}</button>`;
   } else if (m === "pending") {
     btn = `<button class="small" ${k} onclick="fleetSet(this.dataset.k,'in')">Add to fleet</button>`
@@ -670,7 +671,8 @@ function fleetCell(l) {
   } else if (m === "out") {
     btn = `<button class="small" ${k} onclick="fleetSet(this.dataset.k,'in')">Add to fleet</button>`;
   }
-  const notes = m === "in" ? [f.relay === 0 ? "not sent to " + fleetChannel : "", f.enabled === 0 ? "paused" : ""].filter(Boolean) : [];
+  const notes = m === "in" ? [f.relay === 0 ? "not sent to " + fleetChannel : "", f.trades === 0 ? "trades not sent" : "",   /* ── TRADES_CHANNEL_20261216 ── */
+                              f.enabled === 0 ? "paused" : ""].filter(Boolean) : [];
   const note = notes.length ? ` <span style="color:var(--sec);font-size:11.5px">· ${esc(notes.join(" · "))}</span>` : "";
   return `<div style="flex-basis:100%;margin-top:4px"><span class="badge ${cls}" title="Fleet Monitor">${esc(label)}</span>${note}</div>${btn}`;
 }

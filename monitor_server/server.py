@@ -42,7 +42,7 @@ license server that every app depends on.
   GET  /internal/fleet                    every machine's fleet status by licence key   ── FLEET_FROM_LICENSE_ADMIN_20261127 ──
   POST /internal/support/{key}           {kind: set|restart|health|settings, args} from License Admin's onboarding run
   GET  /internal/support/{key}/{rid}     that request and its answer   (── VPS_ONBOARD_20261215 ── TD-231)
-  POST /internal/fleet/{key}             ONE of {membership: in|out} | {relay: 0|1} | {enabled: 0|1} for a machine that has
+  POST /internal/fleet/{key}             ONE of {membership: in|out} | {relay: 0|1} | {enabled: 0|1} | {trades: 0|1} (── TRADES_CHANNEL_20261216 ──) for a machine that has
                                          reported (── NO_PREAPPROVE_20261128 ── no pre-approval; ── FLEET_ADMIN_IN_LICENSE_20261130 ── relay / enabled)
 """
 
@@ -66,6 +66,7 @@ import pages
 import portal_fonts   # ── FLEET_PORTAL_ARCADE_20261127 ──
 import relay
 import store
+import trade_relay   # ── TRADES_CHANNEL_20261216 ── (TD-252) LIVE trades to the channel, batched
 import support   # ── SUPPORT_DOOR_20261214 ──
 import debug_link   # ── DEBUG_LINK_20261215 ──
 import health    # ── LOG_AGENT_20261215 ──
@@ -106,6 +107,7 @@ def _startup() -> None:
     if os.environ.get("MONSRV_NO_WATCHER") != "1":
         watcher.start()
         tg_commands.start()    # ── TG_COMMANDS_20261215 ── (TD-236) the admins' group commands
+        trade_relay.start()    # ── TRADES_CHANNEL_20261216 ── (TD-252) the minute batcher's sender
 
 
 @app.middleware("http")
@@ -167,6 +169,7 @@ async def ingest(request: Request):
     led = store.store_ledger(lic["key"], body["ledger"], now) if isinstance(body.get("ledger"), list) else None   # ── FLEET_LEDGER_20261215 ──
     if res["new"]:
         relay.submit(dev, res["new"])
+        trade_relay.add(dev, res["new"], now)   # ── TRADES_CHANNEL_20261216 ──
     out = {"ok": True, "acked": res["acked"], "enabled": bool(dev.get("enabled", 1))}
     if led is not None:
         out["ledger_acked"] = led   # ── FLEET_LEDGER_20261215 ── the machine marks that many rows sent
@@ -497,9 +500,9 @@ async def internal_fleet_set(request: Request, key: str):
     except Exception:
         body = {}
     # ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) one change per call: membership, or the channel switch (relay), or Pause (enabled)
-    given = [k for k in ("membership", "relay", "enabled") if k in body]
+    given = [k for k in ("membership", "relay", "enabled", "trades") if k in body]   # ── TRADES_CHANNEL_20261216 ── trades
     if len(given) != 1:
-        return JSONResponse({"ok": False, "error": "send exactly one of membership / relay / enabled"}, status_code=400)
+        return JSONResponse({"ok": False, "error": "send exactly one of membership / relay / enabled / trades"}, status_code=400)
     if given[0] == "membership":
         why = store.set_fleet(key, str(body.get("membership") or ""))
         if why:
@@ -517,6 +520,9 @@ async def internal_fleet_set(request: Request, key: str):
         if given[0] == "relay":
             store.set_relay(key, on)
             store.audit(_by(request), "relay_on" if on else "relay_off", key)
+        elif given[0] == "trades":   # ── TRADES_CHANNEL_20261216 ── (TD-252) the machine's "Trades to <channel>" switch
+            store.set_trades(key, on)
+            store.audit(_by(request), "trades_on" if on else "trades_off", key)
         else:
             store.set_enabled(key, on)
             store.audit(_by(request), "resume" if on else "pause", key)

@@ -192,6 +192,28 @@ def broadcast(text: str) -> int:
         return 0
 
 
+def broadcast_silent(text: str) -> int:
+    """# ── TRADES_CHANNEL_20261216 ── (TD-252) one fleet trade post (trade_relay.py) to every target, without a sound
+    (Telegram disable_notification). The caller has already applied each machine's trades switch.
+    Queue item: a dict. Returns how many were queued; never raises."""
+    try:
+        cfg = config()
+        if not cfg["bot_token"] or not cfg["targets"]:
+            return 0
+        n = 0
+        for t in cfg["targets"]:
+            try:
+                _q.put_nowait({"token": cfg["bot_token"], "chat_id": str(t["chat_id"]), "text": text})
+                n += 1
+            except queue.Full:
+                print("[RELAY] queue full — trade post dropped")
+        _ensure_worker()
+        return n
+    except Exception as e:
+        print(f"[RELAY] broadcast_silent failed: {e!r}")
+        return 0
+
+
 def broadcast_photo(png: bytes, caption: str, fallback_text: str) -> int:
     """── FLEET_SUMMARY_CARD_20261127 ── (TD-126) the fleet summary card to every target:
     a photo with a short caption; if Telegram refuses the photo twice, that target gets
@@ -241,6 +263,11 @@ def _send_photo(token: str, chat_id: str, png: bytes, caption: str) -> bool:
 
 def _deliver(item: tuple) -> None:
     """One queued item: a text message, or a photo that falls back to its text."""
+    if isinstance(item, dict):   # ── TRADES_CHANNEL_20261216 ── (TD-252) a silent trade post: one retry, no fallback
+        if not _send(item["token"], item["chat_id"], item["text"], silent=True):
+            time.sleep(2)
+            _send(item["token"], item["chat_id"], item["text"], silent=True)
+        return
     if len(item) == 5:
         token, chat_id, text, png, caption = item
         if _send_photo(token, chat_id, png, caption):
@@ -266,9 +293,11 @@ def _deliver(item: tuple) -> None:
         _send(token, chat_id, text)
 
 
-def _send(token: str, chat_id: str, text: str, markup: Optional[dict] = None) -> bool:
+def _send(token: str, chat_id: str, text: str, markup: Optional[dict] = None, silent: bool = False) -> bool:
     try:
         form = {"chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": "true"}
+        if silent:   # ── TRADES_CHANNEL_20261216 ── (TD-252) trade posts never buzz a phone; alerts stay loud
+            form["disable_notification"] = "true"
         if markup:   # ── DEBUG_LINK_20261215 ──
             form["reply_markup"] = json.dumps(markup, separators=(",", ":"))
         data = urllib.parse.urlencode(form).encode()
