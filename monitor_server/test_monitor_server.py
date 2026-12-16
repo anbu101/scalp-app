@@ -2060,6 +2060,14 @@ check("TC-MONSRV-0146 the Settings answer says 'as of <day> <time> IST' when it 
       f"as of {pages.dt(ra146)} IST" in pg146 and f"as of {pages.hms(rb146)} IST" in pg146b
       and f"as of {pages.dt(rb146)}" not in pg146b, (pages.dt(ra146), pages.hms(rb146)))
 
+# ── RAIL_LIVE_DOT_20261216 (DEF-188) a LIVE row in the Settings rail stays left-aligned ──
+rail147 = pages._rail(["IC_V4", "IC_V2"], {"IC_V4": {"trade_execution_mode": "LIVE"}, "IC_V2": {"trade_execution_mode": "PAPER"}},
+                      "IC_V4", "trade_execution_mode", "?tab=settings")
+check("TC-MONSRV-0147 the Settings rail's mode dot has its own margin (.sr .dot{margin:0…}), so a LIVE row's dot.live "
+      "does not take the top bar's .live{margin-left:auto} and push the dot and name to the right (DEF-188)",
+      '<span class="dot live">' in rail147 and ".sr .dot{margin:0;" in pages.CSS and ".live{margin-left:auto" in pages.CSS,
+      rail147[:300])
+
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
 sys.exit(1 if FAILS else 0)
