@@ -204,6 +204,7 @@ KNOWN_STRATEGY_IDS = {
     "BRK_V1",   # ── BRK_V1 added 2026-09-02 — missing id = 400 on override save
     "EMC_V1",   # ── LICENSE_STRATEGY_SYNC_20261016 ── EMC_V1 live since 2026-10-11; check_strategy_sync.py now guards this list
     "IC_V4",    # ── STRATEGY_LISTS_IC4_20261211 ── Icefield (v12.0.60) was missing: its override saved 400 (DEF-151)
+    "TSG_V2",   # ── LICENSE_TSG_V2_20261216 ── Tigris 2 (v12.0.75) was missing: its override saved 400 (DEF-184)
 }   # ── IC_SPLIT ── IC_V2 added 2026-08-06: it was missing, so a global
     # override for IC_V2 was rejected 400 — keep in sync with the app
 CONFIG_OVERRIDES_MAX_BYTES = 8192

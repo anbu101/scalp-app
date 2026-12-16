@@ -63,6 +63,7 @@ LIVE_MODES = ("LIVE", "PAPER_LIVE")
 LOTS_PATHS: Dict[str, List[str]] = {
     "SCALP_V1": ["quantity.lots"], "SCALP_V3": ["quantity.lots"], "SCALP_V5": ["quantity.lots"],
     "HA_V1": ["quantity.lots"], "BB_V1": ["lots"], "BB_V2": ["ce_lots", "pe_lots"], "TSG_V1": ["lots", "expiry_lots"],
+    "TSG_V2": ["lots", "expiry_lots"],   # ── LICENSE_TSG_V2_20261216 ── Tigris 2 (DEF-184)
     "TMA_V1": ["c1.sell.lots", "c1.buy.lots"], "TMA_V2": ["s1.main.lots", "s1.hedge.lots"], "VET_V1": ["quantity.lots"],
     "ORB_V1": ["lots"], "EMC_V1": ["lots"], "BRK_V1": ["quantity.lots"],
     "IC_V1": ["legs.0.lots", "legs.1.lots", "legs.2.lots", "legs.3.lots"],
