@@ -62,7 +62,6 @@ const ACCENT = {
   TMA_V2: "#c084fc",   // ── TMA_V2 ── purple-400 (distinct from every accent above)
   TSG_V1: "#d946ef",   // ── TSG_V1 ── fuchsia-500 (distinct from every accent above)
   TSG_V2: "#a855f7",   // ── TSG_V2_20261216 ──
-  GC_V1: "#38bdf8",    // ── GC_V1 ── sky-400
   VET_V1: "#f97316",   // ── VET_V1 ── orange-500 (distinct from every accent above)
   ORB_V1: "#f59e0b",   // ── ORB_V1 ──
   EMC_V1: "#e11d48",   // ── EMC_V1_20261011 ──
@@ -74,11 +73,10 @@ const STRAT_LABEL = {
   TMA_V2: "TMA2",  // ── TMA_V2 ──
   TSG_V1: "TSG",   // ── TSG_V1 ──
   TSG_V2: "TSG2",   // ── TSG_V2_20261216 ──
-  GC_V1: "GC",     // ── GC_V1 ──
   VET_V1: "VET",   // ── VET_V1 ──
   ORB_V1: "ORB",   // ── ORB_V1 ──
   EMC_V1: "EMC",   // ── EMC_V1_20261011 ──
-  CBO_V1: "CBO", BRK_V1: "BRK",   // ── PF_FAVOURITES_20260830 ──
+  BRK_V1: "BRK",   // ── PF_FAVOURITES_20260830 ──   ── STRAT_PRUNE_20261216 ── CBO_V1 gone
 };
 // Strategies the launch panel can stage (SCALP page scope — buildConfig
 // supports exactly these).

@@ -1,10 +1,11 @@
 /**
  * usePageVisibility — src/hooks/usePageVisibility.js
  *
- * ── PAGE_VISIBILITY_20261117 ── Backtest, Crypto Lab and TV Alerts are
+ * ── PAGE_VISIBILITY_20261117 ── Backtest and Crypto Lab are
  * hidden by default for EVERY user (admin included). A user turns a page on
  * under Settings → App Settings → Pages. Stored in app_settings.json as
- * settings.pages = { backtest, crypto_lab, tv_alerts } (absent / not true = off).
+ * settings.pages = { backtest, crypto_lab } (absent / not true = off).
+ * (STRAT_PRUNE_20261216: the TV Alerts page and its tv_alerts key are gone.)
  *
  * Visibility = entitled (unchanged admin gate, see App.jsx UI_MASK) AND on.
  * A route whose page is off lands on the Dashboard, like a non-entitled one.
@@ -24,8 +25,6 @@ export const OPTIONAL_PAGES = [
     desc: "Strategy backtests, sweeps, compare and portfolio." },
   { key: "crypto_lab", path: "/crypto-lab", label: "Crypto Lab", icon: "🪙", adminOnly: !CRYPTO_LAB_OPEN_TO_ALL,
     desc: "BTC options and perp research lab." },
-  { key: "tv_alerts",  path: "/tv-alerts",  label: "TV Alerts",  icon: "📡", adminOnly: true,
-    desc: "TradingView-alert paper trades." },
 ];
 
 const BY_PATH = Object.fromEntries(OPTIONAL_PAGES.map((p) => [p.path, p]));

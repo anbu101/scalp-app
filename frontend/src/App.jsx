@@ -10,8 +10,6 @@ import Analytics    from "./pages/Analytics";
 import PaperTrades  from "./pages/PaperTrades";
 import Backtest from "./pages/Backtest";
 import CryptoLab from "./pages/CryptoLab";   // ── CRYPTO_LAB ──
-import TvAlerts from "./pages/TvAlerts";   // ── TVX_V1_20261007 ──
-import LevelBreak from "./pages/LevelBreak";   // ── LVB_V1_20261023 ──
 
 
 import { ToastProvider, ToastAnimations } from "./components/ToastNotifications";
@@ -25,7 +23,6 @@ import NotificationCenter from "./components/NotificationCenter";
 import { useIsMobile }  from "./hooks/useIsMobile";
 import { useEntitlements } from "./hooks/useEntitlements";   // ── UI_MASK ──
 import { usePageVisibility, CRYPTO_LAB_OPEN_TO_ALL } from "./hooks/usePageVisibility";   // ── PAGE_VISIBILITY_20261117 ──
-import { useStrategyVisibility } from "./hooks/useStrategyVisibility";   // ── OFF_HIDDEN_20261117 ── (TD-009)
 
 import { MarketDataProvider, useMarketData } from "./context/MarketDataContext";
 import { NotificationProvider } from "./context/NotificationProvider";
@@ -109,9 +106,6 @@ function NavPnLPill() {
 ───────────────────────────────────────────── */
 function BottomTabBar({ health }) {
   const location = useLocation();
-  const { isAdminUi } = useEntitlements();                         // ── TVX_MOBILE_20261011 ──
-  const { isVisible } = usePageVisibility();                       // ── PAGE_VISIBILITY_20261117 ──
-  const sv = useStrategyVisibility();                               // ── OFF_HIDDEN_20261117 ── Levels = LVB_V1
   const dotColor = !health.backendUp ? colors.danger
     : !health.zerodhaConnected ? colors.warning
     : health.trading || health.engineRunning ? colors.success : colors.primary;
@@ -122,8 +116,6 @@ function BottomTabBar({ health }) {
     { path: "/settings",     label: "Settings",  icon: "⚙️" },
     { path: "/connections",  label: "Connect",   icon: "🔗" },
   ];
-  if (isAdminUi && isVisible("/tv-alerts")) tabs.splice(3, 0, { path: "/tv-alerts", label: "TV Alerts", icon: "📡" });   // ── TVX_MOBILE_20261011 ── admin only   ── PAGE_VISIBILITY_20261117 ── and switched on
-  if (isAdminUi && sv.loaded && !sv.isHidden("LVB_V1")) tabs.splice(tabs.length - 2, 0, { path: "/levels", label: "Levels", icon: "🎯" });   // ── LVB_V1_20261023 ── admin only   ── PAGE_VISIBILITY_20261117 ── before Settings, with or without TV Alerts
   return (
     <nav style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 200,
       background: colors.bg.secondary, borderTop: `1px solid ${colors.border.light}`,
@@ -199,24 +191,6 @@ function AdminOnlyCryptoLab() {
 }
 // ── CRYPTO_LAB END ──
 
-// ── TVX_V1_20261007 ── TV Alerts (TradingView-alert paper trades): admin-only,
-// fail-closed while loading, same rationale as Backtest.
-function AdminOnlyTvAlerts() {
-  const { loaded, isAdminUi } = useEntitlements();
-  const pv = usePageVisibility();   // ── PAGE_VISIBILITY_20261117 ──
-  if (!loaded || !pv.ready) return null;
-  if (!isAdminUi || !pv.isVisible("/tv-alerts")) return <Dashboard />;
-  return <TvAlerts />;
-}
-// ── LVB_V1_20261023 ── Levels ("Tripwire" level-break alerts): admin-only, experimental.
-function AdminOnlyLevels() {
-  const { loaded, isAdminUi } = useEntitlements();
-  const sv = useStrategyVisibility();   // ── OFF_HIDDEN_20261117 ── LVB_V1 OFF, flat, no trade today → no page
-  if (!loaded || !sv.loaded) return null;
-  if (!isAdminUi || sv.isHidden("LVB_V1")) return <Dashboard />;
-  return <LevelBreak />;
-}
-
 function Navigation({ health }) {
   const location  = useLocation();
   const isMobile  = useIsMobile();
@@ -233,7 +207,6 @@ function Navigation({ health }) {
     
   const { isAdminUi } = useEntitlements();   // ── UI_MASK ──
   const { isVisible } = usePageVisibility();   // ── PAGE_VISIBILITY_20261117 ──
-  const sv = useStrategyVisibility();   // ── OFF_HIDDEN_20261117 ──
   // ── NAV_CENTER_20261117 ── measured centring. EXACT: the menu's centre is the window's centre
   // (brand | menu | right on 1fr auto 1fr) — used whenever both side clusters fit in their half.
   // Otherwise BALANCED: the menu is centred in the free space between brand and right cluster
@@ -270,19 +243,15 @@ const navItems = [
     { path: "/paper-trades", label: "Trades", icon: "📋", shortcut: "P" },   /* renamed 2026-08-07; route unchanged */
     { path: "/backtest",     label: "Backtest",     icon: "🧪", shortcut: "B" },
     { path: "/crypto-lab",   label: "Crypto Lab",   icon: "🪙", shortcut: "Y" },   /* ── CRYPTO_LAB ── */
-    { path: "/tv-alerts",    label: "TV Alerts",    icon: "📡", shortcut: "T", iconOnlyCompact: true },   /* ── TVX_V1_20261007 ── */
-    { path: "/levels",       label: "Levels",       icon: "🎯", shortcut: "L", iconOnlyCompact: true },   /* ── LVB_V1_20261023 ── */
     { path: "/settings",     label: "Settings",     icon: "⚙️", shortcut: "S" },
     { path: "/connections",  label: "Connections",  icon: "🔗", shortcut: "C" },
   // ── UI_MASK ── Backtest + Crypto Lab expose full strategy params/recipes;
   // admin-only. ── CRYPTO_LAB ── (lab added to the same admin filter)
   // ── CRYPTO_LAB_OPEN ── nav honours the temporary open flag for the lab.
   ].filter((it) => isAdminUi
-    || (it.path !== "/backtest" && it.path !== "/tv-alerts"   /* ── TVX_V1_20261007 ── admin-only */
-        && it.path !== "/levels"   /* ── LVB_V1_20261023 ── admin-only */
+    || (it.path !== "/backtest"
         && (it.path !== "/crypto-lab" || CRYPTO_LAB_OPEN_TO_ALL)))
-    .filter((it) => isVisible(it.path))
-    .filter((it) => it.path !== "/levels" || (sv.loaded && !sv.isHidden("LVB_V1")));   // ── OFF_HIDDEN_20261117 ── Levels hidden while LVB_V1 is OFF   // ── PAGE_VISIBILITY_20261117 ── Backtest / Crypto Lab / TV Alerts off unless switched on
+    .filter((it) => isVisible(it.path));   // ── PAGE_VISIBILITY_20261117 ── Backtest / Crypto Lab off unless switched on   ── STRAT_PRUNE_20261216 ── TV Alerts + Levels gone
 
   const inMarketHours = isMarketOpen();   // ── CAS_2026 ── was inline 555..930
 
@@ -425,7 +394,7 @@ function MobileNotificationBell() {
 /* ─────────────────────────────────────────────
    Keyboard Shortcuts
 ───────────────────────────────────────────── */
-const SHORTCUT_MAP = { d: "/", a: "/analytics", p: "/paper-trades", s: "/settings", c: "/connections", b: "/backtest", t: "/tv-alerts", l: "/levels" };   // ── TVX_V1_20261007 ── t   ── LVB_V1_20261023 ── l
+const SHORTCUT_MAP = { d: "/", a: "/analytics", p: "/paper-trades", s: "/settings", c: "/connections", b: "/backtest" };   // ── STRAT_PRUNE_20261216 ── t (TV Alerts), l (Levels) gone
 
 function KeyboardShortcuts() {
   const navigate = useNavigate();
@@ -505,8 +474,6 @@ export default function App() {
                   <Route path="/settings"     element={<Settings />}    />
                   <Route path="/backtest" element={<AdminOnlyBacktest />} />   {/* ── UI_MASK ── */}
                   <Route path="/crypto-lab" element={<AdminOnlyCryptoLab />} />   {/* ── CRYPTO_LAB ── */}
-                  <Route path="/tv-alerts"  element={<AdminOnlyTvAlerts />} />   {/* ── TVX_V1_20261007 ── */}
-                  <Route path="/levels"     element={<AdminOnlyLevels />} />   {/* ── LVB_V1_20261023 ── */}
                   <Route path="/connections"  element={<Connections />} />
                   <Route path="/setup"        element={<Setup />} />   {/* ── SETUP_SCREEN_20261215 ── */}
                 </Routes>

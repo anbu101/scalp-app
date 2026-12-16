@@ -26,7 +26,7 @@ OUT = Path(__file__).parent / "strategy_defaults.json"
 # ("*" covers them). They are NOT licensable: not in server.py KNOWN_STRATEGY_IDS,
 # not an admin_ui.html chip, no template here. check_strategy_sync.py reads this.
 # To offer one to friends: add it to those two lists and remove it here.
-ADMIN_ONLY = {"LVB_V1"}   # Tripwire — Anbu 27 Nov: "only for me now"
+ADMIN_ONLY: set = set()   # ── STRAT_PRUNE_20261216 ── was {"LVB_V1"} (Tripwire, removed from the app)
 
 
 def _path_delete(obj, dotted):

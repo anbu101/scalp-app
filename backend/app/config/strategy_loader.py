@@ -783,13 +783,6 @@ DEFAULT_STRATEGY_CONFIGS = {
         "expiry_entry_cutoff": "13:15",   # expiry day: no new entries from 13:15
     },
     # ── EMC_V1_LIVE_20261011 END ──
-    # ── LVB_V1_20261023 ── BEGIN "Tripwire": only the execution mode lives here; the
-    # conditions (levels, band, SL %, TP pts, EOD, lots) are per-day rows in
-    # lvb_conditions, entered on the Levels page.
-    "LVB_V1": {
-        "trade_execution_mode": "PAPER",
-    },
-    # ── LVB_V1_20261023 ── END
     # ── VET_V1 BEGIN ──
     # ── VET_SELL_SEAL_20261016 ── Defaults are the ONE sealed configuration
     # of Bible Edition 2: NIFTY Sell Positional + Wing — SELL, carried

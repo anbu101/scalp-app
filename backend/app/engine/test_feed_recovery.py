@@ -233,7 +233,7 @@ if L2 is not None:
 
 print("── 5. Velvet: the same hole")
 try:
-    from app.backtest.gc.gc_v1_engine import resample_spot               # noqa: E402
+    from app.backtest.engine.spot_resample import resample_spot               # noqa: E402
     from app.backtest.vet.vet_v1_engine import vet_states                # noqa: E402
     from app.engine.vet.vet_live_signal_engine import (IST_OFFSET, VetLiveSignalEngine,
                                                        session_start_epoch)   # noqa: E402

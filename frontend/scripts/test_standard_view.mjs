@@ -43,7 +43,7 @@ tc("TC-PHONE-0006", "Admin or standard view comes from the licence alone, never 
   }
   ok(bad.length === 0, `admin decided from the address or storage: ${bad.join(", ")}`);
   const app = read("App.jsx");
-  for (const [path, comp] of [["/backtest", "AdminOnlyBacktest"], ["/tv-alerts", "AdminOnlyTvAlerts"], ["/levels", "AdminOnlyLevels"]]) {
+  for (const [path, comp] of [["/backtest", "AdminOnlyBacktest"]]) {
     ok(new RegExp(`path="${path}"\\s+element=\\{<${comp} />\\}`).test(app), `${path} is not behind ${comp}`);
     const body = app.match(new RegExp(`function ${comp}\\(\\) \\{[\\s\\S]*?\\n\\}`));
     ok(body && /if \(!isAdminUi/.test(body[0]), `${comp} does not send a standard user back to the Dashboard`);

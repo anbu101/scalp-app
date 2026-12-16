@@ -160,7 +160,7 @@ def _tma(ctx, v2: bool) -> dict:
 # VET_V1 — EMA f1/f2 + SMA ± ATR·k channel (continuous across sessions)
 # ═════════════════════════════════════════════════════════════════════
 def _vet_bars(ctx, days, tf):
-    from app.backtest.gc.gc_v1_engine import resample_spot
+    from app.backtest.engine.spot_resample import resample_spot
     from app.backtest.vet.backtest_vet_runner import SESSION_OPEN_MIN as VOPEN
     bars, day_of = [], []
     for d in days:
@@ -292,96 +292,6 @@ def _orv(ctx) -> dict:
 
 
 # ═════════════════════════════════════════════════════════════════════
-# FVG_V1 — gap zones with their lifecycle (ATR continuous → converged)
-# ═════════════════════════════════════════════════════════════════════
-def _fvg(ctx) -> dict:
-    from app.backtest.fvg.backtest_fvg_runner import _engine_cfg, _merge_cfg
-    from app.backtest.fvg.fvg_v1_engine import ATR, Bar, FvgEngine, resample_session
-    cfg = _merge_cfg(ctx.cfg)
-    tf = int(cfg["tf"])
-    first = ctx.days[0]
-    run_from = ctx.run_from or first
-    run_warm = ctx.corpus.spot_days_before(run_from, int(cfg["warmup_sessions"]))
-    run_start = run_warm[0] if run_warm else run_from
-    before = [x for x in ctx.corpus.spot_days() if run_start <= x < first]
-    exact = len(before) <= DEEP_WARM
-    before = before[-DEEP_WARM:]
-
-    def bars_of(d):
-        return [Bar(int(r["ts"]), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]))
-                for r in ctx.corpus.spot_1m(d)]
-
-    eng = FvgEngine(_engine_cfg(cfg), ATR(cfg["atr_len"]))
-    from app.backtest.fvg.fvg_v1_engine import session_signals
-    for wd in before:
-        session_signals(eng, bars_of(wd), day_start_epoch=day_start(wd), tf_minutes=tf)
-
-    prim = ctx.primary()
-    want_min, want_side = None, prim.get("instrument_type")
-    # the runner stamps ENTRY minute (= trigger_min + 1) into the condition
-    try:
-        hh, mm = str(prim.get("condition") or "").split("·")[2].split(":")
-        want_min = int(hh) * 60 + int(mm) - 1
-    except Exception:
-        want_min = _entry_minute(prim) - 1
-    ovs, atr_pts = [], []
-    traded_gid = None
-    for d in ctx.days:
-        ds = day_start(d)
-        b1 = bars_of(d)
-        # session_signals, walked here so each gap's state can be sampled
-        # after every tf close (same calls, same order as the engine's own)
-        bars_tf = resample_session(b1, day_start_epoch=ds, tf_minutes=tf)
-        by_min = {(b.ts - ds) // 60: b for b in b1}
-        eng.new_day()
-        life: Dict[int, dict] = {}
-        for tb in bars_tf:
-            for mod in range(tb.start_min, tb.end_min + 1):
-                m = by_min.get(mod)
-                if m is None:
-                    continue
-                s = eng.on_minute(m, mod)
-                if s is not None and ist_date(int(prim["entry_ts"])) == d and s.side == want_side \
-                        and s.trigger_min == want_min:
-                    traded_gid = s.gid
-            eng.on_tf_close(tb)
-            end_ts = ds + (tb.end_min + 1) * 60
-            if eng.atr.value is not None:
-                atr_pts.append([tb.ts, eng.atr.value])
-            for g in eng.gaps:
-                rec = life.get(g.gid)
-                if rec is None:       # born on the bar that just closed
-                    life[g.gid] = {"g": g, "segs": [],
-                                   "cur": (g.state, g.side, ds + (g.born_end_min + 1) * 60)}
-                    continue
-                cs, cside, cstart = rec["cur"]
-                if (g.state, g.side) != (cs, cside):     # inverted / died on this close
-                    rec["segs"].append((cs, cside, cstart, end_ts))
-                    rec["cur"] = (g.state, g.side, end_ts)
-        day_end = ds + (15 * 60 + 30) * 60
-        for gid, rec in life.items():
-            cs, cside, cstart = rec["cur"]
-            rec["segs"].append((cs, cside, cstart, day_end))
-            g = rec["g"]
-            for state, side, a, b in rec["segs"]:
-                if state == "DEAD" or b <= a:
-                    continue
-                traded = gid == traded_gid and ist_date(int(prim["entry_ts"])) == d
-                kind = "IFVG" if state == "INVERTED" else "FVG"
-                ovs.append({"type": "box", "label": f"{kind} {'bull' if side == 'BULL' else 'bear'}"
-                                                   f"{' · traded' if traded else ''}",
-                            "color": "profit" if side == "BULL" else "loss",
-                            "from_ts": a, "to_ts": b, "top": g.top, "bottom": g.bottom,
-                            "fill": True, "dash": state == "INVERTED", "strong": traded})
-    return {"spot_tf": tf, "spot_overlays": ovs, "sl_basis": "spot", "tp_basis": "spot",
-            "config_brief": f"{tf}m FVG{'+IFVG' if cfg.get('trade_ifvg', True) else ''} · disp ≥{cfg['disp_atr']:g} ATR · "
-                            f"gap ≥{cfg['gap_min_atr']:g} ATR · ATR{cfg['atr_len']}",
-            "notes": [] if traded_gid is not None else ["traded gap not matched in the replayed day"],
-            "parity": ({"tier": "exact", "detail": "FvgEngine replayed from the run's own start"} if exact else
-                       {"tier": "converged", "detail": f"FvgEngine (ATR continuous) warmed on {DEEP_WARM} sessions"})}
-
-
-# ═════════════════════════════════════════════════════════════════════
 # STFC_V1 — SuperTrend on spot tf bars (continuous across sessions)
 # ═════════════════════════════════════════════════════════════════════
 def _stfc(ctx) -> dict:
@@ -438,130 +348,6 @@ def _stfc(ctx) -> dict:
             "config_brief": f"{tf}m ST({cfg['st_len']},{cfg['st_mult']:g}) · exits on {cfg['exit_basis']}",
             "parity": ({"tier": "exact", "detail": "SuperTrend replayed from the run's own warm start"} if exact else
                        {"tier": "converged", "detail": f"SuperTrend (continuous) warmed on {DEEP_WARM} sessions"})}
-
-
-# ═════════════════════════════════════════════════════════════════════
-# CBO_V1 — previous-candle breakout (+ runner-inline VWAP / EMA filters)
-# ═════════════════════════════════════════════════════════════════════
-def cbo_filter_series(spot, ds, cfg, grid_anchor_min):
-    """VERBATIM copy of backtest_cbo_runner's CBO_D10_FILTERS_20260830
-    per-day block (VWAP = equal-weight session typical price; EMA seeded
-    with the first close, day-reset). The test suite fingerprints the
-    runner's lines — if they change, this copy must be re-synced."""
-    vwap_at: Dict[int, float] = {}
-    ema_at: Dict[int, float] = {}
-    _pv = _n = 0.0
-    _per = max(2, int(cfg["ema_gate"].get("period", 144) or 144))
-    _al = 2.0 / (_per + 1.0)
-    _ema = None
-    for _b in spot:
-        if (_b.ts - ds) // 60 < grid_anchor_min:
-            continue                     # pre-open prints: no session
-        _pv += (_b.high + _b.low + _b.close) / 3.0
-        _n += 1.0
-        vwap_at[_b.ts] = _pv / _n
-        _ema = _b.close if _ema is None else \
-            _al * _b.close + (1.0 - _al) * _ema
-        ema_at[_b.ts] = _ema
-    return vwap_at, ema_at
-
-
-def _cbo(ctx) -> dict:
-    from app.backtest.cbo.backtest_cbo_runner import GRID_ANCHOR_MIN, _merge_cfg
-    from app.backtest.cbo.cbo_v1_engine import CboBar, tf_bars
-    cfg = _merge_cfg(ctx.cfg)
-    tf = int(cfg["timeframe_minutes"])
-    hi_pts, lo_pts, vw_pts, em_pts = [], [], [], []
-    for d in ctx.days:
-        ds = day_start(d)
-        spot = [CboBar(int(r["ts"]), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]))
-                for r in ctx.corpus.spot_1m(d)]
-        if not spot:
-            continue
-        refs = tf_bars([b for b in spot if (b.ts - ds) // 60 >= GRID_ANCHOR_MIN],
-                       anchor_ts=ds + GRID_ANCHOR_MIN * 60, tf_minutes=tf)
-        for prev, cur in zip(refs, refs[1:]):
-            hi_pts.append([cur.bucket_ts, prev.high])
-            lo_pts.append([cur.bucket_ts, prev.low])
-        if cfg["vwap_filter"].get("enabled") or cfg["ema_gate"].get("enabled"):
-            vw, em = cbo_filter_series(spot, ds, cfg, GRID_ANCHOR_MIN)
-            if cfg["vwap_filter"].get("enabled"):
-                vw_pts += [[k, v] for k, v in sorted(vw.items())]
-            if cfg["ema_gate"].get("enabled"):
-                em_pts += [[k, v] for k, v in sorted(em.items())]
-    ovs = [{"type": "line", "id": "prev_hi", "label": "prev bar high", "color": "profit", "tf": tf,
-            "points": hi_pts, "step": True, "dash": True},
-           {"type": "line", "id": "prev_lo", "label": "prev bar low", "color": "loss", "tf": tf,
-            "points": lo_pts, "step": True, "dash": True}]
-    tier = {"tier": "exact", "detail": "tf_bars (engine) prev-bar references"}
-    if vw_pts:
-        ovs.append({"type": "line", "id": "vwap", "label": "VWAP (session TP mean)", "color": "warning",
-                    "tf": 1, "points": vw_pts})
-    if em_pts:
-        ovs.append({"type": "line", "id": "ema", "label": f"EMA {cfg['ema_gate'].get('period', 144)}",
-                    "color": "c", "tf": 1, "points": em_pts})
-    if vw_pts or em_pts:
-        tier = {"tier": "copied", "detail": "prev-bar refs via engine; VWAP/EMA filter lines are the "
-                                            "runner-inline block copied verbatim (fingerprinted)"}
-    return {"spot_tf": tf, "spot_overlays": ovs, "sl_basis": "spot", "tp_basis": "premium",
-            "config_brief": f"{tf}m prev-candle breakout · {cfg['leg_action']} · target {cfg['target_mode']} {cfg['target_value']:g}",
-            "parity": tier}
-
-
-# ═════════════════════════════════════════════════════════════════════
-# GC_V1 — first-candle H1/L1, breakout-retest chain with SL flips
-# ═════════════════════════════════════════════════════════════════════
-def _gc(ctx) -> dict:
-    from app.backtest.gc.backtest_gc_runner import SESSION_OPEN_MIN as GOPEN, _norm_cfg
-    from app.backtest.gc.gc_v1_engine import resample_spot, simulate_gc_day
-    cfg = _norm_cfg(ctx.cfg)
-    tf = int(cfg["timeframe_minutes"])
-    tf_s = tf * 60
-    exit_min = _hm(cfg.get("exit_time", "15:15"), 15 * 60 + 15)
-    cutoff_min = _hm(cfg.get("entry_cutoff_time", "13:00"), 13 * 60)
-    ovs, notes = [], []
-    for d in ctx.days:
-        ds = day_start(d)
-        session0 = ds + GOPEN * 60
-        today = resample_spot(ctx.corpus.spot_1m(d), tf, session0)
-        if not today:
-            continue
-        prev_days = ctx.corpus.spot_days_before(d, 1)
-        prev_tail = []
-        if prev_days:
-            pd = prev_days[-1]
-            prev_tail = resample_spot(ctx.corpus.spot_1m(pd), tf, day_start(pd) + GOPEN * 60)[-cfg["sl_lookback"]:]
-        sim = simulate_gc_day(today, prev_tail, {
-            "tf_s": tf_s, "exit_epoch": ds + exit_min * 60,
-            "max_trades": cfg["max_trades_per_day"],
-            "entry_cutoff_epoch": ds + cutoff_min * 60,
-            "signal_mode": cfg["signal_mode"], "sl_lookback": cfg["sl_lookback"],
-            "c1_range_max_pct": cfg["c1_range_max_pct"],
-            "c1_skip_candles": cfg["c1_skip_candles"],
-            "max_sl_pct": cfg["max_sl_pct"],
-            "prev_close": (float(prev_tail[-1].close) if prev_tail else None),
-        })
-        # C1 exactly as simulate_gc_day scopes it (session-in-scope, skip N)
-        sess = [c for c in today if (c.ts + tf_s) <= ds + exit_min * 60]
-        sess = sess[max(0, int(cfg.get("c1_skip_candles") or 0)):]
-        if sess:
-            c1 = sess[0]
-            ovs.append({"type": "box", "label": f"C1 {c1.high:.1f} / {c1.low:.1f}", "color": "primary",
-                        "from_ts": c1.ts, "to_ts": c1.ts + tf_s, "top": c1.high, "bottom": c1.low, "fill": True})
-            ovs.append({"type": "level", "label": f"H1 {c1.high:.1f}", "value": c1.high, "color": "profit",
-                        "from_ts": c1.ts + tf_s, "to_ts": ds + exit_min * 60})
-            ovs.append({"type": "level", "label": f"L1 {c1.low:.1f}", "value": c1.low, "color": "loss",
-                        "from_ts": c1.ts + tf_s, "to_ts": ds + exit_min * 60})
-        for k, st in enumerate(sim["trades"]):
-            end = st.exit_ts or ds + exit_min * 60
-            ovs.append({"type": "level", "label": f"{'flip ' + str(st.flip_seq) + ' ' if st.flip_seq else ''}"
-                                                  f"{st.signal_side} SL {st.sl_level:.1f}"
-                                                  f"{' (fallback)' if st.sl_fallback else ''}",
-                        "value": st.sl_level, "color": "loss", "dash": True,
-                        "from_ts": st.entry_ts, "to_ts": end})
-    return {"spot_tf": tf, "spot_overlays": ovs, "notes": notes, "sl_basis": "spot", "tp_basis": "premium",
-            "config_brief": f"{tf}m first-candle breakout-retest · SL lookback {cfg['sl_lookback']} · signal {cfg['signal_mode']}",
-            "parity": {"tier": "exact", "detail": "resample_spot + simulate_gc_day with the previous session's tail"}}
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -1097,11 +883,9 @@ REGISTRY = {
     "VET_V1": _vet,
     "ORB_V1": _orb,
     "ORV_V1": _orv,
-    "FVG_V1": _fvg,
+    # ── STRAT_PRUNE_20261216 ── FVG_V1, CBO_V1, GC_V1 removed from the app
     "STFC_V1": _stfc,
     "EMC_V1": _emc,   # ── EMC_V1_20261011 ──
-    "CBO_V1": _cbo,
-    "GC_V1": _gc,
     "VAP_V1": _vap,
     "BRK_V1": _brk,
     "HA_V1": _ha,

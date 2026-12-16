@@ -156,18 +156,9 @@ def _runner(name):
     if name == "BRK_V1":
         from app.backtest.brk.backtest_brk_runner import run_brk_backtest as f
         return f, dict(db_path=dbp, **kw), {"lots": BASE}
-    if name == "FVG_V1":
-        from app.backtest.fvg.backtest_fvg_runner import run_fvg_backtest as f
-        return f, dict(db_path=dbp, **kw), {"lots": BASE, "premium_min": 0, "premium_max": 1000, "disp_atr": 0.5, "gap_min_atr": 0.0}
     if name == "ORV_V1":
         from app.backtest.orv.backtest_orv_runner import run_orv_backtest as f
         return f, dict(db_path=dbp, **kw), {"lots": BASE, "premium_max": 1000}
-    if name == "CBO_V1":
-        from app.backtest.cbo.backtest_cbo_runner import run_cbo_backtest as f
-        return f, dict(db_path=dbp, **kw), {"lots": BASE, "premium_min": 0, "premium_max": 1000, "mtm_loss_cap": 300000}   # NET-based cap: kept wide (see note)
-    if name == "GC_V1":
-        from app.backtest.gc.backtest_gc_runner import run_gc_backtest as f
-        return f, dict(db_path=dbp, **kw), {"lots": BASE, "premium_max": 1000, "mode": "SELL", "max_loss_per_trade": 15000, "max_loss_day": 30000}
     if name == "VET_V1":
         from app.backtest.vet.backtest_vet_runner import run_vet_backtest as f
         return f, dict(db_path=dbp, **kw), {"lots": BASE, "premium_max": 1000, "warmup_sessions": 3, "max_daily_mtm_loss": 30000}
@@ -231,7 +222,7 @@ def run_one(name, extra_cfg):
     return r
 
 
-RUNNERS = ["STFC_V1", "ORB_V1", "BRK_V1", "FVG_V1", "ORV_V1", "CBO_V1", "GC_V1", "VET_V1",
+RUNNERS = ["STFC_V1", "ORB_V1", "BRK_V1", "ORV_V1", "VET_V1",   # ── STRAT_PRUNE_20261216 ── FVG/CBO/GC gone
            "TMA_V2", "TMA_V1", "VAP_V1", "TSG_V1", "IC_V1", "HA_V1", "SCALP_V5",
            "SCALP_V1", "SCALP_V3"]
 

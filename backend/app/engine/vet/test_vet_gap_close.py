@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
 
-from app.backtest.gc.gc_v1_engine import resample_spot                  # noqa: E402
+from app.backtest.engine.spot_resample import resample_spot                  # noqa: E402
 from app.backtest.vet.vet_v1_engine import vet_states                   # noqa: E402
 from app.engine.vet.vet_live_signal_engine import (                     # noqa: E402
     IST_OFFSET, VetLiveSignalEngine, session_start_epoch)

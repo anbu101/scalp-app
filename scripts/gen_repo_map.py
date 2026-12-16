@@ -38,19 +38,16 @@ STRATS = [
     ("VET_V1", dict(eng=["engine/vet"], key="vet", core=True)),
     # other live / paper strategies
     ("EMC_V1", dict(eng=["engine/emc"], key="emc")),
-    ("LVB_V1", dict(eng=["engine/lvb"], key="lvb", ui=["pages/LevelBreak.jsx"])),
     ("ORB_V1", dict(eng=["engine/orb"], key="orb")),
     ("BRK_V1", dict(eng=["engine/brk"], key="brk")),
     ("HA_V1",  dict(eng=["engine/ha_options"], key="ha")),
     ("BB_V1",  dict(eng=["engine/bb_options"], key="bb", job="bb_live_eod.py")),
     ("BB_V2",  dict(eng=["engine/bb_v2"], key="bb", job="bb_live_eod_v2.py")),
-    ("GC_V1",  dict(eng=["engine/gc"], key="gc")),
     ("TMA_V1", dict(eng=["engine/tma"], key="tma", tests=r"tma_v1|tma_runner|test_tma_(?!v2)")),
     ("SCALP_V1", dict(eng=["marketdata/zerodha_tick_engine.py", "engine/scalp_common"], key="scalp",
                         route="scalp_v1_state.py")),
     ("SCALP_V3", dict(eng=["engine/scalp_v3"], key="scalp_v3")),
     ("SCALP_V5", dict(eng=["engine/scalpv5"], key="scalpv5")),
-    ("TVX_V1", dict(eng=["engine/tvx"], key="tvx", ui=["pages/TvAlerts.jsx"], note="TradingView alerts, paper")),
 ]
 
 # (path under backend/app, symbol to locate or None, one line)

@@ -72,6 +72,7 @@ REPEATS = {
                                                    "*": "Wing: highest premium ≤ cap. No candidate → wing absent (short exits alone on IV)."},
                                         "ctl": {"ctl": "number", "path": "legs.{i}.premium_max"}},
 }
+REPEATS[("TSG_V2", "Legs (premium caps)")] = REPEATS[("TSG_V1", "Legs (premium caps)")]   # STRAT_PRUNE_20261216: TSG_V2 shares the TSG form
 # Fields whose control the page builds from a handler (no plain update call to read the path from), by (strategy, label).
 OVERRIDES = {
     ("BB_V1", "Total Lots"): [{"ctl": "number", "path": "lots", "min": 1, "max": 20}],
@@ -91,7 +92,7 @@ CONTROL = re.compile(r'<(ModeToggle|SideToggle|Select|Input|Checkbox|input type=
                      r'|input type="text"|DteMultInput|OffsetByDteInput|TimeRange)(?=[\s/>])')
 UPDATE = re.compile(r'(?:update[A-Za-z0-9]*|onCommit)\(\s*(?:[a-zA-Z]+,\s*)?(?:\[((?:(?:"[^"]+"|i)\s*,?\s*)+)\]|"([a-zA-Z0-9_]+)")')
 OPTION = re.compile(r'<option value="([^"]*)">([^<]*)</option>')
-VARP = re.compile(r'^(?:[a-zA-Z0-9]+Config|lvbConfig|sc|rh)\??\.')
+VARP = re.compile(r'^(?:[a-zA-Z0-9]+Config|sc|rh)\??\.')
 
 
 def _attr(s, name):

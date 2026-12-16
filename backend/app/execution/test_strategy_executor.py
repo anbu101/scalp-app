@@ -205,7 +205,7 @@ try:
     a2 = EF.get_executor_for_strategy("IC_V2")
     check("bindable → StrategyExecutor", isinstance(a1, SE.StrategyExecutor))
     check("same instance for every caller", a1 is a2)
-    g = EF.get_executor_for_strategy("GC_V1")
+    g = EF.get_executor_for_strategy("NOPE_V1")
     check("non-bindable → plain router (unchanged)", isinstance(g, FakeRouter))
 except ModuleNotFoundError as e:
     print(f"  SKIP  executor_factory import ({e}) — run on the build Mac")

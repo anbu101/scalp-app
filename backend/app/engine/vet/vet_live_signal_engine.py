@@ -4,7 +4,7 @@
 # ============================================================================
 # THE PARITY DESIGN: this engine contains NO signal logic of its own. At every
 # completed 5-minute spot candle it re-runs the REAL backtest pipeline —
-# app.backtest.gc.gc_v1_engine.resample_spot + app.backtest.vet.vet_v1_engine
+# app.backtest.engine.spot_resample.resample_spot + app.backtest.vet.vet_v1_engine
 # .vet_states — over the day's growing 1m candle prefix with the prior N
 # sessions as warmup, exactly as backtest_vet_runner does per day. Live
 # signals therefore EQUAL backtest signals by construction, not by careful
@@ -50,13 +50,13 @@ from __future__ import annotations
 from typing import Dict, List, Optional, Sequence
 
 try:
-    from app.backtest.gc.gc_v1_engine import resample_spot
+    from app.backtest.engine.spot_resample import resample_spot
     from app.backtest.vet.vet_v1_engine import (
         EMA_FAST1_DEFAULT, EMA_FAST2_DEFAULT, RANGE_LEN_DEFAULT,
         TREND_LEN_DEFAULT, flip_guard_window_from_cfg, vet_states)
     from app.engine.vet.vet_live_core import HOLD, PrefixGuard, plan
 except ImportError:                                        # standalone tests
-    from gc_v1_engine import resample_spot                  # type: ignore
+    from spot_resample import resample_spot                 # type: ignore
     from vet_v1_engine import (                             # type: ignore
         EMA_FAST1_DEFAULT, EMA_FAST2_DEFAULT, RANGE_LEN_DEFAULT,
         TREND_LEN_DEFAULT, flip_guard_window_from_cfg, vet_states)

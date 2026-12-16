@@ -73,15 +73,12 @@ const STRATEGY_DISPLAY = {
   "VET_V1":    "VET V1",   // ── VET_V1 ──
   "ORB_V1":    "ORB V1",   // ── ORB_V1 ──
   "EMC_V1":    "EMC V1",   // ── EMC_V1_LIVE_20261011 ──
-  "LVB_V1":    "LVB V1",   // ── LVB_V1_20261023 ──
   "BRK_V1":    "BRK V1",   // ── BRK_V1 ──
   "TMA V2":    "TMA V2",   // ── TMA_V2 ──
   "TSG_V1":    "TSG V1",   // ── TSG_V1 ──
   "TSG V1":    "TSG V1",   // ── TSG_V1 ──
   "TSG_V2":    "TSG V2",   // ── TSG_V2_20261216 ──
   "TSG V2":    "TSG V2",
-  "GC_V1":     "GC V1",    // ── GC_V1 ──
-  "GC V1":     "GC V1",    // ── GC_V1 ──
 };
 
 function displayStrategyName(rawName) {
@@ -98,11 +95,10 @@ const CANON_TO_ID = {
   "SCALP V4": "SCALP_V4", "SCALP V5": "SCALP_V5",
   "IC V1": "IC_V1", "IC V2": "IC_V2", "IC V4": "IC_V4",
   "BB": "BB_V1", "BB V1": "BB_V1", "BB V2": "BB_V2", "HA": "HA_V1",
-  "TMA V1": "TMA_V1", "TMA V2": "TMA_V2", "TSG V1": "TSG_V1", "TSG V2": "TSG_V2", "GC V1": "GC_V1",
+  "TMA V1": "TMA_V1", "TMA V2": "TMA_V2", "TSG V1": "TSG_V1", "TSG V2": "TSG_V2",
   "VET V1": "VET_V1",
   "ORB V1": "ORB_V1",
   "EMC V1": "EMC_V1",   // ── EMC_V1_LIVE_20261011 ──
-  "LVB V1": "LVB_V1",   // ── LVB_V1_20261023 ──
   "BRK V1": "BRK_V1",   // ── BRK_V1 ──
 };
 function maskCanon(canon) {
@@ -130,11 +126,9 @@ const SIDE_STRATEGY_IDS = new Set([
   "VET_V1", "VET V1",      // ── VET_V1 ── legs carry side CE/PE (main + wing)
   "ORB_V1", "ORB V1",      // ── ORB_V1 ── single long leg, side CE/PE
   "EMC_V1", "EMC V1",      // ── EMC_V1_LIVE_20261011 ── single long leg, side CE/PE
-  "LVB_V1", "LVB V1",      // ── LVB_V1_20261023 ── single long leg, side CE/PE
   "BRK_V1", "BRK V1",      // ── BRK_V1 ── the bought leg carries side CE/PE
   "TSG_V1", "TSG V1",      // ── TSG_V1 ── all 4 legs carry side CE/PE
   "TSG_V2", "TSG V2",   // ── TSG_V2_20261216 ──
-  "GC_V1", "GC V1",        // ── GC_V1 ── legs carry side CE/PE
 ]);
 const hasSideColumn = (name) => SIDE_STRATEGY_IDS.has(name || "");
 

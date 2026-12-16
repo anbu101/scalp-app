@@ -97,10 +97,7 @@ try:
     from app.backtest.ic.backtest_ic_runner import (
         ICTrade, IST, LOT_SIZE, _day_start_epoch, _hm_to_min,
     )
-    from app.backtest.gc.backtest_gc_runner import (
-        INDEX_UNDERLYINGS, STOCK_LOT_SIZES, _resolve_corpus_db,
-    )
-    from app.backtest.gc.gc_v1_engine import TFCandle, resample_spot
+    from app.backtest.engine.spot_resample import TFCandle, resample_spot   # ── STRAT_PRUNE_20261216 ── was gc_v1_engine
     from app.backtest.ic.backtest_ic_runner import (
         _minute_ladder, _synth_leg_at, _synth_mark_at)
     from app.backtest.vet.vet_v1_engine import (                    # ── VET_FLIP_GUARD_20261207 ──
@@ -110,10 +107,7 @@ except ImportError:  # standalone test harness
     from backtest_ic_runner import (                              # type: ignore
         ICTrade, IST, LOT_SIZE, _day_start_epoch, _hm_to_min,
     )
-    from backtest_gc_runner import (                              # type: ignore
-        INDEX_UNDERLYINGS, STOCK_LOT_SIZES, _resolve_corpus_db,
-    )
-    from gc_v1_engine import TFCandle, resample_spot              # type: ignore
+    from spot_resample import TFCandle, resample_spot             # type: ignore
     from backtest_ic_runner import (                             # type: ignore
         _minute_ladder, _synth_leg_at, _synth_mark_at)
     from vet_v1_engine import flip_guard_window_from_cfg, vet_states   # type: ignore
@@ -124,6 +118,22 @@ try:
     from app.backtest.util.lot_sizes import resolve_lot, unresolved_reason
 except ImportError:  # standalone test harness
     from lot_sizes import resolve_lot, unresolved_reason   # type: ignore
+
+# ── STRAT_PRUNE_20261216 ── stock corpora (moved verbatim from the removed GC_V1
+# runner, GC_STOCK_MODE 2026-08-15). Indexes use the main backtest.db; stocks
+# resolve to corpus/<U>.db beside it. Unknown stock lot = ABORT, never a guess.
+INDEX_UNDERLYINGS = ("NIFTY", "BANKNIFTY")
+STOCK_LOT_SIZES = {
+    "DIXON": 50,        # scrip-master, 2026-08-15 backfill run
+}
+
+
+def _resolve_corpus_db(db_path: str, underlying: str) -> str:
+    """Index → the given main db. Stock → corpus/<U>.db beside it."""
+    if underlying in INDEX_UNDERLYINGS:
+        return db_path
+    from pathlib import Path
+    return str(Path(db_path).parent / "corpus" / f"{underlying}.db")
 
 SESSION_OPEN_MIN = 9 * 60 + 15   # 09:15 IST
 VALID_TF = (5, 15)               # D7 lock — widen only via a D-round

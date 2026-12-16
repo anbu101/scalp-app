@@ -25,7 +25,7 @@ import tempfile
 os.environ["HOME"] = tempfile.mkdtemp(prefix="vet_fg_reload_home_")   # throw-away HOME (DEF-113)
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..')))
 
-from app.backtest.gc.gc_v1_engine import resample_spot  # noqa: E402
+from app.backtest.engine.spot_resample import resample_spot  # noqa: E402
 from app.backtest.vet.vet_v1_engine import (  # noqa: E402
     FLIP_GUARD_END_DEFAULT, FLIP_GUARD_START_DEFAULT, flip_guard_window_from_cfg, vet_states)
 from app.engine.vet.vet_live_signal_engine import (  # noqa: E402

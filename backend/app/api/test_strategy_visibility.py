@@ -87,12 +87,12 @@ F.get_fleet_today = lambda: FEED
 check("TC-OFFH-0006", r1["hidden"] == [] and r2["hidden"] == [] and r3["hidden"] == [] and r1["ok"] is False,
       "fleet feed down / a strategy unreadable / feed throws → nothing hidden (fail-open)")
 
-# TC-OFFH-0007 covers every fleet strategy incl. LVB_V1 (the Levels page)
+# TC-OFFH-0007 covers every fleet strategy   (STRAT_PRUNE_20261216: was LVB_V1, removed)
 FEED.update(ok=True, strategies=[])
-PLAN.clear(); PLAN.update({"LVB_V1": ("OFF", False)})
+PLAN.clear(); PLAN.update({"EMC_V1": ("OFF", False)})
 r = vis()
-check("TC-OFFH-0007", set(r["strategies"]) == set(F.FLEET_IDS) and r["hidden"] == ["LVB_V1"],
-      "answers for every fleet strategy; LVB_V1 OFF → hidden (drives the Levels page)")
+check("TC-OFFH-0007", set(r["strategies"]) == set(F.FLEET_IDS) and r["hidden"] == ["EMC_V1"] and "LVB_V1" not in r["strategies"],
+      "answers for every fleet strategy; EMC_V1 OFF → hidden; LVB_V1 no longer listed")
 
 # TC-CRYPTO-0005 Crypto Lab backend routes are admin-gated
 src = open(os.path.join(os.path.dirname(__file__), "..", "api_server.py"), encoding="utf-8").read()

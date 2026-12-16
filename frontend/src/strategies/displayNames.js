@@ -49,7 +49,6 @@ export const STRATEGY_DISPLAY = {
   // ── EXS_REMOVE_20261208 ── EXS_V1 "Exodus" removed from the app (TD-169)
   TSG_V1:    { real: "Time Strangle", code: "Tigris",   sub: "NIFTY weekly" },
   TSG_V2:    { real: "Time Strangle V2", code: "Tigris 2", sub: "NIFTY weekly" },   // ── TSG_V2_20261216 ──
-  GC_V1:     { real: "GC V1",         code: "Glacier",  sub: "NIFTY options" },
   BB_V1:     { real: "BB V1",         code: "Bobbin",   sub: "BANKNIFTY options" },
   BB_V2:     { real: "BB V2",         code: "Baobab",   sub: "BANKNIFTY options" },
   HA_V1:     { real: "Heikin Ashi",   code: "Harbor",   sub: "NIFTY options" },
@@ -59,9 +58,8 @@ export const STRATEGY_DISPLAY = {
   VET_V1:    { real: "VET V1",        code: "Velvet",     sub: "NIFTY 5m trend" },
   ORB_V1:    { real: "ORB V1",        code: "Outrider",   sub: "15m ORB breakout" },   // ── ORB_V1 ──
   STFC_V1:   { real: "STFC V1",       code: "Sabre",      sub: "SuperTrend flip-confirm" },   // ── STFC_OPT_20260913 ──
-  FVG_V1:    { real: "FVG V1",        code: "Fissure",    sub: "FVG retest" },   // ── FVG_V1_20260916 ──
   EMC_V1:    { real: "EMC V1",        code: "Ember",      sub: "EMA 9/21 spot→option" },   // ── EMC_V1_20261011 ──
-  LVB_V1:    { real: "LVB V1",        code: "Tripwire",   sub: "5m level-break alerts" },   // ── LVB_V1_20261023 ──
+  // ── STRAT_PRUNE_20261216 ── GC_V1 "Glacier", FVG_V1 "Fissure", LVB_V1 "Tripwire" removed from the app
   BRK_V1:    { real: "BRK V1",        code: "Breaker",    sub: "09:25 \u20B9180 breakout" },   // ── BRK_V1 ──
 };
 

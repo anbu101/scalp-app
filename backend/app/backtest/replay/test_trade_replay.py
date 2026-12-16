@@ -7,10 +7,10 @@
 # Builds a deterministic synthetic corpus, runs the REAL backtest runners on
 # it, persists their runs, then replays their trades and checks that the
 # replay RECONSTRUCTS the runner's decisions from the strategy's own code:
-# ORB/ORV/GC/FVG/CBO stops, the HA red-candle SL, the TMA_V2 stack at the
+# ORB/ORV stops, the HA red-candle SL, the TMA_V2 stack at the
 # signal bar, the VET condition edge, STFC flips, V5 crosses, VAP's signal
 # contract, basket MTM = booked gross. Also: converged-tier warm-ups match a
-# full-history replay, the CBO runner-inline block is still the copied one,
+# full-history replay (STRAT_PRUNE_20261216: GC/FVG/CBO gone),
 # navigation, window capping, and that replay never writes to the corpus.
 # No TestClient (build-Mac httpx pin): the route function is called directly.
 #
@@ -87,10 +87,7 @@ def run(key, sid, fn, cfg, style="db"):
 print("── 1. real runners on the corpus")
 from app.backtest.orb.backtest_orb_runner import run_orb_backtest          # noqa: E402
 from app.backtest.orv.backtest_orv_runner import run_orv_backtest          # noqa: E402
-from app.backtest.fvg.backtest_fvg_runner import run_fvg_backtest          # noqa: E402
-from app.backtest.gc.backtest_gc_runner import run_gc_backtest             # noqa: E402
 from app.backtest.stfc.backtest_stfc_runner import run_stfc_backtest       # noqa: E402
-from app.backtest.cbo.backtest_cbo_runner import run_cbo_backtest          # noqa: E402
 from app.backtest.vet.backtest_vet_runner import run_vet_backtest          # noqa: E402
 from app.backtest.tma.backtest_tma_runner import run_tma_backtest          # noqa: E402
 from app.backtest.tma.backtest_tma_v2_runner import run_tma_v2_backtest    # noqa: E402
@@ -107,12 +104,7 @@ TSG_CFG = {"mtm_sl": 5000, "mtm_target": 3000, "legs": [
     {"id": "L4", "action": "BUY", "opt_type": "PE", "lots": 1, "premium_max": 20}]}
 run("ORB_V1", "ORB_V1", run_orb_backtest, {"premium_max": 250, "orb_minutes": 30})
 run("ORV_V1", "ORV_V1", run_orv_backtest, {"premium_max": 250, "orb_minutes": 30, "atr_pct": 0})
-run("FVG_V1", "FVG_V1", run_fvg_backtest, {"disp_atr": 1.0, "fib_gate": False, "until": "14:30"})
-run("GC_V1", "GC_V1", run_gc_backtest, {"timeframe_minutes": 5})
 run("STFC_V1", "STFC_V1", run_stfc_backtest, {"sl_value": 0.15, "tp_value": 0.3})
-run("CBO_V1", "CBO_V1", run_cbo_backtest, {"option_premium": {"min": 50, "max": 250}, "max_trades_per_day": 3,
-                                          "vwap_filter": {"enabled": True, "min_pts": 0},
-                                          "ema_gate": {"enabled": True, "period": 50, "slope_window": 5}})
 run("VET_V1", "VET_V1", run_vet_backtest, {"sl_pct": 30, "tp_pct": 50})
 run("TMA_V1", "TMA_V1", run_tma_backtest, {})
 run("TMA_V2", "TMA_V2", run_tma_v2_backtest, {"mode": "SELL", "main": {"premium_max": 200, "lots": 1, "sl_pct": 30, "tp_pct": 50},
@@ -175,8 +167,8 @@ def value_at(points, ts):
     return best[1] if best else None
 
 
-EXPECT_TIER = {"ORB_V1": "exact", "ORV_V1": "exact", "FVG_V1": "exact", "GC_V1": "exact", "STFC_V1": "exact",
-               "CBO_V1": "copied", "VET_V1": "exact", "TMA_V1": "exact", "TMA_V2": "exact", "VAP_BUY": "exact",
+EXPECT_TIER = {"ORB_V1": "exact", "ORV_V1": "exact", "STFC_V1": "exact",
+               "VET_V1": "exact", "TMA_V1": "exact", "TMA_V2": "exact", "VAP_BUY": "exact",
                "VAP_SELL": "exact", "BRK_V1": "levels", "TSG_V1": "levels", "IC_V2": "levels", "HA_V1": "exact",
                "SCALP_V5": "exact", "SCALP_V1": "exact", "SCALP_V3": "exact"}
 
@@ -229,29 +221,6 @@ for t, o in OUT.get("ORV_V1", []):
     want = b[1] - ocfg["sl_points"] if t["instrument_type"] == "CE" else b[1] + ocfg["sl_points"]
     ok &= b is not None and abs(float(t["sl"]) - round(want, 2)) < 0.011
 check("ORV: stored SL = entry spot ∓ sl_points from the replayed bars", ok and OUT.get("ORV_V1"))
-
-# GC: the stored SL is one of the engine chain's SL levels that day
-ok = True
-for t, o in OUT.get("GC_V1", []):
-    sls = [x["value"] for x in o["spot"]["overlays"] if x["type"] == "level" and " SL " in f" {x['label']} " and "(" not in x["label"][:2]]
-    ok &= any(abs(float(t["sl"]) - v) < 0.011 for v in sls)
-check("GC: stored SL is a level of the replayed simulate_gc_day chain", ok and OUT.get("GC_V1"))
-
-# FVG: the traded gap is identified and sits on the right side of the stop
-ok = True
-for t, o in OUT.get("FVG_V1", []):
-    box = next((x for x in o["spot"]["overlays"] if x["type"] == "box" and "traded" in x["label"]), None)
-    ok &= box is not None and (float(t["sl"]) < box["bottom"] + 0.01 if t["instrument_type"] == "CE" else float(t["sl"]) > box["top"] - 0.01)
-check("FVG: traded gap found in the replayed engine; stop beyond it", ok and OUT.get("FVG_V1"))
-
-# CBO: stored SL is a previous-bar extreme (engine tf_bars) that day
-ok = True
-for t, o in OUT.get("CBO_V1", []):
-    ref = ov(o, "prev_lo") if t["instrument_type"] == "CE" or "UP" in str(t.get("condition")) else ov(o, "prev_hi")
-    both = (ov(o, "prev_lo")["points"] if ov(o, "prev_lo") else []) + (ov(o, "prev_hi")["points"] if ov(o, "prev_hi") else [])
-    ok &= any(abs(float(t["sl"]) - p[1]) < 0.011 for p in both)
-check("CBO: stored SL is a replayed previous-bar extreme", ok and OUT.get("CBO_V1"))
-check("CBO: VWAP + EMA filter lines drawn when enabled", all(ov(o, "vwap") and ov(o, "ema") for _, o in OUT.get("CBO_V1", [])))
 
 # HA: stored SL is the low of a red Heikin-Ashi candle before entry (runner _HAState)
 ok, n = True, 0
@@ -390,13 +359,6 @@ for key, ids in (("VET_V1", ("ema1", "ema2", "sma")), ("STFC_V1", ("st_up", "st_
     check(f"{key}: 10-session warm-up within 0.01 of full history (max Δ {dev})", dev is not None and dev < 0.01, dev)
 OV.DEEP_WARM = _saved
 
-print("── 5. CBO runner-inline block still matches the copy")
-src = Path(__file__).resolve().parents[1].joinpath("cbo", "backtest_cbo_runner.py").read_text()
-for line in ('_pv += (_b.high + _b.low + _b.close) / 3.0', 'vwap_at[_b.ts] = _pv / _n',
-             '_ema = _b.close if _ema is None else \\', '_al * _b.close + (1.0 - _al) * _ema',
-             'if (_b.ts - ds) // 60 < GRID_ANCHOR_MIN:', '_al = 2.0 / (_per + 1.0)',
-             '_per = max(2, int(cfg["ema_gate"].get("period", 144) or 144))'):
-    check(f"runner still has: {line[:48]}", line in src)
 
 print("── 6. navigation, grouping, window, errors")
 for key in ("TSG_V1", "TMA_V2", "ORB_V1"):

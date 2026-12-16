@@ -2,7 +2,7 @@
 #
 # ── LOT_COMP_ECHO_20260930 ── standalone:
 #   cd backend && python3 app/backtest/engine/test_lot_comp_echo.py
-# Defect: VET_V1, GC_V1 and FVG_V1 rebuild their echoed config from a whitelist
+# Defect: VET_V1, GC_V1 and FVG_V1 (the last two removed, STRAT_PRUNE_20261216) rebuild their echoed config from a whitelist
 # of their own keys, so lot_comp_* never reached backtest_runs.config_json —
 # the sizing ran (it reads the raw override) but the results page, the Tax
 # card, the Compare page and the persist_run tax stamp all saw "no
@@ -66,7 +66,7 @@ def meta_for(name, raw, with_config=True):
 
 print("── persist_run keeps the submitted lot_comp keys ──")
 stamps = {}
-for name in ["VET_V1", "GC_V1", "FVG_V1", "TSG_V1"]:
+for name in ["VET_V1", "TSG_V1"]:   # ── STRAT_PRUNE_20261216 ── GC_V1, FVG_V1 gone
     try:
         r, raw = run_raw(name)
         echoed = {k for k in K if k in (r.get("config") or {})}
@@ -122,14 +122,14 @@ except Exception as e:
     check("backfill executes", False, repr(e))
 
 print("── backfill never touches runs without a queue job or without lot_comp ──")
-r, raw = run_raw("GC_V1")
-r["meta"] = meta_for("GC_V1", raw, with_config=False)
+r, raw = run_raw("VET_V1")   # ── STRAT_PRUNE_20261216 ── was GC_V1
+r["meta"] = meta_for("VET_V1", raw, with_config=False)
 orphan = R.persist_run(r)                                        # direct Run-button run: no queue row
-f, kw, _c = ns["_runner"]("FVG_V1"); kw["strategy_id"] = "FVG_V1"
+f, kw, _c = ns["_runner"]("ORB_V1"); kw["strategy_id"] = "ORB_V1"   # ── STRAT_PRUNE_20261216 ── was FVG_V1
 r2 = f(config_override=dict(_c), **kw)        # a run with no compounding at all
-r2["meta"] = meta_for("FVG_V1", _c, with_config=False)
+r2["meta"] = meta_for("ORB_V1", _c, with_config=False)
 plain = R.persist_run(r2)
-j2 = Q.enqueue(strategy_id="FVG_V1", underlying="NIFTY", date_from=RUN_FROM.isoformat(), date_to=RUN_TO.isoformat(), config=_c)
+j2 = Q.enqueue(strategy_id="ORB_V1", underlying="NIFTY", date_from=RUN_FROM.isoformat(), date_to=RUN_TO.isoformat(), config=_c)
 Q.mark_done(j2["job_id"], plain)
 check("nothing to backfill", R.backfill_lot_comp_config() == [])
 check("orphan run untouched", not any(k in (R.get_run(orphan)["config"] or {}) for k in K))

@@ -3,7 +3,7 @@
 # ── OFF_HIDDEN_20261117 ── (TD-009) GET /api/strategies/visibility
 #
 # Which strategies the UI hides because they are switched OFF. ONE answer for
-# every page (Dashboard, Levels page, Trades + Analytics filters), so they can
+# every page (Dashboard, Trades + Analytics filters), so they can
 # never disagree.
 #
 #   hidden = mode is OFF on a CLEAN config read
@@ -33,7 +33,7 @@ from app.risk import execution_modes as _em
 
 router = APIRouter(tags=["strategies"])
 
-IDS = list(_ft.FLEET_IDS)   # every strategy the fleet feed knows, LVB_V1 included
+IDS = list(_ft.FLEET_IDS)   # every strategy the fleet feed knows
 
 
 def _mode_of(sid: str) -> str:

@@ -35,8 +35,7 @@ for _n in ["app", "app.event_bus", "app.config", "app.db", "app.api", "app.jobs"
            "app.engine.bb_options", "app.engine.bb_v2", "app.engine.ha_options",
            "app.engine.scalp_v3", "app.engine.scalpv5", "app.engine.ic",
            "app.engine.tma", "app.engine.tma2", "app.engine.vet", "app.engine.brk",
-           "app.engine.orb", "app.engine.emc", "app.engine.tsg", "app.engine.lvb",
-           "app.engine.gc"]:
+           "app.engine.orb", "app.engine.emc", "app.engine.tsg"]:   # ── STRAT_PRUNE_20261216 ── lvb, gc gone
     _mk(_n)
 
 AUDIT, ALERTS, TG, SAVED = [], [], [], []
@@ -127,8 +126,7 @@ _mk("app.engine.tma.tma_selection_loop").get_manager = lambda: MGR.get("TMA_V1")
 _mk("app.engine.tma2.tma2_selection_loop").get_manager = lambda: MGR.get("TMA_V2")
 _mk("app.engine.vet.vet_selection_loop").get_manager = lambda: MGR.get("VET_V1")
 RUNTIMES = {"BRK_V1": "app.engine.brk.brk_runtime", "ORB_V1": "app.engine.orb.orb_runtime",
-            "EMC_V1": "app.engine.emc.emc_runtime", "TSG_V1": "app.engine.tsg.tsg_runtime",
-            "LVB_V1": "app.engine.lvb.lvb_runtime", "GC_V1": "app.engine.gc.gc_runtime"}
+            "EMC_V1": "app.engine.emc.emc_runtime", "TSG_V1": "app.engine.tsg.tsg_runtime"}   # ── STRAT_PRUNE_20261216 ──
 for _sid, _m in RUNTIMES.items():
     _mk(_m)
 
@@ -141,8 +139,7 @@ SPAWNED = []
 
 
 def _set_runtime(sid, mgr):
-    attr = "_manager" if sid == "GC_V1" else "_MANAGER"
-    setattr(sys.modules[RUNTIMES[sid]], attr, mgr)
+    setattr(sys.modules[RUNTIMES[sid]], "_MANAGER", mgr)
 
 
 @pytest.fixture(autouse=True)
@@ -206,8 +203,6 @@ CONTRACT = [
     ("engine/orb/orb_runtime.py", ["_MANAGER"]),
     ("engine/emc/emc_runtime.py", ["_MANAGER"]),
     ("engine/tsg/tsg_runtime.py", ["_MANAGER"]),
-    ("engine/lvb/lvb_runtime.py", ["_MANAGER"]),
-    ("engine/gc/gc_runtime.py", ["_manager"]),
 ]
 METHODS = [
     # (file, class, methods it must define, self.<attr> it must set)
@@ -227,8 +222,6 @@ METHODS = [
     ("engine/brk/brk_manager.py", None, [], ["pos"]),
     ("engine/orb/orb_manager.py", None, [], ["pos"]),
     ("engine/emc/emc_manager.py", None, [], ["pos"]),
-    ("engine/lvb/lvb_manager.py", None, [], ["pos"]),
-    ("engine/gc/gc_manager.py", None, [], ["position"]),
 ]
 
 
@@ -562,19 +555,12 @@ def test_0267_pos_verifiers(sid):
     assert KS._verify(sid) == 1
 
 
-def test_0267_tsg_lvb_gc_verifiers():
-    for sid in ("TSG_V1", "LVB_V1", "GC_V1"):
-        assert KS._verify(sid) == 0
+def test_0267_tsg_verifiers():   # ── STRAT_PRUNE_20261216 ── LVB_V1 / GC_V1 cases gone with the strategies
+    assert KS._verify("TSG_V1") == 0
     _set_runtime("TSG_V1", types.SimpleNamespace(_core=None))
     assert KS._verify("TSG_V1") == 0
     _set_runtime("TSG_V1", types.SimpleNamespace(_core=types.SimpleNamespace(open_ids=lambda: ["a", "b"])))
     assert KS._verify("TSG_V1") == 2
-    _set_runtime("LVB_V1", types.SimpleNamespace(pos={"CE": 1, "PE": 2}))
-    assert KS._verify("LVB_V1") == 2
-    _set_runtime("GC_V1", types.SimpleNamespace(position=[1, 2, 3]))
-    assert KS._verify("GC_V1") == 3
-    _set_runtime("GC_V1", types.SimpleNamespace(position=None))
-    assert KS._verify("GC_V1") == 0
 
 
 def test_0267_verify_cannot_tell_is_minus_one():

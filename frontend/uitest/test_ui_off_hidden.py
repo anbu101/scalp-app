@@ -3,7 +3,7 @@ test_ui_off_hidden.py — OFF_HIDDEN_20261117 (TD-009) + CRYPTO_ADMIN_20261117,
 headless Chrome on the BUILT frontend.
 
 TD-009: a strategy switched OFF (and flat, no trade today) is not shown on the
-Dashboard and its own page (Levels for LVB_V1) is hidden; on Trades and
+Dashboard; on Trades and
 Analytics two or more such strategies sit under one "Others" chip that opens on
 click; one alone keeps its own chip; "All" still counts their history.
 Crypto Lab: admin only.
@@ -68,14 +68,14 @@ def wait_for(fn, timeout=12.0):
 
 def settings(**kw):
     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS.write_text(json.dumps({"pages": {"backtest": True, "crypto_lab": True, "tv_alerts": True}, "dashboard_layout": "classic", **kw}))
+    SETTINGS.write_text(json.dumps({"pages": {"backtest": True, "crypto_lab": True}, "dashboard_layout": "classic", **kw}))
 
 
 def scenario_many():
-    """SCALP_V1, BB_V1, LVB_V1 OFF and idle → hidden. TMA_V2 OFF but holds a carried
+    """SCALP_V1, BB_V1, EMC_V1 OFF and idle → hidden. TMA_V2 OFF but holds a carried
     position, HA_V1 OFF but traded today → visible. IC_V2 LIVE and open."""
     MODES.clear()
-    MODES.update({"SCALP_V1": "OFF", "BB_V1": "OFF", "LVB_V1": "OFF", "TMA_V2": "OFF", "HA_V1": "OFF", "IC_V2": "LIVE"})
+    MODES.update({"SCALP_V1": "OFF", "BB_V1": "OFF", "EMC_V1": "OFF", "TMA_V2": "OFF", "HA_V1": "OFF", "IC_V2": "LIVE"})
     ACT["open"] = {"IC_V2", "TMA_V2"}
     ACT["today"] = {"IC_V2", "TMA_V2", "HA_V1"}
 
@@ -100,7 +100,7 @@ FLEET = {"ok": True, "server_ts": NOW, "day": "x",
          "strategies": [row("IC_V2", "LIVE", "OPEN", "LIVE"), row("TMA_V2", "PAPER", "OPEN", "OFF"),
                         row("HA_V1", "PAPER", "CLOSED", "OFF")],
          "idle": [{"id": "SCALP_V1", "mode": "OFF"}, {"id": "BB_V1", "mode": "OFF"},
-                  {"id": "LVB_V1", "mode": "OFF"}, {"id": "TSG_V1", "mode": "PAPER"}],
+                  {"id": "EMC_V1", "mode": "OFF"}, {"id": "TSG_V1", "mode": "PAPER"}],
          "totals": {}, "paths": {}, "fleet": 7, "active": 3}
 
 
@@ -111,7 +111,7 @@ def trade(i, name, state="CLOSED"):
             "state": state, "pnl_value": 650.0, "total_charges": 50.0, "net_pnl": 600.0}
 
 
-TRADES = [trade(1, "SCALP_V1"), trade(2, "SCALP_V1"), trade(3, "BB_V1"), trade(4, "LVB_V1"),
+TRADES = [trade(1, "SCALP_V1"), trade(2, "SCALP_V1"), trade(3, "BB_V1"), trade(4, "EMC_V1"),
           trade(5, "IC_V2", "OPEN"), trade(6, "HA_V1")]
 HISTORY_CALLS = []
 
@@ -153,7 +153,7 @@ with sync_playwright() as p:
     settings()
     ctx, pg = open_app(browser)
     vis = pg.evaluate("fetch('/api/strategies/visibility').then(r => r.json())")
-    check("TC-OFFH-0008", sorted(vis["hidden"]) == ["BB_V1", "LVB_V1", "SCALP_V1"]
+    check("TC-OFFH-0008", sorted(vis["hidden"]) == ["BB_V1", "EMC_V1", "SCALP_V1"]
           and vis["strategies"]["TMA_V2"]["off"] and not vis["strategies"]["TMA_V2"]["hidden"]
           and vis["strategies"]["HA_V1"]["off"] and not vis["strategies"]["HA_V1"]["hidden"],
           f"route: hidden = OFF + flat + no trade today ({vis['hidden']}); OFF with a position / a trade today stays visible")
@@ -163,17 +163,11 @@ with sync_playwright() as p:
     chips = [c.inner_text().replace("\n", " ") for c in pg.locator(".flb-chip").all()]
     names = " | ".join(chips)
     check("TC-OFFH-0009", "Time Strangle" in names
-          and not any(x in names for x in ("Scalp V1", "BB V1", "LVB")),
-          f"Modern dashboard idle chips: no Scalp V1 / BB V1 / LVB (OFF, flat); TSG (paper) kept ({chips})")
+          and not any(x in names for x in ("Scalp V1", "BB V1", "EMC V1", "Ember")),
+          f"Modern dashboard idle chips: no Scalp V1 / BB V1 / Ember (OFF, flat); TSG (paper) kept ({chips})")
     body = pg.locator("body").inner_text()
     check("TC-OFFH-0010", "of 4 traded today" in body.replace("\n", " ") or " of 4" in body,
           "traded-today count is 'of 4' (3 active + 1 idle), hidden strategies not counted")
-    check("TC-OFFH-0011", "/levels" not in " ".join(nav(pg)),
-          f"Levels (LVB_V1, OFF and flat) not in the nav ({nav(pg)})")
-    pg.goto(BASE + "#/levels")
-    time.sleep(1.5)
-    check("TC-OFFH-0012", wait_for(lambda: pg.locator(".flb-chip").count() > 0) and "#/levels" in pg.url,
-          "typed #/levels while LVB_V1 is hidden → lands on the Dashboard")
     errs += pg._errors
     ctx.close()
 
@@ -204,14 +198,14 @@ with sync_playwright() as p:
     oth = pg.locator("[data-testid=strat-others]")
     check("TC-OFFH-0015", oth.count() == 1 and "Others · 3" in oth.inner_text() and oth.get_attribute("aria-expanded") == "false"
           and set(tabs) == {"ALL", "IC V2", "HA"},
-          f"Trades: SCALP V1, BB, LVB V1 under one closed 'Others · 3'; IC V2 and HA (traded today) keep their tabs ({tabs})")
+          f"Trades: SCALP V1, BB, EMC V1 under one closed 'Others · 3'; IC V2 and HA (traded today) keep their tabs ({tabs})")
     all_cnt = pg.locator("[data-strat=ALL]").inner_text()
     check("TC-OFFH-0016", all_cnt.strip().endswith("6") and oth.inner_text().strip().endswith("4"),
           f"'All' still counts the OFF strategies' trades (6); Others shows 4 ({all_cnt!r} / {oth.inner_text()!r})")
     oth.click()
     ok = wait_for(lambda: pg.locator("[data-testid=strat-others-group] [data-strat]").count() == 3)
     grp = [b.get_attribute("data-strat") for b in pg.locator("[data-testid=strat-others-group] [data-strat]").all()]
-    check("TC-OFFH-0017", ok and set(grp) == {"SCALP V1", "BB", "LVB V1"},
+    check("TC-OFFH-0017", ok and set(grp) == {"SCALP V1", "BB", "EMC V1"},
           f"click Others → its three strategies appear ({grp})")
     pg.locator("[data-testid=strat-others-all]").click()
     time.sleep(0.8)
@@ -243,7 +237,7 @@ with sync_playwright() as p:
     check("TC-OFFH-0021", ok and "Others · 3" in pg.locator("[data-testid=an-others]").inner_text()
           and pg.get_by_role("button", name="Scalp V1", exact=True).count() == 0
           and pg.get_by_role("button", name="HA V1", exact=True).count() == 1,
-          "Analytics: Scalp V1, BB V1, LVB V1 under 'Others · 3'; HA V1 (traded today) keeps its chip")
+          "Analytics: Scalp V1, BB V1, EMC V1 under 'Others · 3'; HA V1 (traded today) keeps its chip")
     check("TC-OFFH-0022", None in HISTORY_CALLS,
           f"Analytics 'All' loads history with no strategy filter, so OFF history still counts ({HISTORY_CALLS[:4]})")
     pg.locator("[data-testid=an-others]").click()
@@ -251,7 +245,7 @@ with sync_playwright() as p:
     HISTORY_CALLS.clear()
     pg.locator("[data-testid=an-others-all]").click()
     wait_for(lambda: len(set(HISTORY_CALLS)) >= 3)
-    check("TC-OFFH-0023", {"SCALP_V1", "BB_V1", "LVB_V1"} <= set(HISTORY_CALLS),
+    check("TC-OFFH-0023", {"SCALP_V1", "BB_V1", "EMC_V1"} <= set(HISTORY_CALLS),
           f"'All others' loads exactly those strategies' history ({sorted(set(x for x in HISTORY_CALLS if x))})")
     errs += pg._errors
     ctx.close()
@@ -267,8 +261,8 @@ with sync_playwright() as p:
     pg.goto(BASE, wait_until="domcontentloaded")
     wait_for(lambda: "Scalp V1" in " ".join(c.inner_text() for c in pg.locator(".flb-chip").all()), 20)
     names = " | ".join(c.inner_text() for c in pg.locator(".flb-chip").all())
-    check("TC-OFFH-0024", "Scalp V1" in names and "#/levels" in nav(pg),
-          "older backend without the route → nothing hidden (fail-open): Scalp V1 chip and Levels shown")
+    check("TC-OFFH-0024", "Scalp V1" in names,
+          "older backend without the route → nothing hidden (fail-open): Scalp V1 chip shown")
     ctx.close()
 
     # ── Crypto Lab admin-only ──────────────────────────────────────────

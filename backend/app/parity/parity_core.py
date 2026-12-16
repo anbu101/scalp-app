@@ -24,7 +24,6 @@
 #      the SELL row), the app's hedge buys beside a paired SELL are HEDGE.
 #
 # Supported: TSG_V1 (Tigris), EMC_V1 (Ember), VET_V1 (Velvet).
-# Tripwire (LVB_V1) has no backtest runner.
 #
 # ── PARITY_V2_20261030 ── (first real run, 30 Oct):
 #   * the runners see the REAL session calendar (trading_calendar.CAL_OVERRIDE):
@@ -647,7 +646,7 @@ def vet_bar_index(pack: str, cfg: dict, d_from: date, d: date) -> dict:
     """The replay's own 5m bars and VET states (runner shape: warm-up sessions
     before d_from, then d_from..d, continuous), keyed by each bar's decision
     minute (its last 1m ts)."""
-    from app.backtest.gc.gc_v1_engine import resample_spot
+    from app.backtest.engine.spot_resample import resample_spot
     from app.backtest.vet.backtest_vet_runner import _norm_cfg, SESSION_OPEN_MIN
     from app.backtest.vet.vet_v1_engine import vet_states
     from app.engine.vet.vet_live_signal_engine import bar_margins

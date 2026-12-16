@@ -196,8 +196,9 @@ def run_start(req: RunRequest):
     # surface. ── PST_REMOVAL_20260909 ── PST_SELL / PST_HEDGE retired too; the whole
     # pst_v1_engine signal stack is gone (pst_indicators stays: TMA/VET use it).
     # ── HA_SELL_REMOVAL_20260922 ── HA_SELL retired (never used); backtest_ha_sell_runner.py deleted.
-    if req.strategy_id not in ("SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V3", "IC_V4", "TSG_V1", "TSG_V2", "GC_V1", "TMA_V1", "TMA_V2", "VAP_V1", "VET_V1", "BB_V1", "BB_V2", "CBO_V1", "BRK_V1", "ORV_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1"):   # ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──   # ── IC3_BACKTEST_20261205 ──
-        raise HTTPException(400, "Supported: SCALP_V1, SCALP_V3, SCALP_V5, HA_V1, IC_V1, IC_V2, IC_V3, IC_V4, TSG_V1, TSG_V2, GC_V1, TMA_V1, TMA_V2, VAP_V1, VET_V1, BB_V1, BB_V2, CBO_V1, BRK_V1, ORV_V1, ORB_V1, STFC_V1, FVG_V1, EMC_V1")
+    # ── STRAT_PRUNE_20261216 ── GC_V1, CBO_V1 and FVG_V1 removed from the app (runners deleted).
+    if req.strategy_id not in ("SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V3", "IC_V4", "TSG_V1", "TSG_V2", "TMA_V1", "TMA_V2", "VAP_V1", "VET_V1", "BB_V1", "BB_V2", "BRK_V1", "ORV_V1", "ORB_V1", "STFC_V1", "EMC_V1"):   # ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──   # ── IC3_BACKTEST_20261205 ──
+        raise HTTPException(400, "Supported: SCALP_V1, SCALP_V3, SCALP_V5, HA_V1, IC_V1, IC_V2, IC_V3, IC_V4, TSG_V1, TSG_V2, TMA_V1, TMA_V2, VAP_V1, VET_V1, BB_V1, BB_V2, BRK_V1, ORV_V1, ORB_V1, STFC_V1, EMC_V1")
     try:
         df = datetime.strptime(req.date_from, "%Y-%m-%d").date()
         dt = datetime.strptime(req.date_to, "%Y-%m-%d").date()
@@ -469,30 +470,6 @@ def run_start(req: RunRequest):
                         "aborted": emc.get("aborted"), "reason": emc.get("reason"),
                     }
                     # ── EMC_V1_20261011 END ──
-                elif req.strategy_id == "FVG_V1":
-                    # ── FVG_V1_20260916 BEGIN ── Fair Value Gap / Inverse-FVG
-                    # retest on NIFTY SPOT (5m), ATM weekly CE BUY at the next
-                    # 1m open, structural spot stop (1m-close trigger), timed
-                    # exit. Sealed 2026-09-16 (docs/FVG_V1_BIBLE.md). Keep this
-                    # chain in sync with queue_worker._dispatch_run_impl — two
-                    # hand-maintained copies.
-                    from app.utils.app_paths import APP_HOME
-                    from app.backtest.fvg.backtest_fvg_runner import run_fvg_backtest
-                    db = APP_HOME / "backtest" / "backtest.db"
-                    fvg = run_fvg_backtest(
-                        db_path=str(db), strategy_id=req.strategy_id,
-                        underlying=req.underlying, date_from=df, date_to=dt,
-                        config_override=(req.config_override or {}), progress_cb=_cb,
-                        cancel_cb=lambda: _JOBS.run.get("cancel", False),
-                    )
-                    result = {
-                        "run_id": fvg["run_id"], "summary": fvg["summary"],
-                        "config": fvg.get("config", (req.config_override or {})),
-                        "trades": fvg["trades"], "strategy_id": req.strategy_id,
-                        # ── ABORT_REASON_PASSTHROUGH ── see the TMA block
-                        "aborted": fvg.get("aborted"), "reason": fvg.get("reason"),
-                    }
-                    # ── FVG_V1_20260916 END ──
                 elif req.strategy_id == "ORB_V1":
                     # ── ORB_V1_20260903 BEGIN ── "Outrider" static opening-range
                     # breakout: touch of the ORB high/low buys the
@@ -546,34 +523,6 @@ def run_start(req: RunRequest):
                         "aborted": orv.get("aborted"), "reason": orv.get("reason"),
                     }
                     # ── ORV_V1_20260903 END ──
-                elif req.strategy_id == "CBO_V1":
-                    # ── CBO_V1_INIT_20260829 BEGIN ── previous-candle breakout on
-                    # index SPOT: a forming tf bar touching or crossing the
-                    # PREVIOUS bar's high/low, detected on 1m sub-bars and
-                    # filled at the next 1m open. Option BUY or SELL (SELL
-                    # takes the opposite contract, VET convention). SL is a
-                    # SPOT level (the reference bar's other extreme); TP is
-                    # an OPTION premium move. Daily MTM caps flatten and
-                    # halt. Keep this chain in sync with
-                    # queue_worker._dispatch_run_impl — two hand-maintained
-                    # copies (the IC omission happened twice).
-                    from app.utils.app_paths import APP_HOME
-                    from app.backtest.cbo.backtest_cbo_runner import run_cbo_backtest
-                    db = APP_HOME / "backtest" / "backtest.db"
-                    cbo = run_cbo_backtest(
-                        db_path=str(db), strategy_id=req.strategy_id,
-                        underlying=req.underlying, date_from=df, date_to=dt,
-                        config_override=(req.config_override or {}), progress_cb=_cb,
-                        cancel_cb=lambda: _JOBS.run.get("cancel", False),
-                    )
-                    result = {
-                        "run_id": cbo["run_id"], "summary": cbo["summary"],
-                        "config": cbo.get("config", (req.config_override or {})),
-                        "trades": cbo["trades"], "strategy_id": req.strategy_id,
-                        # ── ABORT_REASON_PASSTHROUGH ── see the TMA block
-                        "aborted": cbo.get("aborted"), "reason": cbo.get("reason"),
-                    }
-                    # ── CBO_V1_INIT_20260829 END ──
                 elif req.strategy_id == "VET_V1":
                     # ── VET_V1 BEGIN ── dual-EMA trend follower with an
                     # SMA±ATR regime filter on SPOT (5m/15m); option
@@ -624,29 +573,6 @@ def run_start(req: RunRequest):
                         "aborted": tsg.get("aborted"), "reason": tsg.get("reason"),
                     }
                     # ── TSG_V1 END ──
-                elif req.strategy_id == "GC_V1":
-                    # ── GC_V1 BEGIN ── first-candle breakout-retest with
-                    # SL-flip re-entry; spot signals (selectable timeframe),
-                    # option execution BUY or SELL. Keep this chain in sync
-                    # with queue_worker._dispatch_run_impl (two hand-
-                    # maintained copies — the IC omission happened twice).
-                    from app.utils.app_paths import APP_HOME
-                    from app.backtest.gc.backtest_gc_runner import run_gc_backtest
-                    db = APP_HOME / "backtest" / "backtest.db"
-                    gc = run_gc_backtest(
-                        db_path=str(db), strategy_id=req.strategy_id,
-                        underlying=req.underlying, date_from=df, date_to=dt,
-                        config_override=(req.config_override or {}), progress_cb=_cb,
-                        cancel_cb=lambda: _JOBS.run.get("cancel", False),
-                    )
-                    result = {
-                        "run_id": gc["run_id"], "summary": gc["summary"],
-                        "config": gc.get("config", (req.config_override or {})),
-                        "trades": gc["trades"], "strategy_id": req.strategy_id,
-                        # ── ABORT_REASON_PASSTHROUGH ── see TMA block above
-                        "aborted": gc.get("aborted"), "reason": gc.get("reason"),
-                    }
-                    # ── GC_V1 END ──
                 elif req.strategy_id == "IC_V3":
                     # ── IC3_BACKTEST_20261205 ── IC_V3 ("Ionic"), backtest only.
                     # Keep in sync with queue_worker._dispatch_run_impl.

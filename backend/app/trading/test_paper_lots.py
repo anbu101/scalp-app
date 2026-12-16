@@ -64,7 +64,7 @@ check("empty dict → live lots", R("SCALP_V1", 2, cfg={**cfg, "paper_lots": {}}
 check("0 = same as live", R("SCALP_V1", 2, cfg={**cfg, "paper_lots": {"quantity/lots": 0}})[0] == 2)
 check("garbage value → live", R("SCALP_V1", 2, cfg={**cfg, "paper_lots": {"quantity/lots": "x"}})[0] == 2)
 check("bool value → live", R("SCALP_V1", 2, cfg={**cfg, "paper_lots": {"quantity/lots": True}})[0] == 2)
-check("unknown strategy → live", R("LVB_V1", 3, cfg={"paper_lots": {"lots": 9}}) == (3, None))
+check("unknown strategy → live", R("NOPE_V1", 3, cfg={"paper_lots": {"lots": 9}}) == (3, None))
 
 print("── 2. single-field strategies")
 check("SCALP_V1 2→10", R("SCALP_V1", 2, cfg={**cfg, "paper_lots": {"quantity/lots": 10}}) == (10, "quantity.lots"))

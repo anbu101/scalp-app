@@ -26,7 +26,7 @@ import React, { useEffect, useState, useMemo, useCallback, useRef } from "react"
 import AiPanel from "./AiPanel";   // ── AI_PANEL ──
 import ReportView, { buildReportHtml } from "./ReportView";   // ── REPORT_VIEW ──
 import { lotCompOf, lotCompChip, scaleLots, lotSizeOf, perBaseLotOf } from "./lotCompounding";   // ── LOT_COMP_20260924 ── ── LOT_COMP_EQ_20260924 ──
-import { fmtIcSl, cboParamSummary, brkParamSummary, orvParamSummary, orbParamSummary, stfcParamSummary, fvgParamSummary, emcParamSummary } from "./paramFormat";   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── IC_IV_SL ── ── CBO_PARAMS_EXPORT_20260830 ──
+import { fmtIcSl, brkParamSummary, orvParamSummary, orbParamSummary, stfcParamSummary, emcParamSummary } from "./paramFormat";   // ── STRAT_PRUNE_20261216 ── cbo/fvg formatters gone   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── IC_IV_SL ── ── CBO_PARAMS_EXPORT_20260830 ──
 
 // Persisted column (metric) selection — survives navigation + app restart.
 // Bump the version suffix if the default set changes meaningfully.
@@ -160,29 +160,6 @@ const PARAM_DEFS = [
   { key: "vet_cap",      label: "VET trades/day", get: (r) => (r.config?.trend_len != null && r.config?.range_len != null && Number(r.config?.max_trades_per_day) > 0) ? r.config.max_trades_per_day : null },
   { key: "vet_flipguard", label: "VET flip guard", get: (r) => (r.config?.trend_len != null && r.config?.range_len != null && r.config?.flip_guard_enabled) ? `${r.config.flip_guard_start}–${r.config.flip_guard_end}` : null },   // ── VET_FLIP_GUARD_20261207 ──
   { key: "vet_daycap",   label: "VET daily MTM stop", get: (r) => (r.config?.trend_len != null && r.config?.range_len != null && Number(r.config?.max_daily_mtm_loss) > 0) ? `₹${Number(r.config.max_daily_mtm_loss).toLocaleString("en-IN")}` : null },
-  // ── GC_V1 ── sl_lookback + signal_mode is unique to GC configs; exit_time
-  // renders via the shared EOD row.
-  { key: "gc_mode",       label: "GC mode",       get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode) ? (r.config.mode === "SELL" ? "SELL (opp)" : "BUY") : null },
-  { key: "gc_tf",         label: "GC timeframe",  get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode && r.config?.timeframe_minutes) ? `${r.config.timeframe_minutes}m` : null },
-  { key: "gc_prem",       label: "GC premium <",  get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode) ? r.config?.premium_max : null },
-  { key: "gc_lots",       label: "GC lots",       get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode) ? r.config?.lots : null },
-  { key: "gc_cap",        label: "GC trades/day", get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode) ? r.config?.max_trades_per_day : null },
-  { key: "gc_sig",        label: "GC signal mode", get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode) ? r.config.signal_mode : null },
-  { key: "gc_lb",         label: "GC SL lookback", get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode) ? r.config.sl_lookback : null },
-  { key: "tma_warmup",    label: "Warmup days",    get: (r) => (Number(r.config?.warmup_days) > 0 ? `${r.config.warmup_days}d` : null) },   // ── TMA1_WARMUP_CFG ──
-  { key: "gc_c1_gate",    label: "GC C1 gate %",   get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode && Number(r.config?.c1_range_max_pct) > 0) ? `${r.config.c1_range_max_pct}%` : null },   // ── GC_C1_RANGE_GATE ──
-  { key: "gc_c1_skip",    label: "GC C1 skip",     get: (r) => (Number(r.config?.c1_skip_candles) > 0 ? `${r.config.c1_skip_candles}c` : null) },   // ── GC_C1_SKIP ──
-  { key: "gc_sl_cap",     label: "GC SL cap %",    get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode && Number(r.config?.max_sl_pct) > 0) ? `${r.config.max_sl_pct}%` : null },   // ── GC_SL_CAP ──
-  { key: "gc_cutoff",     label: "GC entry cutoff", get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode) ? (r.config?.entry_cutoff_time || null) : null },   // ── GC_ENTRY_CUTOFF ──
-  { key: "gc_hedge",      label: "GC hedge ≤ ₹",   get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode && r.config?.mode === "SELL" && Number(r.config?.hedge_premium_max) > 0) ? r.config.hedge_premium_max : null },   // ── GC_HEDGE ──
-  { key: "gc_trade_caps", label: "GC trade ±cap ₹", get: (r) => { const c = r.config || {}; if (c.sl_lookback == null || !c.signal_mode) return null; const pp = Number(c.max_profit_per_trade) > 0 ? `+${c.max_profit_per_trade}` : null; const ll = Number(c.max_loss_per_trade) > 0 ? `-${c.max_loss_per_trade}` : null; return (pp || ll) ? [pp, ll].filter(Boolean).join(" / ") : null; } },   // ── GC_TRADE_CAPS ──
-  { key: "gc_month_cap",  label: "GC month -cap ₹", get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode && Number(r.config?.max_loss_month) > 0) ? r.config.max_loss_month : null },   // ── GC_MONTH_CAP ──
-  { key: "gc_underlying", label: "GC underlying",   get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode && r.config?.underlying && r.config.underlying !== "NIFTY") ? r.config.underlying : null },   // ── GC_STOCK_MODE ──
-  { key: "gc_min_vol",    label: "GC min volume",   get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode && Number(r.config?.min_entry_volume) > 0) ? r.config.min_entry_volume : null },   // ── GC_LIQ_GATE ──
-  { key: "gc_prem_pct",   label: "GC premium <% spot", get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode && Number(r.config?.premium_max_pct) > 0) ? `${r.config.premium_max_pct}%` : null },   // ── GC_PREM_PCT ──
-  { key: "gc_strike_sel", label: "GC strike",       get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode && r.config?.strike_selection === "atm") ? `ATM${Number(r.config.atm_offset) > 0 ? `+${r.config.atm_offset}` : (Number(r.config.atm_offset) < 0 ? r.config.atm_offset : "")}` : null },   // ── GC_ATM_SELECT ──
-  { key: "gc_hedge_off",  label: "GC hedge offset", get: (r) => (r.config?.sl_lookback != null && r.config?.signal_mode && r.config?.mode === "SELL" && r.config?.strike_selection === "atm" && Number(r.config?.hedge_offset) >= 1) ? `+${r.config.hedge_offset}` : null },   // ── GC_HEDGE_V2 ──
-  { key: "gc_day_caps",   label: "GC day ±cap ₹", get: (r) => { const c = r.config || {}; if (c.sl_lookback == null || !c.signal_mode) return null; const pp = Number(c.max_profit_day) > 0 ? `+${c.max_profit_day}` : null; const ll = Number(c.max_loss_day) > 0 ? `-${c.max_loss_day}` : null; return (pp || ll) ? [pp, ll].filter(Boolean).join(" / ") : null; } },
   // ── TSG_V1 ── mtm_target is unique to TSG configs; entry/exit/legs render
   // via the ic_* rows above (identical config keys by design).
   { key: "tsg_mtm",          label: "MTM target ₹", get: (r) => (r.config?.mtm_target != null && Number(r.config.mtm_target) > 0) ? r.config.mtm_target : null },
@@ -371,21 +348,6 @@ function capitalSpecBaseOf(run) {   // ── LOT_COMP_20260924 ── base-lots
     if (!Number(c.lots) || !Number(c.premium_max)) return null;
     return { kind: "local", amount: Number(c.premium_max) * Number(c.lots) * vLot };
   }
-  // ── GC_V1 ── SELL mode is a SPAN basket: short (representative PE — the
-  // traded side flips with the signal day to day, SPAN is near-symmetric,
-  // same convention as the form's margin preview) + the BUY hedge when
-  // configured; identical configs share one quote via the sig. BUY mode is
-  // premium-blocked capital → local math, no API.
-  if (run?.strategy_id === "GC_V1" || (c.sl_lookback != null && c.signal_mode)) {
-    if (!cap || !Number(c.lots)) return null;
-    if (c.mode === "SELL") {
-      const legs = [{ side: "PE", action: "SELL", premium_max: cap, lots: c.lots }];
-      if (Number(c.hedge_premium_max) > 0)
-        legs.push({ side: "PE", action: "BUY", premium_max: c.hedge_premium_max, lots: c.lots });   // ── GC_HEDGE ──
-      return { kind: "api", legs, sig: JSON.stringify(legs) };
-    }
-    return { kind: "local", amount: Number(cap) * Number(c.lots) * lot };
-  }
   // ── VAP_COMPARE_FIX ── VAP nests its cap at v1.main.premium_max, which
   // the generic `option_premium.max ?? premium_max` lookup above never
   // reaches — without this arm the margin and return-on-capital columns
@@ -550,7 +512,7 @@ function makeKpiDefs(fmtInr, marginOf = () => null) {
   return [...base, ...exitDefs];
 }
 
-const STRAT_LABEL = { SCALP_V1: "V1", SCALP_V3: "V3", SCALP_V5: "V5", HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V4: "IC4", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", TMA_V1: "TMA", TMA_V2: "TMA2", TSG_V1: "TSG", TSG_V2: "TSG2" /* ── TSG_V2_20261216 ── */, GC_V1: "GC", VAP_V1: "VAP", VET_V1: "VET", CBO_V1: "CBO", BRK_V1: "BRK", ORV_V1: "ORV", ORB_V1: "ORB", STFC_V1: "STFC", FVG_V1: "FVG", EMC_V1: "EMC" };   /* ── COMPARE_EMC_CHIP_20261012 ── */   // ── BRK_V1_UI_20260830 ── ── ORB_PCT_20260903 ──
+const STRAT_LABEL = { SCALP_V1: "V1", SCALP_V3: "V3", SCALP_V5: "V5", HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V4: "IC4", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", TMA_V1: "TMA", TMA_V2: "TMA2", TSG_V1: "TSG", TSG_V2: "TSG2" /* ── TSG_V2_20261216 ── */, VAP_V1: "VAP", VET_V1: "VET", BRK_V1: "BRK", ORV_V1: "ORV", ORB_V1: "ORB", STFC_V1: "STFC", EMC_V1: "EMC" };   /* ── COMPARE_EMC_CHIP_20261012 ── */   // ── BRK_V1_UI_20260830 ── ── ORB_PCT_20260903 ──
 const STATUS_COLOR = (c, status) =>
   status === "done" ? c.profit : status === "error" ? c.loss : status === "cancelled" ? c.warning : c.text.muted;
 
@@ -598,17 +560,11 @@ function paramSummaryBase(run) {
   if (cfg.sel_prem_min != null && cfg.ema_slow != null) {   // ── EMC_V1_20261011 ── key: sel_prem_min + ema_slow
     return emcParamSummary(cfg);
   }
-  if (cfg.disp_atr != null && cfg.gap_min_atr != null) {   // ── FVG_V1_20260916 ── key: disp_atr + gap_min_atr
-    return fvgParamSummary(cfg);
-  }
   if (cfg.st_len != null && cfg.st_mult != null) {   // ── STFC_OPT_20260913 ── key: st_len + st_mult
     return stfcParamSummary(cfg);
   }
   if (cfg.orb_minutes != null && cfg.both_side_policy != null) {
     return orbParamSummary(cfg);
-  }
-  if (cfg.both_side_policy != null && cfg.breakout_buffer_pts != null) {
-    return cboParamSummary(cfg);
   }
   // ── BRK_V1_UI_20260830 ── BRK configs use their own field names.
   if (cfg.select_below != null && cfg.break_above != null) {
@@ -1073,7 +1029,7 @@ export default function RunComparison({
           {/* ── WICK_PST_V1_REMOVAL ── retired strategies dropped from the
               filter chips. Archived WICK_V1 / PST_V1 runs are NOT hidden —
               they still appear under "ALL", just without a dedicated chip. */}
-          {["ALL", "SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V3", "IC_V4", "TMA_V1", "TMA_V2", "TSG_V1", "TSG_V2" /* ── TSG_V2_20261216 ── */, "GC_V1", "VET_V1", "CBO_V1", "BRK_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1" /* ── COMPARE_EMC_CHIP_20261012 ── */ /* ── IC3_BACKTEST_20261205 ── */ ].map((sId) /* ── ORB_UICLEAN_20260903 ── ORV chip retired; historical ORV runs list under ALL */ => ( /* ── RUN_FAVOURITES_20260830 ── CBO/BRK chips */ /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 filter chip removed; historical VAP runs still list under ALL */
+          {["ALL", "SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V3", "IC_V4", "TMA_V1", "TMA_V2", "TSG_V1", "TSG_V2" /* ── TSG_V2_20261216 ── */, "VET_V1", "BRK_V1", "ORB_V1", "STFC_V1", "EMC_V1" /* ── STRAT_PRUNE_20261216 ── GC/CBO/FVG chips gone */ /* ── COMPARE_EMC_CHIP_20261012 ── */ /* ── IC3_BACKTEST_20261205 ── */ ].map((sId) /* ── ORB_UICLEAN_20260903 ── ORV chip retired; historical ORV runs list under ALL */ => ( /* ── RUN_FAVOURITES_20260830 ── CBO/BRK chips */ /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 filter chip removed; historical VAP runs still list under ALL */
             <button key={sId}
               style={chip(sId === "ALL" ? fStrategy.size === 0 : fStrategy.has(sId))}
               title={sId === "ALL" ? "Clear strategy filter" : "Click to toggle — combine several strategies"}

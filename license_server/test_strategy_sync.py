@@ -1,7 +1,8 @@
 # license_server/test_strategy_sync.py
 # ── LICENSE_SYNC_ADMIN_ONLY_20261127 ── (TD-114) TC-LICSYNC-0001…0005
-# The license deploy's gate (check_strategy_sync.py) against the app: Tripwire
-# (LVB_V1) is admin-only — never licensable, so never demanded — and the
+# The license deploy's gate (check_strategy_sync.py) against the app: an
+# admin-only strategy is never licensable, so never demanded (Tripwire LVB_V1
+# was the only one; removed from the app, STRAT_PRUNE_20261216) — and the
 # Strategy-config template (strategy_defaults.json) equals the app's defaults,
 # which are also what Anbu runs (IC_V2 hedge_close_when_flat true, VET_V1
 # hedge_max_premium 4 — Edition 3, v12.0.59; ── STRATEGY_LISTS_IC4_20261211 ── was 5, DEF-151).
@@ -52,17 +53,21 @@ check("TC-LICSYNC-0002 the template equals the app's defaults = what Anbu runs: 
       and tmpl["IC_V2"].get("hedge_close_when_flat") is True and float(tmpl["VET_V1"]["hedge_max_premium"]) == 4.0,
       (why, tmpl.get("IC_V2", {}).get("hedge_close_when_flat"), tmpl.get("VET_V1", {}).get("hedge_max_premium")))
 
-check("TC-LICSYNC-0003 Tripwire (LVB_V1) is an app strategy marked admin-only: no template, no chip, not a known id",
-      "LVB_V1" in DEFAULT_STRATEGY_CONFIGS and "LVB_V1" in G.ADMIN_ONLY and "LVB_V1" not in tmpl
+# ── STRAT_PRUNE_20261216 ── Tripwire (LVB_V1) left the app: no admin-only strategy today
+check("TC-LICSYNC-0003 Tripwire (LVB_V1) is gone: not an app strategy, not admin-only, no template, no chip, not a known id",
+      "LVB_V1" not in DEFAULT_STRATEGY_CONFIGS and "LVB_V1" not in G.ADMIN_ONLY and "LVB_V1" not in tmpl
       and "LVB_V1" not in C.admin_all_strategies(HERE / "admin_ui.html")
       and "LVB_V1" not in C.server_known_ids(HERE / "server.py"))
 
 tmp = Path(tempfile.mkdtemp(prefix="licsync_"))
 ui = (HERE / "admin_ui.html").read_text()
-(tmp / "admin_ui.html").write_text(ui.replace('const ALL_STRATEGIES = ["SCALP_V1",', 'const ALL_STRATEGIES = ["LVB_V1","SCALP_V1",', 1))
+(tmp / "admin_ui.html").write_text(ui.replace('const ALL_STRATEGIES = ["SCALP_V1",', 'const ALL_STRATEGIES = ["ADM_PROBE","SCALP_V1",', 1))
+_saved_admin = set(G.ADMIN_ONLY)
+G.ADMIN_ONLY = {"ADM_PROBE"}          # the gate reads gen_strategy_defaults.ADMIN_ONLY (same module object)
 rc2, out2 = run(admin=tmp / "admin_ui.html")
+G.ADMIN_ONLY = _saved_admin
 check("TC-LICSYNC-0004 putting an admin-only strategy on a licensable list fails the gate, saying so",
-      rc2 == 1 and "admin-only [LVB_V1]" in out2, out2)
+      rc2 == 1 and "admin-only [ADM_PROBE]" in out2, out2)
 
 (tmp / "admin_ui.html").write_text(ui.replace('"VET_V1",', "", 1))
 rc3, out3 = run(admin=tmp / "admin_ui.html")

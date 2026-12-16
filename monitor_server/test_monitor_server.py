@@ -652,7 +652,7 @@ def _m(name, st, chg=0.0, ol=0, un=0.0):
             "trades": sum(v[1] for v in st.values()), "open_legs": ol, "unrealised": un}
 
 
-_S5 = ["Icarus", "Velvet", "Scalpel", "Timberwolf", "Tripwire"]
+_S5 = ["Icarus", "Velvet", "Scalpel", "Timberwolf", "Ember"]
 CASES = {
     "1x1": [_m("Anbu", {"Icarus": (7450, 1)}, 85)],
     "1x5": [_m("Anbu", {s: (1000 * (i + 1) * (-1 if i == 2 else 1), i + 1) for i, s in enumerate(_S5)}, 900)],

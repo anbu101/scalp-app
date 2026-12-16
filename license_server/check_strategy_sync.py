@@ -103,7 +103,7 @@ def main(server=HERE / "server.py", admin=HERE / "admin_ui.html", defaults=HERE 
         import gen_strategy_defaults as _g
         admin_only = set(getattr(_g, "ADMIN_ONLY", set()))
     except Exception:
-        admin_only = {"LVB_V1"}
+        admin_only = set()   # ── STRAT_PRUNE_20261216 ── was {"LVB_V1"}
     for name, s in lists.items():
         if s & admin_only:
             bad.append(f"{name}: lists admin-only [{_fmt(s & admin_only)}] — it would become licensable; "

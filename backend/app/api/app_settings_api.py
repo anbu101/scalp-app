@@ -68,7 +68,7 @@ DASHBOARD_LAYOUT_DEFAULT = "modern"
 
 # ── PAGE_VISIBILITY_20261117 ── optional pages, OFF by default for every user
 # (admin included). Only an explicit true turns a page on; unknown keys dropped.
-OPTIONAL_PAGES = ("backtest", "crypto_lab", "tv_alerts")
+OPTIONAL_PAGES = ("backtest", "crypto_lab")   # ── STRAT_PRUNE_20261216 ── tv_alerts gone with the TV Alerts page
 
 
 def _norm_pages(v) -> dict:

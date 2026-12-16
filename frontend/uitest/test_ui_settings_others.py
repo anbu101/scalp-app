@@ -33,7 +33,7 @@ CHROME = os.environ.get("CHROME") or next((p for p in ("/usr/bin/google-chrome",
           "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
 BASE = "http://127.0.0.1:47321/"
 SETTINGS = U.app_settings_api.SETTINGS_FILE
-NINE = {"SCALP_V1", "SCALP_V3", "SCALP_V5", "BB_V1", "BB_V2", "HA_V1", "IC_V1", "TMA_V1", "LVB_V1"}
+NINE = {"SCALP_V1", "SCALP_V3", "SCALP_V5", "BB_V1", "BB_V2", "HA_V1", "IC_V1", "TMA_V1", "BRK_V1"}   # STRAT_PRUNE_20261216: BRK_V1 took LVB_V1's place
 fails = []
 N = [0]
 
@@ -93,7 +93,6 @@ def open_app(browser, path="#/settings", mobile=False, keep_storage=None):
     pg._errors = []
     pg.on("pageerror", lambda e: pg._errors.append(str(e)[:300]))
     pg.route("**/api/config?strategy_id=*", cfg_route)
-    pg.route("**/api/lvb_v1/config", lambda r: r.fulfill(json={"ok": True}))
 
     def save_cfg(route):   # real save path: POST /api/save_config {strategy_id, config}
         body = json.loads(route.request.post_data or "{}")

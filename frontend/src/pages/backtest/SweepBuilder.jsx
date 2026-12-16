@@ -38,7 +38,7 @@ const V1 = "SCALP_V1", V3 = "SCALP_V3", V5 = "SCALP_V5";
 // ── WICK_PST_V1_REMOVAL ── WICK_V1 and PST_V1 removed. SweepBuilder is a
 // LAUNCHER (every axis here enqueues a real run), so unlike the display-only
 // label/colour maps elsewhere, nothing about them is retained.
-const HA = "HA_V1", IC = "IC_V1", TMA = "TMA_V1", TMA2 = "TMA_V2", TSG = "TSG_V1", TSG2 = "TSG_V2" /* ── TSG_V2_20261216 ── */, GC = "GC_V1", VAP = "VAP_V1", VET = "VET_V1", BRK = "BRK_V1", ORB = "ORB_V1", STFC = "STFC_V1", FVG = "FVG_V1", EMC = "EMC_V1";   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── BRK_V1_UI_20260830 ── ── ORB_PCT_20260903 ──
+const HA = "HA_V1", IC = "IC_V1", TMA = "TMA_V1", TMA2 = "TMA_V2", TSG = "TSG_V1", TSG2 = "TSG_V2" /* ── TSG_V2_20261216 ── */, VAP = "VAP_V1", VET = "VET_V1", BRK = "BRK_V1", ORB = "ORB_V1", STFC = "STFC_V1", EMC = "EMC_V1";   // ── STRAT_PRUNE_20261216 ── GC, FVG gone   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── BRK_V1_UI_20260830 ── ── ORB_PCT_20260903 ──
 const _hm = (t) => (/^\d{1,2}:\d{2}$/.test(t.trim()) ? { v: t.trim() } : { err: `"${t}" must be HH:MM` });
 
 /* ── SWEEP_AXES BEGIN ── the sweepable parameter axes. Each axis knows which
@@ -66,7 +66,7 @@ const _conds = (tok) => {
 };
 // ── LOT_COMP_20260924 ── calendar-stepped lot compounding, every strategy
 // this launcher knows. Either axis at 0 clears BOTH keys (= OFF).
-const LOT_COMP_STRATS = [V1, V3, V5, HA, IC, TMA, TMA2, TSG, TSG2, GC, VAP, VET, BRK, ORB, STFC, FVG, EMC];   // ── EMC_V1_20261011 ──
+const LOT_COMP_STRATS = [V1, V3, V5, HA, IC, TMA, TMA2, TSG, TSG2, VAP, VET, BRK, ORB, STFC, EMC];   // ── EMC_V1_20261011 ──
 const _lotCompApply = (key, other) => (c, v) => {
   if (v > 0) c[key] = Math.floor(v);
   else { delete c[key]; delete c[other]; }
@@ -238,61 +238,6 @@ const AXES = [
     apply: (c, v) => { c.cond1_retrace = { frac: 0.5, ...(c.cond1_retrace || {}), enabled: true, ttl_bars: v }; },
     fmt: (v) => `c1rT ${v}b` },
   // ── HA_COND1_RETRACE END ──
-  // ── GC_V1 — timeframe / premium cap / trade cap / mode / signal mode are
-  // the interesting axes; exit time and day caps ride along for robustness
-  // sweeps. mode + signal_mode are 0/1 axes (IV12keep pattern).
-  { key: "gc_tf", label: "GC timeframe (min)", strategies: [GC],
-    hint: "1, 3, 5, 10, 15", parse: _num,
-    apply: (c, v) => { c.timeframe_minutes = v; }, fmt: (v) => `${v}m` },
-  { key: "gc_prem", label: "GC premium <", strategies: [GC],
-    hint: "100, 150, 200, 300", parse: _num,
-    apply: (c, v) => { c.premium_max = v; }, fmt: (v) => `<${v}` },
-  { key: "gc_cap", label: "GC max trades/day", strategies: [GC],
-    hint: "1, 2, 4, 6", parse: _num,
-    apply: (c, v) => { c.max_trades_per_day = v; }, fmt: (v) => `cap ${v}` },
-  { key: "gc_exit", label: "GC exit (EOD) time", strategies: [GC],
-    hint: "14:30, 15:00, 15:15", parse: _hm,
-    apply: (c, v) => { c.exit_time = v; }, fmt: (v) => `EOD ${v}` },
-  { key: "gc_mode", label: "GC sell mode (0/1)", strategies: [GC],
-    hint: "0, 1", parse: _num,
-    apply: (c, v) => { c.mode = v ? "SELL" : "BUY"; }, fmt: (v) => (v ? "SELL-opp" : "BUY") },
-  { key: "gc_sig", label: "GC signal mode (0/1)", strategies: [GC],
-    hint: "0, 1", parse: _num,
-    apply: (c, v) => { c.signal_mode = v ? "first" : "latest"; }, fmt: (v) => (v ? "sigFIRST" : "sigLATEST") },   // ── GC_SIGNAL_MODE (D4) ──
-  { key: "gc_lb", label: "GC SL lookback", strategies: [GC],
-    hint: "5, 10, 15, 20", parse: _num,
-    apply: (c, v) => { c.sl_lookback = v; }, fmt: (v) => `lb ${v}` },
-  { key: "gc_c1_gate", label: "GC C1 range gate %", strategies: [GC],
-    hint: "0, 0.2, 0.3, 0.5", parse: _num,
-    apply: (c, v) => { c.c1_range_max_pct = Math.abs(v); }, fmt: (v) => (v > 0 ? `c1≤${Math.abs(v)}%` : "c1 gate off") },   // ── GC_C1_RANGE_GATE ──
-  { key: "gc_c1_skip", label: "GC C1 skip candles", strategies: [GC],
-    hint: "0, 1", parse: _num,
-    apply: (c, v) => { c.c1_skip_candles = Math.max(0, Math.round(v)); },
-    fmt: (v) => (v > 0 ? `skip ${Math.round(v)}c` : "no skip") },   // ── GC_C1_SKIP ──
-  { key: "gc_sl_cap", label: "GC max SL % (gap guard)", strategies: [GC],
-    hint: "0, 0.2, 0.3, 0.5", parse: _num,
-    apply: (c, v) => { c.max_sl_pct = Math.abs(v); }, fmt: (v) => (v > 0 ? `slcap${Math.abs(v)}%` : "sl cap off") },   // ── GC_SL_CAP ──
-  { key: "gc_cutoff", label: "GC entry cutoff", strategies: [GC],
-    hint: "11:00, 12:00, 13:00, 14:00", parse: _hm,
-    apply: (c, v) => { c.entry_cutoff_time = v; }, fmt: (v) => `≤${v}` },   // ── GC_ENTRY_CUTOFF ──
-  { key: "gc_hedge", label: "GC hedge BUY ≤ ₹", strategies: [GC],
-    hint: "0, 3, 5, 10", parse: _num,
-    apply: (c, v) => { c.hedge_premium_max = Math.abs(v); }, fmt: (v) => (v > 0 ? `hdg≤${Math.abs(v)}` : "no hedge") },   // ── GC_HEDGE ──
-  { key: "gc_trade_loss", label: "GC max loss/trade ₹", strategies: [GC],
-    hint: "0, 1500, 2500", parse: _num,
-    apply: (c, v) => { c.max_loss_per_trade = Math.abs(v); }, fmt: (v) => (v > 0 ? `t-₹${Math.abs(v)}` : "trade -cap off") },   // ── GC_TRADE_CAPS ──
-  { key: "gc_trade_profit", label: "GC max profit/trade ₹", strategies: [GC],
-    hint: "0, 2500, 5000", parse: _num,
-    apply: (c, v) => { c.max_profit_per_trade = Math.abs(v); }, fmt: (v) => (v > 0 ? `t+₹${Math.abs(v)}` : "trade +cap off") },
-  { key: "gc_month_loss", label: "GC max loss/month ₹", strategies: [GC],
-    hint: "0, 15000, 25000, 50000", parse: _num,
-    apply: (c, v) => { c.max_loss_month = Math.abs(v); }, fmt: (v) => (v > 0 ? `m-₹${Math.abs(v)}` : "month cap off") },   // ── GC_MONTH_CAP ──
-  { key: "gc_day_loss", label: "GC max loss/day ₹", strategies: [GC],
-    hint: "0, 3000, 5000", parse: _num,
-    apply: (c, v) => { c.max_loss_day = Math.abs(v); }, fmt: (v) => (v > 0 ? `day-₹${Math.abs(v)}` : "day-cap off") },
-  { key: "gc_day_profit", label: "GC max profit/day ₹", strategies: [GC],
-    hint: "0, 5000, 10000", parse: _num,
-    apply: (c, v) => { c.max_profit_day = Math.abs(v); }, fmt: (v) => (v > 0 ? `day+₹${Math.abs(v)}` : "day+cap off") },
   // ── VET_V1 — the regime channel and the EMA pair ARE the strategy, so
   // they lead. The overlays (SL/TP/EOD) are sweepable but should only be
   // swept AFTER a naked baseline exists to compare them against —
@@ -971,59 +916,6 @@ const AXES = [
   { key: "emc_dir", label: "EMC direction", strategies: [EMC],
     hint: "BOTH, CE, PE", parse: (tok) => { const v = tok.trim().toUpperCase(); return ["BOTH", "CE", "PE"].includes(v) ? { v } : { err: `"${tok}" must be BOTH, CE or PE` }; },
     apply: (c, v) => { c.direction = v; }, fmt: (v) => v },
-  // ── FVG_V1_20260916 ── FVG_V1 grid axes (keys mirror the lab runner's
-  // --grid names so a lab table and an app sweep line up 1:1).
-  { key: "fvg_tf", label: "FVG signal tf (min)", strategies: [FVG],
-    hint: "3, 5", parse: _num,
-    apply: (c, v) => { c.tf = Math.max(1, Math.round(v)); }, fmt: (v) => `${Math.round(v)}m` },
-  { key: "fvg_disp", label: "FVG displacement (×ATR)", strategies: [FVG],
-    hint: "1.2, 1.5, 2.0", parse: _num,
-    apply: (c, v) => { c.disp_atr = Math.abs(v); }, fmt: (v) => `disp${Math.abs(v)}` },
-  { key: "fvg_gap", label: "FVG gap width (×ATR)", strategies: [FVG],
-    hint: "0.1, 0.15, 0.25", parse: _num,
-    apply: (c, v) => { c.gap_min_atr = Math.abs(v); }, fmt: (v) => `gap${Math.abs(v)}` },
-  { key: "fvg_hold", label: "FVG hold max (min)", strategies: [FVG],
-    hint: "45, 60, 90, 120", parse: _num,
-    apply: (c, v) => { c.hold_max = Math.max(1, Math.round(v)); }, fmt: (v) => `hold${Math.round(v)}` },
-  { key: "fvg_rr", label: "FVG target R (0 = off)", strategies: [FVG],
-    hint: "0, 3, 8", parse: _num,
-    apply: (c, v) => { if (Math.abs(v) === 0) { c.tp_mode = "off"; } else { c.tp_mode = "rr"; c.tp_rr = Math.abs(v); } }, fmt: (v) => (Math.abs(v) === 0 ? "TPoff" : `TP${Math.abs(v)}R`) },
-  { key: "fvg_be", label: "FVG breakeven R (0 = off)", strategies: [FVG],
-    hint: "0, 1", parse: _num,
-    apply: (c, v) => { c.be_rr = Math.abs(v); }, fmt: (v) => (Math.abs(v) === 0 ? "BEoff" : `BE${Math.abs(v)}R`) },
-  { key: "fvg_slmin", label: "FVG stop floor (pts)", strategies: [FVG],
-    hint: "10, 15, 20", parse: _num,
-    apply: (c, v) => { c.sl_min_pts = Math.abs(v); }, fmt: (v) => `floor${Math.abs(v)}` },
-  { key: "fvg_from", label: "FVG entries from (HH:MM)", strategies: [FVG],
-    hint: "09:30, 09:45", parse: _hm,
-    apply: (c, v) => { c.entry_from = v; }, fmt: (v) => `from ${v}` },
-  { key: "fvg_until", label: "FVG entries until (HH:MM)", strategies: [FVG],
-    hint: "10:30, 11:00, 11:30", parse: _hm,
-    apply: (c, v) => { c.entry_until = v; }, fmt: (v) => `until ${v}` },
-  { key: "fvg_offset", label: "FVG strike offset (steps OTM)", strategies: [FVG],
-    hint: "0, 1", parse: _num,
-    apply: (c, v) => { c.strike_offset = Math.round(v); }, fmt: (v) => `ATM${v > 0 ? "+" : ""}${Math.round(v)}` },
-  { key: "fvg_dtemin", label: "FVG DTE min", strategies: [FVG],
-    hint: "0, 3", parse: _num,
-    apply: (c, v) => { c.dte_min = Math.max(0, Math.round(v)); }, fmt: (v) => `dte≥${Math.round(v)}` },
-  { key: "fvg_trigger", label: "FVG stop trigger", strategies: [FVG],
-    hint: "close, touch", parse: (tok) => { const v = tok.trim().toLowerCase(); return ["close", "touch"].includes(v) ? { v } : { err: `"${tok}" must be close or touch` }; },
-    apply: (c, v) => { c.sl_trigger = v; }, fmt: (v) => `trig ${v}` },
-  { key: "fvg_dir", label: "FVG direction", strategies: [FVG],
-    hint: "CE, PE, BOTH", parse: (tok) => { const v = tok.trim().toUpperCase(); return ["CE", "PE", "BOTH"].includes(v) ? { v } : { err: `"${tok}" must be CE, PE or BOTH` }; },
-    apply: (c, v) => { c.direction = v; }, fmt: (v) => v },
-  { key: "fvg_fib", label: "FVG fib gate", strategies: [FVG],
-    hint: "OFF, ON", parse: (tok) => { const v = tok.trim().toUpperCase(); return ["OFF", "ON"].includes(v) ? { v: v === "ON" } : { err: `"${tok}" must be OFF or ON` }; },
-    apply: (c, v) => { c.fib_gate = v; }, fmt: (v) => (v ? "fib" : "nofib") },
-  { key: "fvg_ifvg", label: "FVG trade inverted gaps", strategies: [FVG],
-    hint: "OFF, ON", parse: (tok) => { const v = tok.trim().toUpperCase(); return ["OFF", "ON"].includes(v) ? { v: v === "ON" } : { err: `"${tok}" must be OFF or ON` }; },
-    apply: (c, v) => { c.trade_ifvg = v; }, fmt: (v) => (v ? "ifvg" : "noifvg") },
-  { key: "fvg_skipexp", label: "FVG skip expiry day", strategies: [FVG],
-    hint: "OFF, ON", parse: (tok) => { const v = tok.trim().toUpperCase(); return ["OFF", "ON"].includes(v) ? { v: v === "ON" } : { err: `"${tok}" must be OFF or ON` }; },
-    apply: (c, v) => { c.skip_expiry_day = v; }, fmt: (v) => (v ? "noExp" : "allDays") },
-  { key: "fvg_mode", label: "FVG entry mode (strategy / controls)", strategies: [FVG],
-    hint: "fvg, matched, fixed", parse: (tok) => { const v = tok.trim().toLowerCase(); return ["fvg", "matched", "fixed"].includes(v) ? { v } : { err: `"${tok}" must be fvg, matched or fixed` }; },
-    apply: (c, v) => { c.entry_mode = v; }, fmt: (v) => (v === "fvg" ? "strategy" : `ctrl:${v}`) },
 ];
 /* ── SWEEP_AXES END ── */
 

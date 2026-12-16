@@ -32,13 +32,13 @@ sys.path.insert(0, os.path.abspath(
     os.path.join(os.path.dirname(__file__), '..', '..', '..')))
 
 try:
-    from app.backtest.gc.gc_v1_engine import resample_spot
+    from app.backtest.engine.spot_resample import resample_spot
     from app.backtest.vet.vet_v1_engine import vet_states
     from app.engine.vet.vet_live_core import ENTER, FLIP, HOLD
     from app.engine.vet.vet_live_signal_engine import (
         IST_OFFSET, VetLiveSignalEngine, session_start_epoch)
 except ImportError:                                        # pragma: no cover
-    from gc_v1_engine import resample_spot                  # type: ignore
+    from spot_resample import resample_spot                 # type: ignore
     from vet_v1_engine import vet_states                    # type: ignore
     from vet_live_core import ENTER, FLIP, HOLD             # type: ignore
     from vet_live_signal_engine import (                    # type: ignore

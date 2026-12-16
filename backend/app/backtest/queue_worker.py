@@ -364,7 +364,15 @@ def _dispatch_recorded(*, strategy_id, underlying, df, dt, config, progress_cb, 
     return res
 
 
+# ── STRAT_PRUNE_20261216 ── strategies removed from the app: a job queued before
+# the update fails with a plain reason instead of falling through to the
+# SCALP_V1 runner's "Phase 1" guard.
+REMOVED_STRATEGIES = ("GC_V1", "CBO_V1", "FVG_V1")
+
+
 def _dispatch_run_impl(*, strategy_id, underlying, df, dt, config, progress_cb, cancel_cb):
+    if strategy_id in REMOVED_STRATEGIES:   # ── STRAT_PRUNE_20261216 ──
+        raise ValueError(f"{strategy_id} was removed from the app (Dec 2026); its backtest no longer runs")
     from app.utils.app_paths import APP_HOME
     if str((config or {}).get("data_source") or "").lower() == "recorded" and DB_OVERRIDE.get() is None:
         return _dispatch_recorded(strategy_id=strategy_id, underlying=underlying, df=df, dt=dt, config=config,
@@ -465,20 +473,6 @@ def _dispatch_run_impl(*, strategy_id, underlying, df, dt, config, progress_cb, 
                 # ── ABORT_REASON_PASSTHROUGH ── same contract as the IC arm
                 "aborted": tsg.get("aborted"), "reason": tsg.get("reason")}
 
-    if strategy_id == "GC_V1":
-        # ── GC_V1 ── first-candle breakout-retest with SL-flip re-entry
-        # (spot signals @ selectable timeframe, option BUY/SELL execution).
-        # Keep this chain in sync with backtest_routes — two hand-maintained
-        # copies.
-        from app.backtest.gc.backtest_gc_runner import run_gc_backtest
-        gc = run_gc_backtest(db_path=str(db), strategy_id=strategy_id, underlying=underlying,
-                             date_from=df, date_to=dt, config_override=(config or {}),
-                             progress_cb=progress_cb, cancel_cb=cancel_cb)
-        return {"run_id": gc["run_id"], "summary": gc["summary"],
-                "config": gc.get("config", (config or {})), "trades": gc["trades"],
-                "strategy_id": strategy_id,
-                # ── ABORT_REASON_PASSTHROUGH ── same contract as the IC arm
-                "aborted": gc.get("aborted"), "reason": gc.get("reason")}
 
     if strategy_id in ("IC_V1", "IC_V2", "IC_V4"):   # ── IC4_ICEFIELD_20261211 ──
         # IC_V1: time-entry premium-defined iron condor (SELL body + BUY
@@ -575,21 +569,6 @@ def _dispatch_run_impl(*, strategy_id, underlying, df, dt, config, progress_cb, 
                 # ── ABORT_REASON_PASSTHROUGH ── same contract as the IC arm
                 "aborted": emc.get("aborted"), "reason": emc.get("reason")}
 
-    if strategy_id == "FVG_V1":
-        # ── FVG_V1_20260916 ── Fair Value Gap / Inverse-FVG retest on NIFTY
-        # SPOT with ATM weekly CE BUY, structural spot stop, timed exit. Keep
-        # this chain in sync with backtest_routes — two hand-maintained copies.
-        from app.backtest.fvg.backtest_fvg_runner import run_fvg_backtest
-        fvg = run_fvg_backtest(db_path=str(db), strategy_id=strategy_id,
-                               underlying=underlying, date_from=df, date_to=dt,
-                               config_override=(config or {}),
-                               progress_cb=progress_cb, cancel_cb=cancel_cb)
-        return {"run_id": fvg["run_id"], "summary": fvg["summary"],
-                "config": fvg.get("config", (config or {})), "trades": fvg["trades"],
-                "strategy_id": strategy_id,
-                # ── ABORT_REASON_PASSTHROUGH ── same contract as the IC arm
-                "aborted": fvg.get("aborted"), "reason": fvg.get("reason")}
-
     if strategy_id == "ORB_V1":
         # ── ORB_V1_20260903 ── "Outrider" static opening-range breakout on
         # index SPOT: intrabar touch of the ORB high/low (CBO trigger
@@ -626,22 +605,6 @@ def _dispatch_run_impl(*, strategy_id, underlying, df, dt, config, progress_cb, 
                 "strategy_id": strategy_id,
                 # ── ABORT_REASON_PASSTHROUGH ── same contract as the IC arm
                 "aborted": orv.get("aborted"), "reason": orv.get("reason")}
-
-    if strategy_id == "CBO_V1":
-        # ── CBO_V1_INIT_20260829 ── previous-candle breakout on index SPOT; option
-        # BUY or SELL, spot-level SL and premium TP, daily MTM caps.
-        # Keep this chain in sync with backtest_routes — two
-        # hand-maintained copies.
-        from app.backtest.cbo.backtest_cbo_runner import run_cbo_backtest
-        cbo = run_cbo_backtest(db_path=str(db), strategy_id=strategy_id,
-                               underlying=underlying, date_from=df, date_to=dt,
-                               config_override=(config or {}),
-                               progress_cb=progress_cb, cancel_cb=cancel_cb)
-        return {"run_id": cbo["run_id"], "summary": cbo["summary"],
-                "config": cbo.get("config", (config or {})), "trades": cbo["trades"],
-                "strategy_id": strategy_id,
-                # ── ABORT_REASON_PASSTHROUGH ── same contract as the IC arm
-                "aborted": cbo.get("aborted"), "reason": cbo.get("reason")}
 
     if strategy_id == "VET_V1":
         # ── VET_V1 ── dual-EMA trend follower with an SMA±ATR regime

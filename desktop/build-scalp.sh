@@ -190,8 +190,7 @@ if $DO_BACKEND; then
     app.backtest.ic.ic_v1_engine
     app.backtest.tools.corpus_sanitizer
     app.backtest.tsg.backtest_tsg_runner
-    app.backtest.gc.backtest_gc_runner
-    app.backtest.gc.gc_v1_engine
+    app.backtest.engine.spot_resample
     app.backtest.tma.backtest_tma_v2_runner
     app.backtest.tma.tma_v2_engine
     app.engine.tma2.tma2_selection_loop
@@ -237,7 +236,7 @@ REQUIRED = [
     "app.backtest.queue_worker",
     "app.backtest.ic.backtest_ic_runner",
     "app.backtest.tsg.backtest_tsg_runner",
-    "app.backtest.gc.backtest_gc_runner",
+    "app.backtest.engine.spot_resample",
     "app.backtest.tools.corpus_sanitizer",
     "app.backtest.tma.backtest_tma_v2_runner",
     "app.engine.tma2.tma2_selection_loop",

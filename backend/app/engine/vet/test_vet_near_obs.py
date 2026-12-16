@@ -409,7 +409,7 @@ k0 = T(xs[-1].year, xs[-1].month, xs[-1].day, 9, 29)
 check("bar index keyed by the decision minute (09:29 for the 09:25 bar)",
       k0 in vi["bars"] and vi["bars"][k0]["bar_ts"] == T(xs[-1].year, xs[-1].month, xs[-1].day, 9, 25))
 check("…covers the replayed span only, from d_from", min(vi["bars"]) >= PC.day_start(xs[-3]))
-from app.backtest.gc.gc_v1_engine import resample_spot          # noqa: E402
+from app.backtest.engine.spot_resample import resample_spot          # noqa: E402
 from app.backtest.vet.vet_v1_engine import vet_states           # noqa: E402
 con = sqlite3.connect(pack)
 allb = []

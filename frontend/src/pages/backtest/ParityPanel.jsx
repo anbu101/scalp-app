@@ -117,7 +117,7 @@ export default function ParityPanel({ Card, btn, inputStyle, apiCall, fmtInr }) 
       <div style={{ fontSize: 13, color: colors.text.secondary, lineHeight: 1.5, marginBottom: spacing.md }}>
         Replays a recorded day through the strategy's own backtest runner, with the config it ran with that morning, and lines
         its trades up against the app's trades of that day — legs that closed that day (also positions carried in) and legs still
-        open at the close (entry only). Tripwire has no backtest runner.
+        open at the close (entry only).
       </div>
       {hist?.days?.length > 0 && (
         <div style={{ marginBottom: spacing.lg }}>

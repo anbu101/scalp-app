@@ -23,12 +23,12 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import SweepBuilder from "./SweepBuilder";   // ── SWEEP_BUILDER ──
 import { fgWindowLabel } from "./vetFlipGuardSweep";   // ── VET_FG_DISPLAY_20261207 ──
 import { lotCompChip } from "./lotCompounding";   // ── LOT_COMP_20260924 ──
-import { fmtIcSl, cboParamSummary, brkParamSummary, orvParamSummary, orbParamSummary, stfcParamSummary, fvgParamSummary, emcParamSummary } from "./paramFormat";   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── IC_IV_SL ── ── CBO_PARAMS_EXPORT_20260830 ──
+import { fmtIcSl, brkParamSummary, orvParamSummary, orbParamSummary, stfcParamSummary, emcParamSummary } from "./paramFormat";   // ── STRAT_PRUNE_20261216 ── cbo/fvg formatters gone   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── IC_IV_SL ── ── CBO_PARAMS_EXPORT_20260830 ──
 
 // ── WICK_PST_V1_REMOVAL ── WICK_V1 and PST_V1 are RETIRED (not launchable,
 // no runner) but their labels stay: finished jobs from before the removal are
 // still in the queue table and this map is display-only.
-const STRAT_LABEL = { SCALP_V1: "V1", SCALP_V3: "V3", SCALP_V5: "V5", HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V4: "IC4", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", TMA_V1: "TMA", TMA_V2: "TMA2", TSG_V1: "TSG", TSG_V2: "TSG2" /* ── TSG_V2_20261216 ── */, GC_V1: "GC", VET_V1: "VET" };
+const STRAT_LABEL = { SCALP_V1: "V1", SCALP_V3: "V3", SCALP_V5: "V5", HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V4: "IC4", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", TMA_V1: "TMA", TMA_V2: "TMA2", TSG_V1: "TSG", TSG_V2: "TSG2" /* ── TSG_V2_20261216 ── */, VET_V1: "VET" };
 const STATUS_STYLE = (c, st) => ({
   pending:   { bg: c.bg.tertiary, fg: c.text.muted },
   running:   { bg: c.primaryBg,   fg: c.primary },
@@ -88,17 +88,11 @@ function paramLineBase(cfg) {
   if (cfg.sel_prem_min != null && cfg.ema_slow != null) {   // ── EMC_V1_20261011 ── key: sel_prem_min + ema_slow
     return emcParamSummary(cfg);
   }
-  if (cfg.disp_atr != null && cfg.gap_min_atr != null) {   // ── FVG_V1_20260916 ── key: disp_atr + gap_min_atr
-    return fvgParamSummary(cfg);
-  }
   if (cfg.st_len != null && cfg.st_mult != null) {   // ── STFC_OPT_20260913 ── key: st_len + st_mult
     return stfcParamSummary(cfg);
   }
   if (cfg.orb_minutes != null && cfg.both_side_policy != null) {
     return orbParamSummary(cfg);
-  }
-  if (cfg.both_side_policy != null && cfg.breakout_buffer_pts != null) {
-    return cboParamSummary(cfg);
   }
   // ── BRK_V1_UI_20260830 ── same shared formatter as RunComparison.
   if (cfg.select_below != null && cfg.break_above != null) {
@@ -199,37 +193,6 @@ function paramLineBase(cfg) {
     if (fgWindowLabel(cfg)) p.push(`FG ${fgWindowLabel(cfg)}`);   // ── VET_FG_DISPLAY_20261207 ── tells sweep rows apart
     return p.join(" · ");
   }
-  // ── GC_V1 ── (sl_lookback + signal_mode is unique to GC configs). TOP-
-  // LEVEL EARLY-RETURN branch — GC configs have no `legs` array, so any
-  // placement inside the IC branch is dead code (the 2026-08-15 sweep-
-  // params regression: every GC row showed the generic "tf · day cap ·
-  // capD" tail instead of its axis values).
-  if (cfg.sl_lookback != null && cfg.signal_mode) {
-    if (cfg.underlying && cfg.underlying !== "NIFTY") p.push(cfg.underlying);   // ── GC_STOCK_MODE ──
-    p.push(cfg.mode === "SELL" ? "SELL-opp" : "BUY");
-    if (cfg.timeframe_minutes) p.push(`${cfg.timeframe_minutes}m`);
-    if (cfg.premium_max) p.push(`<${cfg.premium_max}`);
-    if (cfg.lots) p.push(`${cfg.lots}L`);
-    if (cfg.max_trades_per_day) p.push(`cap${cfg.max_trades_per_day}`);
-    p.push(cfg.signal_mode === "first" ? "sigFIRST" : "sigLATEST");
-    if (Number(cfg.sl_lookback) !== 10) p.push(`lb${cfg.sl_lookback}`);
-    if (Number(cfg.warmup_days) > 0) p.push(`warm ${cfg.warmup_days}d`);   // ── TMA1_WARMUP_CFG ──
-    if (Number(cfg.c1_range_max_pct) > 0) p.push(`c1≤${cfg.c1_range_max_pct}%`);   // ── GC_C1_RANGE_GATE ──
-    if (Number(cfg.c1_skip_candles) > 0) p.push(`skip ${cfg.c1_skip_candles}c`);   // ── GC_C1_SKIP ──
-    if (Number(cfg.max_sl_pct) > 0) p.push(`slcap${cfg.max_sl_pct}%`);   // ── GC_SL_CAP ──
-    if (cfg.entry_cutoff_time) p.push(`≤${cfg.entry_cutoff_time}`);   // ── GC_ENTRY_CUTOFF ──
-    if (cfg.mode === "SELL" && Number(cfg.hedge_premium_max) > 0) p.push(`hdg≤${cfg.hedge_premium_max}`);   // ── GC_HEDGE ──
-    if (Number(cfg.max_loss_per_trade) > 0) p.push(`t-₹${cfg.max_loss_per_trade}`);   // ── GC_TRADE_CAPS ──
-    if (Number(cfg.max_profit_per_trade) > 0) p.push(`t+₹${cfg.max_profit_per_trade}`);
-    if (Number(cfg.max_loss_month) > 0) p.push(`m-₹${cfg.max_loss_month}`);   // ── GC_MONTH_CAP ──
-    if (Number(cfg.min_entry_volume) > 0) p.push(`vol≥${cfg.min_entry_volume}`);   // ── GC_LIQ_GATE ──
-    if (Number(cfg.premium_max_pct) > 0) p.push(`<${cfg.premium_max_pct}%S`);   // ── GC_PREM_PCT ──
-    if (cfg.strike_selection === "atm") p.push(`ATM${Number(cfg.atm_offset) > 0 ? `+${cfg.atm_offset}` : (Number(cfg.atm_offset) < 0 ? cfg.atm_offset : "")}`);   // ── GC_ATM_SELECT ──
-    if (cfg.mode === "SELL" && cfg.strike_selection === "atm" && Number(cfg.hedge_offset) >= 1) p.push(`hdg+${cfg.hedge_offset}`);   // ── GC_HEDGE_V2 ──
-    if (Number(cfg.max_profit_day) > 0) p.push(`day+₹${cfg.max_profit_day}`);
-    if (Number(cfg.max_loss_day) > 0) p.push(`day-₹${cfg.max_loss_day}`);
-    return p.join(" · ");
-    }
   // ── IC_V1 / IC_V2 ── explicit per-leg condor configs (action + opt_type
   // per leg is unique to IC). Without this branch an IC job's Params column
   // was effectively blank, which made a staged sweep unreadable.

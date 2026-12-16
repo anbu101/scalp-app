@@ -1,5 +1,3 @@
-# backend/app/backtest/cbo/__init__.py
+# backend/app/backtest/brk/__init__.py
 #
-# CBO_V1 — previous-candle breakout on index spot.
-# Pure engine: cbo_v1_engine (no app imports, no DB, no I/O).
-# Runner: backtest_cbo_runner (added in the next stage).
+# BRK_V1 — premium level breakout (runner: backtest_brk_runner).

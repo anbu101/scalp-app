@@ -919,53 +919,6 @@ _ts2 = hold("TSG-O1", 11, 2, 80.0, live=False)["waiting"]["meter"]
 check("TSG meter: MTM carries its sign before ₹ (−₹… / +₹…)", ("MTM +₹" in _ts2["reason"] or "MTM −₹" in _ts2["reason"]) and "₹-" not in _ts2["reason"], _ts2)
 check("IC timed chip: 'next entry …'", watch("IC_V2", 11, 2)["waiting"]["meter"]["reason"].startswith("next entry "))
 check("timed chip: no doubled 'TIMED timed' word", watch("IC_V2", 11, 2)["waiting"]["meter"]["word"] == "")   # ── TRADE_REPLAY_LVB_FIX1_20261030 ──
-# LVB: your levels (lvb_conditions), not the previous strategy and not "premium or clock"
-from app.engine.lvb.lvb_repo import LvbRepo                 # noqa: E402
-LvbRepo().conn()                                            # creates the table in the throw-away app.db
-NOW[0] = ts_of(D25, 11, 2, 30)
-w0 = watch("LVB_V1", 11, 2)
-check("LVB: no levels today → says so, meter none", "No LVB levels for today" in w0["waiting"]["headline"]
-      and w0["waiting"]["meter"]["side"] == "none", w0["waiting"]["headline"])
-_lc = float(src.execute("SELECT close FROM backtest_candles_1m WHERE instrument_token=1 AND ts=?", (ts_of(D25, 10, 59),)).fetchone()[0])
-_up, _lo = round(_lc + 30, 1), round(_lc - 40, 1)
-APP.execute("INSERT INTO lvb_conditions (day, instrument, upper, lower, prem_min, prem_max, sl_pts, tp_pts, eod, lots, status, created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (D25.isoformat(), "NIFTY", _up, _lo, 150, 200, 25, 50, "15:15", 1, "ARMED", ts_of(D25, 9, 0)))
-APP.execute("INSERT INTO lvb_conditions (day, instrument, upper, lower, prem_min, prem_max, sl_pts, tp_pts, eod, lots, status, created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (D25.isoformat(), "SENSEX", 76000, None, 150, 200, 75, 150, "15:15", 1, "ARMED", ts_of(D25, 9, 0)))
-APP.commit()
-w1 = watch("LVB_V1", 11, 2)
-wt = w1["waiting"]
-_bar_close = float(src.execute("SELECT close FROM backtest_candles_1m WHERE instrument_token=1 AND ts=?", (ts_of(D25, 10, 59),)).fetchone()[0])
-check("LVB armed: waits for a 5m close beyond the nearest level, distance from the last closed 5m bar",
-      "Waiting for a 5m close above Upper" in wt["headline"] and f"({_up - _bar_close:.1f} pts away)" in wt["headline"], (wt["headline"], _up, _bar_close))
-check("LVB armed: CE and PE conditions listed with gaps; SENSEX counted, not charted",
-      any(i["text"].startswith("CE · 5m close above Upper") for i in wt["items"]) and any(i["text"].startswith("PE · 5m close below Lower") for i in wt["items"])
-      and any("non-NIFTY" in i["text"] for i in wt["items"]), [i["text"] for i in wt["items"]])
-check("LVB: your Upper / Lower drawn on the spot pane", {o.get("label") for o in w1["spot"]["overlays"] if o.get("type") == "level"} >= {"LVB Upper", "LVB Lower"})
-check("LVB: meter is an ENTRY meter on the nearer side", wt["meter"]["side"] == "entry" and wt["meter"]["of"] == 1, wt["meter"])
-check("LVB: no 'premium or the clock' note; says it uses YOUR levels",
-      not any("premium or the clock" in n for n in w1["notes"]) and any("YOUR spot levels" in n for n in w1["notes"]), w1["notes"])
-APP.execute("UPDATE lvb_conditions SET status='TRIGGERED', side='CE', symbol=?, entry_ts=?, entry_spot=?, sl_spot=?, tp_spot=? "
-            "WHERE instrument='NIFTY'", (CE, ts_of(D25, 10, 30), _up + 2, _up - 25, _up + 50))
-APP.commit()
-w2 = watch("LVB_V1", 11, 2)
-wt = w2["waiting"]
-_spot = w2["spot"]["bars"][-1][4]
-_sl_dist = _spot - (_up - 25)
-check("LVB open trade: IN TRADE panel with spot SL / TP / EOD", wt.get("mode") == "hold" and "BUY CE" in wt["headline"]
-      and any(i["text"].startswith("SL spot") for i in wt["items"]) and any(i["text"].startswith("TP spot") for i in wt["items"]), wt)
-_sli = [i for i in wt["items"] if i["text"].startswith("SL spot")][0]
-check("LVB: SL spot distance = live spot − stop", _sli["value"].startswith(f"{abs(_sl_dist):,.1f} "), (_sli, _spot))
-check("LVB: SL / TP lines on the chart while the trade is open",
-      {o.get("label") for o in w2["spot"]["overlays"] if o.get("type") == "level"} >= {"LVB SL", "LVB TP"})
-check("LVB: hold meter", wt["meter"]["side"] in ("hold", "exit"), wt["meter"])
-APP.execute("UPDATE lvb_conditions SET exit_ts=?, exit_reason='TP' WHERE instrument='NIFTY'", (ts_of(D25, 10, 50),))
-APP.commit()
-w3 = watch("LVB_V1", 11, 2)
-check("LVB levels used up → blocked; chip says 'blocked', not '—'", w3["waiting"]["status"] == "blocked"
-      and w3["waiting"]["meter"]["word"] == "blocked", (w3["waiting"]["status"], w3["waiting"]["meter"]))
-check("LVB: no 'no indicator builder for LVB_V1' note", not any("no indicator builder for LVB_V1" in n for n in w3["notes"]), w3["notes"])
-APP.execute("DELETE FROM lvb_conditions")
 APP.commit()
 check("closed trade: no hold panel", "waiting" not in rep("trades", "TSG-1"))
 _o = WT2.HOLD_EXPLAINERS["TMA_V2"]

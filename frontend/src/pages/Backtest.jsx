@@ -530,25 +530,6 @@ export function describeConfig(cfg) {
     if (cfg.skip_expiry_day) add("Expiry", "skipped");
     return out;
   }
-  // ── FVG_V1_20260916 ── (disp_atr + gap_min_atr is unique to FVG configs)
-  if (cfg.disp_atr != null && cfg.gap_min_atr != null) {
-    if ((cfg.entry_mode || "fvg") !== "fvg") add("CONTROL", `${cfg.entry_mode}: fixed ${cfg.fixed_entry_time || "10:00"} entry, ${cfg.fixed_sl_pts || 30}-pt stop (no setup)`);
-    add("Signal", `${cfg.tf || 5}m FVG${cfg.trade_ifvg === false ? "" : "+IFVG"} retest · disp ≥${cfg.disp_atr} ATR${cfg.atr_len || 14}${Number(cfg.gap_min_atr) > 0 ? `, gap ≥${cfg.gap_min_atr} ATR` : ""}${cfg.fib_gate ? ` · fib ${cfg.fib_lo || 0.382}–${cfg.fib_hi || 0.786}` : ""}`);
-    if ((cfg.direction || "CE") !== "BOTH") add("Direction", cfg.direction || "CE");
-    add("Contract", `${Number(cfg.strike_offset) === 0 ? "ATM" : `ATM${Number(cfg.strike_offset) > 0 ? "+" : ""}${cfg.strike_offset}`} weekly BUY`);
-    if (Number(cfg.premium_max) > 0 || Number(cfg.premium_min) > 0) add("Band", `₹${cfg.premium_min || 0}–₹${cfg.premium_max || "∞"}`);
-    add("Stop", `structural (band ∓ ${cfg.sl_buf_atr ?? 0.1} ATR), floor ${cfg.sl_min_pts ?? 15} pt, cap ${cfg.sl_max_atr ?? 3} ATR · ${(cfg.sl_trigger || "close") === "close" ? "1m close → next open" : `touch, fills @ option ${cfg.sl_fill || "low"}`}`);
-    add("Target", (cfg.tp_mode || "off") === "off" ? "off" : cfg.tp_mode === "fib" ? `impulse extreme (fib 1.0), else ${cfg.tp_rr}R` : `${cfg.tp_rr}R on spot`);
-    if (Number(cfg.be_rr) > 0) add("Breakeven", `at +${cfg.be_rr}R`);
-    add("Time exit", `${cfg.hold_max || 60} min after entry`);
-    add("Entries", `${cfg.entry_from || "09:30"}–${cfg.entry_until || "11:00"}, ${Number(cfg.max_trades_per_day) > 0 ? `≤${cfg.max_trades_per_day}/day, ` : ""}one at a time`);
-    if (Number(cfg.dte_min) > 0 || (cfg.dte_max != null && Number(cfg.dte_max) < 99)) add("DTE", `${cfg.dte_min || 0}–${cfg.dte_max}`);
-    if (cfg.eod_square_off) add("EOD", cfg.eod_square_off);
-    if (cfg.lots) add("Lots", cfg.lots);
-    if (cfg.skip_expiry_day) add("Expiry", "skipped");
-    if (dteMultChip(cfg)) add("DTE lots", dteMultChip(cfg));
-    return out;
-  }
   // ── ORB_V1_UI_20260903 ── (orb_minutes + both_side_policy is unique to
   // ORB configs; must be tested BEFORE ORV's orb_minutes+atr_pct and
   // CBO's both_side_policy+breakout_buffer_pts, which ORB shapes also match)
@@ -606,37 +587,6 @@ export function describeConfig(cfg) {
     if (cfg.skip_expiry_day) add("Expiry", "skipped");
     return out;
   }
-  // ── CBO_V1_UI_20260829 ── (both_side_policy is unique to CBO configs)
-  if (cfg.both_side_policy != null && cfg.breakout_buffer_pts != null) {
-    add("Signal", `prev-${cfg.timeframe_minutes || 5}m-candle breakout`);
-    add("Trigger", cfg.trigger_source === "tf_close" ? "tf-candle CLOSE through" : cfg.trigger_source === "close" ? "sub-bar CLOSE through" : "touch/cross (intrabar)");   // ── CBO_TF_CLOSE_20260830 ──
-    if (Number(cfg.breakout_buffer_pts) > 0) add("Buffer", `${cfg.breakout_buffer_pts}pt`);
-    if (Number(cfg.min_ref_range_pts) > 0) add("MinRef", `${cfg.min_ref_range_pts}pt`);
-    add("Leg", cfg.leg_action === "SELL" ? "option SELLING (opposite side)" : "option buying");
-    add("Direction", cfg.direction || "BOTH");
-    if (cfg.option_premium) add("Premium", `${cfg.option_premium.min}–${cfg.option_premium.max}`);
-    if (cfg.lots) add("Lots", cfg.lots);
-    add("Target", cfg.target_mode === "pct" ? `${cfg.target_value}% of entry` : `₹${cfg.target_value}`);
-    add("SL", cfg.sl_prem_mode && cfg.sl_prem_mode !== "off"
-      ? `prev-candle spot + prem ${cfg.sl_prem_mode === "pct" ? `${cfg.sl_prem_value}%` : `₹${cfg.sl_prem_value}`} (tighter wins)`
-      : "prev-candle spot level");   // ── CBO_PREM_SL_UI_20260830 ──
-    if (Number(cfg.tp_fill_through_pts) > 0) add("TP fill", `through ≥${cfg.tp_fill_through_pts}pt`);   // ── CBO_D10_FILTERS_UI_20260830 ──
-    if (cfg.vwap_filter && cfg.vwap_filter.enabled) add("VWAP", `${cfg.vwap_filter.invert ? "INVERTED " : ""}≥${cfg.vwap_filter.min_pts}pt`);
-    if (cfg.ema_gate && cfg.ema_gate.enabled) add("EMA gate", `${cfg.ema_gate.invert ? "INVERTED " : ""}${cfg.ema_gate.period}/${cfg.ema_gate.slope_window} ≥${cfg.ema_gate.min_slope}`);
-    add("Ambiguous", cfg.both_side_policy === "pessimistic" ? "forced LOSS" : cfg.both_side_policy);
-    if (cfg.session_start && cfg.session_end) add("Sess", `${cfg.session_start}–${cfg.session_end}`);
-    if (cfg.eod_square_off) add("EOD", cfg.eod_square_off);
-    if (Number(cfg.max_trades_per_day) > 0) add("MaxDay", cfg.max_trades_per_day);
-    if (Number(cfg.mtm_loss_cap) > 0) add("MTM loss", `₹${cfg.mtm_loss_cap}`);
-    if (Number(cfg.mtm_profit_cap) > 0) add("MTM profit", `₹${cfg.mtm_profit_cap}`);
-    if (Number(cfg.monthly_loss_breaker) > 0) add("Month breaker", `−₹${cfg.monthly_loss_breaker}`);   // ── CBO_MONTH_BREAKER_UI_20260830 ──
-    if (Number(cfg.monthly_profit_lock) > 0) add("Month lock", `+₹${cfg.monthly_profit_lock}`);
-    if (cfg.atm_skew_filter && cfg.atm_skew_filter.enabled) {
-      add("ATM skew", `${cfg.atm_skew_filter.parity_adjust ? "parity-adj" : "raw"}${cfg.atm_skew_filter.invert ? " INVERTED" : ""} ≥${cfg.atm_skew_filter.min_diff_pts}`);
-    }
-    if (cfg.skip_expiry_day) add("Expiry", "skipped");
-    return out;
-  }
   // ── VET_V1 ── (trend_len + range_len is unique to VET configs)
   if (cfg.trend_len != null && cfg.range_len != null) {
     add("Signal", `EMA${cfg.ema_fast1}/${cfg.ema_fast2} · SMA${cfg.trend_len} ± ATR${cfg.trend_len}×${cfg.range_len}`);
@@ -670,34 +620,6 @@ export function describeConfig(cfg) {
     if (cfg.enter_open_state_at_start === false) add("Range start", "wait for a fresh edge");
     if (cfg.reenter_after_forced_exit === false) add("After forced exit", "no re-entry");
     if (cfg.reenter_after_sltp) add("After SL/TP", "re-enter same signal");
-    return out;
-  }
-  // ── GC_V1 ── (sl_lookback + signal_mode is unique to GC configs)
-  if (cfg.sl_lookback != null && cfg.signal_mode) {
-    add("Mode", cfg.mode === "SELL" ? "SELL (opp side)" : "BUY");
-    if (cfg.timeframe_minutes) add("TF", `${cfg.timeframe_minutes}m`);
-    if (cfg.premium_max) add("Prem<", cfg.premium_max);
-    if (cfg.lots) add("Lots", cfg.lots);
-    if (cfg.max_trades_per_day) add("Cap", `${cfg.max_trades_per_day}/day`);
-    add("Signal", cfg.signal_mode === "first" ? "first" : "latest");
-    if (Number(cfg.sl_lookback) !== 10) add("SL lookback", cfg.sl_lookback);
-    if (Number(cfg.c1_range_max_pct) > 0) add("C1 gate", `≤${cfg.c1_range_max_pct}% of prev close`);   // ── GC_C1_RANGE_GATE ──
-    if (Number(cfg.c1_skip_candles) > 0) add("C1 skip", `${cfg.c1_skip_candles} opening candle(s)`);   // ── GC_C1_SKIP ──
-    if (Number(cfg.max_sl_pct) > 0) add("SL cap", `${cfg.max_sl_pct}% (prev-day anchors)`);   // ── GC_SL_CAP ──
-    if (cfg.entry_cutoff_time) add("No entry ≥", cfg.entry_cutoff_time);   // ── GC_ENTRY_CUTOFF ──
-    if (cfg.mode === "SELL" && Number(cfg.hedge_premium_max) > 0) add("Hedge", `BUY ≤₹${cfg.hedge_premium_max}`);   // ── GC_HEDGE ──
-    if (Number(cfg.max_loss_per_trade) > 0) add("Trade -cap", `₹${cfg.max_loss_per_trade}`);   // ── GC_TRADE_CAPS ──
-    if (Number(cfg.max_profit_per_trade) > 0) add("Trade +cap", `₹${cfg.max_profit_per_trade}`);
-    if (Number(cfg.max_loss_month) > 0) add("Month -cap", `₹${cfg.max_loss_month}`);   // ── GC_MONTH_CAP ──
-    if (cfg.underlying && cfg.underlying !== "NIFTY") add("Underlying", cfg.underlying);   // ── GC_STOCK_MODE ──
-    if (Number(cfg.lot_size) > 0) add("Lot", cfg.lot_size);
-    if (Number(cfg.min_entry_volume) > 0) add("Min vol", cfg.min_entry_volume);   // ── GC_LIQ_GATE ──
-    if (Number(cfg.premium_max_pct) > 0) add("Prem<%", `${cfg.premium_max_pct}% of spot`);   // ── GC_PREM_PCT ──
-    if (cfg.strike_selection === "atm") add("Strike", `ATM${Number(cfg.atm_offset) > 0 ? `+${cfg.atm_offset}` : (Number(cfg.atm_offset) < 0 ? cfg.atm_offset : "")}`);   // ── GC_ATM_SELECT ──
-    if (cfg.mode === "SELL" && cfg.strike_selection === "atm") add("Hedge", Number(cfg.hedge_offset) >= 1 ? `+${cfg.hedge_offset} past sold` : "OFF");   // ── GC_HEDGE_V2 ──
-    if (Number(cfg.max_profit_day) > 0) add("Day +cap", `₹${cfg.max_profit_day}`);
-    if (Number(cfg.max_loss_day) > 0) add("Day -cap", `₹${cfg.max_loss_day}`);
-    if (cfg.exit_time) add("EOD", cfg.exit_time);
     return out;
   }
   // ── PST ── (signal_tf is unique to PST_SELL / PST_HEDGE configs)
@@ -1077,7 +999,7 @@ function csvEscape(v) {
 // results page exports (buildCsv + computeMetrics over the run's own trades,
 // the strategy diag block, the run's OWN date range in the file name), one
 // file per run. Used by the Queue and Compare Runs tabs (per row + selected).
-const runDiagOf = (s) => s?.diag_cbo || s?.diag_brk || s?.diag_stfc || s?.diag_fvg
+const runDiagOf = (s) => s?.diag_brk || s?.diag_stfc
   || s?.diag_emc || s?.diag_vet || s?.diag_tma2 || s?.diag_ic3;   // ── IC3_BACKTEST_20261205 ──
 export async function downloadRunCsvFiles(apiCall, runIds, onProgress) {
   const safe = (x) => String(x || "").replace(/[^0-9A-Za-z_-]/g, "");
@@ -1284,14 +1206,6 @@ function loadVetParams() {
 }
 // ── VET_V1 END ──
 
-// ── CBO_V1_UI_20260829 BEGIN ── previous-candle breakout (CBO_V1). Own LS key: an
-// intraday breakout's params share nothing with the swing forms above.
-const CBO_LS_KEY = "scalp_backtest_cbo_v1";
-function loadCboParams() {
-  try { return JSON.parse(localStorage.getItem(CBO_LS_KEY)) || {}; } catch { return {}; }
-}
-// ── CBO_V1_UI_20260829 END ──
-
 // ── BRK_V1_UI_20260830 BEGIN ── 09:25 premium breakout scalp (BRK_V1). Own LS key.
 const BRK_LS_KEY = "scalp_backtest_brk_v1";
 function loadBrkParams() {
@@ -1328,12 +1242,6 @@ function loadIc3Params() {
 }
 // ── IC3_BACKTEST_20261205 END ──
 // ── ORB_V1_UI_20260903 BEGIN ── static ORB breakout (ORB_V1). Own LS key.
-// ── FVG_V1_20260916 BEGIN ── FVG/IFVG retest (FVG_V1). Own LS key.
-const FVG_LS_KEY = "scalp_backtest_fvg_v1";
-function loadFvgParams() {
-  try { return JSON.parse(localStorage.getItem(FVG_LS_KEY)) || {}; } catch { return {}; }
-}
-// ── FVG_V1_20260916 END ──
 const ORB_LS_KEY = "scalp_backtest_orb_v1";
 function loadOrbParams() {
   try { return JSON.parse(localStorage.getItem(ORB_LS_KEY)) || {}; } catch { return {}; }
@@ -1380,14 +1288,6 @@ const TSG_FORM_DEFAULTS = {
 const tsgLsKey = (sid) => (sid === "TSG_V2" ? TSG2_LS_KEY : TSG_LS_KEY);
 // ── TSG_V2_20261216 END ──
 
-// ── GC_V1 BEGIN ── first-candle breakout-retest with SL-flip re-entry
-// (spot signals @ selectable timeframe, option BUY/SELL execution).
-const GC_LS_KEY = "scalp_backtest_gc_v1";
-function loadGcParams() {
-  try { return JSON.parse(localStorage.getItem(GC_LS_KEY)) || {}; } catch { return {}; }
-}
-// ── GC_V1 END ──
-
 export default function Backtest() {
   const saved = loadParams() || {};
   const icSaved = loadIcParams();
@@ -1395,21 +1295,18 @@ export default function Backtest() {
   const tma2Saved = loadTma2Params();   // ── TMA_V2 ──
   const vapSaved = loadVapParams();     // ── VAP_V1 ──
   const vetSaved = loadVetParams();     // ── VET_V1 ──
-  const cboSaved = loadCboParams();     // ── CBO_V1_UI_20260829 ──
   const brkSaved = loadBrkParams();     // ── BRK_V1_UI_20260830 ──
   const orbSaved = loadOrbParams();     // ── ORB_V1_UI_20260903 ──
   const stfcSaved = loadStfcParams();   // ── STFC_OPT_20260913 ──
-  const fvgSaved = loadFvgParams();     // ── FVG_V1_20260916 ──
   const emcSaved = loadEmcParams();     // ── EMC_V1_20261011 ──
   const ic3Saved = loadIc3Params();     // ── IC3_BACKTEST_20261205 ──
   const tsgSaved = loadTsgParams();   // ── TSG_V1 ──
-  const gcSaved = loadGcParams();   // ── GC_V1 ──
 
   // ── Strategy (SCALP only) ──
   const [strategyId, setStrategyId] = useState(
      // ── WICK_PST_V1_REMOVAL ── WICK_V1 / PST_V1 dropped; a stale saved id
      // now falls through to SCALP_V1 instead of selecting a dead strategy.
-     ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "TSG_V1", "TSG_V2", "GC_V1", "TMA_V1", "TMA_V2", "VET_V1", "CBO_V1", "BRK_V1", "ORB_V1", "STFC_V1", "FVG_V1", "EMC_V1", "IC_V3", "IC_V4"].includes(saved.strategyId) /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 removed: stale saved selection falls back to SCALP_V1 */ ? saved.strategyId : "SCALP_V1"
+     ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "TSG_V1", "TSG_V2", "TMA_V1", "TMA_V2", "VET_V1", "BRK_V1", "ORB_V1", "STFC_V1", "EMC_V1", "IC_V3", "IC_V4"].includes(saved.strategyId) /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 removed: stale saved selection falls back to SCALP_V1 */ ? saved.strategyId : "SCALP_V1"
   );
   const isHedge = strategyId === "SCALP_V3";
   const isV3 = strategyId === "SCALP_V3";   // ── V3_RISK_LIMITS ──
@@ -1575,55 +1472,6 @@ export default function Backtest() {
   }, []);
   // ── TSG_V1 END ──
 
-  // ── GC_V1 BEGIN ── first-candle breakout-retest (spot signal + SL, option
-  // execution). Shared exec fields are hidden for GC — everything it reads
-  // is defined here.
-  const isGC = strategyId === "GC_V1";
-  const [gcExitTime, setGcExitTime] = useState(gcSaved.exitTime ?? "15:15");
-  const [gcMaxTrades, setGcMaxTrades] = useState(gcSaved.maxTrades ?? 4);
-  const [gcPremMax, setGcPremMax] = useState(gcSaved.premMax ?? 200);
-  const [gcLots, setGcLots] = useState(gcSaved.lots ?? 1);
-  const [gcMode, setGcMode] = useState(gcSaved.mode === "SELL" ? "SELL" : "BUY");
-  const [gcMaxProfitDay, setGcMaxProfitDay] = useState(gcSaved.maxProfitDay ?? 0);
-  const [gcMaxLossDay, setGcMaxLossDay] = useState(gcSaved.maxLossDay ?? 0);
-  const [gcTf, setGcTf] = useState([1, 3, 5, 10, 15].includes(Number(gcSaved.tf)) ? Number(gcSaved.tf) : 1);
-  const [gcSignalMode, setGcSignalMode] = useState(gcSaved.signalMode === "first" ? "first" : "latest");   // ── GC_SIGNAL_MODE (D4) ──
-  const [gcSlLookback, setGcSlLookback] = useState(gcSaved.slLookback ?? 10);
-  const [gcC1RangePct, setGcC1RangePct] = useState(gcSaved.c1RangePct ?? 0.3);   // ── GC_C1_RANGE_GATE ── % of prev close; 0 = off
-  const [gcC1Skip, setGcC1Skip] = useState(gcSaved.c1Skip ?? 0);   // ── GC_C1_SKIP ── 0 = true opening candle
-  const [gcMaxSlPct, setGcMaxSlPct] = useState(gcSaved.maxSlPct ?? 0.3);   // ── GC_SL_CAP ── % of prev close; 0 = off
-  const [gcEntryCutoff, setGcEntryCutoff] = useState(gcSaved.entryCutoff ?? "13:00");   // ── GC_ENTRY_CUTOFF ──
-  const [gcHedgePremMax, setGcHedgePremMax] = useState(gcSaved.hedgePremMax ?? 5);   // ── GC_HEDGE ── SELL only; 0 = off
-  const [gcMaxLossTrade, setGcMaxLossTrade] = useState(gcSaved.maxLossTrade ?? 0);   // ── GC_TRADE_CAPS ──
-  const [gcMaxProfitTrade, setGcMaxProfitTrade] = useState(gcSaved.maxProfitTrade ?? 0);
-  const [gcMaxLossMonth, setGcMaxLossMonth] = useState(gcSaved.maxLossMonth ?? 0);   // ── GC_MONTH_CAP ── ₹; 0 = off
-  // ── GC_STOCK_MODE UI REMOVED (2026-08-15) ── DIXON exploration closed: no
-  // per-strike edge survived costs. Backend stock mode (underlying/lot_size/
-  // min_entry_volume/premium_max_pct/strike_selection/atm_offset/hedge_offset
-  // config keys) stays fully functional for API/queue use; the form is
-  // NIFTY-clean. Chips/paramLine/compare rows keep rendering old stock runs.
-  // ── GC_MARGIN_ESTIMATE ── live basket preview via the shared GENERIC_LEGS
-  // route (SELL mode; representative PE side — the traded side flips with
-  // the signal day to day, SPAN is near-symmetric).
-  const [gcMargin, setGcMargin] = useState(null);
-  const [gcMarginBusy, setGcMarginBusy] = useState(false);
-  const fetchGcMargin = useCallback(async () => {
-    setGcMarginBusy(true); setGcMargin(null);
-    try {
-      const legs = [{ side: "PE", action: "SELL", premium_max: Number(gcPremMax) || 0, lots: Number(gcLots) || 0 }];
-      if (Number(gcHedgePremMax) > 0) legs.push({ side: "PE", action: "BUY", premium_max: Number(gcHedgePremMax) || 0, lots: Number(gcLots) || 0 });
-      const r = await apiCall("/api/backtest/margin-estimate", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ legs }),
-      });
-      setGcMargin(r);
-    } catch (e) { setGcMargin({ ok: false, error: String(e.message || e) }); }
-    finally { setGcMarginBusy(false); }
-  }, [gcPremMax, gcHedgePremMax, gcLots]);
-  useEffect(() => {
-    try { localStorage.setItem(GC_LS_KEY, JSON.stringify({ exitTime: gcExitTime, maxTrades: gcMaxTrades, premMax: gcPremMax, lots: gcLots, mode: gcMode, maxProfitDay: gcMaxProfitDay, maxLossDay: gcMaxLossDay, tf: gcTf, signalMode: gcSignalMode, slLookback: gcSlLookback, c1RangePct: gcC1RangePct, c1Skip: gcC1Skip, maxSlPct: gcMaxSlPct, entryCutoff: gcEntryCutoff, hedgePremMax: gcHedgePremMax, maxLossTrade: gcMaxLossTrade, maxProfitTrade: gcMaxProfitTrade, maxLossMonth: gcMaxLossMonth })); } catch { /* ignore */ }
-  }, [gcExitTime, gcMaxTrades, gcPremMax, gcLots, gcMode, gcMaxProfitDay, gcMaxLossDay, gcTf, gcSignalMode, gcSlLookback, gcC1RangePct, gcC1Skip, gcMaxSlPct, gcEntryCutoff, gcHedgePremMax, gcMaxLossTrade, gcMaxProfitTrade, gcMaxLossMonth]);
-  // ── GC_V1 END ──
   // ── TMA_V1 BEGIN ── triple-EMA (5/13/89 @5m); C1/C2 fully independent
   const isTMA = strategyId === "TMA_V1";
   // ── SPREAD_V2 ── C1-only credit spread: SELL leg (monitored) + BUY hedge
@@ -1850,62 +1698,6 @@ export default function Backtest() {
   }, [vetFlipGuard, vetFlipStart, vetFlipEnd, vetTf, vetEma1, vetEma2, vetTrendLen, vetRangeLen, vetDir, vetWarmup, vetStartState, vetUnderlying, vetLotSize, vetLots, vetLegAction, vetHedgeMax, vetStrikeSel, vetAtmOffset, vetAtmOffsetPct, vetPremPctMin, vetPremPctMax, vetMaxDte, vetPremMin, vetPremMax, vetMinVol, vetRollover, vetRollTime, vetMinDte, vetSlPct, vetTpPct, vetEodSquare, vetExitTime, vetEntryCutoff, vetMaxTrades, vetDayCap, vetReenterForced, vetReenterSltp, vetDteMult, vetAtmOffsetDte, vetScrOn, vetScrEmaFast, vetScrEmaSlow, vetScrSmaTrend, vetScrVolSma, vetScrMinVolume, vetScrWindow]);
   // ── VET_V1 END ──
 
-  // ── CBO_V1_UI_20260829 BEGIN ── previous-candle breakout on index SPOT.
-  // A forming tf bar that touches or crosses the PREVIOUS bar's high (or
-  // low) triggers, detected on 1m sub-bars and filled at the next 1m open.
-  // SL is a SPOT level — the reference bar's other extreme. TP is an
-  // OPTION premium move. Nothing carries overnight.
-  const isCBO = strategyId === "CBO_V1";
-  const [cboTf, setCboTf] = useState(cboSaved.tf ?? 5);
-  const [cboTriggerSrc, setCboTriggerSrc] = useState(cboSaved.triggerSrc ?? "high");
-  const [cboBothPolicy, setCboBothPolicy] = useState(cboSaved.bothPolicy ?? "pessimistic");
-  const [cboBuffer, setCboBuffer] = useState(cboSaved.buffer ?? 0);
-  const [cboMinRefRange, setCboMinRefRange] = useState(cboSaved.minRefRange ?? 0);
-  const [cboRequireFullRef, setCboRequireFullRef] = useState(cboSaved.requireFullRef ?? false);
-  const [cboDirection, setCboDirection] = useState(cboSaved.direction ?? "BOTH");
-  const [cboLegAction, setCboLegAction] = useState(cboSaved.legAction ?? "BUY");
-  const [cboPremMin, setCboPremMin] = useState(cboSaved.premMin ?? 100);
-  const [cboPremMax, setCboPremMax] = useState(cboSaved.premMax ?? 200);
-  const [cboLots, setCboLots] = useState(cboSaved.lots ?? 1);
-  const [cboLotSize, setCboLotSize] = useState(cboSaved.lotSize ?? 0);
-  const [cboTargetMode, setCboTargetMode] = useState(cboSaved.targetMode ?? "abs");
-  const [cboTargetValue, setCboTargetValue] = useState(cboSaved.targetValue ?? 10);
-  // ── CBO_PREM_SL_UI_20260830 ── premium stop, ADDITIVE to the spot-level stop
-  // (tighter-wins). off = spot stop only, byte-identical baseline.
-  const [cboSlMode, setCboSlMode] = useState(cboSaved.slMode ?? "off");
-  const [cboSlValue, setCboSlValue] = useState(cboSaved.slValue ?? 0);
-  // ── CBO_D10_FILTERS_UI_20260830 ── D10 fill-through ε + VWAP filter + EMA gate.
-  const [cboTpEps, setCboTpEps] = useState(cboSaved.tpEps ?? 0);
-  const [cboVwapOn, setCboVwapOn] = useState(cboSaved.vwapOn ?? false);
-  const [cboVwapMin, setCboVwapMin] = useState(cboSaved.vwapMin ?? 0);
-  const [cboVwapInvert, setCboVwapInvert] = useState(cboSaved.vwapInvert ?? false);
-  const [cboEmaOn, setCboEmaOn] = useState(cboSaved.emaOn ?? false);
-  const [cboEmaPeriod, setCboEmaPeriod] = useState(cboSaved.emaPeriod ?? 144);
-  const [cboEmaSlopeWin, setCboEmaSlopeWin] = useState(cboSaved.emaSlopeWin ?? 10);
-  const [cboEmaMinSlope, setCboEmaMinSlope] = useState(cboSaved.emaMinSlope ?? 0);
-  const [cboEmaInvert, setCboEmaInvert] = useState(cboSaved.emaInvert ?? false);
-  const [cboSessStart, setCboSessStart] = useState(cboSaved.sessStart ?? "09:20");
-  const [cboSessEnd, setCboSessEnd] = useState(cboSaved.sessEnd ?? "15:00");
-  const [cboEodTime, setCboEodTime] = useState(cboSaved.eodTime ?? "15:15");
-  const [cboMaxTrades, setCboMaxTrades] = useState(cboSaved.maxTrades ?? 0);
-  const [cboMtmLoss, setCboMtmLoss] = useState(cboSaved.mtmLoss ?? 0);
-  const [cboMtmProfit, setCboMtmProfit] = useState(cboSaved.mtmProfit ?? 0);
-  // ── CBO_MONTH_BREAKER_UI_20260830 ── calendar-month circuit breakers (profile objective:
-  // worst month and losing streak bounded BY CONSTRUCTION).
-  const [cboMonthLoss, setCboMonthLoss] = useState(cboSaved.monthLoss ?? 0);
-  const [cboMonthLock, setCboMonthLock] = useState(cboSaved.monthLock ?? 0);
-  const [cboMtmIncludeOpen, setCboMtmIncludeOpen] = useState(cboSaved.mtmIncludeOpen ?? true);
-  const [cboCooldown, setCboCooldown] = useState(cboSaved.cooldown ?? 0);
-  const [cboSkipExpiry, setCboSkipExpiry] = useState(cboSaved.skipExpiry ?? false);
-  const [cboSkewOn, setCboSkewOn] = useState(cboSaved.skewOn ?? false);
-  const [cboSkewMin, setCboSkewMin] = useState(cboSaved.skewMin ?? 0);
-  const [cboSkewInvert, setCboSkewInvert] = useState(cboSaved.skewInvert ?? false);
-  const [cboSkewParity, setCboSkewParity] = useState(cboSaved.skewParity ?? false);
-  const [cboSkewCarry, setCboSkewCarry] = useState(cboSaved.skewCarry ?? 6.5);
-  useEffect(() => {
-    try { localStorage.setItem(CBO_LS_KEY, JSON.stringify({ tf: cboTf, triggerSrc: cboTriggerSrc, bothPolicy: cboBothPolicy, buffer: cboBuffer, minRefRange: cboMinRefRange, requireFullRef: cboRequireFullRef, direction: cboDirection, legAction: cboLegAction, premMin: cboPremMin, premMax: cboPremMax, lots: cboLots, lotSize: cboLotSize, targetMode: cboTargetMode, targetValue: cboTargetValue, slMode: cboSlMode, slValue: cboSlValue, tpEps: cboTpEps, vwapOn: cboVwapOn, vwapMin: cboVwapMin, vwapInvert: cboVwapInvert, emaOn: cboEmaOn, emaPeriod: cboEmaPeriod, emaSlopeWin: cboEmaSlopeWin, emaMinSlope: cboEmaMinSlope, emaInvert: cboEmaInvert, sessStart: cboSessStart, sessEnd: cboSessEnd, eodTime: cboEodTime, maxTrades: cboMaxTrades, mtmLoss: cboMtmLoss, mtmProfit: cboMtmProfit, monthLoss: cboMonthLoss, monthLock: cboMonthLock, mtmIncludeOpen: cboMtmIncludeOpen, cooldown: cboCooldown, skipExpiry: cboSkipExpiry, skewOn: cboSkewOn, skewMin: cboSkewMin, skewInvert: cboSkewInvert, skewParity: cboSkewParity, skewCarry: cboSkewCarry })); } catch { /* ignore */ }
-  }, [cboTf, cboTriggerSrc, cboBothPolicy, cboBuffer, cboMinRefRange, cboRequireFullRef, cboDirection, cboLegAction, cboPremMin, cboPremMax, cboLots, cboLotSize, cboTargetMode, cboTargetValue, cboSlMode, cboSlValue, cboTpEps, cboVwapOn, cboVwapMin, cboVwapInvert, cboEmaOn, cboEmaPeriod, cboEmaSlopeWin, cboEmaMinSlope, cboEmaInvert, cboSessStart, cboSessEnd, cboEodTime, cboMaxTrades, cboMtmLoss, cboMtmProfit, cboMonthLoss, cboMonthLock, cboMtmIncludeOpen, cboCooldown, cboSkipExpiry, cboSkewOn, cboSkewMin, cboSkewInvert, cboSkewParity, cboSkewCarry]);
-  // ── CBO_V1_UI_20260829 END ──
   // ── BRK_V1_UI_20260830 BEGIN ── 09:25 premium breakout scalp. At select_time pick
   // the CE and PE nearest-BELOW select_below; from entry_first to
   // entry_last, the first side whose 1m CLOSE holds >= break_above fills
@@ -2039,49 +1831,6 @@ export default function Backtest() {
   }, [ic3]);
   // ── IC3_BACKTEST_20261205 END ──
   const [orbOrbMin, setOrbOrbMin] = useState(orbSaved.orbMin ?? 90);
-  // ── FVG_V1_20260916 BEGIN ── Fair Value Gap / Inverse FVG ("Fissure").
-  // 5m SPOT displacement gaps, 1m rejection-close retest entry, ATM weekly
-  // CE BUY, structural spot stop (1m-close trigger), timed exit. Sealed
-  // 2026-09-16 after five lab rounds (docs/FVG_V1_BIBLE.md); the defaults
-  // below ARE the sealed config. Shared premium/RR/session/lots fields are
-  // hidden — everything the runner reads is defined here.
-  const isFVG = strategyId === "FVG_V1";
-  const [fvgTf, setFvgTf] = useState(fvgSaved.tf ?? 5);
-  const [fvgDisp, setFvgDisp] = useState(fvgSaved.disp ?? 1.5);
-  const [fvgGap, setFvgGap] = useState(fvgSaved.gap ?? 0.15);
-  const [fvgAtrLen, setFvgAtrLen] = useState(fvgSaved.atrLen ?? 14);
-  const [fvgFib, setFvgFib] = useState(fvgSaved.fib ?? false);
-  const [fvgFvgOn, setFvgFvgOn] = useState(fvgSaved.fvgOn ?? true);
-  const [fvgIfvgOn, setFvgIfvgOn] = useState(fvgSaved.ifvgOn ?? true);
-  const [fvgDir, setFvgDir] = useState(fvgSaved.dir ?? "CE");
-  const [fvgMaxAge, setFvgMaxAge] = useState(fvgSaved.maxAge ?? 12);
-  const [fvgOffset, setFvgOffset] = useState(fvgSaved.offset ?? 0);
-  const [fvgPremMin, setFvgPremMin] = useState(fvgSaved.premMin ?? 0);
-  const [fvgPremMax, setFvgPremMax] = useState(fvgSaved.premMax ?? 0);
-  const [fvgSlMin, setFvgSlMin] = useState(fvgSaved.slMin ?? 15);
-  const [fvgSlMaxAtr, setFvgSlMaxAtr] = useState(fvgSaved.slMaxAtr ?? 3);
-  const [fvgSlBuf, setFvgSlBuf] = useState(fvgSaved.slBuf ?? 0.1);
-  const [fvgSlTrig, setFvgSlTrig] = useState(fvgSaved.slTrig ?? "close");
-  const [fvgSlFill, setFvgSlFill] = useState(fvgSaved.slFill ?? "low");
-  const [fvgTpMode, setFvgTpMode] = useState(fvgSaved.tpMode ?? "off");
-  const [fvgTpRr, setFvgTpRr] = useState(fvgSaved.tpRr ?? 3);
-  const [fvgBeRr, setFvgBeRr] = useState(fvgSaved.beRr ?? 0);
-  const [fvgHold, setFvgHold] = useState(fvgSaved.hold ?? 60);
-  const [fvgFrom, setFvgFrom] = useState(fvgSaved.from ?? "09:30");
-  const [fvgUntil, setFvgUntil] = useState(fvgSaved.until ?? "11:00");
-  const [fvgEod, setFvgEod] = useState(fvgSaved.eod ?? "15:20");
-  const [fvgMaxDay, setFvgMaxDay] = useState(fvgSaved.maxDay ?? 1);
-  const [fvgDteMin, setFvgDteMin] = useState(fvgSaved.dteMin ?? 0);
-  const [fvgDteMax, setFvgDteMax] = useState(fvgSaved.dteMax ?? 99);
-  const [fvgSkipExpiry, setFvgSkipExpiry] = useState(fvgSaved.skipExpiry ?? true);
-  const [fvgLots, setFvgLots] = useState(fvgSaved.lots ?? 1);
-  const [fvgLotSize, setFvgLotSize] = useState(fvgSaved.lotSize ?? 0);
-  const [fvgDteMult, setFvgDteMult] = useState(fvgSaved.dteMult ?? "");
-  const [fvgMode, setFvgMode] = useState(fvgSaved.mode ?? "fvg");
-  useEffect(() => {
-    try { localStorage.setItem(FVG_LS_KEY, JSON.stringify({ tf: fvgTf, disp: fvgDisp, gap: fvgGap, atrLen: fvgAtrLen, fib: fvgFib, fvgOn: fvgFvgOn, ifvgOn: fvgIfvgOn, dir: fvgDir, maxAge: fvgMaxAge, offset: fvgOffset, premMin: fvgPremMin, premMax: fvgPremMax, slMin: fvgSlMin, slMaxAtr: fvgSlMaxAtr, slBuf: fvgSlBuf, slTrig: fvgSlTrig, slFill: fvgSlFill, tpMode: fvgTpMode, tpRr: fvgTpRr, beRr: fvgBeRr, hold: fvgHold, from: fvgFrom, until: fvgUntil, eod: fvgEod, maxDay: fvgMaxDay, dteMin: fvgDteMin, dteMax: fvgDteMax, skipExpiry: fvgSkipExpiry, lots: fvgLots, lotSize: fvgLotSize, dteMult: fvgDteMult, mode: fvgMode })); } catch { /* ignore */ }
-  }, [fvgTf, fvgDisp, fvgGap, fvgAtrLen, fvgFib, fvgFvgOn, fvgIfvgOn, fvgDir, fvgMaxAge, fvgOffset, fvgPremMin, fvgPremMax, fvgSlMin, fvgSlMaxAtr, fvgSlBuf, fvgSlTrig, fvgSlFill, fvgTpMode, fvgTpRr, fvgBeRr, fvgHold, fvgFrom, fvgUntil, fvgEod, fvgMaxDay, fvgDteMin, fvgDteMax, fvgSkipExpiry, fvgLots, fvgLotSize, fvgDteMult, fvgMode]);
-  // ── FVG_V1_20260916 END ──
   const [orbTrigger, setOrbTrigger] = useState(orbSaved.trigger ?? "high");
   const [orbPremMax, setOrbPremMax] = useState(orbSaved.premMax ?? 200);
   const [orbPremMin, setOrbPremMin] = useState(orbSaved.premMin ?? 100);
@@ -2465,31 +2214,6 @@ export default function Backtest() {
         dte_lot_mult: emcDteMult || "",
       };
     }
-    if (sid === "FVG_V1") {
-      // ── FVG_V1_20260916 ── disp_atr + gap_min_atr is the describeConfig /
-      // paramFormat detection key (no other config carries both). Keys are
-      // the lab runner's keys verbatim, so a lab --set line and an app config
-      // are the same dict.
-      return {
-        tf: Number(fvgTf) || 5, atr_len: Number(fvgAtrLen) || 14,
-        disp_atr: Number(fvgDisp) || 0, gap_min_atr: Number(fvgGap) || 0,
-        fib_gate: !!fvgFib, trade_fvg: !!fvgFvgOn, trade_ifvg: !!fvgIfvgOn,
-        direction: fvgDir, gap_max_age: Number(fvgMaxAge) || 12,
-        strike_offset: Number(fvgOffset) || 0,
-        premium_min: Number(fvgPremMin) || 0, premium_max: Number(fvgPremMax) || 0,
-        sl_min_pts: Number(fvgSlMin) || 0, sl_max_atr: Number(fvgSlMaxAtr) || 0, sl_buf_atr: Number(fvgSlBuf) || 0,
-        sl_trigger: fvgSlTrig, sl_fill: fvgSlFill,
-        tp_mode: fvgTpMode, tp_rr: Number(fvgTpRr) || 3,
-        be_rr: Number(fvgBeRr) || 0, hold_max: Number(fvgHold) || 60,
-        entry_from: fvgFrom, entry_until: fvgUntil, eod_square_off: fvgEod,
-        max_trades_per_day: Number(fvgMaxDay) || 0,
-        dte_min: Number(fvgDteMin) || 0, dte_max: Number(fvgDteMax) || 99,
-        skip_expiry_day: !!fvgSkipExpiry, warmup_sessions: 5,
-        lots: Number(fvgLots) || 1, lot_size: Number(fvgLotSize) || 0,
-        dte_lot_mult: fvgDteMult || "",
-        entry_mode: fvgMode,
-      };
-    }
     if (sid === "ORB_V1") {
       // ── ORB_V1_UI_20260903 ── orb_minutes + both_side_policy is the
       // detection key (ORV has no both_side_policy; CBO has no orb_minutes).
@@ -2557,50 +2281,6 @@ export default function Backtest() {
         lot_size: Number(brkLotSize) || 0,
         skip_expiry_day: !!brkSkipExpiry,
         dte_lot_mult: parseDteLotMult(brkDteMult),   // ── DTE_LOT_MULT_20260911 ──
-      };
-    }
-    if (sid === "CBO_V1") {
-      // ── CBO_V1_UI_20260829 ── both_side_policy + breakout_buffer_pts is the
-      // describeConfig detection key — disjoint from every other shape on
-      // this page (VET is trend_len+range_len, TMA is ema/ema4, PST legs).
-      return {
-        timeframe_minutes: Number(cboTf) || 5,
-        trigger_source: cboTriggerSrc,
-        both_side_policy: cboBothPolicy,
-        breakout_buffer_pts: Number(cboBuffer) || 0,
-        min_ref_range_pts: Number(cboMinRefRange) || 0,
-        require_full_ref: !!cboRequireFullRef,
-        direction: cboDirection,
-        leg_action: cboLegAction,
-        option_premium: { min: Number(cboPremMin) || 0, max: Number(cboPremMax) || 0 },
-        lots: Number(cboLots) || 1,
-        lot_size: Number(cboLotSize) || 0,
-        target_mode: cboTargetMode,
-        target_value: Number(cboTargetValue) || 0,
-        sl_prem_mode: cboSlMode,               // ── CBO_PREM_SL_UI_20260830 ──
-        sl_prem_value: Number(cboSlValue) || 0,
-        // ── CBO_D10_FILTERS_UI_20260830 ──
-        tp_fill_through_pts: Number(cboTpEps) || 0,
-        vwap_filter: { enabled: !!cboVwapOn, min_pts: Number(cboVwapMin) || 0, invert: !!cboVwapInvert },
-        ema_gate: { enabled: !!cboEmaOn, period: Number(cboEmaPeriod) || 144, slope_window: Number(cboEmaSlopeWin) || 10, min_slope: Number(cboEmaMinSlope) || 0, invert: !!cboEmaInvert },
-        session_start: cboSessStart,
-        session_end: cboSessEnd,
-        eod_square_off: cboEodTime,
-        max_trades_per_day: Number(cboMaxTrades) || 0,
-        mtm_loss_cap: Number(cboMtmLoss) || 0,
-        mtm_profit_cap: Number(cboMtmProfit) || 0,
-        monthly_loss_breaker: Number(cboMonthLoss) || 0,   // ── CBO_MONTH_BREAKER_UI_20260830 ──
-        monthly_profit_lock: Number(cboMonthLock) || 0,
-        mtm_include_open: !!cboMtmIncludeOpen,
-        cooldown_minutes: Number(cboCooldown) || 0,
-        skip_expiry_day: !!cboSkipExpiry,
-        atm_skew_filter: {
-          enabled: !!cboSkewOn,
-          min_diff_pts: Number(cboSkewMin) || 0,
-          invert: !!cboSkewInvert,
-          parity_adjust: !!cboSkewParity,
-          carry_pts: Number(cboSkewCarry) || 6.5,
-        },
       };
     }
     if (sid === "VET_V1") {
@@ -2735,30 +2415,6 @@ export default function Backtest() {
           buy: { premium_max: Number(tmaBuy.premium_max) || 0, lots: Number(tmaBuy.lots) || 0 },
           max_trades_per_day: Number(tmaMaxDay) || 0,
         },
-      };
-    }
-    if (sid === "GC_V1") {
-      // ── GC_V1 ── everything the runner reads; shared form fields are not
-      // read. Keys mirror DEFAULT_GC_CONFIG in backtest_gc_runner.py.
-      return {
-        exit_time: gcExitTime,
-        max_trades_per_day: Number(gcMaxTrades) || 0,
-        premium_max: Number(gcPremMax) || 0,
-        lots: Number(gcLots) || 0,
-        mode: gcMode === "SELL" ? "SELL" : "BUY",
-        max_profit_day: Math.abs(Number(gcMaxProfitDay)) || 0,
-        max_loss_day: Math.abs(Number(gcMaxLossDay)) || 0,
-        timeframe_minutes: Number(gcTf) || 1,
-        signal_mode: gcSignalMode === "first" ? "first" : "latest",   // ── GC_SIGNAL_MODE ──
-        sl_lookback: Number(gcSlLookback) || 10,
-        c1_range_max_pct: Math.abs(Number(gcC1RangePct)) || 0,   // ── GC_C1_RANGE_GATE ── 0 = off
-        c1_skip_candles: Math.max(0, Number(gcC1Skip) || 0),   // ── GC_C1_SKIP ──
-        max_sl_pct: Math.abs(Number(gcMaxSlPct)) || 0,   // ── GC_SL_CAP ── 0 = off
-        entry_cutoff_time: gcEntryCutoff,   // ── GC_ENTRY_CUTOFF ──
-        hedge_premium_max: Math.abs(Number(gcHedgePremMax)) || 0,   // ── GC_HEDGE ── SELL only
-        max_loss_per_trade: Math.abs(Number(gcMaxLossTrade)) || 0,   // ── GC_TRADE_CAPS ──
-        max_profit_per_trade: Math.abs(Number(gcMaxProfitTrade)) || 0,
-        max_loss_month: Math.abs(Number(gcMaxLossMonth)) || 0,   // ── GC_MONTH_CAP ── 0 = off
       };
     }
     if (sid === "TSG_V1" || sid === "TSG_V2") {   // ── TSG_V2_20261216 ── same form, V2 adds adj_*
@@ -2975,7 +2631,6 @@ export default function Backtest() {
       tsgAdjCe, tsgAdjPe, tsgAdjAfterIv, tsgAdjAfterSl, tsgAdjTrailArm, tsgAdjTrailGb,   // ── TSG_V2_20261216 ── stale-closure rule
       tsgBankTarget, tsgBankMode, tsgBankMax, tsgBankCutoff, tsgDteMult,   // ── TSG_BANK_20260911 / DTE_LOT_MULT_20260911 ── stale-closure rule
       tsgEntryTime, tsgExitTime, tsgMtmTarget, tsgMtmSlLot, tsgMtmSlBasis, tsgMtmCheck, tsgHardMult, tsgIvSlPct, tsgIvSlDelta, tsgIvKeepHedge, tsgMinEntryIv, tsgTrailArm, tsgTrailGb, tsgWorkers, tsgLegs, tsgSkewMult, tsgShortSkewMult,   // ── TSG_V1 / TSG_MTM_SL / TSG_MTM_BASIS_20260821 / TSG_IV_SL(+DELTA) / TSG_IV12 / TSG_IV13 / TSG_TRAIL / TSG_PARALLEL ──
-      gcExitTime, gcMaxTrades, gcPremMax, gcLots, gcMode, gcMaxProfitDay, gcMaxLossDay, gcTf, gcSignalMode, gcSlLookback, gcC1RangePct, gcC1Skip, gcMaxSlPct, gcEntryCutoff, gcHedgePremMax, gcMaxLossTrade, gcMaxProfitTrade, gcMaxLossMonth,   // ── GC_V1 / GC_C1_SKIP / GC_C1_RANGE_GATE / GC_SL_CAP / GC_ENTRY_CUTOFF / GC_HEDGE / GC_TRADE_CAPS ── stale-closure rule stale-closure rule: buildConfig reads them, so they land here in the SAME commit
       tmaTradeMode, tmaMtmCut, tmaSessStart, tmaWarmupDays, tmaSessEnd, tmaExitTime, tmaSell, tmaBuy, tmaMaxDay, tmaWingMode, tmaSlUnit, tmaTpUnit,   // ── TMA_V1 / TMA1_WARMUP_CFG ──
       tma2Mode, tma2Xover, tma2XoverRef, tma2RefCustom, tma2MaxExt, tma2MinExt, tma2SlopeGate, tma2StreakK, tma2CdDays, tma2MaxLoss, tma2SlipPts, tma2SlipPct, tma2EntryFill, tma2DteMult, tma2TradeMode, tma2MtmCut, tma2Rules, tma2Kick, tma2SessStart, tma2SessEnd, tma2ExitTime, tma2Main, tma2Hedge, tma2MaxDay, tma2WingMode, tma2SlUnit, tma2TpUnit,   // ── TMA_V2 ──
       vapMode, vapSigPrem, vapMinPrem, vapSelTime, vapBothSides, vapArmFirst, vapBuffer, vapSlMode, vapSlPct, vapAtrPeriod, vapAtrMult, vapMaxSl, vapTpMode, vapRr, vapTpPct, vapSessStart, vapSessEnd, vapExitTime, vapMain, vapHedge, vapMaxDay, vapWingMode, vapGrace, vapGraceDis,
@@ -2985,17 +2640,10 @@ export default function Backtest() {
     // ── STOCK_SCREENER_UI_20260828 ── buildConfig reads these, so they land
     // in the dep array in the SAME commit (stale-closure rule).
     vetScrOn, vetScrEmaFast, vetScrEmaSlow, vetScrSmaTrend, vetScrVolSma, vetScrMinVolume, vetScrWindow,   // ── VET_V1 ── stale-closure rule: buildConfig reads them, so they land here in the SAME commit
-    // ── CBO_V1_UI_20260829 ── STALE-CLOSURE RULE: buildConfig reads every one of
-    // these, so they land in the dep array in the SAME commit. Omit one and
-    // the config silently freezes at its first-render value while the form
-    // keeps appearing to change — every sweep cell then runs identical
-    // numbers under different labels.
-    cboTf, cboTriggerSrc, cboBothPolicy, cboBuffer, cboMinRefRange, cboRequireFullRef, cboDirection, cboLegAction, cboPremMin, cboPremMax, cboLots, cboLotSize, cboTargetMode, cboTargetValue, cboSlMode, cboSlValue, cboTpEps, cboVwapOn, cboVwapMin, cboVwapInvert, cboEmaOn, cboEmaPeriod, cboEmaSlopeWin, cboEmaMinSlope, cboEmaInvert, cboSessStart, cboSessEnd, cboEodTime, cboMaxTrades, cboMtmLoss, cboMtmProfit, cboMonthLoss, cboMonthLock, cboMtmIncludeOpen, cboCooldown, cboSkipExpiry, cboSkewOn, cboSkewMin, cboSkewInvert, cboSkewParity, cboSkewCarry,   // ── CBO_PREM_SL_UI_20260830 ── stale-closure rule: buildConfig reads the two new fields, so they land here in the SAME commit
     // ── BRK_V1_UI_20260830 ── STALE-CLOSURE RULE: buildConfig reads every one of these.
     brkSelTime, brkSelBelow, brkSelMin, brkBreak, brkSustain, brkFirst, brkLast, brkBoth, brkSl, brkTp, brkFb, brkFbMin, brkS2, brkS2Sel, brkS2First, brkS2Last, brkS2Flat, brkS2Loss, brkEod, brkLots, brkLotSize, brkSkipExpiry, brkDteMult,   // ── DTE_LOT_MULT_20260911 ──
     orbOrbMin, orbTrigger, orbPremMax, orbPremMin, orbTargetMode, orbTargetVal, orbSlMode, orbSlPts, orbSlFill, orbSlTrig, orbSlDistMode, orbPremSlMode, orbPremSlVal, orbBlockTime, orbMaxDay, orbMaxSide, orbEod, orbLots, orbLotSize, orbSkipExpiry, orbDteMult,   // ── DTE_LOT_MULT_20260911 / ORB_V1_UI_20260903 ── STALE-CLOSURE RULE: buildConfig reads every one of these.
     stfcTf, stfcLen, stfcMult, stfcDir, stfcOffset, stfcPremMin, stfcPremMax, stfcBasis, stfcSlTrig, stfcSlFill, stfcTpFill, stfcSlMode, stfcSlVal, stfcTpMode, stfcTpVal, stfcExitMode, stfcHold, stfcBlockTime, stfcEod, stfcMaxDay, stfcLots, stfcLotSize, stfcSkipExpiry, stfcDteMult,   // ── STFC_OPT_20260913 / STFC_SPOT_20260913 ── STALE-CLOSURE RULE: buildConfig reads every one of these.
-    fvgTf, fvgDisp, fvgGap, fvgAtrLen, fvgFib, fvgFvgOn, fvgIfvgOn, fvgDir, fvgMaxAge, fvgOffset, fvgPremMin, fvgPremMax, fvgSlMin, fvgSlMaxAtr, fvgSlBuf, fvgSlTrig, fvgSlFill, fvgTpMode, fvgTpRr, fvgBeRr, fvgHold, fvgFrom, fvgUntil, fvgEod, fvgMaxDay, fvgDteMin, fvgDteMax, fvgSkipExpiry, fvgLots, fvgLotSize, fvgDteMult, fvgMode,   // ── FVG_V1_20260916 ── STALE-CLOSURE RULE: buildConfig reads every one of these.
     emcSpotTf, emcOptTf, emcFast, emcSlow, emcOptCheck, emcDir, emcSelMin, emcSelMax, emcSelPick, emcFill, emcOptMinBars, emcOptWarm, emcSl, emcTp, emcTrailOn, emcTrailTrig, emcTrailGap, emcXover, emcCutoff, emcEod, emcMaxDay, emcMaxLoss, emcLots, emcLotSize, emcSkipExpiry, emcDteMult, emcGapCross, emcSkipFrom, emcSkipTo, emcCarry, emcLeg, emcHedgeOn, emcHedgeMax, emcHedgeSynth, emcArmHyst, emcRearmTp, emcBlkNoEntry, emcExpSl, emcExpCutoff,   /* ── EMC_SELL_20261012 ── ── EMC_E_SEAL_20261212 ── */   // ── EMC_V1_20261011 / EMC_V1_FIX1_20261011 / EMC_V1_BLACKOUT_20261011 / EMC_CARRY_20261012 ── STALE-CLOSURE RULE: buildConfig reads every one of these.
       v1BoEnabled, v1BoStart, v1BoEnd, v1MaxTradesDay,   // ── SCALP_V1_BT_FILTERS_UI_20260823 ──
       v1Workers,   // ── SCALP_V1_PARALLEL_20260823 ──
@@ -3335,7 +2983,7 @@ export default function Backtest() {
     if (!trades.length) { setCsvMsg({ kind: "err", text: "Nothing to export yet — run a backtest first." }); return; }
     setCsvMsg({ kind: "info", text: "Preparing CSV…" });
     try {
-      const csv = buildCsv(trades, summary, metrics, resultStrategy, resultConfig, summary?.diag_cbo || summary?.diag_brk || summary?.diag_stfc || summary?.diag_fvg || summary?.diag_emc || summary?.diag_vet || summary?.diag_tma2 || summary?.diag_ic3);   /* ── IC3_BACKTEST_20261205 ── */   /* TMA_V2 diag in the CSV — kept by TMA2_EXPERIMENTS_REVERT_20261016 */   /* ── VET_HEDGE_FIX_20261012 ── VET diag (wing counters) in the CSV */   // ── EMC_V1_20261011 ──   // ── CBO_PARAMS_EXPORT_20260830 ── ── BRK_V1_UI_20260830 ── ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ──
+      const csv = buildCsv(trades, summary, metrics, resultStrategy, resultConfig, summary?.diag_brk || summary?.diag_stfc || summary?.diag_emc || summary?.diag_vet || summary?.diag_tma2 || summary?.diag_ic3);   /* ── IC3_BACKTEST_20261205 ── */   /* TMA_V2 diag in the CSV — kept by TMA2_EXPERIMENTS_REVERT_20261016 */   /* ── VET_HEDGE_FIX_20261012 ── VET diag (wing counters) in the CSV */   // ── EMC_V1_20261011 ──   // ── CBO_PARAMS_EXPORT_20260830 ── ── BRK_V1_UI_20260830 ── ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ──
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const safe = (x) => String(x || "").replace(/[^0-9A-Za-z_-]/g, "");
@@ -3431,8 +3079,6 @@ export default function Backtest() {
             ? `TMA_V2 · NIFTY spot signals (EMA13/55/89/144 STACK @5m, 5-day cross-day warmup) · ${tma2Mode === "SELL" ? "SELL opposite-of-trend premium + deep-OTM hedge (V1 spread mechanics; SL/TP on the SOLD leg)" : "BUY trend-side option (single leg)"} · one position at a time · 13/${tma2XoverRef} crossover exit ${tma2Xover ? "ON" : "OFF"} · EOD ${tma2ExitTime}`
             : isTMA
             ? `TMA_V1 · NIFTY spot signals (EMA5/13/89 @5m, cross-day warmed) · C1 CREDIT SPREAD — SELL trend-side premium + BUY deep-OTM hedge (both legs same entry/exit minute; SL/TP on the SELL leg only) · EOD ${tmaExitTime}`
-            : isGC
-            ? `GC_V1 · NIFTY spot signals @ ${gcTf}m (C1 breakout close → retest touch entry; SL = lookback-${gcSlLookback} candle close-beyond level; SL-flip re-entry chain) · option ${gcMode === "SELL" ? "SELL opposite side" : "BUY signal side"} <${gcPremMax} · cap ${gcMaxTrades}/day · EOD ${gcExitTime}`
             : isTSG
             ? `${strategyId} · NIFTY · TIME STRANGLE + HEDGES${isTSG2 ? ` · bank ₹${tsgBankTarget} ${tsgBankMode.toLowerCase()} ≤${tsgBankCutoff} · buy CE≤${tsgAdjCe} PE≤${tsgAdjPe} after ${[tsgAdjAfterIv ? "IV stop" : "", tsgAdjAfterSl ? "basket SL" : ""].filter(Boolean).join(" + ") || "—"}` : ""} (SELL body + BUY wings, premium-capped) · entry ${tsgEntryTime} (prev-candle close) · no per-leg SL/TP · exit when combined MTM ≥ ₹${tsgMtmTarget}${Number(tsgMtmSlLot) > 0 ? ` or ≤ -₹${Math.abs(tsgMtmSlLot)}/lot × lots${tsgMtmSlBasis === "POSITION" ? " (open-legs)" : ""}` : ""} else EOD ${tsgExitTime}`
             : isICV2
@@ -3706,18 +3352,15 @@ export default function Backtest() {
           { id: "IC_V3", label: "IC V3", sub: "3-day strangle" },   // ── IC3_BACKTEST_20261205 ──
           { id: "TSG_V1", label: "TSG V1", sub: "time strangle" },   // ── TSG_V1 ──
           { id: "TSG_V2", label: "TSG V2", sub: "Tigris 2 · bank + buy" },   // ── TSG_V2_20261216 ──
-          { id: "GC_V1", label: "GC V1", sub: "first-candle retest" },   // ── GC_V1 ──
           { id: "TMA_V1", label: "TMA V1", sub: "3-EMA cross" },   // ── TMA_V1 ──
           { id: "TMA_V2", label: "TMA V2", sub: "4-EMA stack" },   // ── TMA_V2 ──
           // ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 chip removed from Backtest UI (backend +
           // isVAP panel + sweep axes + compare rows all retained for revival):
           // { id: "VAP_V1", label: "VAP V1", sub: "option VWAP" },   // ── VAP_V1 ──
           { id: "VET_V1", label: "VET V1", sub: "EMA trend + regime" },   // ── VET_V1 ──
-          { id: "CBO_V1", label: "CBO V1", sub: "prev-candle breakout" },   // ── CBO_V1_UI_20260829 ──
           { id: "BRK_V1", label: "BRK V1", sub: "09:25 ₹180 breakout" },   // ── BRK_V1_UI_20260830 ──
           { id: "ORB_V1", label: "ORB V1", sub: "ORB breakout" },   // ── ORB_V1_UI_20260903 ──
           { id: "STFC_V1", label: "STFC V1", sub: "SuperTrend flip-confirm" },   // ── STFC_OPT_20260913 ──
-          { id: "FVG_V1", label: "FVG V1", sub: "FVG retest" },   // ── FVG_V1_20260916 ──
           { id: "EMC_V1", label: "EMC V1", sub: "EMA 7/20 spot→option" },   // ── EMC_FORM_EDE_20261215 ──   // ── EMC_V1_20261011 ──
         ].map((o) => {
           const active = strategyId === o.id;
@@ -3748,13 +3391,13 @@ export default function Backtest() {
               full-width sub-section at the bottom of this grid */}
           {/* ── IC_V1 ── hidden for IC (and TSG): the premium caps live PER
               LEG in the grid below; a shared band here would be a dead knob */}
-          {!isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
+          {!isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isVET && !isBRK && !isORB && !isSTFC && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
             <>
               <Field label="Premium min"><input type="number" style={inputStyle} value={premiumMin} onChange={(e) => setPremiumMin(e.target.value)} /></Field>
               <Field label="Premium max"><input type="number" style={inputStyle} value={premiumMax} onChange={(e) => setPremiumMax(e.target.value)} /></Field>
             </>
           )}
-          {!isV5 && !isHA && !isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
+          {!isV5 && !isHA && !isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isVET && !isBRK && !isORB && !isSTFC && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
             <>
               <Field label="Risk:Reward"><input type="number" step="0.1" style={inputStyle} value={rr} onChange={(e) => setRr(e.target.value)} /></Field>
               <Field label="Min SL pts"><input type="number" style={inputStyle} value={minSl} onChange={(e) => setMinSl(e.target.value)} /></Field>
@@ -4968,70 +4611,6 @@ export default function Backtest() {
             </div>
             /* ── TSG_V1 END ── */
           )}
-          {isGC && (
-            /* ── GC_V1 BEGIN ── first-candle breakout-retest. Shared fields
-               above are HIDDEN for GC — everything the strategy reads is
-               defined here. Signals + SL on SPOT at the chosen timeframe;
-               entries/exits fill on the option 1m close of the decision
-               minute. */
-            <div style={{ gridColumn: "1 / -1", marginTop: 8 }}>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap" }}>
-                <Field label="Exit (EOD) time"><input type="text" style={inputStyle} value={gcExitTime} onChange={(e) => setGcExitTime(e.target.value)} title="Square-off boundary. An open trade exits at the close of the LAST timeframe candle fully inside this time (default 15:15)." /></Field>
-                <Field label="Timeframe">
-                  <select style={inputStyle} value={gcTf} onChange={(e) => setGcTf(Number(e.target.value))} title="Spot signal/SL grid, resampled from 1m and session-anchored at 09:15 (C1 = the first candle at this width). Option fills always price off the 1m option close of the decision minute.">
-                    {[1, 3, 5, 10, 15].map((t) => <option key={t} value={t}>{t}m</option>)}
-                  </select>
-                </Field>
-                <Field label="Buy / Sell">
-                  <select style={inputStyle} value={gcMode} onChange={(e) => setGcMode(e.target.value)} title="BUY: CE signal buys CE, PE signal buys PE. SELL: CE signal SELLS PE, PE signal SELLS CE (same spot signals + spot-close SL in both modes).">
-                    <option value="BUY">Option BUY</option>
-                    <option value="SELL">Option SELL (opp. side)</option>
-                  </select>
-                </Field>
-                <Field label="Premium <"><input type="number" style={inputStyle} value={gcPremMax} onChange={(e) => setGcPremMax(Number(e.target.value))} title="IC semantics: highest premium ≤ cap on the expected weekly, priced at the entry-decision minute close. FAIL-CLOSED: nothing ≤ cap → that entry is skipped (diag no_strike_entries) but later flips still evaluate." /></Field>
-                <Field label="Lots"><input type="number" style={inputStyle} value={gcLots} onChange={(e) => setGcLots(Number(e.target.value))} /></Field>
-                <Field label="Max trades / day"><input type="number" style={inputStyle} value={gcMaxTrades} onChange={(e) => setGcMaxTrades(Number(e.target.value))} title="Entries including SL-flip re-entries (chain runs until this cap; 0 = unlimited)." /></Field>
-                <Field label="Max profit / day ₹ (0 = off)"><input type="number" style={inputStyle} value={gcMaxProfitDay} onChange={(e) => setGcMaxProfitDay(Number(e.target.value))} title="GROSS day P&L (realized + open MTM at option marks) checked at every timeframe-candle close. Breach force-exits at that minute (MAX_PROFIT_DAY) and halts the day." /></Field>
-                <Field label="Max loss / day ₹ (0 = off)"><input type="number" style={inputStyle} value={gcMaxLossDay} onChange={(e) => setGcMaxLossDay(Number(e.target.value))} title="GROSS day P&L floor, same evaluation as the profit cap (MAX_LOSS_DAY). Enter as a positive rupee amount." /></Field>
-                <Field label="Signal mode (D4)">
-                  <select style={inputStyle} value={gcSignalMode} onChange={(e) => setGcSignalMode(e.target.value)} title="Pre-entry arming when price closes beyond BOTH C1 levels before any retest: 'latest' re-arms to the newest breakout side, 'first' keeps the first. NOTE: on contiguous index data the opposite crossing candle usually spans the armed level and triggers the retest entry first — diag rearm_switches shows whether the corpus ever produced a divergence.">
-                    <option value="latest">Latest signal wins</option>
-                    <option value="first">First signal only</option>
-                  </select>
-                </Field>
-                <Field label="SL lookback (candles)"><input type="number" style={inputStyle} value={gcSlLookback} onChange={(e) => setGcSlLookback(Number(e.target.value))} title="Window scanned (most recent first) for the SL anchor: CE entry → last candle closing below L1 donates its LOW; PE → last close above H1 donates its HIGH; none → L1/H1 itself. FIRST entry scans the PREVIOUS session's tail (D1=a); flip re-entries scan back from the re-entry candle." /></Field>
-                <Field label="C1 range gate % (0 = off)"><input type="number" step="0.05" style={inputStyle} value={gcC1RangePct} onChange={(e) => setGcC1RangePct(Number(e.target.value))} title="VOLATILITY GATE: skip the whole day when C1's (high − low) is STRICTLY GREATER than this % of the PREVIOUS session's closing spot (e.g. 0.3% of 25000 = 75 pts). Fail-closed: gate on with no prev-day close in the corpus → day skipped (diag days_c1_range_no_ref). 0 disables." /></Field>
-                <Field label="C1 skip opening candles"><input type="number" step="1" min="0" style={inputStyle} value={gcC1Skip} onChange={(e) => setGcC1Skip(Number(e.target.value))} title="Drop the first N session candles BEFORE C1 is chosen. 0 = C1 is the true 09:15 opening candle (matches live). 1 reproduces every backtest run before the 2026-08-18 spot stamp fix, when the corpus was one minute early and the real opening bar was silently discarded. Test it on walk-forward evidence before adopting." /></Field>
-                <Field label="Max SL % (gap guard, 0 = off)"><input type="number" step="0.05" style={inputStyle} value={gcMaxSlPct} onChange={(e) => setGcMaxSlPct(Number(e.target.value))} title="GAP-DAY PROTECTION: when the SL anchor comes from a PREVIOUS-DAY candle (always the case for the first entry on a gap day) and sits farther from the ENTRY SPOT than this % of the prev close, the anchor is rejected and the SL falls back to L1/H1 — today's structure. Anchors from TODAY's candles are never capped. With the C1 range gate on, fallback risk is itself bounded by the C1 range. diag sl_cap_fallbacks counts rejections. 0 disables." /></Field>
-                <Field label="No entries after"><input type="text" style={inputStyle} value={gcEntryCutoff} onChange={(e) => setGcEntryCutoff(e.target.value)} title="GC_ENTRY_CUTOFF: no NEW entries (initial or flip) whose decision candle closes after this time. An already-open trade still runs to its SL/EOD. Set equal to the exit time to disable." /></Field>
-                {gcMode === "SELL" && (
-                  <Field label="Hedge BUY ≤ ₹ (0 = off)"><input type="number" style={inputStyle} value={gcHedgePremMax} onChange={(e) => setGcHedgePremMax(Number(e.target.value))} title="GC_HEDGE (SELL mode only): BUYs a same-side deeper-OTM hedge at the sold leg's entry minute — highest premium ≤ this cap among the remaining strikes (cheapest real as a flagged fallback) — to reduce SPAN margin. The hedge has NO own SL/TP; it exits whenever the sold leg exits, at its own price. FAIL-CLOSED: hedge wanted but none fillable → the entry is skipped entirely (diag hedge_skip_entries)." /></Field>
-                )}
-                <Field label="Max loss / trade ₹ (0 = off)"><input type="number" style={inputStyle} value={gcMaxLossTrade} onChange={(e) => setGcMaxLossTrade(Number(e.target.value))} title="GC_TRADE_CAPS: per-trade floor on the COMBINED gross MTM (sold + hedge in SELL mode, single leg in BUY) at every timeframe-candle close → cut (MAX_LOSS_TRADE) WITHOUT halting the day — later flips still run. Day caps are checked first and win ties." /></Field>
-                <Field label="Max profit / trade ₹ (0 = off)"><input type="number" style={inputStyle} value={gcMaxProfitTrade} onChange={(e) => setGcMaxProfitTrade(Number(e.target.value))} title="GC_TRADE_CAPS: per-trade ceiling on the COMBINED gross MTM, same evaluation as the loss cap (MAX_PROFIT_TRADE)." /></Field>
-                <Field label="Max loss / month ₹ (0 = off)"><input type="number" style={inputStyle} value={gcMaxLossMonth} onChange={(e) => setGcMaxLossMonth(Number(e.target.value))} title="GC_MONTH_CAP monthly circuit breaker: NET P&L of the month's prior completed days + today's realized net + open gross MTM, checked at every timeframe-candle close. Breach force-exits (MAX_LOSS_MONTH) and halts every remaining day of that calendar month; the next month resets. Checked before the day caps. Enter a positive rupee amount." /></Field>
-              </div>
-              {gcMode === "SELL" && (
-                /* ── GC_MARGIN_ESTIMATE ── shared /margin-estimate route, GENERIC_LEGS */
-                <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                  <button type="button" onClick={fetchGcMargin} disabled={gcMarginBusy} style={{ ...inputStyle, cursor: "pointer", width: "auto", padding: "4px 12px" }}>
-                    {gcMarginBusy ? "Estimating…" : "Estimate margin (today)"}
-                  </button>
-                  {gcMargin && (
-                    <div style={{ fontSize: 12, color: gcMargin.ok ? colors.text.secondary : colors.loss, maxWidth: 720, lineHeight: 1.5 }}>
-                      {gcMargin.ok
-                        ? <>Today ({gcMargin.legs.sell_symbol} @ ₹{gcMargin.legs.sell_ltp}{gcMargin.legs.buy_symbol ? <> / hedge {gcMargin.legs.buy_symbol} @ ₹{gcMargin.legs.buy_ltp}</> : null}, exp {gcMargin.expiry}): <b>₹{(gcMargin.hedged_total / 100000).toFixed(2)}L blocked</b>{gcMargin.legs.buy_symbol ? <> · unhedged ₹{(gcMargin.naked_total / 100000).toFixed(2)}L · hedge benefit ₹{(gcMargin.benefit / 100000).toFixed(2)}L</> : null}{gcMargin.note ? ` · ${gcMargin.note}` : ""} — present-day proxy (SPAN is point-in-time); PE side shown, CE is near-symmetric.</>
-                        : <>Margin estimate: {gcMargin.error}</>}
-                    </div>
-                  )}
-                </div>
-              )}
-              <div style={{ marginTop: 6, fontSize: 11, color: colors.text.tertiary }}>
-                C1 = first {gcTf}m candle (09:15){Number(gcC1RangePct) > 0 ? ` — day skipped when its range exceeds ${gcC1RangePct}% of the prev close` : ""}. A later candle CLOSING above H1 arms CE (below L1 arms PE) · entry on the next candle whose range touches the level back · SL on spot CANDLE CLOSE beyond the anchor (wick-throughs survive) · SL hit → flip: a touch back of the ORIGINAL C1 level re-enters the OPPOSITE side with a fresh lookback SL, chained until the day cap · hold to EOD {gcExitTime} otherwise · no NEW entries after {gcEntryCutoff}{gcMode === "SELL" && Number(gcHedgePremMax) > 0 ? ` · each short carries a BUY hedge ≤₹${gcHedgePremMax} that exits with it` : ""}. Signals and SL are SPOT; fills are option 1m closes at the decision minute.
-              </div>
-            </div>
-            /* ── GC_V1 END ── */
-          )}
           {isBRK && (
             /* ── BRK_V1_UI_20260830 BEGIN ── 09:25 premium breakout scalp. Shared
                premium/RR/session/lots fields are HIDDEN for BRK —
@@ -5368,88 +4947,6 @@ export default function Backtest() {
             </div>
             /* ── IC3_BACKTEST_20261205 END ── */
           )}
-          {isFVG && (
-            /* ── FVG_V1_20260916 BEGIN ── FVG / IFVG retest ("Fissure").
-               Shared premium/RR/session/lots fields are HIDDEN for FVG —
-               everything the runner reads is defined here. Defaults = the
-               sealed config (docs/FVG_V1_BIBLE.md). */
-            <div style={{ gridColumn: "1 / -1", marginTop: 8 }}>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap" }}>
-                <Field label="Signal tf (min)"><input type="number" min="1" max="30" style={inputStyle} value={fvgTf} onChange={(e) => setFvgTf(Number(e.target.value))} title="SPOT 1m resampled to this many minutes on the 09:15 grid. Gaps are detected and inverted on CLOSED tf bars; the retest trigger runs on 1m bars." /></Field>
-                <Field label="Displacement ≥ ×ATR"><input type="number" step="0.1" min="0" style={inputStyle} value={fvgDisp} onChange={(e) => setFvgDisp(Number(e.target.value))} title="The middle candle's BODY must be at least this many ATRs. SEALED 1.5: 1.0–1.2 was falsified (degrades post-2024). 2.0 gives 7/7 years on a third of the trades." /></Field>
-                <Field label="Gap width ≥ ×ATR"><input type="number" step="0.05" min="0" style={inputStyle} value={fvgGap} onChange={(e) => setFvgGap(Number(e.target.value))} title="Minimum gap band width in ATRs (0.15 sealed; rejects paper-thin gaps)." /></Field>
-                <Field label="ATR length"><input type="number" min="2" max="200" style={inputStyle} value={fvgAtrLen} onChange={(e) => setFvgAtrLen(Number(e.target.value))} title="Wilder ATR on tf bars, continuous across sessions, warmed on 5 prior sessions." /></Field>
-                <Field label="Setups">
-                  <select style={inputStyle} value={`${fvgFvgOn ? 1 : 0}${fvgIfvgOn ? 1 : 0}`} onChange={(e) => { setFvgFvgOn(e.target.value[0] === "1"); setFvgIfvgOn(e.target.value[1] === "1"); }} title="FVG = retest of a fresh gap in the impulse direction. IFVG = a gap violated by a tf close flips polarity; trade the retest of the inverted band. Sealed: both (IFVG carried ₹2.1L of ₹5.5L).">
-                    <option value="11">FVG + IFVG</option><option value="10">FVG only</option><option value="01">IFVG only</option>
-                  </select>
-                </Field>
-                <Field label="Direction">
-                  <select style={inputStyle} value={fvgDir} onChange={(e) => setFvgDir(e.target.value)} title="SEALED CE. PE buying was negative carry in every configuration (2020–26); BOTH loses. Keep PE for falsification runs only.">
-                    <option value="CE">CE only (sealed)</option><option value="BOTH">both</option><option value="PE">PE only</option>
-                  </select>
-                </Field>
-                <Field label="Fib gate">
-                  <select style={inputStyle} value={fvgFib ? "1" : "0"} onChange={(e) => setFvgFib(e.target.value === "1")} title="Require the gap to overlap the 0.382–0.786 retracement of the impulse leg. REJECTED (do not rebuild): never improved worst month or DD, cost 10–12% of trades in two rounds. Kept for reproduction.">
-                    <option value="0">off (sealed)</option><option value="1">on</option>
-                  </select>
-                </Field>
-                <Field label="Gap max age (tf bars)"><input type="number" min="1" style={inputStyle} value={fvgMaxAge} onChange={(e) => setFvgMaxAge(Number(e.target.value))} title="A gap not traded within this many tf bars after birth (or inversion) expires." /></Field>
-                <Field label="Strike offset (steps OTM)"><input type="number" min="-10" max="10" style={inputStyle} value={fvgOffset} onChange={(e) => setFvgOffset(Number(e.target.value))} title="0 = ATM from the entry-minute spot open. Nearest strike with a print at the entry minute if that one is missing (strike_fallbacks in diag)." /></Field>
-                <Field label="Premium min ₹ (0=off)"><input type="number" min="0" style={inputStyle} value={fvgPremMin} onChange={(e) => setFvgPremMin(Number(e.target.value))} /></Field>
-                <Field label="Premium max ₹ (0=off)"><input type="number" min="0" style={inputStyle} value={fvgPremMax} onChange={(e) => setFvgPremMax(Number(e.target.value))} /></Field>
-              </div>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap" }}>
-                <Field label="Stop floor (pts)"><input type="number" min="0" style={inputStyle} value={fvgSlMin} onChange={(e) => setFvgSlMin(Number(e.target.value))} title="The stop is STRUCTURAL: gap band edge ∓ buffer. If that is closer than this many index points the stop is widened to it (sig_sl_widened). STFC scar: a 6-pt stop sits inside 1-minute noise." /></Field>
-                <Field label="Stop cap (×ATR)"><input type="number" step="0.5" min="0" style={inputStyle} value={fvgSlMaxAtr} onChange={(e) => setFvgSlMaxAtr(Number(e.target.value))} title="A structural stop farther than this many ATRs skips the signal (sig_risk_too_wide). 0 = no cap." /></Field>
-                <Field label="Stop buffer (×ATR)"><input type="number" step="0.05" min="0" style={inputStyle} value={fvgSlBuf} onChange={(e) => setFvgSlBuf(Number(e.target.value))} title="Stop sits this many ATRs beyond the band edge." /></Field>
-                <Field label="Stop trigger">
-                  <select style={inputStyle} value={fvgSlTrig} onChange={(e) => setFvgSlTrig(e.target.value)} title="SEALED close: a 1m spot CLOSE through the level sells at the NEXT minute's option open (wick-immune, ORB convention; fill artifact ≈ 0). touch: intra-minute low/high tags it; the SL then fills at the option's low or close that minute — compare both before trusting a touch run (round 1: ₹16.7L swing).">
-                    <option value="close">1m close → next open (sealed)</option><option value="touch">touch (intra-minute)</option>
-                  </select>
-                </Field>
-                <Field label="SL fill (touch)">
-                  <select style={inputStyle} value={fvgSlFill} disabled={fvgSlTrig === "close"} onChange={(e) => setFvgSlFill(e.target.value)}>
-                    <option value="low">option low (pessimistic)</option><option value="close">option close</option>
-                  </select>
-                </Field>
-                <Field label="Target">
-                  <select style={inputStyle} value={fvgTpMode} onChange={(e) => setFvgTpMode(e.target.value)} title="SEALED off: a 3R target was hit 18 times in 225 trades and was indistinguishable from off; the timed exit carries the net by design. rr = entry ± R×risk on spot; fib = the impulse extreme (fib 1.0) when ≥ 1R away, else rr.">
-                    <option value="off">off (sealed)</option><option value="rr">R multiple</option><option value="fib">fib 1.0 / R fallback</option>
-                  </select>
-                </Field>
-                <Field label="Target R"><input type="number" step="0.5" min="0.5" style={inputStyle} value={fvgTpRr} disabled={fvgTpMode === "off"} onChange={(e) => setFvgTpRr(Number(e.target.value))} /></Field>
-                <Field label="Breakeven at R (0=off)"><input type="number" step="0.5" min="0" style={inputStyle} value={fvgBeRr} onChange={(e) => setFvgBeRr(Number(e.target.value))} title="Move the stop to entry once spot has moved this many R in favour. REJECTED (do not rebuild): −₹0.6–1.5L at every hold. Kept for reproduction." /></Field>
-                <Field label="Hold max (min)"><input type="number" min="1" max="375" style={inputStyle} value={fvgHold} onChange={(e) => setFvgHold(Number(e.target.value))} title="SEALED 60. The exit curve is a rising plateau (30m ₹2.5L → 120m ₹7.4L, DD flat); 60 wins on yearly signs and worst month, 90 on net. Not a spike." /></Field>
-              </div>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap" }}>
-                <Field label="Entries from (HH:MM)"><input type="text" style={inputStyle} value={fvgFrom} onChange={(e) => setFvgFrom(e.target.value)} title="Entry fills (trigger minute + 1) are accepted from this time." /></Field>
-                <Field label="Entries until (HH:MM)"><input type="text" style={inputStyle} value={fvgUntil} onChange={(e) => setFvgUntil(e.target.value)} title="SEALED 11:00. Entries to 14:30 lose money in 2024–26 (−₹1.2L) while the morning window makes +₹2.5L; the strategy exists only before 11:00." /></Field>
-                <Field label="EOD square-off"><input type="text" style={inputStyle} value={fvgEod} onChange={(e) => setFvgEod(e.target.value)} /></Field>
-                <Field label="Max trades/day (0=∞)"><input type="number" min="0" style={inputStyle} value={fvgMaxDay} onChange={(e) => setFvgMaxDay(Number(e.target.value))} /></Field>
-                <Field label="DTE min"><input type="number" min="0" style={inputStyle} value={fvgDteMin} onChange={(e) => setFvgDteMin(Number(e.target.value))} title="Trade only sessions with DTE (trading sessions to expiry) in [min, max]. dte_min=3 is a documented sub-variant: net/DD 4.29 on 94 trades, too sparse to seal." /></Field>
-                <Field label="DTE max"><input type="number" min="0" style={inputStyle} value={fvgDteMax} onChange={(e) => setFvgDteMax(Number(e.target.value))} /></Field>
-                <Field label="Skip expiry day">
-                  <select style={inputStyle} value={fvgSkipExpiry ? "1" : "0"} onChange={(e) => setFvgSkipExpiry(e.target.value === "1")} title="SEALED yes: 0DTE was the only losing DTE (−₹32k on 50 trades); skipping it takes worst month from −₹63k to −₹42k.">
-                    <option value="1">yes (sealed)</option><option value="0">no</option>
-                  </select>
-                </Field>
-                <Field label="Lots"><input type="number" min="1" style={inputStyle} value={fvgLots} onChange={(e) => setFvgLots(Number(e.target.value))} /></Field>
-                <Field label="Lot size (0=index)"><input type="number" min="0" style={inputStyle} value={fvgLotSize} onChange={(e) => setFvgLotSize(Number(e.target.value))} /></Field>
-                <Field label="DTE × lots (0 = skip)"><input type="text" style={inputStyle} value={fvgDteMult} onChange={(e) => setFvgDteMult(e.target.value)} placeholder="e.g. 0:0, 4:2" title="Per-DTE lot multiplier — DTE = trading SESSIONS to expiry. Format 0:1.5, 1:0, 4:2 · absent DTE = ×1 · 0 = SKIP that day. Blank = off." /></Field>
-                <Field label="Entry mode (control)">
-                  <select style={inputStyle} value={fvgMode} onChange={(e) => setFvgMode(e.target.value)} title="FALSIFICATION CONTROLS, not strategies. fixed = buy the side at 10:00 EVERY session with a 30-pt stop and the same exits (drift baseline). matched = same, only on sessions with a tradeable signal. Both lost ₹1.8–10L over 2020–26 while the strategy made ₹5.5L. Re-run them after any change to the entry rule.">
-                    <option value="fvg">strategy</option><option value="matched">control: fixed 10:00 on signal days</option><option value="fixed">control: fixed 10:00 every day</option>
-                  </select>
-                </Field>
-              </div>
-              <div style={{ marginTop: 6, fontSize: 11, color: colors.text.tertiary }}>
-                A {fvgTf}m displacement candle (body ≥ {fvgDisp}×ATR) that leaves a gap ≥ {fvgGap}×ATR creates a band. When 1m spot comes back INTO the band and a 1m {fvgDir === "PE" ? "red" : "green"} candle closes back {fvgDir === "PE" ? "below" : "above"} it, the {Number(fvgOffset) === 0 ? "ATM" : `ATM${Number(fvgOffset) > 0 ? "+" : ""}${fvgOffset}`} weekly {fvgDir === "BOTH" ? "CE/PE" : fvgDir} is bought at the next 1m open. Stop = band edge ∓ {fvgSlBuf} ATR (floor {fvgSlMin} pt, cap {fvgSlMaxAtr} ATR), {fvgSlTrig === "close" ? "1m close trigger, sells next open" : `touch trigger, SL fills at option ${fvgSlFill}`}; target {fvgTpMode === "off" ? "off" : fvgTpMode === "fib" ? `impulse extreme / ${fvgTpRr}R` : `${fvgTpRr}R`}; sold at the close {fvgHold} minutes after entry at the latest; EOD {fvgEod}. Entries {fvgFrom}–{fvgUntil}, {Number(fvgMaxDay) > 0 ? `≤${fvgMaxDay}/day, ` : ""}one at a time{fvgSkipExpiry ? ", no expiry days" : ""}.
-                <br /><b>Before reading the P&amp;L:</b> time_pnl_share_pct should carry the net (that is the sealed shape); sl_fill_artifact_net must be small; top5_share_pct and net_without_top5 tell you whether five trades made the year; years / net_pre_split / net_post_split are the scoreboard. Anything that only works with sl_trigger=touch, after 11:00, or on the PE side has already been falsified — see docs/FVG_V1_BIBLE.md.
-              </div>
-            </div>
-            /* ── FVG_V1_20260916 END ── */
-          )}
           {isORB && (
             /* ── ORB_V1_UI_20260903 BEGIN ── static ORB breakout. Shared
                premium/RR/session/lots fields are HIDDEN for ORB —
@@ -5459,7 +4956,7 @@ export default function Backtest() {
                 <Field label="ORB minutes"><input type="number" style={inputStyle} value={orbOrbMin} onChange={(e) => setOrbOrbMin(Number(e.target.value))} title="The opening range spans this many minutes from 09:15 (90 = 09:15-10:45). A day whose window has ANY missing bar is skipped (fail-closed). The window's own bars can never trigger." /></Field>
                 <Field label="Trigger">
                   <select style={inputStyle} value={orbTrigger} onChange={(e) => setOrbTrigger(e.target.value)}
-                    title="touch = a 1m sub-bar's high/low touching the level fires it (CBO convention). close = the sub-bar must CLOSE through (strictly more conservative). Fill is always the next 1m open.">
+                    title="touch = a 1m sub-bar's high/low touching the level fires it. close = the sub-bar must CLOSE through (strictly more conservative). Fill is always the next 1m open.">
                     <option value="high">touch / cross</option>
                     <option value="close">sub-bar close</option>
                   </select>
@@ -5470,7 +4967,7 @@ export default function Backtest() {
                 <Field label="Premium max ₹"><input type="number" style={inputStyle} value={orbPremMax} onChange={(e) => setOrbPremMax(Number(e.target.value))} title="At entry, the signal side's contract with the HIGHEST premium strictly below this (and above the floor), expected weekly expiry only." /></Field>
                 <Field label="Target">
                   <select style={inputStyle} value={orbTargetMode} onChange={(e) => setOrbTargetMode(e.target.value)}
-                    title="CBO premium target: abs = entry + ₹value; pct = entry × (1 + value/100). Books AT the level (open if gapped through).">
+                    title="Premium target: abs = entry + ₹value; pct = entry × (1 + value/100). Books AT the level (open if gapped through).">
                     <option value="abs">abs ₹ over entry</option>
                     <option value="pct">% of entry</option>
                   </select>
@@ -5478,7 +4975,7 @@ export default function Backtest() {
                 <Field label="Target value"><input type="number" step="0.5" style={inputStyle} value={orbTargetVal} onChange={(e) => setOrbTargetVal(Number(e.target.value))} /></Field>
                 <Field label="Spot SL">
                   <select style={inputStyle} value={orbSlMode} onChange={(e) => setOrbSlMode(e.target.value)}
-                    title="range = stop at the OPPOSITE ORB edge (CBO's reference-range convention — wide on wide days). points = entry spot ∓ sl_points. Breach books at the option's own 1m close that minute; checked BEFORE the premium stop and target.">
+                    title="range = stop at the OPPOSITE ORB edge (the reference-range convention — wide on wide days). points = entry spot ∓ sl_points. Breach books at the option's own 1m close that minute; checked BEFORE the premium stop and target.">
                     <option value="range">opposite ORB edge</option>
                     <option value="points">fixed points</option>
                   </select>
@@ -5532,156 +5029,6 @@ export default function Backtest() {
               </div>
             </div>
             /* ── ORB_V1_UI_20260903 END ── */
-          )}
-          {isCBO && (
-            /* ── CBO_V1_UI_20260829 BEGIN ── previous-candle breakout. Shared
-               session/lots fields are HIDDEN for CBO — everything the
-               runner reads is defined here. */
-            <div style={{ gridColumn: "1 / -1", marginTop: 8 }}>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap" }}>
-                <Field label="Timeframe">
-                  <select style={inputStyle} value={cboTf} onChange={(e) => setCboTf(Number(e.target.value))}
-                    title="The candle whose high/low becomes the breakout reference. Detection always runs on 1m sub-bars regardless of this value.">
-                    {[1, 3, 5, 10, 15].map((v) => <option key={v} value={v}>{v}m</option>)}
-                  </select>
-                </Field>
-                <Field label="Trigger">
-                  <select style={inputStyle} value={cboTriggerSrc} onChange={(e) => setCboTriggerSrc(e.target.value)}
-                    title="touch/cross = the spec as written: the forming bar's running high reaching the reference fires, wicks included. close = the 1m sub-bar must CLOSE through the level. close is strictly fewer and later signals.">
-                    <option value="high">touch / cross (intrabar)</option>
-                    <option value="close">sub-bar close through</option>
-                    <option value="tf_close">5m candle close through</option>
-                  </select>
-                </Field>
-                <Field label="Direction">
-                  <select style={inputStyle} value={cboDirection} onChange={(e) => setCboDirection(e.target.value)}>
-                    <option value="BOTH">BOTH</option><option value="UP">UP only</option><option value="DOWN">DOWN only</option>
-                  </select>
-                </Field>
-                <Field label="Leg action">
-                  <select style={inputStyle} value={cboLegAction} onChange={(e) => setCboLegAction(e.target.value)}
-                    title="BUY = long the side the breakout points at (UP -> CE). SELL = the SAME directional view expressed with the OPPOSITE short contract (UP -> short PE), the VET convention.">
-                    <option value="BUY">BUY (long option)</option>
-                    <option value="SELL">SELL (short opposite)</option>
-                  </select>
-                </Field>
-                <Field label="Outside bar">
-                  <select style={inputStyle} value={cboBothPolicy} onChange={(e) => setCboBothPolicy(e.target.value)}
-                    title="What to do when ONE 1m bar breaches the previous high AND low. Order is unknowable at 1m. pessimistic = enter and book an immediate stop-out (the tie-break already agreed for exits). skip = take nothing. up/down force a side and introduce bias.">
-                    <option value="pessimistic">pessimistic (forced loss)</option>
-                    <option value="skip">skip (take nothing)</option>
-                    <option value="up">force UP</option><option value="down">force DOWN</option>
-                  </select>
-                </Field>
-              </div>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap" }}>
-                <Field label="Premium min"><input type="number" style={inputStyle} value={cboPremMin} onChange={(e) => setCboPremMin(Number(e.target.value))} title="Selection band. NOTE this does more than pick a strike: the selector infers ATM as the MEDIAN of strikes that passed the band, so the band also moves what counts as ATM." /></Field>
-                <Field label="Premium max"><input type="number" style={inputStyle} value={cboPremMax} onChange={(e) => setCboPremMax(Number(e.target.value))} /></Field>
-                <Field label="Lots"><input type="number" style={inputStyle} value={cboLots} onChange={(e) => setCboLots(Number(e.target.value))} /></Field>
-                <Field label="Lot size (0 = auto)"><input type="number" style={inputStyle} value={cboLotSize} onChange={(e) => setCboLotSize(Number(e.target.value))} title="0 = the index constant (NIFTY 65, BANKNIFTY 35)." /></Field>
-                <Field label="Target mode">
-                  <select style={inputStyle} value={cboTargetMode} onChange={(e) => setCboTargetMode(e.target.value)}
-                    title="abs = rupees of OPTION premium. pct = a percentage of the entry premium; on a short, of the premium collected.">
-                    <option value="abs">absolute ₹</option><option value="pct">% of entry</option>
-                  </select>
-                </Field>
-                <Field label={cboTargetMode === "pct" ? "Target %" : "Target ₹"}><input type="number" style={inputStyle} value={cboTargetValue} onChange={(e) => setCboTargetValue(Number(e.target.value))} /></Field>
-                <Field label="Premium SL">
-                  <select style={inputStyle} value={cboSlMode} onChange={(e) => setCboSlMode(e.target.value)}
-                    title="ADDITIVE premium stop — the trade exits on whichever of premium-SL / spot-SL / TP triggers first. off = spot stop only (baseline). Fill is at the stop level; in the same minute any SL beats TP, and if both stops trigger the WORSE fill is booked. NOTE a tighter stop also converts some would-be winners into losses — win rate is EXPECTED to drop; read sl_prem vs sl_spot shares in the run diag before judging.">
-                    <option value="off">off (spot only)</option>
-                    <option value="abs">absolute ₹</option>
-                    <option value="pct">% of entry</option>
-                  </select>
-                </Field>
-                {cboSlMode !== "off" && (
-                  <Field label={cboSlMode === "pct" ? "Prem SL %" : "Prem SL ₹"}><input type="number" style={inputStyle} value={cboSlValue} onChange={(e) => setCboSlValue(Number(e.target.value))} /></Field>
-                )}
-                <Field label="TP fill-through ε">
-                  <input type="number" step="0.5" style={inputStyle} value={cboTpEps} onChange={(e) => setCboTpEps(Number(e.target.value))}
-                    title="Fill-realism bound (D10). 0 = a wick TOUCHING the TP limit fills (best case, current model). ε>0 = the bar must trade THROUGH the limit by ε points before the win books — fill price stays the limit. Run 0 / 0.5 / 1.0 as a bracket: reality lives inside it. Losses already fill pessimistically, so ε>0 only ever reduces results." />
-                </Field>
-              </div>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap", alignItems: "center" }}>
-                <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}
-                  title="Session VWAP of SPOT (cumulative typical-price mean, SCALP V1 semantics). UP entries need the trigger bar's close ABOVE VWAP by ≥ min pts; DOWN mirrored. Unmeasurable blocks (counted). PRE-REGISTERED HISTORY: a VWAP entry gate is on the SCALP V3 falsified list — it encoded the same information as close-confirmation. With the close-confirmed trigger the expected result here is NO EFFECT; this toggle exists to be falsified.">
-                  <input type="checkbox" checked={cboVwapOn} onChange={(e) => setCboVwapOn(e.target.checked)} /> VWAP filter
-                </label>
-                {cboVwapOn && (<>
-                  <Field label="VWAP min (pt)"><input type="number" step="0.5" style={inputStyle}
-                    value={cboVwapMin} onChange={(e) => setCboVwapMin(e.target.value)}
-                    title="Signed. Positive x: UP needs close ≥ VWAP + x (DOWN mirrored). NEGATIVE x = tolerance band: UP allowed with close up to |x| pts BELOW VWAP — the Config B 'within' semantics. 0 = simple above/below." /></Field>{/* ── CBO_VWAP_NEG_UI_20260830 ── raw-string state: Number() in onChange turned the transient "-" into NaN and made negatives untypable; buildConfig coerces with Number(...) || 0 which absorbs "-"/"" safely */}
-                  <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
-                    <input type="checkbox" checked={cboVwapInvert} onChange={(e) => setCboVwapInvert(e.target.checked)} /> invert
-                  </label>
-                </>)}
-                <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}
-                  title="EMA(period) on SPOT closes; slope over the window. UP needs slope ≥ +min, DOWN ≤ −min. Warmup blocks as unmeasurable (counted) — an EMA-144 gate silences roughly the first 2.5 hours of every day by construction. HISTORY: an EMA regime gate is on the SCALP V3 falsified list and PST's was falsified 2026-08-28 (every cell worse).">
-                  <input type="checkbox" checked={cboEmaOn} onChange={(e) => setCboEmaOn(e.target.checked)} /> EMA gate
-                </label>
-                {cboEmaOn && (<>
-                  <Field label="Period"><input type="number" style={inputStyle} value={cboEmaPeriod} onChange={(e) => setCboEmaPeriod(Number(e.target.value))} /></Field>
-                  <Field label="Slope win"><input type="number" style={inputStyle} value={cboEmaSlopeWin} onChange={(e) => setCboEmaSlopeWin(Number(e.target.value))} /></Field>
-                  <Field label="Min slope"><input type="number" step="0.1" style={inputStyle} value={cboEmaMinSlope} onChange={(e) => setCboEmaMinSlope(Number(e.target.value))} /></Field>
-                  <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
-                    <input type="checkbox" checked={cboEmaInvert} onChange={(e) => setCboEmaInvert(e.target.checked)} /> invert
-                  </label>
-                </>)}
-              </div>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap" }}>
-                <Field label="Session start"><input type="text" style={inputStyle} value={cboSessStart} onChange={(e) => setCboSessStart(e.target.value)} /></Field>
-                <Field label="Session end"><input type="text" style={inputStyle} value={cboSessEnd} onChange={(e) => setCboSessEnd(e.target.value)} title="Last minute a NEW entry may fire. Exits are not gated by this." /></Field>
-                <Field label="EOD square-off"><input type="text" style={inputStyle} value={cboEodTime} onChange={(e) => setCboEodTime(e.target.value)} title="MUST match the live cron exactly. A mismatch here is the SCALP_V5 parity break: its 267 EOD trades carried 100% of net P&L. Must be AFTER session end or the run aborts." /></Field>
-                <Field label="Max trades/day"><input type="number" style={inputStyle} value={cboMaxTrades} onChange={(e) => setCboMaxTrades(Number(e.target.value))} title="0 = unlimited." /></Field>
-                <Field label="Cooldown (min)"><input type="number" style={inputStyle} value={cboCooldown} onChange={(e) => setCboCooldown(Number(e.target.value))} title="Minutes to wait after an exit before a new entry may fire. 0 = off." /></Field>
-              </div>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap", alignItems: "center" }}>
-                <Field label="MTM loss cap ₹"><input type="number" style={inputStyle} value={cboMtmLoss} onChange={(e) => setCboMtmLoss(Number(e.target.value))} title="0 = off. On breach the open position is flattened immediately and no new entry is taken that day." /></Field>
-                <Field label="MTM profit cap ₹"><input type="number" style={inputStyle} value={cboMtmProfit} onChange={(e) => setCboMtmProfit(Number(e.target.value))} title="0 = off. Same flatten-and-halt behaviour." /></Field>
-                <Field label="Monthly loss breaker ₹">
-                  <input type="number" style={inputStyle} value={cboMonthLoss} onChange={(e) => setCboMonthLoss(Number(e.target.value))}
-                    title="0 = off. When the calendar month's P&L (realised month-to-date + open MTM, same include-open rule as the daily caps) reaches −X: flatten immediately (reason MONTH_CAP) and take no new entries until the month changes. Bounds the worst month at ≈ −X plus one flatten's slippage, and shortens losing streaks by construction. Counters: months_loss_breaker_hit, month_cap_exits, blocked_month_halt." />
-                </Field>
-                <Field label="Monthly profit lock ₹">
-                  <input type="number" style={inputStyle} value={cboMonthLock} onChange={(e) => setCboMonthLock(Number(e.target.value))}
-                    title="0 = off. Upside mirror: once the month reaches +X, flatten and stand down — the green month is locked in. Counter: months_profit_lock_hit." />
-                </Field>
-                <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }} title="ON = the cap watches realised + OPEN MTM. OFF = realised only, so a large unrealised loss will not trigger it.">
-                  <input type="checkbox" checked={cboMtmIncludeOpen} onChange={(e) => setCboMtmIncludeOpen(e.target.checked)} /> include open MTM
-                </label>
-                <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
-                  <input type="checkbox" checked={cboSkipExpiry} onChange={(e) => setCboSkipExpiry(e.target.checked)} /> skip expiry day
-                </label>
-                <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }} title="Refuse a reference bar built from fewer than tf sub-bars, so a corpus gap cannot produce an artificially narrow high/low.">
-                  <input type="checkbox" checked={cboRequireFullRef} onChange={(e) => setCboRequireFullRef(e.target.checked)} /> require full ref bar
-                </label>
-              </div>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap", alignItems: "center" }}>
-                <Field label="Breakout buffer (pt)"><input type="number" style={inputStyle} value={cboBuffer} onChange={(e) => setCboBuffer(Number(e.target.value))} title="0 keeps 'touch' inclusive. Above 0 the level must be exceeded by this much — the lever for testing whether exact-touch fills are noise." /></Field>
-                <Field label="Min ref range (pt)"><input type="number" style={inputStyle} value={cboMinRefRange} onChange={(e) => setCboMinRefRange(Number(e.target.value))} title="Ignore reference bars narrower than this. A near-doji reference makes BOTH levels reachable in one minute, which under the pessimistic policy books a forced loss." /></Field>
-                <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }} title="The 'ATM CE > ATM PE' condition. Read the note below before trusting it.">
-                  <input type="checkbox" checked={cboSkewOn} onChange={(e) => setCboSkewOn(e.target.checked)} /> ATM skew gate
-                </label>
-                {cboSkewOn && (<>
-                  <Field label="Min diff (pt)"><input type="number" style={inputStyle} value={cboSkewMin} onChange={(e) => setCboSkewMin(Number(e.target.value))} /></Field>
-                  <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }} title="Subtract (spot − strike) and the carry so only RESIDUAL richness counts.">
-                    <input type="checkbox" checked={cboSkewParity} onChange={(e) => setCboSkewParity(e.target.checked)} /> parity-adjust
-                  </label>
-                  {cboSkewParity && (
-                    <Field label="Carry (pt)"><input type="number" step="0.1" style={inputStyle} value={cboSkewCarry} onChange={(e) => setCboSkewCarry(Number(e.target.value))} title="MEASURED on this corpus (SCALP_V1 found 6.57), not fitted per run." /></Field>
-                  )}
-                  <label style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
-                    <input type="checkbox" checked={cboSkewInvert} onChange={(e) => setCboSkewInvert(e.target.checked)} /> invert
-                  </label>
-                </>)}
-              </div>
-              <div style={{ marginTop: 6, fontSize: 11, color: colors.text.tertiary }}>
-                Signal: while a {cboTf}m bar is forming, its running {cboDirection === "DOWN" ? "low" : "high"} touching or crossing the PREVIOUS {cboTf}m bar's {cboDirection === "DOWN" ? "low" : "high"} fires. Detection is at the close of a 1m sub-bar; the fill is the NEXT 1m open, so nothing is ever filled on information from an unfinished bar. Stop is the reference bar's opposite extreme — a SPOT level — while the target is an OPTION premium move; when both are touched inside one minute the STOP wins. The reference resets daily, so there is no warmup-seeding requirement and no cold-start gap. {cboBothPolicy === "pessimistic" ? "An outside 1m bar breaching both levels is entered and booked as an immediate stop-out." : `Outside-bar policy: ${cboBothPolicy}.`}
-                {cboSkewOn && !cboSkewParity && <><br /><b>ATM skew, raw mode:</b> put-call parity makes “ATM CE dearer than ATM PE” almost exactly “spot &gt; strike”, i.e. spot mod 50 &lt; 25 — where the strike grid happens to fall, not a directional signal. It will veto roughly half of all breakouts at random. Tick parity-adjust to measure residual richness instead, and treat the raw result as a control arm rather than a filter.</>}
-                <br /><b>Before reading the P&amp;L:</b> check ambiguous_pnl_share_pct, eod_pnl_share_pct and mtm_cap_pnl_share_pct in the run diag. If any one of them carries most of net, the run is describing that mechanism rather than the breakout rule.
-              </div>
-            </div>
-            /* ── CBO_V1_UI_20260829 END ── */
           )}
           {isVET && (
             /* ── VET_V1 BEGIN ── dual-EMA trend follower with an SMA±ATR
@@ -5801,7 +5148,7 @@ export default function Backtest() {
               ONLY strategies that don't. Historical note: these were once
               wrongly wrapped in isWick, and the hidden fields kept feeding
               stale localStorage values into every other config. */}
-          {!isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isGC && !isVET && !isCBO && !isBRK && !isORB && !isSTFC && !isFVG && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
+          {!isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isVET && !isBRK && !isORB && !isSTFC && !isEMC && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
             <>
               <Field label="Session start"><input type="text" style={inputStyle} value={sessStart} onChange={(e) => setSessStart(e.target.value)} /></Field>
               <Field label="Session end"><input type="text" style={inputStyle} value={sessEnd} onChange={(e) => setSessEnd(e.target.value)} /></Field>

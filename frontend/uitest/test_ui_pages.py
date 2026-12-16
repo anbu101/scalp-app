@@ -1,7 +1,7 @@
 """
 test_ui_pages.py — PAGE_VISIBILITY_20261117 (TD-020), headless Chrome on the BUILT frontend.
 
-Backtest, Crypto Lab and TV Alerts are hidden by default for every user (admin
+Backtest and Crypto Lab are hidden by default for every user (admin
 included) and are switched on in Settings → App Settings → Pages. Real
 /api/app/settings route (ui_server.py), throw-away HOME, port 47321 (close the app).
 
@@ -23,7 +23,7 @@ CHROME = os.environ.get("CHROME") or next((p for p in ("/usr/bin/google-chrome",
           "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
 BASE = "http://127.0.0.1:47321/"
 SETTINGS = U.app_settings_api.SETTINGS_FILE
-OPTIONAL = {"/backtest": "Backtest", "/crypto-lab": "Crypto Lab", "/tv-alerts": "TV Alerts"}
+OPTIONAL = {"/backtest": "Backtest", "/crypto-lab": "Crypto Lab"}   # STRAT_PRUNE_20261216: TV Alerts removed
 fails = []
 
 
@@ -80,11 +80,11 @@ def shown(pg):
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
 
-    # TC-PAGES-0008 fresh settings: admin sees none of the three
+    # TC-PAGES-0008 fresh settings: admin sees neither
     set_pages(None)
     ctx, pg = open_app(browser, admin=True)
-    check("TC-PAGES-0008", shown(pg) == set() and "/levels" in nav_paths(pg),
-          f"admin, no 'pages' saved → no Backtest / Crypto Lab / TV Alerts in the nav (nav: {nav_paths(pg)})")
+    check("TC-PAGES-0008", shown(pg) == set(),
+          f"admin, no 'pages' saved → no Backtest / Crypto Lab in the nav (nav: {nav_paths(pg)})")
 
     # TC-PAGES-0009 typed URL of a hidden page → Dashboard, page not rendered
     pg.goto(BASE + "#/backtest")
@@ -94,7 +94,7 @@ with sync_playwright() as p:
           pg.locator("nav a[href='#/backtest']").count() == 0,
           "admin opens #/backtest while it is off → lands on the Dashboard")
 
-    # TC-PAGES-0010 App Settings shows three switches, all off; turning Backtest on shows it in the nav
+    # TC-PAGES-0010 App Settings shows two switches, both off; turning Backtest on shows it in the nav
     pg.goto(BASE + "#/settings")
     wait_for(lambda: pg.get_by_text("App Settings", exact=True).count() > 0)
     pg.get_by_text("App Settings", exact=True).first.click()
@@ -102,14 +102,14 @@ with sync_playwright() as p:
     rows = pg.locator("[data-testid=pages-rows] [role=switch]")
     states = [rows.nth(i).get_attribute("aria-checked") for i in range(rows.count())] if ok else []
     titles = pg.locator("[data-testid=pages-rows]").inner_text() if ok else ""
-    check("TC-PAGES-0010", ok and states == ["false"] * 3 and all(f"Show {v}" in titles for v in OPTIONAL.values()),
-          f"admin App Settings → Pages: Show Backtest / Crypto Lab / TV Alerts, all off ({states})")
+    check("TC-PAGES-0010", ok and states == ["false"] * 2 and all(f"Show {v}" in titles for v in OPTIONAL.values()),
+          f"admin App Settings → Pages: Show Backtest / Crypto Lab, both off ({states})")
     if ok:
         rows.nth(0).click()
     got = wait_for(lambda: "/backtest" in shown(pg))
     saved = json.loads(SETTINGS.read_text()).get("pages", {}) if SETTINGS.exists() else {}
     check("TC-PAGES-0011", got and shown(pg) == {"/backtest"} and saved.get("backtest") is True
-          and saved.get("crypto_lab") is False and saved.get("tv_alerts") is False,
+          and saved.get("crypto_lab") is False and "tv_alerts" not in saved,
           f"switch Backtest on → it appears in the nav at once and is saved ({saved})")
     pg.locator("nav a[href='#/backtest']").click()
     time.sleep(1.5)
@@ -120,21 +120,21 @@ with sync_playwright() as p:
 
     # TC-PAGES-0013 survives a restart (reload reads the saved file); switching off hides it again
     ctx, pg = open_app(browser, admin=True)
-    check("TC-PAGES-0013", shown(pg) == {"/backtest"}, "after a reload Backtest is still shown, the other two hidden")
-    set_pages({"backtest": False, "crypto_lab": True, "tv_alerts": True})
+    check("TC-PAGES-0013", shown(pg) == {"/backtest"}, "after a reload Backtest is still shown, Crypto Lab hidden")
+    set_pages({"backtest": False, "crypto_lab": True})
     ctx.close()
     ctx, pg = open_app(browser, admin=True)
-    check("TC-PAGES-0014", shown(pg) == {"/crypto-lab", "/tv-alerts"},
-          f"pages saved as Crypto Lab + TV Alerts on → exactly those two shown ({shown(pg)})")
+    check("TC-PAGES-0014", shown(pg) == {"/crypto-lab"},
+          f"pages saved as Crypto Lab on → exactly that one shown ({shown(pg)})")
     errs += pg._errors
     ctx.close()
 
-    # TC-PAGES-0015 non-admin: nothing shows even when all three are saved on
+    # TC-PAGES-0015 non-admin: nothing shows even when both are saved on
     # (CRYPTO_ADMIN_20261117: Crypto Lab is admin-only too, so no page is open to non-admins)
-    set_pages({"backtest": True, "crypto_lab": True, "tv_alerts": True})
+    set_pages({"backtest": True, "crypto_lab": True})
     ctx, pg = open_app(browser, admin=False)
     check("TC-PAGES-0015", shown(pg) == set(),
-          f"non-admin with all three saved on → none shown (all admin-only) ({nav_paths(pg)})")
+          f"non-admin with both saved on → none shown (all admin-only) ({nav_paths(pg)})")
     pg.goto(BASE + "#/settings")
     wait_for(lambda: pg.get_by_text("App Settings", exact=True).count() > 0)
     pg.get_by_text("App Settings", exact=True).first.click()
@@ -148,7 +148,7 @@ with sync_playwright() as p:
     errs += pg._errors
     ctx.close()
 
-    # TC-PAGES-0018 mobile tab bar: TV Alerts only when switched on
+    # TC-PAGES-0018 mobile tab bar: no TV Alerts / Levels tab, even with an old tv_alerts switch saved
     set_pages(None)
     ctx, pg = open_app(browser, admin=True, mobile=True)
     off = [a.get_attribute("href") for a in pg.locator("nav a").all()]
@@ -156,9 +156,9 @@ with sync_playwright() as p:
     set_pages({"tv_alerts": True})
     ctx, pg = open_app(browser, admin=True, mobile=True)
     on = [a.get_attribute("href") for a in pg.locator("nav a").all()]
-    check("TC-PAGES-0018", "#/tv-alerts" not in off and "#/tv-alerts" in on and on.index("#/levels") < on.index("#/settings")
-          and off.index("#/levels") < off.index("#/settings"),
-          f"mobile tab bar: TV Alerts hidden by default, shown when on; Levels stays before Settings ({off} / {on})")
+    check("TC-PAGES-0018", "#/settings" in off and "#/settings" in on
+          and not any(h in (off + on) for h in ("#/tv-alerts", "#/levels")),
+          f"mobile tab bar: no TV Alerts or Levels tab, even with an old tv_alerts switch saved ({off} / {on})")
     errs += pg._errors
     ctx.close()
 

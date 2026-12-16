@@ -40,43 +40,6 @@ export function fmtIcSl(v, mode) {
   return `SL${v}${mode === "pts" ? "p" : "%"}`;
 }
 
-// ── CBO_PARAMS_EXPORT_20260830 ── compact, DISTINGUISHING one-liner for a
-// CBO_V1 config. Every knob that can differ between two runs appears when it
-// is engaged; pure defaults are suppressed to keep the line scannable. This
-// lives in the SHARED module so RunComparison and BacktestQueue render the
-// same string (the four-formatter-copies debt: new formatting lands here).
-export function cboParamSummary(cfg) {
-  if (!cfg) return "—";
-  const p = [];
-  const trig = cfg.trigger_source === "tf_close" ? "5mC"
-    : cfg.trigger_source === "close" ? "1mC" : "wick";
-  p.push(`trig ${trig}`);
-  if (cfg.direction && cfg.direction !== "BOTH") p.push(cfg.direction);
-  if (cfg.leg_action === "SELL") p.push("SELL-opp");
-  if (cfg.option_premium) p.push(`prem ${cfg.option_premium.min}-${cfg.option_premium.max}`);
-  if (Number(cfg.timeframe_minutes) && Number(cfg.timeframe_minutes) !== 5) p.push(`tf${cfg.timeframe_minutes}`);
-  p.push(`tgt ${cfg.target_value}${cfg.target_mode === "pct" ? "%" : "₹"}`);
-  if (cfg.sl_prem_mode && cfg.sl_prem_mode !== "off") p.push(`slP ${cfg.sl_prem_value}${cfg.sl_prem_mode === "pct" ? "%" : "₹"}`);
-  if (Number(cfg.tp_fill_through_pts) > 0) p.push(`ε${cfg.tp_fill_through_pts}`);
-  if (cfg.vwap_filter?.enabled) p.push(`vwap${cfg.vwap_filter.invert ? "INV" : ""}≥${Number(cfg.vwap_filter.min_pts) || 0}`);
-  if (cfg.ema_gate?.enabled) p.push(`ema${cfg.ema_gate.period}/${cfg.ema_gate.slope_window}${cfg.ema_gate.invert ? "INV" : ""}≥${Number(cfg.ema_gate.min_slope) || 0}`);
-  if (cfg.atm_skew_filter?.enabled) p.push(`skew ${cfg.atm_skew_filter.parity_adjust ? "par" : "raw"}${cfg.atm_skew_filter.invert ? "INV" : ""}≥${Number(cfg.atm_skew_filter.min_diff_pts) || 0}`);
-  if (Number(cfg.breakout_buffer_pts) > 0) p.push(`buf${cfg.breakout_buffer_pts}`);
-  if (Number(cfg.min_ref_range_pts) > 0) p.push(`minRef${cfg.min_ref_range_pts}`);
-  if (cfg.require_full_ref) p.push("fullRef");
-  if (cfg.both_side_policy && cfg.both_side_policy !== "pessimistic") p.push(`amb:${cfg.both_side_policy}`);
-  if (Number(cfg.mtm_loss_cap) > 0) p.push(`mtmL${Math.round(cfg.mtm_loss_cap / 1000)}k`);
-  if (Number(cfg.mtm_profit_cap) > 0) p.push(`mtmP${Math.round(cfg.mtm_profit_cap / 1000)}k`);
-  if (cfg.mtm_include_open === false) p.push("mtm:realised");
-  if (Number(cfg.max_trades_per_day) > 0) p.push(`capD${cfg.max_trades_per_day}`);
-  if (Number(cfg.cooldown_minutes) > 0) p.push(`cd${cfg.cooldown_minutes}m`);
-  if (cfg.skip_expiry_day) p.push("noExp");
-  if (cfg.session_start && cfg.session_end) p.push(`${cfg.session_start}-${cfg.session_end}`);
-  if (cfg.eod_square_off) p.push(`eod ${cfg.eod_square_off}`);
-  if (Number(cfg.lots)) p.push(`${cfg.lots}L`);
-  return p.join(" · ");
-}
-
 // ── BRK_V1_UI_20260830 ── compact, DISTINGUISHING one-liner for a BRK_V1 config.
 // Defaults are suppressed so a sweep's cells read by what differs. Shared
 // so RunComparison, BacktestQueue and Backtest.jsx render the same string.
@@ -175,31 +138,6 @@ export function stfcParamSummary(cfg) {
   if (Number(cfg.lots) > 1) p.push(`${cfg.lots}L`);
   return p.join(" \u00b7 ");
 }
-// ── FVG_V1_20260916 ── compact one-liner for an FVG_V1 config, sealed
-// defaults suppressed. Shared by RunComparison, BacktestQueue and Backtest.jsx.
-export function fvgParamSummary(cfg) {
-  if (!cfg) return "\u2014";
-  const p = [];
-  if ((cfg.entry_mode || "fvg") !== "fvg") p.push(`CTRL:${cfg.entry_mode}`);
-  p.push(`FVG${cfg.trade_ifvg === false ? "" : "+I"}@${cfg.tf || 5}m disp${cfg.disp_atr}`);
-  if (Number(cfg.gap_min_atr) !== 0.15) p.push(`gap${cfg.gap_min_atr}`);
-  if (cfg.fib_gate) p.push("fib");
-  if ((cfg.direction || "CE") !== "CE") p.push(cfg.direction);
-  if (Number(cfg.strike_offset) !== 0) p.push(`ATM${Number(cfg.strike_offset) > 0 ? "+" : ""}${cfg.strike_offset}`);
-  if (Number(cfg.sl_min_pts) !== 15) p.push(`floor${cfg.sl_min_pts}`);
-  if ((cfg.sl_trigger || "close") !== "close") p.push(`trig ${cfg.sl_trigger}${(cfg.sl_fill || "low") !== "low" ? `@${cfg.sl_fill}` : ""}`);
-  p.push((cfg.tp_mode || "off") === "off" ? "TPoff" : `TP${cfg.tp_mode === "fib" ? "fib/" : ""}${cfg.tp_rr}R`);
-  if (Number(cfg.be_rr) > 0) p.push(`BE${cfg.be_rr}R`);
-  p.push(`hold${cfg.hold_max || 60}m`);
-  if ((cfg.entry_from || "09:30") !== "09:30" || (cfg.entry_until || "11:00") !== "11:00") p.push(`${cfg.entry_from || "09:30"}\u2013${cfg.entry_until || "11:00"}`);
-  if (Number(cfg.premium_max) > 0) p.push(`${cfg.premium_min || 0}\u2013${cfg.premium_max}`);
-  if (Number(cfg.max_trades_per_day) !== 1) p.push(`${Number(cfg.max_trades_per_day) > 0 ? cfg.max_trades_per_day : "\u221e"}/d`);
-  if (Number(cfg.dte_min) > 0 || (cfg.dte_max != null && Number(cfg.dte_max) < 99)) p.push(`dte${cfg.dte_min || 0}\u2013${cfg.dte_max}`);
-  if (cfg.eod_square_off && cfg.eod_square_off !== "15:20") p.push(`eod ${cfg.eod_square_off}`);
-  if (cfg.skip_expiry_day === false) p.push("expDays");
-  if (Number(cfg.lots) > 1) p.push(`${cfg.lots}L`);
-  return p.join(" \u00b7 ");
-}
 // ── EMC_V1_20261011 ── compact one-liner for an EMC_V1 config, spec defaults
 // suppressed. Shared by RunComparison, BacktestQueue and Backtest.jsx.
 export function emcParamSummary(cfg) {
@@ -233,4 +171,4 @@ export function emcParamSummary(cfg) {
   if (Number(cfg.lots) > 1) p.push(`${cfg.lots}L`);
   return p.join(" \u00b7 ");
 }
-export default { fmtIcSl, cboParamSummary, brkParamSummary, orvParamSummary, orbParamSummary, stfcParamSummary };
+export default { fmtIcSl, brkParamSummary, orvParamSummary, orbParamSummary, stfcParamSummary };

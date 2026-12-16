@@ -25,9 +25,9 @@
 import ast
 import re
 
-STRATEGY_DIRS = {"bb_options", "bb_v2", "brk", "emc", "gc", "ha_options", "ic", "lvb", "orb", "pst",
-                 "scalp_v3", "scalpv5", "tma", "tma2", "tsg", "tvx", "vet"}
-ENGINE_TO_BACKTEST = {"brk": "brk", "emc": "emc", "gc": "gc", "ic": "ic", "orb": "orb", "pst": "pst",
+STRATEGY_DIRS = {"bb_options", "bb_v2", "brk", "emc", "ha_options", "ic", "orb", "pst",   # STRAT_PRUNE_20261216: gc, lvb, tvx gone
+                 "scalp_v3", "scalpv5", "tma", "tma2", "tsg", "vet"}
+ENGINE_TO_BACKTEST = {"brk": "brk", "emc": "emc", "ic": "ic", "orb": "orb", "pst": "pst",
                       "scalpv5": "scalpv5", "tma": "tma", "tma2": "tma", "tsg": "tsg", "vet": "vet",
                       "ha_options": "ha", "bb_options": "bb"}
 FLEET_DIRS = ("backend/app/engine/ic/", "backend/app/engine/tma2/", "backend/app/engine/tma/",

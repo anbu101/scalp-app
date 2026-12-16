@@ -97,7 +97,7 @@ try:
     EQ = {"lot_comp_mode": "equity", "lot_comp_capital_per_lot": CPL, "lot_comp_max_lots": CAP,
           "lot_comp_step_months": 0, "lot_comp_add_lots": 0}
     varied = 0
-    for name in ["STFC_V1", "ORB_V1", "BRK_V1", "FVG_V1", "ORV_V1", "CBO_V1", "GC_V1", "VET_V1",
+    for name in ["STFC_V1", "ORB_V1", "BRK_V1", "ORV_V1", "VET_V1",   # ── STRAT_PRUNE_20261216 ── FVG/CBO/GC gone
                  "TMA_V2", "TMA_V1", "VAP_V1", "TSG_V1", "IC_V1", "HA_V1", "SCALP_V5", "SCALP_V1", "SCALP_V3"]:
         try:
             r = run_one(name, EQ)

@@ -46,7 +46,6 @@ STRATEGY_DISPLAY = {
     # ── EXS_REMOVE_20261208 ── EXS_V1 "Exodus" removed from the app (TD-169)
     "TSG_V1":    ("Time Strangle",  "Tigris"),
     "TSG_V2":    ("Time Strangle V2", "Tigris 2"),   # ── TSG_V2_20261216 ── mirror of displayNames.js
-    "GC_V1":     ("GC V1",          "Glacier"),
     "BB_V1":     ("BB V1",          "Bobbin"),
     "BB_V2":     ("BB V2",          "Baobab"),
     "HA_V1":     ("Heikin Ashi",    "Harbor"),
@@ -55,9 +54,8 @@ STRATEGY_DISPLAY = {
     "VET_V1":    ("VET V1",         "Velvet"),
     "ORB_V1":    ("ORB V1",         "Outrider"),   # ── ORB_V1 2026-09-03 ──
     "BRK_V1":    ("BRK V1",         "Breaker"),   # ── BRK_V1_LIVE_20260902 ──
-    "FVG_V1":    ("FVG V1",         "Fissure"),   # ── FVG_V1_20260916 ──
     "EMC_V1":    ("EMC V1",         "Ember"),     # ── EMC_V1_20261011 ──
-    "LVB_V1":    ("LVB V1",         "Tripwire"),  # ── LVB_V1_20261023 ── mirror of displayNames.js
+    # ── STRAT_PRUNE_20261216 ── GC_V1 "Glacier", FVG_V1 "Fissure", LVB_V1 "Tripwire" removed from the app
     "STFC_V1":   ("STFC V1",        "Sabre"),     # ── PF_PDF_CODENAME_20261015 ── mirror of displayNames.js
 }
 

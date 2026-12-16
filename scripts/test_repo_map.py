@@ -59,9 +59,9 @@ chk("TC-REPOMAP-0004", f"REPO_MAP.md stays within ~2,000 tokens ({len(text)} cha
 # 0005 codenames + sections
 names = dict(re.findall(r'^\s*([A-Z0-9_]+):\s*\{\s*real:\s*"[^"]*",\s*code:\s*"([^"]*)"',
                         open(os.path.join(ROOT, "frontend/src/strategies/displayNames.js"), encoding="utf-8").read(), re.M))
-want = ["IC_V2", "TMA_V2", "TSG_V1", "VET_V1", "EMC_V1", "LVB_V1"]
+want = ["IC_V2", "TMA_V2", "TSG_V1", "VET_V1", "EMC_V1"]   # ── STRAT_PRUNE_20261216 ── LVB_V1 gone
 miss = [s for s in want if f"**{names.get(s)} {s}**" not in text]
-chk("TC-REPOMAP-0005", "Icarus, Timberwolf, Tigris, Velvet, Ember, Tripwire each have a line under their codename",
+chk("TC-REPOMAP-0005", "Icarus, Timberwolf, Tigris, Velvet, Ember each have a line under their codename",
     not miss, miss)
 secs = ["## Strategies", "## Dual tree", "## Tests", "## Shared modules", "## Fences"]
 chk("TC-REPOMAP-0006", "all five sections are present", all(s in text for s in secs),

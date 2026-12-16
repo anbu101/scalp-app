@@ -28,7 +28,7 @@ CODENAMES = {
     "IC_V3": "Ionic",      # ── STRATEGY_LISTS_IC4_20261211 ── (DEF-152)
     "IC_V4": "Icefield",   # ── STRATEGY_LISTS_IC4_20261211 ── (DEF-152)
     "TSG_V1": "Tigris",
-    "GC_V1": "Glacier",
+    "TSG_V2": "Tigris 2",   # STRAT_PRUNE_20261216 (DEF-183): missing since v12.0.75
     "BB_V1": "Bobbin",
     "BB_V2": "Baobab",
     "HA_V1": "Harbor",
@@ -37,9 +37,7 @@ CODENAMES = {
     "VET_V1": "Velvet",
     "ORB_V1": "Outrider",
     "BRK_V1": "Breaker",
-    "FVG_V1": "Fissure",
     "EMC_V1": "Ember",
-    "LVB_V1": "Tripwire",
     "STFC_V1": "Sabre",
 }
 

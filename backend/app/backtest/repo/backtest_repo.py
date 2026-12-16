@@ -227,7 +227,7 @@ def persist_run(result: dict) -> str:
     cfg = result.get("config", {})
     trades = result.get("trades", [])
     # ── LOT_COMP_ECHO_20260930 ── runners that rebuild their echoed config
-    # from a whitelist (VET_V1, GC_V1, FVG_V1) drop lot_comp_*; restore the
+    # from a whitelist (VET_V1; GC_V1, FVG_V1 before STRAT_PRUNE_20261216) drop lot_comp_*; restore the
     # MISSING ones from the submitted config so the stored run, its tax stamp
     # and every page reading config_json see the compounding that actually
     # sized the trades. Runner-echoed values win.

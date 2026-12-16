@@ -348,13 +348,13 @@ def test_ks18_tsg_shape_not_flat_uses_verifier():
 
 
 # TC-EXEC-0253
-def test_ks19_gc_shape_flips():
-    KS.register_adapter("GC_V1", lambda: {"ok": True, "flattened_legs": 2},
+def test_ks19_legs_shape_flips():   # ── STRAT_PRUNE_20261216 ── was GC_V1 (removed); same result shape
+    KS.register_adapter("LEGS_PROBE", lambda: {"ok": True, "flattened_legs": 2},
                         verify=lambda: 0)
-    CFG["GC_V1"] = {"trade_execution_mode": "LIVE"}
-    res = KS.kill("GC_V1")
+    CFG["LEGS_PROBE"] = {"trade_execution_mode": "LIVE"}
+    res = KS.kill("LEGS_PROBE")
     assert res["ok"] is True and res["closed"] == 2
-    assert CFG["GC_V1"]["trade_execution_mode"] == "PAPER"
+    assert CFG["LEGS_PROBE"]["trade_execution_mode"] == "PAPER"
 
 
 # TC-EXEC-0254
@@ -398,5 +398,5 @@ def test_ks23_every_kill_strategy_has_a_verifier():
                if s not in KS._VERIFIERS and not s.endswith("_PROBE")
                and s not in ("SCALP_V4",)]
     assert missing == []
-    for sid in ("GC_V1", "LVB_V1"):                     # registered at boot
+    for sid in ("TSG_V1", "TSG_V2"):                    # registered at boot   ── STRAT_PRUNE_20261216 ── was GC_V1, LVB_V1
         assert sid in KS._VERIFIERS

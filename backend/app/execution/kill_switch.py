@@ -230,15 +230,6 @@ def _v_tsg2() -> int:   # ── TSG_V2_20261216 ──
     return len(core.open_ids()) if core is not None else 0
 
 
-def _v_lvb() -> int:
-    return len(getattr(_runtime_mgr("app.engine.lvb.lvb_runtime"), "pos", None) or {})
-
-
-def _v_gc() -> int:
-    m = _runtime_mgr("app.engine.gc.gc_runtime", "_manager")
-    return len(getattr(m, "position", None) or [])
-
-
 # Each returns the strategy's still-open live exposure from its OWN source of
 # truth, reading only. -1 = could not tell (treated as not flat).
 _VERIFIERS: Dict[str, Callable[[], int]] = {
@@ -259,8 +250,7 @@ _VERIFIERS: Dict[str, Callable[[], int]] = {
     "EMC_V1":   _v_pos("app.engine.emc.emc_runtime"),
     "TSG_V1":   _v_tsg,
     "TSG_V2":   _v_tsg2,   # ── TSG_V2_20261216 ──
-    "LVB_V1":   _v_lvb,
-    "GC_V1":    _v_gc,
+    # ── STRAT_PRUNE_20261216 ── LVB_V1 and GC_V1 verifiers gone with the strategies
 }
 
 
@@ -289,7 +279,7 @@ def _normalise(res) -> dict:
     if isinstance(closed, (list, tuple, set)):     # TSG_V1: ids closed
         closed = len(closed)
     if closed is None:
-        closed = res.get("flattened_legs")         # GC_V1
+        closed = res.get("flattened_legs")         # legacy {ok, flattened_legs} shape (GC_V1, removed)
     try:
         closed = int(closed or 0)
     except (TypeError, ValueError):
