@@ -18,6 +18,11 @@
 #   ack(id, note)       POST /api/v1/app/alerts/<id>/ack: the website's Acknowledge, recorded under the portal account
 # ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) view("day" | "health"): the Day summary (its analytics tabs wait up to
 #   CSV_TIMEOUT_S) and Health
+# ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) Support:
+#   view("support")         the Support menu (no key) or a machine's Support page (key, tab, s, opened)
+#   support_post(act, …)    POST /api/v1/app/support/<key>/<ask | save>: only the website's own form fields; a change
+#                           carries a fresh 6-digit code the user types each time — passed on once, never stored,
+#                           never logged. The portal's refusal (a wrong code, a wrong value) comes back as its words
 from __future__ import annotations
 
 import json
@@ -245,7 +250,11 @@ def view(name: str, params: Optional[Dict[str, Any]] = None, now: Optional[float
     if not s:
         return {"ok": False, "signed_in": False, "portal": PORTAL_WEB}
     params = params or {}
-    if name == "machine":
+    if name == "support":   # ── FLEET_APP_SUPPORT_20261216 ── the menu, or one machine's Support page
+        key = str(params.get("key") or "")[:64]
+        path = "/api/v1/app/support" + ("/" + urllib.parse.quote(key, safe="") if key else "")
+        q = _clean(SUPPORT_VIEW, params) if key else {}
+    elif name == "machine":
         key = str(params.get("key") or "")[:64]
         if not key:
             return {"ok": False, "signed_in": True, "username": s.get("username"), "portal": PORTAL_WEB,
@@ -278,3 +287,52 @@ def ack(event_id: Any, note: str = "") -> Dict[str, Any]:
     if out.get("ok"):
         _audit(f"{s.get('username')!r} acknowledged alert #{eid}")
     return out
+
+
+# ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) Support ───────────────────────────────────────────────────────────
+SUPPORT_VIEW = {"tab": str, "s": str, "opened": str}
+ASK_FIELDS = ("kind", "day", "show", "grep", "from", "to", "tail", "list", "errors", "strategy", "path", "value", "confirm")
+
+
+def _post_answer(s: Dict[str, Any], st: int, j: Dict[str, Any], now: float) -> Dict[str, Any]:
+    """_answer for a request: the portal's own reason when it refuses one (400 / 403 / 404), and whether the code
+    was the reason; a portal without the route says it needs its update."""
+    if st in (401, 0) or (st == 200 and j.get("ok")):
+        return _answer(s, st, j, now)
+    base = {"ok": False, "signed_in": True, "username": s.get("username"), "portal": PORTAL_WEB}
+    if st in (400, 403, 404, 405) and j.get("error"):
+        return {**base, "error": str(j["error"])[:600], "code_failed": bool(j.get("code_failed"))}
+    if st in (404, 405):
+        return {**base, "error": NOT_YET}
+    return {**base, "error": UNREACHABLE}
+
+
+def support_post(action: str, key: Any, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """A Support request (ask) or a strategy's Save (save) for one machine, under the signed-in portal account."""
+    s = _read()
+    if not s:
+        return {"ok": False, "signed_in": False, "portal": PORTAL_WEB}
+    body = body if isinstance(body, dict) else {}
+    key = str(key or "").strip()[:64]
+    base = {"ok": False, "signed_in": True, "username": s.get("username"), "portal": PORTAL_WEB}
+    if action not in ("ask", "save") or not key:
+        return {**base, "error": "unknown request"}
+    code = "".join(ch for ch in str(body.get("code") or "") if ch.isdigit())[:6]
+    if action == "ask":
+        out: Dict[str, Any] = {k: str(body[k])[:200] for k in ASK_FIELDS if body.get(k) not in (None, "", False)}
+        what = f"{out.get('kind', '?')}"
+    else:
+        fields = body.get("fields") if isinstance(body.get("fields"), dict) else {}
+        out = {"strategy": str(body.get("strategy") or "")[:20],
+               "fields": {str(p)[:80]: [str(v[0])[:4000], str(v[1])[:8]] for p, v in list(fields.items())[:400]
+                          if isinstance(v, (list, tuple)) and len(v) == 2 and v[0] is not None}}
+        if body.get("confirm") in (True, 1, "1", "on", "true"):
+            out["confirm"] = "1"
+        what = f"save {out['strategy']} ({len(out['fields'])} field{'s' if len(out['fields']) != 1 else ''})"
+    if code:
+        out["code"] = code
+    import urllib.parse
+    st, j = _call("POST", f"/api/v1/app/support/{urllib.parse.quote(key, safe='')}/{action}", out, token=s["token"])
+    ans = _post_answer(s, st, j, time.time())
+    _audit(f"{s.get('username')!r} support {what} on {key}: " + ("sent" if ans.get("ok") else f"refused ({st})"))
+    return ans

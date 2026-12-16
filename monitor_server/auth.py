@@ -11,6 +11,8 @@ RFC 6238, SHA-1, 30 s, ±1 step, a code is accepted once). stdlib only.
              only its sha256 is stored; 12 h idle, 7 days at most
   csrf       a per-session token in every form, checked on every POST
   roles      viewer (read + acknowledge) · admin (also pause/resume an install)
+  fresh code ── FLEET_APP_SUPPORT_20261216 ── each change from the Scalp app's Support page asks for a new code
+             (fresh_code: once only, wrong ones count toward the lockout above)
 """
 
 from __future__ import annotations
@@ -144,6 +146,38 @@ def login(username: str, password: str, code: str, ip: str, now: Optional[float]
                   (_th(token), u["username"], csrf, now, now, ip[:64]))
     store.audit(u["username"], "login", "", ip)
     return {"token": token, "csrf": csrf, "username": u["username"]}
+
+
+def fresh_code(username: str, code: str, ip: str, now: Optional[float] = None) -> bool:
+    """── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) a change made from the Support page in the Scalp app (a setting,
+    the trading switch, restart, update, roll-back) asks for a fresh 6-digit code from the account's own authenticator:
+    the app's backend answers any device on its Wi-Fi / tailnet, so the kept session alone must not change a machine.
+    The same rules as a sign-in: a code works once (the step is shared with login, and taken atomically, so two requests
+    cannot spend one code), and a wrong code counts toward the lockout (5 → the account waits 15 min; 30 from one IP in
+    an hour → that IP waits)."""
+    now = time.time() if now is None else now
+    if _ip_blocked(ip, now):
+        store.audit(username, "code_ip_blocked", "", ip)
+        return False
+    u = get_user(username)
+    if not u or u["disabled"] or u["locked_until"] > now:
+        store.audit(username, "code_failed", "account locked or disabled", ip)
+        return False
+    step = totp_step_ok(u["totp_secret"], code, int(u["last_totp_step"]), now)
+    if step is not None:
+        with store.conn() as c:
+            taken = c.execute("UPDATE users SET failed=0, last_totp_step=? WHERE username=? AND last_totp_step<?",
+                              (step, u["username"], step)).rowcount
+        if taken == 1:
+            return True
+    _ip_fails.setdefault(ip, []).append(now)
+    failed = int(u["failed"]) + 1
+    locked = now + LOCK_S if failed >= LOCK_AFTER else u["locked_until"]
+    with store.conn() as c:
+        c.execute("UPDATE users SET failed=?, locked_until=? WHERE username=?",
+                  (0 if failed >= LOCK_AFTER else failed, locked, u["username"]))
+    store.audit(u["username"], "code_failed", "a change from the Scalp app", ip)
+    return False
 
 
 def _th(token: str) -> str:

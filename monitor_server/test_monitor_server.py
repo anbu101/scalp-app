@@ -1988,7 +1988,7 @@ check("TC-MONSRV-0142 Support → Actions on a VPS: 'UPDATE THE APP' with the ru
       "v<Min App Ver> and restart' only when behind, 'Roll back'; a request carries only the confirm tick (the version is the "
       "app's Min App Ver, never the form's); viewers and read-only tokens are refused; a desktop app shows a note, no buttons",
       "UPDATE THE APP" in act142 and "Update to v999.0.0 and restart" in act142 and "Roll back to the previous version" in act142
-      and u142.status_code == 303 and u142.headers["location"].endswith("tab=actions")
+      and u142.status_code == 303 and u142.headers["location"].endswith("tab=actions#answers")   # ── ACTIONS_ANSWER_20261216 ──
       and rows142 and rows142[0]["args"] == {"confirm": True} and rows142[0]["summary"] == "update to Min App Ver (confirmed)"
       and b142.status_code == 303 and rowsb142 and rowsb142[0]["args"] == {}
       and rowsb142[0]["summary"] == "roll back to the previous version"
@@ -2004,6 +2004,23 @@ pg143 = admin.get("/machine/KEY-RAVI/support?tab=actions").text
 check("TC-MONSRV-0143 the machine's answer to an update shows on Support → Actions: 'update v12.0.78 → v12.0.79 asked', "
       "when the updater starts, and that the Fleet page shows the new version when it is back",
       "update v12.0.78 → <b>v12.0.79</b> asked" in pg143 and "the updater starts in 8 s" in pg143, pg143[-2000:])
+
+# ── ACTIONS_ANSWER_20261216 (DEF-193, in FLEET_APP_SUPPORT_20261216) a refused update showed nothing: its answer was drawn below the tokens and Telegram ──
+row173 = SUP.create("KEY-RAVI", "update", {}, "anbu")
+SUP.store_results("KEY-RAVI", [{"id": row173["id"], "ok": False, "ts": time.time(),
+                                "error": "refused: 5 LIVE leg(s) open on this machine; send confirm: true to update anyway"}])
+pg173 = admin.get("/machine/KEY-RAVI/support?tab=actions").text
+i_rst, i_ans = pg173.find("RESTART THE APP"), pg173.find('<div id="answers">')
+i_err = pg173.find("refused: 5 LIVE leg(s) open")
+i_tok, i_tg = pg173.find("YOUR SUPPORT TOKENS"), pg173.find("TELEGRAM COMMANDS")
+check("TC-MONSRV-0173 Support → Actions shows the machine's answer right under the Update and Restart buttons, above "
+      "the tokens and Telegram boxes (DEF-193: a refused update was drawn at the foot of the page and looked like nothing "
+      "happened); a refusal for want of the tick says to tick the box beside its button and press it again; a press "
+      "lands back on the answers",
+      0 < i_rst < i_ans < i_err < i_tok < i_tg
+      and "To go ahead anyway, tick the box beside its button and press it again." in pg173[i_ans:i_tok]
+      and pages.refusal_hint("set", "send confirm: true") == "" and pages.refusal_hint("restart", "LIVE legs open") == "",
+      (i_rst, i_ans, i_err, i_tok, i_tg))
 
 # ── SETTINGS_FRESH_20261216 (DEF-187) the Settings tab re-reads a stale answer: on open after 5 min, and when the
 # machine's report shows a mode the answer does not (VET / TMA2 set LIVE in the app); the date when not today ──

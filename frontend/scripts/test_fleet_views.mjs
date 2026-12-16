@@ -7,6 +7,9 @@
 // ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) TC-FLEETAPP-0029…0032: the Day summary (a day, a period, the analytics tabs)
 // and Health, drawn from what the Fleet Monitor's own functions answer (monitor_server/app_fleet.py, run here with python3)
 // and read against the website's own formats (pages.inr, day_analytics._pct / _x / _hold).
+// ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) TC-FLEETAPP-0035…0039: Support (the menu, the answers in the website's
+// words, Logs, Settings with its live rules and Save, Actions, Audit), every change behind a fresh code, drawn from what
+// the Fleet Monitor's own functions answer (app_fleet.support / support_home) and read against pages._support_result.
 //   node frontend/scripts/test_fleet_views.mjs
 // Needs frontend/node_modules (react, react-dom, react-router-dom, jsdom, esbuild).
 import { createRequire } from "module";
@@ -183,7 +186,7 @@ await tc("TC-FLEETAPP-0021", "Acknowledge sends the alert and the note, the row 
 });
 
 await tc("TC-FLEETAPP-0022", "A machine's page in the app: the five numbers rounded as the website (+₹6,090 / −₹4,792 / −₹123), "
-  + "open positions with prices and the entry day, notes, Kite, the unacknowledged count opens its Alerts, Support goes to the website", async () => {
+  + "open positions with prices and the entry day, notes, Kite, the unacknowledged count opens its Alerts (── FLEET_APP_SUPPORT_20261216 ── Support now opens the app's own: TC-FLEETAPP-0035)", async () => {
   acked = false;
   ROUTES = { "view/machine*": machineAnswer, "view/alerts*": alertsAnswer };
   const p = fresh("/fleet?v=alerts&days=7");
@@ -197,10 +200,8 @@ await tc("TC-FLEETAPP-0022", "A machine's page in the app: the five numbers roun
     "15 Dec 10:30:00", "Some marks are approximate or stale.", "entered <i>x</i>", "v12.0.82", "sent to Telegram"]) {
     ok(txt.includes(s), `"${s}" missing`);
   }
-  click(byText(p.el, "button", "Support ↗"));
-  ok(OPENED[0] === "https://portal.test/machine/KEY%2F1%20%3F/support", `Support opened ${OPENED[0]}`);
   click(byText(p.el, "button", "Open in browser ↗"));
-  ok(OPENED[1] === "https://portal.test/machine/KEY%2F1%20%3F", `Open in browser opened ${OPENED[1]}`);
+  ok(OPENED[0] === "https://portal.test/machine/KEY%2F1%20%3F", `Open in browser opened ${OPENED[0]}`);
   click(byText(p.el, "button", "2 unacknowledged"));
   await until(() => p.where() === "/fleet?v=alerts&device=KEY%2F1+%3F&unacked=1&days=7", `address ${p.where()}`);
   p.unmount();
@@ -447,6 +448,367 @@ await tc("TC-FLEETAPP-0032", "Health in the app: the nightly reports, newest fir
   await until(() => q.el.textContent.includes("No health report yet."), "the empty note");
   ok(CALLS.filter((c) => c.rel === "view/health").length === 1, "Health is read once");
   q.unmount();
+});
+
+// ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) Support ───────────────────────────────────────────────────────────
+const PY_SUP = String.raw`
+import sys, json, re, html
+sys.path.insert(0, ".")
+import app_fleet as A, pages, support_schema as SCH
+NOW = 1797397200.0
+u = {"username": "anbu", "role": "admin"}
+d = {"key": "KEY/1 ?", "label": "Ravi <b>", "support_on": 1, "last_seen": NOW - 3, "app_version": "12.0.79", "tier": "ADMIN"}
+d2 = {"key": "KEY-2", "label": "Anbu", "support_on": 0, "last_seen": NOW - 400, "app_version": "12.0.84", "tier": "PRO"}
+devs = [d, d2]
+def req(i, kind, summary, status="done", ok=True, data=None, error=None, by="anbu", via=None, ago=120, args=None):
+    r = {"id": f"r{i}", "kind": kind, "summary": summary, "status": status, "by": by, "via": via, "created": NOW - ago,
+         "args": args or {}, "result_at": None}
+    if status == "done":
+        r["result_at"] = NOW - ago + 6
+        r["result"] = {"ok": ok, "data": data, "error": error}
+    return r
+reqs = [req(1, "health", "health", status="pending", ago=4),
+        req(2, "health", "health", data={"version": "12.0.79", "uptime_s": 3600, "kite": {"ok": True, "user": "AB <b>"},
+                                          "last_errors": ["10:01 ERROR bad <b>", "Traceback (most recent call last)"]}),
+        req(3, "logs", "logs today · errors", data={"file": "2026-12-16.log", "matched": 3, "total_lines": 12345, "truncated": True,
+                                                     "lines": ["10:00 INFO ok <i>", "10:01 ERROR bad <b>", "10:02 [ERR] x"]}),
+        req(4, "logs", "list log days", data={"days": [{"file": "2026-12-16.log", "size_bytes": 1234567}, {"file": "backend.log", "size_bytes": 99}]}),
+        req(5, "set", "set VET_V1 quantity.lots = 3", data={"setting": "VET_V1.quantity.lots", "before": 2, "after": 3, "clamped": True, "backup": "vet.json.bak"}),
+        req(6, "restart", "restart the app", data={"boot_id": "b1", "exits_in_s": 2, "open_live_legs": 0, "supervised": "systemd"}, via="cli"),
+        req(7, "update", "update to Min App Ver", data={"requested": True, "from_version": "12.0.79", "to_version": "12.0.82", "starts_in_s": 8, "open_live_legs": 0}),
+        req(8, "rollback", "roll back to the previous version", ok=False,
+            error="refused: 5 LIVE leg(s) open on this machine; send confirm: true to roll back anyway"),
+        req(9, "update", "update to Min App Ver", ok=False,
+            error="refused: market hours (09:00–15:35 IST) — update restarts the app and its strategies; send confirm: true to do it anyway"),
+        req(10, "logs", "logs 2026-12-14", status="expired", ago=900),
+        req(11, "settings", "settings", data={"version": "12.0.79", "x": [1, "<b>"]}),
+        req(12, "set", "set global.trade_on = off", ok=False, error="unknown setting <b>")]
+strip = lambda h: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", h))).strip()
+out = {"answers": A.support(u, d, "health", reqs, [], NOW, devs),
+       "web": {r["id"]: strip(pages._support_result(r, NOW)) for r in reqs},
+       "home": A.support_home(u, devs, {"KEY/1 ?": reqs[1]}, NOW),
+       "viewer": A.support({"username": "v", "role": "viewer"}, d, "health", [], [], NOW, devs)}
+logs = [req(20, "logs", "logs 2026-12-15 · grep GTT", data={"file": "2026-12-15.log", "matched": 0, "total_lines": 10, "lines": []},
+            args={"day": "2026-12-15", "errors": True, "grep": "GTT", "tail": 1000})]
+out["logs"] = A.support(u, d, "logs", logs, [], NOW, devs)
+modes = ["OFF", "PAPER", "LIVE", "PAPER_LIVE"]
+cfgs = {sid: {"trade_execution_mode": "PAPER"} for sid in SCH.SCHEMA}
+cfgs["VET_V1"] = {"trade_execution_mode": "PAPER", "quantity": {"lots": 2}, "flip_guard_enabled": False, "flip_guard_start": "09:20"}
+cfgs["IC_V2"] = {"trade_execution_mode": "OFF", "exit_mode": "NEXT_OPEN"}
+cfgs["SCALP_V1"] = {"trade_execution_mode": "OFF"}
+cfgs["TSG_V2"] = {"trade_execution_mode": "PAPER", "legs": [{"id": "L1", "action": "SELL", "opt_type": "CE", "premium_max": 12.5},
+                                                              {"id": "L2", "action": "BUY", "opt_type": "PE"}]}
+licensed = [s for s in SCH.SCHEMA if s != "HA_V1"]
+sdata = {"version": "12.0.84", "ui_level": "admin", "global_config": {"trade_on": True}, "mode_values": modes,
+         "mode_key": "trade_execution_mode", "strategies": cfgs, "entitlements": {"strategies": licensed, "max_lots": 5},
+         "app_settings": {"ui": {"show_fleet": True}}}
+sreq = {"id": "s1", "kind": "settings", "summary": "settings", "status": "done", "by": "anbu", "created": NOW - 60, "result_at": NOW - 55,
+        "result": {"ok": True, "data": sdata}}
+setres = [req(30, "set", "set VET_V1 quantity.lots = 3", data={"setting": "VET_V1.quantity.lots", "before": 2, "after": 3})]
+out["settings"] = {sid: A.support(u, d, "settings", [], [], NOW, devs, sreq, setres, False, sid) for sid in licensed}
+out["settings_default"] = A.support(u, d, "settings", [], [], NOW, devs, sreq, setres, False, None)
+out["settings_pending"] = A.support(u, d, "settings", [], [], NOW, devs, {"id": "s0", "kind": "settings", "status": "pending",
+                                    "created": NOW - 4, "by": "anbu", "summary": "settings"}, None, False, None)
+acts = [reqs[8], reqs[5]]
+out["actions"] = A.support(u, d, "actions", acts, [], NOW, devs, min_version="12.0.90", is_vps=True)
+out["desktop"] = A.support(u, d, "actions", [], [], NOW, devs, min_version="12.0.90", is_vps=False)
+out["audit"] = A.support(u, d, "audit", [], [{"ts": NOW - 100, "username": "anbu", "action": "support_ask",
+                                              "detail": "KEY/1 ? restart the app <b> (from the Scalp app)"},
+                                             {"ts": NOW - 90, "username": "anbu", "action": "support_result", "detail": "KEY/1 ? restart → ok"}], NOW, devs)
+print(json.dumps(out))
+`;
+const SX = (() => {
+  const r = spawnSync("python3", ["-I", "-B", "-c", PY_SUP], { cwd: path.join(here, "..", "..", "monitor_server"), encoding: "utf8", maxBuffer: 64 << 20 });
+  if (r.status !== 0) throw new Error(`the portal's functions did not run: ${(r.stderr || r.error || "").toString().slice(0, 600)}`);
+  return JSON.parse(r.stdout);
+})();
+const norm = (t) => t.replace(/\s+/g, " ").trim();
+const supKey = encodeURIComponent("KEY/1 ?");
+let SUP_VIEW = null;
+let ASKED = [];
+const supRoutes = (extra = {}) => ({
+  "view/support*": (rel) => {
+    const q = new URLSearchParams(rel.split("?")[1] || "");
+    if (!q.get("key")) return wrap(SX.home);
+    return wrap(typeof SUP_VIEW === "function" ? SUP_VIEW(q) : SUP_VIEW);
+  },
+  "support/ask": (rel, opts) => {
+    const b = JSON.parse(opts.body);
+    ASKED.push(b);
+    if (["set", "restart", "update", "rollback"].includes(b.kind) && b.code !== "654321") {
+      return { ok: false, signed_in: true, code_failed: true, error: "That code did not work: type the code your authenticator app shows now." };
+    }
+    return { ok: true, signed_in: true, data: { ok: true, id: "n1", summary: b.kind } };
+  },
+  "support/save": (rel, opts) => {
+    const b = JSON.parse(opts.body);
+    ASKED.push(b);
+    if (b.code !== "654321") return { ok: false, signed_in: true, code_failed: true, error: "That code did not work: type the code your authenticator app shows now." };
+    return { ok: true, signed_in: true, data: { ok: true, made: Object.keys(b.fields) } };
+  },
+  ...extra,
+});
+async function typeCode(p, code) {
+  const inp = await until(() => p.el.querySelector('[data-testid="sup-code-input"]'), "the code prompt");
+  typeInto(inp, code);
+  click(p.el.querySelector('[data-testid="sup-code-send"]'));
+}
+
+await tc("TC-FLEETAPP-0035", "Support in the app: the menu lists every machine (version, seen, remote support ON / OFF, last request), "
+  + "machine texts plain; a machine opens its Support page; the Fleet tabs carry Support in the website's place; a machine's page "
+  + "opens the app's Support (no longer the website); Open in browser opens the website's Support", async () => {
+  ROUTES = supRoutes();
+  const p = fresh("/fleet?v=support");
+  await until(() => p.el.querySelector('[data-testid="sup-home"]'), "the menu");
+  const t = norm(p.el.querySelector('[data-testid="sup-home"]').textContent);
+  ok(t.includes("Ravi <b>") && t.includes("v12.0.79") && t.includes("3 s ago") && t.includes("ON") && t.includes("OFF")
+    && t.includes("✓ health · 10:28:06 IST · anbu") && !p.el.querySelector("b b"), `menu: ${t.slice(0, 300)}`);
+  const tabs = [...p.el.querySelectorAll('[data-testid="fleet-tabs"] [role=tab]')].map((b) => b.textContent.trim());
+  ok(tabs.join("|") === "Dashboard|Alerts|Trades|Timeline|Day summary|Support|Health", `tabs ${tabs}`);
+  ok(p.el.querySelector('[data-testid="fleet-tabs"] [aria-selected="true"]').textContent.trim() === "Support", "Support tab on");
+  click(byText(p.el, "button", "Open in browser ↗"));
+  ok(OPENED[0] === "https://portal.test/support", `opened ${OPENED[0]}`);
+  SUP_VIEW = SX.answers;
+  click(byText(p.el, "button", "Ravi <b>"));
+  await until(() => p.where() === "/fleet?v=support&key=KEY%2F1+%3F", `address ${p.where()}`);
+  await until(() => p.el.querySelector('[data-testid="sup-title"]'), "the machine's Support page");
+  ok(norm(p.el.querySelector('[data-testid="sup-title"]').textContent) === "Support · Ravi <b>", "title");
+  p.unmount();
+  ROUTES = { "view/machine*": machineAnswer, ...supRoutes() };
+  const q = fresh(`/fleet?v=machine&key=${supKey}`);
+  await until(() => q.el.querySelector('[data-testid="fleet-machine-title"]'), "the machine page");
+  click(byText(q.el, "button", "Support →"));
+  await until(() => q.where() === "/fleet?v=support&key=KEY%2F1+%3F", `address ${q.where()}`);
+  ok(OPENED.length === 0, "nothing opened in the browser");
+  q.unmount();
+});
+
+await tc("TC-FLEETAPP-0036", "Every answer reads as the website's (pages._support_result, word for word: health, a log with its error "
+  + "lines in red, log days, a setting, restart, update, a refusal with how to go ahead, waiting, expired); Run health check asks "
+  + "at once with no code; a viewer gets the Health tab only", async () => {
+  ROUTES = supRoutes();
+  SUP_VIEW = SX.answers;
+  ASKED = [];
+  const p = fresh(`/fleet?v=support&key=${supKey}`);
+  await until(() => p.el.querySelectorAll("[data-req]").length === 12, "twelve answers");
+  const bad = [];
+  for (const [id, web] of Object.entries(SX.web)) {
+    const el = p.el.querySelector(`[data-req="${id}"]`);
+    if (!el || norm(el.textContent) !== web) bad.push(`${id}: app «${el ? norm(el.textContent).slice(0, 160) : "missing"}» web «${web.slice(0, 160)}»`);
+  }
+  ok(!bad.length, bad.join(" || "));
+  const red = [...p.el.querySelectorAll('[data-testid="sup-log"] b')].map((b) => b.textContent.trim());
+  ok(red.join("|") === "10:01 ERROR bad <b>|10:02 [ERR] x", `red lines ${red}`);
+  ok(p.el.querySelector('[data-req="r8"]').textContent.includes("To go ahead anyway, tick the box beside its button and press it again."), "the hint");
+  ok(p.el.querySelector('[data-testid="sup-earlier"] summary').textContent.trim() === "Earlier requests (11)", "earlier folded");
+  click(p.el.querySelector('[data-testid="sup-run-health"]'));
+  await until(() => ASKED.length === 1, "the health request");
+  ok(JSON.stringify(ASKED[0]) === JSON.stringify({ key: "KEY/1 ?", kind: "health" }) && !p.el.querySelector('[data-testid="sup-code"]'),
+    `asked ${JSON.stringify(ASKED)}`);
+  p.unmount();
+  SUP_VIEW = SX.viewer;
+  const v = fresh(`/fleet?v=support&key=${supKey}&tab=logs`);
+  await until(() => v.el.querySelector('[data-testid="sup-tabs"]'), "the viewer's page");
+  const vt = [...v.el.querySelectorAll('[data-testid="sup-tabs"] [role=tab]')].map((b) => b.textContent.trim());
+  ok(vt.join("|") === "Health" && v.el.querySelector('[data-testid="sup-run-health"]'), `viewer tabs ${vt}`);
+  v.unmount();
+});
+
+await tc("TC-FLEETAPP-0037", "Logs: the quick buttons ask with the website's fields, the form starts from the last read (day, errors "
+  + "only, containing, lines) and Read log sends it; a read needs no code; the page reads the machine again within seconds while an "
+  + "answer is awaited", async () => {
+  ROUTES = supRoutes();
+  SUP_VIEW = SX.logs;
+  ASKED = [];
+  const p = fresh(`/fleet?v=support&key=${supKey}&tab=logs`);
+  const form = await until(() => p.el.querySelector('[data-testid="sup-logs-form"]'), "the log form");
+  const sels = form.querySelectorAll("select");
+  ok(sels[0].value === "2026-12-15" && sels[1].value === "errors" && form.querySelector("input:not([type])").value === "GTT"
+    && sels[2].value === "1000", `form ${[...sels].map((x) => x.value)}`);
+  ok([...sels[0].options].map((o) => o.textContent).slice(0, 3).join("|") === "Today|Yesterday|Mon 14 Dec", "days");
+  for (const b of ["Errors today", "Last 400 lines today", "Market open 09:15–09:30", "Errors yesterday", "List log days"]) click(byText(form, "button", b));
+  await until(() => ASKED.length === 5, "five quick reads");
+  typeInto(form.querySelector("input:not([type])"), "order 2512");
+  click(form.querySelector('[data-testid="sup-read-log"]'));
+  await until(() => ASKED.length === 6, "the form's read");
+  const want = [{ kind: "logs", show: "errors" }, { kind: "logs", tail: "400" }, { kind: "logs", from: "09:15", to: "09:30" },
+    { kind: "logs", day: "yesterday", show: "errors" }, { kind: "logs", list: "1" },
+    { kind: "logs", day: "2026-12-15", show: "errors", grep: "order 2512", from: "", to: "", tail: "1000" }].map((x) => JSON.stringify({ key: "KEY/1 ?", ...x }));
+  ok(ASKED.map((x) => JSON.stringify(x)).join("\n") === want.join("\n"), `asked ${JSON.stringify(ASKED)}`);
+  ok(!p.el.querySelector('[data-testid="sup-code"]') && ASKED.every((x) => !("code" in x)), "no code for a read");
+  p.unmount();
+});
+
+await tc("TC-FLEETAPP-0038", "Settings: waiting for the read says so; the global switch, the rail (shown, then Others), every "
+  + "strategy's controls start at the portal's values; the website's rules show, hide and disable fields live; Save with nothing "
+  + "changed sends nothing; a change asks for a code, a wrong code keeps the prompt with the portal's words, the right one sends only "
+  + "the changed fields with their types and the LIVE tick; the trading switch asks for a code too; a narrow window picks the "
+  + "strategy from one drop-down", async () => {
+  ROUTES = supRoutes();
+  SUP_VIEW = SX.settings_pending;
+  const w = fresh(`/fleet?v=support&key=${supKey}&tab=settings`);
+  await until(() => w.el.querySelector('[data-testid="sup-settings-pending"]'), "waiting");
+  ok(norm(w.el.querySelector('[data-testid="sup-settings-pending"]').textContent).startsWith("⏳ Reading the settings from the machine… (asked 4 s ago"), "pending text");
+  ok(CALLS.some((c) => c.rel.includes("view/support?") && c.rel.endsWith("&opened=1")), "the first read says opened");
+  w.unmount();
+  // every strategy's form starts at the portal's values
+  const bad = [];
+  let n38 = 0, n38hidden = 0;
+  for (const [sid, view] of Object.entries(SX.settings)) {
+    SUP_VIEW = view;
+    const p = fresh(`/fleet?v=support&key=${supKey}&tab=settings&s=${sid}`);
+    const form = await until(() => p.el.querySelector('[data-testid="sup-strategy"]'), `${sid}'s form`);
+    const conditional = new Set();   // fields drawn only while their rule holds (the website draws them hidden)
+    for (const gr of view.settings.strategy.groups) {
+      for (const it of gr.items) {
+        if (it.kind === "field" && (gr.when || it.when)) (it.ctls || []).forEach((c) => conditional.add(c.path));
+        if (it.kind === "grid" && gr.when) it.rows.forEach((r) => r.cells.forEach((c) => { conditional.add(c.path); if (c.unit) conditional.add(c.unit.path); }));
+      }
+    }
+    for (const [path, [raw]] of Object.entries(view.settings.strategy.values)) {
+      const el = [...form.querySelectorAll("[aria-label]")].find((e) => e.getAttribute("aria-label") === path);
+      if (!el) { if (!conditional.has(path)) bad.push(`${sid} ${path}: no control`); else n38hidden++; continue; }
+      n38++;
+      if (el.getAttribute("role") === "radiogroup") {          // mode / seg: the picked button is the value's
+        const on = [...el.querySelectorAll("[role=radio]")].filter((b) => b.getAttribute("aria-checked") === "true");
+        const opts = view.settings.strategy.groups.flatMap((gr) => gr.items).flatMap((it) => it.ctls || []).find((c) => c.path === path);
+        const vals = (opts?.options || []).map((o) => String(Array.isArray(o) ? o[0] : o));
+        if (vals.includes(raw) ? on.length !== 1 : on.length !== 0) bad.push(`${sid} ${path}: ${on.length} picked for ${raw}`);
+      } else if (el.type === "checkbox") {
+        if ((el.checked ? "true" : "false") !== raw) bad.push(`${sid} ${path}: ${el.checked} ≠ ${raw}`);
+      } else if (el.tagName === "SELECT") {
+        if ([...el.options].some((o) => o.value === raw) && el.value !== raw) bad.push(`${sid} ${path}: ${el.value} ≠ ${raw}`);
+      } else if (el.value !== raw) bad.push(`${sid} ${path}: ${el.value} ≠ ${raw}`);
+    }
+    p.unmount();
+  }
+  ok(!bad.length && n38 > 250, `${n38} controls (${n38hidden} hidden by their rule): ${bad.slice(0, 8).join(" | ")}`);
+
+  SUP_VIEW = (q) => SX.settings[q.get("s")] || SX.settings_default;
+  ASKED = [];
+  const p = fresh(`/fleet?v=support&key=${supKey}&tab=settings`);
+  await until(() => p.el.querySelector('[data-testid="sup-strategy"]'), "the default strategy");
+  const g = norm(p.el.querySelector('[data-testid="sup-global"]').textContent);
+  ok(g.includes("as of 10:29:05 IST · v12.0.84 · admin user") && g.includes("Trading switch: ON") && g.includes("Turn off"), `global ${g}`);
+  const railSids = [...p.el.querySelectorAll('[data-testid="sup-rail"] [data-sid]')].map((b) => b.getAttribute("data-sid"));
+  const want = SX.settings_default.settings.rail;
+  ok(railSids.join() === [...want.filter((r) => !r.other), ...want.filter((r) => r.other)].map((r) => r.sid).join()
+    && norm(p.el.querySelector('[data-testid="sup-rail"] details summary').textContent) === "Others · 2 switched off", `rail ${railSids}`);
+  ok(p.el.querySelector('[data-testid="sup-changes"] [data-req="r30"]').textContent.includes("VET_V1.quantity.lots: 2 → 3"), "the change on top");
+  ok(p.el.textContent.includes("1 other strategy file on the machine is not in this licence and is not shown: HA_V1."), "hidden note");
+  ok(p.el.querySelector('[data-testid="sup-machine-box"]').textContent.includes("App settings (1)"), "machine box");
+  click(p.el.querySelector('[data-sid="VET_V1"]'));
+  await until(() => p.where().endsWith("&tab=settings&s=VET_V1"), `address ${p.where()}`);
+  const form = await until(() => (p.el.querySelector('[data-testid="sup-strategy"]')?.textContent.includes("VET_V1") ? p.el.querySelector('[data-testid="sup-strategy"]') : null), "VET's form");
+  const fg = () => form.querySelector('[aria-label="flip_guard_start"]');
+  ok(fg().disabled === true, "flip guard times off while the guard is off");
+  typeInto(form.querySelector('[aria-label="flip_guard_enabled"]'), "true");
+  await until(() => fg().disabled === false, "the guard on enables its times");
+  typeInto(form.querySelector('[aria-label="flip_guard_enabled"]'), "false");
+  await until(() => fg().disabled === true, "and off again");
+  click(form.querySelector('[data-testid="sup-save"]'));
+  await until(() => form.textContent.includes("Nothing changed."), "nothing changed");
+  ok(ASKED.length === 0 && !p.el.querySelector('[data-testid="sup-code"]'), "nothing sent");
+  typeInto(form.querySelector('[aria-label="quantity.lots"]'), "4");
+  click(byText(form, "[role=radio]", "🟢 Live"));
+  click(form.querySelector('[data-testid="sup-confirm-live"]'));
+  await until(() => form.querySelector('[data-testid="sup-changed"]')?.textContent === "2 changed", "two changed");
+  click(form.querySelector('[data-testid="sup-save"]'));
+  await until(() => p.el.querySelector('[data-testid="sup-code"]'), "the code prompt");
+  const pr = norm(p.el.querySelector('[data-testid="sup-code"]').textContent);
+  ok(pr.includes("Save 2 changes to") && pr.includes("on Ravi <b>") && pr.includes("trade_execution_mode: PAPER → LIVE")
+    && pr.includes("quantity.lots: 2 → 4"), `prompt ${pr}`);
+  await typeCode(p, "111 111");
+  await until(() => p.el.querySelector('[data-testid="sup-code-error"]'), "the wrong-code line");
+  ok(p.el.querySelector('[data-testid="sup-code-error"]').textContent.startsWith("That code did not work")
+    && p.el.querySelector('[data-testid="sup-code-input"]').value === "", "wrong code stays open, emptied");
+  await typeCode(p, "654 321");
+  await until(() => !p.el.querySelector('[data-testid="sup-code"]'), "the prompt closes");
+  const saves = ASKED.filter((x) => "fields" in x);
+  ok(saves.length === 2 && JSON.stringify(saves[1]) === JSON.stringify({ key: "KEY/1 ?", strategy: "VET_V1",
+    fields: { trade_execution_mode: ["LIVE", "str"], "quantity.lots": ["4", "int"] }, confirm: true, code: "654321" }),
+  `save ${JSON.stringify(saves)}`);
+  await until(() => p.el.querySelector('[data-testid="sup-note"]'), "the note");
+  ok(norm(p.el.querySelector('[data-testid="sup-note"]').textContent).startsWith("✓ Sent 2 changes"), "sent note");
+  ok(CALLS.filter((c) => c.method === "GET").every((c) => !c.rel.includes("654321") && !c.rel.includes("111111")), "the code never in a read");
+  ASKED = [];
+  click(p.el.querySelector('[data-testid="sup-trade-switch"]'));
+  await typeCode(p, "654321");
+  await until(() => ASKED.length === 1, "the switch");
+  ok(JSON.stringify(ASKED[0]) === JSON.stringify({ key: "KEY/1 ?", kind: "set", path: "global.trade_on", value: "off", code: "654321" }),
+    `switch ${JSON.stringify(ASKED)}`);
+  p.unmount();
+  // IC_V2: the exit mode shows its own fields
+  SUP_VIEW = SX.settings.IC_V2;
+  const ic = fresh(`/fleet?v=support&key=${supKey}&tab=settings&s=IC_V2`);
+  const icf = await until(() => ic.el.querySelector('[data-testid="sup-strategy"]'), "IC_V2's form");
+  const shown = (label) => !!icf.querySelector(`[data-field="${label}"]`);
+  ok(shown("Next-Open Close") && !shown("Exit Time"), "next-open fields first");
+  const em = icf.querySelector('[aria-label="exit_mode"]');
+  const other = em.tagName === "SELECT" ? [...em.options].find((o) => o.value !== "NEXT_OPEN").value : null;
+  if (em.tagName === "SELECT") typeInto(em, other);
+  else click([...em.querySelectorAll("[role=radio]")].find((b) => b.getAttribute("aria-checked") !== "true"));
+  await until(() => shown("Exit Time") && !shown("Next-Open Close"), "another exit mode shows Exit Time");
+  ic.unmount();
+  // a narrow window: the rail is one drop-down (Others grouped), the form stays in view
+  SUP_VIEW = (q) => SX.settings[q.get("s")] || SX.settings_default;
+  const nw = fresh(`/fleet?v=support&key=${supKey}&tab=settings`, 800);
+  const rs = await until(() => nw.el.querySelector('[data-testid="sup-rail-select"]'), "the strategy drop-down");
+  ok(!nw.el.querySelector('[data-testid="sup-rail"]') && rs.querySelector("optgroup").label === "Others · 2 switched off"
+    && rs.value === SX.settings_default.settings.pick, `drop-down ${rs.value}`);
+  typeInto(rs, "TSG_V2");
+  await until(() => nw.where().endsWith("&tab=settings&s=TSG_V2"), `address ${nw.where()}`);
+  nw.unmount();
+});
+
+await tc("TC-FLEETAPP-0039", "Actions: Update / Roll back / Restart each ask for a code and send the tick only when ticked; the "
+  + "machine's answer sits right under the buttons with how to go ahead (DEF-193); a desktop app gets the note and no buttons; Audit "
+  + "lists who did what, plain text", async () => {
+  ROUTES = supRoutes();
+  SUP_VIEW = SX.actions;
+  ASKED = [];
+  const p = fresh(`/fleet?v=support&key=${supKey}&tab=actions`);
+  await until(() => p.el.querySelector('[data-testid="sup-update"]'), "Actions");
+  const u = norm(p.el.querySelector('[data-testid="sup-update"]').textContent);
+  ok(u.includes("runs v12.0.79 · Min App Ver v12.0.90 · update available") && u.includes("Update to v12.0.90 and restart"), `update ${u}`);
+  const all = p.el.innerHTML;
+  ok(all.indexOf("sup-restart-btn") < all.indexOf('data-testid="sup-results"')
+    && p.el.querySelector('[data-testid="sup-results"] [data-req="r9"]').textContent.includes("tick the box beside its button"), "answers under the buttons");
+  click(p.el.querySelector('[data-testid="sup-update-btn"]'));
+  await until(() => p.el.querySelector('[data-testid="sup-code"]'), "update prompt");
+  ok(norm(p.el.querySelector('[data-testid="sup-code"]').textContent).includes("Update Ravi <b> to v12.0.90 and restart"), "update title");
+  await typeCode(p, "654321");
+  await until(() => ASKED.length === 1 && !p.el.querySelector('[data-testid="sup-code"]'), "update sent");
+  click(p.el.querySelector('[data-testid="sup-tick-rollback"]'));
+  click(p.el.querySelector('[data-testid="sup-rollback-btn"]'));
+  await typeCode(p, "654321");
+  await until(() => ASKED.length === 2 && !p.el.querySelector('[data-testid="sup-code"]'), "rollback sent");
+  click(p.el.querySelector('[data-testid="sup-tick-restart"]'));
+  click(p.el.querySelector('[data-testid="sup-restart-btn"]'));
+  const cancel = await until(() => byText(p.el, '[data-testid="sup-code"] button', "Cancel"), "restart prompt");
+  click(cancel);
+  await until(() => !p.el.querySelector('[data-testid="sup-code"]'), "cancelled");
+  click(p.el.querySelector('[data-testid="sup-restart-btn"]'));
+  await typeCode(p, "654321");
+  await until(() => ASKED.length === 3, "restart sent");
+  const k = "KEY/1 ?";
+  ok(JSON.stringify(ASKED) === JSON.stringify([{ key: k, kind: "update", code: "654321" }, { key: k, kind: "rollback", confirm: "1", code: "654321" },
+    { key: k, kind: "restart", confirm: "1", code: "654321" }]), `asked ${JSON.stringify(ASKED)}`);
+  ok(!p.el.querySelector('[data-testid="sup-tick-rollback"]').checked, "a tick clears once sent");
+  p.unmount();
+  SUP_VIEW = SX.desktop;
+  const dk = fresh(`/fleet?v=support&key=${supKey}&tab=actions`);
+  await until(() => dk.el.querySelector('[data-testid="sup-update"]'), "desktop");
+  ok(dk.el.querySelector('[data-testid="sup-update"]').textContent.includes("This machine runs the desktop app (v12.0.79)")
+    && !dk.el.querySelector('[data-testid="sup-update-btn"]') && !dk.el.querySelector('[data-testid="sup-rollback-btn"]'), "desktop note");
+  dk.unmount();
+  SUP_VIEW = SX.audit;
+  const au = fresh(`/fleet?v=support&key=${supKey}&tab=audit`);
+  await until(() => au.el.querySelector('[data-testid="sup-audit"]'), "audit");
+  const at = norm(au.el.querySelector('[data-testid="sup-audit"]').textContent);
+  ok(at.includes("Ravi <b> · who did what") && at.includes("16 Dec 10:28:20anbuaskedrestart the app <b> (from the Scalp app)")
+    && at.includes("answeredrestart → ok"), `audit ${at}`);
+  au.unmount();
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

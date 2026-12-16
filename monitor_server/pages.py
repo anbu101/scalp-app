@@ -792,6 +792,15 @@ def _state_mark(r: Dict[str, Any]) -> str:
     return "✓" if (r.get("result") or {}).get("ok") else "✗"
 
 
+def refusal_hint(kind: Any, error: Any) -> str:
+    """── ACTIONS_ANSWER_20261216 ── (DEF-193, shipped in FLEET_APP_SUPPORT_20261216) a restart / update / roll-back the machine refused for want of the
+    confirmation (LIVE legs open, market hours) says how to go ahead: the machine's words ("send confirm: true") are
+    written for the scalp-support command."""
+    if kind in ("restart", "update", "rollback") and "confirm" in str(error or ""):
+        return "To go ahead anyway, tick the box beside its button and press it again."
+    return ""
+
+
 def _support_result(r: Dict[str, Any], now: float) -> str:
     st = r.get("status")
     who = f'{e(r["by"])}{" via Claude / CLI" if r.get("via") == "cli" else ""}'
@@ -804,7 +813,9 @@ def _support_result(r: Dict[str, Any], now: float) -> str:
     res = r.get("result") or {}
     head = f'<div class="rhead"><b>{e(r["summary"])}</b><span class="muted"> · {hms(r.get("result_at"))} IST · by {who}</span></div>'
     if not res.get("ok"):
-        return f'<div class="rbox">{head}<div class="warnbox bad">✗ {e(res.get("error") or "failed")}</div></div>'
+        hint = refusal_hint(r.get("kind"), res.get("error"))   # ── ACTIONS_ANSWER_20261216 ── (DEF-193)
+        return (f'<div class="rbox">{head}<div class="warnbox bad">✗ {e(res.get("error") or "failed")}'
+                + (f'<div class="muted small">{e(hint)}</div>' if hint else "") + '</div></div>')
     d = res.get("data") or {}
     k = r["kind"]
     if k == "logs":
@@ -1334,12 +1345,12 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
     elif tab == "settings":
         results = _settings_view(key, csrf, act, sreq, setres, now, refreshing, pick)   # ── SUPPORT_RAIL_20261215 ──
     elif tab == "actions":
-        form = (f'<div class="box"><h4>RESTART THE APP</h4><div class="pad"><form class="filters keep" method="post" action="{act}">{csrf}'
-                '<input type="hidden" name="kind" value="restart">'
-                '<label class="chk"><input type="checkbox" name="confirm" value="1"> also if LIVE positions are open</label>'
-                '<button class="danger">Restart the app</button></form>'
-                '<p class="muted small">systemd restarts it on a VPS; the relauncher on a laptop. Refused while a LIVE leg is open unless confirmed.</p></div></div>'
-                f'<details class="hist" data-k="bypath"><summary>Change any allow-listed setting by path (the Settings tab is the easy way)</summary>'
+        restart_box = (f'<div class="box"><h4>RESTART THE APP</h4><div class="pad"><form class="filters keep" method="post" action="{act}">{csrf}'
+                       '<input type="hidden" name="kind" value="restart">'
+                       '<label class="chk"><input type="checkbox" name="confirm" value="1"> also if LIVE positions are open</label>'
+                       '<button class="danger">Restart the app</button></form>'
+                       '<p class="muted small">systemd restarts it on a VPS; the relauncher on a laptop. Refused while a LIVE leg is open unless confirmed.</p></div></div>')
+        form = (f'<details class="hist" data-k="bypath"><summary>Change any allow-listed setting by path (the Settings tab is the easy way)</summary>'
                 f'<div class="box"><div class="pad"><form class="filters keep" method="post" action="{act}">{csrf}'
                 '<input type="hidden" name="kind" value="set">'
                 '<label>Strategy<input name="strategy" list="strats" placeholder="VET_V1" maxlength="20"></label>'
@@ -1364,8 +1375,10 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
                  'A read-only token reads logs, settings, health and alerts but can never change a setting or restart: '
                  'give that one to the cloud environment the "Debug with Claude" link opens.</p></div></div>')
         form += _tg_box(key, csrf, tg_links)   # ── TG_COMMANDS_20261215 ──
-        form = _update_box(d, csrf, act, min_version, is_vps) + form   # ── REMOTE_UPDATE_20261216 ──
-        results = _results_box(reqs, now, "No restart or change yet.")
+        # ── ACTIONS_ANSWER_20261216 ── (DEF-193) the machine's answer sits right under the Update and Restart buttons; it
+        # was drawn below the tokens and Telegram boxes, out of sight, so a refused update looked like nothing happened
+        form = (_update_box(d, csrf, act, min_version, is_vps) + restart_box   # ── REMOTE_UPDATE_20261216 ──
+                + '<div id="answers">' + _results_box(reqs, now, "No restart or change yet.") + '</div>' + form)
     if strategies and tab == "actions":
         form += '<datalist id="strats">' + "".join(f'<option value="{e(s)}">' for s in strategies) + "</datalist>"
     if tab == "audit":

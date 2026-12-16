@@ -1,7 +1,7 @@
 /* frontend/src/pages/fleetKit.jsx — ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1)
  *
  * What the Fleet page's views share (pages/Fleet.jsx: sign-in + dashboard; pages/FleetViews.jsx: Machine, Alerts,
- * Trades, Timeline; pages/FleetDay.jsx: Day summary, Health): the website's own number and time formats, the one call to the app's backend
+ * Trades, Timeline; pages/FleetDay.jsx: Day summary, Health; pages/FleetSupport.jsx: Support): the website's own number and time formats, the one call to the app's backend
  * (/api/fleet-view/*), the loader that polls it, the frame (title, tabs, "Open in browser", Sign out) and a table that
  * becomes stacked cards on a phone. Moved here from Fleet.jsx (FLEET_IN_APP_20261216, TD-260) unchanged in behaviour.
  * Texts from machines are shown as plain text; nothing here writes HTML.
@@ -259,7 +259,8 @@ export function Money({ v }) {
 
 /* ── the frame every view sits in: title, who / when, the tabs, Open in browser, Sign out ── */
 const TABS = [["", "Dashboard"], ["alerts", "Alerts"], ["trades", "Trades"], ["timeline", "Timeline"],
-  ["day", "Day summary"], ["health", "Health"]];   // ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) Day summary, Health
+  ["day", "Day summary"], ["support", "Support"],   // ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) the website's order
+  ["health", "Health"]];   // ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) Day summary, Health
 
 export function Frame({ ctx, tab, username, fetchedAt, every, webPath, portal, isMobile, children, testId }) {
   return (

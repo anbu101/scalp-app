@@ -1,6 +1,8 @@
 # backend/app/monitor/test_fleet_view.py — ── FLEET_IN_APP_20261216 ── (TD-260) TC-FLEETAPP-0001…0008
 # ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) TC-FLEETAPP-0026: the Day summary and Health
 # ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) TC-FLEETAPP-0015…0017: Machine / Alerts / Trades / Timeline, Acknowledge
+# ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) TC-FLEETAPP-0033…0034: Support (the menu, a machine's page; requests
+# and Save, each change with a fresh code passed on once and never kept)
 # The Fleet page's backend half: sign-in through the portal, the kept token, the data, sign-out, the admin gate.
 # A fake portal on a free local port stands in for the droplet (SCALP_MONITOR_URL); nothing leaves the machine.
 #   cd backend && SCALP_TEST_MODE=1 python3 app/monitor/test_fleet_view.py
@@ -55,6 +57,18 @@ class FakePortal(BaseHTTPRequestHandler):
         if self.path == "/api/v1/app/logout":
             PORTAL["valid"] = False
             return self._send(200, {"ok": True})
+        if self.path.startswith("/api/v1/app/support/"):   # ── FLEET_APP_SUPPORT_20261216 ──
+            if not (PORTAL["valid"] and self.headers.get("authorization") == f"Bearer {PORTAL['token']}"):
+                return self._send(401, {"ok": False, "error": "not signed in"})
+            if self.path.startswith("/api/v1/app/support/KEY-OLD/"):
+                return self._send(404, {"detail": "Not Found"})           # a portal without the route
+            change = self.path.endswith("/save") or body.get("kind") in ("set", "restart", "update", "rollback")
+            if change and body.get("code") != "654321":
+                return self._send(403, {"ok": False, "code_failed": True, "error": "That code did not work: type the code "
+                                        "your authenticator app shows now."})
+            if body.get("path") == "trade_execution_mode" and body.get("value") == "LIVE" and not body.get("confirm"):
+                return self._send(400, {"ok": False, "error": "switching a strategy to LIVE needs the confirmation box ticked"})
+            return self._send(200, {"ok": True, "id": "r1", "summary": str(body.get("kind") or "save"), "got": body})
         if self.path.startswith("/api/v1/app/alerts/") and self.path.endswith("/ack"):   # ── FLEET_APP_VIEWS_20261216 ──
             if not (PORTAL["valid"] and self.headers.get("authorization") == f"Bearer {PORTAL['token']}"):
                 return self._send(401, {"ok": False, "error": "not signed in"})
@@ -69,7 +83,8 @@ class FakePortal(BaseHTTPRequestHandler):
         from urllib.parse import parse_qs, urlsplit
         u = urlsplit(self.path)
         if u.path.startswith(("/api/v1/app/machine/", "/api/v1/app/alerts", "/api/v1/app/trades", "/api/v1/app/timeline",
-                              "/api/v1/app/day", "/api/v1/app/health")):   # ── FLEET_APP_DAY_20261216 ── day, health
+                              "/api/v1/app/day", "/api/v1/app/health",   # ── FLEET_APP_DAY_20261216 ── day, health
+                              "/api/v1/app/support")):                    # ── FLEET_APP_SUPPORT_20261216 ──
             if not (PORTAL["valid"] and self.headers.get("authorization") == f"Bearer {PORTAL['token']}"):
                 return self._send(401, {"ok": False, "error": "not signed in"})
             if u.path.endswith("/KEY-NOPE"):
@@ -252,7 +267,7 @@ check("TC-FLEETAPP-0015", mach["ok"] is True and mach["data"]["path"] == "/api/v
 
 nf = fleet_view.view("machine", {"key": "KEY-NOPE"})
 no_key = fleet_view.view("machine", {})
-unknown = fleet_view.view("support", {})
+unknown = fleet_view.view("users", {})      # ── FLEET_APP_SUPPORT_20261216 ── was "support", which part 3 adds; users stay on the website
 PORTAL["old"] = True
 old = fleet_view.view("timeline", {})
 PORTAL["old"] = False
@@ -270,7 +285,7 @@ check("TC-FLEETAPP-0016", nf["ok"] is False and nf["not_found"] is True and nf["
       and signed_out["signed_in"] is False,
       "a machine not in the fleet says so; a page the portal does not have yet says it needs its update; the droplet "
       "down → still signed in with the usual message; a session the portal ended → the token is forgotten and the page "
-      "asks to sign in again; only the four reading pages exist (no Support here)",
+      "asks to sign in again; only the website's reading pages and Support exist (no Users here)",
       (nf, no_key, unknown, old, down, ended))
 
 fleet_view.login("anbu", "pw-secret-99", "123456")
@@ -323,6 +338,62 @@ check("TC-FLEETAPP-0026", dsum["ok"] is True and dsum["data"]["path"] == "/api/v
       "the rest the usual 10 s; a standard licence gets 403",
       (dsum, done, dhealth, waits, std2))
 
+# ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) Support
+SEEN.clear()
+sp_home = R.fleet_view_page("support", QReq([("tab", "logs"), ("junk", "x")]))
+sp_page = R.fleet_view_page("support", QReq([("key", "KEY-RAVI"), ("tab", "settings"), ("s", "VET_V1"), ("opened", "1"),
+                                             ("code", "654321"), ("junk", "x")]))
+sp_404 = R.fleet_view_page("support", QReq([("key", "KEY-NOPE")]))
+license_state.ENTITLEMENTS["ui_level"] = "standard"
+std3 = R.fleet_view_page("support", QReq([])).status_code
+license_state.ENTITLEMENTS["ui_level"] = "admin"
+check("TC-FLEETAPP-0033", sp_home["ok"] is True and sp_home["data"]["path"] == "/api/v1/app/support" and sp_home["data"]["query"] == {}
+      and sp_page["data"]["path"] == "/api/v1/app/support/KEY-RAVI"
+      and sp_page["data"]["query"] == {"tab": ["settings"], "s": ["VET_V1"], "opened": ["1"]}
+      and sp_404["ok"] is False and sp_404.get("not_found") is True and sp_404["error"] == "No such machine in the fleet."
+      and std3 == 403,
+      "Support is read with the website's own fields: the menu with none; a machine's page with its tab, the strategy "
+      "picked and whether it was just opened (anything else, a code included, is dropped); an unknown machine says so; a "
+      "standard licence gets 403",
+      (sp_home, sp_page, sp_404, std3))
+
+SEEN.clear()
+AUDIT.clear()
+k_read = asyncio.run(R.fleet_view_support("ask", Req({"key": "KEY-RAVI", "kind": "logs", "day": "yesterday", "show": "errors",
+                                                      "list": False, "junk": "x", "by": "someone else"})))
+k_wrong = asyncio.run(R.fleet_view_support("ask", Req({"key": "KEY-RAVI", "kind": "restart", "confirm": "1", "code": "111 111"})))
+k_ok = asyncio.run(R.fleet_view_support("ask", Req({"key": "KEY-RAVI", "kind": "restart", "confirm": "1", "code": "654 321"})))
+k_live = asyncio.run(R.fleet_view_support("ask", Req({"key": "KEY-RAVI", "kind": "set", "strategy": "VET_V1",
+                                                      "path": "trade_execution_mode", "value": "LIVE", "code": "654321"})))
+k_save = asyncio.run(R.fleet_view_support("save", Req({"key": "KEY-RAVI", "strategy": "VET_V1", "confirm": True, "code": "654321",
+                                                      "fields": {"quantity.lots": ["3", "int"], "bad": "x", "exits.sl": [None, "int"]}})))
+k_old = asyncio.run(R.fleet_view_support("ask", Req({"key": "KEY-OLD", "kind": "health"})))
+k_400 = [asyncio.run(R.fleet_view_support("ask", Req({"kind": "health"}))).status_code,
+         asyncio.run(R.fleet_view_support("kill", Req({"key": "KEY-RAVI"}))).status_code]
+license_state.ENTITLEMENTS["ui_level"] = "standard"
+k_std = asyncio.run(R.fleet_view_support("ask", Req({"key": "KEY-RAVI", "kind": "health"}))).status_code
+license_state.ENTITLEMENTS["ui_level"] = "admin"
+posts = [x for x in SEEN if x[0] == "POST"]
+kept = SESS.read_text() if SESS.exists() else ""
+check("TC-FLEETAPP-0034", k_read["ok"] is True and posts[0][1] == "/api/v1/app/support/KEY-RAVI/ask"
+      and posts[0][2] == f"Bearer {PORTAL['token']}" and posts[0][3] == {"kind": "logs", "day": "yesterday", "show": "errors"}
+      and k_wrong["ok"] is False and k_wrong["code_failed"] is True and k_wrong["error"].startswith("That code did not work")
+      and k_wrong["signed_in"] is True and fleet_view.status()["signed_in"] is True
+      and posts[1][3] == {"kind": "restart", "confirm": "1", "code": "111111"}
+      and k_ok["ok"] is True and posts[2][3]["code"] == "654321"
+      and k_live["ok"] is False and k_live["code_failed"] is False and "confirmation box" in k_live["error"]
+      and k_save["ok"] is True and posts[4][1] == "/api/v1/app/support/KEY-RAVI/save"
+      and posts[4][3] == {"strategy": "VET_V1", "fields": {"quantity.lots": ["3", "int"]}, "confirm": "1", "code": "654321"}
+      and k_old["ok"] is False and k_old["error"] == fleet_view.NOT_YET and k_400 == [400, 400] and k_std == 403
+      and "654321" not in kept and "111111" not in kept and not any("654321" in a or "111111" in a for a in AUDIT)
+      and any("support restart on KEY-RAVI: sent" in a for a in AUDIT) and any("refused (403)" in a for a in AUDIT),
+      "a Support request goes to the portal with only the website's form fields (anything else dropped) and, for a "
+      "change, the 6-digit code typed for it; a wrong code comes back as the portal's words with the app still signed "
+      "in; a refused value says why; Save sends the strategy, its typed fields and the tick; a portal without the "
+      "route says it needs its update; no machine or an unknown action → 400; a standard licence gets 403; the code is "
+      "never kept or written to the app's log",
+      (k_read, k_wrong, k_live, posts, k_old, k_400, k_std, AUDIT))
+
 srv.shutdown()
-print(f"\n{'FAIL' if FAILS else 'OK'}: {12 - len(FAILS)}/12 checks")
+print(f"\n{'FAIL' if FAILS else 'OK'}: {14 - len(FAILS)}/14 checks")
 sys.exit(1 if FAILS else 0)

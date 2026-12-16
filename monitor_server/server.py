@@ -34,6 +34,8 @@ license server that every app depends on.
   POST /api/v1/app/login   {username, password, code} → {ok, token, username, role}: the website's own sign-in (auth.login)
   GET  /api/v1/app/fleet   the Fleet dashboard as data (Authorization: Bearer <that token>)
   POST /api/v1/app/logout  ends that session
+  ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) Support in the app: GET /api/v1/app/support, GET /api/v1/app/support/{key}?tab=,
+  POST /api/v1/app/support/{key}/ask and /save; a change also needs a fresh 6-digit code (auth.fresh_code)
 
 ── PORTAL_USERS_ADMIN_20261127 ── accounts are managed from the License Admin page
 (license server :9100 → /admin/portal/*), which calls the internal API below on
@@ -988,7 +990,8 @@ async def machine_support_ask(request: Request, key: str):
     except ValueError as e:
         return _support_page(request, u, d, tab, error=str(e), status=400, auto=False)
     store.audit(u["username"], "support_ask", f"{d['key']} {row['summary']}", client_ip(request))
-    return RedirectResponse(f"/machine/{key}/support?tab={tab}", status_code=303)
+    # ── ACTIONS_ANSWER_20261216 ── (DEF-193) back on Actions at its answers (right under the buttons)
+    return RedirectResponse(f"/machine/{key}/support?tab={tab}" + ("#answers" if tab == "actions" else ""), status_code=303)
 
 
 @app.post("/machine/{key}/support/token")
@@ -1278,6 +1281,165 @@ def app_health(request: Request):
     now = time.time()
     return app_fleet.health(u, health.reports(30), now, badge=_badge(now))
 
+
+
+# ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) the website's Support for the app: the menu, a machine's Support page
+# (the same inputs as support_home / _support_page above), its requests (the website's form fields through
+# _support_args) and Save on a strategy's settings (the website's typing and comparing: _coerce, _same). Reading needs
+# the session only; a change (a setting, the trading switch, restart, update, roll-back) also needs a FRESH 6-digit
+# code from the account's authenticator (auth.fresh_code), because the app's backend answers any device on its Wi-Fi /
+# tailnet. The request is checked before the code is spent; a wrong code is a 403 (never a 401, which would end the
+# app's sign-in). Recorded as the website records it, the audit line saying it came from the Scalp app.
+APP_SUPPORT_KINDS = ("health", "logs", "settings", "set", "restart", "update", "rollback")
+APP_CODE_KINDS = ("set", "restart", "update", "rollback")
+APP_ASK_FIELDS = ("day", "show", "grep", "from", "to", "tail", "list", "errors", "strategy", "path", "value", "confirm")
+APP_CODE_FAILED = ("That code did not work: type the code your authenticator app shows now (a code works once; the "
+                   "next one comes within 30 s). After 5 wrong codes the account waits 15 minutes.")
+APP_VIA = " (from the Scalp app)"
+
+
+def _app_support_machine(request: Request, key: str):
+    u = _app_user(request)
+    if not u:
+        return None, None, _app_refused()
+    d = store.device(key[:64])
+    if not d or d.get("membership", "in") != "in" or not d.get("last_seen"):
+        return u, None, JSONResponse({"ok": False, "error": "No such machine in the fleet."}, status_code=404)
+    return u, d, None
+
+
+def _app_bad(msg: str, status: int = 400, **extra):
+    return JSONResponse({"ok": False, "error": str(msg)[:600], **extra}, status_code=status)
+
+
+async def _app_body(request: Request) -> Optional[dict]:
+    try:
+        b = await request.json()
+    except Exception:
+        return None
+    return b if isinstance(b, dict) else None
+
+
+@app.get("/api/v1/app/support")
+def app_support_home(request: Request):
+    u = _app_user(request)
+    if not u:
+        return _app_refused()
+    now = time.time()
+    support.expire(now)
+    devs = store.devices()
+    latest = {}
+    for d in devs:
+        r = support.listing(d["key"], None, limit=1)
+        if r:
+            latest[d["key"]] = r[0]
+    return app_fleet.support_home(u, devs, latest, now, badge=_badge(now))
+
+
+@app.get("/api/v1/app/support/{key}")
+def app_support_page(request: Request, key: str, tab: str = "health", s: str = "", opened: str = ""):
+    u, d, bad = _app_support_machine(request, key)
+    if bad is not None:
+        return bad
+    now = time.time()
+    support.expire(now)
+    tab = tab if tab in SUPPORT_TABS else "health"
+    if u["role"] != "admin":
+        tab = "health"
+    kinds = {"health": ["health"], "logs": ["logs"], "actions": ["set", "restart", "update", "rollback"]}.get(tab)
+    reqs = support.listing(d["key"], kinds, limit=8) if kinds else []
+    snap = store.snapshots().get(d["key"]) or {}
+    sreq = setres = None
+    refreshing = False
+    if tab == "settings":
+        sreq, setres, refreshing = _settings_auto_ask(u, d, now, ask=True, snap=snap or None, opened=opened == "1")
+    return app_fleet.support(u, d, tab, reqs, store.audit_for(d["key"]) if tab == "audit" else [], now,
+                             devs=store.devices(), sreq=sreq, setres=setres, refreshing=refreshing,
+                             pick=s.strip().upper()[:20] or None, min_version=_min_version(now) if tab == "actions" else None,
+                             is_vps=((snap.get("data") or {}).get("vps") if isinstance(snap.get("data"), dict) else None),
+                             badge=_badge(now))
+
+
+@app.post("/api/v1/app/support/{key}/ask")
+async def app_support_ask(request: Request, key: str):
+    u, d, bad = _app_support_machine(request, key)
+    if bad is not None:
+        return bad
+    body = await _app_body(request)
+    if body is None:
+        return _app_bad("bad json")
+    kind = str(body.get("kind") or "")[:16]
+    if kind not in APP_SUPPORT_KINDS:
+        return _app_bad("unknown request")
+    if u["role"] != "admin" and kind != "health":
+        return _app_bad("Viewers can run the health check only.", 403)
+    f = {k: str(body[k])[:200] for k in APP_ASK_FIELDS if body.get(k) not in (None, "", False)}
+    args = _support_args(kind, f)
+    try:
+        support.clean_args(kind, args)   # a wrong request never spends the code
+    except ValueError as e:
+        return _app_bad(str(e))
+    if kind in APP_CODE_KINDS and not auth.fresh_code(u["username"], str(body.get("code") or "")[:10], client_ip(request)):
+        return _app_bad(APP_CODE_FAILED, 403, code_failed=True)
+    try:
+        row = support.create(d["key"], kind, args, u["username"], via="app")
+    except ValueError as e:
+        return _app_bad(str(e))
+    store.audit(u["username"], "support_ask", f"{d['key']} {row['summary']}{APP_VIA}", client_ip(request))
+    return {"ok": True, "id": row["id"], "summary": row["summary"]}
+
+
+@app.post("/api/v1/app/support/{key}/save")
+async def app_support_save(request: Request, key: str):
+    u, d, bad = _app_support_machine(request, key)
+    if bad is not None:
+        return bad
+    if u["role"] != "admin":
+        return _app_bad("Admins only.", 403)
+    body = await _app_body(request)
+    if body is None:
+        return _app_bad("bad json")
+    sid = str(body.get("strategy") or "").strip().upper()[:20]
+    fields = body.get("fields") if isinstance(body.get("fields"), dict) else {}
+    done, _sets, _r = _settings_auto_ask(u, d, time.time(), ask=False)
+    data = ((done or {}).get("result") or {}).get("data") or {}
+    cfg = (data.get("strategies") or {}).get(sid) if done and done.get("status") == "done" else None
+    if not isinstance(cfg, dict):
+        return _app_bad("Read the settings first (Read again), then save.")
+    confirm = body.get("confirm") in (True, 1, "1", "on", "true")
+    plan, errors = [], []
+    for path, spec in list(fields.items())[:400]:
+        raw, vt = (spec[0], spec[1]) if isinstance(spec, (list, tuple)) and len(spec) == 2 else (spec, "str")
+        path, raw, vt = str(path)[:80], "" if raw is None else str(raw)[:4000], str(vt or "str")
+        if raw == "":
+            continue   # the website's form drops an empty field too (parse_qs)
+        vt = vt if vt in VTYPES else "str"
+        try:
+            val = _coerce(vt, raw)
+        except ValueError as ex:
+            errors.append(f"{path}: {ex}")
+            continue
+        if _same(pages._pget(cfg, path), val):
+            continue
+        args = {"strategy": sid, "path": path, "value": val, "vtype": vt, "confirm": confirm}
+        try:
+            support.clean_args("set", args)
+        except ValueError as ex:
+            errors.append(f"{path}: {ex}")
+            continue
+        plan.append(args)
+    if errors:
+        return _app_bad("; ".join(errors))
+    if not plan:
+        return _app_bad("Nothing changed.")
+    if not auth.fresh_code(u["username"], str(body.get("code") or "")[:10], client_ip(request)):
+        return _app_bad(APP_CODE_FAILED, 403, code_failed=True)
+    made = []
+    for args in plan:
+        row = support.create(d["key"], "set", args, u["username"], via="app")
+        store.audit(u["username"], "support_ask", f"{d['key']} {row['summary']}{APP_VIA}", client_ip(request))
+        made.append(args["path"])
+    return {"ok": True, "made": made}
 
 # ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) POST /devices/{key}/membership | relay | enabled removed: the portal has no admin controls.
 

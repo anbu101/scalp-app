@@ -8,6 +8,9 @@
 #   GET  /api/fleet-view/view/{machine|alerts|trades|timeline}?…   ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) the
 #        website's Machine (key=), Alerts, Trades (device may repeat; csv=1 → the website's CSV) and Timeline
 #   POST /api/fleet-view/ack      {"id", "note"} → the website's Acknowledge, under the portal account
+#   ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) GET /api/fleet-view/view/support?key=&tab=&s=&opened= (the menu
+#   without a key) and POST /api/fleet-view/support/{ask|save} {"key", …}: the website's Support; each change carries a
+#   fresh 6-digit code (passed on, never kept)
 # api_server mounts this router behind _require_admin_ui; each route checks again (the licence decides, never the
 # address the app is reached on). Sync routes: the portal call runs in the threadpool, not on the event loop.
 from __future__ import annotations
@@ -86,3 +89,18 @@ async def fleet_view_ack(request: Request):
         return JSONResponse({"ok": False, "error": 'send {"id", "note"}'}, status_code=400)
     from starlette.concurrency import run_in_threadpool
     return await run_in_threadpool(fleet_view.ack, body.get("id"), str(body.get("note") or ""))
+
+
+# ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) ───────────────────────────────────────────────────────────────────
+@router.post("/api/fleet-view/support/{action}")
+async def fleet_view_support(action: str, request: Request):
+    if not fleet_view.is_admin():
+        return _refused()
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if action not in ("ask", "save") or not isinstance(body, dict) or not body.get("key"):
+        return JSONResponse({"ok": False, "error": 'send {"key", …} to /support/ask or /support/save'}, status_code=400)
+    from starlette.concurrency import run_in_threadpool
+    return await run_in_threadpool(fleet_view.support_post, action, body.get("key"), body)

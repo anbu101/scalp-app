@@ -542,6 +542,331 @@ check("TC-MONSRV-0166 Health for the app: the nightly reports, newest first, eac
       and hn.status_code == 401,
       (h0.get("reports"), [(r_.get("day"), r_.get("ok"), r_.get("attention")) for r_ in h1.get("reports", [])]))
 
+
+# ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) TC-MONSRV-0167…0172: Support in the app ─────────────────────────
+import json                    # noqa: E402
+from datetime import datetime, timedelta   # noqa: E402
+import support as SUP          # noqa: E402
+import support_schema as SCH   # noqa: E402
+
+with store.conn() as c:
+    c.execute("UPDATE users SET failed=0, locked_until=0")
+
+
+def check_all(n, conds, d=""):
+    """check() over a list of conditions; a failure names the ones that failed (by position)"""
+    check(n, all(conds), (f"failed: {[i for i, c_ in enumerate(conds) if not c_]}", d))
+
+
+def code_now(user="anbu", secret=None):
+    """a code the account has not used yet (the account's last step is moved back, instead of waiting 30 s)"""
+    secret = secret or sec
+    cur = int(time.time() // 30)
+    with store.conn() as c:
+        c.execute("UPDATE users SET last_totp_step=? WHERE username=?", (cur - 2, user))
+    return auth.totp_at(secret, cur)
+
+
+def wrong_code():
+    cur = int(time.time() // 30)
+    good = {auth.totp_at(sec, x) for x in range(cur - 2, cur + 3)}
+    return next(x for x in ("000000", "111111", "222222", "333333", "444444", "555555") if x not in good)
+
+
+def machine_answers(key, mid, answer):
+    """the machine's next two calls: it picks up what waits for it, then brings answer(q) for each"""
+    b = {"key": key, "machine_id": mid, "app_version": "12.0.80", "epoch": "E1", "events": []}
+    got = api.post("/api/v1/ingest", json=b).json().get("support") or []
+    res = [dict(id=q["id"], **answer(q)) for q in got]
+    if res:
+        api.post("/api/v1/ingest", json=dict(b, support_results=res))
+    return got
+
+
+def ask(body, h=None):
+    return api.post("/api/v1/app/support/KEY-RAVI/ask", headers=h or HA, json=body)
+
+
+def tab(t, h=None, **q):
+    return api.get(f"/api/v1/app/support/KEY-RAVI?tab={t}" + "".join(f"&{k}={v}" for k, v in q.items()), headers=h or HA)
+
+
+def user_row(name="anbu"):
+    with store.conn() as c:
+        return dict(c.execute("SELECT failed, locked_until, last_totp_step FROM users WHERE username=?", (name,)).fetchone())
+
+
+def audit_of(action):
+    with store.conn() as c:
+        return [tuple(r) for r in c.execute("SELECT username, detail, ip FROM audit WHERE action=? ORDER BY ts", (action,))]
+
+
+# 0167 · the Support menu and a machine's Support page
+sh0 = api.get("/api/v1/app/support", headers=HA).json()
+sp_v = tab("logs", HV).json()
+sp_a = tab("logs").json()
+sp_j = tab("junk").json()
+sp_404 = api.get("/api/v1/app/support/KEY-NOPE", headers=HA)
+sp_none = api.get("/api/v1/app/support/KEY-RAVI")
+sh_none = api.get("/api/v1/app/support")
+opts0 = pages._day_options(now, "")
+check("TC-MONSRV-0167 Support for the app: the menu lists every machine (its version, when seen, remote support on); a "
+      "machine's page has the website's five tabs for an admin and Health only for a viewer (any other tab → Health); "
+      "Logs brings its form's defaults (Today, all lines, 400) and the website's day list; an unknown machine → 404; no "
+      "token → 401",
+      [m_["key"] for m_ in sh0["machines"]] == [d_["key"] for d_ in store.devices()]
+      and all(m_["support_on"] is True for m_ in sh0["machines"]) and sh0["machines"][0]["version"] == "12.0.80"
+      and sp_v["tab"] == "health" and [t_["key"] for t_ in sp_v["tabs"]] == ["health"]
+      and sp_a["tab"] == "logs" and [(t_["key"], t_["label"]) for t_ in sp_a["tabs"]] == pages.SUPPORT_TABS
+      and sp_a["form"] == {"day": "", "show": "all", "grep": "", "from": "", "to": "", "tail": "400"}
+      and len(sp_a["days"]) == 11 and sp_a["days"][0] == ["", "Today"] and sp_a["days"][-1] == ["backend", "backend.log (the process log)"]
+      and all(f'<option value="{v}"' in opts0 and f">{lbl}</option>" in opts0 for v, lbl in sp_a["days"])
+      and sp_a["machine"]["label"] == "Ravi <b>" and sp_a["machine"]["support_on"] is True and sp_j["tab"] == "health"
+      and sp_404.status_code == 404 and sp_none.status_code == 401 and sh_none.status_code == 401,
+      (sp_a.get("form"), sp_a.get("days", [])[:3], [t_.get("key") for t_ in sp_v.get("tabs", [])], sp_404.status_code))
+
+# 0168 · reading needs no code; the answers in the website's words
+a_h = ask({"kind": "health"})
+a_hv = ask({"kind": "health"}, HV)
+a_lv = ask({"kind": "logs"}, HV)
+a_k = ask({"kind": "kill", "confirm": "1"})
+a_bad = ask({"kind": "logs", "day": "15/12/2026"})
+a_l = ask({"kind": "logs", "show": "errors", "day": "yesterday", "grep": "order", "code": "ignored"})
+a_ld = ask({"kind": "logs", "list": "1"})
+p_pend = tab("health").json()
+yday = (datetime.fromtimestamp(now, store.IST).date() - timedelta(days=1)).isoformat()
+
+
+def _ans168(q):
+    if q["kind"] == "health":
+        return {"ok": True, "data": {"uptime_s": 120, "feed": {"ok": True}, "support_on": True, "note": None,
+                                     "last_errors": ["ERROR x <b>"]}}
+    if q["args"].get("list"):
+        return {"ok": False, "error": "no logs folder <i>"}
+    return {"ok": True, "data": {"file": f"{yday}.log", "matched": 2, "total_lines": 900, "truncated": True,
+                                 "lines": ["09:15 ERROR order refused <script>", "09:16 order placed"]}}
+
+
+machine_answers("KEY-RAVI", "HW-RAVI", _ans168)
+h168 = tab("health").json()
+l168 = tab("logs").json()
+rh = h168["requests"][-1]
+rl = next(r_ for r_ in l168["requests"] if r_["summary"].startswith("logs " + yday))
+rf = next(r_ for r_ in l168["requests"] if r_["summary"] == "logs list of days")
+web_h, web_l, web_f = (pages._support_result(SUP.get(x["id"]), now) for x in (rh, rl, rf))
+asks = [x for x in audit_of("support_ask") if x[1].startswith("KEY-RAVI ")]
+check("TC-MONSRV-0168 reading needs no code: a health check, a log read (the quick buttons' fields: errors, yesterday) and "
+      "the list of days go to the machine as the website sends them, recorded '(from the Scalp app)'; a viewer may run "
+      "the health check only; an unknown kind (kill) and a wrong day are refused; waiting ones show ⏳; the answers "
+      "come back with the website's own texts (health values as it prints them, log lines with the error ones marked, "
+      "a failure's reason)",
+      [x.status_code for x in (a_h, a_hv, a_l, a_ld)] == [200, 200, 200, 200] and a_lv.status_code == 403
+      and a_k.status_code == 400 and a_bad.status_code == 400 and "YYYY-MM-DD" in a_bad.json()["error"]
+      and a_l.json()["summary"] == f"logs {yday} · errors · grep order"
+      and all(r_["status"] == "pending" and r_["mark"] == "⏳" for r_ in p_pend["requests"])
+      and [r_["who"] for r_ in h168["requests"]] == ["friend", "anbu"]
+      and rh["ok"] is True and rh["data"]["kv"] == [["uptime_s", "120"], ["feed", '{"ok": true}'], ["support_on", "True"], ["note", ""]]
+      and all(f"<b>{pages.e(k)}</b><span>{pages.e(v)}</span>" in web_h for k, v in rh["data"]["kv"])
+      and rh["data"]["errors"] == ["ERROR x <b>"] and pages.e("ERROR x <b>") in web_h
+      and rl["data"]["lines"] == [["09:15 ERROR order refused <script>", True], ["09:16 order placed", False]]
+      and f'<b class="bad">{pages.e(rl["data"]["lines"][0][0])}</b>' in web_l
+      and (rl["data"]["file"], rl["data"]["matched"], rl["data"]["total"], rl["data"]["truncated"]) == (f"{yday}.log", 2, 900, True)
+      and f'{yday}.log · 2 of 900 lines · the last 2 shown' in web_l
+      and rf["ok"] is False and rf["error"] == "no logs folder <i>" and pages.e("✗ no logs folder <i>") in web_f
+      and l168["form"]["show"] == "errors" and l168["form"]["day"] == yday and l168["form"]["grep"] == "order"
+      and any(x[1] == "KEY-RAVI health (from the Scalp app)" and x[0] == "friend" for x in asks)
+      and any(x[1] == f"KEY-RAVI logs {yday} · errors · grep order (from the Scalp app)" for x in asks)
+      and any(x[2] == "app" and x[1].startswith("KEY-RAVI health → ok") for x in audit_of("support_result")),
+      (a_l.text[:200], rh.get("data"), rl.get("data", {}).get("lines"), [x[1] for x in asks][-4:]))
+
+# 0169 · every change needs a fresh code: once only, counted toward the lockout; a wrong request never spends it
+with store.conn() as c:
+    c.execute("UPDATE users SET failed=0, locked_until=0 WHERE username='anbu'")
+n_rst0 = len(SUP.listing("KEY-RAVI", ["restart"], 50))
+r_nocode = ask({"kind": "restart"})
+r_wrong = ask({"kind": "restart", "code": wrong_code()})
+f_wrong = user_row()["failed"]
+c1 = code_now()
+r_ok = ask({"kind": "restart", "confirm": "1", "code": c1})
+r_again = ask({"kind": "restart", "code": c1})
+c2 = code_now()
+r_inv = ask({"kind": "set", "strategy": "VET_V1", "path": "trade_execution_mode", "value": "LIVE", "code": c2})
+r_after = ask({"kind": "set", "path": "global.trade_on", "value": "off", "code": c2})
+r_vrst = ask({"kind": "restart", "code": code_now("friend", sec_v)}, HV)
+n_rst1 = SUP.listing("KEY-RAVI", ["restart"], 50)
+sets169 = [x for x in SUP.listing("KEY-RAVI", ["set"], 50) if x["args"].get("path") == "global.trade_on"]
+for _ in range(5):
+    ask({"kind": "restart", "code": wrong_code()})
+locked = user_row()
+r_locked = ask({"kind": "restart", "code": code_now()})
+l_locked = login("anbu", "admin-pass-1234", code_now())
+with store.conn() as c:
+    c.execute("UPDATE users SET failed=0, locked_until=0 WHERE username='anbu'")
+check("TC-MONSRV-0169 a change from the app (restart, a setting, the trading switch) needs a fresh 6-digit code: none or a "
+      "wrong one → 403 with the reason (not 401: the app stays signed in) and nothing sent; the right one → sent and "
+      "audited; the same code again → 403 (a code works once); a wrong request (LIVE without the tick) → 400 and the "
+      "code is not spent; a viewer cannot; 5 wrong codes lock the account for 15 minutes, the website's sign-in too",
+      r_nocode.status_code == 403 and r_nocode.json().get("code_failed") is True and r_nocode.json()["error"] == server.APP_CODE_FAILED
+      and r_wrong.status_code == 403 and f_wrong == 2 and r_ok.status_code == 200
+      and r_ok.json()["summary"] == "restart (confirmed with LIVE legs open)" and r_again.status_code == 403
+      and r_inv.status_code == 400 and "confirmation box" in r_inv.json()["error"] and r_after.status_code == 200
+      and r_vrst.status_code == 403 and len(n_rst1) == n_rst0 + 1 and n_rst1[0]["by"] == "anbu" and n_rst1[0]["via"] == "app"
+      and len(sets169) == 1 and sets169[0]["args"]["value"] is False and sets169[0]["summary"] == "set global.trade_on = False"
+      and locked["locked_until"] > now and r_locked.status_code == 403 and l_locked.status_code == 401
+      and len([x for x in audit_of("code_failed") if x[0] == "anbu"]) >= 7
+      and any(x[1] == "KEY-RAVI restart (confirmed with LIVE legs open) (from the Scalp app)" for x in audit_of("support_ask")),
+      (r_nocode.status_code, r_wrong.status_code, f_wrong, r_ok.text[:120], r_again.status_code, r_inv.text[:120],
+       r_after.status_code, r_vrst.status_code, locked, r_locked.status_code, l_locked.status_code))
+
+# 0170 · Settings: read on opening, laid out as the app's Settings page; Save sends only what changed, with a code
+s170a = tab("settings", opened="1").json()["settings"]
+s170b = tab("settings").json()["settings"]
+sdata = {"version": "12.0.80", "ui_level": "admin", "global_config": {"trade_on": True}, "app_settings": {"theme": "arcade"},
+         "entitlements": {"max_lots": 5, "live_trading": False, "strategies": ["VET_V1", "TMA_V2", "BB_V1", "IC_V4"]},
+         "mode_key": "trade_execution_mode", "mode_values": ["OFF", "PAPER", "LIVE", "PAPER_LIVE"],
+         "strategies": {"VET_V1": {"trade_execution_mode": "PAPER", "quantity": {"lots": 2}, "exits": {"sl": 100, "tp": 80}},
+                        "TMA_V2": {"trade_execution_mode": "LIVE", "s1": {"main": {"lots": 1}}},
+                        "BB_V1": {"trade_execution_mode": "OFF", "lots": 1}, "IC_V4": {"trade_execution_mode": "OFF"},
+                        "SCALP_V1": {"trade_execution_mode": "PAPER"}}}
+machine_answers("KEY-RAVI", "HW-RAVI", lambda q: {"ok": True, "data": sdata} if q["kind"] == "settings" else {"ok": True, "data": {}})
+s170 = tab("settings").json()["settings"]
+s170v = tab("settings", s="VET_V1").json()["settings"]
+sreq, setres, refr = server._settings_auto_ask(user, store.device("KEY-RAVI"), time.time(), ask=False)
+web170 = pages._settings_view("KEY-RAVI", "", "/machine/KEY-RAVI/support/ask", sreq, setres, time.time(), refr, "VET_V1")
+rail_web = re.findall(r'data-sid="([A-Z0-9_]+)"', web170)
+FV = {"trade_execution_mode": ["PAPER", "str"], "quantity.lots": ["3", "int"], "exits.sl": ["120", "int"],
+      "exits.tp": ["", "int"], "eod_square": ["true", "bool"], "dte_lot_mult": ['{"0": 0, "4+": 2}', "json"]}
+c3 = code_now()
+v_same = api.post("/api/v1/app/support/KEY-RAVI/save", headers=HA, json={"strategy": "VET_V1", "code": c3,
+                  "fields": {"trade_execution_mode": ["PAPER", "str"], "quantity.lots": ["2", "int"], "exits.sl": ["100.0", "float"]}})
+v_err = api.post("/api/v1/app/support/KEY-RAVI/save", headers=HA, json={"strategy": "VET_V1", "code": c3,
+                 "fields": {"exits.sl": ["abc", "int"], "quantity.lots": ["4", "int"]}})
+v_nocode = api.post("/api/v1/app/support/KEY-RAVI/save", headers=HA, json={"strategy": "VET_V1", "fields": FV})
+v_ok = api.post("/api/v1/app/support/KEY-RAVI/save", headers=HA, json={"strategy": "VET_V1", "fields": FV, "code": c3})
+v_live = api.post("/api/v1/app/support/KEY-RAVI/save", headers=HA, json={"strategy": "BB_V1", "code": code_now(),
+                  "fields": {"trade_execution_mode": ["LIVE", "str"]}})
+v_livec = api.post("/api/v1/app/support/KEY-RAVI/save", headers=HA, json={"strategy": "BB_V1", "code": code_now(), "confirm": "1",
+                   "fields": {"trade_execution_mode": ["LIVE", "str"]}})
+v_view = api.post("/api/v1/app/support/KEY-RAVI/save", headers=HV, json={"strategy": "VET_V1", "fields": FV, "code": "123456"})
+v_unk = api.post("/api/v1/app/support/KEY-RAVI/save", headers=HA, json={"strategy": "NOPE_V9", "fields": FV, "code": code_now()})
+pend170 = [q for q in machine_answers("KEY-RAVI", "HW-RAVI", lambda q: {"ok": True, "data": {"setting": f"{q['args'].get('strategy')}.{q['args'].get('path')}",
+                                                                                            "before": None, "after": q["args"].get("value")}})
+           if q["kind"] == "set"]
+args170 = sorted((q["args"]["strategy"], q["args"]["path"], json.dumps(q["args"]["value"]), q["args"].get("vtype"), bool(q["args"].get("confirm"))) for q in pend170)
+s170c = tab("settings").json()["settings"]
+check_all("TC-MONSRV-0170 Settings in the app: opening the tab reads the machine's settings by itself (once); the answer comes "
+      "as the website's Settings tab lays it out (the global switch, the licensed strategies in the app's order with two or "
+      "more switched off folded into Others, the first one not off picked, its groups from the app's own schema and its "
+      "config, the app settings, the licence, the files the licence does not show); Save sends only what differs, typed "
+      "as the website does (an empty field is left alone), and needs a fresh code; 'Nothing changed' and a wrong value "
+      "do not spend the code; LIVE needs the tick; a viewer cannot save; afterwards the changes are listed",
+      [s170a["state"] == "pending" and s170b["state"] == "pending" and s170["state"] == "ok" and s170["trade_on"] is True,
+       [r_["sid"] for r_ in s170["rail"]] == sorted(["VET_V1", "TMA_V2", "BB_V1", "IC_V4"], key=SCH.ORDER.index),
+       [r_["sid"] for r_ in s170["rail"] if not r_["other"]] + [r_["sid"] for r_ in s170["rail"] if r_["other"]] == rail_web,
+       [r_["sid"] for r_ in s170["rail"] if r_["other"]] == [x for x in rail_web if x in ("BB_V1", "IC_V4")],
+       '<details class="others"' in web170 and s170["pick"] == next(r_["sid"] for r_ in s170["rail"] if r_["cls"] != "off"),
+       s170v["pick"] == "VET_V1" and s170v["strategy"]["groups"] == SCH.SCHEMA["VET_V1"],
+       s170v["strategy"]["values"]["quantity.lots"] == ["2", "int"] and s170v["strategy"]["values"]["trade_execution_mode"] == ["PAPER", "str"]
+       and s170v["strategy"]["cls"] == "paper" and s170v["mode_text"] == pages.MODE_TEXT,
+       f'class="modechip paper">PAPER<' in web170 and s170["hidden"] == ["SCALP_V1"] and "SCALP_V1" in web170,
+       s170["app_settings"] == [[pages.humanize_app("theme"), "theme", "arcade"]],
+       ["live_trading", "OFF"] in s170["entitlements"] and ["max_lots", "5"] in s170["entitlements"],
+       s170["version"] == "12.0.80" and s170["today"] is True,
+       v_same.status_code == 400 and v_same.json()["error"] == "Nothing changed.",
+       v_err.status_code == 400 and v_err.json()["error"] == "exits.sl: must be a number",
+       v_nocode.status_code == 403 and v_ok.status_code == 200,
+       v_ok.json()["made"] == ["quantity.lots", "exits.sl", "eod_square", "dte_lot_mult"],
+       v_live.status_code == 400 and "confirmation box" in v_live.json()["error"] and v_livec.status_code == 200,
+       v_view.status_code == 403 and v_unk.status_code == 400 and v_unk.json()["error"].startswith("Read the settings first"),
+       args170 == sorted([("VET_V1", "quantity.lots", "3", "int", False), ("VET_V1", "exits.sl", "120", "int", False),
+                             ("VET_V1", "eod_square", "true", "bool", False), ("VET_V1", "dte_lot_mult", '{"0": 0, "4+": 2}', "json", False),
+                             ("BB_V1", "trade_execution_mode", '"LIVE"', None, True)]),
+       {"set VET_V1.exits.sl = 120", "set BB_V1.trade_execution_mode = 'LIVE' (confirmed)"} <= {r_["summary"] for r_ in s170c["changes"]},
+       next(r_ for r_ in s170c["changes"] if r_["summary"] == "set VET_V1.quantity.lots = 3")["data"]
+       == {"setting": "VET_V1.quantity.lots", "before": "—", "after": "3", "clamped": False, "backup": ""}],
+      (s170a.get("state"), [r_.get("sid") for r_ in s170.get("rail", [])], rail_web, s170.get("pick"), v_same.text[:100],
+       v_err.text[:100], v_ok.text[:200], v_live.text[:100], args170, [r_.get("summary") for r_ in s170c.get("changes", [])]))
+
+# 0171 · Actions (update / roll back on a VPS, restart) and Audit
+server._latest_cache.update(at=time.time(), v="12.0.90", ok=True)
+store.store_snapshot("KEY-RAVI", {"day": today, "market_open": True, "vps": True, "totals": {}, "rows": []}, time.time())
+act0 = tab("actions").json()
+u_ok = ask({"kind": "update", "code": code_now()})
+rb_ok = ask({"kind": "rollback", "confirm": "1", "code": code_now()})
+rs_ok = ask({"kind": "restart", "confirm": "1", "code": code_now()})
+
+
+def _ans171(q):
+    if q["kind"] == "restart":
+        return {"ok": True, "data": {"boot_id": "b1", "exits_in_s": 3, "open_live_legs": 0, "supervised": "systemd"}}
+    if q["kind"] in ("update", "rollback"):
+        return {"ok": True, "data": {"from_version": "12.0.80", "to_version": "12.0.90" if q["kind"] == "update" else "12.0.79",
+                                     "starts_in_s": 5, "open_live_legs": 0}}
+    if q["kind"] == "set":
+        return {"ok": True, "data": {"setting": "global.trade_on", "before": True, "after": False}}
+    return {"ok": True, "data": {}}
+
+
+machine_answers("KEY-RAVI", "HW-RAVI", _ans171)
+act1 = tab("actions").json()
+by = {}
+for r_ in act1["requests"]:          # newest first: the newest of each kind
+    by.setdefault(r_["summary"], r_)
+ru, rr, rs = by["update to Min App Ver"], by["roll back to the previous version (confirmed)"], by["restart (confirmed with LIVE legs open)"]
+web_u, web_r = pages._support_result(SUP.get(ru["id"]), now), pages._support_result(SUP.get(rs["id"]), now)
+aud = tab("audit").json()
+server._latest_cache.update(at=0.0, v=None, ok=False)
+check_all("TC-MONSRV-0171 Actions in the app: the update box says the machine is a VPS behind Min App Ver; update and roll-back "
+      "(each with a fresh code) go out as the website's; restart, update and set answers come back as the website prints "
+      "them; Audit lists who did what on this machine, the machine's key left out of the detail; Actions shows the newest 8",
+      [act0["update"] == {"is_vps": True, "version": "12.0.80", "min_version": "12.0.90", "behind": True},
+       u_ok.status_code == 200 and rb_ok.status_code == 200 and rs_ok.status_code == 200 and len(act1["requests"]) == 8,
+       ru["data"] == {"from_version": "12.0.80", "to_version": "12.0.90", "starts_in_s": "5", "open_live_legs": "0"},
+       "v12.0.80 → <b>v12.0.90</b>" in web_u,
+       rs["data"] == {"boot_id": "b1", "exits_in_s": "3", "open_live_legs": "0", "supervised": "systemd"},
+       "boot b1 exits in 3 s · open LIVE legs: 0 · systemd" in web_r,
+       rr["ok"] is True and rr["data"]["to_version"] == "12.0.79",
+       any(a_["who"] == "anbu" and a_["what"] == "asked" and a_["detail"] == "update to Min App Ver (from the Scalp app)"
+              for a_ in aud["audit"]),
+       any(a_["what"] == "answered" and a_["detail"].startswith("restart (confirmed with LIVE legs open) → ok") for a_ in aud["audit"])],
+      (act0.get("update"), list(by)[:8], ru.get("data"), [(a_["what"], a_["detail"]) for a_ in aud.get("audit", [])][:6]))
+
+# 0172 · every strategy's form starts as the website's: the same fields, values and types (pages._mirror)
+bad172, n172 = [], 0
+for sid in SCH.SCHEMA:
+    for cfg in ({}, {"trade_execution_mode": "LIVE", "legs": [{"id": "L1", "action": "SELL", "opt_type": "CE", "premium_max": 12.5},
+                                                              {"id": "L2", "action": "BUY", "opt_type": "PE"}],
+                     "quantity": {"lots": 2.0}, "exits": {"sl": 100}, "dte_lot_mult": {"0": 0}}):
+        html = pages._mirror(sid, cfg, "", "/x", "trade_execution_mode", ["OFF", "PAPER", "LIVE", "PAPER_LIVE"])
+        groups, values, sfx = app_fleet._form(SCH.SCHEMA[sid], cfg)
+        web_paths = list(dict.fromkeys(re.findall(r'name="f\.([^"]+)"', html)))
+        if web_paths != list(values):
+            bad172.append((sid, "paths", web_paths[:5], list(values)[:5]))
+            continue
+        for path, (raw, vt) in values.items():
+            n172 += 1
+            ep, er = pages.e(path), pages.e(raw)
+            seen = (f'name="t.{ep}" value="{vt}"' in html) and (
+                f'name="f.{ep}" value="{er}"' in html or f'<option value="{er}" selected>' in html
+                or (raw == "false" and f'name="f.{ep}" value="true">' in html) or raw == "")
+            if not seen:
+                bad172.append((sid, path, raw, vt))
+        for g in groups:
+            for it in g["items"]:
+                for r in it.get("rows") or []:
+                    if r.get("side_text") and f'<td class="{r["side_cls"]}">{r["side_text"]}</td>' not in html:
+                        bad172.append((sid, "side", r["side_text"]))
+                if it["kind"] == "field" and pages.e(it["label"]) not in html:
+                    bad172.append((sid, "label", it["label"]))
+        for path, t in sfx.items():
+            if pages.e(t) not in html:
+                bad172.append((sid, "suffix", path, t))
+check("TC-MONSRV-0172 every strategy's Settings form in the app starts as the website's form: the same fields in the same "
+      "order (a repeated leg field drawn once per leg, with its label and helper), each control's starting value and type "
+      "as the website's form holds them (defaults, a whole number kept apart from a decimal, yes / no, lists as JSON), "
+      "the legs' S·CE / B·PE and the suffix texts",
+      not bad172 and n172 > 300, (n172, bad172[:6]))
+
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
 sys.exit(1 if FAILS else 0)

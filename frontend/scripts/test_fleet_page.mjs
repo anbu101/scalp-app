@@ -3,6 +3,8 @@
 // website's number and time formats). The pages drawn and clicked through: scripts/test_fleet_views.mjs.
 // FLEET_APP_DAY_20261216 — TD-263 part 2: TC-FLEETAPP-0027…0028 (Day summary and Health: where they read and lead; the
 // analytics' percentages, ratios, hold times and chart labels printed as the website prints them).
+// FLEET_APP_SUPPORT_20261216 — TD-263 part 3: TC-FLEETAPP-0040 (Support: where it reads and posts, every change behind a
+// fresh code kept nowhere). The pages drawn and clicked through: scripts/test_fleet_views.mjs (0035…0039).
 // The Fleet page inside the app: admin licences only (route, nav, phone tab, shortcut), it talks only to the app's own
 // backend (/api/fleet-view/*), shows machine texts as plain text, and prints money and times as the website does.
 import { readFileSync } from "node:fs";
@@ -21,7 +23,8 @@ const shell = read("pages/Fleet.jsx");
 const views = read("pages/FleetViews.jsx");
 const kit = read("pages/fleetKit.jsx");
 const day = read("pages/FleetDay.jsx");   // ── FLEET_APP_DAY_20261216 ── Day summary, Health
-const page = [shell, views, kit, day].join("\n");
+const sup = read("pages/FleetSupport.jsx");   // ── FLEET_APP_SUPPORT_20261216 ── Support
+const page = [shell, views, kit, day, sup].join("\n");
 const fn = (name) => {
   const m = page.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`));
   ok(m, `${name} not found in the Fleet page`);
@@ -46,8 +49,11 @@ tc("TC-FLEETAPP-0010", "The page talks only to the app's backend (/api/fleet-vie
   ok(!/dangerouslySetInnerHTML|innerHTML/.test(page), "the page writes HTML from the portal");
   ok(!/localStorage|sessionStorage|document\.cookie/.test(page), "the page keeps the sign-in in the browser (the backend keeps it)");
   // ── FLEET_APP_VIEWS_20261216 ── in-app links carry keys in URLSearchParams (escaped); website links escape them too
+  // ── FLEET_APP_SUPPORT_20261216 ── Support is the app's own now: its link goes through go() (URLSearchParams) and its
+  // Open in browser escapes the key
   ok(/const q = new URLSearchParams\(\);/.test(shell) && /webPath=\{`\/machine\/\$\{encodeURIComponent\(key\)\}`\}/.test(views)
-     && /`\/machine\/\$\{encodeURIComponent\(m\.key\)\}\/support`/.test(views), "machine keys go into links unescaped");
+     && /ctx\.go\("support", \{ key: m\.key \}\)/.test(views)
+     && /`\/machine\/\$\{encodeURIComponent\(mkey\)\}\/support\?tab=/.test(sup), "machine keys go into links unescaped");
 });
 
 tc("TC-FLEETAPP-0011", "Money and times read as on the website: +₹1,28,667 / −₹1,189 / ₹0, IST hh:mm, 'N min ago'", () => {
@@ -107,7 +113,7 @@ tc("TC-FLEETAPP-0014", "Rupees round exactly as the website: a .50 goes to the e
 });
 
 // ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1)
-tc("TC-FLEETAPP-0018", "The website's Machine, Alerts, Trades and Timeline open inside the app; only Support (and 'Open in browser') go to the website", () => {
+tc("TC-FLEETAPP-0018", "The website's Machine, Alerts, Trades and Timeline open inside the app; only 'Open in browser' and Debug with Claude go to the website (Support too opens in the app since TD-263 part 3)", () => {
   ok(/\{ machine: MachineView, alerts: AlertsView, trades: TradesView, timeline: TimelineView,[\s\S]{0,60}\}\[v\] \|\| DashboardView/.test(shell),   // FLEET_APP_DAY_20261216: + day, health
     "the four views are not picked by ?v=");
   for (const n of ["machine", "alerts", "trades", "timeline"]) ok(new RegExp(`useFleetData\\(\`view/${n}\\?`).test(views), `the ${n} view does not read view/${n}`);
@@ -117,8 +123,8 @@ tc("TC-FLEETAPP-0018", "The website's Machine, Alerts, Trades and Timeline open 
   ok(/onClick=\{\(\) => go\("timeline"\)\}>Timeline →/.test(shell) && /onClick=\{\(\) => go\("alerts", \{ unacked: "1", days: "7" \}\)\} \/>/.test(shell),
     "the feed's Timeline or the alerts count does not open in the app");
   ok(!/openExternal\(portalLink\(portal, `\/(alerts|timeline|machine)/.test(shell), "the dashboard still sends Alerts / Timeline / a machine to the website");
-  ok((views.match(/openExternal\(/g) || []).length === 2 && /\/support`\)\)\}>Support ↗/.test(views) && /openExternal\(r\.debug_url\)/.test(views),
-    "the views open the website for something other than Support and Debug with Claude");
+  ok((views.match(/openExternal\(/g) || []).length === 1 && !/Support ↗/.test(views) && /openExternal\(r\.debug_url\)/.test(views),
+    "the views open the website for something other than Debug with Claude");   // FLEET_APP_SUPPORT_20261216: Support is in the app
   ok(/api\("ack", \{ method: "POST", body: JSON\.stringify\(\{ id: a\.id, note \}\) \}\)/.test(views), "Acknowledge does not post {id, note} to the backend");
   ok(/useFleetData\(`view\/trades\?\$\{q\}`, 0,/.test(views) && /live \? TIMELINE_MS : 0/.test(views),
     "Trades must not poll, and the Timeline must poll only today");
@@ -159,8 +165,9 @@ tc("TC-FLEETAPP-0019", "Prices, dates and times read exactly as on the website (
 
 // ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) Day summary and Health
 tc("TC-FLEETAPP-0027", "Day summary and Health are tabs of the Fleet page, read through the app's backend; only Open in browser leaves the app", () => {
-  ok(/\["day", "Day summary"\], \["health", "Health"\]/.test(kit), "no Day summary / Health tabs in the frame");
-  ok(/day: DayView,\s*health: HealthView \}\[v\]/.test(shell), "?v=day / ?v=health do not pick the Day and Health views");
+  // FLEET_APP_SUPPORT_20261216: Support sits between them, as on the website
+  ok(/\["day", "Day summary"\], \["support", "Support"\],[^\n]*\n\s*\["health", "Health"\]/.test(kit), "no Day summary / Health tabs in the frame");
+  ok(/day: DayView,\s*health: HealthView, support: SupportView \}\[v\]/.test(shell), "?v=day / ?v=health do not pick the Day and Health views");
   ok(/onClick=\{\(\) => go\("day"\)\}>Day summary →/.test(shell), "the dashboard's Fleet by strategy has no Day summary link");
   ok(/useFleetData\(`view\/day\?\$\{q\}`, live \? LIVE_MS : 0, ctx\.onSignedOut\)/.test(day), "the Day summary must poll only while it reaches today");
   ok(/useFleetData\("view\/health", 0, ctx\.onSignedOut\)/.test(day), "Health must be read once");
@@ -168,6 +175,26 @@ tc("TC-FLEETAPP-0027", "Day summary and Health are tabs of the Fleet page, read 
   ok(!/openExternal|window\.open|fetch\(|innerHTML/.test(day), "FleetDay.jsx must not open the website, fetch or write HTML itself");
   ok(/webPath=\{`\/day\$\{q \? `\?\$\{q\}` : ""\}`\}/.test(day) && /webPath="\/health"/.test(day), "Open in browser must open the same page on the website");
   ok(/onClick=\{\(\) => ctx\.go\("machine", \{ key: k \}\)\}/.test(day), "a machine's name must open its page in the app");
+});
+
+// ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3)
+tc("TC-FLEETAPP-0040", "Support is a tab of the Fleet page read through the app's backend; every change (Save, the trading switch, "
+  + "Restart, Update, Roll back) goes through the code prompt, the code is sent once with that request and kept nowhere; tokens, "
+  + "Telegram, change-by-path and Kill stay on the website", () => {
+  ok(/\["support", "Support"\]/.test(kit) && /support: SupportView \}\[v\]/.test(shell), "no Support tab / ?v=support");
+  ok(/useFleetData\("view\/support", IDLE_MS, ctx\.onSignedOut\)/.test(sup) && /api\(`view\/support\?\$\{q\}\$\{opened \? "&opened=1" : ""\}`\)/.test(sup),
+    "Support must read view/support (the page's first read says opened)");
+  const posts = [...sup.matchAll(/api\(`([^`]+)`, \{ method: "POST"/g)].map((m) => m[1]);
+  ok(posts.join() === "support/${action}" && /runner\("ask", /.test(sup) && /runner\("save", /.test(sup), `Support posts ${posts}`);
+  ok(/export const CODE_KINDS = \["set", "restart", "update", "rollback"\];/.test(sup)
+     && /if \(!CODE_KINDS\.includes\(body\.kind\)\) \{ run\(""\); return; \}\s*setPrompt\(/.test(sup),
+    "a change must go through the code prompt; only reads go straight");
+  ok(/run: runner\("save", /.test(sup) && !/runner\("save"[^)]*\)\(""\)/.test(sup), "Save must go through the code prompt");
+  ok(!/openExternal|window\.open|fetch\(|innerHTML|localStorage|sessionStorage|document\.cookie|console\./.test(sup),
+    "FleetSupport.jsx must not open the website, fetch, write HTML, keep or log anything itself");
+  ok(/autoComplete="one-time-code"/.test(sup) && /const \[code, setCode\] = useState\(""\)/.test(sup) && (sup.match(/setCode\(/g) || []).length === 2,
+    "the code lives only in the prompt's own field");
+  ok(!/kind: "kill"|exitall|support\/token|tglink|new_token|action: "revoke"/.test(sup.replace(/^ \*.*$/gm, "")), "Kill, tokens and Telegram stay on the website");
 });
 
 tc("TC-FLEETAPP-0028", "The analytics read as on the website: percentages, ratios, hold times, chart dates and unsigned rupees (day_analytics / pages, run here)", () => {

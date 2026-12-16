@@ -17,6 +17,9 @@
  * The shared formats, loader and frame are in pages/fleetKit.jsx.
  * ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) the Day summary (a day, or a period with its seven analytics tabs) and
  * Health: pages/FleetDay.jsx (?v=day, ?v=health).
+ * ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) Support: the menu and a machine's Support page (Health · Logs ·
+ * Settings · Actions · Audit): pages/FleetSupport.jsx (?v=support&key=…&tab=…&s=…). Every change there asks for a
+ * fresh 6-digit code from the authenticator app; the app keeps none.
  */
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -26,6 +29,7 @@ import { inr, hm, hms, ago, api, useFleetData, box, small, mono, linkBtn, tag, h
   Frame, Waiting } from "./fleetKit";
 import { MachineView, AlertsView, TradesView, TimelineView } from "./FleetViews";
 import { DayView, HealthView } from "./FleetDay";   // ── FLEET_APP_DAY_20261216 ── (TD-263 part 2)
+import { SupportView } from "./FleetSupport";     // ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3)
 
 const POLL_MS = 5000;          // the machines report every 5 s in market hours; the backend keeps one answer 4 s
 
@@ -278,6 +282,6 @@ export default function Fleet() {
   const ctx = { go, badge, setBadge, onSignedOut, onSignOut: signOut, signingOut };
   const v = sp.get("v") || "";
   const View = { machine: MachineView, alerts: AlertsView, trades: TradesView, timeline: TimelineView, day: DayView,
-    health: HealthView }[v] || DashboardView;
+    health: HealthView, support: SupportView }[v] || DashboardView;   // ── FLEET_APP_SUPPORT_20261216 ── support
   return <View key={epoch} ctx={ctx} sp={sp} />;
 }

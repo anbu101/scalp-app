@@ -23,6 +23,12 @@ Plain values only: no HTML; the app escapes every text it shows.
   GET  /api/v1/app/day?day|from&to&device…&view → day() for one day (pages.day_page), day_range() for a period
                                             (pages.day_range_page + day_analytics: Summary and the seven analytics tabs)
   GET  /api/v1/app/health                   → health()    (pages.health_page: the nightly reports)
+── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) Support:
+  GET  /api/v1/app/support                  → support_home()  (pages.support_home: every machine, its last request)
+  GET  /api/v1/app/support/{key}?tab&s&opened → support()     (pages.support_page: Health · Logs · Settings · Actions · Audit)
+  POST /api/v1/app/support/{key}/ask        a request (the website's form fields); a change (set, restart, update,
+                                            roll-back) also needs a fresh 6-digit code (auth.fresh_code)
+  POST /api/v1/app/support/{key}/save       Save on a strategy's settings: the website's Save, plus a fresh code
 Percentages, ratios and hold times go out as the website prints them (rounded the same way: round(v, 1), round(v, 2),
 whole minutes), so the app only lays them out; money stays unrounded, as above.
 Money goes out as the machine sent it, never rounded here: the app rounds to rupees exactly as pages.inr does, and
@@ -41,6 +47,7 @@ import debug_link     # ── FLEET_APP_VIEWS_20261216 ──
 import known_causes   # ── FLEET_APP_VIEWS_20261216 ──
 import day_analytics   # ── FLEET_APP_DAY_20261216 ──
 import pages
+import support_schema   # ── FLEET_APP_SUPPORT_20261216 ──
 
 
 def bearer(headers) -> Optional[str]:
@@ -491,3 +498,270 @@ def health(user: Dict[str, Any], reports, now: float, badge: int = 0) -> Dict[st
                                   "status": "attention" if m.get("status") == "attention" else "ok",
                                   "text": str(m.get("text") or "")} for m in ms]})
     return _finite({"ok": True, "user": _who(user), "now": now, "badge": badge, "reports": out})
+
+
+# ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) Support: the website's Support menu and a machine's Support page ──────
+# The same inputs as pages.support_home / pages.support_page, as plain data: each request with the website's own texts
+# (pages._support_result's words, values printed as the website prints them), the Logs form's last read and its days,
+# the Settings tab's answer laid out as the app's Settings page (support_schema: the rail, one strategy's groups and its
+# config), the update box, the audit rows. Support tokens and Telegram link codes stay on the website.
+def _str(v: Any) -> str:
+    """pages.e's text, unescaped: '' for None, else str(v)."""
+    return "" if v is None else str(v)
+
+
+def _int(v: Any) -> int:
+    try:
+        return int(v or 0)
+    except Exception:
+        return 0
+
+
+def _pre_text(obj: Any, limit: int = 200_000) -> str:
+    """pages._pre's text."""
+    txt = obj if isinstance(obj, str) else json.dumps(obj, indent=1, default=str, ensure_ascii=False)
+    return txt[:limit] + "\n… (cut)" if len(txt) > limit else txt
+
+
+def _result_data(kind: str, raw: Any) -> Dict[str, Any]:
+    """pages._support_result's body for an answer that worked."""
+    d = raw if isinstance(raw, dict) else {}
+    if kind == "logs":
+        if "days" in d:
+            return {"days": [[_str(x.get("file")), _int(x.get("size_bytes"))] for x in (d.get("days") or []) if isinstance(x, dict)]}
+        lines = [_str(ln) for ln in (d.get("lines") or [])]
+        return {"file": _str(d.get("file")), "matched": _int(d.get("matched")), "total": _int(d.get("total_lines")),
+                "truncated": bool(d.get("truncated")), "missing": bool(d.get("missing")),
+                "lines": [[ln, bool(pages._ERR_LINE.search(ln))] for ln in lines]}
+    if kind == "health":
+        return {"kv": [[_str(k), json.dumps(v, default=str) if isinstance(v, (dict, list)) else _str(v)]
+                       for k, v in d.items() if k != "last_errors"],
+                "errors": [_str(x) for x in (d.get("last_errors") or [])]}
+    if kind == "set":
+        return {"setting": _str(d.get("setting")), "before": pages._val(d.get("before")), "after": pages._val(d.get("after")),
+                "clamped": bool(d.get("clamped")), "backup": _str(d.get("backup")) if d.get("backup") else ""}
+    if kind == "restart":
+        return {k: _str(d.get(k)) for k in ("boot_id", "exits_in_s", "open_live_legs", "supervised")}
+    if kind in ("update", "rollback"):
+        return {k: _str(d.get(k)) for k in ("from_version", "to_version", "starts_in_s", "open_live_legs")}
+    return {"pre": _pre_text(raw or {})}
+
+
+def _req(r: Dict[str, Any], now: float) -> Dict[str, Any]:
+    """One support request as pages._support_result shows it (who, when, its state, its answer)."""
+    st = r.get("status")
+    out = {"id": r.get("id"), "kind": r.get("kind"), "summary": _str(r.get("summary")), "status": st,
+           "who": f'{_str(r.get("by"))}{" via Claude / CLI" if r.get("via") == "cli" else ""}',
+           "created": r.get("created"), "result_at": r.get("result_at"), "mark": pages._state_mark(r)}
+    if st not in ("pending", "expired"):
+        res = r.get("result") or {}
+        out["ok"] = bool(res.get("ok"))
+        if out["ok"]:
+            out["data"] = _result_data(str(r.get("kind") or ""), res.get("data"))
+        else:
+            out["error"] = _str(res.get("error") or "failed")
+            out["hint"] = pages.refusal_hint(r.get("kind"), res.get("error"))   # ── ACTIONS_ANSWER_20261216 ── (DEF-193)
+    return out
+
+
+def _support_on(d: Dict[str, Any]) -> bool:
+    return bool(int(d.get("support_on", 1) if d.get("support_on") is not None else 1))
+
+
+def support_home(user: Dict[str, Any], devs, latest: Dict[str, Any], now: float, badge: int = 0) -> Dict[str, Any]:
+    """pages.support_home as data: every machine with its version, when it was seen, its remote-support switch and its
+    last request."""
+    return _finite({"ok": True, "user": _who(user), "now": now, "badge": badge,
+                    "machines": [{"key": d["key"], "label": d["label"], "version": d.get("app_version"),
+                                  "last_seen": d.get("last_seen"), "support_on": _support_on(d),
+                                  "last": _req(latest[d["key"]], now) if d["key"] in latest else None} for d in devs]})
+
+
+def _log_days(now: float, current: str = "") -> List[List[str]]:
+    """pages._day_options: Today, Yesterday, the 8 days before, an older day read before, backend.log."""
+    today = datetime.fromtimestamp(now, pages.IST).date()
+    y = (today - timedelta(days=1)).isoformat()
+    opts, listed = [["", "Today"], [y, "Yesterday"]], {"", y, "backend"}
+    for i in range(2, 10):
+        day = today - timedelta(days=i)
+        listed.add(day.isoformat())
+        opts.append([day.isoformat(), day.strftime("%a %d %b")])
+    if current and current not in listed:
+        opts.append([current, current])
+    opts.append(["backend", "backend.log (the process log)"])
+    return opts
+
+
+def _show(v: Any) -> str:
+    return ("ON" if v else "OFF") if isinstance(v, bool) else pages._val(v)
+
+
+def _settings(sreq: Optional[Dict[str, Any]], setres: Any, now: float, refreshing: bool = False,
+              pick: Optional[str] = None) -> Dict[str, Any]:
+    """pages._settings_view as data: the changes since the last read, the read's state, the global switch, the app's
+    rail of strategies (licensed ones, in the app's order; two or more switched off fold into Others) and ONE strategy
+    (pick, else the first not switched off) with its groups from support_schema and its config, the machine's app
+    settings and licence entitlements, and the strategy files the licence does not show."""
+    sets = setres if isinstance(setres, list) else ([setres] if setres else [])
+    out: Dict[str, Any] = {"changes": [_req(r, now) for r in sets]}
+    if sreq is None:
+        return dict(out, state="none")
+    if sreq.get("status") == "pending":
+        return dict(out, state="pending", asked=sreq.get("created"))
+    res = sreq.get("result") or {}
+    if sreq.get("status") == "expired" or not res.get("ok"):
+        return dict(out, state="failed", request=_req(sreq, now))
+    d = res.get("data") or {}
+    gc = d.get("global_config") or {}
+    modes = d.get("mode_values") or ["OFF", "PAPER", "LIVE", "PAPER_LIVE"]
+    mode_key = d.get("mode_key") or "trade_execution_mode"
+    ent = d.get("entitlements") or {}
+    allowed = ent.get("strategies") if isinstance(ent.get("strategies"), list) else None
+    cfgs = {s: c for s, c in (d.get("strategies") or {}).items() if isinstance(c, dict)}
+    hidden = [s for s in cfgs if allowed is not None and "*" not in allowed and s not in allowed]
+    order = {s: i for i, s in enumerate(support_schema.ORDER)}
+    sids = sorted([s for s in cfgs if s not in hidden], key=lambda s: (order.get(s, 999), s))
+    out.update(state="ok", result_at=sreq.get("result_at"), today=pages.day_of(sreq.get("result_at")) == pages.day_of(now),
+               version=_str(d.get("version") or "?"), ui_level=_str(d.get("ui_level") or ""), trade_on=bool(gc.get("trade_on")),
+               refreshing=bool(refreshing), mode_key=mode_key, modes=list(modes), hidden=sorted(hidden), rail=[], pick=None,
+               strategy=None,
+               app_settings=[[pages.humanize_app(k), _str(k), _show(v)] for k, v in pages._flat(d["app_settings"])]
+               if d.get("app_settings") else [],
+               entitlements=[[_str(k), _show(v)] for k, v in pages._flat(ent)] if ent else [])
+    if sids:
+        if pick not in sids:
+            pick = next((s for s in sids if pages._mode_cls(cfgs[s].get(mode_key)) != "off"), sids[0])
+        off = [s for s in sids if pages._mode_cls(cfgs[s].get(mode_key)) == "off"]
+        for s in sids:
+            name, _sub = support_schema.META.get(s) or [s, ""]
+            mode = cfgs[s].get(mode_key)
+            out["rail"].append({"sid": s, "name": name, "code": pages._codename(s), "mode": pages._mode_label(mode),
+                                "cls": pages._mode_cls(mode), "accent": support_schema.ACCENT.get(s, "#7c6cf0"),
+                                "other": len(off) >= 2 and s in off})
+        cfg = cfgs[pick]
+        name, sub = support_schema.META.get(pick) or [pick, ""]
+        groups = support_schema.SCHEMA.get(pick) or [{"title": "Execution", "items": [
+            {"kind": "field", "label": "Mode", "helper": "OFF = no entry · PAPER = simulated · LIVE = real orders.",
+             "ctls": [{"ctl": "mode", "options": list(modes), "path": mode_key}]}]}]
+        groups, values, sfx = _form(groups, cfg)
+        out.update(pick=pick, strategy={"sid": pick, "name": name, "sub": sub, "code": pages._codename(pick),
+                                        "mode": pages._mode_label(cfg.get(mode_key)), "cls": pages._mode_cls(cfg.get(mode_key)),
+                                        "groups": groups, "values": values, "suffix": sfx},
+                   mode_text=dict(pages.MODE_TEXT))
+    return out
+
+
+def _form(groups: List[Dict[str, Any]], cfg: Dict[str, Any]):
+    """A strategy's groups as the website draws them, for the app: each repeat drawn out into one field per list element
+    (pages._repeat_html), each grid row's side (S·CE / B·PE), and every control's starting value and type exactly as the
+    website's form holds them (pages._ctl: the value it submits, t.<path>) → (groups, {path: [raw, vtype]},
+    {path: suffix text}). The app sends back only the values the user changed; the portal types and compares them as
+    the website's Save does."""
+    values: Dict[str, List[str]] = {}
+    sfx: Dict[str, str] = {}
+
+    def ctl(c: Dict[str, Any]) -> None:
+        path = c["path"]
+        cur = pages._pget(cfg, path)
+        if cur is None and "default" in c:
+            cur = c["default"]
+        vt = c.get("vtype") or pages._vtype_of(cur, c)
+        k = c["ctl"]
+        if k == "select":
+            raw = ("true" if cur else "false") if vt == "bool" else ("" if cur is None else str(cur))
+        elif k == "number":
+            raw = pages._val(cur) if cur is not None else ""
+        elif k == "bool":
+            raw = "true" if cur else "false"
+        elif k == "multi":
+            raw, vt = json.dumps([str(x) for x in (cur if isinstance(cur, list) else [])]), "json"
+        elif k == "json":
+            raw = json.dumps(cur) if cur is not None else ""
+        else:   # mode, seg, text, time
+            raw = "" if cur is None else str(cur)
+        values[path] = [raw, vt]
+        if c.get("suffix"):
+            sfx[path] = pages.SUB_RE.sub(lambda m: pages._val(pages._pget(cfg, m.group(1))), c["suffix"])
+
+    out = []
+    for g in groups:
+        items: List[Dict[str, Any]] = []
+        for it in g["items"]:
+            if it["kind"] == "repeat":
+                for i, el in enumerate(pages._pget(cfg, it["over"]) or []):
+                    if not isinstance(el, dict):
+                        continue
+                    hp = it.get("helper")
+                    c = dict(it["ctl"], path=it["ctl"]["path"].replace("{i}", str(i)))
+                    items.append({"kind": "field", "label": pages.SUB_RE.sub(lambda m: pages._val(el.get(m.group(1))), it["label"]),
+                                  "helper": hp.get(str(el.get("action") or ""), hp.get("*", "")) if isinstance(hp, dict) else (hp or ""),
+                                  "ctls": [c]})
+            elif it["kind"] == "grid":
+                rows = []
+                for r in it["rows"]:
+                    r = dict(r)
+                    if r.get("side"):
+                        leg = pages._pget(cfg, r["side"]) or {}
+                        act = str(leg.get("action") or "") if isinstance(leg, dict) else ""
+                        r["side_text"] = f'{"S" if act == "SELL" else "B"}·{str(leg.get("opt_type") or "") if isinstance(leg, dict) else ""}'
+                        r["side_cls"] = "sell" if act == "SELL" else "buy"
+                    rows.append(r)
+                items.append(dict(it, rows=rows))
+            else:
+                items.append(it)
+        out.append(dict(g, items=items))
+    for g in out:
+        for it in g["items"]:
+            if it["kind"] == "field":
+                for c in it["ctls"]:
+                    ctl(c)
+            elif it["kind"] == "grid":
+                for r in it["rows"]:
+                    for c in r["cells"]:
+                        if "text" in c:
+                            continue
+                        ctl(c)
+                        if c.get("unit"):
+                            ctl({"ctl": "select", "path": c["unit"]["path"], "options": c["unit"]["options"]})
+    return out, values, sfx
+
+
+def _audit_detail(a: Dict[str, Any], key: str, label: str) -> str:
+    t = str(a.get("detail") or "")
+    if t.startswith(key):
+        t = t[len(key):].strip()
+    return t or label
+
+
+def support(user: Dict[str, Any], d: Dict[str, Any], tab: str, reqs, audit_rows, now: float, devs=(), sreq=None,
+            setres=None, refreshing: bool = False, pick: Optional[str] = None, min_version: Optional[str] = None,
+            is_vps=None, badge: int = 0) -> Dict[str, Any]:
+    """pages.support_page as data, for one tab: Health and Logs and Actions their requests (Logs also its form's last
+    read and days), Settings the machine's settings (_settings), Actions the update box, Audit who did what. A viewer
+    gets Health only, as on the website."""
+    is_admin = user.get("role") == "admin"
+    key = d["key"]
+    out: Dict[str, Any] = {
+        "ok": True, "user": _who(user), "now": now, "badge": badge, "tab": tab,
+        "tabs": [{"key": t, "label": n} for t, n in pages.SUPPORT_TABS if is_admin or t == "health"],
+        "machine": {"key": key, "label": d["label"], "support_on": _support_on(d), "last_seen": d.get("last_seen"),
+                    "version": d.get("app_version"), "tier": d.get("tier") or ""},
+        "machines": _machines(devs)}
+    if tab in ("health", "logs", "actions"):
+        out["requests"] = [_req(r, now) for r in reqs]
+    if tab == "logs":
+        last = next((r.get("args") for r in reqs if r.get("kind") == "logs" and not (r.get("args") or {}).get("list")), None) or {}
+        out["form"] = {"day": str(last.get("day") or ""), "show": "errors" if last.get("errors") else "all",
+                       "grep": str(last.get("grep") or ""), "from": str(last.get("from") or ""),
+                       "to": str(last.get("to") or ""), "tail": str(last.get("tail") or "400")}
+        out["days"] = _log_days(now, out["form"]["day"])
+    if tab == "actions":
+        out["update"] = {"is_vps": is_vps, "version": d.get("app_version"), "min_version": min_version,
+                         "behind": bool(pages.out_of_date(d.get("app_version"), min_version))}
+    if tab == "settings":
+        out["settings"] = _settings(sreq, setres, now, refreshing, pick)
+    if tab == "audit":
+        out["audit"] = [{"ts": a.get("ts"), "who": _str(a.get("username")),
+                         "what": pages._AUDIT_WORDS.get(a.get("action"), _str(a.get("action"))),
+                         "detail": _audit_detail(a, key, d["label"])} for a in audit_rows]
+    return _finite(out)

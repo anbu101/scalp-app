@@ -4,13 +4,14 @@
  * by ?v= in the address). Each reads /api/fleet-view/view/<name> on the app's own backend, which asks the portal with
  * the kept sign-in (backend/app/monitor/fleet_view.py → GET /api/v1/app/<name>, monitor_server/app_fleet.py), with the
  * website's own filters, limits and numbers. Acknowledge goes the same way (POST /api/fleet-view/ack) and is the
- * website's: recorded under the Fleet Monitor account. Support stays on the website (↗).
+ * website's: recorded under the Fleet Monitor account. ── FLEET_APP_SUPPORT_20261216 ── a machine's Support opens the
+ * app's own Support page (pages/FleetSupport.jsx); it was the website's (↗).
  * Texts from machines are shown as plain text.
  */
 import { useEffect, useState } from "react";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { colors, spacing, typography, alpha, pnlColor } from "../tokens";
-import { inr, num, hms, dt, entryWhen, ago, istParts, api, useFleetData, openExternal, portalLink, box, small, mono, linkBtn, tag, h4,
+import { inr, num, hms, dt, entryWhen, ago, istParts, api, useFleetData, openExternal, box, small, mono, linkBtn, tag, h4,
   field, fieldLabel, primaryBtn, warnBox, Spark, Kpi, KiteTag, KindChip, Table, Money, STATUS_COLOR, Frame, Waiting } from "./fleetKit";
 
 const MACHINE_MS = 5000;     // the machine reports every 5 s in market hours
@@ -96,7 +97,7 @@ export function MachineView({ ctx, sp }) {
         <div style={{ ...small, marginTop: 2 }}>
           {meta}{" · "}
           <button type="button" style={{ ...linkBtn, border: "none", padding: 0, color: colors.primary, fontSize: 12 }}
-            onClick={() => openExternal(portalLink(view.portal, `/machine/${encodeURIComponent(m.key)}/support`))}>Support ↗</button>
+            onClick={() => ctx.go("support", { key: m.key })}>Support →</button>{/* ── FLEET_APP_SUPPORT_20261216 ── was the website's ↗ */}
         </div>
       </div>
 
