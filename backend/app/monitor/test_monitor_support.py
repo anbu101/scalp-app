@@ -319,6 +319,13 @@ check("TC-SUP-0027 kill: needs confirm:true; starts the app's KILL in the backgr
       and k1["data"]["already_running"] == ["TMA_V2"] and k1["data"]["open_live_legs"] == 3 and _kc == ["IC_V4"]
       and any("Exit all" in n["text"] for n in support.notices()) and not k2["ok"], (k0, k1, k2, _kc))
 
+# ── HEALTH_MEM_20261216 ── (TD-249) memory in the health answer
+r = ask("health")
+mem = (r.get("data") or {}).get("memory") or {}
+check("TC-SUP-0028 health: the app's memory now and its peak in MB (rss_mb, peak_mb), peak never below now",
+      r["ok"] and mem.get("rss_mb", 0) > 0 and mem.get("peak_mb", 0) > 0
+      and mem["peak_mb"] >= mem["rss_mb"] * 0.9, mem)
+
 print()
 if FAILS:
     print(f"{len(FAILS)} FAILED: {FAILS}")

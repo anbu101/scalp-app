@@ -25,7 +25,7 @@
 #             strategy config — never broker credentials, the Telegram token or
 #             the relay config (those files are not even opened; and any key
 #             that looks like a secret is hidden on top)
-#   health    version, uptime, disk, load, Kite session, open legs, outbox,
+#   health    version, uptime, memory (# ── HEALTH_MEM_20261216 ──), disk, load, Kite session, open legs, outbox,
 #             last backup, last error lines
 #   set       ONE allow-listed setting: a strategy's lots (clamped to the
 #             licence cap like every save), its trade_execution_mode (LIVE and
@@ -376,6 +376,37 @@ def _open_live_legs() -> Optional[int]:
         return None
 
 
+def _memory() -> Dict[str, Any]:
+    """# ── HEALTH_MEM_20261216 ── (TD-249) the app process's memory now and its peak, in MB, for the nightly
+    health report (a slow leak shows as rss_mb climbing night after night). Linux reads /proc;
+    a Mac falls back to getrusage (peak) and ps (now); anything unreadable is left out."""
+    out: Dict[str, Any] = {}
+    try:
+        txt = Path("/proc/self/status").read_text()
+        for key, name in (("VmRSS", "rss_mb"), ("VmHWM", "peak_mb")):
+            m = re.search(r"^" + key + r":\s+(\d+)\s+kB", txt, re.M)
+            if m:
+                out[name] = round(int(m.group(1)) / 1024, 1)
+    except Exception:
+        pass
+    if "peak_mb" not in out:
+        try:
+            import resource
+            import sys
+            mx = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss       # bytes on a Mac, kB on Linux
+            out["peak_mb"] = round(mx / (1024 * 1024 if sys.platform == "darwin" else 1024), 1)
+        except Exception:
+            pass
+    if "rss_mb" not in out:
+        try:
+            import subprocess
+            r = subprocess.run(["ps", "-o", "rss=", "-p", str(os.getpid())], capture_output=True, text=True, timeout=5)
+            out["rss_mb"] = round(int(r.stdout.strip()) / 1024, 1)
+        except Exception:
+            pass
+    return out
+
+
 def do_health(args: Dict[str, Any]) -> Dict[str, Any]:
     import platform
     import sys
@@ -389,6 +420,7 @@ def do_health(args: Dict[str, Any]) -> Dict[str, Any]:
         out["boot_id"], out["uptime_s"] = SR.BOOT_ID, round(now - SR.STARTED_AT)
     except Exception:
         pass
+    out["memory"] = _memory()   # ── HEALTH_MEM_20261216 ──
     try:
         u = shutil.disk_usage(str(_home()))
         out["disk"] = {"free_gb": round(u.free / 1e9, 2), "total_gb": round(u.total / 1e9, 2),
