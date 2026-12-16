@@ -16,7 +16,7 @@ import app.api.app_settings_api as api   # noqa: E402  (HOME must be set first)
 from pathlib import Path                 # noqa: E402
 
 api.SETTINGS_FILE = Path(_home) / ".scalp-app" / "app_settings.json"
-OFF = {"backtest": False, "crypto_lab": False}   # ── STRAT_PRUNE_20261216 ── tv_alerts gone
+OFF = {"backtest": False, "crypto_lab": False, "fleet": False}   # ── STRAT_PRUNE_20261216 ── tv_alerts gone   ── FLEET_IN_APP_20261216 ── fleet
 fails = []
 
 
@@ -42,7 +42,7 @@ def write_file(d):
 # TC-PAGES-0001 fresh install → all three pages off
 if api.SETTINGS_FILE.exists():
     api.SETTINGS_FILE.unlink()
-check("TC-PAGES-0001", get()["pages"] == OFF, "no settings file → Backtest, Crypto Lab both off")
+check("TC-PAGES-0001", get()["pages"] == OFF, "no settings file → Backtest, Crypto Lab, Fleet all off")
 
 # TC-PAGES-0002 existing file from before this change (no 'pages' key) → all off
 write_file({"notify_toast": True, "theme": "kolam", "dashboard_layout": "legacy"})
@@ -76,5 +76,15 @@ check("TC-PAGES-0006", get()["pages"] == OFF,
 write_file({"pages": ["backtest"]})
 check("TC-PAGES-0007", get()["pages"] == OFF, "'pages' not an object → all off")
 
-print(f"\n{'FAIL' if fails else 'OK'}: {7 - len(fails)}/7 checks")
+# ── FLEET_IN_APP_20261216 ── TC-PAGES-0021 "Show Fleet" on is saved; a file from before Fleet existed reads it as off
+write_file({"pages": {"backtest": True, "crypto_lab": False}})
+g = get()
+old_off = g["pages"]["fleet"] is False
+post({**g, "pages": {**g["pages"], "fleet": True}})
+g = get()
+check("TC-PAGES-0021", old_off and g["pages"] == {"backtest": True, "crypto_lab": False, "fleet": True}
+      and json.loads(api.SETTINGS_FILE.read_text())["pages"]["fleet"] is True,
+      "saved pages without 'fleet' → Fleet off; Show Fleet on → saved, Backtest kept")
+
+print(f"\n{'FAIL' if fails else 'OK'}: {8 - len(fails)}/8 checks")
 sys.exit(1 if fails else 0)

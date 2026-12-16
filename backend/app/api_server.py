@@ -343,6 +343,8 @@ from app.api.support_routes import router as support_router   # ── SUPPORT_D
 app.include_router(support_router)          # ── SUPPORT_DOOR_20261214 ── /api/support/* (the user's switch, the banner)
 from app.api.setup_routes import router as setup_router   # ── SETUP_SCREEN_20261215 ── (TD-232)
 app.include_router(setup_router)            # ── SETUP_SCREEN_20261215 ── /api/setup/* (the first-run Setup screen)
+from app.api.fleet_view_routes import router as fleet_view_router   # ── FLEET_IN_APP_20261216 ── (TD-260)
+app.include_router(fleet_view_router, dependencies=[Depends(_require_admin_ui)])   # ── FLEET_IN_APP_20261216 ── /api/fleet-view/* (admin licences)
 app.include_router(brk_state_router)
 app.include_router(backtest_router, dependencies=[Depends(_require_admin_ui)])
 # ── TRADE_REPLAY_LIVE_20261017 ── Trade Replay on the Trades / Analytics pages (/api/replay/*), same admin gate

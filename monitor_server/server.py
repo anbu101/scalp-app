@@ -30,6 +30,10 @@ license server that every app depends on.
   POST /machine/{key}/support/token  new | revoke a personal admin token for the scalp-support command
   GET  /api/v1/support/machines, POST /api/v1/support/{key}/ask, GET /api/v1/support/{key}/result/{id}
                            the same door for scalp-support (Authorization: Bearer sst_… of a portal admin)
+  ── FLEET_IN_APP_20261216 ── (TD-260) the Fleet page inside the Scalp app (admin licences; app_fleet.py)
+  POST /api/v1/app/login   {username, password, code} → {ok, token, username, role}: the website's own sign-in (auth.login)
+  GET  /api/v1/app/fleet   the Fleet dashboard as data (Authorization: Bearer <that token>)
+  POST /api/v1/app/logout  ends that session
 
 ── PORTAL_USERS_ADMIN_20261127 ── accounts are managed from the License Admin page
 (license server :9100 → /admin/portal/*), which calls the internal API below on
@@ -73,6 +77,7 @@ import health    # ── LOG_AGENT_20261215 ──
 import tg_commands   # ── TG_COMMANDS_20261215 ──
 import watcher   # ── FLEET_WATCH_20261127 ──
 import day_analytics   # ── FLEET_LEDGER_20261215 ──
+import app_fleet   # ── FLEET_IN_APP_20261216 ── (TD-260) the Fleet page inside the Scalp app
 
 MAX_BODY = 4_000_000   # ── SUPPORT_DOOR_20261214 ── was 2 MB: a support answer rides along with the snapshot
 MAX_EVENTS = 500
@@ -329,6 +334,57 @@ async def logout(request: Request):
     r = _to_login()
     r.delete_cookie(auth.COOKIE, path="/")
     return r
+
+
+# ── FLEET_IN_APP_20261216 ── (TD-260) the Fleet page inside the Scalp app. The app's backend signs in with the website's
+# three fields (auth.login: same lockouts, a code works once, same audit line), keeps the token and sends it as a Bearer
+# header. No cookie, so no CSRF to carry; an sst_ support token is not a session and is refused here.
+APP_SIGNIN_FAILED = "Sign-in failed. Check all three fields; after 5 failures the account waits 15 minutes."
+
+
+def _app_user(request: Request) -> Optional[dict]:
+    return auth.session(app_fleet.bearer(request.headers))
+
+
+def _app_refused():
+    return JSONResponse({"ok": False, "error": "not signed in"}, status_code=401)
+
+
+@app.post("/api/v1/app/login")
+async def app_login(request: Request):
+    try:
+        body = await request.json()
+        assert isinstance(body, dict)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "bad json"}, status_code=400)
+    s = auth.login(str(body.get("username") or "")[:64], str(body.get("password") or "")[:200],
+                   str(body.get("code") or "")[:10], client_ip(request))
+    if not s:
+        return JSONResponse({"ok": False, "error": APP_SIGNIN_FAILED}, status_code=401)
+    u = auth.session(s["token"]) or {}
+    store.audit(s["username"], "app_login", "the Fleet page in the Scalp app", client_ip(request))
+    return {"ok": True, "token": s["token"], "username": s["username"], "role": u.get("role")}
+
+
+@app.get("/api/v1/app/fleet")
+def app_fleet_data(request: Request):
+    u = _app_user(request)
+    if not u:
+        return _app_refused()
+    now = time.time()
+    today = pages.now_ist_day(now)
+    return app_fleet.facts(u, store.devices(), store.snapshots(), store.unacked_counts(now - 7 * 86400), now, today,
+                           attention=store.alerts(None, True, now - 7 * 86400, limit=50), series=store.mtm_series(today),
+                           feed=store.events(today, None, store.KNOWN_KINDS, limit=12), min_version=_min_version(now))
+
+
+@app.post("/api/v1/app/logout")
+def app_logout(request: Request):
+    u = _app_user(request)
+    if u:
+        auth.logout(app_fleet.bearer(request.headers))
+        store.audit(u["username"], "logout", "the Fleet page in the Scalp app", client_ip(request))
+    return {"ok": True}
 
 
 @app.get("/", response_class=HTMLResponse)

@@ -10,6 +10,7 @@ import Analytics    from "./pages/Analytics";
 import PaperTrades  from "./pages/PaperTrades";
 import Backtest from "./pages/Backtest";
 import CryptoLab from "./pages/CryptoLab";   // ── CRYPTO_LAB ──
+import Fleet from "./pages/Fleet";   // ── FLEET_IN_APP_20261216 ── (TD-260) the Fleet Monitor dashboard, admin licences only
 
 
 import { ToastProvider, ToastAnimations } from "./components/ToastNotifications";
@@ -106,6 +107,7 @@ function NavPnLPill() {
 ───────────────────────────────────────────── */
 function BottomTabBar({ health }) {
   const location = useLocation();
+  const { isVisible } = usePageVisibility();   // ── FLEET_IN_APP_20261216 ── the Fleet tab: admin licences, once "Show Fleet" is on
   const dotColor = !health.backendUp ? colors.danger
     : !health.zerodhaConnected ? colors.warning
     : health.trading || health.engineRunning ? colors.success : colors.primary;
@@ -115,6 +117,7 @@ function BottomTabBar({ health }) {
     { path: "/paper-trades", label: "Paper",     icon: "📋" },
     { path: "/settings",     label: "Settings",  icon: "⚙️" },
     { path: "/connections",  label: "Connect",   icon: "🔗" },
+    ...(isVisible("/fleet") ? [{ path: "/fleet", label: "Fleet", icon: "🛰️" }] : []),   // ── FLEET_IN_APP_20261216 ── admin-only + App Settings → Pages
   ];
   return (
     <nav style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 200,
@@ -191,6 +194,17 @@ function AdminOnlyCryptoLab() {
 }
 // ── CRYPTO_LAB END ──
 
+// ── FLEET_IN_APP_20261216 ── (TD-260) the Fleet Monitor's dashboard inside the app: admin licences only, the same
+// fail-closed rule as Backtest (a standard user, or a licence still loading, never sees it; the backend answers 403).
+// Hidden until the admin ticks Settings → App Settings → Pages → "Show Fleet" (off by default, like Backtest).
+function AdminOnlyFleet() {
+  const { loaded, isAdminUi } = useEntitlements();
+  const pv = usePageVisibility();
+  if (!loaded || !pv.ready) return null;
+  if (!isAdminUi || !pv.isVisible("/fleet")) return <Dashboard />;
+  return <Fleet />;
+}
+
 function Navigation({ health }) {
   const location  = useLocation();
   const isMobile  = useIsMobile();
@@ -245,11 +259,12 @@ const navItems = [
     { path: "/crypto-lab",   label: "Crypto Lab",   icon: "🪙", shortcut: "Y" },   /* ── CRYPTO_LAB ── */
     { path: "/settings",     label: "Settings",     icon: "⚙️", shortcut: "S" },
     { path: "/connections",  label: "Connections",  icon: "🔗", shortcut: "C" },
+    { path: "/fleet",        label: "Fleet",        icon: "🛰️", shortcut: "F" },   /* ── FLEET_IN_APP_20261216 ── admin licences, once "Show Fleet" is on */
   // ── UI_MASK ── Backtest + Crypto Lab expose full strategy params/recipes;
   // admin-only. ── CRYPTO_LAB ── (lab added to the same admin filter)
   // ── CRYPTO_LAB_OPEN ── nav honours the temporary open flag for the lab.
   ].filter((it) => isAdminUi
-    || (it.path !== "/backtest"
+    || (it.path !== "/backtest" && it.path !== "/fleet"   /* ── FLEET_IN_APP_20261216 ── */
         && (it.path !== "/crypto-lab" || CRYPTO_LAB_OPEN_TO_ALL)))
     .filter((it) => isVisible(it.path));   // ── PAGE_VISIBILITY_20261117 ── Backtest / Crypto Lab off unless switched on   ── STRAT_PRUNE_20261216 ── TV Alerts + Levels gone
 
@@ -394,7 +409,7 @@ function MobileNotificationBell() {
 /* ─────────────────────────────────────────────
    Keyboard Shortcuts
 ───────────────────────────────────────────── */
-const SHORTCUT_MAP = { d: "/", a: "/analytics", p: "/paper-trades", s: "/settings", c: "/connections", b: "/backtest" };   // ── STRAT_PRUNE_20261216 ── t (TV Alerts), l (Levels) gone
+const SHORTCUT_MAP = { d: "/", a: "/analytics", p: "/paper-trades", s: "/settings", c: "/connections", b: "/backtest", f: "/fleet" };   // ── FLEET_IN_APP_20261216 ── f   // ── STRAT_PRUNE_20261216 ── t (TV Alerts), l (Levels) gone
 
 function KeyboardShortcuts() {
   const navigate = useNavigate();
@@ -474,6 +489,7 @@ export default function App() {
                   <Route path="/settings"     element={<Settings />}    />
                   <Route path="/backtest" element={<AdminOnlyBacktest />} />   {/* ── UI_MASK ── */}
                   <Route path="/crypto-lab" element={<AdminOnlyCryptoLab />} />   {/* ── CRYPTO_LAB ── */}
+                  <Route path="/fleet" element={<AdminOnlyFleet />} />   {/* ── FLEET_IN_APP_20261216 ── */}
                   <Route path="/connections"  element={<Connections />} />
                   <Route path="/setup"        element={<Setup />} />   {/* ── SETUP_SCREEN_20261215 ── */}
                 </Routes>

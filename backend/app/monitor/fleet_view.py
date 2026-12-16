@@ -1,0 +1,183 @@
+# backend/app/monitor/fleet_view.py — ── FLEET_IN_APP_20261216 ── (TD-260)
+#
+# The Fleet page inside the app (admin licences only: api_server mounts the routes behind _require_admin_ui, and every
+# call below checks ui_level again). The admin signs in with the Fleet Monitor website's own three fields: username,
+# password and the 6-digit authenticator code. This backend sends them once to the portal (POST /api/v1/app/login),
+# keeps only the session token it gets back, and reads the dashboard with it (GET /api/v1/app/fleet).
+#
+#   password / code   never stored, never logged; they go to the portal once, in the POST body
+#   session token     STATE_DIR/fleet_view_session.json, owner-only (0600); the portal ends it after 12 h idle or
+#                     7 days, on sign-out, or when the account is reset / disabled → then the page asks again
+#   transport         the shipper's: HTTPS to the droplet's IP with the sslip.io name as SNI + Host, verified against
+#                     the public CA bundle (no DNS needed); SCALP_MONITOR_URL / _SNI / _CA are for tests only
+#   cache             one answer is kept FRESH_S, so a phone and the desktop window open together ask the portal once
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+from app.monitor.shipper import MONITOR_HOST, MONITOR_IP
+
+PORTAL_WEB = f"https://{MONITOR_HOST}"
+TIMEOUT_S = 10.0
+FRESH_S = 4.0
+UNREACHABLE = "The Fleet Monitor cannot be reached right now. The page tries again on its own."
+ENDED = "Your Fleet Monitor sign-in has ended (12 hours idle, 7 days at most, or the account was reset). Sign in again."
+
+_lock = threading.Lock()
+_cache: Dict[str, Any] = {"at": 0.0, "token": None, "answer": None}
+
+
+def _session_file() -> Path:
+    from app.utils.app_paths import STATE_DIR
+    return Path(STATE_DIR) / "fleet_view_session.json"
+
+
+SESSION_FILE: Optional[Path] = None   # tests point this at a temp file
+
+
+def _path() -> Path:
+    return SESSION_FILE or _session_file()
+
+
+def is_admin() -> bool:
+    try:
+        from app.license import license_state
+        return license_state.ui_level() == "admin"
+    except Exception:
+        return False
+
+
+# ── the session token on disk ───────────────────────────────────────────────────────────────────────────────────
+def _read() -> Optional[Dict[str, Any]]:
+    try:
+        j = json.loads(_path().read_text(encoding="utf-8"))
+        return j if isinstance(j, dict) and j.get("token") else None
+    except Exception:
+        return None
+
+
+def _write(sess: Dict[str, Any]) -> None:
+    p = _path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(sess, f)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, p)
+
+
+def _forget() -> None:
+    with _lock:
+        _cache.update(at=0.0, token=None, answer=None)
+    try:
+        _path().unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        pass
+
+
+# ── the portal ──────────────────────────────────────────────────────────────────────────────────────────────────
+def _endpoint() -> Tuple[str, str, Any]:
+    base = (os.environ.get("SCALP_MONITOR_URL") or f"https://{MONITOR_IP}").rstrip("/")
+    host = os.environ.get("SCALP_MONITOR_SNI") or MONITOR_HOST
+    verify: Any = os.environ.get("SCALP_MONITOR_CA") or True
+    return base, host, verify
+
+
+def _call(method: str, path: str, body: Optional[Dict[str, Any]] = None, token: Optional[str] = None):
+    """(status code, json or {}); (0, {}) when the portal cannot be reached."""
+    import ssl
+
+    import httpx
+    base, host, ca = _endpoint()
+    verify: Any = ssl.create_default_context(cafile=ca) if isinstance(ca, str) else True
+    headers = {"Host": host, "Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        with httpx.Client(verify=verify, timeout=TIMEOUT_S) as c:
+            r = c.request(method, base + path, json=body, headers=headers, extensions={"sni_hostname": host})
+        try:
+            j = r.json()
+        except Exception:
+            j = {}
+        return r.status_code, (j if isinstance(j, dict) else {})
+    except Exception:
+        return 0, {}
+
+
+def _audit(msg: str) -> None:
+    try:
+        from app.event_bus.audit_logger import write_audit_log
+        write_audit_log(f"[FLEET_VIEW] {msg}")
+    except Exception:
+        pass
+
+
+# ── what the routes call ────────────────────────────────────────────────────────────────────────────────────────
+def status() -> Dict[str, Any]:
+    s = _read()
+    return {"signed_in": bool(s), "username": (s or {}).get("username"), "role": (s or {}).get("role"),
+            "portal": PORTAL_WEB}
+
+
+def login(username: str, password: str, code: str) -> Dict[str, Any]:
+    username = (username or "").strip()[:64]
+    code = "".join(ch for ch in str(code or "") if ch.isdigit())[:6]
+    if not username or not password or len(code) != 6:
+        return {"ok": False, "error": "Fill in all three: username, password and the 6-digit code."}
+    st, j = _call("POST", "/api/v1/app/login", {"username": username, "password": str(password)[:200], "code": code})
+    if st == 0:
+        return {"ok": False, "error": UNREACHABLE}
+    if st != 200 or not j.get("ok") or not j.get("token"):
+        _audit(f"sign-in refused for {username!r} (HTTP {st})")
+        return {"ok": False, "error": str(j.get("error") or "Sign-in failed.")[:300]}
+    sess = {"token": str(j["token"]), "username": str(j.get("username") or username), "role": j.get("role"),
+            "signed_in_at": time.time()}
+    _write(sess)
+    with _lock:
+        _cache.update(at=0.0, token=None, answer=None)
+    _audit(f"signed in as {sess['username']!r}")
+    return {"ok": True, **status()}
+
+
+def fleet(now: Optional[float] = None) -> Dict[str, Any]:
+    now = time.time() if now is None else now
+    s = _read()
+    if not s:
+        return {"ok": False, "signed_in": False, "portal": PORTAL_WEB}
+    with _lock:
+        if _cache["token"] == s["token"] and _cache["answer"] is not None and now - _cache["at"] < FRESH_S:
+            return _cache["answer"]
+    st, j = _call("GET", "/api/v1/app/fleet", token=s["token"])
+    if st == 401:
+        _forget()
+        _audit(f"session for {s.get('username')!r} ended on the portal")
+        return {"ok": False, "signed_in": False, "ended": True, "error": ENDED, "portal": PORTAL_WEB}
+    if st != 200 or not j.get("ok"):
+        return {"ok": False, "signed_in": True, "username": s.get("username"), "error": UNREACHABLE,
+                "portal": PORTAL_WEB}
+    ans = {"ok": True, "signed_in": True, "username": s.get("username"), "portal": PORTAL_WEB, "fetched_at": now,
+           "data": j}
+    with _lock:
+        _cache.update(at=now, token=s["token"], answer=ans)
+    return ans
+
+
+def logout() -> Dict[str, Any]:
+    s = _read()
+    if s:
+        _call("POST", "/api/v1/app/logout", token=s["token"])   # best effort: the token is forgotten here either way
+        _audit(f"signed out {s.get('username')!r}")
+    _forget()
+    return {"ok": True, **status()}

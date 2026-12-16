@@ -23,7 +23,7 @@ CHROME = os.environ.get("CHROME") or next((p for p in ("/usr/bin/google-chrome",
           "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome") if os.path.exists(p)), None)
 BASE = "http://127.0.0.1:47321/"
 SETTINGS = U.app_settings_api.SETTINGS_FILE
-OPTIONAL = {"/backtest": "Backtest", "/crypto-lab": "Crypto Lab"}   # STRAT_PRUNE_20261216: TV Alerts removed
+OPTIONAL = {"/backtest": "Backtest", "/crypto-lab": "Crypto Lab", "/fleet": "Fleet"}   # STRAT_PRUNE_20261216: TV Alerts removed   FLEET_IN_APP_20261216: Fleet
 fails = []
 
 
@@ -102,8 +102,8 @@ with sync_playwright() as p:
     rows = pg.locator("[data-testid=pages-rows] [role=switch]")
     states = [rows.nth(i).get_attribute("aria-checked") for i in range(rows.count())] if ok else []
     titles = pg.locator("[data-testid=pages-rows]").inner_text() if ok else ""
-    check("TC-PAGES-0010", ok and states == ["false"] * 2 and all(f"Show {v}" in titles for v in OPTIONAL.values()),
-          f"admin App Settings → Pages: Show Backtest / Crypto Lab, both off ({states})")
+    check("TC-PAGES-0010", ok and states == ["false"] * len(OPTIONAL) and all(f"Show {v}" in titles for v in OPTIONAL.values()),
+          f"admin App Settings → Pages: Show Backtest / Crypto Lab / Fleet, all off ({states})")
     if ok:
         rows.nth(0).click()
     got = wait_for(lambda: "/backtest" in shown(pg))
@@ -156,7 +156,7 @@ with sync_playwright() as p:
     set_pages({"tv_alerts": True})
     ctx, pg = open_app(browser, admin=True, mobile=True)
     on = [a.get_attribute("href") for a in pg.locator("nav a").all()]
-    check("TC-PAGES-0018", "#/settings" in off and "#/settings" in on
+    check("TC-PAGES-0018", "#/settings" in off and "#/settings" in on and "#/fleet" not in off   # FLEET_IN_APP_20261216: no Fleet tab until Show Fleet
           and not any(h in (off + on) for h in ("#/tv-alerts", "#/levels")),
           f"mobile tab bar: no TV Alerts or Levels tab, even with an old tv_alerts switch saved ({off} / {on})")
     errs += pg._errors

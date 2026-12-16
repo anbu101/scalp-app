@@ -4,7 +4,8 @@
  * ── PAGE_VISIBILITY_20261117 ── Backtest and Crypto Lab are
  * hidden by default for EVERY user (admin included). A user turns a page on
  * under Settings → App Settings → Pages. Stored in app_settings.json as
- * settings.pages = { backtest, crypto_lab } (absent / not true = off).
+ * settings.pages = { backtest, crypto_lab, fleet } (absent / not true = off).
+ * (FLEET_IN_APP_20261216: Fleet joins them, admin-only, off until "Show Fleet" is ticked.)
  * (STRAT_PRUNE_20261216: the TV Alerts page and its tv_alerts key are gone.)
  *
  * Visibility = entitled (unchanged admin gate, see App.jsx UI_MASK) AND on.
@@ -25,6 +26,8 @@ export const OPTIONAL_PAGES = [
     desc: "Strategy backtests, sweeps, compare and portfolio." },
   { key: "crypto_lab", path: "/crypto-lab", label: "Crypto Lab", icon: "🪙", adminOnly: !CRYPTO_LAB_OPEN_TO_ALL,
     desc: "BTC options and perp research lab." },
+  { key: "fleet",      path: "/fleet",      label: "Fleet",      icon: "🛰️", adminOnly: true,   // ── FLEET_IN_APP_20261216 ── (TD-260)
+    desc: "The Fleet Monitor dashboard, signed in with your Fleet Monitor account." },
 ];
 
 const BY_PATH = Object.fromEntries(OPTIONAL_PAGES.map((p) => [p.path, p]));
