@@ -387,6 +387,82 @@ def app_logout(request: Request):
     return {"ok": True}
 
 
+# ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) the website's Machine, Alerts, Trades and Timeline pages for the app:
+# the same inputs, filters and limits as the HTML routes below (machine, alerts, ack, trades, trades_csv, timeline),
+# the same Bearer session as /api/v1/app/fleet. Any signed-in account, viewer or admin, as on the website.
+@app.get("/api/v1/app/machine/{key}")
+def app_machine(request: Request, key: str):
+    u = _app_user(request)
+    if not u:
+        return _app_refused()
+    d = store.device(key[:64])
+    if not d or d.get("membership", "in") != "in" or not d.get("last_seen"):
+        return JSONResponse({"ok": False, "error": "No such machine in the fleet."}, status_code=404)
+    now = time.time()
+    today = pages.now_ist_day(now)
+    return app_fleet.machine(u, d, store.snapshots().get(d["key"]), now, today, relay.target_label(),
+                             store.alerts(d["key"], False, now - 86400, limit=100), store.open_legs(d["key"]),
+                             store.events(today, d["key"], store.KNOWN_KINDS, limit=40),
+                             store.mtm_series(today).get(d["key"], []), min_version=_min_version(now), badge=_badge(now))
+
+
+@app.get("/api/v1/app/alerts")
+def app_alerts(request: Request, device: str = "", unacked: str = "", days: int = 1, strategy: str = ""):
+    u = _app_user(request)
+    if not u:
+        return _app_refused()
+    now = time.time()
+    days = days if days in (1, 7, 30, 90) else 1
+    since = now - days * 86400
+    device, strategy = device[:64], strategy[:40]
+    rows = store.alerts(device or None, unacked == "1", since, strategy=strategy or None)
+    names = sorted({r["codename"] for r in store.alerts(device or None, False, since, limit=2000) if r.get("codename")})
+    return app_fleet.alerts(u, store.devices(), rows, device, unacked == "1", days, strategy, names, now,
+                            badge=_badge(now))
+
+
+@app.post("/api/v1/app/alerts/{event_id}/ack")
+async def app_ack(request: Request, event_id: int):
+    u = _app_user(request)
+    if not u:
+        return _app_refused()
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    note = str((body if isinstance(body, dict) else {}).get("note") or "")[:300]
+    if not store.ack(event_id, u["username"], note):
+        return JSONResponse({"ok": False, "error": "No such alert."}, status_code=404)
+    store.audit(u["username"], "ack", str(event_id), client_ip(request))   # the website's own audit line
+    return {"ok": True, "badge": _badge()}
+
+
+@app.get("/api/v1/app/trades")
+def app_trades(request: Request):
+    u = _app_user(request)
+    if not u:
+        return _app_refused()
+    f = _trade_filters(request)
+    if request.query_params.get("csv") == "1":            # the website's own CSV, for the app to save
+        text, n = _trades_csv(f)
+        store.audit(u["username"], "csv", f"{f}", client_ip(request))
+        return {"ok": True, "filename": f'fleet-trades-{f["from"]}-{f["to"]}.csv', "rows": n, "csv": text}
+    legs = store.legs(f["from"], f["to"], f["device"] or None, f["strategy"] or None)
+    return app_fleet.trades(u, store.devices(), legs, f, time.time(), badge=_badge())
+
+
+@app.get("/api/v1/app/timeline")
+def app_timeline(request: Request, day: str = "", device: str = ""):
+    u = _app_user(request)
+    if not u:
+        return _app_refused()
+    now = time.time()
+    today = pages.now_ist_day(now)
+    day = _day(day, today)
+    rows = store.events(day, device[:64] or None, store.KNOWN_KINDS)
+    return app_fleet.timeline(u, store.devices(), rows, day, device[:64], today, now, badge=_badge(now))
+
+
 @app.get("/", response_class=HTMLResponse)
 def fleet(request: Request):
     u = _user(request)
@@ -1088,11 +1164,20 @@ def trades_csv(request: Request):
     if not u:
         return _to_login()
     f = _trade_filters(request)
+    text, _n = _trades_csv(f)   # ── FLEET_APP_VIEWS_20261216 ── shared with the app (/api/v1/app/trades?csv=1)
+    store.audit(u["username"], "csv", f"{f}", client_ip(request))
+    return Response(text, media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="fleet-trades-{f["from"]}-{f["to"]}.csv"'})
+
+
+def _trades_csv(f: dict) -> tuple:
+    """── FLEET_APP_VIEWS_20261216 ── the Trades CSV (text, rows) for these filters: the website's download and the app's."""
     labels = {d["key"]: d["label"] for d in store.devices()}
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["day", "machine", "strategy", "symbol", "side", "qty", "entry", "exit", "entry_time_ist",
                 "exit_time_ist", "gross", "charges", "net", "reason", "open", "leg_id"])
+    n = 0
     for r in store.legs(f["from"], f["to"], f["device"] or None, f["strategy"] or None, limit=50000):
         x = r["data"]
         row = [r.get("day"), labels.get(r["device_key"], r["device_key"]), r.get("strategy_id"), x.get("symbol"),
@@ -1100,9 +1185,8 @@ def trades_csv(request: Request):
                pages.dt(x.get("entry_ts")), pages.dt(x.get("exit_ts")) if x.get("exit_ts") else "",
                x.get("gross"), x.get("charges"), x.get("net"), x.get("reason"), bool(x.get("open")), x.get("id")]
         w.writerow([("'" + str(v)) if isinstance(v, str) and v[:1] in "=+-@" else v for v in row])
-    store.audit(u["username"], "csv", f"{f}", client_ip(request))
-    return Response(buf.getvalue(), media_type="text/csv",
-                    headers={"Content-Disposition": f'attachment; filename="fleet-trades-{f["from"]}-{f["to"]}.csv"'})
+        n += 1
+    return buf.getvalue(), n
 
 
 @app.get("/timeline", response_class=HTMLResponse)

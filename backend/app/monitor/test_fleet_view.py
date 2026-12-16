@@ -1,4 +1,5 @@
 # backend/app/monitor/test_fleet_view.py — ── FLEET_IN_APP_20261216 ── (TD-260) TC-FLEETAPP-0001…0008
+# ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) TC-FLEETAPP-0015…0017: Machine / Alerts / Trades / Timeline, Acknowledge
 # The Fleet page's backend half: sign-in through the portal, the kept token, the data, sign-out, the admin gate.
 # A fake portal on a free local port stands in for the droplet (SCALP_MONITOR_URL); nothing leaves the machine.
 #   cd backend && SCALP_TEST_MODE=1 python3 app/monitor/test_fleet_view.py
@@ -53,10 +54,27 @@ class FakePortal(BaseHTTPRequestHandler):
         if self.path == "/api/v1/app/logout":
             PORTAL["valid"] = False
             return self._send(200, {"ok": True})
+        if self.path.startswith("/api/v1/app/alerts/") and self.path.endswith("/ack"):   # ── FLEET_APP_VIEWS_20261216 ──
+            if not (PORTAL["valid"] and self.headers.get("authorization") == f"Bearer {PORTAL['token']}"):
+                return self._send(401, {"ok": False, "error": "not signed in"})
+            if self.path == "/api/v1/app/alerts/999/ack":
+                return self._send(404, {"ok": False, "error": "No such alert."})
+            return self._send(200, {"ok": True, "badge": 0})
         return self._send(404, {})
 
     def do_GET(self):
         SEEN.append(("GET", self.path, self.headers.get("authorization"), None, self.headers.get("host")))
+        # ── FLEET_APP_VIEWS_20261216 ── the reading pages: echo what arrived
+        from urllib.parse import parse_qs, urlsplit
+        u = urlsplit(self.path)
+        if u.path.startswith(("/api/v1/app/machine/", "/api/v1/app/alerts", "/api/v1/app/trades", "/api/v1/app/timeline")):
+            if not (PORTAL["valid"] and self.headers.get("authorization") == f"Bearer {PORTAL['token']}"):
+                return self._send(401, {"ok": False, "error": "not signed in"})
+            if u.path.endswith("/KEY-NOPE"):
+                return self._send(404, {"ok": False, "error": "No such machine in the fleet."})
+            if u.path == "/api/v1/app/timeline" and PORTAL.get("old"):
+                return self._send(404, {"detail": "Not Found"})   # a portal without the new routes
+            return self._send(200, {"ok": True, "path": u.path, "query": parse_qs(u.query)})
         if self.path == "/api/v1/app/fleet":
             PORTAL["fleet_calls"] += 1
             if PORTAL["valid"] and self.headers.get("authorization") == f"Bearer {PORTAL['token']}":
@@ -202,6 +220,77 @@ check("TC-FLEETAPP-0008", body_of(ok_login)["ok"] is True and data["ok"] is True
       "the routes: sign-in → signed in, data → the dashboard; not JSON → 400; refused → 401; droplet down → 502",
       (ok_login, data, bad_body.status_code, refused.status_code, unreach.status_code))
 
+# ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) ─────────────────────────────────────────────────────────────────────
+class QReq(Req):
+    """Just enough of a starlette Request for the view route: repeated query keys."""
+    def __init__(self, items, body=None):
+        super().__init__(body)
+        self.query_params = type("Q", (), {"multi_items": lambda _self: list(items)})()
+
+
+license_state.ENTITLEMENTS["ui_level"] = "admin"
+fleet_view.login("anbu", "pw-secret-99", "123456")
+SEEN.clear()
+mach = fleet_view.view("machine", {"key": "KEY/1 ?x"})
+al = fleet_view.view("alerts", {"device": "KEY-A", "days": "7", "unacked": "1", "strategy": "Velvet", "evil": "1"})
+trd = R.fleet_view_page("trades", QReq([("device", "KEY-A"), ("device", "KEY-B"), ("strategy", "IC_V2"), ("from", "2026-12-01"),
+                                         ("to", "2026-12-16"), ("token", "x")]))
+tl = R.fleet_view_page("timeline", QReq([("day", "2026-12-16"), ("device", "KEY-A")]))
+gets = [x for x in SEEN if x[0] == "GET"]
+check("TC-FLEETAPP-0015", mach["ok"] is True and mach["data"]["path"] == "/api/v1/app/machine/KEY%2F1%20%3Fx"
+      and al["ok"] is True and al["data"]["query"] == {"device": ["KEY-A"], "days": ["7"], "unacked": ["1"], "strategy": ["Velvet"]}
+      and trd["data"]["query"] == {"device": ["KEY-A", "KEY-B"], "strategy": ["IC_V2"], "from": ["2026-12-01"], "to": ["2026-12-16"]}
+      and tl["data"]["path"] == "/api/v1/app/timeline" and tl["data"]["query"] == {"day": ["2026-12-16"], "device": ["KEY-A"]}
+      and len(gets) == 4 and all(x[2] == f"Bearer {PORTAL['token']}" and x[4] == "monitor.test" for x in gets)
+      and all(r["signed_in"] is True and r["portal"] == fleet_view.PORTAL_WEB for r in (mach, al, trd, tl)),
+      "Machine, Alerts, Trades and Timeline are read from the portal with the kept token as a Bearer header; only the "
+      "website's own filters go along (a repeated machine for Trades; anything else is dropped) and a machine key is "
+      "escaped into the path",
+      (mach, al, trd, tl, gets))
+
+nf = fleet_view.view("machine", {"key": "KEY-NOPE"})
+no_key = fleet_view.view("machine", {})
+unknown = fleet_view.view("support", {})
+PORTAL["old"] = True
+old = fleet_view.view("timeline", {})
+PORTAL["old"] = False
+os.environ["SCALP_MONITOR_URL"] = "http://127.0.0.1:9"
+down = fleet_view.view("alerts", {})
+os.environ["SCALP_MONITOR_URL"] = keep_url
+PORTAL["valid"] = False
+ended = fleet_view.view("trades", {})
+signed_out = fleet_view.view("alerts", {})
+check("TC-FLEETAPP-0016", nf["ok"] is False and nf["not_found"] is True and nf["error"] == "No such machine in the fleet."
+      and no_key["ok"] is False and unknown["ok"] is False and unknown["error"] == "unknown page"
+      and old["ok"] is False and "needs its update" in old["error"]
+      and down["ok"] is False and down["signed_in"] is True and down["error"] == fleet_view.UNREACHABLE
+      and ended["signed_in"] is False and ended.get("ended") is True and not SESS.exists()
+      and signed_out["signed_in"] is False,
+      "a machine not in the fleet says so; a page the portal does not have yet says it needs its update; the droplet "
+      "down → still signed in with the usual message; a session the portal ended → the token is forgotten and the page "
+      "asks to sign in again; only the four reading pages exist (no Support here)",
+      (nf, no_key, unknown, old, down, ended))
+
+fleet_view.login("anbu", "pw-secret-99", "123456")
+SEEN.clear()
+AUDIT.clear()
+a1 = asyncio.run(R.fleet_view_ack(Req({"id": 42, "note": "added funds " + "y" * 400})))
+a404 = fleet_view.ack(999, "")
+abad = fleet_view.ack("x", "")
+r400 = asyncio.run(R.fleet_view_ack(Req({"note": "no id"})))
+posts = [x for x in SEEN if x[0] == "POST"]
+license_state.ENTITLEMENTS["ui_level"] = "standard"
+std = [R.fleet_view_page("alerts", QReq([])).status_code, asyncio.run(R.fleet_view_ack(Req({"id": 42}))).status_code]
+license_state.ENTITLEMENTS["ui_level"] = "admin"
+check("TC-FLEETAPP-0017", a1["ok"] is True and a1["data"]["badge"] == 0 and a404["ok"] is False and a404["error"] == "No such alert."
+      and abad["ok"] is False and r400.status_code == 400 and len(posts) == 2
+      and posts[0][1] == "/api/v1/app/alerts/42/ack" and posts[0][2] == f"Bearer {PORTAL['token']}"
+      and posts[0][3] == {"note": "added funds " + "y" * 288} and std == [403, 403]
+      and any("acknowledged alert #42" in x for x in AUDIT),
+      "Acknowledge sends the alert id and the note (300 characters at most) to the portal under the signed-in account and "
+      "notes it in the app's audit log; an unknown alert says so; a bad id never leaves the app; a standard licence gets 403",
+      (a1, a404, abad, r400.status_code, posts, std, AUDIT))
+
 srv.shutdown()
-print(f"\n{'FAIL' if FAILS else 'OK'}: {8 - len(FAILS)}/8 checks")
+print(f"\n{'FAIL' if FAILS else 'OK'}: {11 - len(FAILS)}/11 checks")
 sys.exit(1 if FAILS else 0)

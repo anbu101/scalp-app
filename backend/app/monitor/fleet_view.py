@@ -11,6 +11,11 @@
 #   transport         the shipper's: HTTPS to the droplet's IP with the sslip.io name as SNI + Host, verified against
 #                     the public CA bundle (no DNS needed); SCALP_MONITOR_URL / _SNI / _CA are for tests only
 #   cache             one answer is kept FRESH_S, so a phone and the desktop window open together ask the portal once
+#
+# ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) the website's Machine, Alerts, Trades and Timeline pages:
+#   view(name, params)  GET /api/v1/app/<machine/KEY | alerts | trades | timeline> with only the filters the website
+#                       takes; the same token, the same "ended" / "cannot be reached" answers as fleet(); no cache
+#   ack(id, note)       POST /api/v1/app/alerts/<id>/ack: the website's Acknowledge, recorded under the portal account
 from __future__ import annotations
 
 import json
@@ -94,7 +99,8 @@ def _endpoint() -> Tuple[str, str, Any]:
     return base, host, verify
 
 
-def _call(method: str, path: str, body: Optional[Dict[str, Any]] = None, token: Optional[str] = None):
+def _call(method: str, path: str, body: Optional[Dict[str, Any]] = None, token: Optional[str] = None,
+          params: Optional[Dict[str, Any]] = None, timeout: float = TIMEOUT_S):   # ── FLEET_APP_VIEWS_20261216 ── params
     """(status code, json or {}); (0, {}) when the portal cannot be reached."""
     import ssl
 
@@ -105,8 +111,9 @@ def _call(method: str, path: str, body: Optional[Dict[str, Any]] = None, token: 
     if token:
         headers["Authorization"] = f"Bearer {token}"
     try:
-        with httpx.Client(verify=verify, timeout=TIMEOUT_S) as c:
-            r = c.request(method, base + path, json=body, headers=headers, extensions={"sni_hostname": host})
+        with httpx.Client(verify=verify, timeout=timeout) as c:
+            r = c.request(method, base + path, json=body, params=params or None, headers=headers,
+                          extensions={"sni_hostname": host})
         try:
             j = r.json()
         except Exception:
@@ -181,3 +188,88 @@ def logout() -> Dict[str, Any]:
         _audit(f"signed out {s.get('username')!r}")
     _forget()
     return {"ok": True, **status()}
+
+
+# ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) ─────────────────────────────────────────────────────────────────────
+NOT_YET = "The Fleet Monitor does not have this page yet: it needs its update (monitor_server/deploy-monitor.command)."
+# name → (portal path, the filters it takes; a list one may repeat). Anything else the page sends is dropped.
+VIEWS = {
+    "alerts": ("/api/v1/app/alerts", {"device": str, "unacked": str, "days": str, "strategy": str}),
+    "trades": ("/api/v1/app/trades", {"device": list, "strategy": str, "from": str, "to": str, "csv": str}),
+    "timeline": ("/api/v1/app/timeline", {"day": str, "device": str}),
+}
+CSV_TIMEOUT_S = 60.0
+
+
+def _clean(spec: Dict[str, Any], params: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for k, kind in spec.items():
+        v = params.get(k)
+        if v is None:
+            continue
+        if kind is list:
+            vals = v if isinstance(v, (list, tuple)) else [v]
+            vals = [str(x)[:64] for x in vals if str(x or "").strip()][:50]
+            if vals:
+                out[k] = vals
+        else:
+            v = v[-1] if isinstance(v, (list, tuple)) and v else v
+            if str(v or "").strip():
+                out[k] = str(v)[:64]
+    return out
+
+
+def _answer(s: Dict[str, Any], st: int, j: Dict[str, Any], now: float) -> Dict[str, Any]:
+    if st == 401:
+        _forget()
+        _audit(f"session for {s.get('username')!r} ended on the portal")
+        return {"ok": False, "signed_in": False, "ended": True, "error": ENDED, "portal": PORTAL_WEB}
+    base = {"signed_in": True, "username": s.get("username"), "portal": PORTAL_WEB}
+    if st == 200 and j.get("ok"):
+        return {"ok": True, **base, "fetched_at": now, "data": j}
+    if st == 404:
+        return {"ok": False, **base, "not_found": True, "error": str(j.get("error") or NOT_YET)[:300]}
+    return {"ok": False, **base, "error": UNREACHABLE}
+
+
+def view(name: str, params: Optional[Dict[str, Any]] = None, now: Optional[float] = None) -> Dict[str, Any]:
+    """One of the website's reading pages as data, for the signed-in account; never cached (each is asked for)."""
+    import urllib.parse
+    now = time.time() if now is None else now
+    s = _read()
+    if not s:
+        return {"ok": False, "signed_in": False, "portal": PORTAL_WEB}
+    params = params or {}
+    if name == "machine":
+        key = str(params.get("key") or "")[:64]
+        if not key:
+            return {"ok": False, "signed_in": True, "username": s.get("username"), "portal": PORTAL_WEB,
+                    "not_found": True, "error": "No such machine in the fleet."}
+        path, q = "/api/v1/app/machine/" + urllib.parse.quote(key, safe=""), {}
+    elif name in VIEWS:
+        path, spec = VIEWS[name]
+        q = _clean(spec, params)
+    else:
+        return {"ok": False, "signed_in": True, "username": s.get("username"), "portal": PORTAL_WEB,
+                "error": "unknown page"}
+    st, j = _call("GET", path, token=s["token"], params=q,
+                  timeout=CSV_TIMEOUT_S if q.get("csv") == "1" else TIMEOUT_S)
+    return _answer(s, st, j, now)
+
+
+def ack(event_id: Any, note: str = "") -> Dict[str, Any]:
+    """The website's Acknowledge for one alert, under the signed-in portal account."""
+    s = _read()
+    if not s:
+        return {"ok": False, "signed_in": False, "portal": PORTAL_WEB}
+    try:
+        eid = int(event_id)
+        assert eid > 0
+    except Exception:
+        return {"ok": False, "signed_in": True, "username": s.get("username"), "portal": PORTAL_WEB,
+                "error": "No such alert."}
+    st, j = _call("POST", f"/api/v1/app/alerts/{eid}/ack", {"note": str(note or "")[:300]}, token=s["token"])
+    out = _answer(s, st, j, time.time())
+    if out.get("ok"):
+        _audit(f"{s.get('username')!r} acknowledged alert #{eid}")
+    return out
