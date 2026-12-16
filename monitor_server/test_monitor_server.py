@@ -2005,6 +2005,61 @@ check("TC-MONSRV-0143 the machine's answer to an update shows on Support → Act
       "when the updater starts, and that the Fleet page shows the new version when it is back",
       "update v12.0.78 → <b>v12.0.79</b> asked" in pg143 and "the updater starts in 8 s" in pg143, pg143[-2000:])
 
+# ── SETTINGS_FRESH_20261216 (DEF-187) the Settings tab re-reads a stale answer: on open after 5 min, and when the
+# machine's report shows a mode the answer does not (VET / TMA2 set LIVE in the app); the date when not today ──
+def _sf_reset(result_age, mode="PAPER"):
+    with store.conn() as c:
+        c.execute("DELETE FROM support_requests WHERE device_key='KEY-RAVI' AND kind IN ('settings', 'set')")
+    row = SUP.create("KEY-RAVI", "settings", {}, "anbu")
+    SUP.store_results("KEY-RAVI", [{"id": row["id"], "ok": True, "kind": "settings", "ts": time.time(),
+                                    "data": {"version": "12.0.76", "ui_level": "admin", "global_config": {"trade_on": True},
+                                             "mode_key": "trade_execution_mode",
+                                             "strategies": {"VET_V1": {"trade_execution_mode": mode}}}}])
+    with store.conn() as c:
+        c.execute("UPDATE support_requests SET result_at=? WHERE id=?", (time.time() - result_age, row["id"]))
+    return row
+
+
+def _sf_pending():
+    return [r for r in SUP.listing("KEY-RAVI", ["settings"], limit=20) if r["status"] == "pending"]
+
+
+SFP = {"x-partial": "1"}
+store.store_snapshot("KEY-RAVI", {"rows": [{"id": "VET_V1", "mode": "PAPER"}], "totals": {}, "legs": []}, time.time() - 3600)
+_sf_reset(60)
+admin.get("/machine/KEY-RAVI/support?tab=settings")
+fresh_open = len(_sf_pending())
+_sf_reset(600)
+admin.get("/machine/KEY-RAVI/support?tab=settings", headers=SFP)
+old_refresh = len(_sf_pending())
+admin.get("/machine/KEY-RAVI/support?tab=settings")
+old_open = len(_sf_pending())
+check("TC-MONSRV-0144 opening Support → Settings re-reads the machine when its answer is over 5 minutes old (not when "
+      "fresh, and not on the page's own live refresh)",
+      fresh_open == 0 and old_refresh == 0 and old_open == 1, (fresh_open, old_refresh, old_open))
+
+_sf_reset(60)
+store.store_snapshot("KEY-RAVI", {"rows": [{"id": "VET_V1", "mode": "LIVE"}], "totals": {}, "legs": []}, time.time())
+admin.get("/machine/KEY-RAVI/support?tab=settings", headers=SFP)
+drift = len(_sf_pending())
+_sf_reset(60, mode="LIVE")
+store.store_snapshot("KEY-RAVI", {"rows": [{"id": "VET_V1", "mode": "LIVE"}], "totals": {}, "legs": []}, time.time())
+admin.get("/machine/KEY-RAVI/support?tab=settings", headers=SFP)
+same = len(_sf_pending())
+check("TC-MONSRV-0145 when the machine's report (newer than the settings answer) shows a strategy in another mode — "
+      "VET_V1 LIVE, answer PAPER: set in the app — the machine is asked again, even on a live refresh; same mode: not",
+      drift == 1 and same == 0 and server._mode_drift(None, None) == [], (drift, same))
+
+r146 = _sf_reset(86400 + 120)
+pg146 = admin.get("/machine/KEY-RAVI/support?tab=settings", headers=SFP).text
+ra146 = SUP.get(r146["id"])["result_at"]
+r146b = _sf_reset(30)
+pg146b = admin.get("/machine/KEY-RAVI/support?tab=settings", headers=SFP).text
+rb146 = SUP.get(r146b["id"])["result_at"]
+check("TC-MONSRV-0146 the Settings answer says 'as of <day> <time> IST' when it is not from today, 'as of <time>' when it is",
+      f"as of {pages.dt(ra146)} IST" in pg146 and f"as of {pages.hms(rb146)} IST" in pg146b
+      and f"as of {pages.dt(rb146)}" not in pg146b, (pages.dt(ra146), pages.hms(rb146)))
+
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
 sys.exit(1 if FAILS else 0)

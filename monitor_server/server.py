@@ -55,7 +55,7 @@ import secrets
 import json   # ── SUPPORT_MIRROR_20261215 ──
 import time
 from datetime import datetime, timedelta   # ── SUPPORT_UX_20261215 ──
-from typing import Optional
+from typing import List, Optional   # ── SETTINGS_FRESH_20261216 ── List
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -617,10 +617,36 @@ def _support_machine(request: Request, key: str):
     return u, d, None
 
 
-def _settings_auto_ask(u: dict, d: dict, now: float, ask: bool = True):
+SETTINGS_OPEN_MAX_AGE_S = 300   # ── SETTINGS_FRESH_20261216 ── opening the tab re-reads an answer older than this
+
+
+def _norm_mode(v) -> str:
+    return str(v or "").strip().upper().replace("+", "_").replace(" ", "_")
+
+
+def _mode_drift(done: Optional[dict], snap: Optional[dict]) -> List[str]:
+    """── SETTINGS_FRESH_20261216 ── (DEF-187) strategies whose mode in the machine's report (newer than the settings answer) differs
+    from the answer: a change made in the app itself, which the portal never hears of otherwise."""
+    if not done or not isinstance(snap, dict) or float(snap.get("ts") or 0) <= float(done.get("result_at") or 0):
+        return []
+    data = ((done.get("result") or {}).get("data") or {})
+    strats = data.get("strategies") if isinstance(data.get("strategies"), dict) else {}
+    key = data.get("mode_key") or "trade_execution_mode"
+    out = []
+    for r in ((snap.get("data") or {}).get("rows") or []):
+        sid, m = str(r.get("id") or ""), _norm_mode(r.get("mode"))
+        cfg = strats.get(sid)
+        if m and isinstance(cfg, dict) and _norm_mode(cfg.get(key)) and _norm_mode(cfg.get(key)) != m:
+            out.append(sid)
+    return out
+
+
+def _settings_auto_ask(u: dict, d: dict, now: float, ask: bool = True, snap: Optional[dict] = None, opened: bool = False):
     """── SUPPORT_UX3 / SUPPORT_MIRROR_20261215 ── (the settings answer to show, the changes since it, a fresh read on
     its way?). The machine is asked only when there is no answer at all, the last one expired a while ago, or a change
-    landed after it — never on a timer; Read again asks any time."""
+    landed after it — never on a timer; Read again asks any time.
+    ── SETTINGS_FRESH_20261216 ── (DEF-187) also when the tab is opened (not a live refresh) and the answer is over 5 min old, and when
+    the machine's report shows a strategy mode the answer does not (changed in the app: VET / TMA2 set LIVE there)."""
     rows = [r for r in support.listing(d["key"], ["settings"], limit=8) if not (r.get("args") or {}).get("strategy")]
     pending = next((r for r in rows if r["status"] == "pending"), None)
     done = next((r for r in rows if r["status"] == "done"), None)
@@ -628,6 +654,7 @@ def _settings_auto_ask(u: dict, d: dict, now: float, ask: bool = True):
     sets = [r for r in support.listing(d["key"], ["set"], limit=12)
             if r["status"] == "pending" or float(r.get("created") or 0) > since or (not done and now - float(r.get("created") or 0) < 600)]
     stale = done is None or any(r["status"] == "done" and float(r.get("result_at") or 0) > since for r in sets)
+    stale = stale or (opened and now - since > SETTINGS_OPEN_MAX_AGE_S) or bool(_mode_drift(done, snap))   # ── SETTINGS_FRESH_20261216 ──
     expired_lately = bool(rows and rows[0]["status"] == "expired" and now - float(rows[0].get("created") or 0) < 1200)
     if (stale and pending is None and not expired_lately and ask and u["role"] == "admin"
             and int(d.get("support_on", 1) if d.get("support_on") is not None else 1)):
@@ -743,7 +770,8 @@ def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "",
     sreq = setres = None
     refreshing = False
     if tab == "settings":
-        sreq, setres, refreshing = _settings_auto_ask(u, d, now, ask=auto)   # ── SUPPORT_UX3_20261215 ──
+        sreq, setres, refreshing = _settings_auto_ask(u, d, now, ask=auto, snap=store.snapshots().get(d["key"]),
+                                                      opened=not _partial(request))   # ── SUPPORT_UX3_20261215 / SETTINGS_FRESH_20261216 ──
     html = pages.support_page(u, d, tab, reqs, audit_rows, tokens, strategies, now, badge=_badge(now),
                               partial=_partial(request), error=error, new_token=new_token, devs=store.devices(),
                               sreq=sreq, setres=setres, refreshing=refreshing, link_code=link_code,   # ── TG_COMMANDS_20261215 ──

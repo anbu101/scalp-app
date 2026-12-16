@@ -92,6 +92,14 @@ def hm(ts: Any) -> str:
         return "—"
 
 
+def day_of(ts: Any) -> str:
+    """── SETTINGS_FRESH_20261216 ── the IST day of a timestamp ('' when unreadable)."""
+    try:
+        return datetime.fromtimestamp(float(ts), IST).strftime("%Y-%m-%d")
+    except Exception:
+        return ""
+
+
 def dt(ts: Any) -> str:
     try:
         return datetime.fromtimestamp(float(ts), IST).strftime("%d %b %H:%M:%S")
@@ -1174,7 +1182,10 @@ def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]]
     mode_key = d.get("mode_key") or "trade_execution_mode"
     ent = d.get("entitlements") or {}
     allowed = ent.get("strategies") if isinstance(ent.get("strategies"), list) else None   # no list → everything, as the app does
-    asof = f'as of {hms(sreq.get("result_at"))} IST · v{e(d.get("version") or "?")} · {e(d.get("ui_level") or "")} user'
+    # ── SETTINGS_FRESH_20261216 ── (DEF-187) the date too when the answer is not from today
+    _when = (hms(sreq.get("result_at")) if day_of(sreq.get("result_at")) == day_of(now)
+             else dt(sreq.get("result_at")))
+    asof = f'as of {_when} IST · v{e(d.get("version") or "?")} · {e(d.get("ui_level") or "")} user'
     trade_on = gc.get("trade_on")
     flip = "off" if trade_on else "on"
     base = act.rsplit("/", 1)[0]
