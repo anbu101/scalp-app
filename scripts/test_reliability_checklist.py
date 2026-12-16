@@ -370,8 +370,8 @@ git(d, "commit", "-qm", "c1", "--no-verify")
 rc, out = cli("--range", "HEAD~1..HEAD")
 chk("TC-GATE-0037", "--range A..B replays a past commit", rc == 1 and "CL-02 fail" in out, out)
 rc, out = cli("--list")
-chk("TC-GATE-0038", "--list shows 25 items, each with trigger, check and incidents",
-    "25 items" in out and out.count("incidents:") == 25 and out.count("trigger:") == 25, out[:300])
+chk("TC-GATE-0038", "--list shows 26 items, each with trigger, check and incidents",
+    "26 items" in out and out.count("incidents:") == 26 and out.count("trigger:") == 26, out[:300])
 commit(d, "x")
 rc, out = cli("--report")
 chk("TC-GATE-0039", "--report summarises the log", rc == 0 and "commits logged" in out, out)
@@ -443,12 +443,42 @@ chk("TC-GATE-0091", "CL-25: a workflow, a branch delete, a local tag delete or a
     status_of(fin, "CL-25") is None and status_of(fin2, "CL-25") is None, (fin, fin2))
 shutil.rmtree(d, ignore_errors=True)
 
+# ── SUPPORT_TABLES_GUARD_20261216 ── CL-26: the portal's Settings tables are regenerated with the Settings page (DEF-186) ──
+GEN = ('''import pathlib, sys
+src = pathlib.Path("frontend/src/pages/Settings.jsx").read_text()
+tab = pathlib.Path("monitor_server/support_labels.py")
+if "--check" in sys.argv:
+    if not tab.exists() or tab.read_text() != repr(src):
+        print("monitor_server/support_labels.py is stale - run python3 scripts/gen_support_labels.py")
+        sys.exit(1)
+    sys.exit(0)
+tab.parent.mkdir(exist_ok=True)
+tab.write_text(repr(src))
+''')
+d = repo()
+put(d, "frontend/src/pages/Settings.jsx", "<Field label=\"Lots\" />\n")
+put(d, "scripts/gen_support_labels.py", GEN)
+subprocess.run([sys.executable, "scripts/gen_support_labels.py"], cwd=d)
+git(d, "add", "-A")
+git(d, "commit", "-qm", "tables")
+rc, out, fin = one(d, "frontend/src/pages/Settings.jsx", "<Field label=\"Lots\" />\n<Field label=\"Buy after\" />\n")
+chk("TC-GATE-0092", "CL-26: a Settings.jsx change without regenerating the portal's table fails and names the command (DEF-186)",
+    status_of(fin, "CL-26") == "fail" and "python3 scripts/gen_support_labels.py" in out, (fin, out[-500:]))
+subprocess.run([sys.executable, "scripts/gen_support_labels.py"], cwd=d)
+git(d, "add", "-A")
+rc, out, fin = commit(d)
+chk("TC-GATE-0093", "CL-26: the same change with the table regenerated passes", status_of(fin, "CL-26") == "pass", (fin, out[-500:]))
+rc, out, fin = one(d, "backend/app/engine/ic/ic_engine.py", "x = 2\n")
+chk("TC-GATE-0094", "CL-26: a change that touches neither the Settings page nor its tables does not trigger it",
+    status_of(fin, "CL-26") is None, fin)
+shutil.rmtree(d, ignore_errors=True)
+
 # ── items.py itself ──────────────────────────────────────────────────
 ns = {}
 exec(compile(open(ITEMS).read(), ITEMS, "exec"), ns)
 ids = [i["id"] for i in ns["ITEMS"]]
-chk("TC-GATE-0040", "items: unique ids CL-01…CL-25, kind auto|ack, every item names its incidents",
-    ids == [f"CL-{n:02d}" for n in range(1, 26)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
+chk("TC-GATE-0040", "items: unique ids CL-01…CL-26, kind auto|ack, every item names its incidents",
+    ids == [f"CL-{n:02d}" for n in range(1, 27)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
                                                          and i["trigger"] and i["check"] for i in ns["ITEMS"]), ids)
 
 print("\n" + ("ALL RELIABILITY CHECKLIST CHECKS PASSED" if F == 0 else f"{F} FAILURES"))

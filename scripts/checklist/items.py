@@ -10,6 +10,7 @@
 #                              ── TRACK_BT_TOOLS_20261206 ── CL-23 (DEF-135)
 #                              ── VPS_LINUX_SIGN_20261208 ── CL-24 (DEF-140)
 #                              ── DEPLOY_TAG_GUARD_20261216 ── CL-25 (DEF-185)
+#                              ── SUPPORT_TABLES_GUARD_20261216 ── CL-26 (DEF-186)
 #
 # The reliability checklist. Each item has
 #   trigger  — something you can read from the staged diff (paths + added lines)
@@ -589,6 +590,36 @@ def cl25(ctx):
                        f"a failed / cancelled build of HEAD, and confirm with the tag's name, not y/N.")
     return True, out, f"{len(hits)} tag / release delete line(s) checked"
 
+
+# ── CL-26 the portal's Settings tables follow the app's Settings page ── SUPPORT_TABLES_GUARD_20261216 ── (DEF-186)
+SUPPORT_GENERATORS = ("scripts/gen_support_labels.py", "scripts/gen_support_schema.py")
+SUPPORT_TRIGGERS = ("frontend/src/pages/Settings.jsx", "monitor_server/support_labels.py",
+                    "monitor_server/support_schema.py") + SUPPORT_GENERATORS
+
+
+def cl26(ctx):
+    import os
+    import subprocess
+    import sys
+    if not any(f.path in SUPPORT_TRIGGERS for f in ctx.files):
+        return False, [], ""
+    out, ran = [], 0
+    for g in SUPPORT_GENERATORS:
+        if not os.path.isfile(g):
+            continue
+        ran += 1
+        try:
+            r = subprocess.run([sys.executable, g, "--check"], capture_output=True, text=True, timeout=120)
+        except Exception as e:
+            out.append(f"{g} --check could not run: {e!r}"[:300])
+            continue
+        if r.returncode != 0:
+            why = ((r.stdout + r.stderr).strip().splitlines() or ["stale"])[-1][:200]
+            out.append(f"{why} — the Fleet Monitor's Settings tab draws the app's Settings page from this table; "
+                       f"run python3 {g} and commit the table with the Settings change (DEF-186: Tigris 2 Ed 1.1's "
+                       f"new field and helper texts never reached the portal)")
+    return True, out, f"{ran} support table(s) checked"
+
 ITEMS = [
     dict(id="CL-01", kind="auto", title="No hard-coded credentials", fn=cl01,
          trigger="an added line assigns a 16+ character literal to a key / secret / token / password name",
@@ -712,4 +743,11 @@ ITEMS = [
          incidents="DEF-185 (16 Dec: deploy-scalp.command found nothing to commit, so a piped 'y' answered "
                    "'Delete existing tag (and release)?': it deleted another session's v12.0.78 tag and "
                    "scalp-app release while that build ran)"),
+    dict(id="CL-26", kind="auto", title="The portal's Settings tables follow the app's Settings page", fn=cl26,
+         trigger="a change to frontend/src/pages/Settings.jsx, to monitor_server/support_labels.py / support_schema.py, "
+                 "or to their generators (scripts/gen_support_labels.py, gen_support_schema.py)",
+         check="both generators' --check pass: the portal's Settings tab (labels and layout) matches the app's page",
+         incidents="DEF-186 (16 Dec: Tigris 2 Edition 1.1 (f1a524a4) changed Settings.jsx without regenerating; the "
+                   "portal's Settings tab lacked 'Buy after the basket SL: from' and showed the old ₹4,500 helper "
+                   "texts, and TC-MONSRV-0115 / 0119 failed on main)"),
 ]
