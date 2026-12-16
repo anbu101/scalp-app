@@ -16,6 +16,8 @@
 #   view(name, params)  GET /api/v1/app/<machine/KEY | alerts | trades | timeline> with only the filters the website
 #                       takes; the same token, the same "ended" / "cannot be reached" answers as fleet(); no cache
 #   ack(id, note)       POST /api/v1/app/alerts/<id>/ack: the website's Acknowledge, recorded under the portal account
+# ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) view("day" | "health"): the Day summary (its analytics tabs wait up to
+#   CSV_TIMEOUT_S) and Health
 from __future__ import annotations
 
 import json
@@ -197,8 +199,11 @@ VIEWS = {
     "alerts": ("/api/v1/app/alerts", {"device": str, "unacked": str, "days": str, "strategy": str}),
     "trades": ("/api/v1/app/trades", {"device": list, "strategy": str, "from": str, "to": str, "csv": str}),
     "timeline": ("/api/v1/app/timeline", {"day": str, "device": str}),
+    # ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) the Day summary (a day, or a period with ?view= an analytics tab) and Health
+    "day": ("/api/v1/app/day", {"day": str, "from": str, "to": str, "device": list, "view": str}),
+    "health": ("/api/v1/app/health", {}),
 }
-CSV_TIMEOUT_S = 60.0
+CSV_TIMEOUT_S = 60.0   # the Trades CSV, and (FLEET_APP_DAY_20261216) an analytics tab, which reads up to a year of trade legs
 
 
 def _clean(spec: Dict[str, Any], params: Dict[str, Any]) -> Dict[str, Any]:
@@ -252,8 +257,8 @@ def view(name: str, params: Optional[Dict[str, Any]] = None, now: Optional[float
     else:
         return {"ok": False, "signed_in": True, "username": s.get("username"), "portal": PORTAL_WEB,
                 "error": "unknown page"}
-    st, j = _call("GET", path, token=s["token"], params=q,
-                  timeout=CSV_TIMEOUT_S if q.get("csv") == "1" else TIMEOUT_S)
+    slow = q.get("csv") == "1" or (name == "day" and q.get("view", "summary") != "summary")   # ── FLEET_APP_DAY_20261216 ──
+    st, j = _call("GET", path, token=s["token"], params=q, timeout=CSV_TIMEOUT_S if slow else TIMEOUT_S)
     return _answer(s, st, j, now)
 
 

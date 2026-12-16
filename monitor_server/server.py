@@ -1202,15 +1202,27 @@ def timeline(request: Request, day: str = "", device: str = ""):
 
 
 @app.get("/day", response_class=HTMLResponse)
-def day_summary(request: Request, day: str = ""):
+def day_summary(request: Request):
     u = _user(request)
     if not u:
         return _to_login()
+    x = _day_inputs(request)   # ── FLEET_APP_DAY_20261216 ── what was read here, moved out unchanged (shared with the app)
+    if x["from"] != x["to"]:
+        return pages.day_range_page(u, x["devs"], x["sums"], x["counts"], x["from"], x["to"], badge=_badge(),
+                                    partial=_partial(request), live=x["to"] == x["today"], picked=x["pick"],
+                                    legs=x["legs"], view=x["view"], an=x["an"])
+    return pages.day_page(u, x["devs"], x["sums"], x["counts"], x["from"],
+                          badge=_badge(), partial=_partial(request), live=x["from"] == x["today"], picked=x["pick"])
+
+
+def _day_inputs(request: Request) -> dict:
+    """── FLEET_APP_DAY_20261216 ── (TD-263 part 2) what the Day summary reads for ?day= / ?from=&to= / ?device= / ?view=:
+    the website's /day and the app's /api/v1/app/day both use it, so both read the same days, machines and legs."""
     today = pages.now_ist_day()
     # ── FLEET_DAY_RANGE_20261215 ── (TD-239) a period: ?from=&to= (both included, at most 366 days); ?day= or from == to is one
     # day, shown as before (open legs and all)
     q = request.query_params
-    d_from = _day(q.get("from", "") or day, today)
+    d_from = _day(q.get("from", "") or q.get("day", ""), today)
     d_to = _day(q.get("to", ""), d_from)
     if d_to < d_from:
         d_from, d_to = d_to, d_from
@@ -1226,6 +1238,7 @@ def day_summary(request: Request, day: str = ""):
 
     def only_c(c):
         return {k: v for k, v in c.items() if k in pick} if pick else c
+    out = {"today": today, "devs": devs, "from": d_from, "to": d_to, "pick": pick}
     if d_from != d_to:
         # ── FLEET_DAY_ANALYTICS_20261215 ── (TD-242) ?view= an analytics tab; the trade legs are read only for those tabs
         view = q.get("view", "summary")[:20]
@@ -1236,13 +1249,34 @@ def day_summary(request: Request, day: str = ""):
             cov = store.ledger_devices()
             a_s, a_l = day_analytics.merge(sums, legs, store.ledger_between(d_from, d_to, pick), cov)
             an = (a_s, a_l, cov)
-        return pages.day_range_page(u, devs, sums,
-                                    only_c(store.event_counts(d_from, d_to)), d_from, d_to, badge=_badge(),
-                                    partial=_partial(request), live=d_to == today, picked=pick, legs=legs, view=view,
-                                    an=an)
-    day = d_from
-    return pages.day_page(u, devs, only(store.day_summaries(day)), only_c(store.event_counts(day)), day,
-                          badge=_badge(), partial=_partial(request), live=day == today, picked=pick)
+        out.update(sums=sums, counts=only_c(store.event_counts(d_from, d_to)), view=view, legs=legs, an=an)
+    else:
+        out.update(sums=only(store.day_summaries(d_from)), counts=only_c(store.event_counts(d_from)))
+    return out
+
+
+# ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) the website's Day summary (a day, or a period with its analytics tabs) and
+# Health for the app: the same inputs as /day and /health above, the same Bearer session as /api/v1/app/fleet.
+@app.get("/api/v1/app/day")
+def app_day(request: Request):
+    u = _app_user(request)
+    if not u:
+        return _app_refused()
+    now = time.time()
+    x = _day_inputs(request)
+    if x["from"] != x["to"]:
+        return app_fleet.day_range(u, x["devs"], x["sums"], x["counts"], x["from"], x["to"], x["today"], now,
+                                   x["pick"], x["view"], x["legs"], x["an"], badge=_badge(now))
+    return app_fleet.day(u, x["devs"], x["sums"], x["counts"], x["from"], x["today"], now, x["pick"], badge=_badge(now))
+
+
+@app.get("/api/v1/app/health")
+def app_health(request: Request):
+    u = _app_user(request)
+    if not u:
+        return _app_refused()
+    now = time.time()
+    return app_fleet.health(u, health.reports(30), now, badge=_badge(now))
 
 
 # ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) POST /devices/{key}/membership | relay | enabled removed: the portal has no admin controls.

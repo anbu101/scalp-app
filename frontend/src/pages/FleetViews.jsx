@@ -17,20 +17,21 @@ const MACHINE_MS = 5000;     // the machine reports every 5 s in market hours
 const ALERTS_MS = 10000;
 const TIMELINE_MS = 5000;    // today only; another day does not change
 
-/* the website's filter names, so the same query opens the same page there (Open in browser) */
-function query(sp, keys) {
+/* the website's filter names, so the same query opens the same page there (Open in browser).
+   ── FLEET_APP_DAY_20261216 ── query, useBadge, Filters and Stale are exported for pages/FleetDay.jsx */
+export function query(sp, keys) {
   const q = new URLSearchParams();
   keys.forEach((k) => sp.getAll(k).forEach((v) => { if (v !== "") q.append(k, v); }));
   return q.toString();
 }
 
-function useBadge(ctx, view) {
+export function useBadge(ctx, view) {
   const b = view?.data?.badge;
   const setBadge = ctx.setBadge;
   useEffect(() => { if (b !== undefined && b !== null) setBadge(b); }, [b, setBadge]);
 }
 
-function Filters({ children, onSubmit }) {
+export function Filters({ children, onSubmit }) {
   return (
     <form onSubmit={(e) => { e.preventDefault(); onSubmit?.(); }}
       style={{ ...box, padding: spacing.md, display: "flex", flexWrap: "wrap", gap: spacing.md, alignItems: "flex-end",
@@ -51,7 +52,7 @@ function MachineSelect({ machines, value, onChange }) {
   );
 }
 
-function Stale({ error, fetchedAt }) {
+export function Stale({ error, fetchedAt }) {
   if (!error) return null;
   return <div style={{ ...warnBox, marginBottom: spacing.md }} data-testid="fleet-stale">
     {error}{fetchedAt ? ` Showing what was read at ${hms(fetchedAt)} IST.` : ""}</div>;

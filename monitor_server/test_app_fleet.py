@@ -1,6 +1,8 @@
 # monitor_server/test_app_fleet.py — ── FLEET_IN_APP_20261216 ── (TD-260) TC-MONSRV-0148…0155
 # ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) TC-MONSRV-0156…0161: Machine, Alerts + Acknowledge, Trades + CSV,
 # Timeline for the app, and money sent unrounded (DEF-192)
+# ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) TC-MONSRV-0162…0166: the Day summary (one day; a period; its seven analytics
+# tabs; machines that send their ledger) and Health for the app, each checked against the website's own page
 #
 # The Fleet page inside the Scalp app: its sign-in, its data door and its sign-out, end to end on the real FastAPI
 # app under uvicorn on a free local port (no Starlette TestClient), a throw-away monitor.db and a fake licenses.db.
@@ -355,6 +357,190 @@ check("TC-MONSRV-0161 money goes to the app as the machine sent it (DEF-192): a 
       and pages.inr(round(6091.4999, 2)) == "+₹6,092" and "+₹6,091" in html3 and AF._num(float("nan")) is None
       and AF._num("x") is None and AF._price(100.125) == 100.12,
       (r3.get("mtm"), m["totals"].get("mtm")))
+
+# ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) the Day summary and Health, as data ─────────────────────────────────────
+import json as _json            # noqa: E402
+from datetime import datetime as _dtm, timedelta as _td   # noqa: E402
+
+import day_analytics as DA      # noqa: E402
+import health as HL             # noqa: E402
+
+
+def _ago(n):
+    return (_dtm.strptime(today, "%Y-%m-%d") - _td(days=n)).strftime("%Y-%m-%d")
+
+
+def _ts(day, hh, mm):           # an IST time on a day
+    return _dtm.strptime(f"{day} {hh:02d}:{mm:02d}", "%Y-%m-%d %H:%M").replace(tzinfo=store.IST).timestamp()
+
+
+with store.conn() as c:         # six earlier days for Ravi and Anbu (Daily Summaries), Ravi's closed legs on them
+    for i, (rr, rc, ar, ac) in enumerate([(1200.5, 40, -300, 20), (-800, 35.5, 450.25, 22), (0, 0, 0, 0),
+                                          (2400, 60, -1250.5, 30), (-310.5, 15, 0, 0), (990, 33, 75, 10)], start=1):
+        dday = _ago(i)
+        c.execute("INSERT OR REPLACE INTO day_summary VALUES (?,?,?,?,?)",
+                  ("KEY-RAVI", dday, _ts(dday, 15, 31), _json.dumps({"realised": rr, "charges": rc, "closed_trades": 2 if rr else 0}),
+                   _json.dumps([{"id": "IC_V2", "codename": "Icarus", "closed_trades": 2 if rr else 0, "realised": rr},
+                                {"id": "TMA_V2", "codename": "Timberwolf", "state": "IDLE"}])))
+        c.execute("INSERT OR REPLACE INTO day_summary VALUES (?,?,?,?,?)",
+                  ("KEY-ANBU", dday, _ts(dday, 15, 32), _json.dumps({"realised": ar, "charges": ac, "closed_trades": 1 if ar else 0}),
+                   _json.dumps([{"id": "VET_V1", "codename": "Velvet", "closed_trades": 1 if ar else 0, "realised": ar}])))
+        if rr:
+            for j_, (sym, net, reason, hh) in enumerate([("CE", rr / 2 + 7.25, "TP", 9), ("PE", rr / 2 - 7.25, "SL <b>", 13)]):
+                ets = _ts(dday, hh, 20 + j_)
+                x = {"id": f"OLD:{i}:{j_}", "strategy_id": "IC_V2", "symbol": f"NIFTY{sym}", "short": True, "qty": 75,
+                     "entry": 100, "exit": 90, "entry_ts": ets, "exit_ts": ets + 1800 + 30 * j_, "open": False,
+                     "net": net, "reason": reason}
+                c.execute("INSERT OR REPLACE INTO legs VALUES (?,?,?,?,?,?,?,?,?)",
+                          ("KEY-RAVI", x["id"], "IC_V2", dday, int(ets), int(x["exit_ts"]), 0, _json.dumps(x), now))
+store.store_ledger("KEY-ANBU", [   # Anbu sends its ledger: its analytics read it (counted on the day ENTERED)
+    {"trade_id": "L1", "strategy_id": "VET_V1", "symbol": "NIFTY23800PE", "direction": "BUY", "qty": 130, "entry_price": 80,
+     "exit_price": 92.5, "gross": 1625, "charges": 61.5, "reason": "Target", "group_id": "G1",
+     "entry_ts": _ts(_ago(2), 10, 5), "exit_ts": _ts(_ago(1), 9, 40)},
+    {"trade_id": "L2", "strategy_id": "VET_V1", "symbol": "NIFTY23900PE", "direction": "BUY", "qty": 130, "entry_price": 70,
+     "exit_price": 60, "gross": -1300, "charges": 58, "reason": "SL", "group_id": "G2",
+     "entry_ts": _ts(_ago(4), 11, 15), "exit_ts": _ts(_ago(4), 14, 0)}], now)
+devs_d = store.devices()
+
+
+def _an(d_from, d_to, view, pick=()):
+    sums = store.day_summaries_between(d_from, d_to)
+    sums = [x for x in sums if x["device_key"] in pick] if pick else sums
+    legs = store.legs(d_from, d_to, list(pick), None, limit=50000)
+    cov = store.ledger_devices()
+    a_s, a_l = DA.merge(sums, legs, store.ledger_between(d_from, d_to, list(pick)), cov)
+    return sums, legs, (a_s, a_l, cov)
+
+
+# 0162 · one day
+d1 = api.get("/api/v1/app/day", headers=HA).json()
+d1r = api.get("/api/v1/app/day", params=[("day", today), ("device", "KEY-RAVI"), ("device", "KEY-NOPE")], headers=HA).json()
+d1v = api.get("/api/v1/app/day", params={"day": _ago(1)}, headers=HV).json()
+d1n = api.get("/api/v1/app/day")
+html1 = pages.day_page(user, devs_d, store.day_summaries(today), store.event_counts(today), today)
+rv = next((c_ for c_ in d1.get("cards", []) if c_["key"] == "KEY-RAVI"), {})
+mon = _dtm.strptime(today, "%Y-%m-%d") - _td(days=_dtm.strptime(today, "%Y-%m-%d").weekday())
+check("TC-MONSRV-0162 the Day summary of one day for the app: the website's fleet booked and after charges, machines "
+      "reporting, a card per machine (booked, charges, net, closed, open legs and open P&L, events streamed, strategies "
+      "that are not IDLE), the quick picks; ticking a machine keeps only it (an unknown one is dropped); a viewer may read "
+      "it; no token → 401",
+      d1["mode"] == "day" and d1["day"] == today and d1["live"] is True and d1["totals"]["machines"] == 3
+      and pages.money(d1["totals"]["booked"]) in html1 and pages.money(d1["totals"]["net"]) in html1
+      and [c_["label"] for c_ in d1["cards"]] == ["Anbu main", "Dhivakar VPS", "Ravi <b>"]
+      and rv["realised"] == 5591.4999 and rv["charges"] == 123.45 and rv["net"] == 5591.4999 - 123.45
+      and rv["closed_trades"] == 2 and rv["open_legs"] == 1 and rv["unrealised"] == 500
+      and rv["strategies"] == [{"name": "Icarus", "closed": 2, "booked": 5591.4999, "open_legs": 1, "unrealised": 500}]
+      and all(f'{c_["events"]["entries"]} entries, {c_["events"]["exits"]} exits, {c_["events"]["critical"]} critical' in html1
+              for c_ in d1["cards"])
+      and rv["events"]["critical"] >= 1 and all(pages.money(c_["net"]) in html1 for c_ in d1["cards"])
+      and [q_["label"] for q_ in d1["quick"]] == ["Today", "This week", "This month", "Last 30 days"]
+      and d1["quick"][0] == {"label": "Today", "from": today, "to": today}
+      and d1["quick"][1]["from"] == mon.strftime("%Y-%m-%d") and d1["quick"][3]["from"] == _ago(29)
+      and d1r["filters"]["device"] == ["KEY-RAVI"] and [c_["key"] for c_ in d1r["cards"]] == ["KEY-RAVI"]
+      and d1r["totals"]["machines"] == 1 and d1v.get("ok") is True and d1v["live"] is False and d1v["day"] == _ago(1)
+      and d1n.status_code == 401,
+      (d1.get("totals"), rv, d1r.get("filters"), d1n.status_code))
+
+# 0163 · a period (Summary)
+d_from, d_to = _ago(6), today
+d2 = api.get("/api/v1/app/day", params={"from": d_to, "to": d_from}, headers=HA).json()   # the wrong way round
+s2 = store.day_summaries_between(d_from, d_to)
+html2 = pages.day_range_page(user, devs_d, s2, store.event_counts(d_from, d_to), d_from, d_to)
+long_ = api.get("/api/v1/app/day", params={"from": "2020-01-01", "to": today}, headers=HA).json()
+rc2 = next((c_ for c_ in d2.get("cards", []) if c_["key"] == "KEY-RAVI"), {})
+check("TC-MONSRV-0163 a period's Day summary for the app: dates put in order; fleet totals, a card per machine (days, net "
+      "per day, strategies by booked) and one row per day, newest first, with the total — the same sums as the website "
+      "(pages.range_numbers); a period of over 366 days starts 365 days before its end",
+      d2["mode"] == "range" and d2["view"] == "summary" and (d2["from"], d2["to"]) == (d_from, d_to)
+      and d2["live"] is True and d2["days_with_summary"] == 7 and f'{d2["days_with_summary"]} day(s) with a summary' in html2
+      and pages.money(d2["totals"]["booked"]) in html2 and pages.money(-d2["totals"]["charges"]) in html2
+      and pages.money(d2["totals"]["net"]) in html2 and d2["totals"]["machines"] == 3
+      and [r_["day"] for r_ in d2["by_day"]] == [today] + [_ago(i) for i in range(1, 7)]
+      and all(f'<a href="/day?day={r_["day"]}">{r_["day"]}</a></td><td class="r">{r_["machines"]}</td><td class="r">{r_["closed"]}</td>'
+              f'<td class="r">{pages.money(r_["booked"])}</td><td class="r">{pages.money(-r_["charges"])}</td>'
+              f'<td class="r">{pages.money(r_["net"])}</td>' in html2 for r_ in d2["by_day"])
+      and rc2["days"] == 7 and rc2["net_per_day"] == rc2["net"] / 7 and pages.money(rc2["net_per_day"]) in html2
+      and [x["name"] for x in rc2["strategies"]] == ["Icarus"] and rc2["strategies"][0]["booked"] == 5591.4999 + 1200.5 - 800 + 2400 - 310.5 + 990
+      and long_["from"] == _ago(365) and long_["to"] == today,
+      (d2.get("totals"), d2.get("days_with_summary"), rc2.get("days"), long_.get("from")))
+
+# 0164 · the analytics tabs
+an_ok, an_bad = [], []
+for v_ in ("kpis", "equity", "strategies", "exits", "time", "weekly", "monthly"):
+    j_ = api.get("/api/v1/app/day", params={"from": d_from, "to": d_to, "view": v_}, headers=HA).json()
+    sums_, legs_, an_ = _an(d_from, d_to, v_)
+    h_ = pages.day_range_page(user, devs_d, sums_, store.event_counts(d_from, d_to), d_from, d_to, legs=legs_, view=v_, an=an_)
+    a_, days_, trs_ = j_.get("analytics") or {}, DA.daily(an_[0]), DA.trades(an_[1], d_from, d_to)
+    if v_ == "kpis":
+        k_, kk = a_.get("kpis") or {}, DA.kpis(days_, trs_)
+        good = (k_["net"] == kk["net"] and k_["trades"] == kk["trades"] == len(trs_) and pages.money(k_["net"]) in h_
+                and f'{k_["win_day_pct"]:.1f}%' in h_ and f'{k_["t_win_pct"]:.1f}%' in h_ and f'{k_["pf_days"]:.2f}' in h_
+                and k_["best"] == {"day": kk["best"]["day"], "net": kk["best"]["net"]} and pages.money(-k_["dd"]) in h_
+                and k_["avg_hold_min"] == round(kk["avg_hold"] / 60) and DA._hold(kk["avg_hold"]) in h_
+                and k_["median_hold_min"] == round(kk["median_hold"] / 60))
+    elif v_ == "equity":
+        good = ([e_["day"] for e_ in a_["equity"]] == [d["day"] for d in days_] and a_["end"] == sum(d["net"] for d in days_)
+                and f'End: {pages.money(a_["end"])}' in h_)
+    elif v_ == "strategies":
+        st_ = DA.strategies(an_[0], trs_)
+        good = ([x["name"] for x in a_["strategies"]] == [x["name"] for x in st_] and len(st_) >= 2
+                and all(pages.money(x["booked"]) in h_ and (x["win_pct"] is None or f'{x["win_pct"]:.1f}%' in h_)
+                        for x in a_["strategies"]))
+    elif v_ == "exits":
+        good = ({x["reason"] for x in a_["exits"]} >= {"TP", "SL <b>", "Target", "SL"}
+                and all(pages.money(x["net"]) in h_ and pages.money(x["avg"]) in h_ for x in a_["exits"]))
+    elif v_ == "time":
+        good = (sum(x["trades"] for x in a_["hours"]) == len(trs_) and all(x["label"] in h_ for x in a_["hours"] + a_["weekdays"])
+                and all(pages.money(x["net"]) in h_ for x in a_["hours"]))
+    else:
+        good = (all(x["label"] in h_ and pages.money(x["cum"]) in h_ for x in a_["periods"])
+                and a_["periods"][0]["cum"] == sum(d["net"] for d in days_))
+    (an_ok if good and j_.get("view") == v_ else an_bad).append(v_)
+odd = api.get("/api/v1/app/day", params={"from": d_from, "to": d_to, "view": "<x>"}, headers=HA).json()
+oneday = api.get("/api/v1/app/day", params={"from": today, "to": today, "view": "kpis"}, headers=HA).json()
+empty = api.get("/api/v1/app/day", params={"from": "2020-01-01", "to": "2020-01-31", "view": "kpis"}, headers=HA).json()
+check("TC-MONSRV-0164 the seven analytics tabs for the app (Advanced KPIs, Equity curve, Strategies, Exit reasons, Time "
+      "of day, Weekly, Monthly): the website's numbers from the same inputs (day_analytics), percentages / ratios / hold "
+      "times as the website prints them; an unknown tab is the Summary; one day has no tabs; a quiet period says so",
+      an_ok == ["kpis", "equity", "strategies", "exits", "time", "weekly", "monthly"] and odd["view"] == "summary"
+      and "cards" in odd and oneday["mode"] == "day" and empty["analytics"] == {"empty": "No snapshot or trade in this period."},
+      (an_bad, odd.get("view"), oneday.get("mode"), empty.get("analytics")))
+
+# 0165 · machines that send their ledger
+d5 = api.get("/api/v1/app/day", params={"from": d_from, "to": d_to, "view": "exits"}, headers=HA).json()
+d5r = api.get("/api/v1/app/day", params=[("from", d_from), ("to", d_to), ("view", "kpis"), ("device", "KEY-RAVI")],
+              headers=HA).json()
+k5 = (api.get("/api/v1/app/day", params=[("from", _ago(2)), ("to", _ago(2)), ("view", "kpis")], headers=HA).json())
+k6 = api.get("/api/v1/app/day", params=[("from", _ago(3)), ("to", _ago(2)), ("view", "kpis"), ("device", "KEY-ANBU")],
+             headers=HA).json()
+check("TC-MONSRV-0165 a machine that sends its ledger is read from it (named in `source`; the others keep their Daily "
+      "Summary), its trades counted on the day ENTERED, as on the website; ticking only other machines names no ledger",
+      d5["source"] == {"ledger": ["Anbu main"], "other": ["Dhivakar VPS", "Ravi <b>"]}
+      and {"Target", "SL"} <= {x["reason"] for x in d5["analytics"]["exits"]}
+      and d5r["source"] == {"ledger": [], "other": ["Ravi <b>"]} and k5["mode"] == "day"
+      and k6["analytics"]["kpis"]["trades"] == 1 and k6["analytics"]["kpis"]["t_net"] == 1625 - 61.5,
+      (d5.get("source"), d5r.get("source"), (k6.get("analytics") or {}).get("kpis", {}).get("trades")))
+
+# 0166 · Health
+h0 = api.get("/api/v1/app/health", headers=HA).json()
+HL.save_report(_ago(1), "claude", {"summary": "Two quiet machines.", "machines": [
+    {"key": "KEY-RAVI", "status": "ok", "text": "fine"}, {"key": "KEY-DHIV", "status": "ok", "text": "fine"}]}, now - 86400)
+HL.save_report(today, "claude", {"summary": "One needs a look <script>x</script>", "machines": [
+    {"key": "KEY-RAVI", "status": "ok", "text": "fine"},
+    {"key": "KEY-ANBU", "status": "attention", "text": "Kite logged out at 09:20 <b>; log in again"}]}, now)
+h1 = api.get("/api/v1/app/health", headers=HV).json()
+hh = pages.health_page(user, HL.reports(30))
+hn = api.get("/api/v1/app/health")
+r1 = (h1.get("reports") or [{}])[0]
+check("TC-MONSRV-0166 Health for the app: the nightly reports, newest first, each with its ok / need-attention counts and "
+      "the machines that need attention first; texts stay plain; a viewer may read it; none yet → an empty list; no "
+      "token → 401",
+      h0["reports"] == [] and len(h1["reports"]) == 2 and r1["day"] == today and (r1["ok"], r1["attention"]) == (1, 1)
+      and f'{today} · 1 ok, 1 need attention' in hh and r1["summary"] == "One needs a look <script>x</script>"
+      and [m_["label"] for m_ in r1["machines"]] == ["Anbu main", "Ravi <b>"] and r1["machines"][0]["status"] == "attention"
+      and r1["machines"][0]["key"] == "KEY-ANBU" and r1["author"] == "claude" and h1["reports"][1]["attention"] == 0
+      and hn.status_code == 401,
+      (h0.get("reports"), [(r_.get("day"), r_.get("ok"), r_.get("attention")) for r_ in h1.get("reports", [])]))
 
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")

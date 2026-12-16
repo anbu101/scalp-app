@@ -4,11 +4,15 @@
 // The Fleet page's Machine, Alerts, Trades and Timeline views, drawn by the REAL components (pages/Fleet.jsx and
 // pages/FleetViews.jsx, bundled with esbuild) in jsdom with React 18, against a fake app backend (fetch). Clicks,
 // typing and selects go through the DOM the way a browser sends them; the checks read the page and the requests.
+// ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) TC-FLEETAPP-0029…0032: the Day summary (a day, a period, the analytics tabs)
+// and Health, drawn from what the Fleet Monitor's own functions answer (monitor_server/app_fleet.py, run here with python3)
+// and read against the website's own formats (pages.inr, day_analytics._pct / _x / _hold).
 //   node frontend/scripts/test_fleet_views.mjs
 // Needs frontend/node_modules (react, react-dom, react-router-dom, jsdom, esbuild).
 import { createRequire } from "module";
 import path from "path";
 import { fileURLToPath } from "url";
+import { spawnSync } from "child_process";   // ── FLEET_APP_DAY_20261216 ── the portal's own answers
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(here, "..", "src");
@@ -273,6 +277,175 @@ await tc("TC-FLEETAPP-0025", "On a phone each row is a card (no wide table); a s
   const q = fresh("/fleet?v=trades");
   await until(() => document.querySelector('[data-testid="fleet-signin"]'), "the sign-in form");
   ok(q.el.textContent.includes("Your Fleet Monitor sign-in has ended. Sign in again."), "no reason on the sign-in form");
+  q.unmount();
+});
+
+// ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) the Day summary and Health, from the portal's own functions ─────────────
+const PY = String.raw`
+import sys, json
+sys.path.insert(0, ".")
+import app_fleet as A, day_analytics as D, pages
+from datetime import datetime, timedelta
+NOW = 1797397200.0                                  # 10:30 IST, 16 Dec 2026
+u = {"username": "anbu", "role": "admin"}
+devs = [{"key": "KEY/1 ?", "label": "Ravi <b>"}, {"key": "KEY-2", "label": "Anbu"}]
+def ist(day, hh, mm):
+    return (datetime.strptime(f"{day} {hh:02d}:{mm:02d}", "%Y-%m-%d %H:%M") - datetime(1970, 1, 1)).total_seconds() - 19800
+today = [{"device_key": "KEY/1 ?", "day": "2026-12-16", "ts": NOW - 5,
+          "totals": {"realised": 6090.5, "charges": 123.45, "closed_trades": 2, "open_legs": 1, "unrealised": 500},
+          "rows": [{"id": "IC_V2", "codename": "Icarus", "state": "OPEN", "closed_trades": 2, "realised": 6090.5, "open_legs": 1, "unrealised": 500},
+                   {"id": "TMA_V2", "codename": "Timberwolf", "state": "IDLE"}]},
+         {"device_key": "KEY-2", "day": "2026-12-16", "ts": NOW - 9,
+          "totals": {"realised": -4791.5, "charges": 60, "closed_trades": 1},
+          "rows": [{"id": "VET_V1", "codename": "Velvet", "state": "FLAT", "closed_trades": 1, "realised": -4791.5}]}]
+counts = {"KEY/1 ?": {"TRADE_ENTRY": 1, "CRITICAL": 1}, "KEY-2": {"TRADE_EXIT": 2, "GROUP_EXIT": 1}}
+sums, legs = [], []
+for i in range(1, 16):
+    day = f"2026-12-{i:02d}"
+    for k, f, sid, name in (("KEY/1 ?", 1, "IC_V2", "Icarus"), ("KEY-2", -1, "VET_V1", "Velvet")):
+        r = ((i * 137) % 900 - 400) * f + 0.5 * (i % 3)
+        sums.append({"device_key": k, "day": day, "ts": ist(day, 15, 31), "totals": {"realised": r, "charges": 20 + i % 7, "closed_trades": 2},
+                     "rows": [{"id": sid, "codename": name, "closed_trades": 2, "realised": r}]})
+        for j, (reason, hh) in enumerate((("TP", 9), ("SL <b>", 13))):
+            e = ist(day, hh, 15 + j)
+            legs.append({"device_key": k, "strategy_id": sid, "day": day, "is_open": 0,
+                         "data": {"entry_ts": e, "exit_ts": e + 3900 + 60 * j, "net": r / 2 + (7.25 if j else -7.25), "reason": reason}})
+sums += today
+out = {"day": A.day(u, devs, today, counts, "2026-12-16", "2026-12-16", NOW, []),
+       "past": A.day(u, devs, [], {}, "2026-12-02", "2026-12-16", NOW, []),
+       "summary": A.day_range(u, devs, sums, counts, "2026-12-01", "2026-12-16", "2026-12-16", NOW, [], "summary", None, None),
+       "health": A.health(u, [{"id": 2, "day": "2026-12-16", "author": "claude", "created": NOW - 600, "summary": "One needs a look <script>x</script>",
+                               "machines": [{"key": "KEY/1 ?", "label": "Ravi <b>", "status": "ok", "text": "fine"},
+                                            {"key": "KEY-2", "label": "Anbu", "status": "attention", "text": "Kite logged out <b>; log in again"}]},
+                              {"id": 1, "day": "2026-12-15", "author": "claude", "created": NOW - 86400, "summary": "All quiet.", "machines": []}], NOW),
+       "nohealth": A.health(u, [], NOW)}
+for v in ("kpis", "equity", "strategies", "exits", "time", "weekly", "monthly"):
+    out[v] = A.day_range(u, devs, sums, counts, "2026-12-01", "2026-12-16", "2026-12-16", NOW, [], v, legs, (sums, legs, {"KEY-2"}) if v == "exits" else None)
+out["empty"] = A.day_range(u, devs, [], {}, "2020-01-01", "2020-01-31", "2026-12-16", NOW, [], "kpis", [], None)
+k = D.kpis(D.daily(sums), D.trades(legs, "2026-12-01", "2026-12-16"))
+out["want"] = {"booked": pages.inr(out["day"]["totals"]["booked"]), "net": pages.inr(out["day"]["totals"]["net"]),
+               "p_booked": pages.inr(out["summary"]["totals"]["booked"]), "p_net": pages.inr(out["summary"]["totals"]["net"]),
+               "win_days": D._pct(k["win_day_pct"]), "pf_days": D._x(k["pf_days"]), "avg_hold": D._hold(k["avg_hold"]),
+               "median_hold": D._hold(k["median_hold"]), "t_win": D._pct(k["t_win_pct"]), "dd": pages.inr(-k["dd"]["dd"]),
+               "end": pages.inr(out["equity"]["analytics"]["end"]),
+               "by_day": [[r["day"], pages.inr(r["booked"]), pages.inr(-r["charges"]), pages.inr(r["net"])] for r in out["summary"]["by_day"]]}
+print(json.dumps(out))
+`;
+const FX = (() => {
+  const r = spawnSync("python3", ["-I", "-B", "-c", PY], { cwd: path.join(here, "..", "..", "monitor_server"), encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`the portal's functions did not run: ${(r.stderr || r.error || "").toString().slice(0, 400)}`);
+  return JSON.parse(r.stdout);
+})();
+const dayRoute = (rel) => {
+  const q = new URLSearchParams(rel.split("?")[1] || "");
+  if (q.get("from") && q.get("to") && q.get("from") !== q.get("to")) {
+    const v = q.get("view") || "summary";
+    const base = FX[v] || FX.summary;
+    return wrap({ ...base, from: q.get("from"), to: q.get("to"), filters: { from: q.get("from"), to: q.get("to"), device: q.getAll("device") } });
+  }
+  return wrap(q.get("day") && q.get("day") !== "2026-12-16" ? FX.past : FX.day);
+};
+const txt = (el) => el.textContent.replace(/\s+/g, " ");
+
+await tc("TC-FLEETAPP-0029", "The Day summary of one day in the app: the website's numbers (half-even rupees), a card per machine with "
+  + "its strategies (IDLE left out) and events, machine texts as plain text, today refreshing; a machine opens its page", async () => {
+  ROUTES = { "view/day*": dayRoute };
+  const p = fresh("/fleet?v=day");
+  await until(() => p.el.querySelector('[data-testid="fleet-day-cards"]'), "the day's cards");
+  const t = txt(p.el);
+  ok(CALLS[0].rel === "view/day", `asked for ${CALLS[0].rel}`);
+  ok(t.includes(`Fleet booked (LIVE)${FX.want.booked}`) && t.includes(`After charges${FX.want.net}`) && t.includes("Machines reporting2"),
+    `fleet numbers: want ${FX.want.booked} / ${FX.want.net}`);
+  ok(t.includes("+₹6,090") && t.includes("−₹4,792") && t.includes("−₹123") && t.includes("Ravi <b>"), "half-even rupees or the label");
+  ok(t.includes("events streamed: 1 entries, 0 exits, 1 critical") && t.includes("events streamed: 0 entries, 3 exits, 0 critical"), "events streamed");
+  ok(t.includes("Icarus") && t.includes("Velvet") && !t.includes("Timberwolf") && t.includes("every 15 s"), "strategies or the refresh note");
+  ok(p.el.querySelectorAll("b").length > 0 && !p.el.querySelector("script"), "a script tag");
+  click(byText(p.el, "button", "Ravi <b>"));
+  await until(() => p.where() === "/fleet?v=machine&key=KEY%2F1+%3F", `address ${p.where()}`);
+  p.unmount();
+});
+
+await tc("TC-FLEETAPP-0030", "A period's Day summary in the app: totals and one row per day as the website prints them; ticks and dates "
+  + "apply on Show; a quick pick keeps the ticks; a tab and a day open in the app with the website's filter names", async () => {
+  ROUTES = { "view/day*": dayRoute };
+  const p = fresh("/fleet?v=day&from=2026-12-01&to=2026-12-16");
+  await until(() => p.el.querySelector('[data-testid="fleet-day-rows"]'), "the rows by day");
+  const t = txt(p.el);
+  ok(t.includes(`Fleet booked (LIVE)${FX.want.p_booked}`) && t.includes(`After charges${FX.want.p_net}`), "period totals");
+  ok(t.includes(`2026-12-01 to 2026-12-16 · ${FX.summary.days_with_summary} day(s) with a summary`), "the period line");
+  const rows = [...p.el.querySelectorAll('[data-testid="fleet-day-rows"] tbody tr')];
+  ok(rows.length === FX.want.by_day.length + 1, `${rows.length} rows`);
+  const bad = FX.want.by_day.filter(([d, b, c, n], i) => !(txt(rows[i]).includes(d) && txt(rows[i]).includes(b) && txt(rows[i]).includes(c) && txt(rows[i]).includes(n)));
+  ok(bad.length === 0 && txt(rows[rows.length - 1]).includes("Total"), `rows differ: ${JSON.stringify(bad.slice(0, 2))}`);
+  const box = byText(p.el, "label", "Anbu").querySelector("input");
+  click(box);
+  ok(p.where() === "/fleet?v=day&from=2026-12-01&to=2026-12-16", "a tick must wait for Show");
+  click(byText(p.el, "button", "Show"));
+  await until(() => p.where() === "/fleet?v=day&from=2026-12-01&to=2026-12-16&device=KEY-2", `address ${p.where()}`);
+  await until(() => CALLS.some((c) => c.rel === "view/day?from=2026-12-01&to=2026-12-16&device=KEY-2"), "the ticked request");
+  await until(() => byText(p.el, "button", "This week"), "the quick picks");
+  click(byText(p.el, "button", "This week"));
+  await until(() => p.where() === "/fleet?v=day&from=2026-12-14&to=2026-12-16&device=KEY-2", `address ${p.where()}`);
+  await until(() => byText(p.el, "button", "Advanced KPIs"), "the tabs");
+  click(byText(p.el, "button", "Advanced KPIs"));
+  await until(() => p.where() === "/fleet?v=day&device=KEY-2&from=2026-12-14&to=2026-12-16&view=kpis", `address ${p.where()}`);
+  p.unmount();
+  const q = fresh("/fleet?v=day&from=2026-12-01&to=2026-12-16");
+  await until(() => byText(q.el, "button", "2026-12-15"), "a day in the rows");
+  click(byText(q.el, "button", "2026-12-15"));
+  await until(() => q.where() === "/fleet?v=day&day=2026-12-15", `address ${q.where()}`);
+  await until(() => q.el.textContent.includes("No snapshot for this day."), "the day's page");
+  q.unmount();
+});
+
+await tc("TC-FLEETAPP-0031", "The seven analytics tabs in the app read as on the website (percentages, ratios, hold times, drawdown, the "
+  + "equity curve's end), name the machines read from their ledger, and a quiet period says so", async () => {
+  ROUTES = { "view/day*": dayRoute };
+  const want = {
+    kpis: [`Win days${FX.want.win_days}`, `Profit factor (days)${FX.want.pf_days}`, `Avg hold${FX.want.avg_hold}median ${FX.want.median_hold}`,
+      `Win rate${FX.want.t_win}`, `Max drawdown${FX.want.dd}`, "By day", "By trade"],
+    equity: [`End: ${FX.want.end}`, "Equity curve", "Drawdown"],
+    strategies: ["Icarus", "Velvet", "Net (trades)"],
+    exits: ["SL <b>", "TP", "Avg / leg", "Machines: Anbu.", "Ravi <b>: no ledger yet"],
+    time: ["09:00–09:59", "13:00–13:59", "Mon", "Weekday"],
+    weekly: ["Week of 14 Dec 2026", "Running net"],
+    monthly: ["Dec 2026", "Running net"],
+  };
+  const miss = [];
+  for (const [v, texts] of Object.entries(want)) {
+    const p = fresh(`/fleet?v=day&from=2026-12-01&to=2026-12-16&view=${v}`);
+    await until(() => CALLS.length && byText(p.el, "button", "Summary") && !p.el.querySelector('[data-testid="fleet-loading"]'), `the ${v} tab`);
+    for (const x of texts) if (!txt(p.el).includes(x)) miss.push(`${v}: ${x}`);
+    if (v === "equity" && p.el.querySelectorAll("svg path").length < 4) miss.push("equity: no curve");
+    if (p.el.querySelector("script")) miss.push(`${v}: a script tag`);
+    p.unmount();
+  }
+  ok(miss.length === 0, `missing: ${miss.slice(0, 5).join(" | ")}`);
+  ROUTES = { "view/day*": () => wrap(FX.empty) };
+  const q = fresh("/fleet?v=day&from=2020-01-01&to=2020-01-31&view=kpis");
+  await until(() => q.el.querySelector('[data-testid="fleet-day-empty"]'), "the empty note");
+  ok(q.el.textContent.includes("No snapshot or trade in this period.") && q.el.textContent.includes("a past period"), "quiet period");
+  q.unmount();
+});
+
+await tc("TC-FLEETAPP-0032", "Health in the app: the nightly reports, newest first, with their counts; attention first; texts plain; a "
+  + "machine opens its page; Open in browser opens the website's Health; none yet says so", async () => {
+  ROUTES = { "view/health": wrap(FX.health) };
+  const p = fresh("/fleet?v=health");
+  await until(() => p.el.querySelectorAll('[data-testid="fleet-health-report"]').length === 2, "two reports");
+  const reps = [...p.el.querySelectorAll('[data-testid="fleet-health-report"]')].map(txt);
+  ok(reps[0].includes("2026-12-16 · 1 ok, 1 need attention") && reps[1].includes("2026-12-15 · 0 ok, 0 need attention"), `reports: ${reps.map((r) => r.slice(0, 50))}`);
+  ok(reps[0].indexOf("Anbu") < reps[0].indexOf("Ravi <b>") && reps[0].includes("One needs a look <script>x</script>")
+    && reps[0].includes("Kite logged out <b>; log in again") && !p.el.querySelector("script"), "order or plain text");
+  click(byText(p.el, "button", "Open in browser ↗"));
+  ok(OPENED[0] === "https://portal.test/health", `opened ${OPENED[0]}`);
+  click(byText(p.el, "button", "Anbu"));
+  await until(() => p.where() === "/fleet?v=machine&key=KEY-2", `address ${p.where()}`);
+  p.unmount();
+  ROUTES = { "view/health": wrap(FX.nohealth) };
+  const q = fresh("/fleet?v=health");
+  await until(() => q.el.textContent.includes("No health report yet."), "the empty note");
+  ok(CALLS.filter((c) => c.rel === "view/health").length === 1, "Health is read once");
   q.unmount();
 });
 

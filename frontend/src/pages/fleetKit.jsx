@@ -1,7 +1,7 @@
 /* frontend/src/pages/fleetKit.jsx — ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1)
  *
  * What the Fleet page's views share (pages/Fleet.jsx: sign-in + dashboard; pages/FleetViews.jsx: Machine, Alerts,
- * Trades, Timeline): the website's own number and time formats, the one call to the app's backend
+ * Trades, Timeline; pages/FleetDay.jsx: Day summary, Health): the website's own number and time formats, the one call to the app's backend
  * (/api/fleet-view/*), the loader that polls it, the frame (title, tabs, "Open in browser", Sign out) and a table that
  * becomes stacked cards on a phone. Moved here from Fleet.jsx (FLEET_IN_APP_20261216, TD-260) unchanged in behaviour.
  * Texts from machines are shown as plain text; nothing here writes HTML.
@@ -11,7 +11,7 @@ import { getApiBase } from "../api/base";
 import { colors, spacing, typography, alpha, pnlColor } from "../tokens";
 
 /* ── formatting: the website's own (monitor_server/pages.py inr / num / hm / hms / dt / entry_when / ago) ── */
-export function inr(v) {
+export function inr(v, sign = true) {   // sign=false: pages.inr(v, False), "−" only (── FLEET_APP_DAY_20261216 ── chart labels)
   const n = Number(v);
   if (v === null || v === undefined || v === "" || !Number.isFinite(n)) return "—";
   // ── FLEET_ROUND_20261216 ── Python's round(), as the website (pages.inr) prints it: a .50 goes to the
@@ -27,7 +27,7 @@ export function inr(v) {
     if (h) g.unshift(h);
     s = `${g.join(",")},${t}`;
   }
-  return `${x > 0 ? "+" : x < 0 ? "−" : ""}₹${s}`;
+  return `${x > 0 && sign ? "+" : x < 0 ? "−" : ""}₹${s}`;
 }
 
 /* pages.num: "1,234.50". The portal sends prices already rounded to paise (app_fleet._price), so toFixed(2) gives
@@ -258,7 +258,8 @@ export function Money({ v }) {
 }
 
 /* ── the frame every view sits in: title, who / when, the tabs, Open in browser, Sign out ── */
-const TABS = [["", "Dashboard"], ["alerts", "Alerts"], ["trades", "Trades"], ["timeline", "Timeline"]];
+const TABS = [["", "Dashboard"], ["alerts", "Alerts"], ["trades", "Trades"], ["timeline", "Timeline"],
+  ["day", "Day summary"], ["health", "Health"]];   // ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) Day summary, Health
 
 export function Frame({ ctx, tab, username, fetchedAt, every, webPath, portal, isMobile, children, testId }) {
   return (

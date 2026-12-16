@@ -1552,14 +1552,10 @@ def _f(v: Any) -> float:
         return 0.0
 
 
-def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, partial: bool = False,
-                   live: bool = False, picked=(), legs=None,
-                   view: str = "summary", an=None) -> str:   # ── FLEET_DAY_MACHINES_20261215 ── ── FLEET_DAY_ANALYTICS_20261215 ── legs, view
-    # ── FLEET_LEDGER_20261215 ── an = (sums, legs, machines with a ledger) for the analytics tabs
-    """Booked (realised) P&L, charges and closed trades added up over the days from d_from to d_to, from each
-    machine's last snapshot of each day (the app's Daily Summary): fleet totals, a card per machine with its
-    strategies, and one row per day. Open legs are a single day's matter: pick a day to see them."""
-    labels = {d["key"]: d["label"] for d in devs}
+# ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) day_range_page's sums, moved out unchanged so the app's Day summary
+# (app_fleet.day_range) adds up exactly the same: per machine {r booked, ch charges, n closed, days, ts, st {strategy:
+# [closed, booked]}} and per day {r, ch, n, m machines}.
+def range_numbers(sums) -> tuple:
     per_dev: Dict[str, Dict[str, Any]] = {}
     per_day: Dict[str, Dict[str, Any]] = {}
     for s in sums:
@@ -1582,6 +1578,18 @@ def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, parti
         d["ch"] += ch
         d["n"] += n
         d["m"] += 1
+    return per_dev, per_day
+
+
+def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, partial: bool = False,
+                   live: bool = False, picked=(), legs=None,
+                   view: str = "summary", an=None) -> str:   # ── FLEET_DAY_MACHINES_20261215 ── ── FLEET_DAY_ANALYTICS_20261215 ── legs, view
+    # ── FLEET_LEDGER_20261215 ── an = (sums, legs, machines with a ledger) for the analytics tabs
+    """Booked (realised) P&L, charges and closed trades added up over the days from d_from to d_to, from each
+    machine's last snapshot of each day (the app's Daily Summary): fleet totals, a card per machine with its
+    strategies, and one row per day. Open legs are a single day's matter: pick a day to see them."""
+    labels = {d["key"]: d["label"] for d in devs}
+    per_dev, per_day = range_numbers(sums)   # ── FLEET_APP_DAY_20261216 ── moved out unchanged, shared with the app
     fleet_r = sum(m["r"] for m in per_dev.values())
     fleet_ch = sum(m["ch"] for m in per_dev.values())
     cards = []

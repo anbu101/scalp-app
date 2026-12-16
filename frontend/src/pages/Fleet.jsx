@@ -15,6 +15,8 @@
  * Alerts (with Acknowledge), Trades (with the CSV) and Timeline: pages/FleetViews.jsx, picked by ?v= in the address
  * (#/fleet?v=alerts&device=…, the website's own filter names), so Back works. Support stays on the website (↗).
  * The shared formats, loader and frame are in pages/fleetKit.jsx.
+ * ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) the Day summary (a day, or a period with its seven analytics tabs) and
+ * Health: pages/FleetDay.jsx (?v=day, ?v=health).
  */
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -23,6 +25,7 @@ import { colors, spacing, typography, alpha, pnlColor } from "../tokens";
 import { inr, hm, hms, ago, api, useFleetData, box, small, mono, linkBtn, tag, h4, Spark, Kpi, KiteTag, STATUS_COLOR,
   Frame, Waiting } from "./fleetKit";
 import { MachineView, AlertsView, TradesView, TimelineView } from "./FleetViews";
+import { DayView, HealthView } from "./FleetDay";   // ── FLEET_APP_DAY_20261216 ── (TD-263 part 2)
 
 const POLL_MS = 5000;          // the machines report every 5 s in market hours; the backend keeps one answer 4 s
 
@@ -209,7 +212,9 @@ function DashboardView({ ctx }) {   // ── FLEET_APP_VIEWS_20261216 ── wa
               </div>}
           {(d.strategies || []).length > 0 && (
             <div style={{ ...box, marginTop: spacing.md, padding: spacing.md }} data-testid="fleet-strategies">
-              <div style={h4}><span>Fleet by strategy</span></div>
+              <div style={h4}><span>Fleet by strategy</span>
+                <button type="button" style={{ ...linkBtn, padding: "2px 8px", fontSize: 11 }}
+                  onClick={() => go("day")}>Day summary →</button></div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: spacing.sm }}>
                 {d.strategies.map((s) => (
                   <span key={s.name} style={{ fontSize: 13, padding: "4px 10px", borderRadius: 8, background: colors.bg.tertiary,
@@ -272,6 +277,7 @@ export default function Fleet() {
   if (signIn) return <SignIn note={signIn.note} onDone={() => { setSignIn(null); setEpoch((e) => e + 1); }} />;
   const ctx = { go, badge, setBadge, onSignedOut, onSignOut: signOut, signingOut };
   const v = sp.get("v") || "";
-  const View = { machine: MachineView, alerts: AlertsView, trades: TradesView, timeline: TimelineView }[v] || DashboardView;
+  const View = { machine: MachineView, alerts: AlertsView, trades: TradesView, timeline: TimelineView, day: DayView,
+    health: HealthView }[v] || DashboardView;
   return <View key={epoch} ctx={ctx} sp={sp} />;
 }

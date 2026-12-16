@@ -19,6 +19,12 @@ Plain values only: no HTML; the app escapes every text it shows.
   POST /api/v1/app/alerts/{id}/ack  {note}  → store.ack, the website's own (any signed-in user, as on the website)
   GET  /api/v1/app/trades?device…&strategy&from&to[&csv=1] → trades() (pages.trades_page) or the website's CSV
   GET  /api/v1/app/timeline?day&device      → timeline()  (pages.timeline_page)
+── FLEET_APP_DAY_20261216 ── (TD-263 part 2) the Day summary and Health:
+  GET  /api/v1/app/day?day|from&to&device…&view → day() for one day (pages.day_page), day_range() for a period
+                                            (pages.day_range_page + day_analytics: Summary and the seven analytics tabs)
+  GET  /api/v1/app/health                   → health()    (pages.health_page: the nightly reports)
+Percentages, ratios and hold times go out as the website prints them (rounded the same way: round(v, 1), round(v, 2),
+whole minutes), so the app only lays them out; money stays unrounded, as above.
 Money goes out as the machine sent it, never rounded here: the app rounds to rupees exactly as pages.inr does, and
 rounding to paise first could land on .50 and round the other way (DEF-192). Prices go out rounded to paise, which is
 what pages.num prints (round() and the "{:.2f}" format pick the same digits).
@@ -28,10 +34,12 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import datetime, timedelta   # ── FLEET_APP_DAY_20261216 ──
 from typing import Any, Dict, Iterable, List, Optional
 
 import debug_link     # ── FLEET_APP_VIEWS_20261216 ──
 import known_causes   # ── FLEET_APP_VIEWS_20261216 ──
+import day_analytics   # ── FLEET_APP_DAY_20261216 ──
 import pages
 
 
@@ -295,3 +303,191 @@ def timeline(user: Dict[str, Any], devs, rows, day: str, device: str, today: str
     return {"ok": True, "user": _who(user), "now": now, "badge": badge, "day": day, "today": today,
             "live": day == today, "filters": {"day": day, "device": device}, "machines": _machines(devs),
             "events": [dict(_event(r, labels), received_at=r.get("received_at")) for r in rows]}
+
+
+# ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) the Day summary (a day, or a period with its analytics tabs) and Health ───
+def _finite(v: Any) -> Any:
+    """Everything JSON can carry: a non-finite number (a sum over a broken value) becomes None, recursively."""
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, dict):
+        return {k: _finite(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_finite(x) for x in v]
+    return v
+
+
+def _r(v: Any, nd: int) -> Optional[float]:
+    """A percentage (nd=1) or a ratio (nd=2) as the website prints it: round() picks the digits "{:.Nf}" prints."""
+    try:
+        x = float(v)
+    except Exception:
+        return None
+    return round(x, nd) if math.isfinite(x) else None
+
+
+def _mins(s: Any) -> Optional[int]:
+    """day_analytics._hold's whole minutes (it prints "2h 05m" / "1d 3h" / "7m" from them)."""
+    if s is None:
+        return None
+    try:
+        return int(round(float(s) / 60))
+    except Exception:
+        return None
+
+
+def _pct(n: Any, d: Any) -> Optional[float]:
+    return _r(n / d * 100, 1) if d else None
+
+
+def _ev3(c: Dict[str, Any]) -> Dict[str, int]:
+    """The "events streamed" line of a Day summary card."""
+    return {"entries": c.get("TRADE_ENTRY", 0) + c.get("GROUP_ENTRY", 0),
+            "exits": c.get("TRADE_EXIT", 0) + c.get("GROUP_EXIT", 0),
+            "critical": c.get("CRITICAL", 0) + c.get("ORDER_REJECTED", 0)}
+
+
+def _quick(today: str) -> List[Dict[str, str]]:
+    """pages._day_filters' quick picks: today, this week from Monday, this month, the last 30 days."""
+    t = datetime.strptime(today, "%Y-%m-%d")
+    picks = (("Today", t, t), ("This week", t - timedelta(days=t.weekday()), t),
+             ("This month", t.replace(day=1), t), ("Last 30 days", t - timedelta(days=29), t))
+    return [{"label": n, "from": a.strftime("%Y-%m-%d"), "to": b.strftime("%Y-%m-%d")} for n, a, b in picks]
+
+
+def _day_base(user, devs, d_from, d_to, today, now, picked, badge) -> Dict[str, Any]:
+    return {"ok": True, "user": _who(user), "now": now, "badge": badge, "from": d_from, "to": d_to, "today": today,
+            "live": d_to == today, "filters": {"from": d_from, "to": d_to, "device": list(picked)},
+            "machines": _machines(devs), "quick": _quick(today)}
+
+
+def day(user: Dict[str, Any], devs, sums, counts, day: str, today: str, now: float, picked=(),
+        badge: int = 0) -> Dict[str, Any]:
+    """pages.day_page as data: the fleet's booked and after-charges, a card per machine with its strategies."""
+    labels = {d["key"]: d["label"] for d in devs}
+    cards, fleet_r, fleet_n = [], 0.0, 0.0
+    for s in sorted(sums, key=lambda x: labels.get(x["device_key"], "")):
+        t = s["totals"] or {}
+        fleet_r += float(t.get("realised") or 0)
+        fleet_n += pages.booked_net(t) or 0.0
+        cards.append({
+            "key": s["device_key"], "label": labels.get(s["device_key"], s["device_key"][:8]), "ts": s["ts"],
+            "events": _ev3(counts.get(s["device_key"], {})),
+            "realised": _num(t.get("realised")), "charges": float(t.get("charges") or 0),
+            "net": _num(pages.booked_net(t)), "closed_trades": t.get("closed_trades"),
+            "open_legs": t.get("open_legs", 0) or 0,
+            "unrealised": _num(t.get("unrealised")) if t.get("open_legs") else None,
+            "strategies": [{"name": str(r.get("codename") or r.get("id")), "closed": r.get("closed_trades"),
+                            "booked": _num(r.get("realised")), "open_legs": r.get("open_legs") or 0,
+                            "unrealised": _num(r.get("unrealised")) if r.get("open_legs") else None}
+                           for r in s["rows"] if r.get("state") != "IDLE"]})
+    return _finite(dict(_day_base(user, devs, day, day, today, now, picked, badge), mode="day", day=day,
+                        totals={"booked": fleet_r, "net": fleet_n, "machines": len(sums)}, cards=cards))
+
+
+def day_range(user: Dict[str, Any], devs, sums, counts, d_from: str, d_to: str, today: str, now: float, picked=(),
+              view: str = "summary", legs=None, an=None, badge: int = 0) -> Dict[str, Any]:
+    """pages.day_range_page as data. Summary: the fleet's totals, a card per machine, one row per day (the same sums,
+    pages.range_numbers). Another tab: that tab's numbers from day_analytics, from the same inputs as the website
+    (machines that send their ledger are read from it: `source` names them)."""
+    labels = {d["key"]: d["label"] for d in devs}
+    per_dev, per_day = pages.range_numbers(sums)
+    view = day_analytics.view_of(view)
+    out = dict(_day_base(user, devs, d_from, d_to, today, now, picked, badge), mode="range", view=view,
+               views=[{"key": k, "label": n} for k, n in day_analytics.VIEWS], days_with_summary=len(per_day))
+    if view != "summary":
+        a_s, a_l, cov = an if an else (sums, legs or [], set())
+        keys = list(picked) or [d["key"] for d in devs]
+        out["source"] = {"ledger": [labels.get(k, k) for k in keys if k in cov],
+                         "other": [labels.get(k, k) for k in keys if k not in cov]}
+        out["analytics"] = analytics(view, a_s, a_l, d_from, d_to)
+        return _finite(out)
+    fleet_r = sum(m["r"] for m in per_dev.values())
+    fleet_ch = sum(m["ch"] for m in per_dev.values())
+    cards = []
+    for key, m in sorted(per_dev.items(), key=lambda kv: labels.get(kv[0], "")):
+        cards.append({"key": key, "label": labels.get(key, key[:8]), "days": m["days"], "last_ts": m["ts"],
+                      "events": _ev3(counts.get(key, {})), "booked": m["r"], "charges": m["ch"], "net": m["r"] - m["ch"],
+                      "closed": m["n"], "net_per_day": (m["r"] - m["ch"]) / m["days"] if m["days"] else None,
+                      "strategies": [{"name": name, "closed": v[0], "booked": v[1]}
+                                     for name, v in sorted(m["st"].items(), key=lambda kv: -kv[1][1])]})
+    by_day = [{"day": k, "machines": d["m"], "closed": d["n"], "booked": d["r"], "charges": d["ch"], "net": d["r"] - d["ch"]}
+              for k, d in sorted(per_day.items(), reverse=True)]
+    out.update(totals={"booked": fleet_r, "charges": fleet_ch, "net": fleet_r - fleet_ch, "machines": len(per_dev),
+                       "closed": sum(d["n"] for d in per_day.values())},
+               cards=cards, by_day=by_day)
+    return _finite(out)
+
+
+def analytics(view: str, sums, legs, d_from: str, d_to: str) -> Dict[str, Any]:
+    """day_analytics._render's numbers for one tab (the same functions, the same empty cases and wording)."""
+    days = day_analytics.daily(sums)
+    trs = day_analytics.trades(legs, d_from, d_to)
+    if not days and not trs:
+        return {"empty": "No snapshot or trade in this period."}
+    if view == "kpis":
+        k = day_analytics.kpis(days, trs)
+        b, w, dd = k["best"], k["worst"], k["dd"]
+        return {"kpis": {
+            "net": k["net"], "booked": k["booked"], "charges": k["charges"], "days": k["days"],
+            "win_days": k["win_days"], "loss_days": k["loss_days"], "win_day_pct": _r(k["win_day_pct"], 1),
+            "avg_day": k["avg_day"], "avg_win_day": k["avg_win_day"], "avg_loss_day": k["avg_loss_day"],
+            "best": {"day": b["day"], "net": b["net"]} if b else None,
+            "worst": {"day": w["day"], "net": w["net"]} if w else None,
+            "pf_days": _r(k["pf_days"], 2), "dd": dd["dd"], "dd_peak_day": dd["peak_day"], "dd_low_day": dd["low_day"],
+            "ret_dd": _r(k["ret_dd"], 2), "win_streak": k["win_streak"], "loss_streak": k["loss_streak"],
+            "trades": k["trades"], "t_net": k["t_net"], "t_win_pct": _r(k["t_win_pct"], 1), "expectancy": k["expectancy"],
+            "pf_trades": _r(k["pf_trades"], 2), "win_loss_size": _r(k["win_loss_size"], 2), "avg_win": k["avg_win"],
+            "avg_loss": k["avg_loss"], "largest_win": k["largest_win"], "largest_loss": k["largest_loss"],
+            "t_win_streak": k["t_win_streak"], "t_loss_streak": k["t_loss_streak"],
+            "avg_hold_min": _mins(k["avg_hold"]), "median_hold_min": _mins(k["median_hold"]),
+            "avg_hold_win_min": _mins(k["avg_hold_win"]), "avg_hold_loss_min": _mins(k["avg_hold_loss"])}}
+    if view == "equity":
+        if not days:
+            return {"empty": "No Daily Summary in this period."}
+        return {"equity": [{"day": d["day"], "net": d["net"]} for d in days], "end": sum(d["net"] for d in days)}
+    if view == "strategies":
+        return {"strategies": [{"name": s["name"], "closed": s["closed"], "booked": s["booked"], "days": s["days"],
+                                "win_days_pct": _pct(s["win_days"], s["days"]), "best": s["best"], "worst": s["worst"],
+                                "trades": s["trades"], "win_pct": _pct(s["wins"], s["trades"]),
+                                "t_net": s["t_net"] if s["trades"] else None}
+                               for s in day_analytics.strategies(sums, trs)]}
+    if view == "exits":
+        rows = day_analytics.exit_reasons(day_analytics.closed_legs(legs, d_from, d_to))
+        if not rows:
+            return {"empty": "No closed trade legs in this period."}
+        return {"exits": [{"reason": r["reason"], "legs": r["legs"], "won_pct": _pct(r["wins"], r["legs"]),
+                           "net": r["net"], "avg": r["net"] / r["legs"]} for r in rows]}
+    if view == "time":
+        hrs, wds = day_analytics.time_of_day(trs)
+        if not hrs:
+            return {"empty": "No closed trades in this period."}
+
+        def rows(items, name):
+            return [{"label": name(b["key"]), "trades": b["trades"], "win_pct": _pct(b["wins"], b["trades"]),
+                     "net": b["net"], "avg": b["net"] / b["trades"]} for b in items]
+        return {"hours": rows(hrs, lambda hh: f"{hh:02d}:00–{hh:02d}:59"),
+                "weekdays": rows(wds, lambda i: day_analytics.WEEKDAYS[i])}
+    if view in ("weekly", "monthly"):
+        ps = day_analytics.periods(days, view)
+        if not ps:
+            return {"empty": "No Daily Summary in this period."}
+        return {"periods": [{"label": p["label"], "days": p["days"], "win_days": p["win_days"], "loss_days": p["loss_days"],
+                             "closed": p["closed"], "booked": p["booked"], "charges": p["charges"], "net": p["net"],
+                             "cum": p["cum"]} for p in ps]}
+    return {}
+
+
+def health(user: Dict[str, Any], reports, now: float, badge: int = 0) -> Dict[str, Any]:
+    """pages.health_page as data: the nightly reports, newest first; in each, the machines that need attention first."""
+    out = []
+    for r in reports:
+        ms = [m for m in (r.get("machines") or []) if isinstance(m, dict)]
+        ms = sorted(ms, key=lambda m: (m.get("status") != "attention", str(m.get("label") or "")))
+        att = sum(1 for m in ms if m.get("status") == "attention")
+        out.append({"id": r.get("id"), "day": r.get("day"), "author": r.get("author"), "created": r.get("created"),
+                    "summary": str(r.get("summary") or ""), "ok": len(ms) - att, "attention": att,
+                    "machines": [{"key": str(m.get("key") or ""), "label": str(m.get("label") or ""),
+                                  "status": "attention" if m.get("status") == "attention" else "ok",
+                                  "text": str(m.get("text") or "")} for m in ms]})
+    return _finite({"ok": True, "user": _who(user), "now": now, "badge": badge, "reports": out})

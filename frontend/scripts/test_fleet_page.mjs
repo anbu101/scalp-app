@@ -1,6 +1,8 @@
 // FLEET_IN_APP_20261216 — TD-260. Run: node frontend/scripts/test_fleet_page.mjs
 // FLEET_APP_VIEWS_20261216 — TD-263 part 1: TC-FLEETAPP-0018…0019 (in-app Machine / Alerts / Trades / Timeline; the
 // website's number and time formats). The pages drawn and clicked through: scripts/test_fleet_views.mjs.
+// FLEET_APP_DAY_20261216 — TD-263 part 2: TC-FLEETAPP-0027…0028 (Day summary and Health: where they read and lead; the
+// analytics' percentages, ratios, hold times and chart labels printed as the website prints them).
 // The Fleet page inside the app: admin licences only (route, nav, phone tab, shortcut), it talks only to the app's own
 // backend (/api/fleet-view/*), shows machine texts as plain text, and prints money and times as the website does.
 import { readFileSync } from "node:fs";
@@ -18,7 +20,8 @@ const app = read("App.jsx");
 const shell = read("pages/Fleet.jsx");
 const views = read("pages/FleetViews.jsx");
 const kit = read("pages/fleetKit.jsx");
-const page = [shell, views, kit].join("\n");
+const day = read("pages/FleetDay.jsx");   // ── FLEET_APP_DAY_20261216 ── Day summary, Health
+const page = [shell, views, kit, day].join("\n");
 const fn = (name) => {
   const m = page.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`));
   ok(m, `${name} not found in the Fleet page`);
@@ -105,7 +108,7 @@ tc("TC-FLEETAPP-0014", "Rupees round exactly as the website: a .50 goes to the e
 
 // ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1)
 tc("TC-FLEETAPP-0018", "The website's Machine, Alerts, Trades and Timeline open inside the app; only Support (and 'Open in browser') go to the website", () => {
-  ok(/\{ machine: MachineView, alerts: AlertsView, trades: TradesView, timeline: TimelineView \}\[v\] \|\| DashboardView/.test(shell),
+  ok(/\{ machine: MachineView, alerts: AlertsView, trades: TradesView, timeline: TimelineView,[\s\S]{0,60}\}\[v\] \|\| DashboardView/.test(shell),   // FLEET_APP_DAY_20261216: + day, health
     "the four views are not picked by ?v=");
   for (const n of ["machine", "alerts", "trades", "timeline"]) ok(new RegExp(`useFleetData\\(\`view/${n}\\?`).test(views), `the ${n} view does not read view/${n}`);
   ok(/onClick=\{\(\) => go\("machine", \{ key: m\.key \}\)\}>Details →/.test(shell), "a machine card does not open its page in the app");
@@ -152,6 +155,54 @@ tc("TC-FLEETAPP-0019", "Prices, dates and times read exactly as on the website (
   ok(diffs.length === 0, `${diffs.length} differ from the website, e.g. ${JSON.stringify(diffs.slice(0, 4))}`);
   ok(f.num(null) === "—" && f.num("") === "—" && f.num(undefined) === "—" && f.dt(null) === "—" && f.entryWhen(null, "2026-12-16") === "—",
     "missing values");
+});
+
+// ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) Day summary and Health
+tc("TC-FLEETAPP-0027", "Day summary and Health are tabs of the Fleet page, read through the app's backend; only Open in browser leaves the app", () => {
+  ok(/\["day", "Day summary"\], \["health", "Health"\]/.test(kit), "no Day summary / Health tabs in the frame");
+  ok(/day: DayView,\s*health: HealthView \}\[v\]/.test(shell), "?v=day / ?v=health do not pick the Day and Health views");
+  ok(/onClick=\{\(\) => go\("day"\)\}>Day summary →/.test(shell), "the dashboard's Fleet by strategy has no Day summary link");
+  ok(/useFleetData\(`view\/day\?\$\{q\}`, live \? LIVE_MS : 0, ctx\.onSignedOut\)/.test(day), "the Day summary must poll only while it reaches today");
+  ok(/useFleetData\("view\/health", 0, ctx\.onSignedOut\)/.test(day), "Health must be read once");
+  ok(/query\(sp, \["day", "from", "to", "device", "view"\]\)/.test(day), "the Day summary must pass the website's own filter names");
+  ok(!/openExternal|window\.open|fetch\(|innerHTML/.test(day), "FleetDay.jsx must not open the website, fetch or write HTML itself");
+  ok(/webPath=\{`\/day\$\{q \? `\?\$\{q\}` : ""\}`\}/.test(day) && /webPath="\/health"/.test(day), "Open in browser must open the same page on the website");
+  ok(/onClick=\{\(\) => ctx\.go\("machine", \{ key: k \}\)\}/.test(day), "a machine's name must open its page in the app");
+});
+
+tc("TC-FLEETAPP-0028", "The analytics read as on the website: percentages, ratios, hold times, chart dates and unsigned rupees (day_analytics / pages, run here)", () => {
+  const f = new Function(`${fn("fixed")}; ${fn("pct")}; ${fn("ratio")}; ${fn("hold")}; ${fn("shortDay").replace("MON[", "M_[")};
+    const M_ = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]; ${fn("inr")};
+    return { pct, ratio, hold, shortDay, inr };`)();
+  const pcts = [], ratios = [], secs = [], days = [], rupees = [];
+  for (let n = 1; n <= 160; n++) for (let w = 0; w <= n; w++) pcts.push(w / n * 100);
+  pcts.push(12.25, 0.05, 99.95, 100, 0, 37.5, 62.5);
+  for (let i = -400; i <= 400; i++) ratios.push(i / 7, i / 8, i * 0.0125, i / 3000);
+  ratios.push(-0.001, -0.004, 0.005, 1.005, 2.675, 0);
+  for (let s = 0; s <= 200000; s += 97) secs.push(s, s + 0.5);
+  secs.push(30, 90, 3570, 3600, 86370, 86400, 89970, 150);
+  for (let i = 0; i < 400; i++) days.push(new Date(Date.UTC(2025, 0, 1) + i * 86400000 * 1.9).toISOString().slice(0, 10));
+  for (let i = -3000; i <= 3000; i++) rupees.push(i * 13.5, i * 0.25, i * 1111.5);
+  const monitor = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "monitor_server");
+  const py = spawnSync("python3", ["-I", "-B", "-c",
+    "import sys, json; sys.path.insert(0, '.'); import app_fleet as A, day_analytics as D, pages; from datetime import datetime; "
+    + "d = json.load(sys.stdin); print(json.dumps({"
+    + "'pct': [[A._r(v, 1), D._pct(v)] for v in d['p']], 'ratio': [[A._r(v, 2), D._x(v)] for v in d['r']], "
+    + "'hold': [[A._mins(v), D._hold(v)] for v in d['s']], "
+    + "'day': [datetime.strptime(x, '%Y-%m-%d').strftime('%d %b %y') for x in d['d']], "
+    + "'inr': [pages.inr(v, False) for v in d['m']], 'none': [D._pct(None), D._x(None), D._hold(None)]}))"],
+    { cwd: monitor, input: JSON.stringify({ p: pcts, r: ratios, s: secs, d: days, m: rupees }), encoding: "utf8" });
+  ok(py.status === 0, `could not run the website's helpers: ${(py.stderr || py.error || "").toString().slice(0, 300)}`);
+  const site = JSON.parse(py.stdout);
+  const diffs = [
+    ...site.pct.map(([sent, want], i) => ["pct", pcts[i], want, f.pct(sent)]),
+    ...site.ratio.map(([sent, want], i) => ["ratio", ratios[i], want, f.ratio(sent)]),
+    ...site.hold.map(([sent, want], i) => ["hold", secs[i], want, f.hold(sent)]),
+    ...site.day.map((want, i) => ["day", days[i], want, f.shortDay(days[i])]),
+    ...site.inr.map((want, i) => ["inr unsigned", rupees[i], want, f.inr(rupees[i], false)]),
+  ].filter(([, , a, b]) => a !== b);
+  ok(diffs.length === 0, `${diffs.length} differ from the website, e.g. ${JSON.stringify(diffs.slice(0, 4))}`);
+  ok(site.none.join("|") === [f.pct(null), f.ratio(null), f.hold(null)].join("|"), `missing values: ${site.none}`);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

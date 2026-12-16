@@ -1,4 +1,5 @@
 # backend/app/monitor/test_fleet_view.py — ── FLEET_IN_APP_20261216 ── (TD-260) TC-FLEETAPP-0001…0008
+# ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) TC-FLEETAPP-0026: the Day summary and Health
 # ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) TC-FLEETAPP-0015…0017: Machine / Alerts / Trades / Timeline, Acknowledge
 # The Fleet page's backend half: sign-in through the portal, the kept token, the data, sign-out, the admin gate.
 # A fake portal on a free local port stands in for the droplet (SCALP_MONITOR_URL); nothing leaves the machine.
@@ -67,7 +68,8 @@ class FakePortal(BaseHTTPRequestHandler):
         # ── FLEET_APP_VIEWS_20261216 ── the reading pages: echo what arrived
         from urllib.parse import parse_qs, urlsplit
         u = urlsplit(self.path)
-        if u.path.startswith(("/api/v1/app/machine/", "/api/v1/app/alerts", "/api/v1/app/trades", "/api/v1/app/timeline")):
+        if u.path.startswith(("/api/v1/app/machine/", "/api/v1/app/alerts", "/api/v1/app/trades", "/api/v1/app/timeline",
+                              "/api/v1/app/day", "/api/v1/app/health")):   # ── FLEET_APP_DAY_20261216 ── day, health
             if not (PORTAL["valid"] and self.headers.get("authorization") == f"Bearer {PORTAL['token']}"):
                 return self._send(401, {"ok": False, "error": "not signed in"})
             if u.path.endswith("/KEY-NOPE"):
@@ -291,6 +293,36 @@ check("TC-FLEETAPP-0017", a1["ok"] is True and a1["data"]["badge"] == 0 and a404
       "notes it in the app's audit log; an unknown alert says so; a bad id never leaves the app; a standard licence gets 403",
       (a1, a404, abad, r400.status_code, posts, std, AUDIT))
 
+# ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) the Day summary and Health
+SEEN.clear()
+waits = []
+_real_call = fleet_view._call
+
+
+def _spy(*a, **k):
+    waits.append((a[1], k.get("timeout")))
+    return _real_call(*a, **k)
+
+
+fleet_view._call = _spy
+dsum = R.fleet_view_page("day", QReq([("from", "2026-12-01"), ("to", "2026-12-16"), ("device", "KEY-A"), ("device", "KEY-B"),
+                                      ("view", "kpis"), ("csv", "1"), ("junk", "x")]))
+done = R.fleet_view_page("day", QReq([("day", "2026-12-15")]))
+dhealth = R.fleet_view_page("health", QReq([("days", "3")]))
+fleet_view._call = _real_call
+license_state.ENTITLEMENTS["ui_level"] = "standard"
+std2 = [R.fleet_view_page("day", QReq([])).status_code, R.fleet_view_page("health", QReq([])).status_code]
+license_state.ENTITLEMENTS["ui_level"] = "admin"
+check("TC-FLEETAPP-0026", dsum["ok"] is True and dsum["data"]["path"] == "/api/v1/app/day"
+      and dsum["data"]["query"] == {"from": ["2026-12-01"], "to": ["2026-12-16"], "device": ["KEY-A", "KEY-B"], "view": ["kpis"]}
+      and done["data"]["query"] == {"day": ["2026-12-15"]} and dhealth["data"] == {"ok": True, "path": "/api/v1/app/health", "query": {}}
+      and waits == [("/api/v1/app/day", fleet_view.CSV_TIMEOUT_S), ("/api/v1/app/day", fleet_view.TIMEOUT_S),
+                    ("/api/v1/app/health", fleet_view.TIMEOUT_S)] and std2 == [403, 403],
+      "the Day summary is read with the website's own filters (day, or from / to, the ticked machines, the analytics tab; "
+      "anything else dropped) and Health with none; an analytics tab may take up to a minute (a year of trade legs), "
+      "the rest the usual 10 s; a standard licence gets 403",
+      (dsum, done, dhealth, waits, std2))
+
 srv.shutdown()
-print(f"\n{'FAIL' if FAILS else 'OK'}: {11 - len(FAILS)}/11 checks")
+print(f"\n{'FAIL' if FAILS else 'OK'}: {12 - len(FAILS)}/12 checks")
 sys.exit(1 if FAILS else 0)
