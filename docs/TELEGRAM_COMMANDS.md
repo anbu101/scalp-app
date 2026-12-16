@@ -12,6 +12,9 @@ when the user has switched remote support off.
 | `/pause vps` | No new entries on that machine (the app's global "Trading on" off). Open positions keep their stops and exits |
 | `/resume vps` | "Trading on" back on |
 | `/exitall vps` | The app's KILL on every LIVE strategy of that machine: close every live position in the strategy's own safe order, cancel its GTTs, check flat, then switch it to PAPER |
+| `/update vps` | A VPS installs the version Min App Ver names (License Admin) and restarts; the bot says when it reports the new version (REMOTE_UPDATE_20261216, TD-255) |
+| `/rollback vps` | A VPS goes back to the version it ran before |
+| `/restart vps` | The app restarts (systemd on a VPS, the relauncher on a laptop) |
 | `/help` | The list |
 
 A machine is named by a unique part of its portal name (`vps`, `dhivakar mac`). When a name
@@ -44,6 +47,12 @@ in a private chat by the sender, in the channel by any linked admin. The machine
 An `/exitall` request expires after 2 minutes, so an emergency exit never fires long after it was
 asked. The bot posts the machine's answer. After an exit-all it also posts when the machine
 reports 0 open legs, or warns after 3 minutes if it still has some.
+
+`/update`, `/rollback` and `/restart` ask the same way. `/update` and `/rollback` are refused in market
+hours (Mon–Fri 09:00–15:35 IST) or with a LIVE leg open, and `/restart` with a LIVE leg open; add
+`force` (`/update vps force`) to do it anyway. A desktop app refuses `/update` and `/rollback`: it
+updates from its own banner. After `/update` the bot waits up to 20 minutes for the machine to report
+the new version. They need the app release after v12.0.78 on the machine.
 
 `/exitall` needs the app release after v12.0.72 on the machine. An older app answers that it is too
 old, and nothing happens there.

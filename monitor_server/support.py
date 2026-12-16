@@ -32,7 +32,8 @@ from typing import Any, Dict, List, Optional
 
 import store
 
-KINDS = ("logs", "settings", "health", "set", "restart", "kill")   # ── TG_COMMANDS_20261215 ── kill = /exitall (Telegram)
+KINDS = ("logs", "settings", "health", "set", "restart", "kill",   # ── TG_COMMANDS_20261215 ── kill = /exitall (Telegram)
+         "update", "rollback")                                  # ── REMOTE_UPDATE_20261216 ── (TD-255) VPS only
 MAX_AGE_S = 600
 KEEP_S = 30 * 86400             # answers (logs can be large) are kept a month; the audit table keeps the who/what 400 days
 MAX_RESULT_BYTES = 1_200_000
@@ -41,7 +42,8 @@ MODE_VALUES = ("OFF", "PAPER", "LIVE", "PAPER_LIVE")
 LIVE_MODES = ("LIVE", "PAPER_LIVE")
 VTYPES = ("bool", "int", "float", "str", "json")   # ── SUPPORT_MIRROR_20261215 ── how a set value is typed
 TOKEN_PREFIX = "sst_"
-TAB_OF = {"logs": "logs", "settings": "settings", "health": "health", "set": "actions", "restart": "actions"}
+TAB_OF = {"logs": "logs", "settings": "settings", "health": "health", "set": "actions", "restart": "actions",
+          "update": "actions", "rollback": "actions"}   # ── REMOTE_UPDATE_20261216 ──
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS support_requests (
@@ -187,6 +189,15 @@ def clean_args(kind: str, args: Any) -> Dict[str, Any]:
         if a.get("confirm") in (True, 1, "1", "on", "true"):
             out["confirm"] = True
         return out
+    if kind in ("update", "rollback"):   # ── REMOTE_UPDATE_20261216 ── confirm = also in market hours / with LIVE legs open
+        if a.get("confirm") in (True, 1, "1", "on", "true"):
+            out["confirm"] = True
+        v = str(a.get("version") or "").strip().lstrip("vV")
+        if kind == "update" and v:
+            if not re.match(r"^\d+(\.\d+){1,3}$", v):
+                raise ValueError("version looks wrong")
+            out["version"] = v
+        return out
     if kind == "kill":   # ── TG_COMMANDS_20261215 ──
         if a.get("confirm") not in (True, 1, "1", "on", "true"):
             raise ValueError("exit all needs confirm: true")
@@ -206,6 +217,10 @@ def summary(kind: str, args: Dict[str, Any]) -> str:
         return f"set {tgt} = {args.get('value')!r}" + (" (confirmed)" if args.get("confirm") else "")
     if kind == "restart":
         return "restart" + (" (confirmed with LIVE legs open)" if args.get("confirm") else "")
+    if kind == "update":   # ── REMOTE_UPDATE_20261216 ──
+        return "update to " + (f"v{args['version']}" if args.get("version") else "Min App Ver") + (" (confirmed)" if args.get("confirm") else "")
+    if kind == "rollback":
+        return "roll back to the previous version" + (" (confirmed)" if args.get("confirm") else "")
     if kind == "logs":
         bits = [args.get("file") or args.get("day") or "today"]
         if args.get("errors"):

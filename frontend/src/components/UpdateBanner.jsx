@@ -377,6 +377,12 @@ export default function UpdateBanner() {
 
   if (dismissed) return null;
 
+  // >>> REMOTE_UPDATE_20261216 BEGIN <<<
+  // (TD-255) An app on a VPS is updated from the Fleet portal (Support → Actions) or Telegram (/update): no banner
+  // here. The backend says so on /system/version (managed_remotely) before the VPS check answers, so it never flashes.
+  if (vps || (advisory && advisory.managed_remotely)) return null;
+  // >>> REMOTE_UPDATE_20261216 END <<<
+
   // >>> MIN_VERSION_GATE_20260826 BEGIN <<<
   // ADMIN GATE: banner visibility (native OR fallback) is controlled solely
   // by the license server's update_available flag (installed < Min App Ver

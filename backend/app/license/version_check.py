@@ -277,4 +277,6 @@ def snapshot() -> dict:
         "min_version": version_state.MIN_VERSION,
         "current_version": version_state.CURRENT_VERSION,
         "message": version_state.MESSAGE,
+        # ── REMOTE_UPDATE_20261216 ── (TD-255) a VPS is updated from the Fleet portal / Telegram: no banner
+        "managed_remotely": os.getenv("SCALP_SUPERVISED", "").strip().lower() == "systemd",
     }

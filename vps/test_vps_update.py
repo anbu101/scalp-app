@@ -3,6 +3,7 @@
 # ── VPS_SSH_FALLBACK_20261208 ── (DEF-141) TC-VPS-0016…0019 installer SSH block
 # ── KITE_IPV4_20261215 ── (DEF-174) TC-VPS-0020…0022 installer IPv4-preference block
 # ── VPS_ONBOARD_FLAGS_20261215 ── (TD-230) TC-VPS-0023…0032 installer --ts-authkey / --hostname / --license-key
+# ── REMOTE_UPDATE_20261216 ── (TD-255) TC-VPS-0033 a roll-back request (serve-request)
 # The VPS updater (vps/scalp_vps_update.py): signature check, install beside the
 # running version, venv reuse, switch, restart, health check, roll-back, pruning.
 # Hermetic: a temp ROOT, releases signed with a throw-away key, restart and health
@@ -282,6 +283,18 @@ rc = U.main(["rollback"])
 check("TC-VPS-0014 `scalp-update rollback` switches back to the previous version and restarts",
       rc == 0 and U.current_version() == "1.0.2"
       and U.read_json(U.state_path(), {}).get("previous") == "1.0.6", U.read_json(U.state_path(), {}))
+
+# ── 0033: REMOTE_UPDATE_20261216 (TD-255) a roll-back request from the portal ──
+req = U.data_dir() / "update-request.json"
+req.write_text(json.dumps({"action": "rollback", "requested_at": "now", "by": "anbu"}))
+rc1 = U.main(["serve-request"])
+there = (U.current_version(), req.exists(), st().get("state"))
+req.write_text(json.dumps({"action": "rollback", "requested_at": "now", "by": "anbu"}))
+rc2 = U.main(["serve-request"])
+check("TC-VPS-0033 serve-request with {\"action\": \"rollback\"} goes back to the previous version (twice = back again), "
+      "removes the request and reports done",
+      rc1 == 0 and there == ("1.0.6", False, "done") and rc2 == 0 and U.current_version() == "1.0.2"
+      and U.read_json(U.state_path(), {}).get("previous") == "1.0.6", (rc1, there, rc2, U.current_version()))
 
 # ── 0015: manifest pointing outside the releases repo ───────────────
 class FakeResp(io.BytesIO):

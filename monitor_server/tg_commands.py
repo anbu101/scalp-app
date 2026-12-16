@@ -10,6 +10,10 @@ to (monitor.json telegram_targets: a group or a CHANNEL) and in a private chat w
   /resume <machine>     "Trading on" back on
   /exitall <machine>    the app's KILL on every LIVE strategy of that machine: close every live position in
                         the strategy's own safe order, cancel its GTTs, verify flat, then switch it to PAPER
+  /update <machine>     ── REMOTE_UPDATE_20261216 ── (TD-255) a VPS installs Min App Ver and restarts (refused in market hours
+                        or with LIVE legs open; add "force" to do it anyway); I say when it is back on the new version
+  /rollback <machine>   a VPS goes back to the version it ran before (same guards)
+  /restart <machine>    the app restarts (refused with LIVE legs open unless "force")
   /link CODE            tie your Telegram account to your portal admin (code from Support → Actions) — ONLY in a
                         private chat with the bot; a code posted in a group or channel is cancelled
   /help
@@ -48,12 +52,18 @@ WATCH_S = 150                # how long to wait for the machine's answer
 FLAT_WATCH_S = 180           # after an exit-all: how long to watch the machine's report for flat
 CODE_TTL_S = 600
 KILL_AGE_S = 120             # an exit-all request expires after 2 minutes
-ACTIONS = {"pause": "pause new entries on", "resume": "resume new entries on", "exitall": "EXIT ALL live positions on"}
+ACTIONS = {"pause": "pause new entries on", "resume": "resume new entries on", "exitall": "EXIT ALL live positions on",
+           "update": "update", "rollback": "roll back", "restart": "restart"}   # ── REMOTE_UPDATE_20261216 ──
+UPDATE_WATCH_S = 20 * 60     # ── REMOTE_UPDATE_20261216 ── how long to wait for the machine to report the new version
+FORCE_WORDS = ("force", "now")
 HELP = ("<b>Fleet commands</b>\n"
         "/status — every machine\n/status <i>machine</i> — its strategies\n"
         "/pause <i>machine</i> — no new entries (open positions keep their exits)\n"
         "/resume <i>machine</i> — new entries again\n"
         "/exitall <i>machine</i> — KILL every LIVE strategy: close all, verify flat, switch to PAPER\n"
+        "/update <i>machine</i> — a VPS installs Min App Ver and restarts (add <i>force</i> in market hours / with LIVE legs)\n"
+        "/rollback <i>machine</i> — a VPS goes back to the version before\n"
+        "/restart <i>machine</i> — restart the app (add <i>force</i> with LIVE legs open)\n"
         "/help — this list\n"
         "A machine is named by a unique part of its portal name, e.g. <code>/status vps</code>. "
         "pause / resume / exitall ask first with a Yes button that only a linked portal admin can press.\n"
@@ -63,6 +73,9 @@ COMMANDS = [{"command": "status", "description": "every machine, or /status <mac
             {"command": "pause", "description": "/pause <machine> - no new entries"},
             {"command": "resume", "description": "/resume <machine> - new entries again"},
             {"command": "exitall", "description": "/exitall <machine> - KILL every LIVE strategy"},
+            {"command": "update", "description": "/update <machine> - VPS: install Min App Ver"},   # ── REMOTE_UPDATE_20261216 ──
+            {"command": "rollback", "description": "/rollback <machine> - VPS: previous version"},
+            {"command": "restart", "description": "/restart <machine> - restart the app"},
             {"command": "link", "description": "/link CODE - link your portal admin (private chat only)"},
             {"command": "help", "description": "the command list"}]
 
@@ -292,7 +305,7 @@ def handle_update(u: Dict[str, Any], cfg: Dict[str, Any], now: Optional[float] =
             if who:
                 store.audit(who, "telegram_link", f"{frm.get('id')} {frm.get('username') or ''}"[:120], "telegram")
             return f"link {'ok' if who else 'refused'}"
-        if cmd not in ("status", "pause", "resume", "exitall", "help", "start"):
+        if cmd not in ("status", "pause", "resume", "exitall", "help", "start", "update", "rollback", "restart"):   # ── REMOTE_UPDATE_20261216 ──
             return None
         who = None if channel else admin_for(frm.get("id"))   # a channel post has no sender: the Yes press is checked
         if not who and not channel:
@@ -306,6 +319,9 @@ def handle_update(u: Dict[str, Any], cfg: Dict[str, Any], now: Optional[float] =
             _say(token, chat, status_text(arg, now), mid)
             store.audit(who or "(channel)", "telegram_status", arg or "fleet", "telegram")
             return "status"
+        force = False
+        if cmd in ("update", "rollback", "restart") and arg.split() and arg.split()[-1].lower() in FORCE_WORDS:   # ── REMOTE_UPDATE_20261216 ──
+            force, arg = True, " ".join(arg.split()[:-1])
         d, cands = find_machine(arg)
         if d is None:
             _say(token, chat, _which(arg, cands) + f"\nUsage: /{cmd} <i>machine</i>", mid)
@@ -316,15 +332,25 @@ def handle_update(u: Dict[str, Any], cfg: Dict[str, Any], now: Optional[float] =
                 _pending.pop(k, None)
             _pending[nonce] = {"cmd": cmd, "key": d["key"], "label": d.get("label"),
                                "tg": str(frm.get("id")) if who else None,   # None: any linked admin may answer
-                               "who": who, "chat": chat, "exp": now + CONFIRM_S, "mid": mid}
+                               "who": who, "chat": chat, "exp": now + CONFIRM_S, "mid": mid,
+                               "force": force, "from_version": d.get("app_version")}   # ── REMOTE_UPDATE_20261216 ──
         warn = ("\nEvery LIVE strategy on it is KILLed: all its positions closed at market, GTTs cancelled, "
                 "checked flat, then switched to PAPER." if cmd == "exitall" else
                 "\nOpen positions keep their stops and exits." if cmd == "pause" else "")
-        _say(token, chat, f"{'🛑' if cmd == 'exitall' else '⏸' if cmd == 'pause' else '▶️'} "
+        if cmd in ("update", "rollback", "restart"):   # ── REMOTE_UPDATE_20261216 ──
+            warn = (f"\nIt runs v{_esc(d.get('app_version') or '?')}. "
+                    + ("It installs the version License Admin's Min App Ver names, then restarts (a few minutes). "
+                       if cmd == "update" else "It goes back to the version it ran before, then restarts. "
+                       if cmd == "rollback" else "The app and its strategies restart. ")
+                    + ("<b>force</b>: also in market hours / with LIVE legs open." if force else
+                       "Refused in market hours or with LIVE legs open (add <i>force</i> to override)."
+                       if cmd != "restart" else "Refused with LIVE legs open (add <i>force</i> to override)."))
+        _say(token, chat, f"{'🛑' if cmd == 'exitall' else '⏸' if cmd == 'pause' else '🔄' if cmd in ('update', 'rollback') else '🔁' if cmd == 'restart' else '▶️'} "
              + (f"<b>{_esc(who)}</b>: " if who else "") + f"{ACTIONS[cmd]} <b>{_esc(d.get('label'))}</b>?{warn}\n"
              + (f"Only you can answer, within {CONFIRM_S} s." if who else
                 f"A linked portal admin answers, within {CONFIRM_S} s."), mid,
-             buttons=[[{"text": "✅ Yes, " + ("exit all" if cmd == "exitall" else cmd), "callback_data": f"tgc:{nonce}:y"},
+             buttons=[[{"text": "✅ Yes, " + ("exit all" if cmd == "exitall" else "roll back" if cmd == "rollback" else cmd),
+                        "callback_data": f"tgc:{nonce}:y"},
                        {"text": "Cancel", "callback_data": f"tgc:{nonce}:n"}]])
         return f"asked {cmd}"
     except Exception as e:
@@ -366,6 +392,7 @@ def _on_button(q: Dict[str, Any], token: str, now: float, spawn) -> str:
                                          "text": f"Cancelled: {ACTIONS[p['cmd']]} <b>{_esc(p['label'])}</b>."})
         return "cancelled"
     kind, args = (("kill", {"confirm": True}) if p["cmd"] == "exitall" else
+                  (p["cmd"], {"confirm": bool(p.get("force"))}) if p["cmd"] in ("update", "rollback", "restart") else   # ── REMOTE_UPDATE_20261216 ──
                   ("set", {"path": "global.trade_on", "value": p["cmd"] == "resume"}))
     row = support.create(p["key"], kind, args, p["who"], via="telegram", now=now)
     if kind == "kill":
@@ -389,8 +416,18 @@ def result_text(p: Dict[str, Any], r: Optional[Dict[str, Any]]) -> str:
         err = str(res.get("error") or "refused")
         if "unknown kind" in err and p["cmd"] == "exitall":
             err = "this machine's app is too old for /exitall (needs the release after v12.0.72)"
-        return f"✗ <b>{lab}</b> refused: {_esc(err[:300])}"
+        if "unknown kind" in err and p["cmd"] in ("update", "rollback"):   # ── REMOTE_UPDATE_20261216 ──
+            err = f"this machine's app is too old for /{p['cmd']} (needs the release after v12.0.78) — update it once by hand"
+        tip = (f"\nSend <code>/{p['cmd']} {_esc(p['label'])} force</code> to do it anyway."
+               if "confirm: true" in err and p["cmd"] in ("update", "rollback", "restart") else "")
+        return f"✗ <b>{lab}</b> refused: {_esc(err[:300])}{tip}"
     d = res.get("data") or {}
+    if p["cmd"] in ("update", "rollback"):   # ── REMOTE_UPDATE_20261216 ──
+        return (f"🔄 <b>{lab}</b>: {'updating' if p['cmd'] == 'update' else 'rolling back'} v{_esc(d.get('from_version'))} → "
+                f"<b>v{_esc(d.get('to_version'))}</b> ({int(d.get('open_live_legs') or 0)} LIVE legs open). "
+                "I'll say when it is back.")
+    if p["cmd"] == "restart":
+        return f"🔁 <b>{lab}</b>: restarting ({int(d.get('open_live_legs') or 0)} LIVE legs open)."
     if p["cmd"] in ("pause", "resume"):
         return (f"{'⏸' if p['cmd'] == 'pause' else '▶️'} <b>{lab}</b>: Trading on {_esc(d.get('before'))} → "
                 f"{_esc(d.get('after'))}. " + ("No new entries; open positions keep their exits." if p["cmd"] == "pause"
@@ -412,6 +449,9 @@ def _follow(token: str, chat: str, mid: Any, p: Dict[str, Any], rid: str,
             break
         sleep(2)
     _say(token, chat, result_text(p, r), mid)
+    if p["cmd"] in ("update", "rollback") and r and (r.get("result") or {}).get("ok"):   # ── REMOTE_UPDATE_20261216 ──
+        _watch_version(token, chat, mid, p, str(((r["result"].get("data") or {}).get("to_version")) or ""), sleep, clock)
+        return
     if p["cmd"] != "exitall" or not r or not (r.get("result") or {}).get("ok") \
             or not ((r["result"].get("data") or {}).get("started")):
         return
@@ -427,6 +467,22 @@ def _follow(token: str, chat: str, mid: Any, p: Dict[str, Any], rid: str,
     _say(token, chat, f"✅ <b>{_esc(p['label'])}</b> reports flat: 0 open legs." if legs == 0 else
          f"⚠️ <b>{_esc(p['label'])}</b> still reports {legs if legs is not None else 'unknown'} open legs after "
          f"{FLAT_WATCH_S // 60} min — check the app and Kite now.", mid)
+
+
+def _watch_version(token: str, chat: str, mid: Any, p: Dict[str, Any], want: str,
+                   sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time) -> None:
+    """── REMOTE_UPDATE_20261216 ── after /update or /rollback: wait for the machine to report the version it went to."""
+    t0 = clock()
+    ver = None
+    while clock() - t0 < UPDATE_WATCH_S:
+        sleep(10)
+        d = store.device(p["key"]) or {}
+        ver = d.get("app_version")
+        if want and ver == want and float(d.get("last_seen") or 0) > t0:
+            _say(token, chat, f"✅ <b>{_esc(p['label'])}</b> is back on <b>v{_esc(want)}</b>.", mid)
+            return
+    _say(token, chat, f"⚠️ <b>{_esc(p['label'])}</b> still reports v{_esc(ver or '?')} after {UPDATE_WATCH_S // 60} min "
+         f"(wanted v{_esc(want)}). Check Support → Health on the portal (vps_update) or <code>scalp-update status</code>.", mid)
 
 
 # ── the poller ───────────────────────────────────────────────────────

@@ -1,5 +1,5 @@
 # backend/app/monitor/test_monitor_support.py — ── SUPPORT_DOOR_20261214 ── (TD-176 piece 5)
-# The support door: signatures, the five kinds, the allow-list, the user's switch, the shipper's carry.
+# The support door: signatures, the five kinds (+ update / rollback, REMOTE_UPDATE_20261216 TC-SUP-0029…0035), the allow-list, the user's switch, the shipper's carry.
 #   cd backend && SCALP_TEST_MODE=1 python3 app/monitor/test_monitor_support.py
 # Runs against a throw-away HOME (nothing here touches the real ~/.scalp-app).
 import json
@@ -325,6 +325,82 @@ mem = (r.get("data") or {}).get("memory") or {}
 check("TC-SUP-0028 health: the app's memory now and its peak in MB (rss_mb, peak_mb), peak never below now",
       r["ok"] and mem.get("rss_mb", 0) > 0 and mem.get("peak_mb", 0) > 0
       and mem["peak_mb"] >= mem["rss_mb"] * 0.9, mem)
+
+# ── REMOTE_UPDATE_20261216 ── (TD-255) update / roll back a VPS from the portal or Telegram
+from datetime import datetime as _dt   # noqa: E402
+from app.api import vps_update_routes as VU   # noqa: E402
+from app.license import version_check   # noqa: E402
+IST = support._IST
+mh = [support._market_hours(_dt(2026, 12, 16, 10, 0, tzinfo=IST).timestamp()),
+      support._market_hours(_dt(2026, 12, 16, 15, 34, tzinfo=IST).timestamp()),
+      support._market_hours(_dt(2026, 12, 16, 15, 35, tzinfo=IST).timestamp()),
+      support._market_hours(_dt(2026, 12, 16, 8, 59, tzinfo=IST).timestamp()),
+      support._market_hours(_dt(2026, 12, 19, 10, 0, tzinfo=IST).timestamp())]
+check("TC-SUP-0029 market hours for a remote update = Mon–Fri 09:00–15:35 IST (Wed 10:00 and 15:34 yes; 15:35, 08:59, "
+      "Saturday no)", mh == [True, True, False, False, False], mh)
+
+os.environ.pop("SCALP_SUPERVISED", None)
+u0, b0 = ask("update"), ask("rollback")
+check("TC-SUP-0030 a desktop app refuses update and rollback (it updates from its own banner)",
+      not u0["ok"] and "only a VPS" in u0["error"] and not b0["ok"] and "only a VPS" in b0["error"], (u0, b0))
+
+os.environ["SCALP_SUPERVISED"] = "systemd"
+support.UPDATE_DELAY_S = 0.05
+VU.current_version = lambda: "12.0.78"
+VU.latest_version = lambda force=False: "12.0.79"
+reqf = VU.vps_dir() / "update-request.json"
+support._market_hours = lambda now=None: True
+m1 = ask("update")
+support._market_hours = lambda now=None: False
+support._open_live_legs = lambda: 2
+m2 = ask("update")
+m3 = ask("rollback")
+check("TC-SUP-0031 on a VPS, update / rollback are refused in market hours and with LIVE legs open unless confirmed; "
+      "nothing is asked of the updater",
+      not m1["ok"] and "market hours" in m1["error"] and not m2["ok"] and "2 LIVE" in m2["error"]
+      and not m3["ok"] and "2 LIVE" in m3["error"] and not reqf.exists(), (m1, m2, m3))
+
+u1 = ask("update", {"confirm": True})
+early = reqf.exists()
+time.sleep(0.4)
+body = json.loads(reqf.read_text()) if reqf.exists() else {}
+u2 = ask("update", {"confirm": True})
+check("TC-SUP-0032 update (confirmed): answers at once with v12.0.78 → v12.0.79 (Min App Ver), writes the updater's "
+      "request a moment later (so the answer ships first), and a second one while it is pending is refused",
+      u1["ok"] and u1["data"]["to_version"] == "12.0.79" and u1["data"]["from_version"] == "12.0.78"
+      and u1["data"]["open_live_legs"] == 2 and not early and body.get("version") == "12.0.79"
+      and body.get("by") == "anbu" and not body.get("action") and not u2["ok"] and "in progress" in u2["error"],
+      (u1, early, body, u2))
+
+reqf.unlink()
+support._open_live_legs = lambda: 0
+VU.latest_version = lambda force=False: None
+n1 = ask("update")
+VU.latest_version = lambda force=False: "12.0.78"
+n2 = ask("update")
+check("TC-SUP-0033 update: no version offered (Min App Ver not above the running one) or the same version = refused",
+      not n1["ok"] and "no update is offered" in n1["error"] and not n2["ok"] and "already running" in n2["error"]
+      and not reqf.exists(), (n1, n2))
+
+r0 = ask("rollback")
+(VU.vps_dir() / "update-state.json").write_text(json.dumps({"current": "12.0.78", "previous": "12.0.76"}))
+r1 = ask("rollback")
+time.sleep(0.4)
+rb = json.loads(reqf.read_text()) if reqf.exists() else {}
+check("TC-SUP-0034 rollback: refused with no previous version; else the updater is asked "
+      "{action: rollback} back to v12.0.76",
+      not r0["ok"] and "no previous" in r0["error"] and r1["ok"] and r1["data"]["to_version"] == "12.0.76"
+      and rb.get("action") == "rollback" and rb.get("to_version") == "12.0.76", (r0, r1, rb))
+reqf.unlink()
+
+h = ask("health")
+vs = version_check.snapshot()
+os.environ.pop("SCALP_SUPERVISED", None)
+vs2 = version_check.snapshot()
+check("TC-SUP-0035 a VPS reports its updater (health.vps_update with the version it can go back to) and tells the UI "
+      "to show no update banner (/system/version managed_remotely); a desktop app does not",
+      h["ok"] and (h["data"].get("vps_update") or {}).get("previous") == "12.0.76"
+      and vs.get("managed_remotely") is True and vs2.get("managed_remotely") is False, (h.get("data", {}).get("vps_update"), vs, vs2))
 
 print()
 if FAILS:

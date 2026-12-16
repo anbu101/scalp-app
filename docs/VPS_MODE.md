@@ -314,6 +314,22 @@ Each code phase ships as its own `apply_<name>.py` (fence, `.bak-<FENCE>`, `--ro
 - Keeps the market-hours warning (installing during market hours is the user's call, as today).
 - Test: bad signature refused; failed boot rolls back to the previous version.
 
+### 10a-2. Updates from the Fleet portal (REMOTE_UPDATE_20261216, TD-255)
+
+From the release after v12.0.78 a VPS is updated by an admin, not by its user:
+
+- **Fleet page**: every machine shows its version; one below **Min App Ver** (License Admin) has an
+  amber *Update available · v…* tag that opens its Support → Actions.
+- **Support → Actions → Update the app**: *Update to v… and restart* (only when behind) and *Roll back
+  to the previous version*. The app checks again: VPS only, the version is Min App Ver, and it refuses
+  in market hours (Mon–Fri 09:00–15:35 IST) or with a LIVE leg open unless the box is ticked. It answers
+  first, then writes `update-request.json` (`{"action": "rollback"}` for a roll-back) for
+  `scalp-updater`, which installs, restarts, checks health and goes back by itself on a failure.
+- **Telegram**: `/update vps`, `/rollback vps`, `/restart vps` (add `force` to override the guards).
+- The app's **Update banner is gone on a VPS** (`/system/version` says `managed_remotely`). The desktop
+  app is unchanged.
+- Health (Support → Health) shows `vps_update`: the last update's state and the version it can go back to.
+
 ### 10a. What phases 1–3 built (VPS_UPDATER_20261208, TD-171)
 
 - **Release package.** CI job `build-linux` (marker `[linux]`; `deploy-scalp.command` asks

@@ -1200,16 +1200,17 @@ cmp93 = [pages.out_of_date(a, b) for a, b in (("12.0.32", "12.0.33"), ("12.0.33"
                                               ("12.0", "12.0.1"), ("12.0.9", "12.0.10"), ("v12.1", "12.0.99"),
                                               (None, "12.0.1"), ("12.0.1", None), ("junk", "12.0.1"))]
 n_in = len(store.devices())
-check("TC-MONSRV-0093 a machine on an older app version than the latest release shows an amber 'Update · v…' tag on the "
+check("TC-MONSRV-0093 a machine on an older app version than the latest release shows an amber 'Update available · v<latest>' tag on the "
       "fleet (desktop and phone rows) and on its own page, and 'Machines online' counts how many are out of date; a "
       "machine on the latest shows none; when the latest cannot be read nothing is marked; the latest is the higher of "
       "the release manifest and the licence server's min_version, read at most every 10 min, keeping the last good one",
       both == "12.0.34" and cached == "12.0.34" and fresh == "12.0.35" and only_min == "12.0.33" and kept == "12.0.33"
       and unknown is None
-      and old_fleet.count(f"Update · v{lv}") >= 2 and f"Update · v{lv}" in old_mach and "out of date" in old_fleet
+      and old_fleet.count("Update available · v999.0.0") >= 2 and "Update available · v999.0.0" in old_mach   # ── REMOTE_UPDATE_20261216 ──
+      and "out of date" in old_fleet
       and f"{n_in} out of date" in old_fleet
-      and "Update · v" not in cur_fleet + cur_mach and "out of date" not in cur_fleet
-      and "Update · v" not in none_fleet and "out of date" not in none_fleet
+      and "Update available" not in cur_fleet + cur_mach and "out of date" not in cur_fleet
+      and "Update available" not in none_fleet and "out of date" not in none_fleet
       and cmp93 == [True, False, False, True, True, False, False, False, False],
       (both, cached, fresh, only_min, kept, unknown, lv, n_in, cmp93))
 
@@ -1957,6 +1958,52 @@ check("TC-MONSRV-0140 the analytics tabs read a machine's trade ledger when it s
       and "+₹730" in rga140 and "own trade database" not in rga140,
       (k140[-1500:], mix[-800:]))
 
+
+# ── REMOTE_UPDATE_20261216 (TD-255) update / roll back a VPS from Support → Actions; each machine's version on the fleet ──
+lv141 = store.device("KEY-RAVI")["app_version"]
+_mv141 = server._min_version
+server._min_version = lambda now=None: "999.0.0"
+store.store_snapshot("KEY-RAVI", {"rows": [], "totals": {}, "legs": [], "vps": True}, time.time())
+fl141 = admin.get("/").text
+act142 = admin.get("/machine/KEY-RAVI/support?tab=actions").text
+u142 = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "update", "confirm": "1", "version": "1.2.3"})
+rows142 = SUP.listing("KEY-RAVI", ["update"], limit=5)
+b142 = admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "rollback"})
+rowsb142 = SUP.listing("KEY-RAVI", ["rollback"], limit=5)
+vw142 = viewer.post("/machine/KEY-RAVI/support/ask", data={"csrf": v_csrf, "kind": "update"})
+ro142 = SUP.new_token("anbu", "cloud", scope="read")
+api142 = api.post("/api/v1/support/KEY-RAVI/ask", json={"kind": "update", "args": {}},
+                  headers={"Authorization": f"Bearer {ro142}"})
+store.store_snapshot("KEY-RAVI", {"rows": [], "totals": {}, "legs": [], "vps": False}, time.time())
+desk142 = admin.get("/machine/KEY-RAVI/support?tab=actions").text
+store.store_snapshot("KEY-RAVI", {"rows": [], "totals": {}, "legs": [], "vps": True}, time.time())
+server._min_version = lambda now=None: lv141
+cur142 = admin.get("/machine/KEY-RAVI/support?tab=actions").text
+server._min_version = _mv141
+check("TC-MONSRV-0141 the fleet shows each machine's app version in its row, and a machine below Min App Ver an amber "
+      "'Update available · v<Min App Ver>' tag that opens its Support → Actions",
+      f"v{lv141} · " in fl141 and "Update available · v999.0.0" in fl141
+      and '/machine/KEY-RAVI/support?tab=actions"><span class="tag t-warn"' in fl141, fl141[:300])
+check("TC-MONSRV-0142 Support → Actions on a VPS: 'UPDATE THE APP' with the running version and Min App Ver, 'Update to "
+      "v<Min App Ver> and restart' only when behind, 'Roll back'; a request carries only the confirm tick (the version is the "
+      "app's Min App Ver, never the form's); viewers and read-only tokens are refused; a desktop app shows a note, no buttons",
+      "UPDATE THE APP" in act142 and "Update to v999.0.0 and restart" in act142 and "Roll back to the previous version" in act142
+      and u142.status_code == 303 and u142.headers["location"].endswith("tab=actions")
+      and rows142 and rows142[0]["args"] == {"confirm": True} and rows142[0]["summary"] == "update to Min App Ver (confirmed)"
+      and b142.status_code == 303 and rowsb142 and rowsb142[0]["args"] == {}
+      and rowsb142[0]["summary"] == "roll back to the previous version"
+      and vw142.status_code == 403 and api142.status_code == 403
+      and "desktop app" in desk142 and "Update to v" not in desk142 and "Roll back to the previous" not in desk142
+      and "up to date" in cur142 and "Update to v" not in cur142 and "Roll back to the previous version" in cur142,
+      (u142.status_code, rows142[:1], rowsb142[:1], vw142.status_code, api142.status_code))
+ans143 = {"id": rows142[0]["id"], "ok": True, "ts": time.time(), "kind": "update",
+          "data": {"requested": True, "action": "update", "from_version": "12.0.78", "to_version": "12.0.79",
+                   "starts_in_s": 8, "open_live_legs": 0}}
+ingest2("KEY-RAVI", "HW-RAVI", support_results=[ans143])
+pg143 = admin.get("/machine/KEY-RAVI/support?tab=actions").text
+check("TC-MONSRV-0143 the machine's answer to an update shows on Support → Actions: 'update v12.0.78 → v12.0.79 asked', "
+      "when the updater starts, and that the Fleet page shows the new version when it is back",
+      "update v12.0.78 → <b>v12.0.79</b> asked" in pg143 and "the updater starts in 8 s" in pg143, pg143[-2000:])
 
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")

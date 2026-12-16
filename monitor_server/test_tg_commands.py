@@ -1,4 +1,5 @@
 # monitor_server/test_tg_commands.py — ── TG_COMMANDS_20261215 ── (TD-236) TC-TGCMD-0001..0014
+# ── REMOTE_UPDATE_20261216 ── (TD-255) TC-TGCMD-0015..0018 /update, /rollback, /restart
 # Telegram commands in the admins' group: /link, /status, /pause, /resume, /exitall with a confirm button, sent to
 # the machine through the support door. ── TG_CHANNEL_20261215 ── (DEF-178) also a CHANNEL (posts without a sender)
 # and a private chat; /link only in a private chat; the '/' menu. Fake Telegram (no network), throw-away databases.
@@ -335,11 +336,82 @@ r14h = T.handle_update(dm("/help"), CFG, spawn=spawn)
 menu = [p for m, p in LOOP_CALLS if m == "setMyCommands"]
 names = [c["command"] for c in (menu[0]["commands"] if menu else [])]
 ok = (r14 == "status" and "Ravi VPS" in said()[0] and r14b == "refused: not linked" and r14h == "help"
-      and "/exitall" in said()[-1] and names == ["status", "pause", "resume", "exitall", "link", "help"])
+      and "/exitall" in said()[-1] and names == ["status", "pause", "resume", "exitall", "update", "rollback", "restart", "link", "help"])   # ── REMOTE_UPDATE_20261216 ──
 check("TC-TGCMD-0014", ok, "in a private chat with the bot a linked admin's commands work and others are refused; "
       "/help lists every command; the poller registers the commands for Telegram's '/' menu", (r14, r14b, r14h, names))
 
 uv.should_exit = True
+# ── REMOTE_UPDATE_20261216 (TD-255) /update, /rollback, /restart ─────────────────────────────────
+KEY15 = "SCLP-RAVI-AAAA-BBBB"
+
+
+def ask_yes(text):
+    CALLS.clear()
+    SPAWNED.clear()
+    T.handle_update(msg(text), CFG, spawn=spawn)
+    q = [p for m, p in CALLS if m == "sendMessage"][-1]
+    r = T.handle_update(press(q["reply_markup"]["inline_keyboard"][0][0]["callback_data"]), CFG, spawn=spawn)
+    return q, r
+
+
+q15, y15 = ask_yes("/update vps")
+r15 = support.listing(KEY15, ["update"], limit=5)
+q15f, y15f = ask_yes("/update ravi vps force")
+r15f = support.listing(KEY15, ["update"], limit=5)
+ok = ("🔄" in q15["text"] and "update <b>Ravi VPS</b>?" in q15["text"] and "Min App Ver" in q15["text"]
+      and "Refused in market hours" in q15["text"] and y15 == "sent update" and r15 and r15[0]["args"] == {}
+      and "<b>force</b>" in q15f["text"] and y15f == "sent update" and r15f[0]["args"] == {"confirm": True}
+      and q15["reply_markup"]["inline_keyboard"][0][0]["text"] == "✅ Yes, update")
+check("TC-TGCMD-0015", ok, "/update <machine> asks first (runs vX, installs Min App Ver, refused in market hours / with LIVE "
+      "legs unless 'force'); Yes queues an 'update' request; '/update <machine> force' sends confirm: true",
+      (q15["text"], y15, r15[:1], q15f["text"], r15f[:1]))
+
+q16, y16 = ask_yes("/rollback vps")
+q16r, y16r = ask_yes("/restart vps force")
+rb16 = support.listing(KEY15, ["rollback"], limit=5)
+rs16 = support.listing(KEY15, ["restart"], limit=5)
+ok = (y16 == "sent rollback" and rb16 and rb16[0]["args"] == {} and "✅ Yes, roll back" in json.dumps(q16, ensure_ascii=False)
+      and y16r == "sent restart" and rs16 and rs16[0]["args"] == {"confirm": True} and "🔁" in q16r["text"])
+check("TC-TGCMD-0016", ok, "/rollback <machine> queues 'rollback'; /restart <machine> force queues 'restart' with confirm",
+      (y16, rb16[:1], y16r, rs16[:1]))
+
+P = {"cmd": "update", "label": "Ravi VPS", "key": KEY15}
+t_ok = T.result_text(P, {"status": "done", "result": {"ok": True, "data": {"from_version": "12.0.78", "to_version": "12.0.79",
+                                                                          "open_live_legs": 0}}})
+t_mh = T.result_text(P, {"status": "done", "result": {"ok": False, "error": "refused: market hours (09:00–15:35 IST) — update "
+                                                                           "restarts the app; send confirm: true to do it anyway"}})
+t_old = T.result_text(P, {"status": "done", "result": {"ok": False, "error": "unknown kind"}})
+ok = ("updating v12.0.78 → <b>v12.0.79</b>" in t_ok and "I'll say when it is back" in t_ok
+      and "market hours" in t_mh and "<code>/update Ravi VPS force</code>" in t_mh
+      and "too old for /update" in t_old)
+check("TC-TGCMD-0017", ok, "the answer: 'updating v12.0.78 → v12.0.79'; a market-hours refusal says to add force; an app "
+      "without remote updates is called too old", (t_ok, t_mh, t_old))
+
+ask_yes("/update vps force")
+f, a = SPAWNED[0]
+rid18 = a[4]
+support.store_results(KEY15, [{"id": rid18, "ok": True, "kind": "update", "ts": time.time(),
+                               "data": {"from_version": "12.0.78", "to_version": "12.0.79", "open_live_legs": 0}}])
+clk = [time.time()]
+with store.conn() as c:
+    c.execute("UPDATE devices SET app_version='12.0.79', last_seen=? WHERE key=?", (clk[0] + 60, KEY15))
+CALLS.clear()
+f(*a, sleep=lambda s: clk.__setitem__(0, clk[0] + s), clock=lambda: clk[0])
+back = said()[:]
+ask_yes("/update vps force")
+f, a = SPAWNED[0]
+support.store_results(KEY15, [{"id": a[4], "ok": True, "kind": "update", "ts": time.time(),
+                               "data": {"from_version": "12.0.79", "to_version": "12.0.80", "open_live_legs": 0}}])
+CALLS.clear()
+clk[0] = time.time()
+f(*a, sleep=lambda s: clk.__setitem__(0, clk[0] + s), clock=lambda: clk[0])
+stuck = said()[:]
+ok = (len(back) == 2 and "updating" in back[0] and "is back on <b>v12.0.79</b>" in back[1]
+      and len(stuck) == 2 and "still reports v12.0.79" in stuck[1] and "wanted v12.0.80" in stuck[1])
+check("TC-TGCMD-0018", ok, "after /update the bot watches the machine's reports: 'is back on v12.0.79' when it reports the "
+      "new version, else 'still reports vX after 20 min' with where to look", (back, stuck))
+
+
 n_ok = sum(RESULTS)
 print(f"\n{n_ok} passed, {len(RESULTS) - n_ok} failed")
 sys.exit(0 if all(RESULTS) else 1)

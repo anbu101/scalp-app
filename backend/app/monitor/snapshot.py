@@ -13,6 +13,7 @@
 # still shows up. Never raises: on any error returns {"error": ...}.
 from __future__ import annotations
 
+import os   # ── REMOTE_UPDATE_20261216 ──
 import time
 from typing import Any, Dict, List
 
@@ -139,6 +140,7 @@ def build() -> Dict[str, Any]:
                 "market_open": bool((feed.get("session") or {}).get("market_open")),
                 "totals": _pick((feed.get("totals") or {}).get("LIVE") or {}, TOTAL_KEYS),
                 "rows": rows, "legs": legs[:MAX_LEGS],
-                "warnings": [str(w)[:200] for w in (list(feed.get("warnings") or []) + warns)][:20]}
+                "warnings": [str(w)[:200] for w in (list(feed.get("warnings") or []) + warns)][:20],
+                "vps": os.getenv("SCALP_SUPERVISED", "").strip().lower() == "systemd"}   # ── REMOTE_UPDATE_20261216 ──
     except Exception as e:
         return {"error": repr(e)[:300]}

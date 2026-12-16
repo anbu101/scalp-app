@@ -34,6 +34,12 @@
 #             audited, the user sees a banner (and admin users a Telegram note).
 #   restart   the app restarts itself (systemd on a VPS, the relauncher on a
 #             laptop). Refused while a LIVE leg is open unless "confirm": true.
+#   update    # ── REMOTE_UPDATE_20261216 ── (TD-255) VPS only: install the version
+#             the licence server offers (Min App Ver) and restart, through
+#             scalp-updater. Refused in market hours (Mon–Fri 09:00–15:35 IST)
+#             or with a LIVE leg open unless "confirm": true. A desktop app
+#             refuses: it updates from its own banner.
+#   rollback  VPS only: back to the version installed before; same guards.
 #
 # THE USER'S SWITCH. ~/.scalp-app/state/support.json {"enabled": bool}; on by
 # default. Off: every request is answered with an error saying so (the portal
@@ -57,7 +63,8 @@ from typing import Any, Dict, List, Optional
 from app.event_bus.audit_logger import write_audit_log
 from app.monitor import outbox
 
-KINDS = ("logs", "settings", "health", "set", "restart", "kill")   # ── TG_COMMANDS_20261215 ── kill = /exitall
+KINDS = ("logs", "settings", "health", "set", "restart", "kill",   # ── TG_COMMANDS_20261215 ── kill = /exitall
+         "update", "rollback")                                  # ── REMOTE_UPDATE_20261216 ── VPS only
 MAX_AGE_S = 600                 # a request expires 10 min after the portal made it
 CLOCK_SLACK_S = 120             # a machine clock up to 2 min off is tolerated
 MAX_RESULT_BYTES = 900_000      # one answer (the droplet takes 4 MB a POST)
@@ -421,6 +428,15 @@ def do_health(args: Dict[str, Any]) -> Dict[str, Any]:
     except Exception:
         pass
     out["memory"] = _memory()   # ── HEALTH_MEM_20261216 ──
+    try:   # ── REMOTE_UPDATE_20261216 ── a VPS: the last update / roll-back and whether one can go back
+        from app.api import vps_update_routes as VU
+        if VU.supervised():
+            st = VU.read_status()
+            prev = (_read_json(VU.vps_dir() / "update-state.json", {}) or {}).get("previous")
+            out["vps_update"] = {"state": st.get("state"), "message": str(st.get("message") or "")[:200],
+                                 "to_version": st.get("to_version"), "previous": prev}
+    except Exception:
+        pass
     try:
         u = shutil.disk_usage(str(_home()))
         out["disk"] = {"free_gb": round(u.free / 1e9, 2), "total_gb": round(u.total / 1e9, 2),
@@ -619,6 +635,99 @@ def do_restart(args: Dict[str, Any], by: str) -> Dict[str, Any]:
             "supervised": "systemd" if body.get("launcher_pid") is None else "relauncher"}
 
 
+# ── REMOTE_UPDATE_20261216 ── (TD-255) update / roll back a VPS from the portal or Telegram
+MARKET_OPEN_IST = (9, 0)
+MARKET_CLOSE_IST = (15, 35)
+
+
+def _market_hours(now: Optional[float] = None) -> bool:
+    t = datetime.fromtimestamp(time.time() if now is None else now, _IST)
+    return t.weekday() < 5 and MARKET_OPEN_IST <= (t.hour, t.minute) < MARKET_CLOSE_IST
+
+
+def _update_guard(args: Dict[str, Any], what: str) -> Optional[int]:
+    """Refuses (ValueError) off a VPS, while an update runs, in market hours or with LIVE legs open unless
+    confirmed; returns the open LIVE legs."""
+    from app.api import vps_update_routes as VU
+    if not VU.supervised():
+        raise ValueError(f"refused: only a VPS install can {what} remotely; a desktop app updates from its own banner")
+    if (VU.vps_dir() / "update-request.json").exists() or VU.read_status().get("state") in VU.RUNNING_STATES:
+        raise ValueError("refused: an update is already in progress on this server")
+    confirm = args.get("confirm") is True
+    n = _open_live_legs()
+    if not confirm and _market_hours():
+        raise ValueError(f"refused: market hours (09:00–15:35 IST) — {what} restarts the app and its strategies; "
+                         "send confirm: true to do it anyway")
+    if n and not confirm:
+        raise ValueError(f"refused: {n} LIVE leg(s) open on this machine; send confirm: true to {what} anyway")
+    return n
+
+
+def _write_request_later(body: Dict[str, Any], by: str, what: str) -> None:
+    """The request file starts scalp-updater at once (it restarts the app): write it a few seconds on, so this
+    answer ships first."""
+    from app.api import vps_update_routes as VU
+
+    def go() -> None:
+        try:
+            d = VU.vps_dir()
+            d.mkdir(parents=True, exist_ok=True)
+            tmp = d / f".update-request.{os.getpid()}"
+            tmp.write_text(json.dumps(body))
+            os.replace(tmp, d / "update-request.json")
+            write_audit_log(f"[SUPPORT][VPS_UPDATE] {what} requested by support ({by}): {json.dumps(body)}"[:400])
+        except Exception as e:
+            write_audit_log(f"[SUPPORT][VPS_UPDATE] {what} request could not be written: {e!r}"[:300])
+
+    t = threading.Timer(UPDATE_DELAY_S, go)
+    t.daemon = True
+    t.start()
+
+
+UPDATE_DELAY_S = RESTART_DELAY_S
+
+
+def do_update(args: Dict[str, Any], by: str) -> Dict[str, Any]:
+    """Install the version the licence server offers (Min App Ver), or the one named."""
+    from app.api import vps_update_routes as VU
+    n = _update_guard(args, "update")
+    cur = VU.current_version()
+    want = str(args.get("version") or "").strip().lstrip("vV") or VU.latest_version(force=True)
+    if not want:
+        raise ValueError(f"refused: no update is offered — Min App Ver (License Admin) is not above v{cur}")
+    if VU._vtuple(want) is None:
+        raise ValueError(f"not a version: {want!r}")
+    if want == cur:
+        raise ValueError(f"refused: already running v{cur}")
+    _write_request_later({"version": want, "requested_at": datetime.now(_IST).strftime("%Y-%m-%dT%H:%M:%S%z"),
+                          "from_version": cur, "by": by}, by, f"update to v{want}")
+    try:
+        add_notice(f"Updating to v{want}: the app restarts in a few minutes (asked by support)", by)
+    except Exception:
+        pass
+    return {"requested": True, "action": "update", "from_version": cur, "to_version": want,
+            "starts_in_s": UPDATE_DELAY_S, "open_live_legs": n}
+
+
+def do_rollback(args: Dict[str, Any], by: str) -> Dict[str, Any]:
+    """Back to the version installed before this one (scalp-update rollback)."""
+    from app.api import vps_update_routes as VU
+    n = _update_guard(args, "roll back")
+    cur = VU.current_version()
+    st = _read_json(VU.vps_dir() / "update-state.json", {}) or {}
+    prev = str(st.get("previous") or "")
+    if not prev or prev == cur:
+        raise ValueError("refused: there is no previous version on this server")
+    _write_request_later({"action": "rollback", "requested_at": datetime.now(_IST).strftime("%Y-%m-%dT%H:%M:%S%z"),
+                          "from_version": cur, "to_version": prev, "by": by}, by, f"roll back to v{prev}")
+    try:
+        add_notice(f"Going back to v{prev}: the app restarts in a minute (asked by support)", by)
+    except Exception:
+        pass
+    return {"requested": True, "action": "rollback", "from_version": cur, "to_version": prev,
+            "starts_in_s": UPDATE_DELAY_S, "open_live_legs": n}
+
+
 # ── TG_COMMANDS_20261215 ── (TD-236) /exitall from the admins' Telegram group: the app's own KILL on every LIVE strategy
 def do_kill(args: Dict[str, Any], by: str) -> Dict[str, Any]:
     """Start the KILL (close all, cancel GTTs, verify flat, then PAPER) for every eligible strategy, or the one named,
@@ -689,6 +798,10 @@ def handle(req: Any, key: str, now: Optional[float] = None) -> Dict[str, Any]:
             data = do_restart(args, by)
         elif kind == "kill":   # ── TG_COMMANDS_20261215 ──
             data = do_kill(args, by)
+        elif kind == "update":   # ── REMOTE_UPDATE_20261216 ──
+            data = do_update(args, by)
+        elif kind == "rollback":   # ── REMOTE_UPDATE_20261216 ──
+            data = do_rollback(args, by)
         else:
             raise ValueError("unknown kind")
         res.update(ok=True, data=data)

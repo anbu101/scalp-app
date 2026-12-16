@@ -426,11 +426,14 @@ def out_of_date(ver: Optional[str], minimum: Optional[str]) -> bool:
         return False
 
 
-def update_tag(ver: Optional[str], minimum: Optional[str]) -> str:
-    """── FLEET_OUTDATED_WIDE_20261130 ── the amber "Update" tag on a machine that runs an old version."""
+def update_tag(ver: Optional[str], minimum: Optional[str], key: str = "") -> str:
+    """── FLEET_OUTDATED_WIDE_20261130 ── the amber "Update" tag on a machine that runs an old version.
+    ── REMOTE_UPDATE_20261216 ── (TD-255) "Update available · v<Min App Ver>", a link to the machine's Support → Actions."""
     if not out_of_date(ver, minimum):
         return ""
-    return f'<span class="tag t-warn" title="latest is v{e(minimum)}">Update · v{e(ver)}</span>'
+    tag = (f'<span class="tag t-warn" title="runs v{e(ver)}; Min App Ver (License Admin) is v{e(minimum)}">'
+           f'Update available · v{e(minimum)}</span>')
+    return f'<a href="/machine/{e(key)}/support?tab=actions">{tag}</a>' if key else tag
 
 
 def kite_chip(b: Optional[Dict[str, Any]], now: float) -> str:
@@ -617,13 +620,14 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
         tags = ""
         if st_cls != "ok":
             tags += f'<span class="tag {"t-bad" if st_cls == "bad" else "t-warn"}">{st_txt}</span>'
-        tags += update_tag(d.get("app_version"), min_version)   # ── FLEET_OUTDATED_WIDE_20261130 ──
+        tags += update_tag(d.get("app_version"), min_version, key)   # ── FLEET_OUTDATED_WIDE_20261130 / REMOTE_UPDATE_20261216 ──
         kite = kite_chip(m["broker"], now) if (isinstance(m["broker"], dict) and not m["broker"].get("trade_ready")) else ""
         if m["n_un"]:
             tags += (f'<a href="/alerts?{urlencode({"device": key, "unacked": "1", "days": "7"})}">'
                      f'<span class="tag t-bad">{m["n_un"]} alert{"" if m["n_un"] == 1 else "s"}</span></a>')
         k_ok = isinstance(m["broker"], dict) and m["broker"].get("trade_ready")
-        sub = (f'{"updated " + ago(m["s"].get("ts"), now) if m["s"] else "no report yet"}'
+        sub = (f'v{e(d.get("app_version") or "?")} · '   # ── REMOTE_UPDATE_20261216 ── each machine's version
+               + f'{"updated " + ago(m["s"].get("ts"), now) if m["s"] else "no report yet"}'
                + (" · Kite ✓" if k_ok else "")
                + ("" if d.get("relay", 1) else f" · not sent to {e(channel)}"))   # ── FLEET_SWITCH_LABEL_20261127 ──
         mtm = tot.get("gross")
@@ -684,7 +688,7 @@ def machine_page(user, d, s, now, today, channel, alerts, open_legs, events, ser
     mtm = tot.get("gross")
     line = _series(series)
     head = (f'<div class="mhead"><div><a class="back" href="/">← Fleet</a><h1><span class="dot d-{st_cls}"></span>{e(d["label"])}'
-            f'<span class="badge b-{st_cls}">{st_txt}</span>{kite_chip(broker, now)}{update_tag(d.get("app_version"), min_version)}'
+            f'<span class="badge b-{st_cls}">{st_txt}</span>{kite_chip(broker, now)}{update_tag(d.get("app_version"), min_version, d["key"])}'
             + (f'<a href="/alerts?{urlencode({"device": key, "unacked": "1", "days": "7"})}"><span class="tag t-bad">{n_un} unacknowledged</span></a>' if n_un else "")
             + f'</h1><div class="meta">seen {ago(d.get("last_seen"), now)} · v{e(d.get("app_version") or "?")} · {e(d.get("tier") or "")}'
             f' · {("sent to " if d.get("relay", 1) else "not sent to ") + e(channel)}'   # ── FLEET_SWITCH_LABEL_20261127 ──
@@ -818,9 +822,37 @@ def _support_result(r: Dict[str, Any], now: float) -> str:
     if k == "restart":
         return (f'<div class="rbox">{head}<div class="warnbox ok">✓ restarting · boot {e(d.get("boot_id"))} exits in {e(d.get("exits_in_s"))} s'
                 f' · open LIVE legs: {e(d.get("open_live_legs"))} · {e(d.get("supervised"))}</div></div>')
+    if k in ("update", "rollback"):   # ── REMOTE_UPDATE_20261216 ──
+        verb = "update" if k == "update" else "roll-back"
+        return (f'<div class="rbox">{head}<div class="warnbox ok">✓ {verb} v{e(d.get("from_version"))} → <b>v{e(d.get("to_version"))}</b>'
+                f' asked · the updater starts in {e(d.get("starts_in_s"))} s, then the app restarts (a few minutes); the version'
+                f' on the Fleet page changes when it is back · open LIVE legs: {e(d.get("open_live_legs"))}</div></div>')
     if k == "settings":
         return f'<div class="rbox">{head}{_pre(d)}</div>'
     return f'<div class="rbox">{head}{_pre(d)}</div>'
+
+
+def _update_box(d, csrf: str, act: str, min_version: Optional[str], is_vps) -> str:
+    """── REMOTE_UPDATE_20261216 ── (TD-255) Support → Actions: update a VPS to Min App Ver, or roll it back (the app checks again)."""
+    ver = d.get("app_version")
+    if is_vps is False:
+        return ('<div class="box"><h4>UPDATE THE APP</h4><div class="pad"><p class="muted small">This machine runs the desktop app '
+                f'(v{e(ver or "?")}): it updates from its own Update banner when Min App Ver asks for it.</p></div></div>')
+    behind = out_of_date(ver, min_version)
+    state = (f'runs <b>v{e(ver or "?")}</b> · Min App Ver <b>v{e(min_version or "?")}</b>'
+             + (' · <span class="tag t-warn">update available</span>' if behind else " · up to date"))
+    tick = ('<label class="chk"><input type="checkbox" name="confirm" value="1"> also in market hours / with LIVE positions open'
+            '</label>')
+    upd = (f'<form class="filters keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="update">{tick}'
+           f'<button class="p">Update to v{e(min_version)} and restart</button></form>' if behind else "")
+    back = (f'<form class="filters keep" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="rollback">{tick}'
+            '<button class="danger">Roll back to the previous version</button></form>')
+    return (f'<div class="box"><h4>UPDATE THE APP <span class="muted">VPS</span></h4><div class="pad"><p>{state}</p>{upd}{back}'
+            '<p class="muted small">The server downloads the release, checks its signature, installs it beside the running '
+            'one, restarts and checks health; it goes back by itself if the new version does not come up. The version offered '
+            'is Min App Ver (License Admin). Refused in market hours (Mon–Fri 09:00–15:35 IST) or with a LIVE leg open unless '
+            'ticked.' + ("" if is_vps else " This app does not say whether it is a VPS: a desktop app refuses.")
+            + '</p></div></div>')
 
 
 def _results_box(reqs, now: float, empty: str) -> str:
@@ -1243,7 +1275,7 @@ def _tg_box(key, csrf, links) -> str:
 
 def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: float, badge: int = 0,
                  partial: bool = False, error: str = "", new_token: str = "", devs=(), sreq=None, setres=None, refreshing=False, pick=None,
-                 link_code: str = "", tg_links=()) -> str:
+                 link_code: str = "", tg_links=(), min_version: Optional[str] = None, is_vps=None) -> str:   # ── REMOTE_UPDATE_20261216 ──
     key = d["key"]
     is_admin = user["role"] == "admin"
     csrf = f'<input type="hidden" name="csrf" value="{e(user["csrf"])}">'
@@ -1321,6 +1353,7 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
                  'A read-only token reads logs, settings, health and alerts but can never change a setting or restart: '
                  'give that one to the cloud environment the "Debug with Claude" link opens.</p></div></div>')
         form += _tg_box(key, csrf, tg_links)   # ── TG_COMMANDS_20261215 ──
+        form = _update_box(d, csrf, act, min_version, is_vps) + form   # ── REMOTE_UPDATE_20261216 ──
         results = _results_box(reqs, now, "No restart or change yet.")
     if strategies and tab == "actions":
         form += '<datalist id="strats">' + "".join(f'<option value="{e(s)}">' for s in strategies) + "</datalist>"

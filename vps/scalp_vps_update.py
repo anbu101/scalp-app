@@ -621,6 +621,16 @@ def serve_request() -> int:
     if req is None:
         log("serve-request: no request file")
         return 0
+    # ── REMOTE_UPDATE_20261216 ── (TD-255) {"action": "rollback"} from the Fleet portal / Telegram
+    if str(req.get("action") or "update") == "rollback":
+        log(f"roll-back requested by {req.get('by') or 'the app'} (at {req.get('requested_at')})")
+        try:
+            rollback(restart=True)
+            return 0
+        except UpdateError as e:
+            status("failed", f"Roll-back failed: {e}")
+            log(f"roll-back failed: {e}")
+            return 1
     v = req.get("version") or None
     log(f"update requested from the app: {v or 'Min App Ver'} (at {req.get('requested_at')})")
     try:

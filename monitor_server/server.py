@@ -239,8 +239,9 @@ def _badge(now: Optional[float] = None) -> int:
 # marked out of date.
 LATEST_URLS = [u for u in os.environ.get(
     "MONSRV_LATEST_URLS",
-    "https://github.com/anbu101/scalp-releases/releases/latest/download/latest-darwin-aarch64.json"
-    " http://127.0.0.1:9100/min_version").split() if u]
+    "http://127.0.0.1:9100/min_version").split() if u]
+# ── REMOTE_UPDATE_20261216 ── (TD-255) the version a machine should run is the licence server's Min App Ver only (what License Admin
+# sets, and what the apps are offered); a release on GitHub alone no longer marks the fleet out of date.
 _latest_cache = {"at": 0.0, "v": None, "ok": False}
 
 
@@ -733,7 +734,7 @@ def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "",
     tab = tab if tab in SUPPORT_TABS else "health"
     if not is_admin:
         tab = "health"
-    kinds = {"health": ["health"], "logs": ["logs"], "actions": ["set", "restart"]}.get(tab)
+    kinds = {"health": ["health"], "logs": ["logs"], "actions": ["set", "restart", "update", "rollback"]}.get(tab)   # ── REMOTE_UPDATE_20261216 ──
     reqs = support.listing(d["key"], kinds, limit=8) if kinds else []
     audit_rows = store.audit_for(d["key"]) if tab == "audit" else []
     tokens = support.list_tokens(u["username"]) if (tab == "actions" and is_admin) else []
@@ -747,6 +748,8 @@ def _support_page(request: Request, u: dict, d: dict, tab: str, error: str = "",
                               partial=_partial(request), error=error, new_token=new_token, devs=store.devices(),
                               sreq=sreq, setres=setres, refreshing=refreshing, link_code=link_code,   # ── TG_COMMANDS_20261215 ──
                               tg_links=(tg_commands.links_for(u["username"]) if (tab == "actions" and is_admin) else []),
+                              min_version=(_min_version(now) if tab == "actions" else None),   # ── REMOTE_UPDATE_20261216 ──
+                              is_vps=((snap.get("data") or {}).get("vps") if isinstance(snap.get("data"), dict) else None),
                               pick=pick or (request.query_params.get("s") or "").strip().upper() or None)   # ── SUPPORT_RAIL_20261215 / SUPPORT_SAVE_ERR_20261215 ──
     return HTMLResponse(html, status_code=status)
 
@@ -800,6 +803,8 @@ def _support_args(kind: str, f: dict) -> dict:
         return {"strategy": f.get("strategy", ""), "path": f.get("path", ""), "value": f.get("value", ""),
                 "confirm": f.get("confirm")}
     if kind == "restart":
+        return {"confirm": f.get("confirm")}
+    if kind in ("update", "rollback"):   # ── REMOTE_UPDATE_20261216 ── the version is the app's call (Min App Ver), never the form's
         return {"confirm": f.get("confirm")}
     return {}
 
@@ -896,7 +901,7 @@ async def support_ask_api(request: Request, key: str):
         assert isinstance(body, dict)
     except Exception:
         return JSONResponse({"ok": False, "error": "bad json"}, status_code=400)
-    if who["scope"] == "read" and str(body.get("kind") or "") in ("set", "restart", "kill"):   # ── DEBUG_LINK_20261215 ──
+    if who["scope"] == "read" and str(body.get("kind") or "") in ("set", "restart", "kill", "update", "rollback"):   # ── DEBUG_LINK_20261215 / REMOTE_UPDATE_20261216 ──
         return JSONResponse({"ok": False, "error": READ_ONLY}, status_code=403)
     try:
         row = support.create(d["key"], str(body.get("kind") or ""), body.get("args"), who["username"], via="cli")
