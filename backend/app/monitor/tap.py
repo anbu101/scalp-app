@@ -60,6 +60,18 @@ def _is_live(mode: Any) -> bool:
     return str(mode or "live").strip().lower() == "live"
 
 
+def _action(d: dict) -> str:
+    """# ── TRADE_SIDE_20261216 ── (TD-253) BUY or SELL for a single-leg trade, from what the caller gave:
+    action, trade_direction / direction (LONG / SHORT), or a side that already says BUY / SELL; else ""."""
+    for k in ("action", "trade_direction", "direction", "side"):
+        v = str(d.get(k) or "").strip().upper()
+        if v in ("BUY", "LONG"):
+            return "BUY"
+        if v in ("SELL", "SHORT"):
+            return "SELL"
+    return ""
+
+
 def trade(kind: str, data: dict) -> Optional[int]:
     try:
         d = data or {}
@@ -74,6 +86,7 @@ def trade(kind: str, data: dict) -> Optional[int]:
             "pnl": _f(d.get("pnl")), "sl": _f(d.get("sl")), "tp": _f(d.get("tp")),
             "reason": _s(d.get("exit_reason") or d.get("reason"), 60),
             "note": _s(d.get("note"), 300),
+            "action": _action(d),   # ── TRADE_SIDE_20261216 ──
         })
     except Exception:
         return None

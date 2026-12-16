@@ -2087,6 +2087,7 @@ class ICGroupManager:
                 "strategy_id": self.strategy_id,
                 "mode": "paper" if self._paper else "live",
                 "symbol": leg.symbol, "side": aid,
+                "action": getattr(leg, "action", "") or "BUY",   # ── TRADE_SIDE_20261216 ── (TD-253) adjustments are bought legs
                 "entry_price": leg.entry_price, "quantity": leg.qty,
                 "sl": leg.sl, "tp": leg.tp,
             })

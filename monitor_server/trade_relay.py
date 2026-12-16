@@ -85,6 +85,18 @@ def _size(items: List[Dict[str, Any]]) -> str:
     return ""
 
 
+def _act(d: Dict[str, Any]) -> str:
+    """# ── TRADE_SIDE_20261216 ── (TD-253) 'BUY ' / 'SELL ' for a single leg: the app's action (v12.0.78+), else a side
+    that says it; an older app that sent neither shows no word."""
+    for k in ("action", "side"):
+        v = str(d.get(k) or "").strip().upper()
+        if v in ("BUY", "LONG"):
+            return "BUY "
+        if v in ("SELL", "SHORT"):
+            return "SELL "
+    return ""
+
+
 def _entry_detail(items: List[Dict[str, Any]]) -> str:
     """'26100CE / 25650PE · ₹181.55 credit' for baskets; '25650CE @ 312.60' for a single leg."""
     sold, bought, net, known = [], [], 0.0, True
@@ -103,7 +115,7 @@ def _entry_detail(items: List[Dict[str, Any]]) -> str:
                     net += px if act == "SELL" else -px
         else:
             px = _f(d.get("entry_price"))
-            singles.append(short(d.get("symbol")) + (f" @ {_num(px)}" if px is not None else ""))
+            singles.append(_act(d) + short(d.get("symbol")) + (f" @ {_num(px)}" if px is not None else ""))   # ── TRADE_SIDE_20261216 ──
     parts = []
     if sold or bought:
         names = sold or bought

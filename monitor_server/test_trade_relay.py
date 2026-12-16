@@ -115,6 +115,22 @@ check("TC-FLTRD-0007 symbols shorten to strike + CE/PE (weekly, monthly, BANKNIF
       [trade_relay.short(s) for s in ("NIFTY26D2226100CE", "NIFTY26DEC26100PE", "BANKNIFTY26D2364000CE",
                                       "SENSEX26D1885000PE", "NIFTY")] == ["26100CE", "26100PE", "64000CE", "85000PE", "NIFTY"])
 
+# ── TRADE_SIDE_20261216 ── (TD-253) single-leg lines say BUY or SELL
+trade_relay._reset_for_tests()
+adj = {"kind": "TRADE_ENTRY", "ts": NOW, "data": {"strategy_id": "IC_V4", "codename": "Icefield", "side": "L2A",
+                                                  "action": "BUY", "symbol": "NIFTY26D2225450PE", "qty": 130,
+                                                  "entry_price": 82.35}}
+old = dict(adj, data={k: v for k, v in adj["data"].items() if k != "action"})
+tma_short = dict(TMA, data=dict(TMA["data"], side="SHORT"))
+trade_relay.add(VPS, [adj], NOW)
+trade_relay.add(RAVI, [old], NOW)
+trade_relay.add({"key": "K9", "label": "Arun"}, [tma_short], NOW)
+msgs = trade_relay.take(NOW, force=True)
+check("TC-FLTRD-0011 a single-leg line says BUY or SELL (the app's action, or a side that says it); an older app "
+      "that sent neither shows no word",
+      msgs == ["🟢 <b>09:18 · LIVE entries</b>\nDhivakar VPS · Icefield ×130 · BUY 25450PE @ 82.35\n"
+               "Ravi &lt;b&gt; · Icefield ×130 · 25450PE @ 82.35\nArun · Timberwolf ×65 · SELL 25900PE @ 101.20"], msgs)
+
 # ── silent send ───────────────────────────────────────────────────────
 sent = []
 

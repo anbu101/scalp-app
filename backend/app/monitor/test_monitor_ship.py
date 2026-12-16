@@ -587,6 +587,15 @@ check("TC-MON-0036 the shipper sends the ledger with its normal POST: 300 rows, 
       and shipper.Shipper().ledger.reader is None,
       (n1, w1, n2, w2, quiet36, again))
 
+# ── TRADE_SIDE_20261216 ── (TD-253) BUY / SELL travels with a single-leg trade
+fresh("side")
+for d in ({"action": "buy"}, {"trade_direction": "SHORT"}, {"side": "SELL"}, {"side": "L2A"}):
+    tap.trade("TRADE_ENTRY", {"strategy_id": "IC_V4", "symbol": "NIFTY26D2225450PE", "mode": "live", **d})
+acts = [r["data"].get("action") for r in outbox.pending(10)]
+check("TC-MON-0037 a single-leg trade carries action BUY / SELL (from action, trade_direction LONG/SHORT or a BUY/SELL side); "
+      "a leg name like L2A gives none",
+      acts == ["BUY", "SELL", "SELL", ""], acts)
+
 shutil.rmtree(TMP, ignore_errors=True)
-print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({36 - len(FAILS)}/36)")   # ── FLEET_LEDGER_20261215 ──
+print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({37 - len(FAILS)}/37)")   # ── TRADE_SIDE_20261216 ──
 sys.exit(1 if FAILS else 0)
