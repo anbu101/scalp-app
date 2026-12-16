@@ -13,7 +13,7 @@ Not suites (left out): `backend/app/test_selector.py` (a scratch print of pick_s
 |---|---|---|---|
 | `backend/app/api/test_acc2_fno_scope.py` | script | 1e29442436f2 | — |
 | `backend/app/api/test_app_restart.py` | script | 301e3ae92e52 | — |
-| `backend/app/api/test_app_settings_pages.py` | script | 50de2ed58fbe | TC-PAGES-0001…0007, TC-PAGES-0021 |
+| `backend/app/api/test_app_settings_pages.py` | script | 0e8759fda761 | TC-PAGES-0001…0007, TC-PAGES-0020 |
 | `backend/app/api/test_closed_recent_routes.py` | script | 96461fe61830 | — |
 | `backend/app/api/test_dash_calm_routes.py` | script | c3fc4197fc63 | TC-CALM-0024…0033 |
 | `backend/app/api/test_fleet_fresh_marks.py` | script | ee46c9a3e21c | — |
