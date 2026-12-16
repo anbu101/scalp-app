@@ -448,7 +448,7 @@ export default function BacktestQueue({
 
   const prog = status?.progress;
   const progLabel = prog && prog.total_days
-    ? `day ${prog.day}/${prog.total_days}${prog.date ? ` · ${prog.date}` : ""}`
+    ? `${prog.stage ? `${prog.stage} · ` : ""}day ${prog.day}/${prog.total_days}${prog.date ? ` · ${prog.date}` : ""}`   // ── RECORDED_AUTO_20261216 ──
     : active ? "running…" : "";
 
   return (

@@ -1,4 +1,4 @@
-# backend/app/recorder/test_seam.py — ── RECORDED_PACK_COPY_20261212 ── ── SEAM_CHECK_20261031 ── ── RECORDED_SOURCE_20261031 ── ── RECORDED_PACK_FAST_20261212 ── ── RECORDED_SKIP_PARTIAL_20261031 ── ── RECORDED_BLOCKS_20261031 ──
+# backend/app/recorder/test_seam.py — ── RECORDED_AUTO_20261216 ── ── RECORDED_PACK_COPY_20261212 ── ── SEAM_CHECK_20261031 ── ── RECORDED_SOURCE_20261031 ── ── RECORDED_PACK_FAST_20261212 ── ── RECORDED_SKIP_PARTIAL_20261031 ── ── RECORDED_BLOCKS_20261031 ──
 #   cd backend && PYTHONPATH=$PWD python3 app/recorder/test_seam.py
 import json
 import os
@@ -108,9 +108,10 @@ check("a recorded segment over 120 days is no longer refused (DHAN_RECORDED_SPAN
 _set_cutover("2025-02-20")
 with audit_muted():
     r2 = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 24), dt=date(2025, 2, 27),
-                               config={k: v for k, v in cfg.items() if k != "data_source"},
+                               config={**cfg, "data_source": "dhan"},     # ── RECORDED_AUTO_20261216 ── no key = recorded by default
                                progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
-check("a normal run (no data_source) is unchanged", not r2.get("aborted") and len(r2.get("trades") or []) > 0)
+check("a run with data_source 'dhan' reads backtest.db as before", not r2.get("aborted") and len(r2.get("trades") or []) > 0
+      and not (r2.get("summary") or {}).get("recorded_blocks"))
 
 print("── 3. coverage reports the toggle state")
 import app.api.backtest_routes as BRT                       # noqa: E402
@@ -146,7 +147,7 @@ c.close()
 _d25 = lambda t: datetime.fromtimestamp(int(t.get("entry_ts") if isinstance(t, dict) else getattr(t, "entry_ts")), IST).date().isoformat()
 with audit_muted():
     full = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 24), dt=date(2025, 2, 27),
-                                 config={k: v for k, v in cfg.items() if k != "data_source"},
+                                 config={**cfg, "data_source": "dhan"},   # ── RECORDED_AUTO_20261216 ──
                                  progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
     rec = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 24), dt=date(2025, 2, 27),
                                 config=cfg, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
@@ -357,10 +358,11 @@ check("TC-REC-0172 a skipped day's option rows are never copied; its spot stays 
       (_n_opt, _n_spot, len(_rest)))
 for _f in (_pk2, _pk3):
     os.unlink(_f)
-_dsrc = _insp.getsource(QW._dispatch_recorded)
+_dsrc = _insp.getsource(QW._PackPrep)        # ── RECORDED_AUTO_20261216 ── the pack is prepared there now
 check("TC-REC-0173 the recorded run reads the partial days first and hands them to build_pack (no copy-then-delete)",
-      _dsrc.index("_source_partial_days(") < _dsrc.index("build_pack(d1")
-      and "skip_opt_days=skipped" in _dsrc and "_drop_partial_days(" not in _dsrc)
+      _dsrc.index("_source_partial_days(") < _dsrc.index("build_pack(self.d1")
+      and "skip_opt_days=self.skipped" in _dsrc and "_drop_partial_days(" not in _dsrc
+      and "_drop_partial_days(" not in _insp.getsource(QW._dispatch_recorded))
 _tmpd = tempfile.gettempdir()
 _before = {f for f in os.listdir(_tmpd) if f.startswith("parity_2025-02-27_")}
 _orig_union = RD.open_union_ro
@@ -385,6 +387,160 @@ _rc = RD.connect()
 _rc.execute("DELETE FROM backtest_candles_1m WHERE instrument_token IN (?,?)", (_clash[0], _ronly[0]))
 _rc.commit()
 _rc.close()
+
+print("── 11. RECORDED_AUTO_20261216: recorded data by default; the pack is built during the Dhan part")
+import threading as _th                                         # noqa: E402
+import app.backtest.tools.corpus_sanitizer as _CS               # noqa: E402
+from app.backtest.repo import backtest_queue_repo as _BQ        # noqa: E402
+
+
+def _seam(ok):
+    _c = RD.connect()
+    RD.set_meta(_c, "seam_check", json.dumps({"ok": ok}))
+    _c.close()
+
+
+def _packs():
+    return {f for f in os.listdir(tempfile.gettempdir()) if f.startswith("parity_2025-02-27_")}
+
+
+def _join_prep(t=20.0):
+    for _t in [x for x in _th.enumerate() if x.name == "recorded-pack"]:
+        _t.join(t)
+
+
+_set_cutover("2025-02-24")                                       # Dhan 3–21 Feb (15 sessions) · recorded 24–27 Feb (4)
+_seam(True)
+plain = {k: v for k, v in cfg.items() if k != "data_source"}
+_W = QW.recorded_wanted
+check("TC-REC-0175 a range reaching the cutover takes the recorded part by itself; a range before it, data_source 'dhan', "
+      "SCALP_V1 / V3 or another underlying do not; 'recorded' still does",
+      _W("EMC_V1", "NIFTY", date(2025, 2, 27), plain) and _W("VET_V1", "NIFTY", "2025-02-24", {})
+      and not _W("EMC_V1", "NIFTY", date(2025, 2, 23), plain)
+      and not _W("EMC_V1", "NIFTY", date(2025, 2, 27), {**plain, "data_source": "dhan"})
+      and not _W("SCALP_V3", "NIFTY", date(2025, 2, 27), plain) and not _W("SCALP_V1", "NIFTY", date(2025, 2, 27), plain)
+      and not _W("EMC_V1", "BANKNIFTY", date(2025, 2, 27), plain)
+      and _W("EMC_V1", "NIFTY", date(2025, 2, 27), {**plain, "data_source": "recorded"}))
+_seam(False)
+with audit_muted():
+    _nos = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 3), dt=date(2025, 2, 27),
+                                 config=plain, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
+check("TC-REC-0176 without a passed seam check a run past the cutover runs on Dhan data as before (not refused); "
+      "an explicit 'recorded' still asks for the check",
+      not _W("EMC_V1", "NIFTY", date(2025, 2, 27), plain) and _W("EMC_V1", "NIFTY", date(2025, 2, 27), {**plain, "data_source": "recorded"})
+      and not _nos.get("aborted") and _nos.get("trades") and not (_nos.get("summary") or {}).get("recorded_blocks"),
+      (_nos.get("reason"), (_nos.get("summary") or {}).get("recorded_blocks")))
+_seam(True)
+_before = _packs()
+_jb = _BQ.enqueue(strategy_id="EMC_V1", underlying="NIFTY", date_from="2025-02-03", date_to="2025-02-27", config=plain, label="auto")
+_nx = _BQ.next_pending()
+with audit_muted():
+    QW._run_one(_nx)
+_row = [j for j in _BQ.list_jobs() if j["job_id"] == _nx["job_id"]][0]
+_mc = sqlite3.connect(str(MAIN))
+_sj = (_mc.execute("SELECT summary_json FROM backtest_runs WHERE run_id=?", (_row.get("run_id"),)).fetchone() or [None])[0]
+_mc.close()
+_qs = json.loads(_sj or "{}")
+check("TC-REC-0177 a queued job (config without data_source) runs Dhan then recorded data, like the Run button",
+      _row["status"] == "done" and _qs.get("dhan_segment") == ["2025-02-03", "2025-02-23"] and _qs.get("recorded_blocks")
+      and _qs["recorded_blocks"][0][0] >= "2025-02-24", (_row.get("status"), _row.get("error_text"), _qs.get("dhan_segment"), _qs.get("recorded_blocks")))
+_CALLS = []
+QW._dispatch_recorded = lambda **k: (_CALLS.append(1), _orig_rec(**k))[1]
+_JOBS.run.update(result=None, error=None)
+with audit_muted():
+    run_start(RunRequest(strategy_id="EMC_V1", underlying="NIFTY", date_from="2025-02-03", date_to="2025-02-27",
+                         config_override=plain))
+    for _ in range(600):
+        if _JOBS.run.get("result") or _JOBS.run.get("error"):
+            break
+        _time.sleep(0.1)
+QW._dispatch_recorded = _orig_rec
+check("TC-REC-0178 the Run button with no box ticked (no data_source) takes the recorded part too",
+      _CALLS == [1] and _JOBS.run.get("error") is None and (_JOBS.run.get("result") or {}).get("run_id"),
+      (_CALLS, _JOBS.run.get("error")))
+for _ in range(100):
+    if not _JOBS.run["running"]:
+        break
+    _time.sleep(0.1)
+# the pack build is slowed by 2.5 s, so the wait shows; the Dhan part's first progress call is slowed so the build starts in it
+import app.parity.parity_core as _PC11                          # noqa: E402
+_obp, _ocs = _PC11.build_pack, _CS.ensure_corpus_sane
+_ev, _san, _progs = {}, [], []
+
+
+def _slow_bp(*a, **k):
+    _ev["build_start"], _ev["thread"] = _time.time(), _th.current_thread().name
+    _r = _obp(*a, **k)
+    _time.sleep(2.5)
+    return _r
+
+
+def _wrap_cs(path, **k):
+    _r = _ocs(path, **k)
+    _san.append((os.path.basename(str(path)), _th.current_thread().name, _r.get("reason")))
+    return _r
+
+
+def _pcb(p):
+    if not _progs:
+        _time.sleep(0.3)
+    _progs.append((_time.time(), dict(p)))
+
+
+_PC11.build_pack, _CS.ensure_corpus_sane = _slow_bp, _wrap_cs
+try:
+    with audit_muted():
+        _a11 = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 3), dt=date(2025, 2, 27),
+                                     config=plain, progress_cb=_pcb, cancel_cb=lambda: False)
+finally:
+    _PC11.build_pack, _CS.ensure_corpus_sane = _obp, _ocs
+_dh_end = max([t for t, p in _progs if not p.get("stage") and p.get("day", 0) <= 15] or [0])
+_stage = [p for t, p in _progs if p.get("stage")]
+_days = [p.get("day") for t, p in _progs]
+check("TC-REC-0179 the recorded part's pack is built on its own thread while the Dhan part runs",
+      _ev.get("thread") == "recorded-pack" and _ev.get("build_start", 9e18) < _dh_end and _a11.get("summary", {}).get("recorded_blocks"),
+      (_ev, _dh_end))
+check("TC-REC-0180 one progress bar over the whole stretch: every update counts the 19 sessions, never goes back, "
+      "ends at 19; while the pack is still building it says 'preparing recorded data' at day 15",
+      _progs and all(p.get("total_days") == 19 for t, p in _progs) and _days == sorted(_days) and _days[-1] == 19
+      and _stage and all(p.get("day") == 15 and p.get("stage") == "preparing recorded data" for p in _stage),
+      ([(p.get("day"), p.get("total_days"), p.get("stage")) for t, p in _progs][:40]))
+_pk_calls = [x for x in _san if x[0].startswith("parity_")]
+check("TC-REC-0181 the pack is sanitized once, on the build thread; every runner then finds it stamped (no 31 s first block)",
+      len(_pk_calls) >= 2 and _pk_calls[0][1] == "recorded-pack" and _pk_calls[0][2] != "already sane (stamped)"
+      and all(x[2] == "already sane (stamped)" for x in _pk_calls[1:]), _pk_calls)
+with audit_muted():
+    _x11 = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 3), dt=date(2025, 2, 27),
+                                 config={**plain, "data_source": "recorded"}, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
+_tk = lambda r: sorted(((t.get("entry_ts") if isinstance(t, dict) else t.entry_ts), round(LCM._trade_net(t) or 0, 2)) for t in r.get("trades") or [])
+check("TC-REC-0182 the default run's trades equal an explicit 'recorded' run's (same pack, same blocks)",
+      _tk(_a11) and _tk(_a11) == _tk(_x11) and _a11["summary"].get("recorded_blocks") == _x11["summary"].get("recorded_blocks"),
+      (len(_tk(_a11)), len(_tk(_x11))))
+_cn = []
+_PC11.build_pack = _slow_bp
+try:
+    _t0 = _time.time()
+    with audit_muted():
+        _c11 = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 3), dt=date(2025, 2, 27),
+                                     config=plain, progress_cb=lambda p: _cn.append(1), cancel_cb=lambda: len(_cn) > 0)
+    _t_cancel = _time.time() - _t0
+    _join_prep()
+finally:
+    _PC11.build_pack = _obp
+_join_prep()
+check("TC-REC-0183 cancelled during the Dhan part: the run returns without waiting for the pack, and no pack file is left "
+      "(nor after the normal runs above)",
+      _t_cancel < 2.4 and not (_c11.get("summary") or {}).get("recorded_blocks") and _packs() == _before,
+      (_t_cancel, sorted(_packs() - _before)))
+_FE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "frontend", "src", "pages")
+if os.path.isdir(_FE):
+    _bt = open(os.path.join(_FE, "Backtest.jsx"), encoding="utf-8").read()
+    _bq = open(os.path.join(_FE, "backtest", "BacktestQueue.jsx"), encoding="utf-8").read()
+    check("TC-REC-0184 Backtest page: no 'Use recorded data' box, the Run button sends no data_source, a note says which data "
+          "a run uses; both progress labels show the step",
+          "setDataSource" not in _bt and 'type="checkbox" checked={dataSource' not in _bt
+          and "const config_override = buildConfig(strategyId);" in _bt and "Queued runs too." in _bt
+          and "runProg.stage" in _bt and "prog.stage" in _bq)
 
 print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")
 if FAILS:

@@ -248,6 +248,114 @@ def _recorded_cutover(_RD):
     return _RD.CUTOVER
 
 
+# ── RECORDED_AUTO_20261216 ── (DEF-190) Dhan + recorded data is the default: the
+# "Use recorded data" box is gone (Anbu, 16 Dec) and a queued, swept or portfolio run
+# left the recorded part out — only the Run button put data_source in the config.
+# A run now takes the recorded part by itself when its range reaches the recorder's
+# cutover: NIFTY, a recorder on this machine, a passed seam check, a runner that
+# reads the pack. data_source "recorded" / "dhan" in a config still decide.
+_NO_PACK = ("SCALP_V1", "SCALP_V3")     # runners that open backtest.db themselves (no db_path)
+
+
+def recorded_wanted(strategy_id, underlying, dt, config) -> bool:
+    ds = str((config or {}).get("data_source") or "").strip().lower()
+    if ds == "recorded":
+        return True
+    if ds or DB_OVERRIDE.get() is not None:
+        return False
+    if strategy_id in _NO_PACK or str(underlying or "NIFTY").upper() != "NIFTY":
+        return False
+    try:
+        from app.recorder import rec_db as _RD
+        if not _RD.db_path().exists():
+            return False
+        d1 = dt if isinstance(dt, date) else date.fromisoformat(str(dt)[:10])
+        if d1 < _recorded_cutover(_RD):
+            return False
+        from app.recorder import rec_seam
+        sc = rec_seam.last()
+        return bool(sc and sc.get("ok"))
+    except Exception:
+        return False
+
+
+class _PackPrep:
+    """── RECORDED_AUTO_20261216 ── (DEF-189) the recorded part's pack, built on a
+    thread while the Dhan part runs. On 16 Dec a 2020 → 13 Dec VET run sat at 100 %
+    for ~100 s after the Dhan part: 63 s building the pack, then 31 s in the first
+    recorded block, which ran the corpus sanitizer over the whole fresh pack (every
+    runner's CandleSource does, the first time it opens a file). Both now happen here,
+    in the same order and on the same file, so the blocks find the pack ready and
+    stamped. The thread runs in a copy of the caller's context (audit mute)."""
+
+    def __init__(self, r0, d1):
+        self.r0, self.d1 = r0, d1
+        self.pack = None
+        self.err = None
+        self.skipped: list = []
+        self.vunk = frozenset()
+        self._lock = threading.Lock()
+        self._closed = False
+        self._t = None
+
+    def start(self):
+        import contextvars as _cvm
+        ctx = _cvm.copy_context()
+        self._t = threading.Thread(target=lambda: ctx.run(self._run), name="recorded-pack", daemon=True)
+        self._t.start()
+        return self
+
+    def _run(self):
+        pack = None
+        try:
+            from app.parity.parity_core import build_pack
+            self.skipped = _source_partial_days(self.d1)          # ── RECORDED_SKIP_PARTIAL_20261031 ──
+            # ── RECORDED_PACK_COPY_20261212 ── (DEF-161) partial days are never copied
+            pack, _info = build_pack(self.d1, d_from=self.r0, skip_opt_days=self.skipped)
+            with self._lock:
+                if self._closed:
+                    return
+                self.pack = pack
+            from app.backtest.tools.corpus_sanitizer import ensure_corpus_sane
+            ensure_corpus_sane(pack)                              # fail-open, like CandleSource's own call
+            # ── VOL_UNKNOWN_20261212 ── (DEF-160)
+            self.vunk = _capture_contract_days(self.r0, self.d1)
+        except BaseException as e:                                # noqa: BLE001 — handed to wait()
+            self.err = e
+        finally:
+            with self._lock:
+                if self._closed and pack:
+                    self.pack = None
+                    _unlink_quiet(pack)
+
+    def wait(self, tick, cancel_cb):
+        """The pack's path once built; None when cancelled first. tick() about once a second."""
+        while self._t.is_alive():
+            if cancel_cb and cancel_cb():
+                return None
+            tick()
+            self._t.join(1.0)
+        if self.err is not None:
+            raise self.err
+        return self.pack
+
+    def close(self):
+        """Delete the pack now, or (still building) as soon as it is built."""
+        with self._lock:
+            self._closed = True
+            if self.pack:
+                _unlink_quiet(self.pack)
+                self.pack = None
+
+
+def _unlink_quiet(p):
+    import os as _os
+    try:
+        _os.unlink(p)
+    except Exception:
+        pass
+
+
 def _dispatch_recorded(*, strategy_id, underlying, df, dt, config, progress_cb, cancel_cb):
     """── RECORDED_SOURCE_20261031 ── config data_source = "recorded": the run
     reads Dhan corpus ∪ recorder with the real NSE calendar. Allowed only
@@ -258,8 +366,9 @@ def _dispatch_recorded(*, strategy_id, underlying, df, dt, config, progress_cb, 
     the cutover on goes through the parity day pack (recorded data where Dhan has
     none). No day limit. Each segment is its own run (a position is
     closed at a segment's end, as at any block end); trades are concatenated and the
-    summary re-added."""
-    import os as _os
+    summary re-added.
+    ── RECORDED_AUTO_20261216 ── the pack is built while the Dhan part runs
+    (_PackPrep) and the progress bar runs once over the whole stretch."""
     from datetime import date as _date, timedelta as _td
     cfg = {k: v for k, v in (config or {}).items() if k != "data_source"}
     if str(underlying or "NIFTY").upper() != "NIFTY":
@@ -291,13 +400,30 @@ def _dispatch_recorded(*, strategy_id, underlying, df, dt, config, progress_cb, 
     if _anchored:
         cfg[_LC.KEY_ANCHOR] = d0.isoformat()
     done_days: list = []
+    # ── RECORDED_AUTO_20261216 ── one progress bar over the whole stretch: each part's
+    # own day count is placed at its sessions' share (the bar no longer reaches 100 %
+    # at the end of the Dhan part and starts again)
+    sess = [x for x in session_calendar(d0, d1) if d0.isoformat() <= x <= d1.isoformat()]
+    n_all = max(1, len(sess))
+
+    def _prog(a, b):
+        off = sum(1 for x in sess if x < a.isoformat())
+        n = sum(1 for x in sess if a.isoformat() <= x <= b.isoformat())
+
+        def cb(p):
+            if isinstance(p, dict) and p.get("total_days"):
+                fr = min(1.0, max(0.0, float(p.get("day") or 0) / float(p["total_days"])))
+                p = {**p, "day": off + int(round(fr * n)), "total_days": n_all}
+            return progress_cb(p) if progress_cb else None
+        return cb
 
     def _part(a, b):
         prior = [t for r_ in results for t in (r_.get("trades") or [])]
         rtok = _LC.RESUME.set({"anchor": d0.isoformat(), "trades": prior, "days": list(done_days)} if results else None)
-        try:
-            r_ = _dispatch_run_impl(strategy_id=strategy_id, underlying=underlying, df=a, dt=b, config=cfg,
-                                    progress_cb=progress_cb, cancel_cb=cancel_cb)
+        try:   # data_source "dhan": a part never routes back here (RECORDED_AUTO_20261216); stripped before the runner
+            r_ = _dispatch_run_impl(strategy_id=strategy_id, underlying=underlying, df=a, dt=b,
+                                    config={**cfg, "data_source": "dhan"},
+                                    progress_cb=_prog(a, b), cancel_cb=cancel_cb)
         finally:
             _LC.RESUME.reset(rtok)
         if isinstance(r_, dict) and not r_.get("aborted"):
@@ -306,42 +432,44 @@ def _dispatch_recorded(*, strategy_id, underlying, df, dt, config, progress_cb, 
             return True
         return False
 
-    if has_dhan:                                    # DB_OVERRIDE is still None here → backtest.db, real calendar
-        if _part(d0, dhan_to):
-            dhan_seg = [d0.isoformat(), dhan_to.isoformat()]
-    if has_rec:
-        from app.parity.parity_core import build_pack
-        from app.backtest.repo import trading_calendar as _TC
-        skipped = _source_partial_days(d1)      # ── RECORDED_SKIP_PARTIAL_20261031 ──
-        # ── RECORDED_PACK_COPY_20261212 ── (DEF-161) partial days are never copied
-        pack, _info = build_pack(d1, d_from=r0, skip_opt_days=skipped)
-        tok = DB_OVERRIDE.set(pack)
-        ctok = _TC.CAL_OVERRIDE.set(session_calendar(r0, d1))
-        try:
-            # ── RECORDED_BLOCKS_20261031 ── a position must never be carried across
-            # a skipped / missing day (31 Oct: Icarus's 22 Oct condor "closed" on
-            # 28 Oct at 09:16 with expired legs at ₹0.05). The range is split into
-            # blocks of consecutive sessions that hold option data; each block is
-            # its own run (its runner closes what is open at the block's end, as at
-            # any range end); trades are concatenated and the summary re-added.
-            blocks = _usable_blocks(pack, r0, d1, session_calendar(r0, d1))
-            # ── VOL_UNKNOWN_20261212 ── (DEF-160) capture-imported contract-days carry
-            # prices only (volume 0): volume gates are not applied to them
-            from app.backtest.repo import volume_unknown as _VU
-            vunk = _capture_contract_days(r0, d1)
-            vtok = _VU.UNKNOWN.set(vunk or None)
+    prep = _PackPrep(r0, d1).start() if has_rec else None     # ── RECORDED_AUTO_20261216 ── built meanwhile
+    try:
+        if has_dhan:                                # DB_OVERRIDE is still None here → backtest.db, real calendar
+            if _part(d0, dhan_to):
+                dhan_seg = [d0.isoformat(), dhan_to.isoformat()]
+        n_dhan = sum(1 for x in sess if x < r0.isoformat())
+        _tick = lambda: progress_cb and progress_cb({"day": n_dhan, "total_days": n_all, "date": r0.isoformat(),
+                                                     "stage": "preparing recorded data"})
+        pack = prep.wait(_tick, cancel_cb) if prep is not None and not (cancel_cb and cancel_cb()) else None
+        if pack is not None:
+            from app.backtest.repo import trading_calendar as _TC
+            skipped = list(prep.skipped)
+            tok = DB_OVERRIDE.set(pack)
+            ctok = _TC.CAL_OVERRIDE.set(session_calendar(r0, d1))
             try:
-                for b0, b1 in blocks:
-                    _part(b0, b1)
+                # ── RECORDED_BLOCKS_20261031 ── a position must never be carried across
+                # a skipped / missing day (31 Oct: Icarus's 22 Oct condor "closed" on
+                # 28 Oct at 09:16 with expired legs at ₹0.05). The range is split into
+                # blocks of consecutive sessions that hold option data; each block is
+                # its own run (its runner closes what is open at the block's end, as at
+                # any range end); trades are concatenated and the summary re-added.
+                blocks = _usable_blocks(pack, r0, d1, session_calendar(r0, d1))
+                # ── VOL_UNKNOWN_20261212 ── (DEF-160) capture-imported contract-days carry
+                # prices only (volume 0): volume gates are not applied to them
+                from app.backtest.repo import volume_unknown as _VU
+                vunk = prep.vunk
+                vtok = _VU.UNKNOWN.set(vunk or None)
+                try:
+                    for b0, b1 in blocks:
+                        _part(b0, b1)
+                finally:
+                    _VU.UNKNOWN.reset(vtok)
             finally:
-                _VU.UNKNOWN.reset(vtok)
-        finally:
-            _TC.CAL_OVERRIDE.reset(ctok)
-            DB_OVERRIDE.reset(tok)
-            try:
-                _os.unlink(pack)
-            except Exception:
-                pass
+                _TC.CAL_OVERRIDE.reset(ctok)
+                DB_OVERRIDE.reset(tok)
+    finally:
+        if prep is not None:
+            prep.close()                            # deletes the pack (or, still building, once built)
     skipped = [x for x in skipped if r0.isoformat() <= x <= d1.isoformat()]
     if not results:
         if has_rec and not blocks and not has_dhan:
@@ -374,7 +502,7 @@ def _dispatch_run_impl(*, strategy_id, underlying, df, dt, config, progress_cb, 
     if strategy_id in REMOVED_STRATEGIES:   # ── STRAT_PRUNE_20261216 ──
         raise ValueError(f"{strategy_id} was removed from the app (Dec 2026); its backtest no longer runs")
     from app.utils.app_paths import APP_HOME
-    if str((config or {}).get("data_source") or "").lower() == "recorded" and DB_OVERRIDE.get() is None:
+    if DB_OVERRIDE.get() is None and recorded_wanted(strategy_id, underlying, dt, config):   # ── RECORDED_AUTO_20261216 ──
         return _dispatch_recorded(strategy_id=strategy_id, underlying=underlying, df=df, dt=dt, config=config,
                                   progress_cb=progress_cb, cancel_cb=cancel_cb)
     if isinstance(config, dict) and "data_source" in config:

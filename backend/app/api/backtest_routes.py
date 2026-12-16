@@ -240,8 +240,11 @@ def run_start(req: RunRequest):
                 # (which builds the corpus ∪ recorder pack, sets the calendar, and
                 # enforces the seam-check / NIFTY / 120-day rules). Same result
                 # shape, persisted below exactly like any other run.
-                if str((req.config_override or {}).get("data_source") or "").lower() == "recorded":
-                    from app.backtest import queue_worker as _QW
+                # ── RECORDED_AUTO_20261216 ── no box any more: the same rule as a queued
+                # run decides (queue_worker.recorded_wanted — range past the cutover, NIFTY,
+                # passed seam check; data_source "recorded" / "dhan" still decide)
+                from app.backtest import queue_worker as _QW
+                if _QW.recorded_wanted(req.strategy_id, req.underlying, dt, req.config_override):
                     result = _QW._dispatch_run_impl(
                         strategy_id=req.strategy_id, underlying=req.underlying, df=df, dt=dt,
                         config=(req.config_override or {}), progress_cb=_cb,

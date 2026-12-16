@@ -2908,11 +2908,12 @@ export default function Backtest() {
   }, []);
 
   // ── Run actions ──
-  const [dataSource, setDataSource] = useState("dhan");   // ── RECORDED_SOURCE_20261031 ── "dhan" | "recorded"
+  // ── RECORDED_AUTO_20261216 ── no "Use recorded data" box: the backend adds the
+  // recorded part by itself (queue_worker.recorded_wanted), for the Run button and
+  // for queued, swept and portfolio runs alike; the note below says so.
   // ── RECORDED_SOURCE_FIX1_20261031 ── coverage (seam_ok, recorded_from) was
   // read once on mount, so a seam check passed on the Backfill tab did not
-  // unlock "Use recorded data" until the page was reloaded. Re-read it every
-  // time the Run tab is opened.
+  // show until the page was reloaded. Re-read it every time the Run tab is opened.
   useEffect(() => {
     if (pageView !== "run") return;
     apiCall("/api/backtest/coverage?underlying=NIFTY").then(setCoverage).catch(() => {});
@@ -2925,7 +2926,7 @@ export default function Backtest() {
     // branch-equivalent for V1/V3/V5/HA/HAS before removal
     // (2026-07-05). One builder, one dependency array, one place to add
     // strategies; the icWingMode class of stale-config bug cannot recur here.
-    const config_override = { ...buildConfig(strategyId), ...(dataSource === "recorded" ? { data_source: "recorded" } : {}) };
+    const config_override = buildConfig(strategyId);   // ── RECORDED_AUTO_20261216 ── no data_source: the backend decides
     try {
       await apiCall("/api/backtest/run/start", {
         method: "POST",
@@ -2947,7 +2948,7 @@ export default function Backtest() {
     // buildConfig; ITS dep array is the only one that must track state.
     // buildConfig's identity changes whenever any form field changes, which
     // refreshes this callback automatically. Do NOT re-add field deps here.
-  }, [strategyId, dateFrom, dateTo, buildConfig, startRunPolling, dataSource]);
+  }, [strategyId, dateFrom, dateTo, buildConfig, startRunPolling]);
 
   const cancelRun = useCallback(async () => {
     setRunCancelling(true);
@@ -3031,7 +3032,7 @@ export default function Backtest() {
   const runLabel = runCancelling
     ? "cancelling… (stops at the next checkpoint)"
     : runProg
-    ? `day ${runProg.day}/${runProg.total_days}` +
+    ? `${runProg.stage ? `${runProg.stage} · ` : ""}day ${runProg.day}/${runProg.total_days}` +   // ── RECORDED_AUTO_20261216 ──
       `${runProg.minutes_total ? ` · min ${runProg.minute}/${runProg.minutes_total}` : ""}` +
       ` · ${runProg.date}` +
       `${runStatus.eta_s != null ? ` · ETA ~${fmtDur(runStatus.eta_s)}` : ""}` +
@@ -5241,35 +5242,33 @@ export default function Backtest() {
           </div>
         </div>
         {/* ── DATA_RECORDER_20261029 ── after the last full Dhan chain the corpus has spot
-            plus only the contracts Trade Replay filled: a run past it is not a fair test. */}
-        {coverage?.full_chain_to && dateTo && dateTo > coverage.full_chain_to && (
-          <div role="status" style={{ marginTop: spacing.lg, padding: `${spacing.sm}px ${spacing.md}px`, borderRadius: 8,
-                                      background: dataSource === "recorded" ? colors.bg.tertiary : colors.warningBg,
-                                      color: dataSource === "recorded" ? colors.text.secondary : colors.warning, fontSize: 12, lineHeight: 1.5,
-                                      display: "flex", gap: spacing.md, alignItems: "center", flexWrap: "wrap" }}>
-            <span style={{ flex: "1 1 320px" }}>
-              {dataSource === "recorded"
-                ? <>One stretch: <b>Dhan data</b> up to {coverage.full_chain_to}, then <b>recorded (Kite) data</b> after it{coverage.recorded_from ? <> — full chain from <b>{coverage.recorded_from}</b>; days in between have no option chain</> : null}.  {/* ── DHAN_RECORDED_SPAN_20261212 ── */}
-                    {(() => {   /* ── RECORDED_SKIP_PARTIAL_20261031 ── */
-                      const sk = (coverage.partial_days || []).filter((d) => (!dateFrom || d >= dateFrom) && (!dateTo || d <= dateTo));
-                      return sk.length ? <> Skipped (partly recorded): {sk.map((d) => d.slice(5)).join(", ")}.</> : null;
-                    })()}</>
-                : <>The Dhan option chain ends on <b>{coverage.full_chain_to}</b>. Later sessions need the recorder's data{coverage.seam_ok ? "" : " — run the seam check on Backtest → Backfill first"}.</>}
-            </span>
-            {/* ── RECORDED_SOURCE_20261031 ── */}
-            {coverage.seam_ok && (
-              <label style={{ display: "flex", alignItems: "center", gap: 6, cursor: "pointer", color: colors.text.primary }}>
-                <input type="checkbox" checked={dataSource === "recorded"} onChange={(e) => setDataSource(e.target.checked ? "recorded" : "dhan")} />
-                Use recorded data
-              </label>
-            )}
-            {dataSource !== "recorded" && (
-              <button style={btn("secondary")} onClick={() => setDateTo(coverage.full_chain_to)}>
-                End at {coverage.full_chain_to}
-              </button>
-            )}
-          </div>
-        )}
+            plus only the contracts Trade Replay filled: a run past it is not a fair test.
+            ── RECORDED_AUTO_20261216 ── a note, no box: after a passed seam check every run
+            (Run, Queue, Sweeps, Portfolio) adds the recorded data by itself, as one stretch
+            (── DHAN_RECORDED_SPAN_20261212 ──). SCALP V1 / V3 read backtest.db only. */}
+        {coverage?.full_chain_to && dateTo && dateTo > coverage.full_chain_to && (() => {
+          const recOk = coverage.seam_ok && !["SCALP_V1", "SCALP_V3"].includes(strategyId);
+          const sk = (coverage.partial_days || []).filter((d) => (!dateFrom || d >= dateFrom) && (!dateTo || d <= dateTo));   /* ── RECORDED_SKIP_PARTIAL_20261031 ── */
+          return (
+            <div role="status" style={{ marginTop: spacing.lg, padding: `${spacing.sm}px ${spacing.md}px`, borderRadius: 8,
+                                        background: recOk ? colors.bg.tertiary : colors.warningBg,
+                                        color: recOk ? colors.text.secondary : colors.warning, fontSize: 12, lineHeight: 1.5,
+                                        display: "flex", gap: spacing.md, alignItems: "center", flexWrap: "wrap" }}>
+              <span style={{ flex: "1 1 320px" }}>
+                {recOk
+                  ? <>Data: <b>Dhan</b> up to {coverage.full_chain_to}, then <b>recorded (Kite)</b>{coverage.recorded_from ? <>, full chain from {coverage.recorded_from}</> : null}. Queued runs too.{sk.length ? <> Skipped (partly recorded): {sk.map((d) => d.slice(5)).join(", ")}.</> : null}</>
+                  : coverage.seam_ok
+                  ? <>{strategyId === "SCALP_V3" ? "SCALP V3" : "SCALP V1"} reads Dhan data only: its option chain ends on <b>{coverage.full_chain_to}</b>.</>
+                  : <>The Dhan option chain ends on <b>{coverage.full_chain_to}</b>. Later sessions need the recorder's data — run the seam check on Backtest → Backfill first.</>}
+              </span>
+              {!recOk && (
+                <button style={btn("secondary")} onClick={() => setDateTo(coverage.full_chain_to)}>
+                  End at {coverage.full_chain_to}
+                </button>
+              )}
+            </div>
+          );
+        })()}
         <div style={{ marginTop: spacing.lg, display: "flex", gap: spacing.md, alignItems: "center" }}>
           <button style={btn("primary")} disabled={runRunning || !dateFrom || !dateTo} onClick={startRun}>
             {runRunning ? "Running…" : "Run backtest"}

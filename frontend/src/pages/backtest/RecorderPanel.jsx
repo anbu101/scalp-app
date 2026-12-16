@@ -134,7 +134,7 @@ export default function RecorderPanel({ Card, btn, inputStyle }) {
           <button style={btn("default")} onClick={() => setEdit(false)} disabled={busy}>Cancel</button>
         </div>
       )}
-      {/* ── SEAM_CHECK_20261031 ── Kite vs Dhan; gates the Run tab's "recorded data" option */}
+      {/* ── SEAM_CHECK_20261031 ── Kite vs Dhan; a pass lets every backtest add recorded data (RECORDED_AUTO_20261216) */}
       <div style={{ marginTop: spacing.md, paddingTop: spacing.md, borderTop: `1px solid ${colors.border.dark}` }}>
         <div style={{ display: "flex", alignItems: "center", gap: spacing.md, flexWrap: "wrap" }}>
           <span style={{ fontSize: 12.5, fontWeight: 600, color: colors.text.primary }}>Seam check (Kite vs Dhan)</span>
@@ -145,7 +145,7 @@ export default function RecorderPanel({ Card, btn, inputStyle }) {
         </div>
         <div style={{ fontSize: 12, color: colors.text.secondary, marginTop: spacing.xs }}>
           Pulls NIFTY 1m from Kite for 5 Dhan-era sessions and compares minute by minute ({seam?.rule || "≥370 common minutes, shift 0, mean |Δclose| ≤ 0.50"}).
-          A pass unlocks "recorded data" on the Run tab.
+          A pass lets backtests use recorded data after the Dhan chain ends.   {/* ── RECORDED_AUTO_20261216 ── */}
         </div>
         {seam?.days?.length > 0 && (
           <div style={{ overflowX: "auto", marginTop: spacing.sm }}>
