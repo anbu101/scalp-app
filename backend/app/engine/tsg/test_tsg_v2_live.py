@@ -6,6 +6,8 @@
 # next minute; an IV stop and the basket SL each queue a CE BUY that lands
 # the next minute; the buy's trail; kill / EOD stop anything still to land;
 # a restart keeps what was queued; PAPER places nothing at the broker.
+# ── TSG_V2_ED11_20261216 ── Edition 1.1: with adj_sl_from 14:00 a basket SL before 14:00 buys
+# nothing and the day ends (TC-TSG2-0022); one after 14:00 buys (TC-TSG2-0023).
 # Run standalone:  python3 test_tsg_v2_live.py
 import sys
 import tempfile
@@ -246,8 +248,45 @@ def t_state_routes():
     m.kill_all()
 
 
+
+# ── TSG_V2_ED11_20261216 BEGIN ──
+def t_sl_before_from_ends_day():
+    """TC-TSG2-0022: adj_sl_from 14:00 — a basket SL at 11:00 queues no buy; the day ends flat."""
+    m, kite, _ = entered(adj_sl_from="14:00")
+    check("ED11: the core carries adj_sl_from", m._core.adj_sl_from == "14:00")
+    kite.set_px(CE2, 134.0)                              # −₹3,250 ≤ −₹3,000
+    minute(m, 11, 0)
+    check("ED11: SL before 14:00 — four legs closed, nothing queued",
+          all(m._core.legs[i].state == L_CLOSED for i in ("L1", "L2", "L3", "L4"))
+          and m._core.post_sl and not m._core.pending, str(m._core.pending))
+    minute(m, 11, 1)
+    check("ED11: no buy lands, the day is over and flat",
+          not [i for i in m._core.legs if "ADJ" in i] and not m.has_open_day() and kite.flat())
+
+
+def t_sl_after_from_buys():
+    """TC-TSG2-0023: adj_sl_from 14:00 — a basket SL at 14:10 buys the CE at 14:11, as Edition 1 did."""
+    m, kite, _ = entered(adj_sl_from="14:00")
+    kite.set_px(CE2, 134.0)
+    minute(m, 14, 10)
+    check("ED11: SL after 14:00 — the CE buy is queued", [p["kind"] for p in m._core.pending] == ["SL"])
+    minute(m, 14, 11)
+    adj = [i for i in m._core.legs if "ADJ" in i]
+    check("ED11: the buy lands at 14:11 and runs on", len(adj) == 1
+          and m._core.legs[adj[0]].opt_type == "CE" and m._core.legs[adj[0]].state == L_OPEN)
+    from app.api import tsg_v1_state_routes as R1, tsg_v2_state_routes as R2
+    cfg = TM.load_strategy_config("TSG_V2")
+    R1.load_strategy_config = lambda sid: dict(cfg, trade_execution_mode="LIVE")
+    R2._getters = lambda: (m, object())
+    st = R2.tsg_v2_state()
+    check("ED11: the V2 route shows the start time", st["adj"].get("sl_from") == "14:00", str(st.get("adj")))
+    m.square_off_all("EOD")
+    check("ED11: EOD closes the buy, flat", kite.flat() and not m.has_open_day())
+# ── TSG_V2_ED11_20261216 END ──
+
 ALL = [t_state_routes, t_bank_restrike, t_iv_stop_buy_and_trail, t_sl_buy_runs_alone, t_kill_drops_queued,
-       t_restart_keeps_queue, t_bank_cutoff, t_paper]
+       t_restart_keeps_queue, t_bank_cutoff, t_paper,
+       t_sl_before_from_ends_day, t_sl_after_from_buys]   # ── TSG_V2_ED11_20261216 ──
 
 if __name__ == "__main__":
     for t in ALL:

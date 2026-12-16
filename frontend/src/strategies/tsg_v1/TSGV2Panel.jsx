@@ -5,6 +5,7 @@
  * anything queued for the next minute). Legs added during the day show in
  * the same table: "L1#1" = a short re-entered by the bank, "L1ADJ2" = an
  * adjustment buy.
+ * ── TSG_V2_ED11_20261216 ── Edition 1.1: the strip names the start time of the post-SL buy.
  */
 import TSGV1Panel from "./TSGV1Panel.jsx";
 import { getTSGV2State, squareOffTSGV2 } from "../../api";
@@ -20,7 +21,7 @@ function rules(st) {
   const bank = Number(b.per_lot) > 0
     ? `bank ₹${Number(b.per_lot).toLocaleString("en-IN")}/lot (₹${(Number(b.per_lot) * lots).toLocaleString("en-IN")}) → re-strike ≤${b.cutoff}${b.banks != null ? ` · ${b.banks} today` : ""}`
     : "bank off";
-  const when = [a.after_iv ? "IV stop" : null, a.after_sl ? "basket SL" : null].filter(Boolean).join(" + ");
+  const when = [a.after_iv ? "IV stop" : null, a.after_sl ? (a.sl_from ? `basket SL (from ${a.sl_from})` : "basket SL") : null].filter(Boolean).join(" + ");
   const buy = (Number(a.ce_max) > 0 || Number(a.pe_max) > 0)
     ? `buy ${Number(a.ce_max) > 0 ? `CE ≤₹${a.ce_max}` : ""}${Number(a.pe_max) > 0 ? ` PE ≤₹${a.pe_max}` : ""} after ${when || "—"} · trail +${a.trail_arm_pct}% / −${a.trail_giveback_pct}%`
     : "adjustment buy off";

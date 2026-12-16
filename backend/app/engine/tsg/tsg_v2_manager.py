@@ -56,10 +56,12 @@ class TsgV2Manager(TsgManager):
         core.adj_trail_arm_pct = f("adj_trail_arm_pct")
         core.adj_trail_pct = f("adj_trail_giveback_pct", 25)
         core.adj_cutoff = str(cfg.get("adj_cutoff", "") or "")
+        core.adj_sl_from = str(cfg.get("adj_sl_from", "") or "").strip()   # ── TSG_V2_ED11_20261216 ──
         write_audit_log(
             f"[TSG2][RULES] bank ₹{core.bank_target:,.0f} (≤{core.bank_cutoff}) · "
             f"buy CE≤{core.adj_ce_max:g} PE≤{core.adj_pe_max:g} after "
-            f"{'IV ' if core.adj_after_iv else ''}{'SL' if core.adj_after_sl else ''} · "
+            f"{'IV ' if core.adj_after_iv else ''}{'SL' if core.adj_after_sl else ''}"
+            f"{(' from ' + core.adj_sl_from) if (core.adj_after_sl and core.adj_sl_from) else ''} · "
             f"trail {core.adj_trail_arm_pct:g}/{core.adj_trail_pct:g}")
 
     def _exit_hm(self) -> str:

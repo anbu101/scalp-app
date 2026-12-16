@@ -355,16 +355,17 @@ const DEFAULT_TSG_CONFIG = {
 };
 // ── TSG_V1 END ──
 // ── TSG_V2_20261216 ── TSG_V2 "Tigris 2" — mirrors strategy_loader (Bible TSG_V2 Edition 1)
+// ── TSG_V2_ED11_20261216 ── Edition 1.1 (TD-247): bank 3,500/lot, CE buy cap 110, the buy after the basket SL from 14:00
 const DEFAULT_TSG2_CONFIG = {
   ...DEFAULT_TSG_CONFIG,
   exit_time: "15:29",
   lots: 10,
   expiry_lots: 0,
   iv_sl_delta_pts: 4.5,
-  mtm_bank_per_lot: 4500,
+  mtm_bank_per_lot: 3500,
   bank_reentry_cutoff: "14:30",
   bank_max_per_day: 0,
-  adj_buy_ce_max: 100,
+  adj_buy_ce_max: 110,
   adj_buy_pe_max: 0,
   adj_after_iv_sl: true,
   adj_after_mtm_sl: true,
@@ -372,6 +373,7 @@ const DEFAULT_TSG2_CONFIG = {
   adj_tp_pct: 0,
   adj_trail_arm_pct: 75,
   adj_trail_giveback_pct: 25,
+  adj_sl_from: "14:00",
   legs: [
     { id: "L1", action: "SELL", opt_type: "CE", premium_max: 120 },
     { id: "L2", action: "SELL", opt_type: "PE", premium_max: 120 },
@@ -3241,7 +3243,7 @@ function AdminSettings() {
                 ))}
               </Group>
               <Group title="TSG V2 rules — profit bank + adjustment buy">
-                <Field label="Profit bank ₹ per lot" helper="When day MTM rises this × the day's lots above the last bank (₹4,500 × 10 lots = ₹45,000), the open shorts are bought back — their wings stay — and re-sold the next minute at the highest premium ≤ their cap. A re-sold short has no IV stop. Unlimited banks a day. 0 = off.">
+                <Field label="Profit bank ₹ per lot" helper="When day MTM rises this × the day's lots above the last bank (₹3,500 × 10 lots = ₹35,000), the open shorts are bought back — their wings stay — and re-sold the next minute at the highest premium ≤ their cap. A re-sold short has no IV stop. Unlimited banks a day. 0 = off.">
                   <Input type="number" min="0" step="250" value={tsg2Config.mtm_bank_per_lot ?? 0}
                     onChange={(e) => updateTSG2(["mtm_bank_per_lot"], Math.abs(Number(e.target.value) || 0))}
                     style={{ maxWidth: 110 }} />
@@ -3277,7 +3279,13 @@ function AdminSettings() {
                     </label>
                   </div>
                 </Field>
-                <Field label="Buy trail: arms at + %" helper="The buy's trailing exit arms once a 1m close is this % above its entry (75 → ₹100 buy arms at ₹175). 0 = no trail (exits with the basket / at the exit time).">
+                {/* ── TSG_V2_ED11_20261216 ── */}
+                <Field label="Buy after the basket SL: from" helper="The buy after the basket SL is placed only when its minute is at or after this time (IST). An earlier SL ends the day as in TSG V1: a call bought late has little time left to lose its premium. Blank = any time. Edition 1.1: 14:00.">
+                  <Input value={tsg2Config.adj_sl_from ?? ""} placeholder="any time"
+                    onChange={(e) => updateTSG2(["adj_sl_from"], e.target.value.trim())}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Buy trail: arms at + %" helper="The buy's trailing exit arms once a 1m close is this % above its entry (75 → ₹110 buy arms at ₹192.50). 0 = no trail (exits with the basket / at the exit time).">
                   <Input type="number" min="0" value={tsg2Config.adj_trail_arm_pct ?? 75}
                     onChange={(e) => updateTSG2(["adj_trail_arm_pct"], Math.abs(Number(e.target.value) || 0))}
                     style={{ maxWidth: 90 }} />

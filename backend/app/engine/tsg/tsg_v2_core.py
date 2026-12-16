@@ -24,6 +24,10 @@
 #     ADJ_TRAIL (best close ≥ entry × (1 + arm%) then close ≤ best × (1 −
 #     give%)). After the basket SL only the buy runs on ("post-SL"): no
 #     basket SL, hard stop, bank or IV any more.
+#   ── TSG_V2_ED11_20261216 ── adj_sl_from ("HH:MM", blank = any time): the buy after the
+#     basket SL is queued only when its landing minute is at or after this
+#     time (Edition 1.1: 14:00); an earlier SL ends the day. IV-stop buys are
+#     not affected.
 #
 # The wrapper (tsg_v2_manager) owns time, quotes, orders and persistence;
 # this file owns every decision and is JSON-persistable (to_state/from_state).
@@ -76,6 +80,7 @@ class TsgV2DayCore(TsgDayCore):
     adj_trail_arm_pct: float = 0.0
     adj_trail_pct: float = 25.0
     adj_cutoff: str = ""
+    adj_sl_from: str = ""     # ── TSG_V2_ED11_20261216 ── post-SL buy only from this HH:MM
     adj_fail: int = 0
     # orders the wrapper places at its next minute: dicts
     # {kind: BANK|IV|SL, src, root, opt_type, cap, qty, action}
@@ -238,7 +243,9 @@ class TsgV2DayCore(TsgDayCore):
                   and eff[i] is not None]
         if shorts:
             w = max(shorts, key=lambda i: eff[i] - (self.legs[i].entry_price or 0))
-            self._queue_adj(w, "SL", next_hhmm(now_hhmm), exit_hhmm)
+            land = next_hhmm(now_hhmm)
+            if not (self.adj_sl_from and land < self.adj_sl_from):   # ── TSG_V2_ED11_20261216 ──
+                self._queue_adj(w, "SL", land, exit_hhmm)
         self.post_sl = True
 
     def evaluate_hard_stop(self, marks):

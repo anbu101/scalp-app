@@ -34,6 +34,7 @@ def tsg_v2_state():
     out["adj"] = {"ce_max": cfg.get("adj_buy_ce_max", 0), "pe_max": cfg.get("adj_buy_pe_max", 0),
                   "after_iv": bool(cfg.get("adj_after_iv_sl", True)),
                   "after_sl": bool(cfg.get("adj_after_mtm_sl", True)),
+                  "sl_from": str(cfg.get("adj_sl_from", "") or ""),   # ── TSG_V2_ED11_20261216 ──
                   "trail_arm_pct": cfg.get("adj_trail_arm_pct", 75),
                   "trail_giveback_pct": cfg.get("adj_trail_giveback_pct", 25),
                   "pending": []}

@@ -4,6 +4,7 @@
 # simulate_tsg_day: the adjustment BUY after an IV stop and after the basket
 # MTM SL, its trailing exit, the bank leaving it open, and TSG_V1 unchanged
 # when the rule is off. No DB. TC-TSG2-0001 … TC-TSG2-0010.
+# ── TSG_V2_ED11_20261216 ── TC-TSG2-0019 … 0021: the buy after the basket SL only from adj_sl_from.
 #
 # Run: python3 backend/app/backtest/tsg/test_tsg_v2_adj.py
 
@@ -187,14 +188,56 @@ def test_tc_tsg2_0009_buy_counts_in_day_mtm():
 
 
 def test_tc_tsg2_0010_edition_defaults():
-    """TC-TSG2-0010: the TSG_V2 backtest defaults are the study pick (wings ₹5, IV Δ4.5, bank ₹45k RESTRIKE ≤14:30, CE buy ₹100 after IV + SL, trail 75/25)."""
+    """TC-TSG2-0010: the TSG_V2 backtest defaults are the study pick, Edition 1.1 (wings ₹5, IV Δ4.5, bank ₹35k RESTRIKE ≤14:30, CE buy ₹110 after IV + SL, the SL buy from 14:00, trail 75/25)."""
     d = TSG_V2_BT_DEFAULTS
     assert [l["premium_max"] for l in d["legs"]] == [120, 120, 5, 5]
     assert all(l["lots"] == 10 for l in d["legs"])
-    assert (d["iv_sl_delta_pts"], d["mtm_bank_target"], d["bank_mode"], d["bank_reentry_cutoff"]) == (4.5, 45000, "RESTRIKE", "14:30")
-    assert (d["adj_buy_ce_max"], d["adj_buy_pe_max"], d["adj_after_iv_sl"], d["adj_after_mtm_sl"]) == (100, 0, True, True)
+    # ── TSG_V2_ED11_20261216 ── Edition 1.1: bank 45,000 → 35,000, cap 100 → 110, adj_sl_from 14:00
+    assert (d["iv_sl_delta_pts"], d["mtm_bank_target"], d["bank_mode"], d["bank_reentry_cutoff"]) == (4.5, 35000, "RESTRIKE", "14:30")
+    assert (d["adj_buy_ce_max"], d["adj_buy_pe_max"], d["adj_after_iv_sl"], d["adj_after_mtm_sl"]) == (110, 0, True, True)
+    assert d["adj_sl_from"] == "14:00"
     assert (d["adj_trail_arm_pct"], d["adj_trail_giveback_pct"], d["adj_sl_pct"], d["mtm_sl_per_lot"]) == (75, 25, 0, 3500)
 
+
+# ── TSG_V2_ED11_20261216 BEGIN ── Edition 1.1: the buy after the basket SL only from adj_sl_from
+def _sl_day(**kw):
+    minutes = list(range(0, 600, 60))
+    mk = _marks(minutes, {120: {"L1": 170.0, "L3": 9.0}})       # CE short −70 → SL 35k hit at 120
+    rs = Restrike({m: 90.0 for m in minutes})
+    res = simulate_tsg_day(_legs(), minutes, mk, 0.0, mtm_sl=35000.0, restrike_fn=rs, **ADJ, **kw)
+    return res, rs
+
+
+def test_tc_tsg2_0019_sl_buy_before_from_skipped():
+    """TC-TSG2-0019: a basket SL whose buy would land before adj_sl_from buys nothing — the day ends as TSG_V1's."""
+    res, rs = _sl_day(adj_sl_from_ts=181)                           # buy would land at 180 < 181
+    assert res["day_exit_reason"] == "MTM_SL"
+    assert all(res["exits"][i]["reason"] == "MTM_SL" for i in ("L1", "L2", "L3", "L4"))
+    assert not [k for k, v in res["reentries"].items() if v.get("action") == "BUY"]
+    assert not rs.calls                                             # no ladder search at all
+
+
+def test_tc_tsg2_0020_sl_buy_at_from_placed():
+    """TC-TSG2-0020: a basket SL whose buy lands at or after adj_sl_from buys the CE as before (the boundary minute counts)."""
+    for frm in (180, 0, None):
+        res, _ = _sl_day(adj_sl_from_ts=frm)
+        adj = [k for k, v in res["reentries"].items() if v.get("action") == "BUY"]
+        assert len(adj) == 1 and res["reentries"][adj[0]]["ts"] == 180, frm
+        assert res["exits"][adj[0]]["reason"] == "EOD"
+
+
+def test_tc_tsg2_0021_iv_buy_ignores_sl_from():
+    """TC-TSG2-0021: adj_sl_from never holds back the buy after an IV stop."""
+    minutes = list(range(0, 600, 60))
+    rs = Restrike({m: 60.0 for m in minutes})
+    res = simulate_tsg_day(_legs(), minutes, _marks(minutes, {120: {"L1": 140.0}}), 0.0,
+                           iv_by_minute=_iv(minutes, {120: 0.20}), hedge_map=dict(HEDGES),
+                           iv_thresholds={"L1": 0.14, "L2": 0.14}, restrike_fn=rs,
+                           adj_sl_from_ts=10 ** 9, **ADJ)
+    assert res["exits"]["L1"]["reason"] == "IV_SL"
+    adj = [k for k, v in res["reentries"].items() if v.get("action") == "BUY"]
+    assert len(adj) == 1 and res["reentries"][adj[0]]["ts"] == 180
+# ── TSG_V2_ED11_20261216 END ──
 
 if __name__ == "__main__":
     fails = 0

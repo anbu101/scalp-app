@@ -972,10 +972,10 @@ DEFAULT_STRATEGY_CONFIGS = {
         "iv_sl_delta_pts": 4.5,
         "iv_sl_pct": 0,
         "min_entry_iv": 0.10,
-        "mtm_bank_per_lot": 4500,          # ₹ per lot; bank = this × the day's lots (0 = off)
+        "mtm_bank_per_lot": 3500,          # ₹ per lot; bank = this × the day's lots (0 = off)  ── TSG_V2_ED11_20261216 ── was 4500
         "bank_reentry_cutoff": "14:30",
         "bank_max_per_day": 0,
-        "adj_buy_ce_max": 100,             # CE adjustment buy: highest premium ≤ this (0 = off)
+        "adj_buy_ce_max": 110,             # CE adjustment buy: highest premium ≤ this (0 = off)  ── TSG_V2_ED11_20261216 ── was 100
         "adj_buy_pe_max": 0,               # PE adjustment buy off (study: puts did not pay)
         "adj_after_iv_sl": True,
         "adj_after_mtm_sl": True,
@@ -984,6 +984,7 @@ DEFAULT_STRATEGY_CONFIGS = {
         "adj_trail_arm_pct": 75,
         "adj_trail_giveback_pct": 25,
         "adj_cutoff": "",
+        "adj_sl_from": "14:00",            # ── TSG_V2_ED11_20261216 ── the buy after the basket SL only from this time (blank = any time)
         "legs": [
             {"id": "L1", "action": "SELL", "opt_type": "CE", "premium_max": 120},
             {"id": "L2", "action": "SELL", "opt_type": "PE", "premium_max": 120},
@@ -1286,6 +1287,22 @@ def _load_strategy_config_ex_uncached(strategy_id: str):   # ── SCALP_BT_CFG
             merged["mtm_sl"] = round(_pl * _lots, 2)
         except Exception as e:
             write_audit_log(f"[CONFIG][TSG_SL_PER_LOT] migration skipped: {e!r}")
+
+    # --------------------------------------------------
+    # ── TSG_V2_ED11_20261216 ── TSG_V2 Edition 1.1 (TD-247). A file saved before it has no
+    # `adj_sl_from`: it gets 14:00 (the default) and, where it still holds the
+    # Edition 1 value, bank 4,500 → 3,500 /lot and CE buy cap 100 → 110.
+    # Read-time only (file untouched); a value the user changed is kept. The
+    # first Settings save writes `adj_sl_from`, so this never runs again.
+    # --------------------------------------------------
+    if strategy_id == "TSG_V2" and isinstance(cfg, dict) and "adj_sl_from" not in cfg:
+        try:
+            if float(cfg.get("mtm_bank_per_lot", 3500) or 0) == 4500:
+                merged["mtm_bank_per_lot"] = 3500
+            if float(cfg.get("adj_buy_ce_max", 110) or 0) == 100:
+                merged["adj_buy_ce_max"] = 110
+        except Exception as e:
+            write_audit_log(f"[CONFIG][TSG_V2_ED11] migration skipped: {e!r}")
 
     # BACKTEST override (no-op when unset) — LAST step so it wins over disk.
     return _apply_bt_override(strategy_id, merged), False
