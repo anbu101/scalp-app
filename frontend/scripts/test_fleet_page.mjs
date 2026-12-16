@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";   // ── FLEET_ROUND_20261216 ── runs the website's pages.inr
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
 const read = (p) => readFileSync(join(SRC, p), "utf8");
 let pass = 0, fail = 0;
@@ -71,6 +72,25 @@ tc("TC-FLEETAPP-0013", "Fleet is off by default: an admin ticks Settings → App
   const settingsRows = read("components/AppSettingsSection.jsx");
   ok(/title=\{`Show \$\{pg\.label\}`\}/.test(settingsRows) && /entitledPages\(isAdminUi\)/.test(settingsRows),
     "App Settings → Pages does not draw a Show <page> switch per entitled page");
+});
+
+// ── FLEET_ROUND_20261216 ── (DEF-191) the website's own pages.inr decides: same text for every amount,
+// .50 values above all (a 0.05 tick × 130 qty makes them common)
+tc("TC-FLEETAPP-0014", "Rupees round exactly as the website: a .50 goes to the even rupee (6,090.50 → +₹6,090, −4,791.50 → −₹4,792)", () => {
+  const inr = new Function(`${fn("inr")}; return inr;`)();
+  ok(inr(6090.5) === "+₹6,090" && inr(-4790.5) === "−₹4,790" && inr(-4791.5) === "−₹4,792", `.50 cases: ${inr(6090.5)} ${inr(-4790.5)} ${inr(-4791.5)}`);
+  ok(inr(0.5) === "₹0" && inr(-0.5) === "₹0" && inr(1.5) === "+₹2" && inr(2.5) === "+₹2", "small .50 cases");
+  const vals = [];
+  for (let i = -400; i <= 400; i++) vals.push(i + 0.5, i * 6.5, i * 0.05 * 130 * 3, i * 0.1 + i * 0.2, i * 1234.5 + 0.5, i * 0.3333);
+  vals.push(128667.5, -13327.54, 0, 99999.5, 100000.5, 1e7 + 0.5);
+  const monitor = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "monitor_server");
+  const py = spawnSync("python3", ["-I", "-B", "-c",
+    "import sys, json; sys.path.insert(0, '.'); import pages; print(json.dumps([pages.inr(v) for v in json.load(sys.stdin)]))"],
+    { cwd: monitor, input: JSON.stringify(vals), encoding: "utf8" });
+  ok(py.status === 0, `could not run the website's pages.inr: ${(py.stderr || py.error || "").toString().slice(0, 200)}`);
+  const site = JSON.parse(py.stdout);
+  const diff = vals.map((v, i) => [v, site[i], inr(v)]).filter(([, a, b]) => a !== b);
+  ok(diff.length === 0, `${diff.length} of ${vals.length} amounts differ from the website, e.g. ${JSON.stringify(diff.slice(0, 3))}`);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

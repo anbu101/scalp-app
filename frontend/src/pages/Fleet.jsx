@@ -23,7 +23,10 @@ const POLL_MS = 5000;          // the machines report every 5 s in market hours;
 function inr(v) {
   const n = Number(v);
   if (v === null || v === undefined || v === "" || !Number.isFinite(n)) return "—";
-  const x = Math.round(n);
+  // ── FLEET_ROUND_20261216 ── Python's round(), as the website (pages.inr) prints it: a .50 goes to the
+  // even rupee (6,090.50 → 6,090; −4,791.50 → −4,792). Math.round sent every .50 up, ₹1 off the website (DEF-191).
+  const f = Math.floor(n), d = n - f;
+  const x = d > 0.5 ? f + 1 : d < 0.5 ? f : (f % 2 === 0 ? f : f + 1);
   let s = String(Math.abs(x));
   if (s.length > 3) {
     let h = s.slice(0, -3);
