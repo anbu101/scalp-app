@@ -988,7 +988,8 @@ DEFAULT_STRATEGY_CONFIGS = {
         # ── TSG_V2_ED2_20261217 ── Edition 2 (TD-264): wings ≤ ₹3.5 away from expiry (the legs' ₹5 on
         # expiry day), the buy after the basket SL on expiry day only, the noon trend buy.
         # A file saved before Edition 2 has none of these keys, so it reads them from here.
-        # Backtest (native runner, 1,466 days to 11 Dec 2026, ₹0 / 0.25 / 0.50 a leg): Net ₹104.1 / 81.5 / 58.9 L.
+        # Backtest (native runner, 1,466 days to 11 Dec 2026, ₹0 / 0.25 / 0.50 a leg): Net ₹103.9 / 81.3 / 58.7 L
+        # (── TSG_V2_HELD_20261217 ── DEF-205: ₹104.1 / 81.5 / 58.9 L while the adjustment buy could take a held CE).
         "wing_max_away": 3.5,              # ₹: BUY legs' cap away from expiry (0 = the legs' own)
         "adj_sl_expiry_only": True,
         "noon_buy": True,

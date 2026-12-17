@@ -158,6 +158,13 @@
 #     minute's close; no buy after the basket SL while it shows a profit or loss.
 #     Row: id "NOON", BUY, reasons NOON_SL / NOON_BE / NOON_TIME / MTM_SL / EOD.
 #   Rows: id "<root>ADJ<n>", direction BUY, entry at the landing minute.
+# ── TSG_V2_HELD_20261217 ── (DEF-205) the bank's RESTRIKE re-entry and the adjustment buy never
+#   take a contract the basket holds when they land: its open legs (re-entered shorts and buys
+#   under their own symbols, landings earlier in the same minute) and the noon buy, unless its
+#   resting stop fills inside that minute (live closes it on the ~4 s refresh, before the
+#   minute's landings). They take the next one on the ladder, as live does (TsgV2DayCore.pick
+#   leaves out every open or pending leg). A banked short is closed by its re-entry minute, so
+#   its own contract stays available. TSG_V2 only (skip_held); TSG_V1 picks as before.
 #   Study 2026-12-15 (TSG_V1 export 2020-01..2026-12, ₹0 slippage): CE cap
 #   100, PE off, after IV + after SL, arm 75 / give 25, with wings ₹5, IV Δ
 #   4.5, bank ₹45k RESTRIKE ≤14:30: Net ₹53.4L → ₹80.3L, DD ₹3.44L → ₹3.43L.
@@ -218,8 +225,10 @@ TSG_V2_BT_DEFAULTS = {
     "adj_cutoff": "",
     # ── TSG_V2_ED2_20261217 ── Edition 2: wings ≤ ₹3.5 away from expiry, the post-SL buy on expiry
     # day only, the noon trend buy. This runner, 1,466 days to 11 Dec 2026 (recorded days
-    # included), slippage ₹0 / 0.25 / 0.50 a leg: Net ₹104.1 L / 81.5 L / 58.9 L. The study's
+    # included), slippage ₹0 / 0.25 / 0.50 a leg: Net ₹103.9 L / 81.3 L / 58.7 L. The study's
     # ₹105.0 L let the noon buy take an option the basket held; this never does (next strike).
+    # ── TSG_V2_HELD_20261217 ── (DEF-205) ₹104.1 / 81.5 / 58.9 L before: on 10 expiry days the CE
+    # adjustment buy took the CE the noon buy held; it now takes the next strike, as live does.
     "wing_max_away": 3.5, "adj_sl_expiry_only": True,
     "noon_buy": True, "noon_time": "12:00", "noon_move_pct": 0.25, "noon_cap": 120,
     "noon_stop_pct": 40, "noon_be_pct": 50, "noon_check": "13:30",
@@ -335,6 +344,7 @@ def simulate_tsg_day(
     adj_cutoff_ts: Optional[int] = None,             # same unit as `minutes`
     adj_sl_from_ts: Optional[int] = None,            # ── TSG_V2_ED11_20261216 ── post-SL buy not before this (same unit)
     noon: Optional[dict] = None,                     # ── TSG_V2_ED2_20261217 ── the noon buy (module note); None = off
+    skip_held: bool = False,                         # ── TSG_V2_HELD_20261217 ── restrike_fn(m, type, cap, held): never a held contract
 ) -> dict:
     """Per-leg exit engine for the basket.
 
@@ -495,6 +505,29 @@ def simulate_tsg_day(
         if nb is not None and nb["open"]:
             _nb_close(m, nb["close"].get(m, nb["ep"]), why)
 
+    # ── TSG_V2_HELD_20261217 ── (DEF-205) the contracts held when a landing at m is picked
+    def _held(m: int) -> set:
+        out = set()
+        for i in open_ids:
+            s = (reentries.get(i) or {}).get("symbol") or spec[i].get("symbol")
+            if s:
+                out.add(s)
+        if nb is not None and nb["open"]:
+            hl = nb["hl"].get(m)
+            if not (m > nb["ets"] and hl is not None and nb["stp"] is not None
+                    and hl[1] <= nb["stp"] + 1e-9):   # its stop fills inside this minute: closed first
+                out.add(nb["symbol"])
+        return out
+
+    def _pick(m: int, ot: str, cap: float) -> Optional[dict]:
+        if restrike_fn is None:
+            return None
+        args = (m, ot, cap, _held(m)) if skip_held else (m, ot, cap)
+        try:
+            return restrike_fn(*args)
+        except Exception:
+            return None
+
     def _adj_sched(mi: int, src: str, kind: str) -> None:
         mn = mi + adj_delay
         if mn >= len(minutes) - 1:
@@ -543,12 +576,7 @@ def simulate_tsg_day(
         # ── TSG_V2_20261216 ── adjustment buys due this minute land first
         if adj_pend:
             for (_m0, ot, src_id, _kind) in [x for x in adj_pend if x[0] == m]:
-                rr = None
-                if restrike_fn is not None:
-                    try:
-                        rr = restrike_fn(m, ot, adj_caps.get(ot, 0.0))
-                    except Exception:
-                        rr = None
+                rr = _pick(m, ot, adj_caps.get(ot, 0.0))   # ── TSG_V2_HELD_20261217 ──
                 if not rr or m not in (rr.get("marks") or {}):
                     continue
                 nid = f"{src_id.split('#')[0]}ADJ{len(reentries)}"
@@ -574,13 +602,8 @@ def simulate_tsg_day(
                 root = src["id"].split("#")[0]
                 new_id = f"{root}#{banks}"
                 if bank_mode == "RESTRIKE":
-                    rr = None
-                    if restrike_fn is not None:
-                        try:
-                            rr = restrike_fn(m, src.get("opt_type", ""),
-                                             float(src.get("premium_max") or 0))
-                        except Exception:
-                            rr = None
+                    rr = _pick(m, src.get("opt_type", ""),   # ── TSG_V2_HELD_20261217 ──
+                               float(src.get("premium_max") or 0))
                     if not rr or m not in (rr.get("marks") or {}):
                         bank_fail += 1
                         continue
@@ -1653,8 +1676,10 @@ def _run_tsg_backtest_impl(
         # ≤ cap on the ladder at the re-entry minute (same select_strike as
         # the 09:16 entry, same "candle ending at t" fill), marks carried
         # forward exactly like a real leg. No mid-day synth by design.
-        def _restrike(m_next: int, opt_type: str, premium_max: float):
+        def _restrike(m_next: int, opt_type: str, premium_max: float, held=None):
             pool = _ladder_at(m_next).get(opt_type, [])
+            if held:              # ── TSG_V2_HELD_20261217 ── (DEF-205) never a contract the basket holds
+                pool = [c for c in pool if c[0] not in held]
             pick = select_strike(pool, premium_max)
             if pick is None:
                 return None
@@ -1754,7 +1779,8 @@ def _run_tsg_backtest_impl(
                                               else day_start + adj_cutoff_min * 60),
                                adj_sl_from_ts=(None if adj_sl_from_min is None   # ── TSG_V2_ED11_20261216 ──
                                                else day_start + adj_sl_from_min * 60),
-                               noon=noon_arg)                    # ── TSG_V2_ED2_20261217 ──
+                               noon=noon_arg,                    # ── TSG_V2_ED2_20261217 ──
+                               skip_held=(strategy_id == "TSG_V2"))   # ── TSG_V2_HELD_20261217 ── live's pick (DEF-205)
 
         diag["days_entered"] += 1
         # ── TSG_BANK_20260911 ── bank + peak/give-back diag
