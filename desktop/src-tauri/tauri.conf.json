@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Scalp",
-  "version": "12.0.85",
+  "version": "12.0.86",
   "identifier": "com.scalp",
 
   "build": {
