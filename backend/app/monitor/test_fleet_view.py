@@ -3,6 +3,7 @@
 # ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) TC-FLEETAPP-0015…0017: Machine / Alerts / Trades / Timeline, Acknowledge
 # ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) TC-FLEETAPP-0033…0034: Support (the menu, a machine's page; requests
 # and Save, each change with a fresh code passed on once and never kept)
+# ── FLEET_SOUNDS_20261217 ── (TD-265) TC-FLEETAPP-0041: the sounds feed, without this machine's own events
 # The Fleet page's backend half: sign-in through the portal, the kept token, the data, sign-out, the admin gate.
 # A fake portal on a free local port stands in for the droplet (SCALP_MONITOR_URL); nothing leaves the machine.
 #   cd backend && SCALP_TEST_MODE=1 python3 app/monitor/test_fleet_view.py
@@ -92,6 +93,16 @@ class FakePortal(BaseHTTPRequestHandler):
             if u.path == "/api/v1/app/timeline" and PORTAL.get("old"):
                 return self._send(404, {"detail": "Not Found"})   # a portal without the new routes
             return self._send(200, {"ok": True, "path": u.path, "query": parse_qs(u.query)})
+        if u.path == "/api/v1/app/sounds":   # ── FLEET_SOUNDS_20261217 ── this machine (KEY-OWN) and two others
+            if not (PORTAL["valid"] and self.headers.get("authorization") == f"Bearer {PORTAL['token']}"):
+                return self._send(401, {"ok": False, "error": "not signed in"})
+            if PORTAL.get("old"):
+                return self._send(404, {"detail": "Not Found"})
+            return self._send(200, {"ok": True, "after": 41, "t": 1797400000.5, "query": parse_qs(u.query), "sounds": [
+                {"id": "e39", "sound": "win", "key": "KEY-RAVI", "machine": "Ravi", "text": "Icefield exit … P&L +5,210"},
+                {"id": "e40", "sound": "loss", "key": "KEY-OWN", "machine": "Anbu main", "text": "Timberwolf exit"},
+                {"id": "o7", "sound": "critical", "key": "key-own", "machine": "Anbu main", "text": "Offline"},
+                {"id": "e41", "sound": "entry", "key": "KEY-DHIV", "machine": "Dhivakar VPS", "text": "Velvet 2-leg entry"}]})
         if self.path == "/api/v1/app/fleet":
             PORTAL["fleet_calls"] += 1
             if PORTAL["valid"] and self.headers.get("authorization") == f"Bearer {PORTAL['token']}":
@@ -394,6 +405,39 @@ check("TC-FLEETAPP-0034", k_read["ok"] is True and posts[0][1] == "/api/v1/app/s
       "never kept or written to the app's log",
       (k_read, k_wrong, k_live, posts, k_old, k_400, k_std, AUDIT))
 
+# ── FLEET_SOUNDS_20261217 ── (TD-265) ─────────────────────────────────────────────────────────────────────────────
+from app.license import license_client          # noqa: E402
+PORTAL.update(valid=True, old=False)
+fleet_view._write({"token": PORTAL["token"], "username": "anbu", "role": "admin"})
+license_client.KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+license_client.KEY_FILE.write_text("  key-own \n")
+n0 = len(SEEN)
+r_first = fleet_view.view("sounds", {})
+r_next = fleet_view.view("sounds", {"after": "39", "t": "1797399990.25", "code": "123456", "device": "KEY-RAVI"})
+gets = [x for x in SEEN[n0:] if x[0] == "GET"]
+r_route = body_of(R.fleet_view_page("sounds", type("Q", (), {"query_params": type("P", (), {
+    "multi_items": lambda self: [("after", "39"), ("t", "1797399990.25")]})()})()))
+license_client.KEY_FILE.unlink()
+r_nokey = fleet_view.view("sounds", {"after": "39", "t": "1"})
+PORTAL["old"] = True
+r_old = fleet_view.view("sounds", {"after": "39", "t": "1"})
+PORTAL["old"] = False
+license_state.ENTITLEMENTS["ui_level"] = "standard"
+r_std = R.fleet_view_page("sounds", type("Q", (), {"query_params": type("P", (), {"multi_items": lambda self: []})()})())
+license_state.ENTITLEMENTS["ui_level"] = "admin"
+ids = lambda r: [x["id"] for x in r["data"]["sounds"]]
+check("TC-FLEETAPP-0041", r_first["ok"] is True and gets[0][1] == "/api/v1/app/sounds" and gets[0][2] == f"Bearer {PORTAL['token']}"
+      and r_next["data"]["query"] == {"after": ["39"], "t": ["1797399990.25"]} and ids(r_next) == ["e39", "e41"]
+      and r_next["data"]["after"] == 41 and r_route["ok"] is True and ids(r_route) == ["e39", "e41"]
+      and ids(r_nokey) == ["e39", "e40", "o7", "e41"]
+      and r_old["ok"] is False and r_old.get("not_found") is True and r_old["error"] == fleet_view.NOT_YET
+      and getattr(r_std, "status_code", 0) == 403,
+      "the Fleet page's sounds ask the portal's /api/v1/app/sounds with the kept token and only the cursor (after, t; "
+      "anything else dropped); this machine's own events (its licence key, any case) are taken out, since the app "
+      "already beeps for its own trades; with no licence key nothing is taken out; a portal without the feed says it "
+      "needs its update; a standard licence gets 403",
+      (gets[:2], r_next, r_nokey, r_old, getattr(r_std, "status_code", r_std)))
+
 srv.shutdown()
-print(f"\n{'FAIL' if FAILS else 'OK'}: {14 - len(FAILS)}/14 checks")
+print(f"\n{'FAIL' if FAILS else 'OK'}: {15 - len(FAILS)}/15 checks")
 sys.exit(1 if FAILS else 0)

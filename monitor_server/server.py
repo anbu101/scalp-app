@@ -36,6 +36,8 @@ license server that every app depends on.
   POST /api/v1/app/logout  ends that session
   ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) Support in the app: GET /api/v1/app/support, GET /api/v1/app/support/{key}?tab=,
   POST /api/v1/app/support/{key}/ask and /save; a change also needs a fresh 6-digit code (auth.fresh_code)
+  ── FLEET_SOUNDS_20261217 ── (TD-265) GET /api/v1/sounds?after=&t= (the website's session) and /api/v1/app/sounds (the app's
+  token): what to sound since a cursor (sounds.py: entries, positive / negative exits without wings, criticals, offline)
 
 ── PORTAL_USERS_ADMIN_20261127 ── accounts are managed from the License Admin page
 (license server :9100 → /admin/portal/*), which calls the internal API below on
@@ -80,6 +82,7 @@ import tg_commands   # ── TG_COMMANDS_20261215 ──
 import watcher   # ── FLEET_WATCH_20261127 ──
 import day_analytics   # ── FLEET_LEDGER_20261215 ──
 import app_fleet   # ── FLEET_IN_APP_20261216 ── (TD-260) the Fleet page inside the Scalp app
+import sounds      # ── FLEET_SOUNDS_20261217 ── (TD-265) alert sounds on the website and the app's Fleet page
 
 MAX_BODY = 4_000_000   # ── SUPPORT_DOOR_20261214 ── was 2 MB: a support answer rides along with the snapshot
 MAX_EVENTS = 500
@@ -463,6 +466,23 @@ def app_timeline(request: Request, day: str = "", device: str = ""):
     day = _day(day, today)
     rows = store.events(day, device[:64] or None, store.KNOWN_KINDS)
     return app_fleet.timeline(u, store.devices(), rows, day, device[:64], today, now, badge=_badge(now))
+
+
+# ── FLEET_SOUNDS_20261217 ── (TD-265) the sounds feed: entries, positive / negative exits (no wings) and criticals since a
+# cursor (sounds.feed). Any signed-in account, viewer or admin, as the pages that show the same events. The website's ♪
+# asks with its session cookie, the app's Fleet page with its Bearer token. A GET that changes nothing: no CSRF.
+@app.get("/api/v1/sounds")
+def web_sounds(request: Request, after: str = "", t: str = ""):
+    if not _user(request):
+        return JSONResponse({"ok": False, "error": "not signed in"}, status_code=401)
+    return sounds.feed(after[:20], t[:30], time.time())
+
+
+@app.get("/api/v1/app/sounds")
+def app_sounds(request: Request, after: str = "", t: str = ""):
+    if not _app_user(request):
+        return _app_refused()
+    return sounds.feed(after[:20], t[:30], time.time())
 
 
 @app.get("/", response_class=HTMLResponse)

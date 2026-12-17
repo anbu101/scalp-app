@@ -10,6 +10,7 @@ import Analytics    from "./pages/Analytics";
 import PaperTrades  from "./pages/PaperTrades";
 import Backtest from "./pages/Backtest";
 import CryptoLab from "./pages/CryptoLab";   // ── CRYPTO_LAB ──
+import { FleetSoundsWatcher } from "./pages/FleetSounds";   // ── FLEET_SOUNDS_20261217 ── (TD-265) the Fleet Monitor's sounds, app-wide
 import Fleet from "./pages/Fleet";   // ── FLEET_IN_APP_20261216 ── (TD-260) the Fleet Monitor dashboard, admin licences only
 
 
@@ -203,6 +204,15 @@ function AdminOnlyFleet() {
   if (!loaded || !pv.ready) return null;
   if (!isAdminUi || !pv.isVisible("/fleet")) return <Dashboard />;
   return <Fleet />;
+}
+
+// ── FLEET_SOUNDS_20261217 ── (TD-265) the Fleet Monitor's alert sounds on every page: the same rule as the Fleet page
+// (admin licence, "Show Fleet" on); it stays quiet until the Fleet page is signed in.
+function AdminFleetSounds() {
+  const { loaded, isAdminUi } = useEntitlements();
+  const pv = usePageVisibility();
+  if (!loaded || !pv.ready || !isAdminUi || !pv.isVisible("/fleet")) return null;
+  return <FleetSoundsWatcher />;
 }
 
 function Navigation({ health }) {
@@ -480,6 +490,7 @@ export default function App() {
               <LicenseGate>
                 <SetupGate>   {/* ── SETUP_SCREEN_20261215 ── first-run Setup until it is finished */}
                 <KeyboardShortcuts />
+                <AdminFleetSounds />   {/* ── FLEET_SOUNDS_20261217 ── */}
                 <Navigation health={health} />
                 {isMobile && <MobileNotificationBell />}
                 <Routes>

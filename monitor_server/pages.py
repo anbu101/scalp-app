@@ -31,6 +31,7 @@ import debug_link       # ── DEBUG_LINK_20261215 ──
 import tg_commands      # ── TG_CHANNEL_20261215 ──
 import day_analytics    # ── FLEET_DAY_ANALYTICS_20261215 ──
 import known_causes     # ── DEBUG_LINK_20261215 ──
+import sounds           # ── FLEET_SOUNDS_20261217 ── (TD-265) the header's ♪: alert sounds
 
 ONLINE_S = 150          # market open: the app checks in every 5 s (v12.0.30+) / 60 s (older); 150 s of slack
 ONLINE_CLOSED_S = 420   # ── FLEET_RELAY_PER_MACHINE_20261127 ── (TD-116) market closed: every 300 s (+ slack)
@@ -358,6 +359,8 @@ def _ver(text: str) -> str:
 
 CSS += "".join(f".sr[data-sid={sid}]{{--ac:{ac}}}" for sid, ac in support_schema.ACCENT.items())   # SUPPORT_ONE2ONE_20261215 (DEF-172): the rail accents as stylesheet rules; an inline style="--ac:" is blocked by the CSP (style-src self)
 CSS += ".eqc{width:100%;height:auto;display:block}"   # ── FLEET_DAY_ANALYTICS_20261215 ── the Day summary equity curve
+CSS += sounds.WEB_CSS       # ── FLEET_SOUNDS_20261217 ── (TD-265) the ♪ button, its panel and what it played
+APP_JS += sounds.web_js()   # ── FLEET_SOUNDS_20261217 ── the player (added after APP_JS's %-formatting)
 CSS_VER = _ver(CSS)
 JS_VER = _ver(APP_JS)
 CSS_URL = f"/static/app.css?v={CSS_VER}"
@@ -375,7 +378,7 @@ def layout(title: str, body: str, user: Optional[Dict[str, Any]], active: str = 
     if partial:
         return body + marker
     nb = f'<span class="nb"{"" if badge else " hidden"}>{int(badge)}</span>'
-    nav = tabs = who = live_html = script = ""
+    nav = tabs = who = live_html = script = snd = ""
     if user:
         nav = '<nav class="nav">' + "".join(
             f'<a href="{h}"{" class=on" if h == active else ""}>{t}{nb if h == "/alerts" else ""}</a>' for h, t, _ in NAV) + "</nav>"
@@ -385,13 +388,14 @@ def layout(title: str, body: str, user: Optional[Dict[str, Any]], active: str = 
         who = (f'<form class="who" method="post" action="/logout"><input type="hidden" name="csrf" value="{e(user["csrf"])}">'
                f'<span>{e(user["username"])}</span><button>Log out</button></form>')
         script = f'<script src="{JS_URL}" defer></script>'
+        snd = sounds.panel_html()   # ── FLEET_SOUNDS_20261217 ── every signed-in page, viewer or admin
     if live:
         live_html = '<div class="live" id="live"><b></b><span>Live</span></div>'
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
             f'<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
             f'<meta name="theme-color" content="#0e0828"><title>{e(title)} · Fleet Monitor</title>'
             f'<link rel="stylesheet" href="{CSS_URL}">{script}</head><body>'
-            f'<header class="top"><a class="logo" href="/"><i></i>Fleet Monitor</a>{nav}{live_html}{who}</header>'
+            f'<header class="top"><a class="logo" href="/"><i></i>Fleet Monitor</a>{nav}{live_html}{snd}{who}</header>'
             f'<main{" data-live" if live else ""}>{body}{marker}</main>{tabs}</body></html>')
 
 

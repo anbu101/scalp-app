@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getApiBase } from "../api/base";
 import { colors, spacing, typography, alpha, pnlColor } from "../tokens";
+import { FleetSoundsButton } from "./FleetSounds";   // ── FLEET_SOUNDS_20261217 ── (TD-265) the header's ♪ Sounds
 
 /* ── formatting: the website's own (monitor_server/pages.py inr / num / hm / hms / dt / entry_when / ago) ── */
 export function inr(v, sign = true) {   // sign=false: pages.inr(v, False), "−" only (── FLEET_APP_DAY_20261216 ── chart labels)
@@ -275,6 +276,7 @@ export function Frame({ ctx, tab, username, fetchedAt, every, webPath, portal, i
           </div>
         </div>
         <div style={{ display: "flex", gap: spacing.sm }}>
+          <FleetSoundsButton />   {/* ── FLEET_SOUNDS_20261217 ── */}
           {portal && <button type="button" style={linkBtn} onClick={() => openExternal(portalLink(portal, webPath || "/"))}>Open in browser ↗</button>}
           <button type="button" style={linkBtn} disabled={ctx.signingOut} onClick={ctx.onSignOut}>Sign out</button>
         </div>

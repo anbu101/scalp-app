@@ -23,6 +23,9 @@
 #   support_post(act, …)    POST /api/v1/app/support/<key>/<ask | save>: only the website's own form fields; a change
 #                           carries a fresh 6-digit code the user types each time — passed on once, never stored,
 #                           never logged. The portal's refusal (a wrong code, a wrong value) comes back as its words
+# ── FLEET_SOUNDS_20261217 ── (TD-265) view("sounds", after=, t=): what the Fleet page's sounds play since a cursor
+#   (GET /api/v1/app/sounds); this machine's own events are taken out, since the app already beeps for its own trades
+#   and alerts (NotificationProvider)
 from __future__ import annotations
 
 import json
@@ -207,6 +210,7 @@ VIEWS = {
     # ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) the Day summary (a day, or a period with ?view= an analytics tab) and Health
     "day": ("/api/v1/app/day", {"day": str, "from": str, "to": str, "device": list, "view": str}),
     "health": ("/api/v1/app/health", {}),
+    "sounds": ("/api/v1/app/sounds", {"after": str, "t": str}),   # ── FLEET_SOUNDS_20261217 ── (TD-265)
 }
 CSV_TIMEOUT_S = 60.0   # the Trades CSV, and (FLEET_APP_DAY_20261216) an analytics tab, which reads up to a year of trade legs
 
@@ -268,7 +272,22 @@ def view(name: str, params: Optional[Dict[str, Any]] = None, now: Optional[float
                 "error": "unknown page"}
     slow = q.get("csv") == "1" or (name == "day" and q.get("view", "summary") != "summary")   # ── FLEET_APP_DAY_20261216 ──
     st, j = _call("GET", path, token=s["token"], params=q, timeout=CSV_TIMEOUT_S if slow else TIMEOUT_S)
-    return _answer(s, st, j, now)
+    out = _answer(s, st, j, now)
+    if name == "sounds" and out.get("ok"):   # ── FLEET_SOUNDS_20261217 ── not this machine's own (it beeps for them already)
+        own = _own_key()
+        items = (out.get("data") or {}).get("sounds")
+        if own and isinstance(items, list):
+            out["data"]["sounds"] = [x for x in items if not (isinstance(x, dict) and str(x.get("key") or "").upper() == own)]
+    return out
+
+
+def _own_key() -> str:
+    """── FLEET_SOUNDS_20261217 ── this app's licence key, as the Fleet Monitor knows the machine ("" when there is none)."""
+    try:
+        from app.license.license_client import KEY_FILE, _read_text
+        return (_read_text(KEY_FILE) or "").strip().upper()
+    except Exception:
+        return ""
 
 
 def ack(event_id: Any, note: str = "") -> Dict[str, Any]:
