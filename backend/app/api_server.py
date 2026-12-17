@@ -1094,12 +1094,33 @@ async def _run_heavy_startup():
         # ── SLIP_CAPTURE_20261029 ── fills of today's stamped orders (Kite only
         # returns TODAY's orders): 15:36 and 15:50, Mon–Fri. Lazy import, own ids.
         try:
-            from app.slippage.slip_store import slip_fill_job
-            for _hh, _mm in ((15, 36), (15, 50)):
-                scheduler.add_job(slip_fill_job, trigger="cron", day_of_week="mon-fri", hour=_hh, minute=_mm,
-                                  id=f"slip_fill_{_hh}{_mm}", replace_existing=True, timezone="Asia/Kolkata")
+            # ── TRUST_KEEP_20261217 ── (TD-275) every 5 min from 15:36 to 16:16 until the day is whole: final
+            # status of every stamped order + (admin licence) the broker's day book under slippage/raw/.
+            # If the trust module cannot load, the two runs of before.
+            try:
+                from app.trust.trust_keep import fill_job as _trust_fill_job, FILL_TIMES as _TRUST_FILL_TIMES
+                for _hh, _mm in _TRUST_FILL_TIMES:
+                    scheduler.add_job(_trust_fill_job, trigger="cron", day_of_week="mon-fri", hour=_hh, minute=_mm,
+                                      id=f"slip_fill_{_hh}{_mm:02d}", replace_existing=True, timezone="Asia/Kolkata",
+                                      max_instances=1, coalesce=True)
+            except Exception as _trust_fill_err:
+                write_audit_log(f"[SYSTEM] broker day book NOT scheduled ({_trust_fill_err!r}); slippage fills at 15:36 and 15:50")
+                from app.slippage.slip_store import slip_fill_job
+                for _hh, _mm in ((15, 36), (15, 50)):
+                    scheduler.add_job(slip_fill_job, trigger="cron", day_of_week="mon-fri", hour=_hh, minute=_mm,
+                                      id=f"slip_fill_{_hh}{_mm}", replace_existing=True, timezone="Asia/Kolkata")
         except Exception as _slip_err:
             write_audit_log(f"[SYSTEM] slippage fill job NOT scheduled: {_slip_err!r}")
+        # ── TRUST_KEEP_20261217 ── (TD-275) the day's settings of every licensed strategy into
+        # exports/trust_config.json (admin licence; also with the recorder off, as on a VPS). The first run of a
+        # trading day from 09:14 writes; :44 and the later hours only catch a late start.
+        try:
+            from app.trust.trust_keep import config_job as _trust_config_job
+            scheduler.add_job(_trust_config_job, trigger="cron", day_of_week="mon-fri", hour="9-15", minute="14,44",
+                              id="trust_config_capture", replace_existing=True, timezone="Asia/Kolkata",
+                              max_instances=1, coalesce=True)
+        except Exception as _trust_cfg_err:
+            write_audit_log(f"[SYSTEM] settings capture NOT scheduled: {_trust_cfg_err!r}")
         # ── ANGEL_SCRIP_SYNC_20261030 ── Angel One contract list: daily download
         # 08:30 (+08:50 retry) and a 09:05 pre-open check, Mon–Fri; a background
         # download at boot. All no-ops when no strategy is on Account 2.

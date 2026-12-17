@@ -1407,6 +1407,13 @@ def save_strategy_config(strategy_id: str, cfg: dict):
         record_config_change_async(strategy_id, cfg)
     except Exception:
         pass
+    # ── TRUST_KEEP_20261217 ── (TD-275) the same save is kept in exports/trust_config.json, which the nightly
+    # backup carries; the recorder is off on a VPS. Admin only, by hash, own short thread; cannot fail a save.
+    try:
+        from app.trust.trust_keep import record_change_async
+        record_change_async(strategy_id, cfg)
+    except Exception:
+        pass
 
 
 def deep_update(base: dict, incoming: dict):
