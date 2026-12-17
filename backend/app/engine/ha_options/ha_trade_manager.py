@@ -92,6 +92,11 @@ from app.db.paper_trades_repo import (
 )
 from app.engine.ha_options.ha_signal_engine import HASignalEngine
 from app.event_bus.inapp_events import record_alert
+from app.execution import broker_truth as _BT                      # ── HA_EXIT_FILL_20261217 ──
+from app.execution.exit_order_driver import (                      # ── HA_EXIT_FILL_20261217 ──
+    drive_exit_order,
+    DriveResult,
+)
 from app.api.telegram_api import (
     notify_trade_entry,
     notify_sl_exit,
@@ -119,6 +124,18 @@ _DEAD_ORDER_STATUSES = {"REJECTED", "CANCELLED", "LAPSED"}
 _EXIT_RETRY_COOLDOWN_S = 15
 _EXIT_MAX_ATTEMPTS     = 5
 
+# ── HA_EXIT_FILL_20261217 ── (DEF-208) an app exit SELL is driven to a settled
+# outcome by the shared driver (app.execution.exit_order_driver, as Timberwolf
+# and Velvet do): re-pegged toward the touch for _EXIT_CHASE_S, then cancelled
+# and read back. Only what FILLED is booked; a dead sell is a failed attempt (the
+# back-off above); a sell that cannot be confirmed filled or cancelled is kept on
+# the trade and no second sell goes while it can still fill. Before: HA waited
+# up to 60 s for a price and closed the trade at the LTP whatever the order did.
+_EXIT_CHASE_S       = 25
+_EXIT_REPEG_EVERY_S = 4
+_EXIT_POLL_S        = 1.0
+_EXIT_SETTLE_S      = 6.0
+
 
 # ──────────────────────────────────────────────────────────────────
 # Live trade record
@@ -130,6 +147,8 @@ class _LiveTrade:
         "entry_price", "sl_price", "tp_price",
         "entry_order_id", "fill_confirmed",
         "tp_gtt_id",
+        "exit_fills", "exit_working",       # ── HA_EXIT_FILL_20261217 ──
+        "short_since",
     )
 
     def __init__(self, trade_id, symbol, side, qty,
@@ -146,6 +165,14 @@ class _LiveTrade:
         self.entry_order_id = entry_order_id
         self.fill_confirmed = fill_confirmed
         self.tp_gtt_id      = tp_gtt_id     # broker-side TP backstop GTT id
+        # ── HA_EXIT_FILL_20261217 ── app exit sells: [(qty, avg price)] filled so
+        # far (a part fill keeps the rest open), and the id of a sell that could
+        # not be confirmed filled or cancelled (no second sell while it is set).
+        self.exit_fills     = []
+        self.exit_working   = None
+        # When the broker first showed fewer of HA's lots than it holds while
+        # another strategy holds (or is opening) the contract; None otherwise.
+        self.short_since    = None
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -230,6 +257,11 @@ class HATradeManager:
         self._arb_pending: bool = False
         self._arb_lock = threading.Lock()
         # ── GLOBAL_ARB_GATE END ───────────────────────────────────
+
+        # ── HA_EXIT_FILL_20261217 ── an exit sell left working is settled from the
+        # exit call (candle-close thread) and from the GTT reconcile loop: one at a
+        # time, so it is never booked twice.
+        self._exit_settle_lock = threading.Lock()
 
     def attach_engine(self, engine):
         """Wire the tick engine back-reference (for on_entry_dead rollback)."""
@@ -950,6 +982,8 @@ class HATradeManager:
         if self._mode() not in ("LIVE", "OFF"):
             return
 
+        self.settle_working_exits()     # ── HA_EXIT_FILL_20261217 ── (DEF-208)
+
         try:
             from app.db.trades_repo import get_open_trades_for_strategy
             open_rows = get_open_trades_for_strategy(self.strategy_id)
@@ -1022,7 +1056,35 @@ class HATradeManager:
             for p in positions
             if p.get("tradingsymbol") == symbol and p.get("quantity", 0) != 0
         )
-        if qty_open > 0:
+        own_flat = False
+        if qty_open > 0 and g is not None and str(g.get("status") or "").lower() == "triggered":
+            # ── HA_EXIT_FILL_20261217 ── (DEF-209) the broker nets every strategy on
+            # this account: when another strategy holds the contract too, HA's own
+            # flat is "nothing beyond the others' lots". Only with positive proof
+            # the GTT fired (status triggered, not merely gone from the list).
+            _others = self._others_lots(symbol)
+            if _others:
+                _net_q = sum(int(p.get("quantity") or 0) for p in positions
+                             if p.get("tradingsymbol") == symbol)
+                # The GTT's own order decides when the GTT names it: the ledger also
+                # counts another strategy's entry still in flight (OPEN_GUARD's
+                # claim), which the broker does not show yet. Without a named order
+                # (or not in today's book), the ledger rule.
+                _st = self._gtt_order_status(symbol, g)
+                own_flat = (_st == "COMPLETE") if _st else (_net_q - _others) <= 0
+                if own_flat:
+                    write_audit_log(
+                        f"[HA][GTT_RECON][OWN_FLAT] {symbol} gtt={gtt_id} net={_net_q} "
+                        f"other strategies {_others:+d} ({self._holders_txt(symbol)})"
+                        + (f", its order {_st}" if _st else "")
+                        + " — HA_V1's own lots are gone: booking its GTT exit"
+                    )
+                elif _st:
+                    write_audit_log(
+                        f"[HA][GTT_RECON][GTT_ORDER_NOT_DONE] {symbol} gtt={gtt_id} its order "
+                        f"is {_st} — HA_V1's lot may still be at the broker"
+                    )
+        if qty_open > 0 and not own_flat:
             # GTT gone but position still open — NOT a completed TP fill. Could be
             # a mid-cancel or a broker lag. Do not close.
             write_audit_log(
@@ -1085,6 +1147,29 @@ class HATradeManager:
             except Exception as e:
                 write_audit_log(f"[HA][GTT_RECON][NOTIFY_FAIL] {symbol} ERR={e}")
 
+    @staticmethod
+    def _gtt_order_ids(gtt):
+        """── HA_EXIT_FILL_20261217 ── the order ids a fired GTT names (its result)."""
+        return {
+            str(((o.get("result") or {}).get("order_result") or {}).get("order_id") or "")
+            for o in ((gtt or {}).get("orders") or [])
+        } - {""}
+
+    def _gtt_order_status(self, symbol, gtt):
+        """── HA_EXIT_FILL_20261217 ── status of the order a fired GTT placed
+        (COMPLETE, OPEN, REJECTED, …); None when it names none or the book does
+        not have it."""
+        try:
+            oids = self._gtt_order_ids(gtt)
+            if not oids:
+                return None
+            for o in self.executor.get_orders():
+                if str(o.get("order_id")) in oids:
+                    return str(o.get("status") or "").upper() or None
+        except Exception as e:
+            write_audit_log(f"[HA][GTT_RECON][GTT_ORDER_FAIL] {symbol} ERR={e}")
+        return None
+
     def _resolve_gtt_exit_price(self, symbol, gtt=None, tp_price=None):
         """
         Best real exit price for a GTT that fired, in order:
@@ -1094,6 +1179,19 @@ class HATradeManager:
           4. tp_price (the trigger — we know it fired at/around this)
         NEVER entry_price (that silently yields P&L = 0).
         """
+        # 0. ── HA_EXIT_FILL_20261217 ── the order the GTT itself placed (its result
+        # names it): on a contract another strategy trades too, the first SELL in
+        # the book may be that strategy's.
+        try:
+            _oids = self._gtt_order_ids(gtt)
+            if _oids:
+                for o in self.executor.get_orders():
+                    if (str(o.get("order_id")) in _oids and o.get("status") == "COMPLETE"
+                            and float(o.get("average_price") or 0) > 0):
+                        return float(o["average_price"])
+        except Exception as e:
+            write_audit_log(f"[HA][GTT_RECON][GTT_ORDER_FAIL] {symbol} ERR={e}")
+
         # 1. Completed SELL from the order book.
         try:
             for o in self.executor.get_orders():
@@ -1353,8 +1451,22 @@ class HATradeManager:
             # restart, a manual close, or GTT reconcile clears it.
             return
 
+        # ── HA_EXIT_FILL_20261217 ── (DEF-208) an earlier exit sell that could not
+        # be confirmed filled or cancelled may still be working at the broker:
+        # settle it first (at most once per cooldown) and never send a second
+        # sell while it can still fill.
+        if trade.exit_working:
+            if time.time() - self._exit_fail_at.get(side, 0.0) >= _EXIT_RETRY_COOLDOWN_S:
+                self._settle_working_exit(side, trade, reason)
+            return
+
         _now = time.time()
         _fails = self._exit_fail_count.get(side, 0)
+        # ── HA_EXIT_FILL_20261217 ── a shortfall being waited out (FLAT_GUARD,
+        # below) is looked at again once per cooldown, like a retry.
+        if (_fails == 0 and trade.short_since is not None
+                and _now - self._exit_fail_at.get(side, 0.0) < _EXIT_RETRY_COOLDOWN_S):
+            return
         if _fails > 0:
             # Within cooldown window → skip this attempt silently.
             if _now - self._exit_fail_at.get(side, 0.0) < _EXIT_RETRY_COOLDOWN_S:
@@ -1391,22 +1503,79 @@ class HATradeManager:
         # get_open_positions() is deliberately NOT used: it returns [] when
         # the session isn't ready, indistinguishable from genuinely flat.
         flat_confirmed = False
+        # ── HA_EXIT_FILL_20261217 ── what is left to sell (a part fill keeps the
+        # rest), and whether any of the broker's lots are HA's own (DEF-209).
+        sell_qty = self._exit_remaining(trade)
+        not_seen = None
+        _wait = None               # a shortfall still within the claim time (below)
+        _wait_first = False
         try:
             # ── HA_LIVE_ORDERS_20261217 ── the facade's strict positions read:
             # None = the book could not be read (never taken as flat).
             _net = self.executor.get_open_positions_or_none()
             if _net is None:
                 raise RuntimeError("positions book unreadable")
-            _qty_open = sum(
-                abs(int(p.get("quantity") or 0))
-                for p in _net
-                if p.get("tradingsymbol") == symbol
-            )
+            _mine = [p for p in _net if p.get("tradingsymbol") == symbol]
+            _qty_open = sum(abs(int(p.get("quantity") or 0)) for p in _mine)
+            # ── HA_EXIT_FILL_20261217 ── (DEF-209) the broker nets every strategy on
+            # this account into one position: HA's own lots are what is left beyond
+            # the other strategies' (broker_truth's ledger: their registered views
+            # and the open rows of the rest). The whole quantity hid HA's own flat
+            # (its TP GTT filled) when another strategy held the contract, and the
+            # sell then closed THAT strategy's lots.
+            _net_q = sum(int(p.get("quantity") or 0) for p in _mine)
+            _others = self._others_lots(symbol)
+            if _others is None:
+                write_audit_log(
+                    f"[HA][LIVE][FLAT_GUARD][OTHERS_UNKNOWN] {symbol} net={_net_q} — other "
+                    f"strategies' lots cannot be read; the whole quantity decides (as before)"
+                )
+            # HA only ever buys: its own lots are never more than the account is
+            # long. (A view may over-report a leg mid-exit: another strategy's
+            # short the broker no longer has must not make HA sell short.)
+            _own = None if _others is None else min(_net_q - _others, _net_q)
+            # ── HA_EXIT_FILL_20261217 ── (OPEN_GUARD_20261217) the ledger counts
+            # another strategy's entry from the moment it is sent (its claim, for up
+            # to CLAIM_TTL_S), before the broker shows those lots. So when the
+            # broker shows none of HA's lots beyond the other strategies', on a
+            # contract another strategy holds or is opening, it may be that entry
+            # still in flight: no count (no halt, no page) until it has lasted that
+            # long. Nothing is sold either way; lots the broker does show beyond the
+            # others' are sold at once (an EOD exit gets no later call).
+            _claim_s = float(getattr(_BT, "CLAIM_TTL_S", 0.0) or 0.0)
+            _short = (_qty_open > 0 and _own is not None and _own <= 0
+                      and (_others or 0) > 0)
+            if not _short:
+                trade.short_since = None
+            elif _claim_s > 0:
+                if trade.short_since is None:
+                    trade.short_since = time.time()
+                    _wait_first = True
+                if time.time() - trade.short_since < _claim_s:
+                    _wait = (f"broker net {_net_q}, other strategies {_others:+d} "
+                             f"({self._holders_txt(symbol)})")
             if _qty_open == 0:
                 flat_confirmed = True
                 write_audit_log(
                     f"[HA][LIVE][FLAT_GUARD] {symbol} reason={reason} — "
                     f"broker position already FLAT; suppressing app exit sell"
+                )
+            elif _wait:
+                not_seen = _wait
+            elif _own is not None and _own <= 0:
+                not_seen = (f"broker net {_net_q}, other strategies {_others:+d}"
+                            + (f" ({self._holders_txt(symbol)})" if _others else ""))
+            elif _own is not None and _own < sell_qty:
+                write_audit_log(
+                    f"[HA][LIVE][FLAT_GUARD][OWN_LOTS] {symbol} reason={reason} — the broker "
+                    f"shows {_own} of HA_V1's {sell_qty} (net {_net_q}, other strategies "
+                    f"{_others:+d}); selling {_own} only"
+                )
+                sell_qty = _own
+            elif _others:
+                write_audit_log(
+                    f"[HA][LIVE][FLAT_GUARD][SHARED] {symbol} net={_net_q} other strategies "
+                    f"{_others:+d} ({self._holders_txt(symbol)}) — selling HA_V1's own {sell_qty}"
                 )
         except Exception as e:
             write_audit_log(
@@ -1449,6 +1618,8 @@ class HATradeManager:
             exit_price = self._resolve_gtt_exit_price(
                 symbol, gtt=None, tp_price=trade.tp_price
             )
+            if trade.exit_fills:        # ── HA_EXIT_FILL_20261217 ── part sold by the app
+                exit_price = self._exit_vwap(trade, rest_px=exit_price)
             try:
                 close_trade(
                     trade_id=trade_id,
@@ -1500,6 +1671,82 @@ class HATradeManager:
                 })
             except Exception as e:
                 write_audit_log(f"[HA][TELEGRAM][EXIT_FAIL] {e}")
+            return
+
+        if not_seen is not None:
+            # ── HA_EXIT_FILL_20261217 ── (DEF-209) the broker shows none of HA_V1's
+            # own lots: what it holds belongs to another strategy (or the account
+            # is short). Never sell it. A TP GTT that fired is booked by the
+            # reconcile; anything else stays open, alerted, and is retried with
+            # the exit back-off (halted after _EXIT_MAX_ATTEMPTS).
+            try:
+                self.reconcile_gtt_exits()
+            except Exception as e:
+                write_audit_log(f"[HA][LIVE][FLAT_GUARD][RECON_ERR] {symbol} ERR={e}")
+            trade = self._live.get(side)
+            if trade is None or trade.trade_id != trade_id:
+                return  # the reconcile booked HA's GTT exit — done
+            if _wait:
+                # Another strategy's entry may still be in flight: wait it out
+                # (no sell, no count), looked at again once per cooldown.
+                self._exit_fail_at[side] = time.time()
+                _claim_s = int(float(getattr(_BT, "CLAIM_TTL_S", 0.0) or 0.0))
+                write_audit_log(
+                    f"[HA][LIVE][FLAT_GUARD][WAIT_OTHERS] {symbol} reason={reason} — "
+                    f"{not_seen}: none of HA_V1's {sell_qty} beyond the other strategies' "
+                    f"lots, and one may be opening the contract; no sell, not counted for up "
+                    f"to {_claim_s}s (an entry in flight), looked at again in "
+                    f"{_EXIT_RETRY_COOLDOWN_S}s"
+                )
+                if _wait_first:
+                    _g = getattr(trade, "tp_gtt_id", None)
+                    record_alert(
+                        code="RECONCILE_NEEDED",
+                        message=(
+                            f"{symbol} ({side}): HA_V1 {reason} exit: the broker shows none "
+                            f"of HA_V1's {sell_qty} beyond the other strategies' lots "
+                            f"({not_seen}), and another strategy's entry on this contract may "
+                            f"still be in flight. No sell for now: it could close that "
+                            f"strategy's lots. The app looks again on each exit check (every "
+                            f"{_EXIT_RETRY_COOLDOWN_S} s at most) and sells HA_V1's lots once "
+                            f"the broker shows them; if it still does not after {_claim_s} s, "
+                            f"it counts the tries and stops after {_EXIT_MAX_ATTEMPTS}. Check "
+                            f"the position in Kite."
+                            + (f" If HA_V1's lot was closed by hand, delete its TP GTT {_g} "
+                               f"there." if _g else "")
+                        ),
+                        severity="warning",
+                        strategy_id=self.strategy_id,
+                        symbol=symbol,
+                        mode="live",
+                    )
+                return
+            write_audit_log(
+                f"[HA][LIVE][FLAT_GUARD][OWN_LOTS_NOT_SEEN] {symbol} reason={reason} — "
+                f"{not_seen}: none of HA_V1's {sell_qty} at the broker; no sell (it would "
+                f"close another strategy's lots or go short)"
+            )
+            if not self._exit_fail_count.get(side):
+                _g = getattr(trade, "tp_gtt_id", None)
+                record_alert(
+                    code="RECONCILE_NEEDED",
+                    message=(
+                        f"{symbol} ({side}): HA_V1 {reason} exit: the broker does not "
+                        f"show HA_V1's {sell_qty} ({not_seen}). No sell placed: it would "
+                        f"close another strategy's lots or go short. The trade stays open "
+                        f"in the app; the app checks again every {_EXIT_RETRY_COOLDOWN_S} s "
+                        f"and stops after {_EXIT_MAX_ATTEMPTS} tries. Check the position "
+                        f"in Kite."
+                        + (f" Its TP GTT {_g} is still armed: delete it in Kite if HA_V1's "
+                           f"lot is closed." if _g else "")
+                    ),
+                    severity="warning",
+                    strategy_id=self.strategy_id,
+                    symbol=symbol,
+                    mode="live",
+                )
+            self._exit_sell_failed(side, symbol, reason,
+                                   RuntimeError(f"HA_V1's lots not at the broker: {not_seen}"))
             return
         # ── FLAT_GUARD END ────────────────────────────────────────
 
@@ -1569,71 +1816,278 @@ class HATradeManager:
         try:
             # ── HA_LIVE_ORDERS_20261217 ── the facade's public exit, with HA's own
             # limit; the executor sends it LIMIT, NRML, on NFO, tagged (ORDER_ONCE).
-            exit_order_id = self.executor.place_market_sell(symbol=symbol, qty=qty,
+            # ── HA_EXIT_FILL_20261217 ── sell_qty: HA's own lots still to sell.
+            exit_order_id = self.executor.place_market_sell(symbol=symbol, qty=sell_qty,
                                                             price=limit_price)
+            if not exit_order_id or str(exit_order_id) == "None":
+                raise RuntimeError("the broker returned no order id")
             write_audit_log(
                 f"[HA][LIVE][SELL_PLACED] {symbol} "
                 f"reason={reason} limit={limit_price:.2f} order={exit_order_id}"
+                + (f" qty={sell_qty} of {qty}" if sell_qty != qty else "")
             )
         except Exception as e:
-            # ── EXIT_SELL_BACKOFF (failure) BEGIN ─────────────────
-            self._exit_fail_count[side] = self._exit_fail_count.get(side, 0) + 1
-            self._exit_fail_at[side]    = time.time()
-            attempts = self._exit_fail_count[side]
+            # ── EXIT_SELL_BACKOFF (failure) ── ── HA_EXIT_FILL_20261217 ── counted
+            # in _exit_sell_failed (the same log, halt, alert and page as before).
+            # Don't clear state — bounded retry on next tick/candle after cooldown.
+            self._exit_sell_failed(side, symbol, reason, e)
+            return
+
+        # ── HA_EXIT_FILL_20261217 ── (DEF-208) the broker's answer decides: the sell
+        # is driven to a settled outcome (re-pegged toward the touch, then cancelled
+        # and read back) and only what FILLED is booked. Before: a 60 s wait for a
+        # price, then the trade was closed at the LTP whatever the order did.
+        r = drive_exit_order(
+            self.executor, exit_order_id, symbol=symbol, side="SELL",
+            chase_s=_EXIT_CHASE_S, repeg_every_s=_EXIT_REPEG_EVERY_S,
+            poll_s=_EXIT_POLL_S, settle_s=_EXIT_SETTLE_S,
+            log=write_audit_log, sleep=time.sleep, clock=time.time,
+            start_px=limit_price,
+        )
+        self._take_exit_result(side, trade, reason, r, sell_qty, ltp)
+
+    # ── HA_EXIT_FILL_20261217 BEGIN ── (DEF-208, DEF-209) the live exit's helpers
+    @staticmethod
+    def _exit_remaining(trade) -> int:
+        """HA's quantity no app exit sell has filled yet (a part fill keeps the rest)."""
+        return int(trade.qty) - sum(int(q) for q, _ in (trade.exit_fills or []))
+
+    @staticmethod
+    def _exit_vwap(trade, rest_px=None):
+        """Average price of the exit fills so far, the rest (if any) at rest_px."""
+        fills = list(trade.exit_fills or [])
+        rest = int(trade.qty) - sum(int(q) for q, _ in fills)
+        if rest > 0 and rest_px:
+            fills.append((rest, float(rest_px)))
+        n = sum(int(q) for q, _ in fills)
+        if n <= 0:
+            return rest_px
+        return round(sum(int(q) * float(p) for q, p in fills) / n, 2)
+
+    def _others_lots(self, symbol):
+        """Signed quantity the OTHER strategies on this account hold on `symbol`
+        (broker_truth's ledger); None = it cannot be known."""
+        try:
+            return _BT.LEDGER.others(symbol, self.strategy_id)
+        except Exception as e:
+            write_audit_log(f"[HA][LIVE][LEDGER_ERR] {symbol} ERR={e}")
+            return None
+
+    def _holders_txt(self, symbol) -> str:
+        try:
+            h = _BT.LEDGER.holders(symbol, self.strategy_id) or {}
+        except Exception:
+            h = {}
+        return ", ".join(f"{k} {int(v):+d}" for k, v in sorted(h.items())) or "none"
+
+    def _exit_sell_failed(self, side, symbol, reason, err):
+        """EXIT_SELL_BACKOFF (failure): count a failed exit try; after
+        _EXIT_MAX_ATTEMPTS in a row HALT that side, alert and page."""
+        self._exit_fail_count[side] = self._exit_fail_count.get(side, 0) + 1
+        self._exit_fail_at[side]    = time.time()
+        attempts = self._exit_fail_count[side]
+        write_audit_log(
+            f"[HA][LIVE][EXIT_SELL_FAIL] {symbol} reason={reason} "
+            f"attempt={attempts}/{_EXIT_MAX_ATTEMPTS} ERR={repr(err)}"
+        )
+        if attempts >= _EXIT_MAX_ATTEMPTS:
+            # Give up on the app-side sell for this side. Do NOT clear _live
+            # (the position may truly be open and still needs GTT/manual
+            # exit) but STOP reselling. Alert loudly. GTT reconcile or a
+            # restart clears the halt.
+            self._exit_halted.add(side)
             write_audit_log(
-                f"[HA][LIVE][EXIT_SELL_FAIL] {symbol} reason={reason} "
-                f"attempt={attempts}/{_EXIT_MAX_ATTEMPTS} ERR={repr(e)}"
+                f"[HA][LIVE][EXIT_SELL_HALTED] {symbol} side={side} — "
+                f"{attempts} consecutive failures; app-side exit DISABLED for "
+                f"this side. Check broker/relay/IP; GTT or manual exit required."
             )
-            if attempts >= _EXIT_MAX_ATTEMPTS:
-                # Give up on the app-side sell for this side. Do NOT clear _live
-                # (the position may truly be open and still needs GTT/manual
-                # exit) but STOP reselling. Alert loudly. GTT reconcile or a
-                # restart clears the halt.
-                self._exit_halted.add(side)
-                write_audit_log(
-                    f"[HA][LIVE][EXIT_SELL_HALTED] {symbol} side={side} — "
-                    f"{attempts} consecutive failures; app-side exit DISABLED for "
-                    f"this side. Check broker/relay/IP; GTT or manual exit required."
-                )
+            record_alert(
+                code="RECONCILE_NEEDED",
+                message=(
+                    f"{symbol} ({side}): HA_V1 {reason} exit sell failed "
+                    f"{attempts}x and is now HALTED. Last error: {err}. If the "
+                    f"position is still open, exit via Kite manually — the app "
+                    f"will not keep retrying."
+                ),
+                severity="error",
+                strategy_id=self.strategy_id,
+                symbol=symbol,
+                mode="live",
+            )
+            try:
+                from app.api.telegram_api import notify_critical
+                notify_critical({
+                    "message": (
+                        f"HA_V1 {reason} exit for {symbol} FAILED {attempts}x "
+                        f"and is HALTED (no more auto-resells). "
+                        f"Last error: {err}. Check the position in Kite."
+                    ),
+                    "severity": "error",
+                })
+            except Exception:
+                pass
+        return attempts
+
+    def _take_exit_result(self, side, trade, reason, r, ordered, fallback_px):
+        """Act on a settled exit sell (a DriveResult): book only what filled."""
+        symbol = trade.symbol
+        oid = r.order_id
+        if r.outcome == "UNRESOLVED":
+            # Neither filled nor cancelled, as far as the broker could say: it may
+            # still fill. Keep it on the trade and send no second sell while it can.
+            looks = int((trade.exit_working or {}).get("looks") or 0) + 1
+            trade.exit_working = {"oid": oid, "qty": int(ordered), "reason": reason,
+                                  "px": float(fallback_px or 0.0), "looks": looks}
+            self._exit_fail_at[side] = time.time()
+            write_audit_log(
+                f"[HA][LIVE][EXIT_UNRESOLVED] {symbol} reason={reason} order={oid} "
+                f"status={r.status} filled={r.filled_qty} look={looks} — not booked; no new "
+                f"sell while it may still fill (checked again every {_EXIT_RETRY_COOLDOWN_S}s)"
+            )
+            if looks == 1:
                 record_alert(
                     code="RECONCILE_NEEDED",
                     message=(
-                        f"{symbol} ({side}): HA_V1 {reason} exit sell failed "
-                        f"{attempts}x and is now HALTED. Last error: {e}. If the "
-                        f"position is still open, exit via Kite manually — the app "
-                        f"will not keep retrying."
+                        f"{symbol} ({side}): HA_V1 {reason} exit sell {oid} could not be "
+                        f"confirmed filled or cancelled (status {r.status or 'unknown'}). "
+                        f"It may still be working at the broker, so the trade stays open "
+                        f"in the app and no second sell is sent; the app checks the order "
+                        f"again every {_EXIT_RETRY_COOLDOWN_S} s. Check it in Kite."
                     ),
                     severity="error",
                     strategy_id=self.strategy_id,
                     symbol=symbol,
                     mode="live",
                 )
+            elif looks == 2:
+                # Paged only once a second look, a cooldown later, still cannot settle
+                # it (CL-06: never on the first look at an order that may be working).
                 try:
                     from app.api.telegram_api import notify_critical
                     notify_critical({
                         "message": (
-                            f"HA_V1 {reason} exit for {symbol} FAILED {attempts}x "
-                            f"and is HALTED (no more auto-resells). "
-                            f"Last error: {e}. Check the position in Kite."
+                            f"HA_V1 {reason} exit sell {oid} for {symbol} is still "
+                            f"UNCONFIRMED after {looks} looks (status {r.status or 'unknown'}): "
+                            f"the broker takes no cancel and it may still fill. The trade "
+                            f"stays open; check the order in Kite."
                         ),
                         "severity": "error",
                     })
                 except Exception:
                     pass
-            # Don't clear state — bounded retry on next tick/candle after cooldown.
             return
-            # ── EXIT_SELL_BACKOFF (failure) END ───────────────────
 
-        # Get actual fill price (wait up to 60s)
-        exit_price = ltp
-        deadline = time.time() + 60
-        while time.time() < deadline:
-            ap = self.executor.get_last_avg_price(exit_order_id)
-            if ap and ap > 0:
-                exit_price = ap
-                break
-            time.sleep(1)
+        trade.exit_working = None
+        filled = int(r.filled_qty or 0)
+        if r.outcome == "FILLED" and filled <= 0:
+            filled = int(ordered)              # COMPLETE with no quantity given: all of it
+        if filled > 0:
+            px = float(r.avg_price or 0.0)
+            if px <= 0:
+                try:
+                    px = float(self.executor.get_last_avg_price(oid) or 0.0)
+                except Exception:
+                    px = 0.0
+            trade.exit_fills.append((filled, px if px > 0 else float(fallback_px or 0.0)))
+        if r.outcome == "FILLED" or self._exit_remaining(trade) <= 0:
+            self._book_live_exit(side, trade, reason, oid, fallback_px)
+            return
 
+        # DEAD: rejected / cancelled / lapsed with HA's lots (or some) still open.
+        left = self._exit_remaining(trade)
+        if filled > 0:
+            write_audit_log(
+                f"[HA][LIVE][EXIT_PART] {symbol} reason={reason} order={oid} filled "
+                f"{filled} of {ordered} ({r.status}) — {left} left open; not booked yet"
+            )
+            record_alert(
+                code="RECONCILE_NEEDED",
+                message=(
+                    f"{symbol} ({side}): HA_V1 {reason} exit sold {filled} of {ordered} "
+                    f"(order {oid} {r.status}). {left} stay open: the app sells them on "
+                    f"its next try and books the trade once they are sold."
+                ),
+                severity="warning",
+                strategy_id=self.strategy_id,
+                symbol=symbol,
+                mode="live",
+            )
+        elif not self._exit_fail_count.get(side):
+            # The first in a row: before, such a sell was booked as closed anyway.
+            record_alert(
+                code="RECONCILE_NEEDED",
+                message=(
+                    f"{symbol} ({side}): HA_V1 {reason} exit sell {oid} ended {r.status} "
+                    f"with nothing filled" + (f" ({r.message})" if r.message else "")
+                    + f". The trade stays open in the app and at the broker; the next exit "
+                    f"check (SL candle, EOD or MTM square-off) sells again, "
+                    f"{_EXIT_RETRY_COOLDOWN_S} s at the earliest. Check the position in Kite."
+                ),
+                severity="warning",
+                strategy_id=self.strategy_id,
+                symbol=symbol,
+                mode="live",
+            )
+        self._exit_sell_failed(side, symbol, reason, RuntimeError(
+            f"order {oid} {r.status}" + (f": {r.message}" if r.message else "")
+            + f" (filled {filled} of {ordered})"))
+
+    def _settle_working_exit(self, side, trade, reason=None):
+        """Read an exit sell left UNRESOLVED again; cancel it if it still rests."""
+        if not self._exit_settle_lock.acquire(blocking=False):
+            return                      # the other thread is settling it right now
+        try:
+            if trade.exit_working and self._live.get(side) is trade:
+                self._settle_working_exit_locked(side, trade, reason)
+        finally:
+            self._exit_settle_lock.release()
+
+    def _settle_working_exit_locked(self, side, trade, reason=None):
+        w = trade.exit_working or {}
+        oid = w.get("oid")
+        reason = w.get("reason") or reason
+        info = {}
+        try:
+            info = self.executor.get_order_fill(oid) or {}
+        except Exception as e:
+            write_audit_log(f"[HA][LIVE][EXIT_SETTLE_READ_FAIL] {trade.symbol} order={oid} ERR={e}")
+        status = str(info.get("status") or "").upper()
+        if status == "COMPLETE" or status in _DEAD_ORDER_STATUSES:
+            r = DriveResult("FILLED" if status == "COMPLETE" else "DEAD", str(oid),
+                            float(info.get("avg_price") or 0.0),
+                            int(info.get("filled_qty") or 0), status,
+                            str(info.get("status_message") or ""))
+        else:
+            r = drive_exit_order(
+                self.executor, oid, symbol=trade.symbol, side="SELL", chase_s=0,
+                poll_s=_EXIT_POLL_S, settle_s=_EXIT_SETTLE_S, repeg=False,
+                log=write_audit_log, sleep=time.sleep, clock=time.time,
+            )
+        write_audit_log(
+            f"[HA][LIVE][EXIT_SETTLE] {trade.symbol} order={oid} → {r.outcome} "
+            f"status={r.status} filled={r.filled_qty}"
+        )
+        self._take_exit_result(side, trade, reason, r, int(w.get("qty") or trade.qty),
+                               w.get("px"))
+
+    def settle_working_exits(self):
+        """Exit sells left working are read again here too (the GTT reconcile
+        loop), so a late fill is booked even when no SL candle or EOD comes."""
+        for side, trade in list(self._live.items()):
+            if not getattr(trade, "exit_working", None) or side in self._exit_halted:
+                continue
+            if time.time() - self._exit_fail_at.get(side, 0.0) < _EXIT_RETRY_COOLDOWN_S:
+                continue
+            try:
+                self._settle_working_exit(side, trade)
+            except Exception as e:
+                write_audit_log(f"[HA][LIVE][EXIT_SETTLE_ERR] {trade.symbol} ERR={e}")
+
+    def _book_live_exit(self, side, trade, reason, exit_order_id, fallback_px=None):
+        """Close the trade on what the app's exit sells filled (their average)."""
+        symbol, qty, trade_id = trade.symbol, trade.qty, trade.trade_id
+        exit_price = self._exit_vwap(trade) or fallback_px or trade.entry_price
+        sold = sum(int(q) for q, _ in trade.exit_fills)
         try:
             close_trade(
                 trade_id=trade_id,
@@ -1644,7 +2098,8 @@ class HATradeManager:
         except Exception as e:
             write_audit_log(f"[HA][LIVE][DB_CLOSE_FAIL] {e}")
 
-        del self._live[side]
+        if self._live.get(side) is trade:
+            del self._live[side]
         # ── EXIT_SELL_BACKOFF (success reset) ──
         self._exit_fail_count.pop(side, None)
         self._exit_fail_at.pop(side, None)
@@ -1658,7 +2113,23 @@ class HATradeManager:
         write_audit_log(
             f"[HA][LIVE][EXIT_OK] {symbol} side={side} "
             f"reason={reason} fill={exit_price:.2f}"
+            + (f" sold={sold} of {qty}" if sold != qty else "")
         )
+        if sold < qty:
+            record_alert(
+                code="RECONCILE_NEEDED",
+                message=(
+                    f"{symbol} ({side}): HA_V1 {reason} exit: the app sold {sold} of "
+                    f"{qty}; the broker did not show the rest as HA_V1's (other "
+                    f"strategies on the contract: {self._holders_txt(symbol)}). Trade "
+                    f"closed at {exit_price} on what was sold. Check the position and "
+                    f"the P&L in Kite."
+                ),
+                severity="warning",
+                strategy_id=self.strategy_id,
+                symbol=symbol,
+                mode="live",
+            )
 
         try:
             pnl = (exit_price - trade.entry_price) * qty
@@ -1679,6 +2150,7 @@ class HATradeManager:
                 notify_manual_exit(payload)
         except Exception as e:
             write_audit_log(f"[HA][TELEGRAM][EXIT_FAIL] {e}")
+    # ── HA_EXIT_FILL_20261217 END ──
 
     # ── PAPER force-exit (used by EOD / MTM square-off) ───────────
 
