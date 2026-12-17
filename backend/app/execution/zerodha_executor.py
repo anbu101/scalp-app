@@ -126,6 +126,22 @@ def _order_timed(fn):
 # ── ORDER_LATENCY_20261111 END ───────────────────────────────────────
 
 
+# ── HA_LIVE_ORDERS_20261217 ── a caller's own LIMIT price (place_buy /
+# place_market_sell price=; HA_V1 sends LTP × 1.03 for its buy, × 0.97 for its
+# exit). Put on the NFO tick 0.05; anything not a number above zero is refused
+# before an order is sent. None = no price given: the LTP ± 1 % limit as before.
+def _caller_limit(price, symbol: str, code: str) -> Optional[float]:
+    if price is None:
+        return None
+    try:
+        p = round(round(float(price) / 0.05) * 0.05, 2)
+    except (TypeError, ValueError, OverflowError):
+        p = float("nan")
+    if not 0 < p < float("inf"):
+        raise RuntimeError(f"{code} price={price} SYMBOL={symbol}")
+    return p
+
+
 # --------------------------------------------------
 # RELAY CONFIG
 # --------------------------------------------------
@@ -1119,11 +1135,12 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         return oid
 
     @_order_timed   # ── ORDER_LATENCY_20261111 ──
-    def place_buy(self, symbol: str, token: int, qty: int):
+    def place_buy(self, symbol: str, token: int, qty: int, price: Optional[float] = None):
         self._ensure_trading_enabled()
 
         if qty <= 0 or qty > MAX_QTY_PER_ORDER:
             raise RuntimeError(f"INVALID_QTY qty={qty} SYMBOL={symbol}")
+        caller_limit = _caller_limit(price, symbol, "INVALID_PRICE")   # ── HA_LIVE_ORDERS_20261217 ──
 
         kite = self._kite()
         if not kite:
@@ -1133,15 +1150,20 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         if qty % lot_size != 0:
             raise RuntimeError(f"INVALID_QTY qty={qty} lot_size={lot_size} SYMBOL={symbol}")
 
-        ltp = LTPStore.get(symbol)
-        if not ltp or ltp <= 0:
-            # ── ORDER_LTP_RETRY_20260911 ── was a silent one-shot REST call
-            ltp = self._resolve_ltp(symbol)
+        if caller_limit is None:
+            ltp = LTPStore.get(symbol)
+            if not ltp or ltp <= 0:
+                # ── ORDER_LTP_RETRY_20260911 ── was a silent one-shot REST call
+                ltp = self._resolve_ltp(symbol)
 
-        if not ltp or ltp <= 0:
-            raise RuntimeError(f"LTP unavailable for {symbol}")
+            if not ltp or ltp <= 0:
+                raise RuntimeError(f"LTP unavailable for {symbol}")
 
-        limit_price  = self._protected_limit_price(ltp, "BUY")
+            limit_price  = self._protected_limit_price(ltp, "BUY")
+            px_note = f"ltp={ltp}"
+        else:
+            # ── HA_LIVE_ORDERS_20261217 ── the caller priced it: no LTP read
+            limit_price, px_note = caller_limit, f"caller_limit={price}"
         order_params = dict(
             variety=kite.VARIETY_REGULAR,
             exchange=_fo_exchange(symbol),   # ── LVB_V1_20261023 ── ("NFO" for every NSE symbol)
@@ -1153,7 +1175,7 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
             product=kite.PRODUCT_NRML,
         )
 
-        write_audit_log(f"[ZERODHA-BUY] {symbol} qty={qty} ltp={ltp} limit={limit_price}")
+        write_audit_log(f"[ZERODHA-BUY] {symbol} qty={qty} {px_note} limit={limit_price}")
 
         order_id = self._relay_call(
             relay_fn=lambda r: r.place_order(**order_params),
@@ -2160,12 +2182,15 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
     # ── TMA_GTT_RACE_20260814 END ───────────────────────────────────────
 
     @_order_timed   # ── ORDER_LATENCY_20261111 ──
-    def place_market_sell(self, symbol: str, qty: int) -> str:
-        """EOD square-off for LONG positions (BB/HA). Uses REST LTP primary."""
+    def place_market_sell(self, symbol: str, qty: int, price: Optional[float] = None) -> str:
+        """EOD square-off for LONG positions (BB/HA). Uses REST LTP primary.
+        price (HA_LIVE_ORDERS_20261217): the caller's own LIMIT, sent as is on
+        the tick (HA_V1: its LTP × 0.97); None = LTP × 0.99 as before."""
         self._ensure_trading_enabled()
 
         if qty <= 0:
             raise RuntimeError(f"INVALID_QTY_FOR_SELL SYMBOL={symbol} QTY={qty}")
+        caller_limit = _caller_limit(price, symbol, "INVALID_PRICE_FOR_SELL")   # ── HA_LIVE_ORDERS_20261217 ──
 
         kite = self._kite()
         if not kite:
@@ -2177,12 +2202,17 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                 f"SELL_INVALID_QTY qty={qty} lot_size={lot_size} SYMBOL={symbol}"
             )
 
-        ltp = self._exit_ltp(symbol, attempts=1)   # ── EXIT_PRICE_FAST_20261115 ── tick, else REST once, else LTPStore
+        if caller_limit is None:
+            ltp = self._exit_ltp(symbol, attempts=1)   # ── EXIT_PRICE_FAST_20261115 ── tick, else REST once, else LTPStore
 
-        if not ltp or ltp <= 0:
-            raise RuntimeError(f"LTP unavailable for {symbol}")
+            if not ltp or ltp <= 0:
+                raise RuntimeError(f"LTP unavailable for {symbol}")
 
-        limit_price  = self._protected_limit_price(ltp, "SELL")
+            limit_price  = self._protected_limit_price(ltp, "SELL")
+            px_note = f"ltp={ltp}"
+        else:
+            # ── HA_LIVE_ORDERS_20261217 ── the caller priced it: no LTP read
+            limit_price, px_note = caller_limit, f"caller_limit={price}"
         order_params = dict(
             variety=kite.VARIETY_REGULAR,
             exchange=_fo_exchange(symbol),   # ── LVB_V1_20261023 ── ("NFO" for every NSE symbol)
@@ -2194,7 +2224,7 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
             product=kite.PRODUCT_NRML,
         )
 
-        write_audit_log(f"[ZERODHA-SELL] {symbol} qty={qty} ltp={ltp} limit={limit_price}")
+        write_audit_log(f"[ZERODHA-SELL] {symbol} qty={qty} {px_note} limit={limit_price}")
 
         order_id = self._relay_call(
             relay_fn=lambda r: r.place_order(**order_params),

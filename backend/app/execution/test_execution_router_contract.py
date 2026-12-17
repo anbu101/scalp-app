@@ -29,11 +29,12 @@ EXEC_NAMES = {"executor", "_executor", "ex"}
 # strategy's live behaviour (e.g. HA_V1 live entries would START placing
 # orders), so each needs its owner's decision + a paper run first.
 KNOWN_GAPS = {
-    # HA_V1 builds raw Kite orders through executor internals. Under the
-    # router broker_manager is absent → every HA live entry is refused as
-    # "trade session not ready"; exits via _relay_call raise.
-    "broker_manager": "HA_V1 / BB / risk_mtm_guard — see FIXES doc",
-    "_relay_call": "HA_V1 live buy/sell",
+    # ── HA_LIVE_ORDERS_20261217 ── HA_V1 no longer reaches executor internals
+    # (its buy / exit go through place_buy / place_market_sell, its prices
+    # through resolve_ltp): "_relay_call" left this list, so any new
+    # executor._relay_call in strategy code fails here. The two LTP fallbacks
+    # below still read broker_manager (absent under the router → skipped).
+    "broker_manager": "BB_V1 / risk_mtm_guard LTP fallbacks — see FIXES doc",
     # get_gtts_or_none: forwarded since GTT_VERIFY_STRICT_20261112 (IC premarket probe + closing sweep, HA reconcile)
     # BB GTTMonitor reads executor._kite() → raises under the router →
     # logged as FETCH_FAIL every sweep: BB GTT fills are never detected.

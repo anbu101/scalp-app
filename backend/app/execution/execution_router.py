@@ -46,8 +46,14 @@ class ExecutionRouter(BaseOrderExecutor):
     # BUY
     # --------------------------------------------------
 
-    def place_buy(self, symbol, token, qty):
-        return _noted(self._executor.place_buy(symbol, token, qty))
+    def place_buy(self, symbol, token, qty, price=None):
+        # ── HA_LIVE_ORDERS_20261217 ── price: the caller's own LIMIT (HA_V1: its
+        # LTP × 1.03). None (every other caller) = the exact call as before; an
+        # executor without a price parameter sends at its own limit (audited).
+        if price is None:
+            return _noted(self._executor.place_buy(symbol, token, qty))
+        return _noted(self._call_supported(
+            "place_buy", dict(symbol=symbol, token=token, qty=qty), dict(price=price)))
 
     # ── ACC2_PST ── LIMIT BUY forward (PST resting TP). Pure passthrough,
     # same shape as the other forwards above.
@@ -228,10 +234,15 @@ class ExecutionRouter(BaseOrderExecutor):
             reason=reason,
         ))
 
-    def place_market_sell(self, symbol, qty):
+    def place_market_sell(self, symbol, qty, price=None):
         # [V3-REQUIRED] exit a LONG hedge (sell the bought option). Reuses the
         # same protected-limit sell the BB/HA EOD square-off path uses.
-        return _noted(self._executor.place_market_sell(symbol=symbol, qty=qty))
+        # ── HA_LIVE_ORDERS_20261217 ── price: the caller's own LIMIT (HA_V1: its
+        # LTP × 0.97); None = the exact call as before.
+        if price is None:
+            return _noted(self._executor.place_market_sell(symbol=symbol, qty=qty))
+        return _noted(self._call_supported(
+            "place_market_sell", dict(symbol=symbol, qty=qty), dict(price=price)))
 
     # --------------------------------------------------
     # SHORT side (completeness — SCALP_V1 short entry/exit)

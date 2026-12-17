@@ -569,7 +569,10 @@ class HATradeManager:
         # was started before a trade session existed. Rather than crash with
         # 'NoneType has no attribute broker_manager', refuse the entry cleanly
         # and alert so the user knows the broker/trade session isn't wired.
-        if self.executor is None or getattr(self.executor, "broker_manager", None) is None:
+        # ── HA_LIVE_ORDERS_20261217 ── only "no executor" is checked here: the
+        # facade every strategy gets has no broker_manager (that check refused
+        # every LIVE buy); a session that isn't ready is refused by the executor.
+        if self.executor is None:
             write_audit_log(
                 f"[HA][LIVE][NO_EXECUTOR] {symbol} side={side} — executor/trade "
                 f"session not ready; live entry refused (fail-safe)."
@@ -588,6 +591,35 @@ class HATradeManager:
             )
             return False
 
+        # ── HA_LIVE_ORDERS_20261217 ── the open-order guard (OPEN_GUARD_20261217, CL-27):
+        # HA asks the account-wide rule itself before it buys. Its signal, SL and TP
+        # belong to the contract that signalled, so a contract another strategy on
+        # this account is short (or is opening short) is not bought, and no other
+        # strike is taken instead; nor is anything bought while the holdings cannot be
+        # read. An in-app alert either way, and a page only for unreadable holdings
+        # (the trade is lost), as Timberwolf's skipped signal. A free contract is
+        # claimed, so the other strategies see HA's buy before its row shows.
+        # place_buy's own check (the facade's) stays the backstop.
+        try:
+            from app.execution import broker_truth as _og_bt
+            _og = _og_bt.open_claim(symbol, self.strategy_id, "BUY", qty)
+        except Exception as e:                      # never open blind
+            _og_bt, _og = None, f"the open-order check is unavailable ({type(e).__name__}: {e})"
+        if _og:
+            write_audit_log(f"[HA][LIVE][OPEN_GUARD] {symbol} side={side} — not bought: {_og}")
+            if _og_bt is not None:
+                _og_bt.open_refused(self.strategy_id, "BUY", symbol, _og, where="signal skipped", final=True)
+            else:
+                record_alert(
+                    code="DEAD_ENTRY",
+                    message=f"{symbol} ({side}): live entry refused — {_og}. No order was placed.",
+                    severity="error",
+                    strategy_id=self.strategy_id,
+                    symbol=symbol,
+                    mode="live",
+                )
+            return False
+
         # Place protected limit BUY (3% above LTP)
         limit_price = round(round(entry_ltp * self.ENTRY_LIMIT_BUFFER / 0.05) * 0.05, 2)
 
@@ -596,26 +628,11 @@ class HATradeManager:
         )
 
         try:
-            kite = self.executor.broker_manager.get_trade_kite()
-            if not kite:
-                raise RuntimeError("Broker not ready")
-
-            order_params = dict(
-                variety=kite.VARIETY_REGULAR,
-                exchange=kite.EXCHANGE_NFO,
-                tradingsymbol=symbol,
-                transaction_type=kite.TRANSACTION_TYPE_BUY,
-                quantity=qty,
-                order_type=kite.ORDER_TYPE_LIMIT,
-                price=limit_price,
-                product=kite.PRODUCT_NRML,
-            )
-            order_id = self.executor._relay_call(
-                relay_fn=lambda r: r.place_order(**order_params),
-                direct_fn=lambda: kite.place_order(**order_params),
-                op_name="HA_BUY",
-                symbol=symbol,
-            )
+            # ── HA_LIVE_ORDERS_20261217 ── the facade's public place_buy, the call
+            # every strategy makes (its open-order check is the backstop), with HA's
+            # own limit; the executor sends it LIMIT, NRML, on NFO, tagged (ORDER_ONCE).
+            res = self.executor.place_buy(symbol=symbol, token=0, qty=qty, price=limit_price)
+            order_id = res[0] if isinstance(res, (tuple, list)) else res
         except Exception as e:
             write_audit_log(f"[HA][LIVE][BUY_FAIL] {symbol} ERR={repr(e)}")
             record_alert(
@@ -1100,14 +1117,11 @@ class HATradeManager:
         except Exception:
             pass
 
-        # 3. REST LTP (fresh).
+        # 3. REST LTP (fresh). ── HA_LIVE_ORDERS_20261217 ── the facade's public read
         try:
-            data_kite = self.executor.broker_manager.get_data_kite()
-            if data_kite:
-                q = data_kite.ltp(f"NFO:{symbol}")
-                rest = q.get(f"NFO:{symbol}", {}).get("last_price")
-                if rest and rest > 0:
-                    return float(rest)
+            rest = self.executor.resolve_ltp(symbol)
+            if rest and float(rest) > 0:
+                return float(rest)
         except Exception:
             pass
 
@@ -1349,6 +1363,9 @@ class HATradeManager:
             # user hitting Trading-Disable must be able to stop a failing resell.
             # The FIRST attempt (_fails == 0) is never gated — you must always be
             # able to flatten a genuinely open live position.
+            # ── HA_LIVE_ORDERS_20261217 ── not gated HERE; the sell now goes through
+            # the executor, whose Trading switch check refuses every strategy's
+            # orders while OFF (exits too): counted once, sent again once ON.
             try:
                 if not load_global_config().get("trade_on", False):
                     write_audit_log(
@@ -1375,20 +1392,22 @@ class HATradeManager:
         # the session isn't ready, indistinguishable from genuinely flat.
         flat_confirmed = False
         try:
-            _trade_kite = self.executor.broker_manager.get_trade_kite()
-            if _trade_kite:
-                _net = (_trade_kite.positions() or {}).get("net", [])
-                _qty_open = sum(
-                    abs(p.get("quantity", 0))
-                    for p in _net
-                    if p.get("tradingsymbol") == symbol
+            # ── HA_LIVE_ORDERS_20261217 ── the facade's strict positions read:
+            # None = the book could not be read (never taken as flat).
+            _net = self.executor.get_open_positions_or_none()
+            if _net is None:
+                raise RuntimeError("positions book unreadable")
+            _qty_open = sum(
+                abs(int(p.get("quantity") or 0))
+                for p in _net
+                if p.get("tradingsymbol") == symbol
+            )
+            if _qty_open == 0:
+                flat_confirmed = True
+                write_audit_log(
+                    f"[HA][LIVE][FLAT_GUARD] {symbol} reason={reason} — "
+                    f"broker position already FLAT; suppressing app exit sell"
                 )
-                if _qty_open == 0:
-                    flat_confirmed = True
-                    write_audit_log(
-                        f"[HA][LIVE][FLAT_GUARD] {symbol} reason={reason} — "
-                        f"broker position already FLAT; suppressing app exit sell"
-                    )
         except Exception as e:
             write_audit_log(
                 f"[HA][LIVE][FLAT_GUARD][POS_READ_FAIL] {symbol} ERR={e} — "
@@ -1528,14 +1547,13 @@ class HATradeManager:
         # ── HA_TP_GTT END ──
 
         # Fetch fresh LTP via REST for the limit sell price.
+        # ── HA_LIVE_ORDERS_20261217 ── the facade's public read (REST, else the
+        # stored tick), the one SCALP_V3 / SCALP_V5 price their exits with.
         ltp = None
         try:
-            data_kite = self.executor.broker_manager.get_data_kite()
-            if data_kite:
-                q = data_kite.ltp(f"NFO:{symbol}")
-                rest_ltp = q.get(f"NFO:{symbol}", {}).get("last_price")
-                if rest_ltp and rest_ltp > 0:
-                    ltp = rest_ltp
+            rest_ltp = self.executor.resolve_ltp(symbol)
+            if rest_ltp and float(rest_ltp) > 0:
+                ltp = float(rest_ltp)
         except Exception as e:
             write_audit_log(f"[HA][LIVE][EXIT_LTP_REST_FAIL] {e}")
 
@@ -1549,23 +1567,10 @@ class HATradeManager:
 
         exit_order_id = None
         try:
-            kite = self.executor.broker_manager.get_trade_kite()
-            order_params = dict(
-                variety=kite.VARIETY_REGULAR,
-                exchange=kite.EXCHANGE_NFO,
-                tradingsymbol=symbol,
-                transaction_type=kite.TRANSACTION_TYPE_SELL,
-                quantity=qty,
-                order_type=kite.ORDER_TYPE_LIMIT,
-                price=limit_price,
-                product=kite.PRODUCT_NRML,
-            )
-            exit_order_id = self.executor._relay_call(
-                relay_fn=lambda r: r.place_order(**order_params),
-                direct_fn=lambda: kite.place_order(**order_params),
-                op_name=f"HA_SELL_{reason}",
-                symbol=symbol,
-            )
+            # ── HA_LIVE_ORDERS_20261217 ── the facade's public exit, with HA's own
+            # limit; the executor sends it LIMIT, NRML, on NFO, tagged (ORDER_ONCE).
+            exit_order_id = self.executor.place_market_sell(symbol=symbol, qty=qty,
+                                                            price=limit_price)
             write_audit_log(
                 f"[HA][LIVE][SELL_PLACED] {symbol} "
                 f"reason={reason} limit={limit_price:.2f} order={exit_order_id}"
