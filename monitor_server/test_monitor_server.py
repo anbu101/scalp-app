@@ -847,6 +847,37 @@ with store.conn() as c:
 check("TC-MONSRV-0062 start-up backfill names the strategy on alerts stored before this change; a second run changes nothing",
       n_bf >= 1 and n_bf2 == 0 and old_row == ("VET_V1", "Velvet") and "store.backfill_strategies()" in (HERE / "server.py").read_text(),
       (n_bf, n_bf2, old_row))
+
+# ── VET_TIMELINE_LEGS_20261218 ── (TD-285) Velvet's basket in Timberwolf's words (the 17 Dec payloads)
+VET_IN = {"strategy_id": "VET_V1", "codename": "Velvet", "expiry": "2026-12-22", "lots": 1, "reason": None, "pnl": None,
+          "legs": [{"leg_id": "L1", "action": "SELL", "opt_type": "PE", "symbol": "NIFTY26D2225750PE", "qty": 65,
+                    "entry_price": 205.5, "exit_price": None},
+                   {"leg_id": "L2", "action": "BUY", "opt_type": "PE", "symbol": "NIFTY26D2224700PE", "qty": 65,
+                    "entry_price": 4.0, "exit_price": None}]}
+VET_OUT = {"strategy_id": "VET_V1", "codename": "Velvet", "expiry": "2026-12-22", "reason": "FLIP", "pnl": 9776.0,
+           "legs": [{"leg_id": "L1", "action": "SELL", "opt_type": "CE", "symbol": "NIFTY26D2225650CE", "qty": 65,
+                     "entry_price": 312.6, "exit_price": 160.35},
+                    {"leg_id": "L2", "action": "BUY", "opt_type": "CE", "symbol": "NIFTY26D2227050CE", "qty": 65,
+                     "entry_price": 3.55, "exit_price": 1.7}]}
+ICE = {"strategy_id": "IC_V4", "codename": "Icefield", "legs": [{"leg_id": f"L{i}", "action": "SELL", "symbol": "X"} for i in range(4)]}
+s_in, s_out = store._summary("GROUP_ENTRY", VET_IN), store._summary("GROUP_EXIT", VET_OUT)
+s_main_only = store._summary("GROUP_EXIT", {**VET_OUT, "legs": VET_OUT["legs"][:1]})
+with store.conn() as c:
+    c.execute("INSERT INTO events (device_key, epoch, seq, ts, received_at, kind, strategy_id, codename, summary, data)"
+              " VALUES (?,?,?,?,?,?,?,?,?,?)", ("KEY-RAVI", "OLDV", 1, now, now, "GROUP_EXIT", "VET_V1", "Velvet",
+                                                 "Velvet 2-leg exit FLIP · P&L +9,776", _json.dumps(VET_OUT)))
+n_vs, n_vs2 = store.backfill_summaries(), store.backfill_summaries()
+with store.conn() as c:
+    old_vet = c.execute("SELECT summary FROM events WHERE epoch='OLDV'").fetchone()[0]
+check("TC-MONSRV-0175 Velvet's basket reads like Timberwolf: entry names the sold leg, qty and price and its hedge; "
+      "exit names the main leg's exit price and reason, the hedge's exit and the P&L; a stored line is rewritten once "
+      "at start-up; another basket (Icefield) keeps its N-leg line",
+      s_in == "Velvet entry SELL NIFTY26D2225750PE 65 @ 205.50 · hedge BUY NIFTY26D2224700PE 65 @ 4.00"
+      and s_out == "Velvet exit SELL NIFTY26D2225650CE 65 @ 160.35 FLIP · hedge exit @1.70 · P&L +9,776"
+      and s_main_only == "Velvet exit SELL NIFTY26D2225650CE 65 @ 160.35 FLIP · P&L +9,776"
+      and store._summary("GROUP_ENTRY", ICE) == "Icefield 4-leg entry"
+      and n_vs >= 1 and n_vs2 == 0 and old_vet == s_out and "store.backfill_summaries()" in (HERE / "server.py").read_text(),
+      (s_in, s_out, s_main_only, n_vs, n_vs2, old_vet))
 al_all = ad.get("/alerts?days=1").text
 al_tw = ad.get("/alerts?days=1&strategy=Timberwolf").text
 check("TC-MONSRV-0063 Alerts: the Strategy column shows the codename; the Strategy filter lists the codenames seen and "

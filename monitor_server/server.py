@@ -113,6 +113,7 @@ def _startup() -> None:
     _internal_token()
     store.housekeeping()
     store.backfill_strategies()   # ── ALERT_STRATEGY_INFER_20261127 ──
+    store.backfill_summaries()    # ── VET_TIMELINE_LEGS_20261218 ── Velvet's basket lines in Timberwolf's words
     watcher.init()             # ── FLEET_WATCH_20261127 ── (TD-112) offline / daily summary / reminders
     if os.environ.get("MONSRV_NO_WATCHER") != "1":
         watcher.start()

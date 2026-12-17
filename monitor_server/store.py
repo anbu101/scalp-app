@@ -175,6 +175,45 @@ def licence_for(key: str, machine_id: str, legacy_id: Optional[str]) -> Optional
 
 
 # ── ingest ───────────────────────────────────────────────────────────
+MAIN_HEDGE = ("VET_V1",)   # ── VET_TIMELINE_LEGS_20261218 ── baskets of one main leg (L1) and its wing (L2)
+
+
+def _px(v: Any) -> str:
+    try:
+        return f"{float(v):.2f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _main_hedge_summary(kind: str, d: Dict[str, Any], name: str) -> Optional[str]:
+    """── VET_TIMELINE_LEGS_20261218 ── (TD-285) Velvet's basket in Timberwolf's words: which leg was sold (or
+    bought) and where, and its hedge. Entry: 'Velvet entry SELL NIFTY26D2225750PE 65 @ 205.50 · hedge BUY
+    NIFTY26D2224700PE 65 @ 4.00'. Exit: 'Velvet exit SELL NIFTY26D2225650CE 65 @ 160.35 FLIP · hedge exit
+    @1.70 · P&L +9,776'. None (the old '2-leg' line) for another strategy or a basket without its main leg."""
+    if d.get("strategy_id") not in MAIN_HEDGE:
+        return None
+    legs = [x for x in (d.get("legs") or []) if isinstance(x, dict)]
+    main = next((x for x in legs if x.get("leg_id") == "L1"), None)
+    if main is None:
+        return None
+    wing = next((x for x in legs if x is not main), None)
+    entry = kind == "GROUP_ENTRY"
+    pk = "entry_price" if entry else "exit_price"
+
+    def leg(x: Dict[str, Any]) -> str:
+        act = str(x.get("action") or "").upper()
+        qty = f" {x['qty']}" if x.get("qty") else ""
+        return f"{act + ' ' if act in ('BUY', 'SELL') else ''}{x.get('symbol') or '?'}{qty} @ {_px(x.get(pk))}"
+    out = f"{name} {'entry' if entry else 'exit'} {leg(main)}"
+    if not entry and d.get("reason"):
+        out += f" {d['reason']}"
+    if wing is not None:
+        out += f" · hedge {leg(wing)}" if entry else f" · hedge exit @{_px(wing.get('exit_price'))}"
+    if not entry and isinstance(d.get("pnl"), (int, float)):
+        out += f" · P&L {d['pnl']:+,.0f}"
+    return out[:300]
+
+
 def _summary(kind: str, d: Dict[str, Any]) -> str:
     name = d.get("codename") or d.get("strategy_id") or ""
     if kind in ALERT_KINDS:
@@ -183,6 +222,9 @@ def _summary(kind: str, d: Dict[str, Any]) -> str:
         return (f"{head}: {msg}" if head else msg)[:300]
     if kind in ("GROUP_ENTRY", "GROUP_EXIT"):
         legs = d.get("legs") or []
+        mh = _main_hedge_summary(kind, d, name)   # ── VET_TIMELINE_LEGS_20261218 ──
+        if mh:
+            return mh
         tail = f" · P&L {d['pnl']:+,.0f}" if isinstance(d.get("pnl"), (int, float)) else ""
         return f"{name} {len(legs)}-leg {'entry' if kind == 'GROUP_ENTRY' else 'exit'}" \
                f"{(' ' + d['reason']) if d.get('reason') else ''}{tail}"[:300]
@@ -210,6 +252,24 @@ def _with_strategy(kind: str, data: Dict[str, Any]) -> Dict[str, Any]:
         return d
     except Exception:
         return data
+
+
+def backfill_summaries() -> int:
+    """── VET_TIMELINE_LEGS_20261218 ── once at start-up: stored Velvet baskets get today's line (Timeline,
+    feed). Idempotent (only rows whose line differs); returns rows updated."""
+    n = 0
+    with conn() as c:
+        rows = c.execute("SELECT id, kind, summary, data FROM events WHERE kind IN ('GROUP_ENTRY','GROUP_EXIT')"
+                         f" AND strategy_id IN ({','.join('?' * len(MAIN_HEDGE))})", MAIN_HEDGE).fetchall()
+        for r in rows:
+            try:
+                s = _summary(r["kind"], json.loads(r["data"] or "{}"))
+            except Exception:
+                continue
+            if s and s != r["summary"]:
+                c.execute("UPDATE events SET summary=? WHERE id=?", (s, r["id"]))
+                n += 1
+    return n
 
 
 def backfill_strategies() -> int:
