@@ -298,7 +298,7 @@ def to_runner_config(sid: str, cfg: dict, d: date) -> Tuple[dict, List[str]]:
     out = dict(cfg or {})
     notes: List[str] = []
     try:
-        if sid == "TSG_V1":
+        if sid in ("TSG_V1", "TSG_V2"):                    # ── TRUST_TSG2_20261218 ── Tigris 2: same runner, same shape
             lots = int(out.get("lots") or 0)
             try:
                 from app.backtest.engine.expiry_calendar import expected_expiry_for_day
@@ -1071,6 +1071,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
 # ─────────────────────────────────────────────────────────────────────
 SUPPORTED.update({"IC_V2": "Icarus", "TMA_V2": "Timberwolf"})
 SUPPORTED.update({"IC_V4": "Icefield"})   # ── IC4_ICEFIELD_20261211 ──
+SUPPORTED.update({"TSG_V2": "Tigris 2"})  # ── TRUST_TSG2_20261218 ──
 # ── PARITY_TW_20261102 ── Timberwolf used to be replayed from the session
 # before the day (its runner refused a 1-session range). That gave the
 # backtest ONE session of EMA warm-up against live's FIVE, so on 2026-11-02

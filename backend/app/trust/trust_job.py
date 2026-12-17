@@ -265,7 +265,7 @@ def line_for(summary: dict, label: str = "VPS") -> str:
     except Exception:
         day = str(w.get("to") or "")
     lines = [f"🔎 Backtest trust · {label} · to {day}"]
-    names = {"VET_V1": "Velvet", "IC_V2": "Icarus", "IC_V4": "Icefield", "TMA_V2": "Timberwolf"}
+    names = {"VET_V1": "Velvet", "IC_V2": "Icarus", "IC_V4": "Icefield", "TMA_V2": "Timberwolf", "TSG_V2": "Tigris 2"}
     for sid in sorted(set(summary.get("S") or {}) | set(summary.get("G") or {})):
         parts = []
         sv = (summary.get("S") or {}).get(sid)
@@ -439,7 +439,7 @@ def import_async(folder, d_from: str, d_to: str, source: str, label: str) -> boo
 def week_text(run: dict, day_rows: List[dict], today: date) -> str:
     """The Friday line: each strategy's week (Mon..today) from the stored days, beside its standing S."""
     mon = today - timedelta(days=today.weekday())
-    names = {"VET_V1": "Velvet", "IC_V2": "Icarus", "IC_V4": "Icefield", "TMA_V2": "Timberwolf"}
+    names = {"VET_V1": "Velvet", "IC_V2": "Icarus", "IC_V4": "Icefield", "TMA_V2": "Timberwolf", "TSG_V2": "Tigris 2"}
     summ = run.get("summary") or {}
     lines = [f"🔎 Backtest trust · {run.get('label') or 'VPS'} · week of {mon.strftime('%d %b')}"]
     week = [r for r in day_rows if mon.isoformat() <= r["day"] <= today.isoformat()]

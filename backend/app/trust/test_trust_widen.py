@@ -55,8 +55,8 @@ kit = ROOT / "kit"
 c = sqlite3.connect(kit / "db" / "app.db")
 c.execute("CREATE TABLE trades (trade_id TEXT, strategy_id TEXT, entry_time INT)")
 c.executemany("INSERT INTO trades VALUES (?,?,?)", [
-    ("a", "TSG_V2", ts("2026-12-16", "10:00:00")), ("b", "TSG_V2", ts("2026-12-17", "10:00:00")),
-    ("c", "HA_V1", ts("2026-12-17", "11:00:00")), ("d", "TSG_V2", ts("2026-12-10", "10:00:00")),
+    ("a", "EMC_V1", ts("2026-12-16", "10:00:00")), ("b", "EMC_V1", ts("2026-12-17", "10:00:00")),
+    ("c", "HA_V1", ts("2026-12-17", "11:00:00")), ("d", "EMC_V1", ts("2026-12-10", "10:00:00")),
     ("e", "IC_V2", ts("2026-12-17", "10:00:00")), ("f", None, ts("2026-12-17", "10:00:00")), ("g", "HA_V1", None)])
 c.commit()
 c.close()
@@ -65,15 +65,15 @@ c.close()
 print("outside the bridge")
 u = TL.uncovered(kit / "db" / "app.db", "2026-12-16")
 check("TC-TRUST-0102", "LIVE legs since the window's start, per strategy the bridge does not replay",
-      u == {"TSG_V2": 2, "HA_V1": 1}, u)
-check("TC-TRUST-0102", "no start day counts them all", TL.uncovered(kit / "db" / "app.db")["TSG_V2"] == 3)
+      u == {"EMC_V1": 2, "HA_V1": 1}, u)
+check("TC-TRUST-0102", "no start day counts them all", TL.uncovered(kit / "db" / "app.db")["EMC_V1"] == 3)
 check("TC-TRUST-0102", "a database that cannot be read gives nothing, never an exception",
       TL.uncovered(ROOT / "nope.db") == {} and TL.uncovered(kit / "db") == {})
 
 # ── TC-TRUST-0103: the evening line and the stored summary ──
 print("evening line")
 base = {"window": {"from": "2026-12-16", "to": "2026-12-17"}, "S": {}, "G": {}}
-line = TJ.line_for(dict(base, uncovered={"TSG_V2": 2, "HA_V1": 1}))
+line = TJ.line_for(dict(base, uncovered={"EMC_V1": 2, "HA_V1": 1}))
 check("TC-TRUST-0103", "the line names what traded LIVE and is not measured",
       "Not measured yet (traded LIVE): " in line and "2 leg(s)" in line and "1 leg(s)" in line, line)
 check("TC-TRUST-0103", "nothing outside the bridge: no such line", "Not measured" not in TJ.line_for(base))
@@ -94,7 +94,7 @@ r = TJ.import_kit(kit, "2026-12-16", "2026-12-17", source="kit-t", label="T", re
 from app.trust import trust_store as TS  # noqa: E402
 got = {x["source"]: x for x in TS.sources()}
 check("TC-TRUST-0103", "a stored run carries it for the Trust tab",
-      r["state"] == "ok" and got["kit-t"]["summary"].get("uncovered") == {"TSG_V2": 2, "HA_V1": 1}, (r, got.get("kit-t")))
+      r["state"] == "ok" and got["kit-t"]["summary"].get("uncovered") == {"EMC_V1": 2, "HA_V1": 1}, (r, got.get("kit-t")))
 
 # ── TC-TRUST-0104: the import route ──
 print("import route")

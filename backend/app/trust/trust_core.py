@@ -35,6 +35,9 @@
 #           EOD, EOD_MTC (booked 15:15) ....................... close of the candle stamped t-1
 #   TMA2    entries (booked sig_ts+60) ........................ close of the candle stamped t-1
 #           XOVER, MTM_CUT, model EOD (booked 15:14) .......... close of the candle stamped t
+#   TSG_V2  every rule-priced side (basket, re-entered short, adjustment and noon buy entries; EOD,
+#           MTM_TARGET, MTM_BANK, ADJ_SL / ADJ_TP / ADJ_TRAIL, NOON_TIME) close of the candle stamped t-1
+#           (── TRUST_TSG2_20261218 ── the engine decides on a 1-minute close and books the minute the order goes out)
 # A missing candle falls back to the latest close within 180 s (STALE); none = NO_REF.
 #
 # SIGN. c = g·(F − D), g = +1 for a BUY fill and −1 for a SELL fill; c > 0 is a cost. F is the broker
@@ -89,12 +92,15 @@ DEFAULT_RECORDER = Path.home() / ".scalp-app" / "backtest" / "recorder" / "NIFTY
 
 HUMAN_REASONS = {"MANUAL", "KILL", "KILL_SWITCH", "MANUAL_EXIT", "SQUAREOFF", "SQUARE_OFF", "USER"}
 OPS_REASONS = {"UNWIND"}
-TRIGGER_REASONS = {"SL", "TP", "MTC_COST", "MTC_MARKET_OUT", "IV_SL", "IV_SL_HEDGE", "MTM_SL", "GTT_SL"}
+TRIGGER_REASONS = {"SL", "TP", "MTC_COST", "MTC_MARKET_OUT", "IV_SL", "IV_SL_HEDGE", "MTM_SL", "GTT_SL",
+                   "NOON_SL", "NOON_BE"}                   # ── TRUST_TSG2_20261218 ── the Tigris 2 noon buy's resting stop
 OPEN_REASONS = {"RANGE_END_OPEN", "OPEN", "EOR"}
 RULE_EXITS = {
     "VET": {"FLIP", "SIGNAL_EXIT", "EXPIRY_EXIT", "EOD", "EXPIRY_FORCE", "ROLL"},
     "IC": {"NEXT_OPEN", "HEDGE_FLAT", "EOD", "EOD_MTC"},
     "TMA": {"XOVER", "MTM_CUT", "EOD", "KICK_TIME"},
+    # ── TRUST_TSG2_20261218 ── Tigris 2: closes decided on a 1-minute close
+    "TSG": {"EOD", "MTM_TARGET", "MTM_TRAIL", "MTM_BANK", "BANK", "ADJ_SL", "ADJ_TP", "ADJ_TRAIL", "NOON_TIME"},
 }
 T_UPPER_90 = {1: 3.078, 2: 1.886, 3: 1.638, 4: 1.533, 5: 1.476, 6: 1.440, 7: 1.415, 8: 1.397, 9: 1.383,
               10: 1.372, 11: 1.363, 12: 1.356, 13: 1.350, 14: 1.345, 15: 1.341, 16: 1.337, 17: 1.333,
@@ -109,6 +115,8 @@ def family(sid: str):
         return "IC"
     if s.startswith("TMA"):
         return "TMA"
+    if s == "TSG_V2":                                      # ── TRUST_TSG2_20261218 ── Tigris 2 only; Tigris (V1) is not bridged
+        return "TSG"
     return None
 
 
@@ -406,7 +414,7 @@ def price_at(bars, sym, t, kind, offset):
 
 
 # ── classes, roles, rules ────────────────────────────────────────────────────────────────────────────────
-WING_LABELS = {"IC": {"L3", "L4"}, "VET": {"LONG", "L2"}}
+WING_LABELS = {"IC": {"L3", "L4"}, "VET": {"LONG", "L2"}, "TSG": {"L3", "L4"}}
 
 
 def leg_role(lg):
@@ -418,13 +426,15 @@ def leg_role(lg):
     cond = str(lg.get("condition") or "").upper()
     if fam == "IC" and ("ADJ" in cond or re.fullmatch(r"L\dA", lab)):
         return "ADJ"
+    if fam == "TSG" and ("ADJ" in lab or "ADJ" in cond or "NOON" in (lab, cond.split("·")[0])):
+        return "ADJ"                                       # ── TRUST_TSG2_20261218 ── the adjustment buys and the noon buy
     if lg["direction"] != "LONG":
         return "MAIN"
     if fam == "TMA":
         return "WING"
     if lab and fam in WING_LABELS:
         return "WING" if lab in WING_LABELS[fam] else "MAIN"
-    if fam == "IC" and cond.split("·")[0] in ("L3", "L4"):
+    if fam in ("IC", "TSG") and cond.split("·")[0] in ("L3", "L4"):
         return "WING"
     return "WING" if (lg.get("entry_px") or 0) <= WING_MAX else "MAIN"
 
@@ -478,6 +488,8 @@ def rule_for(lg, which):
         return ("C", 0)
     if fam == "TMA":
         return ("C", -1) if which == "entry" else ("C", 0)
+    if fam == "TSG":                                       # ── TRUST_TSG2_20261218 ──
+        return ("C", -1)
     if fam == "IC":
         if which == "entry":
             return ("O", 0) if leg_role(lg) == "ADJ" else ("C", -1)

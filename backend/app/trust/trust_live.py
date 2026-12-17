@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Tuple
 
 FENCE = "TRUST_BRIDGE_20261217"
 IST = timezone(timedelta(hours=5, minutes=30))
-SIDS = ("VET_V1", "IC_V2", "IC_V4", "TMA_V2")          # strategies the bridge can replay and price today
+SIDS = ("VET_V1", "IC_V2", "IC_V4", "TMA_V2", "TSG_V2")   # ── TRUST_TSG2_20261218 ── + Tigris 2 ·          # strategies the bridge can replay and price today
 LOT = 65
 
 

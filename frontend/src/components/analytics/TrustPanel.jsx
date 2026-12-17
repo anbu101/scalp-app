@@ -14,7 +14,7 @@ async function api(path, method = "GET", body) {
   if (!r.ok) { const e = new Error(j.detail || `HTTP ${r.status}`); e.status = r.status; throw e; }
   return j;
 }
-const NAMES = { VET_V1: "Velvet", IC_V2: "Icarus", IC_V4: "Icefield", TMA_V2: "Timberwolf" };
+const NAMES = { VET_V1: "Velvet", IC_V2: "Icarus", IC_V4: "Icefield", TMA_V2: "Timberwolf", TSG_V2: "Tigris 2" };   // ── TRUST_TSG2_20261218 ──
 const VIEWS = [["CLEAN", "Clean sessions"], ["EXCL_KILL", "Without kill-button sessions"], ["ALL", "All sessions"]];
 const LINES = [["missed", "Missed"], ["extra", "Extra"], ["contract", "Other strike"], ["timing", "Timing"], ["human", "By hand"], ["ops", "Operations"],
   ["entry_px", "Entry price"], ["exit_px", "Exit price"], ["trigger_px", "Stop / target price"], ["path", "Other exit"], ["wing", "Wing"], ["charges", "Charges"]];

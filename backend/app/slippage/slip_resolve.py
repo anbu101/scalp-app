@@ -63,6 +63,8 @@ def _role(sid: str, role, short: bool) -> str:
         return "SELL" if short else "BUY"
     if r in ("MAIN", "WING"):
         return r
+    if sid == "TSG_V2" and not short and ("ADJ" in r or r == "NOON"):
+        return "ADJ"                                       # ── TRUST_TSG2_20261218 ── an adjustment or noon buy, not a hedge
     return "WING" if (r and not short) else "MAIN"          # a named long leg beside the shorts is a hedge
 
 
