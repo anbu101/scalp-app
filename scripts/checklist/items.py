@@ -12,6 +12,7 @@
 #                              ── DEPLOY_TAG_GUARD_20261216 ── CL-25 (DEF-185)
 #                              ── SUPPORT_TABLES_GUARD_20261216 ── CL-26 (DEF-186)
 #                              ── OPEN_GUARD_20261217 ── CL-27 (DEF-194…DEF-206)
+#                              ── EXEC_PUBLIC_ONLY_20261217 ── CL-28 (DEF-207)
 #
 # The reliability checklist. Each item has
 #   trigger  — something you can read from the staged diff (paths + added lines)
@@ -676,6 +677,72 @@ def cl27(ctx):
                        f"(next strike), claim the pick, open nothing on unreadable holdings — or ack why not")
     return True, out, f"{len(fs)} engine file(s) scanned"
 
+# ── CL-28 strategy code reaches the executor only through its public names (DEF-207) ──
+# ── EXEC_PUBLIC_ONLY_20261217 ── every strategy is handed the StrategyExecutor
+# facade (ACCT_SWITCH_20261030). It refuses any name that starts with "_"
+# (AttributeError; getattr(…, default) quietly gives the default) and passes the
+# rest on to the ExecutionRouter, which has no broker_manager. A test fake has
+# them all, so the suites pass and LIVE fails. Added lines only: the reaches that
+# are already there (BB's GTTMonitor executor._kite(), the executor.broker_manager
+# LTP fallbacks of BB and risk_mtm_guard) stay the contract test's KNOWN_GAPS.
+EXEC_DIRS = tuple("backend/app/" + d + "/" for d in ("engine", "risk", "trading", "jobs"))
+EXEC_REFS = ("executor", "_executor", "ex")
+EXEC_REACH = re.compile(r"(?<!\w)(?:[\w.]*\.)?(?:_?executor|ex)\s*\.\s*(?:_\w*|broker_manager)\b"
+                        r"|\b(?:getattr|hasattr)\(\s*(?:[\w.]*\.)?(?:_?executor|ex)\s*,\s*[rbuRBU]?['\"]"
+                        r"(?:_\w*|broker_manager)['\"]")
+
+
+def _exec_ref(n):
+    """executor / _executor / ex, or an attribute of that name (self.executor, mgr._executor)."""
+    return (isinstance(n, ast.Name) and n.id in EXEC_REFS) or (isinstance(n, ast.Attribute) and n.attr in EXEC_REFS)
+
+
+def _not_public(name):
+    return isinstance(name, str) and (name.startswith("_") or name == "broker_manager")
+
+
+def exec_reaches(src):
+    """(first line, last line, what) for each place src reaches a private executor
+    name or an executor's broker_manager: executor._x, self.executor.broker_manager,
+    getattr / hasattr(executor, "_x")."""
+    out = []
+    for n in ast.walk(ast.parse(src)):
+        if isinstance(n, ast.Attribute) and _exec_ref(n.value) and _not_public(n.attr):
+            out.append((n.lineno, n.end_lineno or n.lineno, f"{ast.unparse(n.value)}.{n.attr}"))
+        elif (isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("getattr", "hasattr")
+              and len(n.args) >= 2 and _exec_ref(n.args[0]) and isinstance(n.args[1], ast.Constant)
+              and _not_public(n.args[1].value)):
+            out.append((n.lineno, n.end_lineno or n.lineno,
+                        f"{n.func.id}({ast.unparse(n.args[0])}, {n.args[1].value!r})"))
+    return out
+
+
+def cl28(ctx):
+    out, scanned = [], 0
+    for f in ctx.files:
+        if f.status == "D" or not (f.path.startswith(EXEC_DIRS) and f.path.endswith(".py")) or is_test(f.path):
+            continue
+        add = {n: t for n, t in f.added if t.strip() and not t.strip().startswith("#")}
+        if not add:
+            continue
+        scanned += 1
+        hits = {}
+        try:
+            for a, b, what in exec_reaches(f.new_text()):
+                n = next((k for k in range(a, b + 1) if k in add), None)
+                if n is not None:
+                    hits.setdefault(n, []).append(what)
+        except SyntaxError:        # the file does not parse: read the added lines one by one
+            hits = {n: [m.group(0).strip()] for n, t in add.items() for m in [EXEC_REACH.search(t)] if m}
+        for n in sorted(hits):
+            out.append(f"{f.path}:{n} reaches {', '.join(dict.fromkeys(hits[n]))} — the StrategyExecutor facade "
+                       f"every strategy gets refuses any name that starts with '_', and the ExecutionRouter behind "
+                       f"it has no broker_manager: it works with a test fake and fails LIVE (DEF-207: Harbor's LIVE "
+                       f"buys and exit sells never reached the broker). Use a public executor call (place_buy, "
+                       f"place_market_sell, resolve_ltp, get_open_positions_or_none, …); one the router lacks gets "
+                       f"a forward on ExecutionRouter (execution/test_execution_router_contract.py)")
+    return bool(out), out, (f"{scanned} strategy file(s) scanned" if out else "")
+
 ITEMS = [
     dict(id="CL-01", kind="auto", title="No hard-coded credentials", fn=cl01,
          trigger="an added line assigns a 16+ character literal to a key / secret / token / password name",
@@ -816,4 +883,14 @@ ITEMS = [
                    "it could buy a CE another strategy was short on the same Zerodha account), DEF-195…DEF-206 "
                    "(Tigris adjustment / basket / bank legs, Icarus / Icefield condors, Velvet's far wing, picks "
                    "unreserved for a minute, unreadable holdings let through)"),
+    dict(id="CL-28", kind="auto", title="Strategy code reaches the executor only through its public names", fn=cl28,
+         trigger="an added line in backend/app/engine, risk, trading or jobs (not tests) reaches a private executor "
+                 "name (executor._x / self.executor._x, getattr / hasattr(executor, '_x')) or an executor's "
+                 "broker_manager",
+         check="fails, naming the line: the StrategyExecutor facade refuses every name that starts with '_' and the "
+               "router behind it has no broker_manager — use a public executor call; one the router lacks gets a "
+               "forward there (execution/test_execution_router_contract.py)",
+         incidents="DEF-207 (17 Dec: Harbor (HA_V1) built its LIVE orders through executor.broker_manager and "
+                   "executor._relay_call; through the facade every LIVE buy was refused as 'trade session not "
+                   "ready' and every exit sell failed, and no suite caught it: the test fakes had both)"),
 ]

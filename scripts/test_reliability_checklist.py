@@ -12,6 +12,7 @@
 #                                     ── VPS_LINUX_SIGN_20261208 ── (DEF-140) TC-GATE-0086…0088 (CL-24); 0038/0040 count 24 items
 #                                     ── DEPLOY_TAG_GUARD_20261216 ── (DEF-185) TC-GATE-0089…0091 (CL-25); 0038/0040 count 25 items
 #                                     ── OPEN_GUARD_20261217 ── (DEF-194) TC-GATE-0095…0098 (CL-27); 0038/0040 count 27 items
+#                                     ── EXEC_PUBLIC_ONLY_20261217 ── (DEF-207) TC-GATE-0099…0104 (CL-28); 0038/0040 count 28 items
 #
 # Checks of the diff-triggered checklist (scripts/checklist/items.py) and the commit gate
 # (scripts/hooks/reliability_checklist.py) in throw-away git repos — never this repo's index.
@@ -371,8 +372,8 @@ git(d, "commit", "-qm", "c1", "--no-verify")
 rc, out = cli("--range", "HEAD~1..HEAD")
 chk("TC-GATE-0037", "--range A..B replays a past commit", rc == 1 and "CL-02 fail" in out, out)
 rc, out = cli("--list")
-chk("TC-GATE-0038", "--list shows 27 items, each with trigger, check and incidents",
-    "27 items" in out and out.count("incidents:") == 27 and out.count("trigger:") == 27, out[:300])
+chk("TC-GATE-0038", "--list shows 28 items, each with trigger, check and incidents",
+    "28 items" in out and out.count("incidents:") == 28 and out.count("trigger:") == 28, out[:300])
 commit(d, "x")
 rc, out = cli("--report")
 chk("TC-GATE-0039", "--report summarises the log", rc == 0 and "commits logged" in out, out)
@@ -512,12 +513,83 @@ chk("TC-GATE-0098", "CL-27: a guard elsewhere in the file that never calls the o
     status_of(fin, "CL-27") == "fail" and "ic_x.py:6 (opener)" in out, (fin, out[-700:]))
 shutil.rmtree(d, ignore_errors=True)
 
+# ── EXEC_PUBLIC_ONLY_20261217 ── CL-28: strategy code reaches the executor only through public names (DEF-207) ──
+d = repo()
+HA_OLD = ("class HA:\n"
+          "    def buy(self, symbol, qty, limit):\n"
+          "        if self.executor is None or getattr(self.executor, 'broker_manager', None) is None:\n"
+          "            return None\n"
+          "        kite = self.executor.broker_manager.get_trade_kite()\n"
+          "        return self.executor._relay_call(relay_fn=lambda r: r.place_order(),\n"
+          "                                         direct_fn=lambda: kite.place_order(), op_name='HA_BUY')\n")
+rc, out, fin = one(d, "backend/app/engine/ha_options/ha_tm_x.py", HA_OLD)
+chk("TC-GATE-0099", "CL-28: Harbor's old LIVE buy (getattr broker_manager, executor.broker_manager, executor._relay_call) "
+    "fails, naming each line and DEF-207",
+    status_of(fin, "CL-28") == "fail" and "DEF-207" in out
+    and all(f"ha_tm_x.py:{n} reaches" in out for n in (3, 5, 6)) and "ha_tm_x.py:7" not in out, (fin, out[-900:]))
+HA_NEW = ("class HA:\n"
+          "    def buy(self, symbol, qty, limit):\n"
+          "        if self.executor is None:\n"
+          "            return None\n"
+          "        return self.executor.place_buy(symbol=symbol, token=0, qty=qty, price=limit)\n")
+rc, out, fin = one(d, "backend/app/engine/ha_options/ha_tm_x.py", HA_NEW)
+chk("TC-GATE-0100", "CL-28: the fix (only the facade's public place_buy) does not trigger it",
+    status_of(fin, "CL-28") is None, fin)
+rc, out, fin = one(d, "backend/app/risk/risk_x.py",
+                   "def ltp(executor, s):\n    return executor._call_supported('resolve_ltp', {'symbol': s}, {})\n")
+rc2, out2, fin2 = one(d, "backend/app/jobs/job_x.py", "def k(ex):\n    return hasattr(ex, '_kite') and ex._kite()\n")
+rc3, out3, fin3 = one(d, "backend/app/trading/tr_x.py",
+                      "class T:\n    def f(self):\n        return self._executor._executor.place_buy('S', 0, 65)\n")
+chk("TC-GATE-0101", "CL-28: risk, jobs and trading code fail too: a '_' name the router has (_call_supported), "
+    "hasattr(ex, '_kite') and ex._kite(), self._executor._executor",
+    status_of(fin, "CL-28") == "fail" and "risk_x.py:2 reaches executor._call_supported" in out
+    and status_of(fin2, "CL-28") == "fail" and "job_x.py:2 reaches" in out2 and "ex._kite" in out2
+    and status_of(fin3, "CL-28") == "fail" and "tr_x.py:3 reaches self._executor._executor" in out3,
+    (fin, fin2, fin3, out3[-400:]))
+QUIET = ("# self.executor._relay_call(...) was Harbor's old path\n"
+         "def start(broker_manager, executor, log):\n"
+         "    kite = broker_manager.get_trade_kite()\n"
+         "    log('executor._kite() failed; no executor.broker_manager')   # executor._x\n"
+         "    name = type(executor).__name__\n"
+         "    return executor.get_open_positions_or_none(), kite, name\n")
+rc, out, fin = one(d, "backend/app/engine/bb_options/bb_rt_x.py", QUIET)
+rc2, out2, fin2 = one(d, "backend/app/engine/ha_options/test_ha_x.py", "r.ex._relay_call\nx = executor.broker_manager\n")
+rc3, out3, fin3 = one(d, "backend/app/execution/router_x.py",
+                      "class R:\n    def f(self):\n        return self._executor._kite()\n")
+rc4, out4, fin4 = one(d, "backend/app/engine/bb_options/bb_tick_x.py",
+                      "class E:\n    def __init__(self, broker_manager=None):\n        self.broker_manager = broker_manager\n"
+                      "        self._executor = None\n\n    def arm(self):\n"
+                      "        return getattr(self, 'broker_manager', None), self._executor\n")
+chk("TC-GATE-0102", "CL-28: a comment, a string, broker_manager as a runtime's own name or attribute, a public call, "
+    "a test file, or execution/ itself does not trigger it",
+    all(status_of(x, "CL-28") is None for x in (fin, fin2, fin3, fin4)), (fin, fin2, fin3, fin4))
+put(d, "backend/app/risk/risk_mtm_x.py", "def _resolve_ltp(executor, s):\n    bm = executor.broker_manager\n"
+    "    return bm.get_data_kite().ltp(s)\n")
+git(d, "add", "-A")
+git(d, "commit", "-qm", "an old reach (a known gap)", "--no-verify")
+rc, out, fin = one(d, "backend/app/risk/risk_mtm_x.py", "def _resolve_ltp(executor, s):\n    bm = executor.broker_manager\n"
+                   "    return bm.get_data_kite().ltp(s) or 0\n")
+rc2, out2, fin2 = one(d, "backend/app/risk/risk_mtm_x.py", "def _resolve_ltp(executor, s):\n"
+                      "    bm = getattr(executor, 'broker_manager', None)\n    return bm.get_data_kite().ltp(s) or 0\n")
+chk("TC-GATE-0103", "CL-28: a file with an old reach: an edit on another line does not trigger it, "
+    "an edit of the reach line itself fails",
+    status_of(fin, "CL-28") is None and status_of(fin2, "CL-28") == "fail"
+    and "risk_mtm_x.py:2 reaches getattr(executor, 'broker_manager')" in out2, (fin, fin2, out2[-400:]))
+rc, out, fin = one(d, "backend/app/engine/bb_options/gtt_x.py",
+                   "class G:\n    def f(self):\n        kite = (self.executor\n                ._kite())\n        return kite\n")
+rc2, out2, fin2 = one(d, "backend/app/engine/bb_options/gtt_y.py", "def f(executor:\n    return executor._kite()\n")
+chk("TC-GATE-0104", "CL-28: a reach split over two lines fails at its first line; a file that does not parse is read "
+    "line by line and still fails",
+    status_of(fin, "CL-28") == "fail" and "gtt_x.py:3 reaches self.executor._kite" in out
+    and status_of(fin2, "CL-28") == "fail" and "gtt_y.py:2 reaches executor._kite" in out2, (fin, fin2, out2[-400:]))
+shutil.rmtree(d, ignore_errors=True)
+
 # ── items.py itself ──────────────────────────────────────────────────
 ns = {}
 exec(compile(open(ITEMS).read(), ITEMS, "exec"), ns)
 ids = [i["id"] for i in ns["ITEMS"]]
-chk("TC-GATE-0040", "items: unique ids CL-01…CL-27, kind auto|ack, every item names its incidents",
-    ids == [f"CL-{n:02d}" for n in range(1, 28)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
+chk("TC-GATE-0040", "items: unique ids CL-01…CL-28, kind auto|ack, every item names its incidents",
+    ids == [f"CL-{n:02d}" for n in range(1, 29)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
                                                          and i["trigger"] and i["check"] for i in ns["ITEMS"]), ids)
 
 print("\n" + ("ALL RELIABILITY CHECKLIST CHECKS PASSED" if F == 0 else f"{F} FAILURES"))
