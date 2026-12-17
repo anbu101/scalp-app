@@ -234,6 +234,8 @@ def analyse(tree, d_from: str, d_to: str, recorder=None, replay: Optional[Callab
                         "sessions_recorded": len(sessions)})
     worst = max((abs(float(r.get("unexplained") or 0)) for r in out["days"]), default=0.0)
     s["unexplained_max"] = round(worst, 2)
+    # ── TRUST_WIDEN_20261217 ── a strategy outside the bridge that traded LIVE in this window is named
+    s["uncovered"] = TL.uncovered(TL.first_path(tree / "data" / "app.db", tree / "db" / "app.db"), d_from)
     if worst > 0.01:
         notes.append(f"the bridge does not add up on at least one day (largest gap ₹{worst:.2f})")
     out["notes"] = notes
@@ -283,7 +285,19 @@ def line_for(summary: dict, label: str = "VPS") -> str:
             lines.append(f"{names.get(sid, sid)}: " + " · ".join(parts))
     if len(lines) == 1:
         lines.append("no LIVE trades to measure yet")
+    unc = summary.get("uncovered") or {}
+    if unc:                                                # ── TRUST_WIDEN_20261217 ──
+        lines.append("Not measured yet (traded LIVE): "
+                     + ", ".join(f"{_codename(sid)} {n} leg(s)" for sid, n in sorted(unc.items())))
     return "\n".join(lines)
+
+
+def _codename(sid: str) -> str:
+    try:
+        from app.config.strategy_display import codename
+        return codename(sid) or sid
+    except Exception:
+        return sid
 
 
 def _notify(text: str) -> None:
@@ -399,6 +413,27 @@ def import_kit(folder, d_from: str, d_to: str, source: str = "mac-month", label:
     except Exception as e:
         _audit(f"kit import failed: {type(e).__name__}")
         return {"state": "failed", "message": type(e).__name__}
+
+
+def import_async(folder, d_from: str, d_to: str, source: str, label: str) -> bool:
+    """── TRUST_WIDEN_20261217 ── import_kit() in the background (Analytics → Trust). False when a run or an
+    import is already going. The kit's own calendar.csv / marks.csv are used when the folder has them."""
+    import threading
+    if _RUNNING["on"]:
+        return False
+    _RUNNING["on"] = True
+    folder = Path(folder)
+
+    def work():
+        try:
+            import_kit(folder, d_from, d_to, source=source, label=label,
+                       calendar_csv=folder / "calendar.csv", marks_csv=folder / "marks.csv")
+        except Exception as e:
+            _audit(f"kit import failed: {type(e).__name__}")
+        finally:
+            _RUNNING["on"] = False
+    threading.Thread(target=work, name="trust-import", daemon=True).start()
+    return True
 
 
 def week_text(run: dict, day_rows: List[dict], today: date) -> str:

@@ -31,6 +31,7 @@ export default function TrustPanel({ card }) {
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState({ marks: [], calendar: [] });
   const [form, setForm] = useState({ day: "", strategy: "VET_V1", clean: "N", note: "" });
+  const [kit, setKit] = useState({ folder: "", d_from: "", d_to: "", label: "" });   // ── TRUST_WIDEN_20261217 ──
 
   const load = useCallback(async () => {
     try {
@@ -46,6 +47,11 @@ export default function TrustPanel({ card }) {
     setBusy(true); setMsg("");
     try { const r = await api("/api/trust/run", "POST"); setMsg(r.started ? "Working it out again; this takes a few minutes. Reload to see the result." : "A run is already going."); }
     catch (e) { setMsg(e.message); } finally { setBusy(false); }
+  };
+  const importKit = async () => {   // ── TRUST_WIDEN_20261217 ──
+    setMsg("");
+    try { const r = await api("/api/trust/import_kit", "POST", kit); setMsg(r.started ? "Reading the copy and replaying its sessions; this takes a few minutes. Reload to see it." : "A run is already going; try again when it ends."); }
+    catch (e) { setMsg(e.message); }
   };
   const saveDay = async () => {
     setMsg("");
@@ -150,6 +156,9 @@ export default function TrustPanel({ card }) {
               const c = sum.checks[sid];
               return <div key={sid}>{NAMES[sid] || sid}: {c.sides} sides · {c.unlinked} without a broker fill · {c.booking_diff} booked at another price ({rs(c.booking_rs)}) · {c.odd_print} outside the minute's range · {c.no_ref} without price data</div>;
             })}
+            {Object.keys(sum.uncovered || {}).length > 0 && (
+              <div style={{ color: colors.loss }}>Traded LIVE and not measured here yet: {Object.entries(sum.uncovered).map(([sid, n]) => `${sid} ${n} leg(s)`).join(", ")}. Their fills are on the Slippage tab.</div>
+            )}
             {(sum.kill_days || []).length > 0 && <div>Kill-button or hand-close sessions: {sum.kill_days.join(", ")}</div>}
             {(cur.notes || []).map((n, i) => <div key={i} style={{ color: colors.text.muted }}>{n}</div>)}
           </div>
@@ -172,6 +181,15 @@ export default function TrustPanel({ card }) {
           Your marks: {notes.calendar.map((r) => `${r.day} ${NAMES[r.strategy] || r.strategy} ${r.clean === "Y" ? "clean" : "not clean"}${r.note ? ` (${r.note})` : ""}`).join(" · ")}
         </div>
       )}
+      {/* ── TRUST_WIDEN_20261217 ── another machine that traded LIVE: its rescue kit, unpacked on this computer */}
+      <div style={{ fontSize: 13, fontWeight: 700, color: colors.text.primary, margin: `${spacing.md}px 0 ${spacing.xs}px` }}>Add a machine's copy</div>
+      <div style={{ display: "flex", gap: spacing.sm, flexWrap: "wrap", alignItems: "center" }}>
+        <input aria-label="Kit folder" type="text" placeholder="Folder of the unpacked rescue kit" value={kit.folder} onChange={(e) => setKit({ ...kit, folder: e.target.value })} style={{ ...inp, flex: "2 1 240px" }} />
+        <input aria-label="From day" type="text" placeholder="From YYYY-MM-DD" value={kit.d_from} onChange={(e) => setKit({ ...kit, d_from: e.target.value })} style={inp} />
+        <input aria-label="To day" type="text" placeholder="To YYYY-MM-DD" value={kit.d_to} onChange={(e) => setKit({ ...kit, d_to: e.target.value })} style={inp} />
+        <input aria-label="Name" type="text" placeholder="Name, e.g. Mac January" value={kit.label} onChange={(e) => setKit({ ...kit, label: e.target.value })} style={inp} />
+        <button type="button" onClick={importKit} style={btnS}>Import</button>
+      </div>
     </div>
   );
 }

@@ -91,6 +91,22 @@ def run_now():
     return {"ok": True, "started": TJ.run_async(force=True)}
 
 
+@router.post("/import_kit")
+def import_kit(body: dict):
+    """── TRUST_WIDEN_20261217 ── a machine's rescue kit (scripts/trust_export_machine.command, unpacked on this
+    computer) becomes its own source. Body: folder, d_from, d_to, label. Read-only on the kit."""
+    _admin()
+    folder = Path(str(body.get("folder") or "").strip()).expanduser()
+    d_from, d_to = _day(body.get("d_from")), _day(body.get("d_to"))
+    label = re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 ._-]+", " ", str(body.get("label") or ""))).strip()[:40]
+    if not label or d_from > d_to:
+        raise HTTPException(400, "a name and a from / to day (from ≤ to) are needed")
+    if not folder.is_absolute() or not (folder / "db" / "app.db").is_file():
+        raise HTTPException(400, "not a rescue kit folder: it has no db/app.db")
+    source = "kit-" + re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
+    return {"ok": True, "source": source, "started": TJ.import_async(folder, d_from, d_to, source, label)}
+
+
 @router.get("/marks")
 def marks():
     _admin()

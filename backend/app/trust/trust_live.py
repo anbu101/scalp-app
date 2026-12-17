@@ -192,6 +192,33 @@ def stamp_fills(stamps: Dict[str, dict], skip_days=()) -> List[dict]:
     return out
 
 
+def uncovered(app_db, d_from: Optional[str] = None, sids=SIDS) -> Dict[str, int]:
+    """── TRUST_WIDEN_20261217 ── LIVE legs, entered on or after d_from, of strategies the bridge does not
+    replay yet ({strategy: legs}). The shared LIVE table only; {} when it cannot be read."""
+    out: Dict[str, int] = {}
+    try:
+        c = _ro(app_db)
+        try:
+            if "trades" not in _tables(c):
+                return out
+            for r in c.execute("SELECT strategy_id, entry_time FROM trades"):
+                sid = str(r["strategy_id"] or "")
+                if not sid or sid in sids:
+                    continue
+                try:
+                    dt = _dt(r["entry_time"])
+                except Exception:
+                    dt = None
+                if dt is None or (d_from and dt.date().isoformat() < d_from):
+                    continue
+                out[sid] = out.get(sid, 0) + 1
+        finally:
+            c.close()
+    except Exception:
+        return {}
+    return out
+
+
 def first_path(*cands) -> Path:
     """── TRUST_VIEW_20261217 ── the first that exists (a mirror keeps the app's layout, a rescue kit has db/)."""
     for p in cands:
