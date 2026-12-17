@@ -1149,6 +1149,17 @@ async def _run_heavy_startup():
                                   id=f"parity_daily_{_hh}{_mm}", replace_existing=True, timezone="Asia/Kolkata")
         except Exception as _par_err:
             write_audit_log(f"[SYSTEM] daily parity NOT scheduled: {_par_err!r}")
+        # ── TRUST_BRIDGE_20261217 ── (TD-277) backtest trust: after the LIVE VPS's nightly backup (16:30) the
+        # admin's Mac pulls its read-only copy, replays the sessions and stores S and the bridge. 17:10 and
+        # three retries; a copy already worked on is a no-op. Never on a VPS. Lazy import, own ids.
+        try:
+            from app.trust.trust_job import evening_job as _trust_evening_job, JOB_TIMES as _TRUST_JOB_TIMES
+            for _hh, _mm in _TRUST_JOB_TIMES:
+                scheduler.add_job(_trust_evening_job, trigger="cron", day_of_week="mon-fri", hour=_hh, minute=_mm,
+                                  id=f"trust_evening_{_hh}{_mm:02d}", replace_existing=True, timezone="Asia/Kolkata",
+                                  max_instances=1, coalesce=True)
+        except Exception as _trust_job_err:
+            write_audit_log(f"[SYSTEM] backtest-trust evening job NOT scheduled: {_trust_job_err!r}")
         attach_scheduler_observability(scheduler)
         scheduler.start()
         log_scheduled_jobs(scheduler)

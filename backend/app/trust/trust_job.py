@@ -1,0 +1,368 @@
+# backend/app/trust/trust_job.py
+#
+# ── TRUST_BRIDGE_20261217 ── (TD-277, phase P2 of the backtest-trust design TD-273)
+# The evening job on the admin's Mac. After the LIVE machine's nightly backup has reached the licence droplet
+# it: pulls the read-only copy (trust_mirror), reads what LIVE did from it (trust_live), replays the same
+# sessions here at the settings each session ran with (trust_replay), prices every fill and builds the bridge
+# (trust_core), splits S into delay and spread from the order stamps, checks bookings and prints, stores the
+# result in trust.db (trust_store) and sends one line to the admin's Personal Alerts.
+#
+# Admin licence only; a standard licence, a holiday or a copy already worked on is a no-op. Never raises into
+# the scheduler. Nothing here touches the LIVE machine or this machine's own trades.
+#
+#   settings (~/.scalp-app/trust/settings.json, all optional):
+#     "era_start": "2026-12-16"   first LIVE session of the machine being mirrored
+#     "mirror_source": "<id or label>"   which backup, when more than one is offered
+#     "telegram": true            the evening line
+#     "enabled": true             the evening job
+#   the admin's own notes, beside it: calendar.csv (day, strategy, live_status, lots, flags, defect_ids,
+#   clean, note) and marks.csv (day, strategy, symbol, which, cls, cause); same columns as the Mac-month study.
+from __future__ import annotations
+
+import time
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+FENCE = "TRUST_BRIDGE_20261217"
+IST = timezone(timedelta(hours=5, minutes=30))
+ERA_START = "2026-12-16"                 # the VPS went LIVE on 16 Dec 2026
+MAX_SESSIONS = 45                        # a run replays at most this many sessions back from the copy's day
+JOB_TIMES = ((17, 10), (18, 10), (20, 10), (22, 10))      # the VPS backup uploads at 16:30 IST
+BOOKING_TOL = 0.051                      # ₹: a booked price this far from the broker's is a booking difference
+PRINT_TOL = 0.051                        # ₹: a fill this far outside its minute's candle is an odd print
+
+
+def _audit(msg: str) -> None:
+    try:
+        from app.event_bus.audit_logger import write_audit_log
+        write_audit_log(f"[TRUST] {msg}")
+    except Exception:
+        pass
+
+
+def on_vps() -> bool:
+    """A VPS trades LIVE: it never replays (same test as the setup routes: started by systemd)."""
+    import os
+    return os.environ.get("SCALP_SUPERVISED", "") == "systemd"
+
+
+def is_admin() -> bool:
+    from app.trust import trust_keep
+    return trust_keep.is_admin()
+
+
+def _trust_dir() -> Path:
+    from app.utils.app_paths import APP_HOME
+    return Path(APP_HOME) / "trust"
+
+
+def _settings() -> dict:
+    try:
+        from app.trust import trust_mirror
+        s = trust_mirror.load_settings()
+        return s if isinstance(s, dict) else {}
+    except Exception:
+        return {}
+
+
+def _recorder() -> Path:
+    from app.recorder import rec_db
+    return rec_db.db_path()
+
+
+def _sessions_back(d2: date, n: int) -> date:
+    """The n-th session at or before d2 (weekdays when the holiday calendar cannot be read)."""
+    try:
+        from app.utils.market_hours import is_trading_day
+    except Exception:
+        def is_trading_day(x):
+            return x.weekday() < 5
+    x, k = d2, 0
+    while True:
+        try:
+            ok = is_trading_day(x)
+        except Exception:
+            ok = x.weekday() < 5
+        if ok:
+            k += 1
+            if k >= n:
+                return x
+        x -= timedelta(days=1)
+        if (d2 - x).days > 3 * n + 30:
+            return x
+
+
+# ── S split and the checks ───────────────────────────────────────────────────────────────────────────────
+def split_delay_spread(fill_rows: List[dict], stamps: Dict[str, dict]) -> Dict[str, dict]:
+    """For a priced fill whose order has a stamp (the last traded price the app saw when it sent the order):
+    c = delay + spread, delay = g·(ref − D) (the price moved between the backtest's price and the send),
+    spread = g·(F − ref) (what the fill paid beyond the price seen). The row gets ref_ltp, c_delay, c_spread;
+    -> {sid: {"n", "S_delay", "S_spread", "S_stamped"}} over RULE fills of main legs and adjustments."""
+    agg: Dict[str, list] = {}
+    for r in fill_rows:
+        oids = [o for o in str(r.get("order_ids") or "").split("|") if o]
+        if len(oids) != 1 or r.get("c") is None or r.get("D") is None:
+            continue
+        ref = (stamps.get(oids[0]) or {}).get("ref_ltp")
+        try:
+            ref = float(ref)
+        except (TypeError, ValueError):
+            continue
+        if ref <= 0:
+            continue
+        g = 1 if r["side"] == "BUY" else -1
+        r["ref_ltp"] = ref
+        r["c_delay"] = round(g * (ref - r["D"]), 4)
+        r["c_spread"] = round(g * (r["F"] - ref), 4)
+        if r.get("cls") == "RULE" and r.get("role") in ("MAIN", "ADJ"):
+            agg.setdefault(r["strategy"], []).append(r)
+    out = {}
+    for sid, rows in agg.items():
+        q = sum(x["qty"] for x in rows)
+        out[sid] = {"n": len(rows), "S_delay": round(sum(x["qty"] * x["c_delay"] for x in rows) / q, 3),
+                    "S_spread": round(sum(x["qty"] * x["c_spread"] for x in rows) / q, 3),
+                    "S_stamped": round(sum(x["qty"] * x["c"] for x in rows) / q, 3)}
+    return out
+
+
+def check_rows(fill_rows: List[dict], fills: List[dict], recorder) -> Dict[str, dict]:
+    """Bookings and prints per strategy: sides with no broker fill found (unlinked), sides the app booked at
+    another price than the broker's (booking_diff, and the ₹ that is), fills outside the recorder's candle of
+    their minute (odd_print), sides with no recorder candle to price against (no_ref)."""
+    from app.trust import trust_core as TC
+    by_oid: Dict[str, list] = {}
+    for f in fills:
+        by_oid.setdefault(str(f.get("order_id") or ""), []).append(f)
+    out: Dict[str, dict] = {}
+    bars = TC.Bars(recorder)
+    try:
+        for r in fill_rows:
+            o = out.setdefault(r["strategy"], {"sides": 0, "unlinked": 0, "booking_diff": 0, "booking_rs": 0.0,
+                                               "odd_print": 0, "no_ref": 0})
+            o["sides"] += 1
+            if "NO_REF" in str(r.get("flags") or ""):
+                o["no_ref"] += 1
+            if r.get("broker_px") is None:
+                o["unlinked"] += 1
+                continue
+            diff = float(r["booked_px"]) - float(r["broker_px"])
+            if abs(diff) > BOOKING_TOL:
+                o["booking_diff"] += 1
+                o["booking_rs"] = round(o["booking_rs"] + (1 if r["side"] == "SELL" else -1) * diff * r["qty"], 2)
+                r["booking_diff"] = round(diff, 2)
+            for oid in [x for x in str(r.get("order_ids") or "").split("|") if x]:
+                for f in by_oid.get(oid, []):
+                    t = f["ts"].replace(second=0, microsecond=0)
+                    row = bars.day(r["symbol"], t.date()).get(TC._epoch(t))
+                    if row and not (row[2] - PRINT_TOL <= f["px"] <= row[1] + PRINT_TOL):
+                        o["odd_print"] += 1
+                        r["odd_print"] = 1
+    finally:
+        bars.close()
+    return out
+
+
+# ── one run ──────────────────────────────────────────────────────────────────────────────────────────────
+def analyse(tree, d_from: str, d_to: str, recorder=None, replay: Optional[Callable] = None,
+            calendar_csv=None, marks_csv=None, label: str = "VPS", config_src: str = "RECORDED",
+            cfg_by_sid: Optional[Dict[str, Dict[str, dict]]] = None, overrides=None) -> dict:
+    """The whole calculation for a copy of a LIVE machine's app folder (`tree`, a .scalp-app folder) over
+    d_from..d_to. `replay(sid, d1, d2, cfg_by_day)` defaults to this machine's runner (trust_replay);
+    `cfg_by_sid` replaces the copy's own settings record (the Mac month has none).
+    -> {"summary", "fills", "legs", "days", "pairs", "notes"}; nothing is stored."""
+    from app.trust import trust_core as TC, trust_live as TL, trust_replay as TR
+    tree = Path(tree)
+    notes: List[str] = []
+    legs, n = TL.read_legs(tree / "data" / "app.db", d_from=d_from)
+    notes += n
+    late = [lg for lg in legs if lg["exit_dt"] and lg["exit_dt"].date().isoformat() > d_to]
+    if late:
+        notes.append(f"{len(late)} leg(s) closed after {d_to} left for the next run")
+        legs = [lg for lg in legs if lg not in late]
+    fills, books, stamps = TL.read_fills(tree)
+    cfgs, sessions, n = TL.read_configs(tree / "exports" / "trust_config.json")
+    if cfg_by_sid is not None:
+        cfgs = cfg_by_sid
+    else:
+        notes += n
+    sessions = {k: v for k, v in sessions.items() if d_from <= k[0] <= d_to}
+    over = dict(TL.read_calendar_csv(calendar_csv) if calendar_csv else {})
+    over.update(overrides or {})
+    cal = TL.build_calendar(sessions, legs, {k: v for k, v in over.items() if d_from <= k[0] <= d_to})
+    marks = TC.read_marks(str(marks_csv)) if marks_csv and Path(marks_csv).is_file() else {}
+    fill_days = {f["ts"].date().isoformat() for f in fills}
+    days = sorted({k[0] for k in cal})
+    no_book = [d for d in days if d not in books and d in fill_days]
+    if no_book:
+        notes.append(f"{len(no_book)} day(s) without a day book ({no_book[0]} to {no_book[-1]}): broker prices "
+                     "come from the order stamps")
+    part = [d for d in days if d in books and not books[d].get("complete")]
+    if part:
+        notes.append("the day book was not complete when the copy was taken: " + ", ".join(part))
+    sids = sorted(x for x in {lg["strategy"] for lg in legs} | {
+        s for (_, s), row in cal.items() if str(row.get("live_status", "")).upper().startswith("LIVE")}
+        if x in TL.SIDS)
+    d1, d2 = date.fromisoformat(d_from), date.fromisoformat(d_to)
+    bt, replays = {}, {}
+    run = replay or (lambda sid, a, b, by_day: TR.replay_window(sid, a, b, by_day, lots=1))
+    for sid in sids:
+        by_day = {k: v for k, v in (cfgs.get(sid) or {}).items() if k <= d_to}
+        if not by_day:
+            notes.append(f"{sid}: no settings recorded for these sessions; S is measured, the bridge is not")
+            continue
+        try:
+            res = run(sid, d1, d2, by_day)
+        except Exception as e:
+            notes.append(f"{sid}: the replay failed ({type(e).__name__}); S is measured, the bridge is not")
+            continue
+        bt[sid] = TR.to_core_legs(res)
+        replays[sid] = {"legs": len(bt[sid]), "variants": res.get("variants"), "took_s": res.get("took_s")}
+        notes += [f"{sid}: {x}" if not str(x).startswith(sid) else str(x) for x in res.get("notes") or []]
+    recorder = Path(recorder) if recorder else _recorder()
+    tag = {"era": label.lower(), "machine": label, "study": 0, "config_src": config_src}
+    out = TC.compute(legs, fills, cal, marks, bt, str(recorder), tag, replay_files=len(bt))
+    s = out["summary"]
+    s["window"] = {"from": d_from, "to": d_to}
+    s["replays"] = replays
+    s["S_split"] = split_delay_spread(out["fills"], stamps)
+    s["checks"] = check_rows(out["fills"], fills, recorder)
+    s["inputs"].update({"day_books": len(books), "order_stamps": len(stamps),
+                        "sessions_recorded": len(sessions)})
+    worst = max((abs(float(r.get("unexplained") or 0)) for r in out["days"]), default=0.0)
+    s["unexplained_max"] = round(worst, 2)
+    if worst > 0.01:
+        notes.append(f"the bridge does not add up on at least one day (largest gap ₹{worst:.2f})")
+    out["notes"] = notes
+    return out
+
+
+def pick_view(views: dict, metric: str = "S") -> str:
+    """CLEAN when it has anything to show, else EXCL_KILL, else ALL."""
+    for v in ("CLEAN", "EXCL_KILL", "ALL"):
+        d = views.get(v) or {}
+        n = (d.get(metric) or {}).get("n") if metric in ("S", "W") else d.get("sessions")
+        if n:
+            return v
+    return "ALL"
+
+
+def _rs(x: float, nd: int = 0) -> str:
+    """₹ with the sign in front: −₹304, +₹373, ₹0.34."""
+    return ("−" if x < 0 else "+" if nd == 0 and x > 0 else "") + f"₹{abs(x):,.{nd}f}"
+
+
+def line_for(summary: dict, label: str = "VPS") -> str:
+    """The evening line: S and G per strategy, the clean view where there is one."""
+    w = summary.get("window") or {}
+    try:
+        day = date.fromisoformat(w.get("to")).strftime("%d %b")
+    except Exception:
+        day = str(w.get("to") or "")
+    lines = [f"🔎 Backtest trust · {label} · to {day}"]
+    names = {"VET_V1": "Velvet", "IC_V2": "Icarus", "IC_V4": "Icefield", "TMA_V2": "Timberwolf"}
+    for sid in sorted(set(summary.get("S") or {}) | set(summary.get("G") or {})):
+        parts = []
+        sv = (summary.get("S") or {}).get(sid)
+        if sv:
+            v = pick_view(sv, "S")
+            S = sv[v]["S"]
+            if S["value"] is not None:
+                read = "early" if str(S["read"]).startswith("early") else S["read"]
+                parts.append(f"slippage {_rs(S['value'], 2)} a unit ({S['n']} fills, {read})")
+        gv = (summary.get("G") or {}).get(sid)
+        if gv:
+            v = pick_view(gv, "G")
+            g = gv[v]
+            if g.get("G_per_lot_session") is not None:
+                parts.append(f"live − backtest {_rs(g['G_per_lot_session'])} a lot-session ({g['sessions']} sessions)")
+        if parts:
+            lines.append(f"{names.get(sid, sid)}: " + " · ".join(parts))
+    if len(lines) == 1:
+        lines.append("no LIVE trades to measure yet")
+    return "\n".join(lines)
+
+
+def _notify(text: str) -> None:
+    try:
+        from app.api.telegram_api import notify_critical
+        notify_critical({"severity": "info", "message": text, "mode": "LIVE", "personal": True})
+    except Exception:
+        pass
+
+
+def run(source: Optional[str] = None, now: Optional[float] = None, pull: bool = True,
+        replay: Optional[Callable] = None, notify: bool = True, force: bool = False) -> dict:
+    """Pull the copy, analyse it, store the run and send the line. Never raises:
+    {"state": "ok" | "current" | "off" | "failed" | "empty", …}. A copy already worked on is 'current'
+    unless force."""
+    from app.trust import trust_mirror as TM, trust_store as TS
+    now = time.time() if now is None else now
+    t0 = time.time()
+    if not is_admin():
+        return {"state": "off", "message": "admin licence only"}
+    st = _settings()
+    try:
+        got = TM.pull(source or st.get("mirror_source"), now=now) if pull else {"state": "current"}
+        if got.get("state") in ("off", "failed"):
+            _audit(f"evening job: no copy ({got.get('message') or got.get('state')})")
+            return {"state": got["state"], "message": got.get("message")}
+        sid = got.get("id")
+        if not sid:                                        # pull=False: the copy already held
+            held = sorted(p.name for p in TM.root().iterdir() if (p / "meta.json").exists()) if TM.root().is_dir() else []
+            want = source or st.get("mirror_source")
+            sid = want if want in held else (held[0] if len(held) == 1 else None)
+        tree = TM.tree(sid) if sid else None
+        if tree is None:
+            return {"state": "failed", "message": "no copy on this Mac yet"}
+        meta = TM.read_meta(sid)
+        label = str(meta.get("label") or "VPS")
+        mirror_at = int(meta.get("latest_at") or 0) or None
+        last = TS.last_run(sid, status="ok")
+        if last and not force and last.get("mirror_at") == mirror_at:
+            return {"state": "current", "id": sid, "run_id": last["id"]}
+        d_to = datetime.fromtimestamp(mirror_at or now, IST).date()
+        d_from = max(date.fromisoformat(str(st.get("era_start") or ERA_START)), _sessions_back(d_to, MAX_SESSIONS))
+        if d_from > d_to:
+            return {"state": "empty", "message": f"the copy is from {d_to}, before the first LIVE session {d_from}"}
+        tdir = _trust_dir()
+        res = analyse(tree, d_from.isoformat(), d_to.isoformat(), replay=replay, calendar_csv=tdir / "calendar.csv",
+                      marks_csv=tdir / "marks.csv", label=label)
+        summary, notes = res["summary"], res["notes"]
+        rid = TS.save_run(sid, label, d_from.isoformat(), d_to.isoformat(), mirror_at, "ok", time.time() - t0,
+                          summary, notes, res, int(now))
+        text = line_for(summary, label)
+        _audit("evening job: " + text.replace("\n", " | "))
+        if notify and st.get("telegram", True):
+            _notify(text)
+        return {"state": "ok", "id": sid, "run_id": rid, "from": d_from.isoformat(), "to": d_to.isoformat(),
+                "line": text, "notes": notes}
+    except Exception as e:
+        _audit(f"evening job failed: {type(e).__name__}")
+        try:
+            TS.save_run(str(source or "?"), None, None, None, None, "failed", time.time() - t0, None,
+                        [type(e).__name__], None, int(now))
+        except Exception:
+            pass
+        return {"state": "failed", "message": type(e).__name__}
+
+
+def evening_job(now: Optional[float] = None) -> Optional[dict]:
+    """The scheduled run (JOB_TIMES, Mon–Fri): an admin machine that is not a VPS and has a recorder, a trading
+    day, the job not switched off ("enabled": false). The later
+    times are retries: once a copy has been worked on they answer 'current'."""
+    try:
+        if on_vps() or not is_admin() or _settings().get("enabled", True) is False:
+            return None
+        if not _recorder().is_file():                      # nothing to price against on this machine
+            return None
+        now = time.time() if now is None else now
+        try:
+            from app.utils.market_hours import is_trading_day
+            if not is_trading_day(datetime.fromtimestamp(now, IST).date()):
+                return None
+        except Exception:
+            pass
+        return run(now=now)
+    except Exception:
+        return None
