@@ -156,7 +156,7 @@ def facts(user: Dict[str, Any], devs, snaps, unacked, now: float, today: str, at
                           "text": f'{"offline" if st_cls == "bad" else "late"}: no check-in for '
                                   f'{pages.ago(d.get("last_seen"), now).replace(" ago", "")}{legs_txt}',
                           "ts": d.get("last_seen")})
-        if kite_bad:
+        if kite_bad and pages.kite_attention_due(data, now):   # ── KITE_ATTN_HOURS_20261218 ── (pages.fleet_page's rule)
             what = "Kite trading is off" if broker.get("logged_in") else "Kite not logged in; it cannot take trades"
             items.append({"icon": "🔑", "kind": "KITE", "key": d["key"], "machine": d["label"], "text": what,
                           "ts": broker.get("checked_at")})

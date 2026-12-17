@@ -1026,6 +1026,9 @@ check("TC-MONSRV-0084 live pages refresh themselves: <main data-live> + the port
       and "<main data-live>" not in tr_full and "<main data-live>" not in tl_old, pr.text[:200])
 
 vcs3 = auth.session(vw.cookies.get(auth.COOKIE))["csrf"]
+_kite_due = pages.kite_attention_due
+pages.kite_attention_due = lambda data, now: True   # ── KITE_ATTN_HOURS_20261218 ── the hour gate is TC-MONSRV-0174
+fp = vw.get("/").text
 att_before = f'action="/alerts/{eid_live}/ack"' in fp
 ack_r = vw.post(f"/alerts/{eid_live}/ack", data={"csrf": vcs3, "note": ""}, headers={"referer": f"{BASE}/"})
 fp2 = vw.get("/").text
@@ -1036,6 +1039,40 @@ check("TC-MONSRV-0085 Needs attention: an unacknowledged critical with Acknowled
       "NEEDS ATTENTION" in fp and att_before and "live boom" in fp and ack_r.status_code == 303 and ack_r.headers["location"] == "/"
       and f'action="/alerts/{eid_live}/ack"' not in fp2 and "Downey</b> — offline" in fp and 'href="/machine/KEY-DOWN"' in fp
       and "Kite not logged in; it cannot take trades" in fp and "NEEDS ATTENTION" not in empty, (att_before, ack_r.headers))
+pages.kite_attention_due = _kite_due
+
+# ── KITE_ATTN_HOURS_20261218 ── the Kite item waits for 08:30 IST on a trading day
+import app_fleet   # noqa: E402
+
+
+def _ist_ts(day, hm):
+    return _dt.fromisoformat(f"{day}T{hm}:00").replace(tzinfo=store.IST).timestamp()
+
+
+def _kite_page(day, hm, td):
+    now_k = _ist_ts(day, hm)
+    data = {"totals": {"gross": 0}, "rows": [], "broker": {"logged_in": False, "trade_ready": False, "checked_at": now_k}}
+    if td is not None:
+        data["trading_day"] = td
+    dv = {"key": "K", "label": "Kilo", "enabled": 1, "relay": 1, "last_seen": now_k}
+    html = pages.fleet_page({"role": "viewer", "csrf": "x", "username": "u"}, [dv],
+                            {"K": {"day": day, "ts": now_k, "market_open": 0, "data": data}}, {}, now_k, day)
+    att = app_fleet.facts({"username": "u", "role": "viewer"}, [dv],
+                          {"K": {"day": day, "ts": now_k, "market_open": 0, "data": data}}, {}, now_k, day)["attention"]
+    return ("Kite not logged in; it cannot take trades" in html, any(a["kind"] == "KITE" for a in att),
+            "Kite: NOT logged in" in html)
+
+
+k_cases = {"Fri 04:30": _kite_page("2026-12-18", "04:30", True), "Fri 08:29": _kite_page("2026-12-18", "08:29", True),
+           "Fri 08:30": _kite_page("2026-12-18", "08:30", True), "Fri 14:00": _kite_page("2026-12-18", "14:00", True),
+           "Sat 10:00": _kite_page("2026-12-19", "10:00", None), "Sat 10:00 app says yes": _kite_page("2026-12-19", "10:00", True),
+           "holiday 10:00": _kite_page("2026-12-25", "10:00", False), "Fri 10:00 old app": _kite_page("2026-12-18", "10:00", None)}
+check("TC-MONSRV-0174 Kite not logged in is on Needs attention (website and app) only from 08:30 IST on a trading day: "
+      "not at 04:30 or 08:29, yes at 08:30 and 14:00; not on a holiday the app's calendar names; an app too old to say "
+      "→ Monday to Friday; the machine card's Kite chip still shows NOT logged in at any hour",
+      [k_cases[k][:2] for k in k_cases] == [(False, False), (False, False), (True, True), (True, True), (False, False),
+                                            (True, True), (False, False), (True, True)]
+      and all(v[2] for v in k_cases.values()), k_cases)
 
 U = {"role": "viewer", "csrf": "x", "username": "u"}
 dv_ok = {"key": "A", "label": "Alpha", "enabled": 1, "relay": 1, "last_seen": t0}

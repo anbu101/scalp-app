@@ -29,6 +29,16 @@ MAX_LEGS = 400
 BROKER_FRESH_S = 600        # ── KITE_STATUS_PORTAL_20261127 ── older than this → not reported (job outside its window)
 
 
+def _trading_day() -> bool | None:
+    """── KITE_ATTN_HOURS_20261218 ── today (IST) is an NSE session by the app's calendar (weekday, not a
+    holiday). The portal shows "Kite not logged in" on Needs attention only on such a day. None = unknown."""
+    try:
+        from app.utils.market_hours import is_trading_day
+        return bool(is_trading_day())
+    except Exception:
+        return None
+
+
 _CHIP: Dict[str, Any] = {}
 CHIP_CACHE_S = 30
 
@@ -138,6 +148,7 @@ def build() -> Dict[str, Any]:
         return {"broker": broker_status(time.time()),     # ── KITE_STATUS_PORTAL_20261127 ──
                 "day": feed.get("day"),
                 "market_open": bool((feed.get("session") or {}).get("market_open")),
+                "trading_day": _trading_day(),   # ── KITE_ATTN_HOURS_20261218 ──
                 "totals": _pick((feed.get("totals") or {}).get("LIVE") or {}, TOTAL_KEYS),
                 "rows": rows, "legs": legs[:MAX_LEGS],
                 "warnings": [str(w)[:200] for w in (list(feed.get("warnings") or []) + warns)][:20],

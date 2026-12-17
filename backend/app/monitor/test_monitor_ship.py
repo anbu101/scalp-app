@@ -181,6 +181,18 @@ check("TC-MON-0017 snapshot: LIVE book only (rows, totals); legs = open or touch
       [r["id"] for r in snap["rows"]] == ["IC_V2"] and snap["totals"]["net"] == 1200
       and sorted(x["id"] for x in snap["legs"]) == ["LIVE:1", "LIVE:2"] and snap["market_open"] is True
       and "99" not in json.dumps(snap["totals"]), snap)
+# ── KITE_ATTN_HOURS_20261218 ── the app's own NSE calendar goes with the snapshot
+import app.utils.market_hours as MH   # noqa: E402
+_real_td = MH.is_trading_day
+MH.is_trading_day = lambda d=None: False
+td_holiday = snapshot.build().get("trading_day")
+MH.is_trading_day = lambda d=None: (_ for _ in ()).throw(RuntimeError("calendar gone"))
+td_broken = snapshot.build()
+MH.is_trading_day = _real_td
+check("TC-MON-0038 snapshot carries trading_day from the app's NSE calendar (today's answer; a holiday → False); "
+      "a calendar that fails → None and the snapshot is still built",
+      snap.get("trading_day") is _real_td() and td_holiday is False
+      and td_broken.get("trading_day") is None and "rows" in td_broken, (snap.get("trading_day"), td_holiday, td_broken))
 F.get_fleet_today = lambda: (_ for _ in ()).throw(RuntimeError("db gone"))
 check("TC-MON-0018 a snapshot that fails reports {'error'} instead of raising", "error" in snapshot.build())
 F.get_fleet_today, F._legs_for, CR._day_start = _real

@@ -539,6 +539,22 @@ def _machine_facts(d, s, today, now):
     return data, is_today, tot, rows, broker
 
 
+KITE_ATTN_FROM = 8 * 60 + 30   # ── KITE_ATTN_HOURS_20261218 ── IST minute of day
+
+
+def kite_attention_due(data, now: float) -> bool:
+    """── KITE_ATTN_HOURS_20261218 ── (TD-283, DEF-220) "Kite not logged in / trading off" goes on Needs attention only
+    from 08:30 IST on a trading day: Kite ends every session overnight, so before that it is normal, not a
+    problem (Anbu, 18 Dec: the item showed at 04:30). Trading day = the app's own NSE calendar, sent in its
+    snapshot as `trading_day`; an app too old to send it → Monday to Friday. The machine card's Kite chip
+    still shows the state at any hour."""
+    d = datetime.fromtimestamp(float(now), IST)
+    if d.hour * 60 + d.minute < KITE_ATTN_FROM:
+        return False
+    td = (data or {}).get("trading_day")
+    return d.weekday() < 5 if td is None else bool(td)
+
+
 def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram",   # ── FLEET_SWITCH_LABEL_20261127 ── channel
                attention=(), series=None, feed=(), partial: bool = False,
                min_version: Optional[str] = None) -> str:   # ── FLEET_OUTDATED_WIDE_20261130 ──
@@ -582,7 +598,7 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
             legs_txt = f' · {int(tot.get("open_legs") or 0)} open legs not being reported' if tot.get("open_legs") else ""
             items.append(("🔴", f'<b>{e(d["label"])}</b> — {"offline" if st_cls == "bad" else "late"}: no check-in for '
                                 f'{ago(d.get("last_seen"), now).replace(" ago", "")}{legs_txt}', d.get("last_seen"), d["key"], None))
-        if kite_bad:
+        if kite_bad and kite_attention_due(data, now):   # ── KITE_ATTN_HOURS_20261218 ──
             what = "Kite trading is off" if broker.get("logged_in") else "Kite not logged in; it cannot take trades"
             items.append(("🔑", f'<b>{e(d["label"])}</b> — {what}', broker.get("checked_at"), d["key"], None))
         if data.get("error") and is_today:

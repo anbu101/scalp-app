@@ -147,8 +147,11 @@ check("TC-MONSRV-0149 the data door wants that token as a Bearer header: none, a
 devs, snaps, un = store.devices(), store.snapshots(), store.unacked_counts(now - 7 * 86400)
 att, ser, feed = store.alerts(None, True, now - 7 * 86400, limit=50), store.mtm_series(today), store.events(today, None, store.KNOWN_KINDS, limit=12)
 user = {"username": "anbu", "role": "admin", "csrf": "x"}
+_kite_due = pages.kite_attention_due
+pages.kite_attention_due = lambda data, now: True   # ── KITE_ATTN_HOURS_20261218 ── the hour gate is TC-MONSRV-0174
 html = pages.fleet_page(user, devs, snaps, un, now, today, "Telegram", attention=att, series=ser, feed=feed, min_version="12.0.81")
 f = app_fleet.facts(user, devs, snaps, un, now, today, attention=att, series=ser, feed=feed, min_version="12.0.81")
+pages.kite_attention_due = _kite_due
 t = f["totals"]
 check("TC-MONSRV-0150 the app's numbers are the website's: fleet MTM, booked after charges, open legs, risk to stops, "
       "machines online / total, machines out of date and alerts to acknowledge read the same as the Fleet page",
