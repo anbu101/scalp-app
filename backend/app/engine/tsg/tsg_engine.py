@@ -166,9 +166,24 @@ class TsgEngine:
             write_audit_log(f"[{self.tag}][QUOTE_FAIL] {e!r}")
             return {}
 
+    # ── TSG_V2_ED2_20261217 ── the NIFTY index for TSG_V2's noon buy (None when unreadable)
+    def _index_ltp(self):
+        try:
+            kite = self.broker.get_data_kite()
+            if kite is None:
+                return None
+            q = kite.ltp(["NSE:NIFTY 50"]) or {}
+            v = float((q.get("NSE:NIFTY 50") or {}).get("last_price") or 0)
+            return v if v > 0 else None
+        except Exception as e:
+            write_audit_log(f"[{self.tag}][SPOT_FAIL] {e!r}")
+            return None
+
     # ── main loop ───────────────────────────────────────────────────────
     def _loop(self):
         self.gm.attach_quote_fn(self._quote_many)
+        if hasattr(self.gm, "attach_spot_fn"):
+            self.gm.attach_spot_fn(self._index_ltp)   # ── TSG_V2_ED2_20261217 ──
         while self._running:
             try:
                 sleep_s = self._step(now_ist())

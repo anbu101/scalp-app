@@ -140,6 +140,23 @@
 #   basket MTM SL is placed only when its landing minute is at or after this
 #   time (Edition 1.1: 14:00). An earlier SL ends the day like TSG_V1's.
 #   The IV-stop buy is not affected.
+# ── TSG_V2_ED2_20261217 ── Edition 2 (TD-264, 17 Dec 2026):
+#   wing_max_away (₹, 0 = off): away from expiry the wings (BUY legs) cost at most
+#     this (Edition 2: 3.5); on expiry day they keep their own cap (5).
+#   adj_sl_expiry_only: the buy after the basket SL only on expiry day.
+#   NOON BUY (noon_buy): at noon_time (12:00, on the 11:59 close) when the index has
+#     moved ≥ noon_move_pct (0.25%) since the entry minute, BUY one option the way
+#     it moved (up → CE, down → PE): the dearest with a print in the last 3 minutes,
+#     ₹0.5 … noon_cap (120), never a symbol the basket holds; lots = the basket's
+#     SELL lots. Not when the day MTM is below −noon_min_mtm_per_lot × lots
+#     (2,000/lot) at noon, nor after the basket SL. Exits: a resting stop at
+#     −noon_stop_pct (40%) that fills at the stop when the minute's low reaches it
+#     (at the minute's high when the whole minute is below it); after a 1m close
+#     ≥ +noon_be_pct (50%) the stop moves to entry; at noon_check (13:30) sold on
+#     the close if below entry; else EOD. Its MTM (open or booked) counts in the day
+#     SL and the hard stop, never in the bank; the basket SL closes it on that
+#     minute's close; no buy after the basket SL while it shows a profit or loss.
+#     Row: id "NOON", BUY, reasons NOON_SL / NOON_BE / NOON_TIME / MTM_SL / EOD.
 #   Rows: id "<root>ADJ<n>", direction BUY, entry at the landing minute.
 #   Study 2026-12-15 (TSG_V1 export 2020-01..2026-12, ₹0 slippage): CE cap
 #   100, PE off, after IV + after SL, arm 75 / give 25, with wings ₹5, IV Δ
@@ -199,6 +216,14 @@ TSG_V2_BT_DEFAULTS = {
     "adj_sl_pct": 0, "adj_tp_pct": 0,
     "adj_trail_arm_pct": 75, "adj_trail_giveback_pct": 25, "adj_delay_min": 1,
     "adj_cutoff": "",
+    # ── TSG_V2_ED2_20261217 ── Edition 2: wings ≤ ₹3.5 away from expiry, the post-SL buy on expiry
+    # day only, the noon trend buy. This runner, 1,466 days to 11 Dec 2026 (recorded days
+    # included), slippage ₹0 / 0.25 / 0.50 a leg: Net ₹104.1 L / 81.5 L / 58.9 L. The study's
+    # ₹105.0 L let the noon buy take an option the basket held; this never does (next strike).
+    "wing_max_away": 3.5, "adj_sl_expiry_only": True,
+    "noon_buy": True, "noon_time": "12:00", "noon_move_pct": 0.25, "noon_cap": 120,
+    "noon_stop_pct": 40, "noon_be_pct": 50, "noon_check": "13:30",
+    "noon_min_mtm_per_lot": 2000,
     "legs": [
         {"id": "L1", "action": "SELL", "opt_type": "CE", "lots": 10, "premium_max": 120},
         {"id": "L2", "action": "SELL", "opt_type": "PE", "lots": 10, "premium_max": 120},
@@ -309,6 +334,7 @@ def simulate_tsg_day(
     adj_delay: int = 1,
     adj_cutoff_ts: Optional[int] = None,             # same unit as `minutes`
     adj_sl_from_ts: Optional[int] = None,            # ── TSG_V2_ED11_20261216 ── post-SL buy not before this (same unit)
+    noon: Optional[dict] = None,                     # ── TSG_V2_ED2_20261217 ── the noon buy (module note); None = off
 ) -> dict:
     """Per-leg exit engine for the basket.
 
@@ -409,6 +435,65 @@ def simulate_tsg_day(
     adj_delay = max(1, int(adj_delay or 1))
     adj_pend: List[tuple] = []        # (minute, opt_type, src leg id, "IV"|"SL")
     post_sl = False                   # basket stopped; only adjustment buys run on
+    # ── TSG_V2_ED2_20261217 ── the noon buy: its own leg, outside the basket (bank, IV, hard-stop
+    # scenarios); its MTM (open or booked) joins the day SL and the hard stop.
+    nb: Optional[dict] = None
+    nb_val = 0.0
+    nb_skip = ""
+
+    def _nb_close(m: int, px: float, why: str) -> None:
+        nonlocal nb_val
+        nb.update(open=False, xts=m, xp=float(px), reason=why)
+        nb_val = (float(px) - nb["ep"]) * nb["qty"]
+
+    def _nb_step(m: int) -> None:
+        nonlocal nb_val
+        if nb is None or not nb["open"] or m <= nb["ets"]:
+            return
+        hl = nb["hl"].get(m)                       # the candle that closes at m
+        if hl is not None and nb["stp"] is not None and hl[1] <= nb["stp"] + 1e-9:
+            _nb_close(m, min(nb["stp"], hl[0]), "NOON_BE" if nb["be_on"] else "NOON_SL")
+            return
+        x = nb["close"].get(m)
+        if x is None:
+            return
+        nb["best"] = max(nb["best"], x)
+        nb_val = (x - nb["ep"]) * nb["qty"]
+        if noon.get("be_pct") and nb["best"] >= nb["ep"] * (1 + noon["be_pct"] / 100.0) - 1e-9:   # exact +50 % arms
+            nb["stp"] = max(nb["stp"] or 0.0, nb["ep"])
+            nb["be_on"] = True
+        if noon.get("check_ts") is not None and m == noon["check_ts"] and x < nb["ep"]:
+            _nb_close(m, x, "NOON_TIME")
+
+    def _nb_open(m: int, day_mtm: float) -> None:
+        nonlocal nb, nb_val, nb_skip
+        if noon.get("min_mtm") and day_mtm < -float(noon["min_mtm"]):
+            nb_skip = "day MTM"
+            return
+        held = set()
+        for i in open_ids:
+            s = (reentries.get(i) or {}).get("symbol") or spec[i].get("symbol")
+            if s:
+                held.add(s)
+        rr = None
+        try:
+            rr = noon["pick_fn"](m, noon["dir"], float(noon["cap"]), held)
+        except Exception:
+            rr = None
+        if not rr:
+            nb_skip = "no strike"
+            return
+        ep = float(rr["price"])
+        nb = {"symbol": rr["symbol"], "strike": rr.get("strike"), "expiry": rr.get("expiry"),
+              "typ": noon["dir"], "ets": m, "ep": ep, "qty": int(noon["qty"]),
+              "close": rr["close"], "hl": rr["hl"], "best": ep, "be_on": False, "open": True,
+              "stp": (ep * (1 - float(noon["stop_pct"]) / 100.0) if noon.get("stop_pct") else None),
+              "xts": None, "xp": None, "reason": None}
+        nb_val = 0.0
+
+    def _nb_clip(m: int, why: str) -> None:
+        if nb is not None and nb["open"]:
+            _nb_close(m, nb["close"].get(m, nb["ep"]), why)
 
     def _adj_sched(mi: int, src: str, kind: str) -> None:
         mn = mi + adj_delay
@@ -421,6 +506,8 @@ def simulate_tsg_day(
             adj_pend.append((minutes[mn], ot, src, kind))
 
     def _adj_sched_sl(mi: int, m: int) -> None:
+        if nb is not None and abs(nb_val) > 1e-9:    # ── TSG_V2_ED2_20261217 ── not while the noon buy shows a P&L
+            return
         ls = [x for x in exits if exits[x]["ts"] == m and spec[x]["action"] == "SELL"]
         if ls:
             w = max(ls, key=lambda x: exits[x]["price"] - spec[x]["entry_price"])
@@ -522,14 +609,18 @@ def simulate_tsg_day(
         mtm = realized + _unreal(marks)
         peak = max(peak, mtm)
         trough = min(trough, mtm)
+        if noon is not None:                          # ── TSG_V2_ED2_20261217 ── own exits first
+            _nb_step(m)
         if not open_ids:
+            if noon is not None and nb is None and not nb_skip and m == noon["ts"]:
+                _nb_open(m, mtm)
             continue          # all closed mid-day; keep peak/trough honest
         # ── TSG_MTM_BASIS_20260821 BEGIN ── SL basis (D2: SL only).
         # DAILY = realized + unrealized (IV6, unchanged default);
         # POSITION = unrealized of OPEN legs only (= mtm - realized) —
         # after a partial IV exit the survivors get a fresh SL runway.
         # mtm_target / trail / peak / trough stay on day MTM by design.
-        _sl_mtm = mtm if mtm_sl_basis != "POSITION" else (mtm - realized)
+        _sl_mtm = (mtm if mtm_sl_basis != "POSITION" else (mtm - realized)) + nb_val   # ── TSG_V2_ED2_20261217 ── + noon buy
         # ── TSG_MTM_INTRABAR_FIX1_20261101 BEGIN ── replaces the 20261031 range
         # check (it summed every leg's own worst price — short CE high + short
         # PE high + wings at their lows — states no single spot path produces,
@@ -568,8 +659,8 @@ def simulate_tsg_day(
                 hi, lo = hl
                 return hi if (ot == "CE") == up else lo
 
-            def _bv(prices):
-                return realized - _base + sum(
+            def _bv(prices):                       # ── TSG_V2_ED2_20261217 ── + the noon buy (on its close)
+                return nb_val + realized - _base + sum(
                     leg_mtm(spec[i]["action"], spec[i]["entry_price"], prices[i], spec[i]["qty"])
                     for i in open_ids)
 
@@ -596,6 +687,7 @@ def simulate_tsg_day(
             if _hit is not None:
                 for i in list(open_ids):
                     _close(i, m, "MTM_SL", {**marks, **_hit})
+                _nb_clip(m, "MTM_SL")              # ── TSG_V2_ED2_20261217 ──
                 day_reason = "MTM_SL"
                 hard_stop = True
                 if adj_on and adj_after_sl:          # ── TSG_V2_20261216 ──
@@ -609,6 +701,7 @@ def simulate_tsg_day(
             # ── TSG_MTM_BASIS_20260821 END ──
             for i in list(open_ids):
                 _close(i, m, "MTM_SL", marks)
+            _nb_clip(m, "MTM_SL")                  # ── TSG_V2_ED2_20261217 ──
             day_reason = "MTM_SL"
             if adj_on and adj_after_sl:              # ── TSG_V2_20261216 ──
                 _adj_sched_sl(mi, m)
@@ -618,6 +711,7 @@ def simulate_tsg_day(
         if mtm_target > 0 and mtm >= mtm_target:
             for i in list(open_ids):
                 _close(i, m, "MTM_TARGET", marks)
+            _nb_clip(m, "MTM_TARGET")              # ── TSG_V2_ED2_20261217 ──
             day_reason = "MTM_TARGET"
             break
         if (mtm_trail_arm > 0 and mtm_trail_giveback > 0
@@ -625,8 +719,11 @@ def simulate_tsg_day(
                 and mtm <= peak - mtm_trail_giveback):
             for i in list(open_ids):
                 _close(i, m, "MTM_TRAIL", marks)
+            _nb_clip(m, "MTM_TRAIL")               # ── TSG_V2_ED2_20261217 ──
             day_reason = "MTM_TRAIL"
             break
+        if noon is not None and nb is None and not nb_skip and m == noon["ts"]:   # ── TSG_V2_ED2_20261217 ── after the day's stops
+            _nb_open(m, mtm)
         # ── TSG_BANK_20260911 ── bank the open shorts, re-enter next minute
         if (bank_on and pending is None
                 and (bank_max_per_day <= 0 or banks < bank_max_per_day)
@@ -668,6 +765,7 @@ def simulate_tsg_day(
                     day_reason = "IV_SL"
     for i in list(open_ids):                          # EOD square-off
         _close(i, last_m, "EOD", marks_by_minute[last_m])
+    _nb_clip(last_m, "EOD")                          # ── TSG_V2_ED2_20261217 ──
     mtm_final = realized
     peak = max(peak, mtm_final)
     trough = min(trough, mtm_final)
@@ -677,7 +775,11 @@ def simulate_tsg_day(
             "hard_stop": hard_stop,   # ── TSG_MTM_INTRABAR_FIX1_20261101 ──
             # ── TSG_BANK_20260911 ──
             "banks": banks, "bank_reentry_fail": bank_fail,
-            "reentries": reentries}
+            "reentries": reentries,
+            # ── TSG_V2_ED2_20261217 ── the noon buy (None = not taken; noon_skip says why when it was due)
+            "noon": (None if nb is None else {k: nb[k] for k in ("symbol", "strike", "expiry", "typ", "ets",
+                                                                 "ep", "xts", "xp", "reason", "qty")}),
+            "noon_skip": nb_skip}
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -900,6 +1002,18 @@ def _run_tsg_backtest_impl(
     _adj_from = str(cfg.get("adj_sl_from", "") or "").strip()   # ── TSG_V2_ED11_20261216 ──
     adj_sl_from_min = _hm_to_min(_adj_from, -1) if _adj_from else -1
     adj_sl_from_min = None if adj_sl_from_min < 0 else adj_sl_from_min
+    # ── TSG_V2_ED2_20261217 ── Edition 2 (module note); every key is off when absent (TSG_V1)
+    wing_max_away = abs(float(cfg.get("wing_max_away", 0) or 0))
+    adj_sl_expiry_only = bool(cfg.get("adj_sl_expiry_only", False))
+    noon_on = bool(cfg.get("noon_buy", False))
+    noon_min = _hm_to_min(cfg.get("noon_time", "12:00") or "12:00", 12 * 60)
+    noon_move = abs(float(cfg.get("noon_move_pct", 0.25) or 0))
+    noon_cap = abs(float(cfg.get("noon_cap", 120) or 0))
+    noon_stop = abs(float(cfg.get("noon_stop_pct", 40) or 0))
+    noon_be = abs(float(cfg.get("noon_be_pct", 50) or 0))
+    _nchk = str(cfg.get("noon_check", "13:30") or "").strip()
+    noon_check_min = _hm_to_min(_nchk, -1) if _nchk else -1
+    noon_min_pl = abs(float(cfg.get("noon_min_mtm_per_lot", 2000) or 0))
     from app.backtest.engine.dte_lots import parse_dte_lot_mult   # ── DTE_LOT_MULT_20260911 ──
     dte_lot_mult = parse_dte_lot_mult(cfg.get("dte_lot_mult"))
     skew_mult = float(cfg.get("skew_mult", 1.0) or 1.0)
@@ -1182,6 +1296,12 @@ def _run_tsg_backtest_impl(
         # trades (DTE × lots + compounding above) — per-lot × SELL lots.
         if sl_per_lot is not None:
             mtm_sl = sl_per_lot * _tsg_sell_lots(_legs_day)
+        # ── TSG_V2_ED2_20261217 ── expiry day or not: the wings' cap and the post-SL buy
+        _is_exp = (d.isoformat() == want_expiry)
+        if wing_max_away > 0 and not _is_exp:
+            _legs_day = [dict(l, premium_max=min(float(l["premium_max"]), wing_max_away))
+                         if l["action"] == "BUY" else l for l in _legs_day]
+        _adj_after_sl_day = adj_after_sl and (_is_exp or not adj_sl_expiry_only)
 
         # ── in-memory candle cache for the whole week list. preload_day
         # bulk-loads the entire day in ONE query into CandleSource's cache,
@@ -1554,9 +1674,53 @@ def _run_tsg_backtest_impl(
                     "marks": series, "strike": mt.get("strike"),
                     "expiry": mt.get("expiry")}
 
+        # ── TSG_V2_ED2_20261217 ── the noon buy: direction from the index, pick + candles from this day's chain
+        noon_arg = None
+        _n_ts = day_start + noon_min * 60
+        if noon_on and minutes and minutes[0] <= _n_ts <= minutes[-1]:
+            _s0, _s1 = src.spot_at(underlying, entry_ts), src.spot_at(underlying, _n_ts)
+            _mv = ((_s1 / _s0 - 1.0) * 100.0) if (_s0 and _s1) else 0.0
+            if _mv != 0.0 and abs(_mv) >= noon_move:
+                def _noon_pick(m_at: int, ot: str, cap: float, held: set):
+                    cands = []
+                    for sym, cds in candles_by_sym.items():
+                        if meta_by_sym[sym]["instrument_type"] != ot or sym in held:
+                            continue
+                        last = None
+                        for cd in cds:
+                            if cd["ts"] < m_at:
+                                last = cd
+                            else:
+                                break
+                        if last is None or last["ts"] < m_at - 180 or not (0.5 <= last["close"] <= cap):
+                            continue      # a print in the last 3 minutes, ₹0.5 … cap
+                        cands.append((-last["close"], float(meta_by_sym[sym].get("strike") or 0), sym))
+                    if not cands:
+                        return None
+                    sym = min(cands)[2]
+                    cds, j, lp = candles_by_sym[sym], 0, None
+                    close: Dict[int, float] = {}
+                    hl: Dict[int, tuple] = {}
+                    for mm in minutes:
+                        while j < len(cds) and cds[j]["ts"] < mm:
+                            lp = cds[j]["close"]
+                            if cds[j]["ts"] == mm - 60:
+                                hl[mm] = (cds[j]["high"], cds[j]["low"])
+                            j += 1
+                        if mm >= m_at and lp is not None:
+                            close[mm] = float(lp)
+                    mt = meta_by_sym.get(sym, {})
+                    return {"symbol": sym, "price": close[m_at], "close": close, "hl": hl,
+                            "strike": mt.get("strike"), "expiry": mt.get("expiry")}
+                _nl = _tsg_sell_lots(_legs_day)
+                noon_arg = {"ts": _n_ts, "dir": "CE" if _mv > 0 else "PE", "cap": noon_cap,
+                            "stop_pct": noon_stop, "be_pct": noon_be, "qty": _nl * LOT_SIZE,
+                            "min_mtm": noon_min_pl * _nl, "pick_fn": _noon_pick,
+                            "check_ts": (day_start + noon_check_min * 60) if noon_check_min >= 0 else None}
         # ── pure basket simulation (per-leg exits) ──
         leg_specs = [{"id": l["id"], "action": l["action"],
                       "entry_price": selected[l["id"]]["price"],
+                      "symbol": selected[l["id"]].get("symbol"),   # ── TSG_V2_ED2_20261217 ── the noon buy never takes a held symbol
                       "qty": int(l["lots"]) * LOT_SIZE,
                       "opt_type": l["opt_type"],                 # ── TSG_BANK_20260911 ──
                       "premium_max": l["premium_max"]}
@@ -1583,13 +1747,14 @@ def _run_tsg_backtest_impl(
                                restrike_fn=_restrike,
                                # ── TSG_V2_20261216 ── adjustment BUY (off unless a cap > 0)
                                adj_caps=adj_caps, adj_after_iv=adj_after_iv,
-                               adj_after_sl=adj_after_sl, adj_sl_pct=adj_sl_pct,
+                               adj_after_sl=_adj_after_sl_day, adj_sl_pct=adj_sl_pct,   # ── TSG_V2_ED2_20261217 ── per day
                                adj_tp_pct=adj_tp_pct, adj_trail_arm_pct=adj_trail_arm_pct,
                                adj_trail_pct=adj_trail_pct, adj_delay=adj_delay,
                                adj_cutoff_ts=(None if adj_cutoff_min is None
                                               else day_start + adj_cutoff_min * 60),
                                adj_sl_from_ts=(None if adj_sl_from_min is None   # ── TSG_V2_ED11_20261216 ──
-                                               else day_start + adj_sl_from_min * 60))
+                                               else day_start + adj_sl_from_min * 60),
+                               noon=noon_arg)                    # ── TSG_V2_ED2_20261217 ──
 
         diag["days_entered"] += 1
         # ── TSG_BANK_20260911 ── bank + peak/give-back diag
@@ -1663,6 +1828,14 @@ def _run_tsg_backtest_impl(
                       exit_reason=ex["reason"],
                       synthetic=bool(s0["synthetic"]),
                       synth_kind=s0.get("synth_kind"))
+        _nb = res.get("noon")                         # ── TSG_V2_ED2_20261217 ── the noon buy -> one BUY row
+        if _nb and _nb.get("xts") is not None:
+            _emit(leg={"id": "NOON", "action": "BUY", "opt_type": _nb["typ"],
+                       "lots": int(_nb["qty"]) // LOT_SIZE},
+                  symbol=_nb["symbol"], strike=_nb.get("strike"),
+                  expiry=_nb.get("expiry") or want_expiry, entry_ts=_nb["ets"],
+                  entry_price=_nb["ep"], exit_ts=_nb["xts"], exit_price=_nb["xp"],
+                  exit_reason=_nb["reason"], synthetic=False, synth_kind=None)
 
     conn.close()
     try:

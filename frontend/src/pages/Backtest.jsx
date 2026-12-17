@@ -665,6 +665,9 @@ export function describeConfig(cfg) {
   if (Number(cfg.min_entry_iv) > 0) add("IV floor", `entry ≥ ${cfg.min_entry_iv}`);   // ── TSG_IV13 ──
   if (cfg.iv_keep_hedge) add("IV12", "keep hedge");   // ── TSG_IV12 ──
   if (Number(cfg.adj_buy_ce_max) > 0 || Number(cfg.adj_buy_pe_max) > 0) add("Buy after stop", `CE≤${cfg.adj_buy_ce_max || 0} PE≤${cfg.adj_buy_pe_max || 0}${cfg.adj_after_iv_sl !== false ? " ·IV" : ""}${cfg.adj_after_mtm_sl ? ` ·SL${cfg.adj_sl_from ? `≥${cfg.adj_sl_from}` : ""}` : ""} · trail ${cfg.adj_trail_arm_pct || 0}/${cfg.adj_trail_giveback_pct || 0}`);   // ── TSG_V2_20261216 ── ── TSG_V2_ED11_20261216 ──
+  if (cfg.noon_buy) add("Noon buy", `${cfg.noon_time || "12:00"} ±${cfg.noon_move_pct}% ≤₹${cfg.noon_cap} · stop ${cfg.noon_stop_pct}% · BE +${cfg.noon_be_pct}% · check ${cfg.noon_check || "—"} · skip < −₹${cfg.noon_min_mtm_per_lot}/lot`);   // ── TSG_V2_ED2_20261217 ──
+  if (Number(cfg.wing_max_away) > 0) add("Wings away from expiry", `≤ ₹${cfg.wing_max_away}`);
+  if (cfg.adj_sl_expiry_only) add("SL buy", "expiry day only");
   if (Number(cfg.mtm_trail_arm) > 0 && Number(cfg.mtm_trail_giveback) > 0) add("Trail", `arm ₹${cfg.mtm_trail_arm} / gb ₹${cfg.mtm_trail_giveback}`);   // ── TSG_TRAIL ──
   if (dteMultChip(cfg)) add("DTE lots", dteMultChip(cfg));   // ── DTE_LOT_MULT_20260911 ──
   if (Number(cfg.mtm_bank_target) > 0) add("Bank", `₹${cfg.mtm_bank_target} · ${cfg.bank_mode === "RESTRIKE" ? "restrike" : "same"}${Number(cfg.bank_max_per_day) > 0 ? ` ×${cfg.bank_max_per_day}` : ""}${cfg.bank_reentry_cutoff ? ` ≤${cfg.bank_reentry_cutoff}` : ""}`);   // ── TSG_BANK_20260911 ──
@@ -1273,7 +1276,8 @@ const TSG_FORM_DEFAULTS = {
     mtmCheck: "intrabar", hardMult: 1.05, ivSlPct: 0, ivSlDelta: 0, ivKeepHedge: false, minEntryIv: 0,
     trailArm: 0, trailGb: 8000, legs: DEFAULT_TSG_LEGS, skewMult: 1.0, shortSkewMult: 1.0, bankTarget: 0,
     bankMode: "SAME", bankMax: 0, bankCutoff: "14:30", dteMult: "",
-    adjCe: 0, adjPe: 0, adjAfterIv: true, adjAfterSl: false, adjTrailArm: 0, adjTrailGb: 25, adjSlFrom: "" },
+    adjCe: 0, adjPe: 0, adjAfterIv: true, adjAfterSl: false, adjTrailArm: 0, adjTrailGb: 25, adjSlFrom: "",
+    ed2: { wingAway: 0, slExp: false, noon: false, noonTime: "12:00", noonMove: 0.25, noonCap: 120, noonStop: 40, noonBe: 50, noonCheck: "13:30", noonMin: 2000 } },   // ── TSG_V2_ED2_20261217 ──
   TSG_V2: { entryTime: "09:16", exitTime: "15:29", mtmTarget: 0, mtmSlPerLot: 3500, mtmSlBasis: "DAILY",
     mtmCheck: "intrabar", hardMult: 1.05, ivSlPct: 0, ivSlDelta: 4.5, ivKeepHedge: false, minEntryIv: 0.10,
     trailArm: 0, trailGb: 0, skewMult: 1.0, shortSkewMult: 1.0, bankTarget: 35000,
@@ -1284,7 +1288,8 @@ const TSG_FORM_DEFAULTS = {
       { id: "L3", action: "BUY", opt_type: "CE", lots: 10, premium_max: 5 },
       { id: "L4", action: "BUY", opt_type: "PE", lots: 10, premium_max: 5 },
     ],
-    adjCe: 110, adjPe: 0, adjAfterIv: true, adjAfterSl: true, adjTrailArm: 75, adjTrailGb: 25, adjSlFrom: "14:00" },
+    adjCe: 110, adjPe: 0, adjAfterIv: true, adjAfterSl: true, adjTrailArm: 75, adjTrailGb: 25, adjSlFrom: "14:00",
+    ed2: { wingAway: 3.5, slExp: true, noon: true, noonTime: "12:00", noonMove: 0.25, noonCap: 120, noonStop: 40, noonBe: 50, noonCheck: "13:30", noonMin: 2000 } },   // ── TSG_V2_ED2_20261217 ── Edition 2
 };
 const tsgLsKey = (sid) => (sid === "TSG_V2" ? TSG2_LS_KEY : TSG_LS_KEY);
 // ── TSG_V2_20261216 END ──
@@ -1445,11 +1450,12 @@ export default function Backtest() {
   const [tsgAdjTrailArm, setTsgAdjTrailArm] = useState(tsgSaved.adjTrailArm ?? 0);
   const [tsgAdjTrailGb, setTsgAdjTrailGb] = useState(tsgSaved.adjTrailGb ?? 25);
   const [tsgAdjSlFrom, setTsgAdjSlFrom] = useState(tsgSaved.adjSlFrom ?? "");   // ── TSG_V2_ED11_20261216 ── post-SL buy from HH:MM
+  const [tsgEd2, setTsgEd2] = useState({ ...TSG_FORM_DEFAULTS.TSG_V2.ed2, ...(tsgSaved.ed2 || {}) });   // ── TSG_V2_ED2_20261217 ── Edition 2 fields (one object)
   // Which id's values the form holds now; the save effect writes to that id's key.
   const tsgFormFor = useRef("TSG_V1");
   useEffect(() => {
-    try { localStorage.setItem(tsgLsKey(tsgFormFor.current), JSON.stringify({ adjCe: tsgAdjCe, adjPe: tsgAdjPe, adjAfterIv: tsgAdjAfterIv, adjAfterSl: tsgAdjAfterSl, adjTrailArm: tsgAdjTrailArm, adjTrailGb: tsgAdjTrailGb, adjSlFrom: tsgAdjSlFrom, entryTime: tsgEntryTime, exitTime: tsgExitTime, mtmTarget: tsgMtmTarget, mtmSlPerLot: tsgMtmSlLot, mtmSlBasis: tsgMtmSlBasis, mtmCheck: tsgMtmCheck, hardMult: tsgHardMult, ivSlPct: tsgIvSlPct, ivSlDelta: tsgIvSlDelta, ivKeepHedge: tsgIvKeepHedge, minEntryIv: tsgMinEntryIv, trailArm: tsgTrailArm, trailGb: tsgTrailGb, workers: tsgWorkers, legs: tsgLegs, skewMult: tsgSkewMult, shortSkewMult: tsgShortSkewMult, bankTarget: tsgBankTarget, bankMode: tsgBankMode, bankMax: tsgBankMax, bankCutoff: tsgBankCutoff, dteMult: tsgDteMult })); } catch { /* ignore */ }   // ── TSG_BANK_20260911 / DTE_LOT_MULT_20260911 ──
-  }, [tsgEntryTime, tsgExitTime, tsgMtmTarget, tsgMtmSlLot, tsgMtmSlBasis, tsgMtmCheck, tsgHardMult, tsgIvSlPct, tsgIvSlDelta, tsgIvKeepHedge, tsgMinEntryIv, tsgTrailArm, tsgTrailGb, tsgWorkers, tsgLegs, tsgSkewMult, tsgShortSkewMult, tsgBankTarget, tsgBankMode, tsgBankMax, tsgBankCutoff, tsgDteMult, tsgAdjCe, tsgAdjPe, tsgAdjAfterIv, tsgAdjAfterSl, tsgAdjTrailArm, tsgAdjTrailGb, tsgAdjSlFrom]);   // ── TSG_MTM_BASIS_20260821 ── ── TSG_V2_20261216 ── ── TSG_V2_ED11_20261216 ──
+    try { localStorage.setItem(tsgLsKey(tsgFormFor.current), JSON.stringify({ adjCe: tsgAdjCe, adjPe: tsgAdjPe, adjAfterIv: tsgAdjAfterIv, adjAfterSl: tsgAdjAfterSl, adjTrailArm: tsgAdjTrailArm, adjTrailGb: tsgAdjTrailGb, adjSlFrom: tsgAdjSlFrom, ed2: tsgEd2, entryTime: tsgEntryTime, exitTime: tsgExitTime, mtmTarget: tsgMtmTarget, mtmSlPerLot: tsgMtmSlLot, mtmSlBasis: tsgMtmSlBasis, mtmCheck: tsgMtmCheck, hardMult: tsgHardMult, ivSlPct: tsgIvSlPct, ivSlDelta: tsgIvSlDelta, ivKeepHedge: tsgIvKeepHedge, minEntryIv: tsgMinEntryIv, trailArm: tsgTrailArm, trailGb: tsgTrailGb, workers: tsgWorkers, legs: tsgLegs, skewMult: tsgSkewMult, shortSkewMult: tsgShortSkewMult, bankTarget: tsgBankTarget, bankMode: tsgBankMode, bankMax: tsgBankMax, bankCutoff: tsgBankCutoff, dteMult: tsgDteMult })); } catch { /* ignore */ }   // ── TSG_BANK_20260911 / DTE_LOT_MULT_20260911 ──
+  }, [tsgEntryTime, tsgExitTime, tsgMtmTarget, tsgMtmSlLot, tsgMtmSlBasis, tsgMtmCheck, tsgHardMult, tsgIvSlPct, tsgIvSlDelta, tsgIvKeepHedge, tsgMinEntryIv, tsgTrailArm, tsgTrailGb, tsgWorkers, tsgLegs, tsgSkewMult, tsgShortSkewMult, tsgBankTarget, tsgBankMode, tsgBankMax, tsgBankCutoff, tsgDteMult, tsgAdjCe, tsgAdjPe, tsgAdjAfterIv, tsgAdjAfterSl, tsgAdjTrailArm, tsgAdjTrailGb, tsgAdjSlFrom, tsgEd2]);   // ── TSG_MTM_BASIS_20260821 ── ── TSG_V2_20261216 ── ── TSG_V2_ED11_20261216 ──
   // Declared AFTER the save effect: on a first paint as TSG_V2 the save effect
   // still writes TSG_V1's values to TSG_V1's key before this swaps the form.
   useEffect(() => {
@@ -1475,6 +1481,7 @@ export default function Backtest() {
     setTsgBankMax(p.bankMax); setTsgBankCutoff(p.bankCutoff); setTsgDteMult(p.dteMult);
     setTsgAdjCe(p.adjCe); setTsgAdjPe(p.adjPe); setTsgAdjAfterIv(p.adjAfterIv !== false); setTsgAdjAfterSl(!!p.adjAfterSl);
     setTsgAdjTrailArm(p.adjTrailArm); setTsgAdjTrailGb(p.adjTrailGb); setTsgAdjSlFrom(p.adjSlFrom ?? "");
+    setTsgEd2({ ...d.ed2, ...(p.ed2 || {}) });   // ── TSG_V2_ED2_20261217 ── a form saved before Edition 2 takes its defaults
   }, [strategyId]);
   const setTsgLeg = useCallback((idx, key, val) => {
     setTsgLegs((prev) => prev.map((l, i) => (i === idx ? { ...l, [key]: val } : l)));
@@ -2460,6 +2467,17 @@ export default function Backtest() {
           adj_trail_arm_pct: Math.abs(Number(tsgAdjTrailArm)) || 0,
           adj_trail_giveback_pct: Math.abs(Number(tsgAdjTrailGb)) || 0,
           adj_sl_from: String(tsgAdjSlFrom || "").trim(),   // ── TSG_V2_ED11_20261216 ──
+          // ── TSG_V2_ED2_20261217 ── Edition 2
+          wing_max_away: Math.abs(Number(tsgEd2.wingAway)) || 0,
+          adj_sl_expiry_only: !!tsgEd2.slExp,
+          noon_buy: !!tsgEd2.noon,
+          noon_time: String(tsgEd2.noonTime || "12:00").trim(),
+          noon_move_pct: Math.abs(Number(tsgEd2.noonMove)) || 0,
+          noon_cap: Math.abs(Number(tsgEd2.noonCap)) || 0,
+          noon_stop_pct: Math.abs(Number(tsgEd2.noonStop)) || 0,
+          noon_be_pct: Math.abs(Number(tsgEd2.noonBe)) || 0,
+          noon_check: String(tsgEd2.noonCheck || "").trim(),
+          noon_min_mtm_per_lot: Math.abs(Number(tsgEd2.noonMin)) || 0,
         } : {}),
       };
     }
@@ -2638,7 +2656,7 @@ export default function Backtest() {
       ic3,   // ── IC3_BACKTEST_20261205 ── stale-closure rule
       icNextOpenTime, icExpiryExitTime, icAdjustOn, icAdjustDelay, icAdjust, icAdjustOnly,   // ── IC_V2 ──
       icWorkers, icMinEntryIv, icShortTpSkipExp, icAdjFill, icExpiryContract, icHedgeFlat, icOpenDrop, icSecond, icRsi,   // ── IC4_ICEFIELD_20261211 ──  ── IC2_HEDGE_FLAT_20261117 ── ── IC2_EXPIRY_NEXT_20261103 ── ── IC_PARALLEL / IC_MIN_ENTRY_IV / IC2_SHORT_TP_SKIP_EXP_20261015 / IC_ADJ_FILL_OPEN_20261101 ── stale-closure rule: buildConfig reads them, so they land here
-      tsgAdjCe, tsgAdjPe, tsgAdjAfterIv, tsgAdjAfterSl, tsgAdjTrailArm, tsgAdjTrailGb, tsgAdjSlFrom,   // ── TSG_V2_20261216 ── stale-closure rule ── TSG_V2_ED11_20261216 ──
+      tsgAdjCe, tsgAdjPe, tsgAdjAfterIv, tsgAdjAfterSl, tsgAdjTrailArm, tsgAdjTrailGb, tsgAdjSlFrom, tsgEd2,   // ── TSG_V2_20261216 ── stale-closure rule ── TSG_V2_ED11_20261216 ── ── TSG_V2_ED2_20261217 ──
       tsgBankTarget, tsgBankMode, tsgBankMax, tsgBankCutoff, tsgDteMult,   // ── TSG_BANK_20260911 / DTE_LOT_MULT_20260911 ── stale-closure rule
       tsgEntryTime, tsgExitTime, tsgMtmTarget, tsgMtmSlLot, tsgMtmSlBasis, tsgMtmCheck, tsgHardMult, tsgIvSlPct, tsgIvSlDelta, tsgIvKeepHedge, tsgMinEntryIv, tsgTrailArm, tsgTrailGb, tsgWorkers, tsgLegs, tsgSkewMult, tsgShortSkewMult,   // ── TSG_V1 / TSG_MTM_SL / TSG_MTM_BASIS_20260821 / TSG_IV_SL(+DELTA) / TSG_IV12 / TSG_IV13 / TSG_TRAIL / TSG_PARALLEL ──
       tmaTradeMode, tmaMtmCut, tmaSessStart, tmaWarmupDays, tmaSessEnd, tmaExitTime, tmaSell, tmaBuy, tmaMaxDay, tmaWingMode, tmaSlUnit, tmaTpUnit,   // ── TMA_V1 / TMA1_WARMUP_CFG ──
@@ -4614,6 +4632,17 @@ export default function Backtest() {
                   <Field label="Buy after basket SL"><label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, cursor: "pointer" }}><input type="checkbox" checked={!!tsgAdjAfterSl} onChange={(e) => setTsgAdjAfterSl(e.target.checked)} /> the worst short's type; the buy runs on alone</label></Field>
                   {/* ── TSG_V2_ED11_20261216 ── */}
                   <Field label="Buy after basket SL from (HH:MM)"><input style={inputStyle} value={tsgAdjSlFrom} placeholder="any time" onChange={(e) => setTsgAdjSlFrom(e.target.value.trim())} title="The buy after the basket SL is placed only when its minute is at or after this time; an earlier SL ends the day. Blank = any time. Edition 1.1: 14:00." /></Field>
+                  {/* ── TSG_V2_ED2_20261217 ── Edition 2 */}
+                  <Field label="Wings away from expiry ≤ ₹ (0 = legs' cap)"><input type="number" min="0" step="0.5" style={inputStyle} value={tsgEd2.wingAway} onChange={(e) => setTsgEd2({ ...tsgEd2, wingAway: Number(e.target.value) })} title="Not on expiry day: the BUY legs cost at most this (Edition 2: 3.5); expiry day keeps the legs' cap." /></Field>
+                  <Field label="Basket-SL buy"><label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, cursor: "pointer" }}><input type="checkbox" checked={!!tsgEd2.slExp} onChange={(e) => setTsgEd2({ ...tsgEd2, slExp: e.target.checked })} /> expiry day only</label></Field>
+                  <Field label="Noon buy"><label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, cursor: "pointer" }}><input type="checkbox" checked={!!tsgEd2.noon} onChange={(e) => setTsgEd2({ ...tsgEd2, noon: e.target.checked })} /> on — buy the way NIFTY moved since entry</label></Field>
+                  <Field label="Noon time (HH:MM)"><input style={inputStyle} value={tsgEd2.noonTime} placeholder="12:00" onChange={(e) => setTsgEd2({ ...tsgEd2, noonTime: e.target.value.trim() })} /></Field>
+                  <Field label="Noon move % since entry"><input type="number" min="0" step="0.05" style={inputStyle} value={tsgEd2.noonMove} onChange={(e) => setTsgEd2({ ...tsgEd2, noonMove: Number(e.target.value) })} /></Field>
+                  <Field label="Noon premium cap ₹"><input type="number" min="0" step="5" style={inputStyle} value={tsgEd2.noonCap} onChange={(e) => setTsgEd2({ ...tsgEd2, noonCap: Number(e.target.value) })} /></Field>
+                  <Field label="Noon stop %"><input type="number" min="0" step="5" style={inputStyle} value={tsgEd2.noonStop} onChange={(e) => setTsgEd2({ ...tsgEd2, noonStop: Number(e.target.value) })} title="Resting stop this % under entry; fills at the stop when the minute's low reaches it" /></Field>
+                  <Field label="Noon break-even after + %"><input type="number" min="0" step="5" style={inputStyle} value={tsgEd2.noonBe} onChange={(e) => setTsgEd2({ ...tsgEd2, noonBe: Number(e.target.value) })} title="After a 1m close this % above entry the stop moves to entry (0 = never)" /></Field>
+                  <Field label="Noon check (HH:MM)"><input style={inputStyle} value={tsgEd2.noonCheck} placeholder="none" onChange={(e) => setTsgEd2({ ...tsgEd2, noonCheck: e.target.value.trim() })} title="Sold on this minute's close if below entry; blank = runs to the exit time" /></Field>
+                  <Field label="Noon skip below ₹/lot"><input type="number" min="0" step="250" style={inputStyle} value={tsgEd2.noonMin} onChange={(e) => setTsgEd2({ ...tsgEd2, noonMin: Number(e.target.value) })} title="No noon buy when the day MTM at noon is below −this × the basket's lots (0 = always)" /></Field>
                   <Field label="Buy trail arms at + %"><input type="number" min="0" style={inputStyle} value={tsgAdjTrailArm} onChange={(e) => setTsgAdjTrailArm(Number(e.target.value))} title="Arms once a 1m close is this % above the buy's entry (0 = no trail)" /></Field>
                   <Field label="Buy trail gives back %"><input type="number" min="0" style={inputStyle} value={tsgAdjTrailGb} onChange={(e) => setTsgAdjTrailGb(Number(e.target.value))} title="Once armed, exits on the first 1m close this % under its best close" /></Field>
                 </div>

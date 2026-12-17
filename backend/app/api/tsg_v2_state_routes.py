@@ -38,6 +38,14 @@ def tsg_v2_state():
                   "trail_arm_pct": cfg.get("adj_trail_arm_pct", 75),
                   "trail_giveback_pct": cfg.get("adj_trail_giveback_pct", 25),
                   "pending": []}
+    # ── TSG_V2_ED2_20261217 ── Edition 2: expiry-day rules + the noon buy (config, then today's status)
+    out["adj"]["sl_expiry_only"] = bool(cfg.get("adj_sl_expiry_only", False))
+    out["wing_max_away"] = cfg.get("wing_max_away", 0)
+    out["noon"] = {"on": bool(cfg.get("noon_buy", False)), "time": cfg.get("noon_time", "12:00"),
+                   "move_pct": cfg.get("noon_move_pct", 0.25), "cap": cfg.get("noon_cap", 120),
+                   "stop_pct": cfg.get("noon_stop_pct", 40), "be_pct": cfg.get("noon_be_pct", 50),
+                   "check": cfg.get("noon_check", "13:30"),
+                   "min_per_lot": cfg.get("noon_min_mtm_per_lot", 2000), "status": ""}
     try:
         gm, _ = _getters()
         core = getattr(gm, "_core", None) if gm is not None else None
@@ -47,6 +55,9 @@ def tsg_v2_state():
                 {"kind": p.get("kind"), "opt_type": p.get("opt_type"), "cap": p.get("cap")}
                 for p in (getattr(core, "pending", None) or [])]
             out["adj"]["post_sl"] = bool(getattr(core, "post_sl", False))
+            out["noon"]["status"] = str(getattr(core, "noon_done", "") or "")   # ── TSG_V2_ED2_20261217 ──
+            out["noon"]["spot_ref"] = getattr(core, "spot_ref", None)
+            out["is_expiry"] = bool(getattr(core, "is_expiry", False))
     except Exception as e:
         write_audit_log(f"[TSG2][STATE_ROUTE][ERR] {e!r}")
     return out

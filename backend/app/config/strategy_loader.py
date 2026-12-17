@@ -985,6 +985,20 @@ DEFAULT_STRATEGY_CONFIGS = {
         "adj_trail_giveback_pct": 25,
         "adj_cutoff": "",
         "adj_sl_from": "14:00",            # ── TSG_V2_ED11_20261216 ── the buy after the basket SL only from this time (blank = any time)
+        # ── TSG_V2_ED2_20261217 ── Edition 2 (TD-264): wings ≤ ₹3.5 away from expiry (the legs' ₹5 on
+        # expiry day), the buy after the basket SL on expiry day only, the noon trend buy.
+        # A file saved before Edition 2 has none of these keys, so it reads them from here.
+        # Backtest (native runner, 1,466 days to 11 Dec 2026, ₹0 / 0.25 / 0.50 a leg): Net ₹104.1 / 81.5 / 58.9 L.
+        "wing_max_away": 3.5,              # ₹: BUY legs' cap away from expiry (0 = the legs' own)
+        "adj_sl_expiry_only": True,
+        "noon_buy": True,
+        "noon_time": "12:00",
+        "noon_move_pct": 0.25,             # % NIFTY move since entry that triggers it
+        "noon_cap": 120,                   # ₹: dearest option ≤ this
+        "noon_stop_pct": 40,
+        "noon_be_pct": 50,
+        "noon_check": "13:30",             # sold here if below entry (blank = no check)
+        "noon_min_mtm_per_lot": 2000,      # ₹/lot: no noon buy when the day MTM is below −this × lots
         "legs": [
             {"id": "L1", "action": "SELL", "opt_type": "CE", "premium_max": 120},
             {"id": "L2", "action": "SELL", "opt_type": "PE", "premium_max": 120},

@@ -17,11 +17,16 @@
 # until the short it replaces is confirmed closed (no two shorts on one
 # wing). Kill / manual square-off / EOD stop anything still to land.
 # Session: ~/.scalp-app/state/TSG_V2_session.json. Ships PAPER.
+# ── TSG_V2_ED2_20261217 ── Edition 2: the wings cost ≤ wing_max_away away from expiry (the
+# legs' own cap on expiry day); the buy after the basket SL only on expiry day; the
+# noon buy (tsg_v2_core): spot_ref = the NIFTY index at entry (the parity spot when
+# the index cannot be read; noon reads the same source), landed in the minute it is
+# decided, its resting stop also checked on the ~4 s refresh.
 # ============================================================================
 
 import uuid
 from datetime import datetime
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from app.event_bus.audit_logger import write_audit_log
 from app.db.paper_trades_repo import insert_paper_trade
@@ -57,12 +62,78 @@ class TsgV2Manager(TsgManager):
         core.adj_trail_pct = f("adj_trail_giveback_pct", 25)
         core.adj_cutoff = str(cfg.get("adj_cutoff", "") or "")
         core.adj_sl_from = str(cfg.get("adj_sl_from", "") or "").strip()   # ── TSG_V2_ED11_20261216 ──
+        # ── TSG_V2_ED2_20261217 ── Edition 2
+        core.is_expiry = bool(getattr(self, "_v2_is_expiry", False))
+        core.adj_sl_expiry_only = bool(cfg.get("adj_sl_expiry_only", False))
+        core.noon_on = bool(cfg.get("noon_buy", False))
+        core.noon_time = str(cfg.get("noon_time", "12:00") or "12:00").strip()
+        core.noon_move_pct = f("noon_move_pct", 0.25)
+        core.noon_cap = f("noon_cap", 120)
+        core.noon_stop_pct = f("noon_stop_pct", 40)
+        core.noon_be_pct = f("noon_be_pct", 50)
+        core.noon_check = str(cfg.get("noon_check", "13:30") or "").strip()
+        core.noon_min_mtm = f("noon_min_mtm_per_lot", 2000) * max(0, int(lots))
+        core.noon_qty = max(0, int(lots)) * int(getattr(self, "_lot_size", 65) or 65)
         write_audit_log(
             f"[TSG2][RULES] bank ₹{core.bank_target:,.0f} (≤{core.bank_cutoff}) · "
             f"buy CE≤{core.adj_ce_max:g} PE≤{core.adj_pe_max:g} after "
             f"{'IV ' if core.adj_after_iv else ''}{'SL' if core.adj_after_sl else ''}"
             f"{(' from ' + core.adj_sl_from) if (core.adj_after_sl and core.adj_sl_from) else ''} · "
-            f"trail {core.adj_trail_arm_pct:g}/{core.adj_trail_pct:g}")
+            f"trail {core.adj_trail_arm_pct:g}/{core.adj_trail_pct:g}"
+            # ── TSG_V2_ED2_20261217 ──
+            + (" · SL buy on expiry day only" if core.adj_sl_expiry_only else "")
+            + (" · today is expiry day" if core.is_expiry else "")
+            + (f" · noon buy {core.noon_time} ±{core.noon_move_pct:g}% ≤₹{core.noon_cap:g} "
+               f"stop {core.noon_stop_pct:g}% BE +{core.noon_be_pct:g}% check {core.noon_check or '-'} "
+               f"skip below −₹{core.noon_min_mtm:,.0f}" if core.noon_on else " · noon buy off"))
+
+    # ── TSG_V2_ED2_20261217 ── expiry day or not (set before the base entry runs)
+    def _enter_day_impl(self, chain, *, mode: str) -> bool:
+        expiry = chain[0] if chain else None
+        self._v2_is_expiry = bool(expiry) and str(expiry) == _now_ist().date().isoformat()
+        ok = super()._enter_day_impl(chain, mode=mode)
+        core = self._core
+        if ok and core is not None and core.noon_on and not core.spot_ref:
+            s, src = self._index_spot(), "index"
+            if not s:
+                try:
+                    s, src = self._parity_spot((chain[2] if chain and len(chain) > 2 else {}) or {}), "parity"
+                except Exception:
+                    s = None
+            if s:
+                core.spot_ref, core.spot_src = float(s), src
+                write_audit_log(f"[TSG2][NOON] spot at entry {s:,.2f} ({src})")
+            else:
+                core.noon_done = "no spot at entry"
+                self._alert("TSG_NOON_NO_SPOT", f"{self.STRATEGY_ID}: no NIFTY spot at entry — "
+                            "no noon buy today", severity="warning", mode=mode.lower())
+            self._persist()
+        return ok
+
+    def _legs_cfg(self, cfg: dict) -> List[dict]:
+        legs = TsgManager._legs_cfg(cfg)
+        cap = abs(float(cfg.get("wing_max_away", 0) or 0))
+        if cap > 0 and not getattr(self, "_v2_is_expiry", True):
+            legs = [dict(l, premium_max=min(float(l.get("premium_max") or cap), cap))
+                    if str(l.get("action", "")).upper() == "BUY" else l for l in legs]
+        return legs
+
+    _spot_fn = None
+
+    def attach_spot_fn(self, fn) -> None:
+        self._spot_fn = fn
+
+    def _index_spot(self) -> Optional[float]:
+        try:
+            v = self._spot_fn() if self._spot_fn is not None else None
+            return float(v) if v and float(v) > 0 else None
+        except Exception as e:
+            write_audit_log(f"[TSG2][SPOT_FAIL] {e!r}")
+            return None
+
+    def _noon_spot(self, px: Dict[str, float]) -> Optional[float]:
+        c = self._core
+        return self._parity_spot(px) if c.spot_src == "parity" else self._index_spot()
 
     def _exit_hm(self) -> str:
         return str(self._cfg().get("exit_time", "15:29") or "15:29")
@@ -110,13 +181,22 @@ class TsgV2Manager(TsgManager):
                     leg, marks.get(lid), px.get(self._sibling.get(lid) or ""), spot)
                 if ivs[lid] is not None:
                     leg.last_iv = ivs[lid]
-            decisions = core.evaluate_minute_v2(marks, ivs, now_hm, exit_hm)
+            _nd0 = core.noon_done                       # ── TSG_V2_ED2_20261217 ──
+            _sp = self._noon_spot(px) if core.noon_wants_spot(now_hm) else None
+            decisions = core.evaluate_minute_v2(marks, ivs, now_hm, exit_hm, spot=_sp)
             self._persist()
+            if core.noon_done != _nd0:
+                write_audit_log(f"[TSG2][NOON] {now_hm} {core.noon_done} (spot {_sp} vs {core.spot_ref} "
+                                f"{core.spot_src})")
+                if not core.noon_done.startswith("DUE"):
+                    self._notify(f"{self.STRATEGY_ID} noon buy: none today — {core.noon_done}")
             for reason, ids in decisions:
                 ids = [i for i in ids if core.legs[i].state == L_OPEN]
                 if ids:
                     write_audit_log(f"[TSG2][{reason}] {ids}")
                     self._execute_exits(ids, reason)
+            if any(p.get("kind") == "NOON" for p in core.pending):   # ── TSG_V2_ED2_20261217 ── lands this minute
+                self._land(now_hm, exit_hm, only=("NOON",))
             if any(p.get("kind") in ("IV", "SL") for p in core.pending):
                 write_audit_log(f"[TSG2][ADJ] queued for {now_hm}+1: "
                                 + ", ".join(f"{p['opt_type']}≤{p['cap']:g} after {p['kind']}"
@@ -129,11 +209,22 @@ class TsgV2Manager(TsgManager):
             if core is not None and getattr(core, "_hard_eff", None) is not None:
                 core.after_hard_stop(_now_ist().strftime("%H:%M"), self._exit_hm())
                 self._persist()
+            # ── TSG_V2_ED2_20261217 ── the noon buy's resting stop on the ~4 s refresh
+            if core is not None and core.state in (D_OPEN, D_PARTIAL) and core.noon_ids():
+                hit = core.noon_stop_hit({})
+                if hit:
+                    reason, ids = hit
+                    ids = [i for i in ids if core.legs[i].state == L_OPEN and i not in self._pending_exits]
+                    if ids:
+                        l = core.legs[ids[0]]
+                        write_audit_log(f"[TSG2][{reason}] {ids} {l.last_mark} ≤ stop {l.stop_px:.2f}")
+                        self._execute_exits(ids, reason)
+                        self._persist()
 
     # ── mid-day orders ─────────────────────────────────────────────────
-    def _land(self, now_hm: str, exit_hm: str) -> None:
+    def _land(self, now_hm: str, exit_hm: str, only: Optional[tuple] = None) -> None:
         core = self._core
-        reqs = core.take_landings(now_hm, exit_hm)
+        reqs = core.take_landings(now_hm, exit_hm, only=only)   # ── TSG_V2_ED2_20261217 ──
         if not reqs:
             return
         types = {r["opt_type"] for r in reqs}
@@ -148,7 +239,7 @@ class TsgV2Manager(TsgManager):
         landed_bank = False
         for r in reqs:
             what = (f"{'SELL' if r['action'] == 'SELL' else 'BUY'} {r['opt_type']} ≤ ₹{r['cap']:g}"
-                    f" ({'bank re-entry' if r['kind'] == 'BANK' else 'adjustment after ' + r['kind']})")
+                    f" ({'bank re-entry' if r['kind'] == 'BANK' else ('noon buy, index ' + format(r.get('move', 0), '+.2f') + '%') if r['kind'] == 'NOON' else 'adjustment after ' + r['kind']})")   # ── TSG_V2_ED2_20261217 ──
             pick = core.pick(r, ladder)
             if pick is None:
                 core.landing_failed(r)

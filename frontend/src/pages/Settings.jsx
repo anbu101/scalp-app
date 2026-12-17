@@ -356,6 +356,7 @@ const DEFAULT_TSG_CONFIG = {
 // ── TSG_V1 END ──
 // ── TSG_V2_20261216 ── TSG_V2 "Tigris 2" — mirrors strategy_loader (Bible TSG_V2 Edition 1)
 // ── TSG_V2_ED11_20261216 ── Edition 1.1 (TD-247): bank 3,500/lot, CE buy cap 110, the buy after the basket SL from 14:00
+// ── TSG_V2_ED2_20261217 ── Edition 2 (TD-264): wings ≤ ₹3.5 away from expiry, the post-SL buy on expiry day only, the noon buy
 const DEFAULT_TSG2_CONFIG = {
   ...DEFAULT_TSG_CONFIG,
   exit_time: "15:29",
@@ -374,6 +375,16 @@ const DEFAULT_TSG2_CONFIG = {
   adj_trail_arm_pct: 75,
   adj_trail_giveback_pct: 25,
   adj_sl_from: "14:00",
+  wing_max_away: 3.5,
+  adj_sl_expiry_only: true,
+  noon_buy: true,
+  noon_time: "12:00",
+  noon_move_pct: 0.25,
+  noon_cap: 120,
+  noon_stop_pct: 40,
+  noon_be_pct: 50,
+  noon_check: "13:30",
+  noon_min_mtm_per_lot: 2000,
   legs: [
     { id: "L1", action: "SELL", opt_type: "CE", premium_max: 120 },
     { id: "L2", action: "SELL", opt_type: "PE", premium_max: 120 },
@@ -3293,6 +3304,65 @@ function AdminSettings() {
                 <Field label="Buy trail: gives back %" helper="Once armed, the buy exits on the first 1m close this % under its best close (25).">
                   <Input type="number" min="0" value={tsg2Config.adj_trail_giveback_pct ?? 25}
                     onChange={(e) => updateTSG2(["adj_trail_giveback_pct"], Math.abs(Number(e.target.value) || 0))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+              </Group>
+              {/* ── TSG_V2_ED2_20261217 ── Edition 2 */}
+              <Group title="TSG V2 Edition 2 — expiry-day rules + noon buy">
+                <Field label="Wings away from expiry: ≤ ₹" helper="On days that are not expiry day the wings (BUY legs) cost at most this; on expiry day they keep their own cap (₹5). 0 = the legs' own cap every day. Edition 2: 3.5.">
+                  <Input type="number" min="0" step="0.5" value={tsg2Config.wing_max_away ?? 0}
+                    onChange={(e) => updateTSG2(["wing_max_away"], Math.abs(Number(e.target.value) || 0))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Buy after the basket SL: expiry day only" helper="On: the buy after the basket SL is placed only on expiry day (and from the time above). Off: any day. Edition 2: on.">
+                  <label style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: colors.text.secondary, userSelect: "none", cursor: "pointer" }}>
+                    <input type="checkbox" checked={!!tsg2Config.adj_sl_expiry_only}
+                      onChange={(e) => updateTSG2(["adj_sl_expiry_only"], e.target.checked)}
+                      style={{ width: 13, height: 13, accentColor: colors.primary, flexShrink: 0 }} />
+                    expiry day only
+                  </label>
+                </Field>
+                <Field label="Noon buy" helper="At the noon time, when NIFTY has moved at least the move % since the 09:16 entry, buy one option the way it moved (up → call, down → put): the dearest at or under the cap, same lots as the basket. Not when the day is already below the skip level, nor after the basket SL. Its P&amp;L counts in the day SL and the hard stop, never in the profit bank; the basket SL closes it; no buy after the basket SL while it shows a profit or loss.">
+                  <label style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: colors.text.secondary, userSelect: "none", cursor: "pointer" }}>
+                    <input type="checkbox" checked={!!tsg2Config.noon_buy}
+                      onChange={(e) => updateTSG2(["noon_buy"], e.target.checked)}
+                      style={{ width: 13, height: 13, accentColor: colors.primary, flexShrink: 0 }} />
+                    on
+                  </label>
+                </Field>
+                <Field label="Noon buy: time" helper="IST; decided on that minute's 1m close. Edition 2: 12:00.">
+                  <Input value={tsg2Config.noon_time ?? "12:00"} placeholder="12:00"
+                    onChange={(e) => updateTSG2(["noon_time"], e.target.value.trim())}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Noon buy: NIFTY move since entry %" helper="The move either way that triggers it (0.25).">
+                  <Input type="number" min="0" step="0.05" value={tsg2Config.noon_move_pct ?? 0.25}
+                    onChange={(e) => updateTSG2(["noon_move_pct"], Math.abs(Number(e.target.value) || 0))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Noon buy: premium cap ₹" helper="The dearest option of that type at or under this (120).">
+                  <Input type="number" min="0" step="5" value={tsg2Config.noon_cap ?? 120}
+                    onChange={(e) => updateTSG2(["noon_cap"], Math.abs(Number(e.target.value) || 0))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Noon buy: stop %" helper="A resting stop this % under its entry (40), watched on every price.">
+                  <Input type="number" min="0" step="5" value={tsg2Config.noon_stop_pct ?? 40}
+                    onChange={(e) => updateTSG2(["noon_stop_pct"], Math.abs(Number(e.target.value) || 0))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Noon buy: break-even after + %" helper="Once a 1m close is this % above entry, the stop moves to entry (50). 0 = never.">
+                  <Input type="number" min="0" step="5" value={tsg2Config.noon_be_pct ?? 50}
+                    onChange={(e) => updateTSG2(["noon_be_pct"], Math.abs(Number(e.target.value) || 0))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Noon buy: check time" helper="At this minute it is sold if its close is below entry (13:30). Blank = no check; otherwise it runs to the exit time.">
+                  <Input value={tsg2Config.noon_check ?? "13:30"} placeholder="none"
+                    onChange={(e) => updateTSG2(["noon_check"], e.target.value.trim())}
+                    style={{ maxWidth: 90 }} />
+                </Field>
+                <Field label="Noon buy: skip below ₹ per lot" helper="No noon buy when the day's P&amp;L at noon is below −this × lots (₹2,000 × 10 lots = −₹20,000). 0 = always.">
+                  <Input type="number" min="0" step="250" value={tsg2Config.noon_min_mtm_per_lot ?? 2000}
+                    onChange={(e) => updateTSG2(["noon_min_mtm_per_lot"], Math.abs(Number(e.target.value) || 0))}
                     style={{ maxWidth: 90 }} />
                 </Field>
               </Group>

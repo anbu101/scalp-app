@@ -629,6 +629,7 @@
     "adj_buy_ce_max": 110,
     "adj_buy_pe_max": 0,
     "adj_cutoff": "",
+    "adj_sl_expiry_only": true,
     "adj_sl_from": "14:00",
     "adj_sl_pct": 0,
     "adj_tp_pct": 0,
@@ -673,7 +674,16 @@
     "mtm_sl": 35000,
     "mtm_sl_hard_mult": 1.05,
     "mtm_sl_per_lot": 3500,
-    "mtm_target": 0
+    "mtm_target": 0,
+    "noon_be_pct": 50,
+    "noon_buy": true,
+    "noon_cap": 120,
+    "noon_check": "13:30",
+    "noon_min_mtm_per_lot": 2000,
+    "noon_move_pct": 0.25,
+    "noon_stop_pct": 40,
+    "noon_time": "12:00",
+    "wing_max_away": 3.5
   },
   "VET_V1": {
     "atm_offset": -1,
