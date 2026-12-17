@@ -248,6 +248,13 @@ class ICTrade:
     # ── SYNTH_EVERYWHERE ── model provenance
     synthetic: bool = field(default=False)
     synth_kind: Optional[str] = field(default=None)   # short|wing|adjust|dark
+    # ── TRUST_PARITY_20261217 ── the wing a runner folds into this row (Velvet keeps ONE row per position: pnl,
+    # charges and net_pnl are the pair). Not named hedge_*: backtest_repo switches on hasattr(t, "hedge_symbol").
+    wing_symbol: Optional[str] = field(default=None)
+    wing_entry_price: Optional[float] = field(default=None)
+    wing_exit_price: Optional[float] = field(default=None)
+    wing_gross: Optional[float] = field(default=None)
+    wing_charges: Optional[float] = field(default=None)
 
 
 def _empty_summary() -> dict:

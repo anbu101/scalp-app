@@ -437,11 +437,17 @@ def norm_bt(t) -> dict:
     return {"symbol": sym, "side": side, "type": _otype(sym) or str(_g(t, "instrument_type") or ""),
             "strike": _g(t, "strike") or _strike(sym), "qty": int(_g(t, "qty", "quantity") or 0),
             "entry_ts": int(_g(t, "entry_ts") or 0), "exit_ts": _g(t, "exit_ts"),
-            "entry": float(_g(t, "entry_price") or 0), "exit": (float(_g(t, "exit_price")) if _g(t, "exit_price") else None),
+            "entry": float(_g(t, "entry_price") or 0),
+            # ── TRUST_PARITY_20261217 ── an exit AT ₹0 (a wing that expired worthless) is a price, not "no exit"
+            "exit": (float(_g(t, "exit_price")) if _g(t, "exit_price") is not None else None),
             "reason": _g(t, "exit_reason"), "synthetic": sym.upper().startswith("SYN"),
             # VET flags the SELL row when only its hedge WING was modelled — the
             # sell leg itself is real and is matched normally
-            "wing_modelled": bool(_g(t, "synthetic")) and not sym.upper().startswith("SYN")}
+            "wing_modelled": bool(_g(t, "synthetic")) and not sym.upper().startswith("SYN"),
+            # ── TRUST_PARITY_20261217 ── the wing a runner folds into this row (Velvet), when it says so
+            **({"wing": {"symbol": str(_g(t, "wing_symbol")), "entry": _g(t, "wing_entry_price"),
+                         "exit": _g(t, "wing_exit_price"), "gross": _g(t, "wing_gross"),
+                         "charges": _g(t, "wing_charges")}} if _g(t, "wing_symbol") else {})}
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -486,8 +492,16 @@ def app_legs(sid: str, d: date, raw: Optional[List[dict]] = None) -> Tuple[List[
         out.append({"symbol": sym, "side": "SELL" if l.get("short") else "BUY", "type": _otype(sym),
                     "strike": _strike(sym), "qty": int(l.get("qty") or 0), "entry_ts": et,
                     "exit_ts": None if is_open else xt, "entry": float(l.get("entry") or 0),
-                    "exit": None if is_open else float(l.get("exit") or 0), "reason": None if is_open else l.get("reason"),
+                    # ── TRUST_PARITY_20261217 ── a closed leg the store has no exit price for is "price unknown",
+                    # never an exit at ₹0 (a short would read as its whole premium kept)
+                    "exit": None if is_open or l.get("exit") in (None, "") else float(l["exit"]),
+                    "reason": None if is_open else l.get("reason"),
                     "book": l.get("book") or "PAPER", "open": is_open, "carried_in": bool(et and et < ds)})
+    _nopx = [x for x in out if not x["open"] and x["exit"] is None]   # ── TRUST_PARITY_20261217 ──
+    if _nopx:
+        warns.append(f"{len(_nopx)} closed leg(s) with no exit price in the app's records "
+                     f"({', '.join(x['symbol'] for x in _nopx[:3])}{' …' if len(_nopx) > 3 else ''}): "
+                     "their P/L is left out, not counted as an exit at ₹0")
     if stale:                                              # ── PARITY_STALE_20261107 ──
         shown = ", ".join(f"{l.get('symbol')} (entered "
                           f"{datetime.fromtimestamp(int(l.get('entry_ts') or 0), IST):%Y-%m-%d %H:%M})"
@@ -885,7 +899,7 @@ def _cfg_key(cfg: dict) -> str:
 
 
 def _day_variants(sid: str, cfg_day: date, d: date, cfg_raw: dict, cfg0: dict,
-                  notes: List[str]) -> Tuple[List[dict], dict]:
+                  notes: List[str], cfg_provider=None) -> Tuple[List[dict], dict]:
     """Runner configs for a replay from cfg_day to d: [cfg0, …] and
     {day ISO: index} for the sessions after cfg_day (cfg_day itself and any
     earlier warm-up session use index 0). A day with no snapshot keeps the
@@ -899,7 +913,7 @@ def _day_variants(sid: str, cfg_day: date, d: date, cfg_raw: dict, cfg0: dict,
         if not (cfg_day < e <= d):
             continue
         try:
-            got, enotes = config_for(e, sid)
+            got, enotes = (cfg_provider or config_for)(e, sid)   # ── TRUST_PARITY_20261217 ──
         except Exception:
             got, enotes = None, []
         if got is not None:
@@ -927,11 +941,16 @@ def _variant_of(b: dict, day_var: dict) -> int:
 # ── PARITY_RECHECK_20261202 END ──
 
 
-def run_day(sid: str, d: date, book: str = "PAPER", main_path=None) -> dict:
+def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Optional[List[dict]] = None,
+            cfg_provider=None) -> dict:
+    """── TRUST_PARITY_20261217 ── (TD-278) `legs_raw`: the app-side legs of this strategy in the store's shape
+    (what fleet_today_routes._legs_for returns), for trades that did not happen on this machine (a VPS's LIVE
+    book read from its mirror). `cfg_provider(day, sid, until=None) -> (settings | None, notes)`: the settings
+    those trades ran with, in place of this machine's recorder. Both default to this machine's own, as before."""
     t0 = time.time()
     if sid not in SUPPORTED:
         return {"ok": False, "error": f"{sid} has no parity support (backtest runner missing or not wired)"}
-    legs, anotes = app_legs(sid, d)
+    legs, anotes = app_legs(sid, d) if legs_raw is None else app_legs(sid, d, raw=legs_raw)
     legs = [l for l in legs if l["book"] == book]
     fp = leg_fp(legs)                                      # ── PARITY_RECHECK_20261202 ── what was compared
     # replay from the day the oldest position carried into d was entered
@@ -949,7 +968,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None) -> dict:
         if len(prev) >= need - 1 and prev[-(need - 1)] < d_from:
             d_from = prev[-(need - 1)]
             notes.append(f"replayed from {d_from.isoformat()} (the runner needs {need} sessions in range)")
-    cfg, cnotes = config_for(cfg_day, sid, until=d)        # ── PARITY_CFG_FALLBACK_20261102 ──
+    cfg, cnotes = (cfg_provider or config_for)(cfg_day, sid, until=d)   # ── PARITY_CFG_FALLBACK_20261102 ── ── TRUST_PARITY_20261217 ──
     notes += cnotes
     if cfg is None:
         return {"ok": False, "error": f"no saved config for {sid} on {d_from} — the recorder captures it at 09:14",
@@ -962,7 +981,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None) -> dict:
     # Nov (3 lots) although 16 Nov opened on 1 lot. Each later day now gets its
     # own opening config; one replay per distinct config, and each leg is taken
     # from the replay whose config was in force on the day it was entered.
-    variants, day_var = _day_variants(sid, cfg_day, d, cfg_raw, cfg, notes)
+    variants, day_var = _day_variants(sid, cfg_day, d, cfg_raw, cfg, notes, cfg_provider=cfg_provider)
     if len(variants) > 1:
         notes[:] = [n.replace(f"the replay uses {cfg_day.isoformat()}'s opening config throughout",
                               "each day is replayed with its own opening config") for n in notes]

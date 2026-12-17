@@ -153,15 +153,22 @@ def _render(data: dict) -> Optional[bytes]:
         return C.TXT_DIM if v is None else (C.UP if v >= 0 else C.DN)
 
     L, R = 40, W - 40
-    t(L, 42, "Backtest · Paper · Live", 15, weight="bold")
+    # ── TRUST_PARITY_20261217 ── (TD-278) LIVE trades on the VPS, and the trust line reports it. The card keeps
+    # its Live column, the L gap and the slippage column only on a machine whose own parity has a LIVE book.
+    has_live = any(r.get("live") is not None or r.get("live_verdict") for r in today) or any(
+        r.get("live") is not None for r in hist)
+    has_slip = has_live or any(r.get("slip_n") for r in today) or any(r.get("slip") is not None for r in hist)
+    GX = (L + 840) if has_live else ((L + 770) if has_slip else (R - 14))      # where "vs Backtest" sits
+    t(L, 42, "Backtest · Paper · Live" if has_live else "Backtest · Paper", 15, weight="bold")
     from datetime import date as _d
     t(L, 76, _d.fromisoformat(data["day"]).strftime("%a %d %b %Y") + " · parity of today's trades", 8.5, C.TXT_MUTED)
     t(R, 42, "Scalp Terminal", 7.5, C.TXT_FAINT, ha="right")
     t(R, 62, "P/L before charges · Δ = app − backtest", 7, C.TXT_FAINT, ha="right")
 
     cols = [("Strategy", L + 14, "left"), ("Parity", L + 150, "left"), ("Δ entry", L + 395, "right"), ("Δ exit", L + 470, "right"),
-            ("Backtest", L + 570, "right"), ("Paper", L + 665, "right"), ("Live", L + 750, "right"),
-            ("vs Backtest", L + 840, "right"), ("Slippage", R - 14, "right")]
+            ("Backtest", L + 570, "right"), ("Paper", L + 665, "right")] + (
+        [("Live", L + 750, "right")] if has_live else []) + [("vs Backtest", GX, "right")] + (
+        [("Slippage", R - 14, "right")] if has_slip else [])
     y = 112
     t(L, y, "TODAY", 7.5, C.TXT_DIM, weight="bold")
     y += head_h
@@ -186,16 +193,18 @@ def _render(data: dict) -> Optional[bytes]:
         t(L + 470, cy, _mins(r["d_exit"]), 8, C.TXT_MUTED, ha="right")
         t(L + 570, cy, _rs(r["bt"]), 8.5, pnl_col(r["bt"]), ha="right")
         t(L + 665, cy, _rs(r["paper"]), 8.5, pnl_col(r["paper"]), ha="right")
-        t(L + 750, cy, _rs(r["live"]), 8.5, pnl_col(r["live"]), ha="right")
+        if has_live:
+            t(L + 750, cy, _rs(r["live"]), 8.5, pnl_col(r["live"]), ha="right")
         gap = (r["paper"] - r["bt"]) if (r["paper"] is not None and r["bt"] is not None) else None
         lgap = (r["live"] - r["bt"]) if (r["live"] is not None and r["bt"] is not None) else None
         if lgap is not None:                               # paper on top, live underneath
-            t(L + 840, cy - 7, ("P " + _rs(gap)) if gap is not None else "P —", 8, pnl_col(gap), ha="right")
-            t(L + 840, cy + 8, "L " + _rs(lgap), 7.5, pnl_col(lgap), ha="right")
+            t(GX, cy - 7, ("P " + _rs(gap)) if gap is not None else "P —", 8, pnl_col(gap), ha="right")
+            t(GX, cy + 8, "L " + _rs(lgap), 7.5, pnl_col(lgap), ha="right")
         else:
-            t(L + 840, cy, _rs(gap), 8.5, pnl_col(gap), ha="right")
+            t(GX, cy, _rs(gap), 8.5, pnl_col(gap), ha="right")
         sl = r["slip"]
-        t(R - 14, cy, ("—" if not r["slip_n"] else f"{_rs(-sl) if sl else '₹0'} · {r['slip_n']}"), 8,
+        if has_slip:
+          t(R - 14, cy, ("—" if not r["slip_n"] else f"{_rs(-sl) if sl else '₹0'} · {r['slip_n']}"), 8,
           C.TXT_DIM if not r["slip_n"] else (C.DN if (sl or 0) > 0 else C.UP), ha="right")
         y += row_h
 
@@ -203,8 +212,9 @@ def _render(data: dict) -> Optional[bytes]:
     t(L, y, f"LAST {data['hist_days']} PARITY DAY{'S' if data['hist_days'] != 1 else ''}", 7.5, C.TXT_DIM, weight="bold")
     y += head_h
     hcols = [("Strategy", L + 14, "left"), ("Days", L + 190, "right"), ("Matched", L + 285, "right"), ("Avg |Δ entry|", L + 405, "right"),
-             ("Σ Backtest", L + 535, "right"), ("Σ Paper", L + 640, "right"), ("Σ Live", L + 735, "right"),
-             ("vs Backtest", L + 840, "right"), ("Σ Slippage", R - 14, "right")]
+             ("Σ Backtest", L + 535, "right"), ("Σ Paper", L + 640, "right")] + (
+        [("Σ Live", L + 735, "right")] if has_live else []) + [("vs Backtest", GX, "right")] + (
+        [("Σ Slippage", R - 14, "right")] if has_slip else [])
     for name, x, ha in hcols:
         t(x, y, name, 7, C.TXT_DIM, ha=ha)
     y += 14
@@ -219,21 +229,25 @@ def _render(data: dict) -> Optional[bytes]:
         t(L + 405, cy, _mins(r["d_entry"]), 8.5, C.TXT_MUTED, ha="right")
         t(L + 535, cy, _rs(r["bt"]), 8.5, pnl_col(r["bt"]), ha="right")
         t(L + 640, cy, _rs(r["paper"]), 8.5, pnl_col(r["paper"]), ha="right")
-        t(L + 735, cy, _rs(r["live"]), 8.5, pnl_col(r["live"]), ha="right")
+        if has_live:
+            t(L + 735, cy, _rs(r["live"]), 8.5, pnl_col(r["live"]), ha="right")
         gap = r.get("gap_p", (r["paper"] - r["bt"]) if r["paper"] is not None else None)
         lgap = r.get("gap_l", (r["live"] - r["bt"]) if r["live"] is not None else None)
         if lgap is not None:
-            t(L + 840, cy - 7, ("P " + _rs(gap)) if gap is not None else "P —", 8, pnl_col(gap), ha="right")
-            t(L + 840, cy + 8, "L " + _rs(lgap), 7.5, pnl_col(lgap), ha="right")
+            t(GX, cy - 7, ("P " + _rs(gap)) if gap is not None else "P —", 8, pnl_col(gap), ha="right")
+            t(GX, cy + 8, "L " + _rs(lgap), 7.5, pnl_col(lgap), ha="right")
         else:
-            t(L + 840, cy, _rs(gap), 8.5, pnl_col(gap), ha="right")
-        t(R - 14, cy, "—" if r["slip"] is None else _rs(-r["slip"]), 8.5,
+            t(GX, cy, _rs(gap), 8.5, pnl_col(gap), ha="right")
+        if has_slip:
+          t(R - 14, cy, "—" if r["slip"] is None else _rs(-r["slip"]), 8.5,
           C.TXT_DIM if r["slip"] is None else (C.DN if r["slip"] > 0 else C.UP), ha="right")
         y += row_h
     y += 26
-    t(L, y, "vs Backtest: P = paper − backtest, L = live − backtest · Slippage = live fill vs the LTP when the order "
-            "was sent, GTT exits vs their trigger (− = paid away) · n = measured fills · Δ = mean over paired legs",   # ── SLIP_GTT_20261031 ──
-      6.8, C.TXT_FAINT)
+    t(L, y, ("vs Backtest: P = paper − backtest, L = live − backtest · Slippage = live fill vs the LTP when the order "
+             "was sent, GTT exits vs their trigger (− = paid away) · n = measured fills · Δ = mean over paired legs"   # ── SLIP_GTT_20261031 ──
+             if has_live else
+             "vs Backtest = paper − backtest · Δ = mean over paired legs · LIVE is measured in the evening "
+             "\"Backtest trust\" line, not here"), 6.8, C.TXT_FAINT)
     buf = io.BytesIO()
     fig.savefig(buf, format="png", facecolor=C.BG_CARD)
     plt.close(fig)

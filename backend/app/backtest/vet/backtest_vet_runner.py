@@ -696,6 +696,7 @@ def _run_vet_backtest_impl(
         # backtest_repo switches on hasattr(t, "hedge_symbol") and would take
         # the V3/V4 branch, which stores the HEDGE as the primary row — the
         # opposite orientation to this one.
+        _wing = {}                                         # ── TRUST_PARITY_20261217 ── the folded wing, exposed
         if pos.hedge_symbol:
             hx = _mark_hedge(pos, _day_ctx["day"], exit_ts)
             if hx is None:
@@ -712,6 +713,9 @@ def _run_vet_backtest_impl(
                     h_charges = 0.0
             gross += h_gross
             charges += h_charges
+            _wing = {"wing_symbol": pos.hedge_symbol, "wing_entry_price": round(float(pos.hedge_entry_px), 2),
+                     "wing_exit_price": round(float(hx), 2), "wing_gross": round(h_gross, 2),
+                     "wing_charges": round(h_charges, 2)}
             diag["hedge_cost_total"] += round(h_gross - h_charges, 2)
             diag["hedge_exits"] += 1
             if pos.hedge_synth:
@@ -748,6 +752,7 @@ def _run_vet_backtest_impl(
             # modelled; the short leg is always a real print.
             synthetic=bool(pos.hedge_synth),
             synth_kind=("hedge" if pos.hedge_synth else None),
+            **_wing,
         ))
         # ── DAILY_MTM_CAP ── every exit feeds the day's realised total,
         # including the day-boundary sweep and the expiry fail-safe.

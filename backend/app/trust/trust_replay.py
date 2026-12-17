@@ -19,7 +19,7 @@ from typing import Dict, List, Optional
 
 FENCE = "TRUST_BRIDGE_20261217"
 IST = timezone(timedelta(hours=5, minutes=30))
-EXTRA = ("condition", "expiry", "sl", "tp")
+EXTRA = ("condition", "expiry", "sl", "tp", "wing")      # ── TRUST_PARITY_20261217 ── + the folded wing
 
 
 def with_lots(sid: str, cfg: dict, lots: Optional[int]) -> dict:
