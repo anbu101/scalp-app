@@ -71,6 +71,7 @@ import engine_lease     # ── ENGINE_LEASE_20261208 ──
 import update_pin       # ── UPDATE_PIN_20261208 ──
 import vps_backups      # ── VPS_OFFSITE_BACKUP_20261208 ──
 import vps_logs         # ── VPS_LOG_UPLOAD_20261215 ──
+import vps_mirror       # ── TRUST_MIRROR_20261217 ──
 import liveness_watch   # ── LIVENESS 2026-09-01 ──
 import notify
 import portal_users   # ── PORTAL_USERS_ADMIN_20261127 ──
@@ -108,7 +109,8 @@ app = FastAPI(title="Scalp License Server", docs_url=None, redoc_url=None)
 # activate / heartbeat / liveness / min_version keep working on :9100 (fallback).
 def _admin_allowed(path: str, scheme: str) -> bool:
     # ── VPS_OFFSITE_BACKUP_20261208 ── user backups never cross in clear either
-    return not path.startswith(("/admin", "/backup", "/logs")) or scheme == "https"   # ── VPS_LOG_UPLOAD_20261215 ── day logs too
+    # ── TRUST_MIRROR_20261217 ── nor does a mirror of one
+    return not path.startswith(("/admin", "/backup", "/logs", "/mirror")) or scheme == "https"   # ── VPS_LOG_UPLOAD_20261215 ── day logs too
 
 
 @app.middleware("http")
@@ -490,7 +492,10 @@ async def backup_upload(request: Request, x_scalp_key: str = Header(default=""),
 def admin_vps_backups(x_admin_secret: str = Header(default="")):
     if not hmac.compare_digest(x_admin_secret, ADMIN_SECRET):
         raise HTTPException(403, "forbidden")
-    return vps_backups.snapshot()
+    snap = vps_backups.snapshot()
+    for row in snap["backups"]:                     # ── TRUST_MIRROR_20261217 ── is its mirror switched on
+        row["mirror"] = vps_mirror.is_allowed(row["id"])
+    return snap
 
 
 @app.get("/admin/vps_backups/{slot}/{which}")
@@ -501,6 +506,75 @@ def admin_vps_backup_file(slot: str, which: str, x_admin_secret: str = Header(de
     if p is None:
         raise HTTPException(404, "no such backup")
     return FileResponse(p, media_type="application/gzip", filename=f"scalp-vps-{slot}-{which}.tar.gz")
+
+
+# ── TRUST_MIRROR_20261217 ── (TD-276) a read-only, filtered mirror of a VPS's latest backup for an ADMIN
+# licence on the machine it is bound to (vps_mirror.py). Off per backup until the admin records the owner's
+# consent; allow-listed members only; 6 file pulls a day per caller; every call audited. HTTPS only.
+class MirrorConsent(StrictModel):
+    allow: bool
+
+
+def _mirror_caller(key: str, machine: str) -> dict | None:
+    lic = db.get_license(key.strip().upper()) if key else None
+    if (_validate_common(lic) or not lic["machine_id"] or lic["machine_id"] != machine.strip()
+            or (lic["entitlements"] or {}).get("ui_level") != "admin"):
+        return None
+    return lic
+
+
+def _mirror_refused(action: str, key: str, target: str = ""):
+    vps_mirror.audit(action, vps_backups.slot_of(key) if key else "-", "", target[:32], "refused")
+    return JSONResponse(status_code=403, content={"ok": False, "error": "an admin licence on its own machine is required"})
+
+
+@app.get("/mirror/list")
+def mirror_list(x_scalp_key: str = Header(default=""), x_scalp_machine: str = Header(default="")):
+    lic = _mirror_caller(x_scalp_key, x_scalp_machine)
+    if lic is None:
+        return _mirror_refused("list", x_scalp_key)
+    rows = vps_mirror.sources()
+    vps_mirror.audit("list", vps_backups.slot_of(lic["key"]), lic["label"], "", f"{len(rows)} offered")
+    return {"ok": True, "sources": rows, "pulls_per_day": vps_mirror.PULLS_PER_DAY}
+
+
+@app.get("/mirror/latest")
+def mirror_latest(id: str = "", x_scalp_key: str = Header(default=""), x_scalp_machine: str = Header(default="")):
+    lic = _mirror_caller(x_scalp_key, x_scalp_machine)
+    if lic is None:
+        return _mirror_refused("pull", x_scalp_key, id)
+    who = vps_backups.slot_of(lic["key"])
+    if not vps_mirror.is_allowed(id):
+        vps_mirror.audit("pull", who, lic["label"], id[:32], "not offered")
+        return JSONResponse(status_code=404, content={"ok": False, "error": "no such backup"})
+    try:
+        vps_mirror.take_pull(who)
+    except vps_backups.Refused as e:
+        vps_mirror.audit("pull", who, lic["label"], id, "limit")
+        return JSONResponse(status_code=e.code, content={"ok": False, "error": str(e)})
+    try:
+        p, info = vps_mirror.build(id)
+    except vps_backups.Refused as e:
+        vps_mirror.audit("pull", who, lic["label"], id, f"failed {e.code}")
+        return JSONResponse(status_code=e.code, content={"ok": False, "error": str(e)})
+    vps_mirror.audit("pull", who, lic["label"], id, "ok", p.stat().st_size)
+    return FileResponse(p, media_type="application/gzip", filename=f"scalp-mirror-{id}.tar.gz",
+                        headers={"X-Mirror-Latest-At": str(info.get("latest_at") or "")})
+
+
+@app.post("/admin/vps_backups/{slot}/mirror")
+def admin_vps_backup_mirror(slot: str, req: MirrorConsent, x_admin_secret: str = Header(default="")):
+    _require_admin(x_admin_secret)
+    try:
+        return vps_mirror.set_allowed(slot, req.allow)
+    except vps_backups.Refused as e:
+        raise HTTPException(e.code, str(e))
+
+
+@app.get("/admin/mirror_audit")
+def admin_mirror_audit(n: int = 200, x_admin_secret: str = Header(default="")):
+    _require_admin(x_admin_secret)
+    return {"audit": vps_mirror.audit_tail(n)}
 
 
 # ── VPS_LOG_UPLOAD_20261215 ── (TD-234) a VPS's day log (vps_logs.py), kept 14 days.

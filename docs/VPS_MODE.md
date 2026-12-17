@@ -437,6 +437,28 @@ From the release after v12.0.78 a VPS is updated by an admin, not by its user:
 - Tests `license_server/test_vps_backups.py` (TC-VBK-0001…0010), `vps/test_vps_offsite_backup.py`
   (TC-VPS-0036…0041).
 
+### 10e. Read-only mirror for backtest trust (TRUST_MIRROR_20261217, TD-276)
+
+<!-- ── TRUST_MIRROR_20261217 ── -->
+- An **admin** licence, from the machine it is bound to, may read a **filtered** copy of a VPS's latest
+  backup: `GET /mirror/list`, `GET /mirror/latest?id=<id>` (HTTPS only; its licence key + machine).
+  The admin Mac uses it to compute live-vs-backtest slippage and the gap (`backend/app/trust/trust_mirror.py`,
+  copy under `~/.scalp-app/trust/mirror/<id>/tree/`).
+- **Consent per backup, off by default.** After the VPS's owner agrees, switch it on (on the droplet):
+  ```bash
+  S=$(cat /opt/scalp-license/secrets/admin_secret.txt)
+  curl -s -H "X-Admin-Secret: $S" https://139-59-8-202.sslip.io:8443/admin/vps_backups          # find the <id>
+  curl -s -H "X-Admin-Secret: $S" -H "Content-Type: application/json" -d '{"allow": true}' \
+       https://139-59-8-202.sslip.io:8443/admin/vps_backups/<id>/mirror
+  ```
+  `{"allow": false}` switches it off again and removes the built copy.
+- **What it carries:** `data/`, `slippage/`, `exports/`, `recon/`, `trade_intents/`, `VERSION`. Never
+  `license/`, `config/`, `strategies/`, `state/` or a settings file. The stored backup is not changed.
+- **Limits and audit:** 6 file pulls a day per calling licence (429 after); every list and pull, allowed or
+  refused, is a line in the audit log: `curl -s -H "X-Admin-Secret: $S" …/admin/mirror_audit`.
+- Tests `license_server/test_vps_mirror.py` (TC-TRUST-0053…0060), `backend/app/trust/test_trust_mirror.py`
+  (TC-TRUST-0061…0066).
+
 ### 10d. Day logs on the licence droplet (VPS_LOG_UPLOAD_20261215, TD-234)
 
 <!-- ── VPS_LOG_UPLOAD_20261215 ── -->
