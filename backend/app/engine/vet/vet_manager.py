@@ -343,20 +343,26 @@ class VetManager:
         # Icarus's adjustment is long) — the two cancel at the broker and the
         # later exit can be refused for margin. Step one strike further OTM
         # (at most 3). The paper book keeps the backtest's pick.
+        # ── OPEN_GUARD_20261217 ── open_block(): the same rule, plus VET's own
+        # legs, plus claims of a same-instant pick; unreadable holdings → no
+        # entry (opposite() let those through).
         if self._live:
             _side = "SELL" if self.is_sell else "BUY"
             _step = 1 if side == "CE" else -1
             for _ in range(3):
-                _who = _BT.LEDGER.opposite(ladder[ti]["tradingsymbol"], "VET_V1", _side)
+                _who = _BT.open_block(ladder[ti]["tradingsymbol"], "VET_V1", _side)
                 if not _who:
                     break
+                if _BT.is_unknown(_who):
+                    _BT.open_refused("VET_V1", _side, ladder[ti]["tradingsymbol"], _who, where="main leg")
+                    return None
                 write_audit_log(f"[VET][MGR] {ladder[ti]['tradingsymbol']} skipped — {_who} "
                                 f"holds the other side of this contract; one strike further OTM")
                 if not (0 <= ti + _step < len(ladder)):
                     return None
                 ti += _step
             else:
-                if _BT.LEDGER.opposite(ladder[ti]["tradingsymbol"], "VET_V1", _side):
+                if _BT.open_block(ladder[ti]["tradingsymbol"], "VET_V1", _side):
                     write_audit_log("[VET][MGR] no strike free of an opposite position — no entry")
                     return None
         pick = ladder[ti]
@@ -423,8 +429,8 @@ class VetManager:
                 continue
             if expiry and c.get("expiry") and c["expiry"] != expiry:
                 continue
-            if self._live and _BT.LEDGER.opposite(c.get("tradingsymbol"), "VET_V1", "BUY"):
-                continue                       # ── BROKER_TRUTH_20261114 ── someone is short it
+            if self._live and _BT.open_block(c.get("tradingsymbol"), "VET_V1", "BUY"):
+                continue                       # ── OPEN_GUARD_20261217 ── short on this account (or unreadable)
             px = c.get("ltp")
             if px is None or float(px) <= 0 or float(px) > cap:
                 continue
@@ -523,6 +529,10 @@ class VetManager:
         if not row:
             return None
         why = self._far_wing_invalid(side, main, row, cap)
+        if not why and self._live:             # ── OPEN_GUARD_20261217 ── same rule as _select_wing
+            _b = _BT.open_block(row.get("tradingsymbol"), "VET_V1", "BUY")
+            if _b:
+                why = f"held short on this account — {_b}"
         if why:
             write_audit_log(f"[VET][WING_FAR] {side}: rejected "
                             f"{row.get('tradingsymbol')} — {why} (never bare)")
@@ -640,6 +650,7 @@ class VetManager:
         finally:
             try:
                 _BT.LEDGER.release("VET_V1")
+                _BT.LEDGER.unclaim("VET_V1")      # ── OPEN_GUARD_20261217 ── its own legs show them now
             except Exception:
                 pass
     # ── BROKER_TRUTH_20261114 END ──
@@ -657,6 +668,11 @@ class VetManager:
             return None
         if not self.sync_mode():   # ── VET_MODE_FOLLOW_20261125 ── LIVE asked, no broker → no entry
             return None
+        if self._live:             # ── OPEN_GUARD_20261217 ── never opened blind
+            _og = _BT.open_block("", "VET_V1", "BUY")
+            if _BT.is_unknown(_og):
+                _BT.open_refused("VET_V1", "OPEN", "", _og, where="entry")
+                return None
         if self.day_skip:   # ── VET_DTE_LIVE_20261005 ──
             write_audit_log(f"[VET][MGR] entry suppressed — {self.day_dte}DTE "
                             f"skip day (dte_lot_mult)")
@@ -673,6 +689,12 @@ class VetManager:
         wing_row = None
         wing_oid = None
         if self._live:        # ── BROKER_TRUTH_20261114 ── before the first order
+            # ── OPEN_GUARD_20261217 ── claimed: a same-instant pick elsewhere sees it
+            _og = _BT.open_claim(main["tradingsymbol"], "VET_V1", "SELL" if self.is_sell else "BUY", int(_eq))
+            if _og:
+                _BT.open_refused("VET_V1", "SELL" if self.is_sell else "BUY", main["tradingsymbol"], _og,
+                                 where="main leg")
+                return None
             try:
                 _BT.LEDGER.reserve("VET_V1", {main["tradingsymbol"]: -int(_eq) if self.is_sell else int(_eq)})
             except Exception:
@@ -700,6 +722,11 @@ class VetManager:
                 self._alert_wing_missing(side, ts)   # ── WING_REACH_20261111 ──
                 return None
             if self._live:    # ── BROKER_TRUTH_20261114 ──
+                _og = _BT.open_claim(wing["tradingsymbol"], "VET_V1", "BUY", int(_eq))   # ── OPEN_GUARD_20261217 ──
+                if _og:
+                    _BT.open_refused("VET_V1", "BUY", wing["tradingsymbol"], _og,
+                                     where="hedge wing — entry skipped, never bare")
+                    return None
                 try:
                     _BT.LEDGER.reserve("VET_V1", {wing["tradingsymbol"]: int(_eq)})
                 except Exception:

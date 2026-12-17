@@ -294,6 +294,17 @@ class TsgManager:
         self._token_by_sym = meta
         self._expiry_iso = str(expiry)
 
+        # ── OPEN_GUARD_20261217 ── LIVE: holdings on this account that cannot
+        # be read → no entry yet (the engine retries while the entry window
+        # lasts; a missed window skips the day). Never opened blind.
+        _og_live = (mode == "LIVE")
+        if _og_live:
+            _og_why = _BT.open_block("", _sid(self), "BUY")
+            if _BT.is_unknown(_og_why):
+                _BT.open_refused(_sid(self), "OPEN", "", _og_why,
+                                 where="basket entry — retried while the entry window lasts")
+                return False
+
         core = self.CORE_CLS(
             # ── TSG_SL_PER_LOT_20261015 ── per-lot × the day's lots (expiry lots
             # included); a never-migrated config keeps the LD5a ratio rule.
@@ -311,10 +322,14 @@ class TsgManager:
                if cfg.get("mtm_sl_per_lot") is not None and str(cfg.get("mtm_sl_per_lot")).strip() != ""
                else f"legacy total × {risk_scale:.2f}")
             + (" [EXPIRY-DAY]" if is_expiry else ""))
-        planned = core.plan_entry(
-            ladder, self._legs_cfg(cfg), lot_size, lots, meta,
+        planned, _og_why = self._og_plan(
+            core, ladder, self._legs_cfg(cfg), lot_size, lots, meta,
             # ── TSG_WING_GUARD_20261111 ── backtest fail-open parity
-            wing_fallback=bool(cfg.get("wing_fallback_cheapest", True)))
+            bool(cfg.get("wing_fallback_cheapest", True)), _og_live)
+        if _og_why:                                    # ── OPEN_GUARD_20261217 ── not latched: retried
+            _BT.open_refused(_sid(self), "OPEN", "", _og_why,
+                             where="basket entry — retried while the entry window lasts")
+            return False
         self._core = core
         self._entry_date = today
         if planned is None:
@@ -397,6 +412,7 @@ class TsgManager:
             finally:
                 try:
                     _BT.LEDGER.release(_sid(self))
+                    _BT.LEDGER.unclaim(_sid(self))     # ── OPEN_GUARD_20261217 ── own state shows the legs now
                 except Exception:
                     pass
         if ok:
@@ -454,6 +470,39 @@ class TsgManager:
             if q:
                 out[leg.symbol] = out.get(leg.symbol, 0) + (-q if leg.is_short else q)
         return out
+
+    def _og_plan(self, core, ladder, legs_cfg, lot_size, lots, meta, wing_fallback, live):
+        """── OPEN_GUARD_20261217 ── LIVE: plan_entry() with every contract
+        blocked for this strategy left out (the next strike), then all the
+        planned contracts claimed at once. A contract another strategy
+        claimed in the same instant is planned around (3 tries).
+        (planned, None) · (None, None) = the day's own skip (plan_entry) ·
+        (None, why) = no entry now. Paper: plan_entry() unchanged."""
+        if not live:
+            return core.plan_entry(ladder, legs_cfg, lot_size, lots, meta,
+                                   wing_fallback=wing_fallback), None
+        sid = _sid(self)
+        lost = set()
+
+        def skip(sym, action):
+            return sym in lost or bool(_BT.open_block(sym, sid, action))
+        why = None
+        for _ in range(3):
+            planned = core.plan_entry(ladder, legs_cfg, lot_size, lots, meta,
+                                      wing_fallback=wing_fallback, skip=skip)
+            if planned is None:
+                return None, None
+            why, sym = _BT.open_claim_legs(sid, [(l.symbol, l.action, int(l.qty)) for l in planned])
+            if not why:
+                return planned, None
+            for l in planned:
+                core.legs.pop(l.leg_id, None)
+            if _BT.is_unknown(why):
+                return None, why
+            lost.add(sym)
+            write_audit_log(f"[{_tg(self)}][OPEN_GUARD] {sym} taken in the same instant "
+                            f"({why}) — planning around it")
+        return None, f"contracts kept being taken in the same instant (last: {why})"
 
     def _reserve_entry(self, planned: List[TsgLeg]) -> None:
         """Reserve the day's contracts before the first order so other

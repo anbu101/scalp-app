@@ -164,6 +164,7 @@ except ImportError:  # standalone tests
 # ── WING_FAST_FILL_20261111 ── shared hedge-wing placement + fast confirm
 from app.execution.wing_entry import place_wing, confirm_wing   # noqa: E402
 from app.execution import broker_truth as _BT                   # noqa: E402  ── BROKER_TRUTH_20261114 ──
+OG_PENDING_TTL_S = 240.0     # ── OPEN_GUARD_20261217 ── signal → next-candle fill → own state
 
 # ── TMA2_TREND_RULES_20261211 BEGIN ── optional trend rules (TD-188), the
 # backtest runner's cfg["trend_rules"] mirrored live (SELL only, as live is):
@@ -427,11 +428,21 @@ class TMA2TradeManager:
         _live = str(snap.get("mode", "")).upper() == "LIVE"
         _sell_cands = cands
         if _live:
+            # ── OPEN_GUARD_20261217 ── open_block(): the same rule, plus
+            # same-instant claims; unreadable → no entry. Other books only
+            # (own=False): this strategy's own legs are one spread at a time,
+            # and a stuck weekend kicker is TMA2_KICKER_BLOCK's (at the fill).
+            _og = _BT.open_block("", self._sid, "SELL", own=False)
+            if _BT.is_unknown(_og):
+                self.diag["skipped_select"] += 1
+                self._sig_log(ts, sig, "skipped_open_guard (holdings unreadable)")
+                _BT.open_refused(self._sid, "OPEN", "", _og, where="signal skipped", final=True)
+                return
             _sell_cands = []
             for _s, _p in cands:
-                _who = _BT.LEDGER.opposite(_s, self._sid, "SELL")
+                _who = _BT.open_block(_s, self._sid, "SELL", own=False)
                 if _who:
-                    write_audit_log(f"[{self._sid}] {_s} not sold — {_who} is long this contract")
+                    write_audit_log(f"[{self._sid}] {_s} not sold — {_who}")
                 else:
                     _sell_cands.append((_s, _p))
         pick = select_strike(_sell_cands, snap["sell_premium_max"])
@@ -458,9 +469,9 @@ class TMA2TradeManager:
         # REAL STRIKES ONLY — wing_mode real_fallback (cheapest real,
         # flagged) or skip (drop the signal). NO synthetic (spec).
         ladder = [(s, p) for (s, p) in cands if s != sell_sym]
-        if _live:                                  # ── BROKER_TRUTH_20261114 ──
+        if _live:                                  # ── BROKER_TRUTH_20261114 ── / OPEN_GUARD_20261217
             ladder = [(s, p) for (s, p) in ladder
-                      if not _BT.LEDGER.opposite(s, self._sid, "BUY")]
+                      if not _BT.open_block(s, self._sid, "BUY", own=False)]
         hpick = select_strike(ladder, snap["buy_premium_max"])
         hedge_fb = False
         if hpick is None and snap["wing_mode"] == "real_fallback":
@@ -495,6 +506,16 @@ class TMA2TradeManager:
             except Exception:
                 pass
 
+        if _live:      # ── OPEN_GUARD_20261217 ── both contracts claimed until the boundary fill
+            _l = snap["lot_size"]
+            _og, _og_sym = _BT.open_claim_legs(self._sid, [(sell_sym, "SELL", snap["sell_lots"] * _l),
+                                                           (hpick[0], "BUY", snap["buy_lots"] * _l)],
+                                               ttl=OG_PENDING_TTL_S, own=False)
+            if _og:
+                self.diag["skipped_select"] += 1
+                self._sig_log(ts, sig, f"skipped_open_guard ({_og_sym}: {_og})")
+                _BT.open_refused(self._sid, "OPEN", _og_sym, _og, where="signal skipped", final=True)
+                return
         self._sig_log(ts, sig, f"taken → pending fill SELL {sell_sym} "
                                f"+ BUY {hpick[0]}{' (FB)' if hedge_fb else ''}")
         self.pending = {"sig": dict(sig), "fill_ts": ts, "snap": snap,
@@ -562,6 +583,16 @@ class TMA2TradeManager:
                              severity="error", strategy_id=self._sid, mode="live")
                 return
             self._live_block = None                # ── PAPER_FALLBACK_20261103 ──
+            # ── OPEN_GUARD_20261217 ── still free at the boundary? (claimed at
+            # the signal; re-claimed here) — refused → nothing is sent
+            _og, _og_sym = _BT.open_claim_legs(self._sid, [(sell_sym, "SELL", sell_qty),
+                                                           (hedge_sym, "BUY", buy_qty)], own=False)
+            if _og:
+                self.diag["skipped_select"] += 1
+                write_audit_log(f"[{self._sid}] signal dropped at the boundary — {_og_sym}: {_og}")
+                _BT.open_refused(self._sid, "OPEN", _og_sym, _og, where="signal dropped at the fill boundary",
+                                 final=True)
+                return
             # ── BROKER_TRUTH_20261114 ── reserve the two contracts before the
             # first order: other strategies treat them as shared until our
             # own group shows them.
@@ -580,6 +611,7 @@ class TMA2TradeManager:
             finally:
                 try:
                     _BT.LEDGER.release(self._sid)
+                    _BT.LEDGER.unclaim(self._sid, [sell_sym, hedge_sym])   # ── OPEN_GUARD_20261217 ──
                 except Exception:
                     pass
             if not entered:
@@ -2159,10 +2191,18 @@ class TMA2TradeManager:
                 _exp = None
             if _exp and g.get("expiry") and str(_exp) != str(g["expiry"]):
                 continue
-            if live and _BT.LEDGER.opposite(sym, self._sid, "BUY"):
-                continue                    # another strategy is short this contract
             cands.append((sym, float(c["close"])))
-        pick = select_strike(cands, wk["cap"])
+        # ── OPEN_GUARD_20261217 ── LIVE: never a contract held short on this
+        # account (another strategy's, or this one's) — the next strike —
+        # claimed until the buy; unreadable holdings → no kicker (alerted)
+        pick, _og = _BT.open_pick(cands, self._sid, "BUY", int(sell["qty"]),
+                                  lambda pool: select_strike(pool, wk["cap"]), live=live,
+                                  log=write_audit_log, tag=f"[{self._sid}][KICKER]",
+                                  ttl=OG_PENDING_TTL_S)
+        if pick is None and _og:
+            self.diag["kick_no_strike"] = self.diag.get("kick_no_strike", 0) + 1
+            _BT.open_refused(self._sid, "BUY", "", _og, where="weekend kicker not bought", final=True)
+            return
         if pick is None:
             self.diag["kick_no_strike"] = self.diag.get("kick_no_strike", 0) + 1
             write_audit_log(f"[{self._sid}][KICKER] not bought — no {side} priced ≤ ₹{wk['cap']:g}")
@@ -2173,6 +2213,13 @@ class TMA2TradeManager:
                              "sell_min": int(wk["sell_min"]), "spread": g["group_id"]}
         write_audit_log(f"[{self._sid}][KICKER] staged BUY {pick[0]} @{pick[1]:g} x{int(sell['qty'])} "
                         f"({g['mode']}) beside spread {g['group_id']} — fills on the next candle")
+
+    def _wk_unclaim(self, sym: str) -> None:
+        """── OPEN_GUARD_20261217 ── the claim made when the kicker was staged."""
+        try:
+            _BT.LEDGER.unclaim(self._sid, [sym])
+        except Exception:
+            pass
 
     def _wk_buy(self, p: dict, ts: int, chain) -> None:
         sym = p["symbol"]
@@ -2189,6 +2236,7 @@ class TMA2TradeManager:
         if p["mode"] == "LIVE":
             got = self._wk_buy_live(sym, meta, qty)
             if got is None:
+                self._wk_unclaim(sym)
                 return
             qty, px, oid = got
             entry = px if px > 0 else entry
@@ -2199,6 +2247,7 @@ class TMA2TradeManager:
              "entry_ts": ts, "entry_day": ist_day_start(ts), "order_id": oid,
              "sell_min": p.get("sell_min"), "db_id": None, "exit_state": None}
         self.kick = k                       # tracked from here on, whatever the DB says
+        self._wk_unclaim(sym)               # ── OPEN_GUARD_20261217 ── self.kick shows it now
         k["db_id"] = self.repo.insert_leg({
             "group_id": k["group_id"], "mode": k["mode"], "direction": "BUY",
             "tradingsymbol": sym, "token": k["token"], "instrument_type": k["side"],

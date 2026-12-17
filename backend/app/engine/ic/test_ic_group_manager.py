@@ -216,6 +216,13 @@ def clean(tmp_path, monkeypatch):
     _Cfg.global_cfg = {"trade_on": True}
     DB["live"].clear(); DB["paper"].clear(); DB["closed"].clear()
     ALERTS.clear(); TG.clear(); LTPStore._d.clear()
+    # ── OPEN_GUARD_20261217 ── this harness has no trade DB for the account-wide
+    # open guard to read: an empty, readable one (an unreadable one refuses every
+    # LIVE entry — never opened blind; test_ic_open_guard.py covers that)
+    _B = GM._bt()
+    if hasattr(_B, "_DB_BOOK"):
+        for _k, _v in (("ts", 1e18), ("who", {}), ("bad", []), ("err", "")):
+            monkeypatch.setitem(_B._DB_BOOK, _k, _v)
     yield
 
 

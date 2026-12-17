@@ -186,7 +186,8 @@ class TsgDayCore:
     def plan_entry(self, ladder: Dict[str, List[Tuple[str, float]]],
                    legs_cfg: List[dict], lot_size: int, lots: int,
                    meta: Dict[str, dict],
-                   wing_fallback: bool = False) -> Optional[List[TsgLeg]]:
+                   wing_fallback: bool = False,
+                   skip=None) -> Optional[List[TsgLeg]]:
         """ladder = {"CE": [(sym, px)], "PE": [...]} from live quotes.
         legs_cfg = backtest-shaped leg dicts (id/action/opt_type/premium_max;
         lots resolved by the caller via resolve_lots — LD5).
@@ -199,18 +200,29 @@ class TsgDayCore:
         real strike further OTM than its own short (the backtest's
         fail-open rule when its synthetic wing can't be priced). Either way
         the outcome is written to self.wing_notes for the wrapper to alert
-        on. The normal <= cap pick is untouched (selection parity)."""
+        on. The normal <= cap pick is untouched (selection parity).
+
+        ── OPEN_GUARD_20261217 ── skip(symbol, action) → True leaves a
+        contract out of that leg's pool (LIVE: held on the other side by a
+        strategy on this account): the next strike is taken."""
         planned: List[TsgLeg] = []
         self.wing_notes = []
         for cfg in legs_cfg:
             pool = ladder.get(cfg["opt_type"], [])
+            _held = 0
+            if skip is not None:                       # ── OPEN_GUARD_20261217 ──
+                _n = len(pool)
+                pool = [c for c in pool if not skip(c[0], cfg["action"])]
+                _held = _n - len(pool)
             pick = select_strike(pool, float(cfg["premium_max"]))
             if pick is None:
                 if cfg["action"] == "SELL":
                     self.state = D_SKIPPED
                     self.skip_reason = (
                         f"no {cfg['opt_type']} short <= "
-                        f"{cfg['premium_max']} (pool={len(pool)})")
+                        f"{cfg['premium_max']} (pool={len(pool)})"
+                        + (f"; {_held} contract(s) held on the other side on this "
+                           f"account left out" if _held else ""))
                     return None
                 # ── TSG_WING_GUARD_20261111 ──
                 tag = f"{cfg['id']} {cfg['action']} {cfg['opt_type']}"

@@ -518,12 +518,64 @@ class ICGroupManager:
                 out[s] = 1
         return out
 
+    # ── OPEN_GUARD_20261217 BEGIN ── the account-wide rule for opening legs
+    def og_entry_skip(self, mode: str):
+        """LIVE: (skip(symbol, action), None) for select_ic_strikes — a
+        contract held on the other side on this account (any strategy, this
+        one included) is left out — or (None, why) when holdings cannot be
+        read (never opened blind). Paper: (None, None), the backtest's pick."""
+        self.og_refused = None
+        self._og_lost = set()
+        if str(mode).upper() != "LIVE":
+            return None, None
+        bt, sid, lost = _bt(), self.strategy_id, self._og_lost
+        why = bt.open_block("", sid, "BUY")
+        if bt.is_unknown(why):
+            bt.open_refused(sid, "OPEN", "", why, where="condor entry — retried inside the grace window")
+            return None, why
+        return (lambda sym, action: sym in lost or bool(bt.open_block(sym, sid, action))), None
+
+    def og_lose(self, symbol: str) -> None:
+        """A contract another strategy claimed in the same instant: left out
+        of the next selection."""
+        getattr(self, "_og_lost", set()).add(str(symbol))
+        write_audit_log(f"[IC][{self.strategy_id}][OPEN_GUARD] {symbol} taken in the same "
+                        f"instant — selecting around it")
+
+    def _og_legs(self, picks: Dict[str, object], cfg=None):
+        """[(symbol, action, qty)] of an entry's picks {leg id: pick}."""
+        out = []
+        try:
+            cfg = cfg or self._cfg()
+            lot = self._lot_size(cfg)
+            acts = {lc.get("id"): (str(lc.get("action")).upper(), int(lc.get("lots", 0)) * lot)
+                    for lc in self._legs_cfg(cfg)}
+        except Exception:
+            acts = {}
+        for lid, p in (picks or {}).items():
+            s = getattr(p, "symbol", None)
+            a, q = acts.get(lid) or (None, 0)
+            if s and a in ("BUY", "SELL"):      # a leg the config does not describe: the order layer checks it
+                out.append((s, a, q))
+        return out
+    # ── OPEN_GUARD_20261217 END ──
+
     def enter_day(self, selection: ICSelection, *, mode: str) -> bool:
         if not self._entry_lock.acquire(blocking=False):
             write_audit_log(f"[IC][{self.strategy_id}][ENTRY] re-entrant call blocked")
             return False
         try:
             self._unwind_report = None                     # ── IC_ENTRY_FAIL_REPORT_20261105 ──
+            # ── OPEN_GUARD_20261217 ── LIVE: every contract of the condor is
+            # claimed at once before the first order; a refusal sends nothing
+            # (og_refused tells the engine to select around it / retry)
+            self.og_refused = None
+            if str(mode).upper() == "LIVE" and getattr(selection, "ok", False):
+                _why, _sym = _bt().open_claim_legs(self.strategy_id, self._og_legs(selection.picks))
+                if _why:
+                    self.og_refused = (_why, _sym)
+                    _bt().open_refused(self.strategy_id, "OPEN", _sym, _why, where="condor entry")
+                    return False
             # ── BROKER_TRUTH_20261114 ── from before the first order until
             # our own state shows the legs, other strategies must see these
             # contracts as shared (their exits then use their own fills only).
@@ -551,6 +603,7 @@ class ICGroupManager:
         finally:
             try:
                 _bt().LEDGER.release(self.strategy_id)     # ── BROKER_TRUTH_20261114 ──
+                _bt().LEDGER.unclaim(self.strategy_id)     # ── OPEN_GUARD_20261217 ──
             except Exception:
                 pass
             self._entry_lock.release()
@@ -1755,7 +1808,16 @@ class ICGroupManager:
         if adj_syms:
             ce = [c for c in ce if c[1] not in adj_syms]
             pe = [c for c in pe if c[1] not in adj_syms]
-        sel = select_ic_strikes(legs_cfg, ce, pe, tokens, expiry)
+        # ── OPEN_GUARD_20261217 ── LIVE: nor a contract held on the other side
+        # on this account (another strategy's, or a wing of this condor still
+        # open); unreadable holdings → not now, retried until its time passes
+        _og_skip = None
+        if not self._paper:
+            _og_skip, _og_why = self.og_entry_skip("LIVE")
+            if _og_why:
+                self._second = sec
+                return False
+        sel = select_ic_strikes(legs_cfg, ce, pe, tokens, expiry, skip=_og_skip)
         if not sel.ok:
             return _skip(f"strike selection: {sel.skip_reason}")
         if sel.wing_absent:
@@ -1800,6 +1862,14 @@ class ICGroupManager:
                 probe.legs[l.leg_id] = l
             if not self._margin_ok(probe, cfg):
                 return _skip("margin shortfall", "error")
+            # ── OPEN_GUARD_20261217 ── claimed at once; refused → not now (re-armed)
+            _why, _sym = _bt().open_claim_legs(self.strategy_id,
+                                               [(l.symbol, l.action, int(l.qty)) for l in new_legs])
+            if _why:
+                _bt().open_refused(self.strategy_id, "OPEN", _sym, _why,
+                                   where="second condor — retried until its time passes")
+                self._second = sec
+                return False
 
         with self._mutex:
             self._rt.update(rt_new)
@@ -1838,6 +1908,7 @@ class ICGroupManager:
             finally:
                 try:
                     _bt().LEDGER.release(self.strategy_id)
+                    _bt().LEDGER.unclaim(self.strategy_id)    # ── OPEN_GUARD_20261217 ──
                 except Exception:
                     pass
         self._notify_entry(mode, only=ids)
@@ -1985,21 +2056,22 @@ class ICGroupManager:
         # cancel at the broker and the later exit could be refused for
         # margin. Take the next candidate under the cap instead. LIVE only —
         # the paper book keeps the backtest's pick.
-        if not self._paper:
-            try:
-                _kept = []
-                for _c in cands:
-                    _who = _bt().LEDGER.opposite(_c[1], self.strategy_id, "BUY")
-                    if _who:
-                        write_audit_log(f"[IC][{self.strategy_id}][ADJ] {_c[1]} skipped — "
-                                        f"{_who} is short this contract")
-                    else:
-                        _kept.append(_c)
-                cands = _kept
-            except Exception as _e:
-                write_audit_log(f"[IC][{self.strategy_id}][ADJ] opposite-side check failed {_e!r}")
-        pick = select_strike(cands, cap=float(acfg.get("premium_max") or 0),
-                             fallback_cheapest=False)
+        # ── OPEN_GUARD_20261217 ── …nor one THIS strategy is short, nor while
+        # who holds what cannot be read (it used to buy blind then); the pick
+        # is claimed before the order.
+        _acap = float(acfg.get("premium_max") or 0)
+        try:
+            _aq = int(acfg.get("lots") or 0) * self._lot_size(cfg)
+        except Exception:
+            _aq = 0
+        pick, _og_why = _bt().open_pick(
+            cands, self.strategy_id, "BUY", _aq,
+            lambda pool: select_strike(pool, cap=_acap, fallback_cheapest=False),
+            live=not self._paper, log=write_audit_log, tag=f"[IC][{self.strategy_id}][ADJ]")
+        if pick is None and _og_why:
+            _bt().open_refused(self.strategy_id, "BUY", "", _og_why,
+                               where=f"adjustment for {src_leg_id} dropped", final=True)
+            return
         if pick is None:
             write_audit_log(f"[IC][{self.strategy_id}][ADJ][NO_STRIKE] src={src_leg_id} "
                             f"cap={acfg.get('premium_max')} → drop (fail closed)")
@@ -2061,6 +2133,7 @@ class ICGroupManager:
             finally:
                 try:
                     _bt().LEDGER.release(self.strategy_id, {leg.symbol: 1})   # ── LEDGER_BOOT_20261115 ── only the adjustment's
+                    _bt().LEDGER.unclaim(self.strategy_id, [leg.symbol])    # ── OPEN_GUARD_20261217 ──
                 except Exception:
                     pass
             if not ok:

@@ -785,18 +785,38 @@ class ICEngine:
 
         legs_cfg = cfg.get("legs") or DEFAULT_LEGS
         ce, pe, tokens = build_chain_candidates(rows, ltps)
-        selection = select_ic_strikes(legs_cfg, ce, pe, tokens, expiry)
+        # ── OPEN_GUARD_20261217 ── LIVE: no leg on a contract held on the
+        # other side on this account (any strategy, this one too) — the next
+        # strike is taken; holdings that cannot be read → RETRY inside the
+        # grace window (never opened blind). The contracts are claimed in
+        # enter_day(); one taken in the same instant is selected around.
+        _og_skip, _og_why = (self.gm.og_entry_skip(mode) if hasattr(self.gm, "og_entry_skip")
+                             else (None, None))
+        if _og_why:
+            return "RETRY"
+        _og_left = 3
+        while True:
+            selection = select_ic_strikes(legs_cfg, ce, pe, tokens, expiry, skip=_og_skip)
 
-        # ── IC4_ICEFIELD_20261211 ── today's adjustment switch, decided
-        # before the first order (one quote; unreadable → adjustments on).
-        if selection.ok:
-            try:
-                self.gm.set_open_drop_block(self._open_drop_reason(cfg, kite_data))
-            except Exception as e:
-                write_audit_log(f"[IC][{self.sid}][OPEN_DROP] check raised {e!r} — adjustments on")
-                self.gm.set_open_drop_block(None)
+            # ── IC4_ICEFIELD_20261211 ── today's adjustment switch, decided
+            # before the first order (one quote; unreadable → adjustments on).
+            if selection.ok:
+                try:
+                    self.gm.set_open_drop_block(self._open_drop_reason(cfg, kite_data))
+                except Exception as e:
+                    write_audit_log(f"[IC][{self.sid}][OPEN_DROP] check raised {e!r} — adjustments on")
+                    self.gm.set_open_drop_block(None)
 
-        opened = self.gm.enter_day(selection, mode=mode)
+            opened = self.gm.enter_day(selection, mode=mode)
+            _ref = getattr(self.gm, "og_refused", None)     # ── OPEN_GUARD_20261217 ──
+            if not _ref:
+                break
+            _og_left -= 1
+            if str(_ref[0]).startswith("UNKNOWN") or _og_left <= 0:
+                write_audit_log(f"[IC][{self.sid}][OPEN_GUARD] entry not sent ({_ref[0]}) — "
+                                f"RETRYING inside grace window")
+                return "RETRY"
+            self.gm.og_lose(_ref[1])
         write_audit_log(f"[IC][{self.sid}][ENGINE] entry attempt mode={mode} opened={opened}")
         return "FINAL"
 

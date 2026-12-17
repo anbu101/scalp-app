@@ -240,7 +240,11 @@ class TsgV2Manager(TsgManager):
         for r in reqs:
             what = (f"{'SELL' if r['action'] == 'SELL' else 'BUY'} {r['opt_type']} ≤ ₹{r['cap']:g}"
                     f" ({'bank re-entry' if r['kind'] == 'BANK' else ('noon buy, index ' + format(r.get('move', 0), '+.2f') + '%') if r['kind'] == 'NOON' else 'adjustment after ' + r['kind']})")   # ── TSG_V2_ED2_20261217 ──
-            pick = core.pick(r, ladder)
+            pick, _og_why = self._og_pick(core, r, ladder)   # ── OPEN_GUARD_20261217 ──
+            if pick is None and _og_why:
+                core.landing_failed(r)
+                _BT.open_refused(self.STRATEGY_ID, r["action"], "", _og_why, where=what, final=True)
+                continue
             if pick is None:
                 core.landing_failed(r)
                 self._alert("TSG_LANDING_SKIP",
@@ -263,6 +267,25 @@ class TsgV2Manager(TsgManager):
         core.landings_done(landed_bank)
         self._persist()
 
+    def _og_pick(self, core, r: dict, ladder):
+        """── OPEN_GUARD_20261217 ── LIVE: pick()'s own rule (the dearest
+        eligible strike this basket does not hold) with every contract held
+        on the other side on this account left out — the next strike — and
+        the pick claimed before the order. (pick, None) · (None, None) =
+        nothing eligible · (None, why) = blocked / unreadable. Paper: pick()."""
+        def choose(pool):
+            lad = {"CE": [], "PE": []}
+            for s, p in pool:
+                it = (self._token_by_sym.get(s) or {}).get("instrument_type")
+                if it in lad:
+                    lad[it].append((s, p))
+            return core.pick(r, lad)
+        cands = [c for k in ("CE", "PE") for c in ladder.get(k, [])]
+        side = "SELL" if r["action"] == "SELL" else "BUY"
+        return _BT.open_pick(cands, self.STRATEGY_ID, side, int(r.get("qty") or 0), choose,
+                             live=not self._paper, log=write_audit_log,
+                             tag=f"[{self.STRATEGY_ID}][{r.get('kind')}]")
+
     def _land_live(self, leg, r: dict, what: str) -> bool:
         core = self._core
         if self.executor is None:
@@ -281,6 +304,10 @@ class TsgV2Manager(TsgManager):
                 pass
         if res.get("ok"):
             core.landing_filled(leg.leg_id, res["avg"], leg.entry_order_id)
+            try:
+                _BT.LEDGER.unclaim(self.STRATEGY_ID, [leg.symbol])   # ── OPEN_GUARD_20261217 ── own state shows it
+            except Exception:
+                pass
             self._book_live_row(leg)
             return True
         if res.get("filled_qty", 0) > 0:

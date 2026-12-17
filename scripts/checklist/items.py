@@ -11,6 +11,7 @@
 #                              ── VPS_LINUX_SIGN_20261208 ── CL-24 (DEF-140)
 #                              ── DEPLOY_TAG_GUARD_20261216 ── CL-25 (DEF-185)
 #                              ── SUPPORT_TABLES_GUARD_20261216 ── CL-26 (DEF-186)
+#                              ── OPEN_GUARD_20261217 ── CL-27 (DEF-194…DEF-206)
 #
 # The reliability checklist. Each item has
 #   trigger  — something you can read from the staged diff (paths + added lines)
@@ -620,6 +621,61 @@ def cl26(ctx):
                        f"new field and helper texts never reached the portal)")
     return True, out, f"{ran} support table(s) checked"
 
+# ── CL-27 an opening order asks the account-wide guard (DEF-194…DEF-206) ──
+# ── OPEN_GUARD_20261217 ── Zerodha nets one contract across every book on the
+# account: a BUY on a contract another book (or the same strategy) is SHORT
+# closes that short at the broker while both books keep their legs; a SELL on
+# one held long does the same to the long. The quantity check cannot see it.
+OPEN_ORDER = re.compile(r"\.place_(?:buy|wing_buy|sell_entry)\(|\bplace_wing\(|"
+                        r"\bselect_(?:strike|ic_strikes)\(|\.plan_entry\(|\bcore\.pick\(")
+OPEN_GUARDED = re.compile(r"\bopen_(?:block|claim|claim_legs|claim_map|pick)\(|\bclaim_many\(|"
+                          r"\bog_entry_skip\(|\b_og_(?:plan|pick)\(|\bskip\(")
+
+
+def unguarded_opens(src, lines):
+    """Of `lines` (added line numbers holding an opening order or a strike
+    pick), those in a function that neither asks the guard itself nor is
+    called from a function of the same file that does (module level: always)."""
+    tree = ast.parse(src)
+    funcs = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    seg = {id(fn): ast.get_source_segment(src, fn) or "" for fn in funcs}
+    asks = [fn for fn in funcs if OPEN_GUARDED.search(seg[id(fn)])]
+    out = []
+    for n in lines:
+        inner = [fn for fn in funcs if fn.lineno <= n <= (fn.end_lineno or fn.lineno)]
+        fn = max(inner, key=lambda x: x.lineno) if inner else None
+        if fn is not None and (OPEN_GUARDED.search(seg[id(fn)]) or any(
+                g is not fn and re.search(r"\b" + re.escape(fn.name) + r"\(", seg[id(g)]) for g in asks)):
+            continue
+        out.append((n, fn.name if fn is not None else "<module>"))
+    return out
+
+
+def cl27(ctx):
+    fs = []
+    for f in ctx.files:
+        if f.status == "D" or not (f.path.startswith("backend/app/engine/") and f.path.endswith(".py")) \
+                or is_test(f.path):
+            continue
+        lines = [n for n, t in f.added if OPEN_ORDER.search(t) and not t.strip().startswith("#")]
+        if lines:
+            fs.append((f, lines))
+    if not fs:
+        return False, [], ""
+    out = []
+    for f, lines in fs:
+        try:
+            bad = unguarded_opens(f.new_text(), lines)
+        except SyntaxError:
+            continue
+        for n, name in bad:
+            out.append(f"{f.path}:{n} ({name}): an opening order / strike pick that never asks broker_truth "
+                       f"open_block / open_pick / open_claim — on a shared account it can BUY what another book is "
+                       f"SHORT (or SELL what one holds long): the broker nets them, both books keep their legs and "
+                       f"the later exit needs fresh margin (DEF-194: Tigris 2's noon buy). Skip blocked contracts "
+                       f"(next strike), claim the pick, open nothing on unreadable holdings — or ack why not")
+    return True, out, f"{len(fs)} engine file(s) scanned"
+
 ITEMS = [
     dict(id="CL-01", kind="auto", title="No hard-coded credentials", fn=cl01,
          trigger="an added line assigns a 16+ character literal to a key / secret / token / password name",
@@ -750,4 +806,14 @@ ITEMS = [
          incidents="DEF-186 (16 Dec: Tigris 2 Edition 1.1 (f1a524a4) changed Settings.jsx without regenerating; the "
                    "portal's Settings tab lacked 'Buy after the basket SL: from' and showed the old ₹4,500 helper "
                    "texts, and TC-MONSRV-0115 / 0119 failed on main)"),
+    dict(id="CL-27", kind="auto", title="An opening order asks the account-wide guard first", fn=cl27,
+         trigger="an added .place_buy( / .place_wing_buy( / .place_sell_entry( / place_wing( / select_strike( / "
+                 "select_ic_strikes( / .plan_entry( / core.pick( line in backend/app/engine/** (not tests)",
+         check="its function, or a function of the same file that calls it, asks broker_truth (open_block / "
+               "open_pick / open_claim*, or takes a skip( filter): blocked contracts give the next strike, the pick "
+               "is claimed, unreadable holdings open nothing",
+         incidents="DEF-194 (17 Dec: Tigris 2's noon buy, v12.0.86, skipped only the basket's own contracts — "
+                   "it could buy a CE another strategy was short on the same Zerodha account), DEF-195…DEF-206 "
+                   "(Tigris adjustment / basket / bank legs, Icarus / Icefield condors, Velvet's far wing, picks "
+                   "unreserved for a minute, unreadable holdings let through)"),
 ]

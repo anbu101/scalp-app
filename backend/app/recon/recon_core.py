@@ -164,8 +164,11 @@ def any_live_mode(sids: List[str]) -> bool:
     return any(F._mode(s) in ("LIVE", "PAPER_LIVE") for s in sids)
 
 
-def app_book(sids: List[str]) -> Tuple[Dict[str, int], Dict[str, Dict[str, int]], List[str]]:
-    """({symbol: signed qty}, {symbol: {strategy: signed qty}}, unreadable)"""
+def app_book(sids: List[str], legs_out: Optional[list] = None
+             ) -> Tuple[Dict[str, int], Dict[str, Dict[str, int]], List[str]]:
+    """({symbol: signed qty}, {symbol: {strategy: signed qty}}, unreadable)
+    ── OPEN_GUARD_20261217 ── legs_out (a list) also receives every open LIVE
+    leg as (symbol, strategy, signed qty), before anything is summed."""
     from app.api import fleet_today_routes as F
     qty: Dict[str, int] = {}
     who: Dict[str, Dict[str, int]] = {}
@@ -187,9 +190,39 @@ def app_book(sids: List[str]) -> Tuple[Dict[str, int], Dict[str, Dict[str, int]]
             if not sym or not q:
                 continue
             s = -q if l.get("short") else q
+            if legs_out is not None:
+                legs_out.append((sym, sid, s))
             qty[sym] = qty.get(sym, 0) + s
             who.setdefault(sym, {})[sid] = who.get(sym, {}).get(sid, 0) + s
     return qty, who, bad
+
+
+# ── OPEN_GUARD_20261217 BEGIN ── a contract held LONG by one book and SHORT by
+# another (or by two legs of one strategy) is netted by the broker: the books
+# still add up to the broker's number, so the quantity check above can never
+# see it. Opening orders are refused for exactly this (broker_truth.block());
+# this says so if it happens anyway.
+def netted_books(legs) -> Dict[str, List[Tuple[str, int]]]:
+    """{symbol: [(strategy, signed qty), …]} for every symbol with open legs
+    on BOTH sides. legs = [(symbol, strategy, signed qty)] (app_book's legs_out)."""
+    by: Dict[str, List[Tuple[str, int]]] = {}
+    for sym, sid, q in legs or []:
+        if q:
+            by.setdefault(str(sym), []).append((str(sid), int(q)))
+    return {s: v for s, v in by.items() if any(q > 0 for _, q in v) and any(q < 0 for _, q in v)}
+
+
+def netted_message(sym: str, held: List[Tuple[str, int]]) -> str:
+    try:
+        from app.config.strategy_display import codename
+    except Exception:
+        def codename(s):
+            return s
+    who = ", ".join(f"{codename(sid)} {'short' if q < 0 else 'long'} {abs(q)}" for sid, q in held)
+    return (f"⚠️ Broker check — {sym} is held on BOTH sides\n{who}.\nThe broker nets these: "
+            f"it holds only the difference, and closing one book later opens a fresh position "
+            f"that needs margin. Check Kite and close one side on purpose.")
+# ── OPEN_GUARD_20261217 END ──
 
 
 def broker_book(kite, pos: Optional[dict] = None) -> Dict[str, int]:
@@ -512,7 +545,18 @@ def run_once(now: Optional[int] = None, *, kite=None, force: bool = False) -> di
             if BURST_FROM <= m < BURST_TO:
                 return {"ran": False, "reason": "09:15–09:18 open burst — no Kite calls"}
         sids = zerodha_strategies()
-        app, who, bad = app_book(sids)
+        _legs: list = []                                 # ── OPEN_GUARD_20261217 ──
+        app, who, bad = app_book(sids, legs_out=_legs)
+        netted = netted_books(_legs)
+        _seen = _STATE.setdefault("netted", set())       # one alert per contract per day
+        _day = ist(now).date().isoformat()
+        for _sym, _held in sorted(netted.items()):
+            if (_day, _sym) in _seen:
+                continue
+            _seen.add((_day, _sym))
+            _text = netted_message(_sym, _held)
+            _audit(_text.replace("\n", " | "))
+            _alert(_text)
         if not app and not any_live_mode(sids):
             return {"ran": False, "reason": "no strategy is LIVE on Zerodha and the app holds no live legs"}
         conn = connect()
@@ -592,7 +636,8 @@ def run_once(now: Optional[int] = None, *, kite=None, force: bool = False) -> di
         out = {"ran": True, "ok": True, "app": app, "broker": broker, "settling": sorted(skip),
                "mismatches": mism, "confirmed": confirmed, "resolved": [r["symbol"] for r in resolved],
                "value_mismatches": vm, "value_confirmed": [x["symbol"] for x, _ in vconfirmed],
-               "value_resolved": [r["symbol"] for r in vresolved], "value_error": verr}
+               "value_resolved": [r["symbol"] for r in vresolved], "value_error": verr,
+               "netted": netted}                          # ── OPEN_GUARD_20261217 ──
         _STATE["last"] = {"ts": now, "ok": True, "n_mismatch": len(mism) + len(vm)}
         return out
     except Exception as e:

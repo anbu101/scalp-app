@@ -91,11 +91,15 @@ def select_ic_strikes(
     pe_candidates: List[Tuple[int, str, float]],
     token_by_symbol: Dict[str, int],
     expiry: date,
+    skip=None,
 ) -> ICSelection:
     """
     legs: normalized config legs [{"id","action","opt_type","premium_max",
           "lots",...}] — legs with lots<=0 are DISABLED and skipped entirely
           (lots 0 on L3/L4 = pure short strangle, per backtest semantics).
+    skip: ── OPEN_GUARD_20261217 ── skip(symbol, action) → True leaves the
+          contract out of that leg's candidates (LIVE: held on the other
+          side on this account) — the next strike is taken.
     """
     sel = ICSelection(ok=True, expiry=expiry)
 
@@ -108,6 +112,8 @@ def select_ic_strikes(
 
         is_short = leg["action"] == "SELL"
         cands = ce_candidates if leg["opt_type"] == "CE" else pe_candidates
+        if skip is not None:                          # ── OPEN_GUARD_20261217 ──
+            cands = [c for c in cands if not skip(c[1], leg["action"])]
 
         pick = select_strike(
             cands,

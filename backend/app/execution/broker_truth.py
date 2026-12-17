@@ -32,6 +32,11 @@
 #                                       Every caller already treats None as
 #                                       "trust my own orders' fills" — which
 #                                       is exactly right for a shared contract.
+#   * open_block() / open_claim()     — OPEN_GUARD_20261217: an OPENING order
+#                                       never takes the other side of a
+#                                       contract this account already holds
+#                                       (another strategy's or its own), and
+#                                       never opens blind (see below).
 #
 # Pure helpers, no I/O of their own, never raise.
 from __future__ import annotations
@@ -306,6 +311,13 @@ class LiveLedger:
         # paper instance simply answers {} — it can never hide a live holding.
         self._providers: Dict[str, list] = {}
         self._reserved: Dict[str, Dict[str, int]] = {}
+        # ── OPEN_GUARD_20261217 ── {sid: {symbol: (signed qty, expires at)}}:
+        # a contract a strategy has CHOSEN and is about to open. Unlike a
+        # reservation it outlives release(): it covers the gap from the pick
+        # to the order sequence, and from release() to the manager's own
+        # state showing the leg. It runs out by itself (CLAIM_TTL_S).
+        self._claims: Dict[str, Dict[str, tuple]] = {}
+        self._clock = time.time
 
     def register(self, sid: str, provider: Callable[[], Dict[str, int]]) -> None:
         try:
@@ -319,6 +331,7 @@ class LiveLedger:
         with self._lock:
             self._providers.pop(str(sid), None)
             self._reserved.pop(str(sid), None)
+            self._claims.pop(str(sid), None)          # ── OPEN_GUARD_20261217 ──
 
     def reserve(self, sid: str, legs: Dict[str, int]) -> None:
         with self._lock:
@@ -365,13 +378,24 @@ class LiveLedger:
         for s, q in (self._reserved.get(sid) or {}).items():
             if s not in out and q:
                 out[s] = int(q)
+        # ── OPEN_GUARD_20261217 ── a claimed contract counts as held
+        cl = self._claims.get(sid)
+        if cl:
+            now = self._clock()
+            for s, (q, exp) in list(cl.items()):
+                if exp <= now:
+                    cl.pop(s, None)                   # ran out
+                elif s not in out and q:
+                    out[s] = int(q)
+            if not cl:
+                self._claims.pop(sid, None)
         return out
 
     def holders(self, symbol: str, me: Optional[str] = None) -> Optional[Dict[str, int]]:
         """{strategy: signed qty} of every OTHER strategy holding `symbol`.
         None = some provider could not answer (treat the symbol as shared)."""
         with self._lock:
-            sids = set(self._providers) | set(self._reserved)
+            sids = set(self._providers) | set(self._reserved) | set(self._claims)   # ── OPEN_GUARD_20261217 ──
             out: Dict[str, int] = {}
             for sid in sids:
                 if me is not None and sid == str(me):
@@ -432,10 +456,90 @@ class LiveLedger:
                 return sid
         return None
 
+    # ── OPEN_GUARD_20261217 BEGIN ──────────────────────────────────────
+    def block(self, symbol: str, me: str, side: str, own: bool = True) -> Optional[str]:
+        """Why `me` must NOT open a `side` ("BUY" / "SELL") leg on `symbol`
+        now; None = free. Blocked when any strategy on this account — `me`
+        included — holds (or has claimed, or is entering) the OTHER side of
+        the contract: the broker would net the two and both books would
+        still list their legs. A reason starting with OPEN_UNKNOWN means a
+        holder could not be read: never open blind (opposite() let such an
+        entry through; this does not). own=False: other strategies only,
+        for a path whose own legs a rule of the strategy already keeps
+        apart (TMA2's stuck-kicker rule)."""
+        sym, me = str(symbol or ""), str(me)
+        buy = str(side).upper() == "BUY"
+        with self._lock:
+            h = self.holders(sym, me)
+            if h is None:
+                return f"{OPEN_UNKNOWN}: another strategy's live legs could not be read"
+            why = _db_unknown(me, set(self._providers))
+            if why:
+                return f"{OPEN_UNKNOWN}: {why}"
+            for sid in sorted(h):
+                q = int(h[sid] or 0)
+                if (q < 0) if buy else (q > 0):
+                    return f"{sid} {'is short' if q < 0 else 'holds'} {sym} ({q:+d})"
+            if not own:
+                return None
+            mine = self._view(me)
+            if mine is None:
+                return f"{OPEN_UNKNOWN}: {me}'s own live legs could not be read"
+            q = int(mine.get(sym, 0) or 0)
+            if not q and sym:                         # not shown yet (a restart): its open row
+                q = int(((_db_holders().get(sym) or {}).get(me)) or 0)
+            if (q < 0) if buy else (q > 0):
+                return f"{me} itself {'is short' if q < 0 else 'holds'} {sym} ({q:+d})"
+        return None
+
+    def claim(self, symbol: str, me: str, side: str, qty: int,
+              ttl: Optional[float] = None, own: bool = True) -> Optional[str]:
+        """block() and, when free, mark `symbol` as being opened by `me` —
+        in ONE step under the ledger lock, so two strategies choosing in the
+        same instant can never both take opposite sides of one contract.
+        None = claimed; else the reason it was refused."""
+        return self.claim_many(me, [(symbol, side, qty)], ttl, own)[0]
+
+    def claim_many(self, me: str, legs, ttl: Optional[float] = None, own: bool = True):
+        """All or nothing: (None, None) when every (symbol, side, qty) is
+        claimed, else (reason, symbol) of the first refusal and nothing is
+        claimed by this call. Legs of one entry see each other (a basket
+        never sells and buys one contract)."""
+        me = str(me)
+        with self._lock:
+            exp = self._clock() + float(CLAIM_TTL_S if ttl is None else ttl)
+            prev = dict(self._claims.get(me) or {})
+            for symbol, side, qty in legs:
+                sym = str(symbol or "")
+                why = self.block(sym, me, side, own)
+                if why:
+                    if prev:
+                        self._claims[me] = prev
+                    else:
+                        self._claims.pop(me, None)
+                    return why, sym
+                q = max(1, abs(int(qty or 0)))
+                self._claims.setdefault(me, {})[sym] = (-q if str(side).upper() == "SELL" else q, exp)
+            return None, None
+
+    def unclaim(self, me: str, symbols=None) -> None:
+        with self._lock:
+            if symbols is None:
+                self._claims.pop(str(me), None)
+                return
+            cur = self._claims.get(str(me))
+            if not cur:
+                return
+            for s in symbols:
+                cur.pop(str(s), None)
+            if not cur:
+                self._claims.pop(str(me), None)
+    # ── OPEN_GUARD_20261217 END ────────────────────────────────────────
+
     def snapshot(self) -> Dict[str, Dict[str, int]]:
         with self._lock:
             out = {}
-            for sid in set(self._providers) | set(self._reserved):
+            for sid in set(self._providers) | set(self._reserved) | set(self._claims):
                 v = self._view(sid)
                 if v:
                     out[sid] = v
@@ -445,6 +549,7 @@ class LiveLedger:
         with self._lock:
             self._providers.clear()
             self._reserved.clear()
+            self._claims.clear()                      # ── OPEN_GUARD_20261217 ──
 
 
 # ── holdings of strategies without a registered view (from their DB rows) ──
@@ -464,22 +569,246 @@ def _db_holders() -> Dict[str, Dict[str, int]]:
     if now - float(_DB_BOOK["ts"]) < _DB_TTL_S:
         return _DB_BOOK["who"]                        # type: ignore[return-value]
     who: Dict[str, Dict[str, int]] = {}
+    bad: List[str] = []
+    err = ""
     try:
         from app.recon import recon_core as _RC
-        _qty, who, _bad = _RC.app_book(_RC.zerodha_strategies())
-    except Exception:
-        who = {}
+        _qty, who, bad = _RC.app_book(_db_sids())
+    except Exception as e:
+        who, err = {}, f"{type(e).__name__}: {e}"[:160]
     _DB_BOOK["ts"], _DB_BOOK["who"] = now, (who or {})
+    # ── OPEN_GUARD_20261217 ── what could NOT be read is kept, not dropped
+    _DB_BOOK["bad"] = sorted({str(b).split(":", 1)[0].strip() for b in (bad or [])} - {""})
+    _DB_BOOK["err"] = err
     return _DB_BOOK["who"]                            # type: ignore[return-value]
+
+
+# ── OPEN_GUARD_20261217 BEGIN ──────────────────────────────────────────
+# Zerodha nets positions per contract (and product — every strategy trades
+# NRML). A BUY on a contract another book, or the same strategy, is SHORT
+# closes that short at the broker while both books still list their legs; a
+# SELL on a contract someone holds long does the same to the long. The
+# broker check cannot see it (the books still add up to the broker's net),
+# and the later exit opens a fresh position the broker must margin — an
+# order that can be REJECTED for funds. Every OPENING order therefore asks
+# here first: the strategies when they choose a strike (they take the next
+# one), and the order layer (StrategyExecutor) as the backstop for all.
+OPEN_UNKNOWN = "UNKNOWN"
+CLAIM_TTL_S = 150.0              # pick → order sequence → own state shows the leg
+_LIVE_MODES = ("LIVE", "PAPER_LIVE")
+
+
+class OpenRefused(RuntimeError):
+    """An opening order the account-wide rule refused (nothing was sent)."""
+
+
+def _db_sids() -> List[str]:
+    """Every strategy this licence can run, on ANY account (was: the
+    Zerodha-bound ones only); holders() keeps the same-account ones."""
+    from app.api import fleet_today_routes as F
+    return [s for s in F.FLEET_IDS if F._allowed(s)]
+
+
+def _mode_of(sid: str) -> Optional[str]:
+    try:
+        from app.config.strategy_loader import load_strategy_config
+        return str((load_strategy_config(sid) or {}).get("trade_execution_mode") or "OFF").upper()
+    except Exception:
+        return None                                    # unreadable
+
+
+def _db_unknown(me: str, registered) -> Optional[str]:
+    """A strategy on this account that may hold LIVE legs, whose rows could
+    not be read and whose manager is not here to answer for it."""
+    if not DB_FALLBACK:
+        return None
+    _db_holders()
+    bad = list(_DB_BOOK.get("bad") or [])
+    err = _DB_BOOK.get("err") or ""
+    if err:
+        try:
+            from app.config.account_bindings import BINDABLE_STRATEGIES as _ALL
+            bad = sorted(set(bad) | set(_ALL))
+        except Exception:
+            return f"open legs could not be read ({err})"
+    for sid in bad:
+        if not sid or sid == me or sid in registered or not _same_account(me, sid):
+            continue
+        m = _mode_of(sid)
+        if m is None or m in _LIVE_MODES:
+            return f"{sid}'s open legs could not be read" + (f" ({err})" if err else "")
+    return None
+
+
+def is_unknown(why: Optional[str]) -> bool:
+    return bool(why) and str(why).startswith(OPEN_UNKNOWN)
+
+
+def open_block(symbol: str, me: str, side: str, own: bool = True) -> Optional[str]:
+    """LEDGER.block() that never raises (a failure reads as unknown)."""
+    try:
+        return LEDGER.block(symbol, me, side, own)
+    except Exception as e:
+        return f"{OPEN_UNKNOWN}: the open-order check failed ({type(e).__name__}: {e})"
+
+
+def open_claim(symbol: str, me: str, side: str, qty: int,
+               ttl: Optional[float] = None, own: bool = True) -> Optional[str]:
+    try:
+        return LEDGER.claim(symbol, me, side, qty, ttl, own)
+    except Exception as e:
+        return f"{OPEN_UNKNOWN}: the open-order check failed ({type(e).__name__}: {e})"
+
+
+def open_claim_legs(me: str, legs, ttl: Optional[float] = None, own: bool = True):
+    """[(symbol, side, qty)], all or nothing → (None, None) or
+    (reason, symbol). Never raises."""
+    try:
+        return LEDGER.claim_many(me, list(legs or []), ttl, own)
+    except Exception as e:
+        return f"{OPEN_UNKNOWN}: the open-order check failed ({type(e).__name__}: {e})", ""
+
+
+def open_claim_map(me: str, legs: Dict[str, int], ttl: Optional[float] = None):
+    """{symbol: signed qty} (short negative), all or nothing →
+    (None, None) or (reason, symbol)."""
+    return open_claim_legs(me, [(s, "SELL" if int(q or 0) < 0 else "BUY", abs(int(q or 0)))
+                                for s, q in (legs or {}).items() if s], ttl)
+
+
+def open_pick(cands, me: str, side: str, qty: int, choose, *, live: bool = True,
+              log=None, tag: str = "", ttl: Optional[float] = None):
+    """The strategy's own rule, `choose(cands)` → a candidate or None,
+    applied to the candidates left after every contract that is blocked
+    for `me` (a candidate is (..., symbol, ...) with the symbol found by
+    `_cand_sym`). The pick is claimed; a contract claimed by someone else
+    in the same instant is dropped and the rule re-applied — the next
+    strike. Returns (pick, why): why is set only when nothing may be
+    opened at all (an unreadable holder) or every eligible strike was
+    blocked. Paper (`live` False): the rule alone, nothing claimed."""
+    if not live:
+        return choose(list(cands)), None
+    pool = list(cands)
+    dropped: List[str] = []
+    for _ in range(len(pool) + 1):
+        pick = choose(pool)
+        if pick is None:
+            return None, (f"every eligible strike was blocked ({', '.join(dropped[:4])}"
+                          f"{' …' if len(dropped) > 4 else ''})" if dropped else None)
+        sym = _cand_sym(pick)
+        why = open_claim(sym, me, side, qty, ttl)
+        if not why:
+            return pick, None
+        if is_unknown(why):
+            return None, why
+        dropped.append(f"{sym}: {why}")
+        if log is not None:
+            try:
+                log(f"[OPEN_GUARD]{tag} {side} {sym} skipped — {why}; next strike")
+            except Exception:
+                pass
+        pool = [c for c in pool if _cand_sym(c) != sym]
+    return None, "no strike left"
+
+
+def _cand_sym(c) -> str:
+    """(symbol, px) · (strike, symbol, px) · objects with .symbol · dicts."""
+    if isinstance(c, dict):
+        return str(c.get("tradingsymbol") or c.get("symbol") or "")
+    s = getattr(c, "symbol", None)
+    if s:
+        return str(s)
+    if isinstance(c, (tuple, list)):
+        if len(c) >= 3 and isinstance(c[1], str):
+            return c[1]
+        return str(c[0])
+    return str(c)
+
+
+_REFUSED_SEEN: set = set()
+_UNKNOWN_SPELL: Dict[tuple, tuple] = {}     # (IST day, sid) → (spell start, last refusal), monotonic
+UNKNOWN_CONFIRM_S = 5.0                     # a retried entry still blind this long → paged
+UNKNOWN_SPELL_GAP_S = 120.0                 # no unknown refusal this long → the spell is over
+
+
+def open_refused(me: str, side: str, symbol: str, why: str, *, where: str = "",
+                 page: bool = False, final: bool = False) -> None:
+    """Audit every refusal; one in-app alert per strategy, contract and kind
+    each day. A page (Telegram critical) only when it is confirmed (CL-06):
+    `page` (an order the strategy had decided, refused at the order layer),
+    or holdings unknown on a refusal that is `final` (no retry follows: the
+    trade is lost) or still unknown UNKNOWN_CONFIRM_S after the first refusal
+    of this blind spell (a retried entry still blind) — once a day each."""
+    unknown = is_unknown(why)
+    msg = (f"{me}: {side} {symbol or '(entry)'} not opened{(' — ' + where) if where else ''} — "
+           f"{why}" + (" (never opened blind)" if unknown else ""))
+    try:
+        from app.event_bus.audit_logger import write_audit_log
+        write_audit_log(f"[OPEN_GUARD][{me}] {msg}")
+    except Exception:
+        pass
+    day = datetime.now(_tz(_td(hours=5, minutes=30))).date().isoformat()
+    key = (day, me, symbol if not unknown else "", side, unknown)
+    sev = "error" if (unknown or page) else "warning"
+    if len(_REFUSED_SEEN) > 2000:
+        _REFUSED_SEEN.clear()
+    if key not in _REFUSED_SEEN:
+        _REFUSED_SEEN.add(key)
+        try:
+            from app.event_bus.inapp_events import record_alert
+            record_alert("OPEN_GUARD_UNKNOWN" if unknown else "OPEN_GUARD_BLOCKED", msg,
+                         severity=sev, strategy_id=me, mode="live")
+        except Exception:
+            pass
+    confirmed = page
+    if unknown and not page:
+        now = time.monotonic()
+        start, last = _UNKNOWN_SPELL.get((day, me), (now, now))
+        if now - last > UNKNOWN_SPELL_GAP_S:            # an earlier spell ended: a new one
+            start = now
+        if len(_UNKNOWN_SPELL) > 500:
+            _UNKNOWN_SPELL.clear()
+        _UNKNOWN_SPELL[(day, me)] = (start, now)
+        confirmed = final or (now - start) >= UNKNOWN_CONFIRM_S
+    if not confirmed or key + ("page",) in _REFUSED_SEEN:
+        return
+    _REFUSED_SEEN.add(key + ("page",))
+    try:
+        from app.api.telegram_api import notify_critical
+        notify_critical({"message": msg, "severity": sev, "strategy_id": me, "mode": "live"})
+    except Exception:
+        pass
+
+def _accounts(sid: str) -> set:
+    """The broker accounts `sid` can be trading on right now: its binding
+    and, while ACCT_SWITCH keeps an open position on the old account, the
+    account its executor actually sends orders to."""
+    out = set()
+    from app.config.account_bindings import resolve_broker
+    b = resolve_broker(sid)
+    if b:
+        out.add(str(b).upper())
+    try:
+        import sys as _sys
+        ef = _sys.modules.get("app.execution.executor_factory")
+        se = (getattr(ef, "_strategy_executors", None) or {}).get(sid) if ef is not None else None
+        a = getattr(se, "broker", None) if se is not None else None
+        if isinstance(a, str) and a:
+            out.add(a.upper())
+    except Exception:
+        pass
+    return out
+# ── OPEN_GUARD_20261217 END ────────────────────────────────────────────
 
 
 def _same_account(a: str, b: str) -> bool:
     """Two strategies can only share a position when they trade through the
-    same broker account. Unknown → assume they do (the cautious answer)."""
+    same broker account. Unknown → assume they do (the cautious answer).
+    ── OPEN_GUARD_20261217 ── the account a pinned open position is on
+    counts too (a binding switched mid-position moves only once flat)."""
     try:
-        from app.config.account_bindings import resolve_broker
-        ba, bb = resolve_broker(a), resolve_broker(b)
-        return (not ba) or (not bb) or ba == bb
+        aa, bb = _accounts(a), _accounts(b)
+        return (not aa) or (not bb) or bool(aa & bb)
     except Exception:
         return True
 

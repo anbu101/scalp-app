@@ -125,9 +125,9 @@ class TsgV2DayCore(TsgDayCore):
         return self.adj_ce_max > 0 or self.adj_pe_max > 0
 
     # ── entry: legs carry their cap + root ─────────────────────────────
-    def plan_entry(self, ladder, legs_cfg, lot_size, lots, meta, wing_fallback=False):
+    def plan_entry(self, ladder, legs_cfg, lot_size, lots, meta, wing_fallback=False, skip=None):
         planned = super().plan_entry(ladder, legs_cfg, lot_size, lots, meta,
-                                     wing_fallback=wing_fallback)
+                                     wing_fallback=wing_fallback, skip=skip)   # ── OPEN_GUARD_20261217 ──
         if planned is None:
             return None
         caps = {c["id"]: float(c.get("premium_max") or 0) for c in legs_cfg}

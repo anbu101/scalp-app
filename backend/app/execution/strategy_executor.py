@@ -47,6 +47,44 @@ _ORDER_PREFIXES = ("place_", "cancel_", "modify_", "exit_", "square", "flatten")
 
 _ACCOUNT_LABEL = {"ZERODHA": "Account 1 · Zerodha", "ANGELONE": "Account 2 · Angel One"}
 
+# ── OPEN_GUARD_20261217 ── the order layer's backstop: every OPENING order of
+# every strategy (these are the only opening calls; exits use place_market_sell
+# / place_buy_exit / place_exit / GTTs) asks the account-wide rule first and is
+# refused — nothing sent, OpenRefused raised — when the contract's other side
+# is held on this account, or when that cannot be read. Every caller already
+# treats a raise as "not placed". place_limit_buy is not here: its one use
+# (PST's resting TP) CLOSES a short.
+_OPEN_SIDE = {"place_buy": "BUY", "place_wing_buy": "BUY", "place_sell_entry": "SELL"}
+
+
+def _open_args(args, kwargs):
+    sym = kwargs.get("symbol", args[0] if args else "")
+    qty = kwargs.get("qty", args[2] if len(args) > 2 else 0)
+    try:
+        qty = int(qty or 0)
+    except (TypeError, ValueError):
+        qty = 0
+    return str(sym or ""), qty
+
+
+def guard_open(strategy_id: str, name: str, args, kwargs) -> None:
+    """Raise OpenRefused (a RuntimeError) when the opening order `name` may
+    not be sent for `strategy_id`; otherwise claim its contract."""
+    side = _OPEN_SIDE.get(name)
+    if not side:
+        return
+    sym, qty = _open_args(args, kwargs)
+    try:
+        from app.execution import broker_truth as _BT
+    except Exception as e:                                  # never open blind
+        _audit(f"[OPEN_GUARD][{strategy_id}] {side} {sym} REFUSED — guard unavailable {e!r}")
+        raise RuntimeError(f"OPEN_GUARD: {side} {sym} refused — the open-order check is unavailable")
+    why = _BT.open_claim(sym, strategy_id, side, qty)
+    if why:
+        _BT.open_refused(strategy_id, side, sym, why, where="order refused before it was sent",
+                         page=True)
+        raise _BT.OpenRefused(f"OPEN_GUARD: {side} {sym} refused — {why}")
+
 # Strategy-agnostic live stores (strategy column) and per-strategy tables.
 _SHARED_QUERIES = (
     "SELECT COUNT(*) FROM trades WHERE strategy_id=? AND exit_time IS NULL",
@@ -263,6 +301,8 @@ class StrategyExecutor:
         order_call = name.startswith(_ORDER_PREFIXES)
 
         def _forward(*args, **kwargs):
+            if name in _OPEN_SIDE:                  # ── OPEN_GUARD_20261217 ──
+                guard_open(self._sid, name, args, kwargs)
             return getattr(self._select(order_call), name)(*args, **kwargs)
         _forward.__name__ = name
         return _forward

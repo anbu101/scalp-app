@@ -1128,12 +1128,13 @@ def t_opposite_sides_if_they_happen_anyway():
     k = f.kite
     f.vet_enter()
     f.t2_enter()
-    real = BT.LEDGER.opposite
+    real, real_block = BT.LEDGER.opposite, BT.LEDGER.block
     BT.LEDGER.opposite = lambda *a, **kw: None
+    BT.LEDGER.block = lambda *a, **kw: None          # ── OPEN_GUARD_20261217 ── the account-wide rule off too
     try:
         adj = _icarus_l1_stopped(f)
     finally:
-        BT.LEDGER.opposite = real
+        BT.LEDGER.opposite, BT.LEDGER.block = real, real_block
     check("OPPOSITE: Icarus is long 195 of the strike two strategies are short 260 → broker nets −65",
           adj is not None and adj.symbol == S_VT and k.net.get(S_VT) == -65, str(k.net.get(S_VT)))
     f.audit("with opposite sides netted")
