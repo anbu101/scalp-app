@@ -36,6 +36,7 @@
 
 import { useEffect, useState, useRef, useCallback, useMemo, createContext, useContext } from "react";   // ── TRADE_REPLAY_LIVE_20261017 ── context
 import SlippagePanel from "../components/analytics/SlippagePanel";   // ── SLIP_VIEW_20261031 ──
+import TrustPanel from "../components/analytics/TrustPanel";         // ── TRUST_VIEW_20261217 ──
 import { getApiBase } from "../api/base";
 import { useMarketData } from "../context/MarketDataContext"; // ── INDEX_BADGES_20260827 ──
 import MarketBadge from "../components/MarketBadge";            // ── INDEX_BADGES_20260827 ──
@@ -1932,6 +1933,7 @@ export default function Analytics() {
               ["breakdown", "📊 Breakdown"],
               ["monthly",   "📅 Monthly"],
               ["slippage",  "💸 Slippage"],   // ── SLIP_VIEW_20261031 ──
+              ...(entLoaded && isAdminUi ? [["trust", "🔎 Trust"]] : []),   // ── TRUST_VIEW_20261217 ── admin only, fail-closed
             ].map(([k, label]) => (
               <button key={k} onClick={() => setActiveTab(k)} style={tabBtn(k)}>{label}</button>
             ))}
@@ -1940,6 +1942,8 @@ export default function Analytics() {
           {/* ── Equity Curve ──────────────────────────────────── */}
           {/* ── SLIP_VIEW_20261031 ── live fills vs the LTP when each order was sent */}
           {activeTab === "slippage" && <SlippagePanel />}
+          {/* ── TRUST_VIEW_20261217 ── LIVE against the backtest: slippage and the gap (admin only) */}
+          {activeTab === "trust" && entLoaded && isAdminUi && <TrustPanel />}
 
           {activeTab === "overview" && (
             metrics ? (

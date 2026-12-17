@@ -174,14 +174,17 @@ def analyse(tree, d_from: str, d_to: str, recorder=None, replay: Optional[Callab
     from app.trust import trust_core as TC, trust_live as TL, trust_replay as TR
     tree = Path(tree)
     notes: List[str] = []
-    legs, n = TL.read_legs(tree / "data" / "app.db", d_from=d_from)
+    legs, n = TL.read_legs(TL.first_path(tree / "data" / "app.db", tree / "db" / "app.db"), d_from=d_from)   # ── TRUST_VIEW_20261217 ──
     notes += n
     late = [lg for lg in legs if lg["exit_dt"] and lg["exit_dt"].date().isoformat() > d_to]
     if late:
         notes.append(f"{len(late)} leg(s) closed after {d_to} left for the next run")
         legs = [lg for lg in legs if lg not in late]
     fills, books, stamps = TL.read_fills(tree)
-    cfgs, sessions, n = TL.read_configs(tree / "exports" / "trust_config.json")
+    if (tree / "exports" / "trust_config.json").is_file() or not (tree / "db" / "recorder_meta.db").is_file():
+        cfgs, sessions, n = TL.read_configs(tree / "exports" / "trust_config.json")
+    else:                                                  # ── TRUST_VIEW_20261217 ── a rescue kit's own session table
+        cfgs, sessions, n = TL.read_session_configs(tree / "db" / "recorder_meta.db", d_from, d_to)
     if cfg_by_sid is not None:
         cfgs = cfg_by_sid
     else:
@@ -345,6 +348,109 @@ def run(source: Optional[str] = None, now: Optional[float] = None, pull: bool = 
         except Exception:
             pass
         return {"state": "failed", "message": type(e).__name__}
+
+
+# ── TRUST_VIEW_20261217 ── (TD-279) run on request, a rescue kit as its own source, the Friday line ──────────
+_RUNNING = {"on": False}
+FRIDAY_TIME = (17, 40)
+
+
+def is_running() -> bool:
+    return bool(_RUNNING["on"])
+
+
+def run_async(**kw) -> bool:
+    """run() in the background (Analytics → Trust → Run now). False when one is already going."""
+    import threading
+    if _RUNNING["on"]:
+        return False
+    _RUNNING["on"] = True
+
+    def work():
+        try:
+            run(**kw)
+        except Exception as e:                             # run() never raises; nothing may escape a thread
+            _audit(f"run now failed: {type(e).__name__}")
+        finally:
+            _RUNNING["on"] = False
+    threading.Thread(target=work, name="trust-run", daemon=True).start()
+    return True
+
+
+def import_kit(folder, d_from: str, d_to: str, source: str = "mac-month", label: str = "Mac month",
+               calendar_csv=None, marks_csv=None, replay: Optional[Callable] = None, now: Optional[float] = None) -> dict:
+    """Store a rescue kit (trust_export_machine.command's folder: db/app.db, db/slippage.db,
+    db/recorder_meta.db) as its own source beside the VPS. Settings come from the kit's session table; the
+    calendar and marks are the study's files. Admin only. -> {"state": "ok" | "off" | "failed", …}"""
+    from app.trust import trust_store as TS
+    now = time.time() if now is None else now
+    t0 = time.time()
+    if not is_admin():
+        return {"state": "off", "message": "admin licence only"}
+    if not (Path(folder) / "db" / "app.db").is_file():
+        return {"state": "failed", "message": "not a rescue kit folder (no db/app.db)"}
+    try:
+        res = analyse(folder, d_from, d_to, replay=replay, calendar_csv=calendar_csv, marks_csv=marks_csv,
+                      label=label, config_src="RECORDED")
+        rid = TS.save_run(source, label, d_from, d_to, None, "ok", time.time() - t0, res["summary"], res["notes"],
+                          res, int(now))
+        _audit(f"kit imported as {source}: " + line_for(res["summary"], label).replace("\n", " | "))
+        return {"state": "ok", "run_id": rid, "notes": res["notes"], "line": line_for(res["summary"], label)}
+    except Exception as e:
+        _audit(f"kit import failed: {type(e).__name__}")
+        return {"state": "failed", "message": type(e).__name__}
+
+
+def week_text(run: dict, day_rows: List[dict], today: date) -> str:
+    """The Friday line: each strategy's week (Mon..today) from the stored days, beside its standing S."""
+    mon = today - timedelta(days=today.weekday())
+    names = {"VET_V1": "Velvet", "IC_V2": "Icarus", "IC_V4": "Icefield", "TMA_V2": "Timberwolf"}
+    summ = run.get("summary") or {}
+    lines = [f"🔎 Backtest trust · {run.get('label') or 'VPS'} · week of {mon.strftime('%d %b')}"]
+    week = [r for r in day_rows if mon.isoformat() <= r["day"] <= today.isoformat()]
+    for sid in sorted({r["strategy"] for r in week} | set(summ.get("S") or {})):
+        mine = [r for r in week if r["strategy"] == sid]
+        live = sum(float(r.get("live_net") or 0) for r in mine)
+        g = sum(float(r.get("g") or 0) for r in mine)
+        parts = [f"live {_rs(live)}, {_rs(g)} against the backtest over {len(mine)} session(s)"] if mine else ["no LIVE session this week"]
+        sv = (summ.get("S") or {}).get(sid)
+        if sv:
+            S = sv[pick_view(sv, "S")]["S"]
+            if S.get("value") is not None:
+                parts.append(f"slippage {_rs(S['value'], 2)} a unit over {S['n']} fills")
+        sp = (summ.get("S_split") or {}).get(sid)
+        if sp:
+            parts.append(f"delay {_rs(sp['S_delay'], 2)} + spread {_rs(sp['S_spread'], 2)}")
+        lines.append(f"{names.get(sid, sid)}: " + " · ".join(parts))
+    ck = summ.get("checks") or {}
+    odd = sum(int(v.get("booking_diff") or 0) for v in ck.values())
+    if odd:
+        lines.append(f"{odd} fill(s) booked at another price than the broker's")
+    return "\n".join(lines)
+
+
+def friday_job(now: Optional[float] = None) -> Optional[str]:
+    """Fridays 17:40 (the week's last evening run is at 17:10): one line per strategy for the week. Admin
+    machine, never a VPS, once per week (a marker file), nothing when there is no good run yet."""
+    try:
+        from app.trust import trust_store as TS
+        if on_vps() or not is_admin() or _settings().get("telegram", True) is False:
+            return None
+        now = time.time() if now is None else now
+        today = datetime.fromtimestamp(now, IST).date()
+        mark = _trust_dir() / f".friday-{today.isocalendar()[0]}-{today.isocalendar()[1]:02d}"
+        if mark.exists():
+            return None
+        runs = [r for r in TS.sources() if r.get("mirror_at")]          # the mirrored machine, not an imported kit
+        if not runs:
+            return None
+        text = week_text(runs[0], TS.day_rows(runs[0]["source"]), today)
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text(str(int(now)))
+        _notify(text)
+        return text
+    except Exception:
+        return None
 
 
 def evening_job(now: Optional[float] = None) -> Optional[dict]:

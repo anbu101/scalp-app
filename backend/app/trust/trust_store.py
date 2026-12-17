@@ -119,6 +119,25 @@ def last_run(source: Optional[str] = None, status: Optional[str] = None, path=No
         c.close()
 
 
+def sources(path=None) -> List[dict]:
+    """── TRUST_VIEW_20261217 ── the latest good run of every source, newest first (summary and notes read)."""
+    p = Path(path) if path else db_path()
+    if not p.exists():
+        return []
+    c = connect(p)
+    try:
+        out = []
+        for r in c.execute("SELECT * FROM runs WHERE id IN (SELECT max(id) FROM runs WHERE status='ok' GROUP BY source) "
+                           "ORDER BY ran_at DESC, id DESC"):
+            d = dict(r)
+            d["summary"] = json.loads(d.pop("summary_json")) if d.get("summary_json") else None
+            d["notes"] = json.loads(d.pop("notes_json") or "[]")
+            out.append(d)
+        return out
+    finally:
+        c.close()
+
+
 def day_rows(source: str, path=None) -> List[dict]:
     p = Path(path) if path else db_path()
     if not p.exists():

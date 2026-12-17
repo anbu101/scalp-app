@@ -356,6 +356,9 @@ app.include_router(parity_router, dependencies=[Depends(_require_admin_ui)])
 # ── SLIP_VIEW_20261031 ── live slippage report (/api/slippage/*), same admin gate
 from app.slippage.slip_routes import router as slippage_router
 app.include_router(slippage_router, dependencies=[Depends(_require_admin_ui)])
+# ── TRUST_VIEW_20261217 ── backtest trust (/api/trust/*), same admin gate (each route also checks the licence)
+from app.trust.trust_routes import router as trust_router
+app.include_router(trust_router, dependencies=[Depends(_require_admin_ui)])
 # ── BROKER_RECON_20261029 ── fleet broker reconciliation (/api/recon/*), same admin gate
 from app.recon.recon_routes import router as recon_router
 app.include_router(recon_router, dependencies=[Depends(_require_admin_ui)])
@@ -1160,6 +1163,14 @@ async def _run_heavy_startup():
                                   max_instances=1, coalesce=True)
         except Exception as _trust_job_err:
             write_audit_log(f"[SYSTEM] backtest-trust evening job NOT scheduled: {_trust_job_err!r}")
+        # ── TRUST_VIEW_20261217 ── the week's trust line, Fridays after the evening run
+        try:
+            from app.trust.trust_job import friday_job as _trust_friday_job, FRIDAY_TIME as _TRUST_FRIDAY
+            scheduler.add_job(_trust_friday_job, trigger="cron", day_of_week="fri", hour=_TRUST_FRIDAY[0],
+                              minute=_TRUST_FRIDAY[1], id="trust_friday", replace_existing=True,
+                              timezone="Asia/Kolkata", max_instances=1, coalesce=True)
+        except Exception as _trust_fri_err:
+            write_audit_log(f"[SYSTEM] backtest-trust Friday line NOT scheduled: {_trust_fri_err!r}")
         attach_scheduler_observability(scheduler)
         scheduler.start()
         log_scheduled_jobs(scheduler)

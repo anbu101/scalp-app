@@ -192,11 +192,46 @@ def stamp_fills(stamps: Dict[str, dict], skip_days=()) -> List[dict]:
     return out
 
 
+def first_path(*cands) -> Path:
+    """── TRUST_VIEW_20261217 ── the first that exists (a mirror keeps the app's layout, a rescue kit has db/)."""
+    for p in cands:
+        if Path(p).exists():
+            return Path(p)
+    return Path(cands[0])
+
+
+def read_session_configs(meta_db, d_from: str, d_to: str):
+    """── TRUST_VIEW_20261217 ── a recorder's own session table (a rescue kit's db/recorder_meta.db): the
+    settings of each session the machine ran LIVE, in read_configs' shape."""
+    by_sid: Dict[str, Dict[str, dict]] = {}
+    sessions: Dict[Tuple[str, str], dict] = {}
+    notes: List[str] = []
+    if not Path(meta_db).is_file():
+        return by_sid, sessions, ["no settings record in the copy"]
+    c = _ro(meta_db)
+    try:
+        if "session_config" not in _tables(c):
+            return by_sid, sessions, ["no settings record in the copy"]
+        for r in c.execute("SELECT day, strategy_id, mode, degraded, config_json, config_hash, app_version "
+                           "FROM session_config WHERE day>=? AND day<=? ORDER BY day", (d_from, d_to)):
+            day, sid = str(r["day"]), str(r["strategy_id"])
+            sessions[(day, sid)] = {"day": day, "strategy_id": sid, "mode": r["mode"], "degraded": bool(r["degraded"]),
+                                    "config_hash": r["config_hash"], "app_version": r["app_version"]}
+            if str(r["mode"] or "").upper() == "LIVE":
+                try:
+                    by_sid.setdefault(sid, {})[day] = json.loads(r["config_json"])
+                except Exception:
+                    notes.append(f"{sid} {day}: the session's settings could not be read")
+    finally:
+        c.close()
+    return by_sid, sessions, notes
+
+
 def read_fills(tree) -> Tuple[List[dict], Dict[str, dict], Dict[str, dict]]:
     """(fills, day books, stamps) of a tree: the day book of a day when it has one, the order stamps otherwise."""
     tree = Path(tree)
     fills, books = read_day_books(tree / "slippage" / "raw")
-    stamps = read_stamps(tree / "slippage" / "slippage.db")
+    stamps = read_stamps(first_path(tree / "slippage" / "slippage.db", tree / "db" / "slippage.db"))
     fills += stamp_fills(stamps, skip_days={d for d, b in books.items() if b.get("trades")})
     return fills, books, stamps
 
