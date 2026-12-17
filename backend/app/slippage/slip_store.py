@@ -83,8 +83,28 @@ def connect(timeout: float = 30) -> sqlite3.Connection:
     c.execute("PRAGMA journal_mode=WAL;")
     if str(p) not in _done:
         c.executescript(_SCHEMA)
+        _add_columns(c)
         _done.add(str(p))
     return c
+
+
+# ── SLIP_SOURCE_20261217 ── how the strategy was found, the leg's role, entry / exit (slip_resolve.py)
+_NEW_COLUMNS = ("strategy_src", "leg_role", "leg_which")
+
+
+def _add_columns(c: sqlite3.Connection) -> None:
+    """An existing database gains the new columns once. Never raises (another thread may add them first)."""
+    try:
+        have = {r[1] for r in c.execute("PRAGMA table_info(order_stamps)")}
+        for col in _NEW_COLUMNS:
+            if col not in have:
+                try:
+                    c.execute(f"ALTER TABLE order_stamps ADD COLUMN {col} TEXT")
+                except sqlite3.OperationalError:
+                    pass
+        c.commit()
+    except Exception:
+        pass
 
 
 def _write(row: tuple) -> None:
@@ -220,6 +240,17 @@ def fetch_fills(kite, now: Optional[int] = None) -> dict:
 
 def slip_fill_job() -> None:
     """Scheduler entry (15:36 and 15:50, Mon–Fri). Never raises."""
+    try:
+        _fill_job()
+    finally:
+        try:                                               # ── SLIP_SOURCE_20261217 ── label the last 30 days
+            from app.slippage import slip_resolve
+            slip_resolve.resolve_job()
+        except Exception:
+            pass
+
+
+def _fill_job() -> None:
     try:
         c = connect()
         try:

@@ -68,7 +68,7 @@ export default function SlippagePanel({ card }) {
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
             <thead><tr>
               <th style={{ ...th, textAlign: "left" }}>Strategy</th><th style={th}>Orders</th><th style={th}>Measured</th>
-              <th style={th}>Units</th><th style={th}>Slippage</th><th style={th}>Per unit</th><th style={th}>Adverse</th>
+              <th style={th}>Units</th><th style={th}>Slippage</th><th style={th}>Per unit</th><th style={th}>Median</th><th style={th}>LTP age</th><th style={th}>Adverse</th>
               <th style={th}>Avg fill delay</th><th style={th}>Rejected</th>
             </tr></thead>
             <tbody>
@@ -78,6 +78,9 @@ export default function SlippagePanel({ card }) {
                   <td style={td}>{a.orders}</td><td style={td}>{a.measured}</td><td style={td}>{a.units}</td>
                   <td style={{ ...td, color: tone(a.slip_rs), fontWeight: 700 }}>{inr(a.slip_rs)}</td>
                   <td style={{ ...td, color: tone(a.per_unit) }}>{a.per_unit == null ? "—" : `${a.per_unit > 0 ? "−" : "+"}₹${Math.abs(a.per_unit).toFixed(2)}`}</td>
+                  {/* ── SLIP_SOURCE_20261217 ── the usual fill, and how old the LTP was when the order went */}
+                  <td style={{ ...td, color: tone(a.median_per_unit) }}>{a.median_per_unit == null ? "—" : `${a.median_per_unit > 0 ? "−" : "+"}₹${Math.abs(a.median_per_unit).toFixed(2)}`}</td>
+                  <td style={td}>{a.median_ref_age_s == null ? "—" : `${a.median_ref_age_s}s`}</td>
                   <td style={td}>{a.measured ? `${a.adverse}/${a.measured}` : "—"}</td>
                   <td style={td}>{a.avg_delay_s == null ? "—" : `${a.avg_delay_s}s`}</td>
                   <td style={{ ...td, color: a.rejected ? colors.loss : undefined }}>{a.rejected || "—"}</td>
@@ -87,12 +90,20 @@ export default function SlippagePanel({ card }) {
           </table>
         </div>
       )}
+      {Object.keys(sum?.by_role || {}).length > 0 && (
+        <div style={{ fontSize: 12, color: colors.text.secondary, marginBottom: spacing.lg }}>
+          {Object.entries(sum.by_role).map(([sid, roles]) => (
+            <div key={sid}>{(sum.strategies[sid] || {}).name || sid}: {Object.entries(roles).map(([role, a]) =>
+              `${role.toLowerCase()} ${a.per_unit == null ? "—" : `${a.per_unit > 0 ? "−" : "+"}₹${Math.abs(a.per_unit).toFixed(2)}`} a unit over ${a.measured} fill(s)`).join(" · ")}</div>
+          ))}
+        </div>
+      )}
       {rows.length > 0 && (
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
             <thead><tr>
               <th style={{ ...th, textAlign: "left" }}>Day</th><th style={th}>Sent</th><th style={{ ...th, textAlign: "left" }}>Strategy</th>
-              <th style={{ ...th, textAlign: "left" }}>Contract</th><th style={th}>Side</th><th style={th}>Qty</th><th style={th}>LTP sent</th>
+              <th style={{ ...th, textAlign: "left" }}>Contract</th><th style={{ ...th, textAlign: "left" }}>Leg</th><th style={th}>Side</th><th style={th}>Qty</th><th style={th}>LTP sent</th>
               <th style={th}>Fill</th><th style={th}>Per unit</th><th style={th}>₹</th><th style={th}>Delay</th><th style={th}>Status</th>
             </tr></thead>
             <tbody>
@@ -102,6 +113,7 @@ export default function SlippagePanel({ card }) {
                   <td style={{ ...td, fontFamily: "monospace" }}>{r.time}</td>
                   <td style={{ ...td, textAlign: "left" }}>{r.name}</td>
                   <td style={{ ...td, textAlign: "left", fontFamily: "monospace" }}>{r.symbol}</td>
+                  <td style={{ ...td, textAlign: "left", color: colors.text.secondary }}>{r.leg_role ? `${r.leg_role.toLowerCase()} ${r.leg_which || ""}` : "—"}</td>
                   <td style={td}>{r.side}</td><td style={td}>{r.filled_qty ?? r.qty ?? "—"}</td>
                   <td style={td}>{num(r.ref)}</td><td style={td}>{num(r.fill)}</td>
                   <td style={{ ...td, color: tone(r.slip_per_unit) }}>{r.slip_per_unit == null ? "—" : `${r.slip_per_unit > 0 ? "−" : "+"}${Math.abs(r.slip_per_unit).toFixed(2)}`}</td>

@@ -27,4 +27,14 @@ def refresh():
     k = trade_kite()
     if k is None:
         return {"ok": False, "error": "no Kite session"}
-    return {"ok": True, **fetch_fills(k)}
+    out = {"ok": True, **fetch_fills(k)}
+    from app.slippage.slip_resolve import resolve          # ── SLIP_SOURCE_20261217 ──
+    out["resolved"] = resolve()
+    return out
+
+
+@router.post("/resolve")
+def resolve_now(days: int = 30):
+    """── SLIP_SOURCE_20261217 ── label the stamps of the last days with their strategy and leg (no broker call)."""
+    from app.slippage.slip_resolve import resolve
+    return {"ok": True, **resolve(max(1, min(int(days), 90)))}

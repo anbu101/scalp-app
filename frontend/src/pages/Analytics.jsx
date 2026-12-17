@@ -1932,7 +1932,7 @@ export default function Analytics() {
               ["overview",  "📈 Equity Curve"],
               ["breakdown", "📊 Breakdown"],
               ["monthly",   "📅 Monthly"],
-              ["slippage",  "💸 Slippage"],   // ── SLIP_VIEW_20261031 ──
+              ...(entLoaded && isAdminUi ? [["slippage",  "💸 Slippage"]] : []),   // ── SLIP_VIEW_20261031 ── ── SLIP_SOURCE_20261217 ── admin only
               ...(entLoaded && isAdminUi ? [["trust", "🔎 Trust"]] : []),   // ── TRUST_VIEW_20261217 ── admin only, fail-closed
             ].map(([k, label]) => (
               <button key={k} onClick={() => setActiveTab(k)} style={tabBtn(k)}>{label}</button>
@@ -1941,7 +1941,7 @@ export default function Analytics() {
 
           {/* ── Equity Curve ──────────────────────────────────── */}
           {/* ── SLIP_VIEW_20261031 ── live fills vs the LTP when each order was sent */}
-          {activeTab === "slippage" && <SlippagePanel />}
+          {activeTab === "slippage" && entLoaded && isAdminUi && <SlippagePanel />}
           {/* ── TRUST_VIEW_20261217 ── LIVE against the backtest: slippage and the gap (admin only) */}
           {activeTab === "trust" && entLoaded && isAdminUi && <TrustPanel />}
 
