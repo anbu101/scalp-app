@@ -150,6 +150,36 @@ export default function TrustPanel({ card }) {
               </tbody>
             </table>
           </div>
+          {/* ── TRUST_EDITION_20261218 ── the same sessions through the backtest at the app's current default settings */}
+          {sids.some((sid) => (((sum.edition || {})[sid] || {}).views || {})[view]) && (
+            <>
+              <div style={{ fontSize: 13, fontWeight: 700, color: colors.text.primary, margin: `${spacing.md}px 0 ${spacing.xs}px` }}>Backtest at today's Edition settings (₹ a session at one lot, {VIEWS.find(([k]) => k === view)[1].toLowerCase()})</div>
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ borderCollapse: "collapse", width: "100%" }}>
+                  <thead><tr><th style={{ ...th, textAlign: "left" }}>Strategy</th><th style={th}>Sessions</th><th style={th}>Backtest as it ran</th><th style={th}>Backtest at the Edition</th><th style={th}>Difference</th><th style={{ ...th, textAlign: "left" }}>Note</th></tr></thead>
+                  <tbody>
+                    {sids.filter((sid) => (((sum.edition || {})[sid] || {}).views || {})[view]).map((sid) => {
+                      const E = sum.edition[sid];
+                      const v = E.views[view];
+                      const open = (E.open || {}).as_run || (E.open || {}).edition;
+                      return (
+                        <tr key={sid}><td style={{ ...td, textAlign: "left", fontWeight: 600 }}>{NAMES[sid] || sid}</td>
+                          <td style={td}>{v.sessions}</td>
+                          <td style={{ ...td, color: gain(v.as_run_per_session) }}>{rs(v.as_run_per_session)}</td>
+                          <td style={{ ...td, color: gain(v.edition_per_session) }}>{rs(v.edition_per_session)}</td>
+                          <td style={{ ...td, color: E.same ? colors.text.muted : gain(v.diff_per_session), fontWeight: 600 }}>{E.same ? "—" : rs(v.diff_per_session)}</td>
+                          <td style={{ ...td, textAlign: "left", color: colors.text.muted, whiteSpace: "normal" }}>{E.note}{open ? `${E.note ? "; " : ""}trades still open at the end are left out` : ""}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div style={{ fontSize: 11, color: colors.text.muted, marginTop: spacing.xs }}>
+                The Edition is the app's current default settings. A trade counts on the session it was entered. No slippage figure is used here.
+              </div>
+            </>
+          )}
           <div style={{ fontSize: 13, fontWeight: 700, color: colors.text.primary, margin: `${spacing.md}px 0 ${spacing.xs}px` }}>Checks</div>
           <div style={{ fontSize: 12, color: colors.text.secondary }}>
             {sids.filter((sid) => (sum.checks || {})[sid]).map((sid) => {

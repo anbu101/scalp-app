@@ -176,7 +176,7 @@ r = TJ.import_kit(kit, DAY, DAY, replay=stub_replay, now=5000)
 src = {x["source"]: x for x in TS.sources()}
 check("TC-TRUST-0091", "the kit is stored as its own source beside the VPS, replayed at its own settings",
       r["state"] == "ok" and "mac-month" in src and src["mac-month"]["label"] == "Mac month" and "vps1" in src
-      and asked == [("TMA_V2", {DAY: {"tp": 5}})], (r, asked))
+      and asked[0] == ("TMA_V2", {DAY: {"tp": 5}}), (r, asked))   # the first call; the Edition replay follows
 S = src["mac-month"]["summary"]["S"]["TMA_V2"]["ALL"]["S"]
 check("TC-TRUST-0091", "its fills are priced from the kit's order stamps", S["n"] == 2 and S["value"] is not None, S)
 check("TC-TRUST-0091", "the session counts as clean and LIVE from the kit's own table",

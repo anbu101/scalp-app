@@ -166,7 +166,8 @@ def check_rows(fill_rows: List[dict], fills: List[dict], recorder) -> Dict[str, 
 # ── one run ──────────────────────────────────────────────────────────────────────────────────────────────
 def analyse(tree, d_from: str, d_to: str, recorder=None, replay: Optional[Callable] = None,
             calendar_csv=None, marks_csv=None, label: str = "VPS", config_src: str = "RECORDED",
-            cfg_by_sid: Optional[Dict[str, Dict[str, dict]]] = None, overrides=None) -> dict:
+            cfg_by_sid: Optional[Dict[str, Dict[str, dict]]] = None, overrides=None,
+            edition: Optional[Callable] = None) -> dict:
     """The whole calculation for a copy of a LIVE machine's app folder (`tree`, a .scalp-app folder) over
     d_from..d_to. `replay(sid, d1, d2, cfg_by_day)` defaults to this machine's runner (trust_replay);
     `cfg_by_sid` replaces the copy's own settings record (the Mac month has none).
@@ -208,6 +209,7 @@ def analyse(tree, d_from: str, d_to: str, recorder=None, replay: Optional[Callab
         if x in TL.SIDS)
     d1, d2 = date.fromisoformat(d_from), date.fromisoformat(d_to)
     bt, replays = {}, {}
+    used_cfg: Dict[str, Dict[str, dict]] = {}              # ── TRUST_EDITION_20261218 ── the settings each replay ran with
     run = replay or (lambda sid, a, b, by_day: TR.replay_window(sid, a, b, by_day, lots=1))
     for sid in sids:
         by_day = {k: v for k, v in (cfgs.get(sid) or {}).items() if k <= d_to}
@@ -220,6 +222,7 @@ def analyse(tree, d_from: str, d_to: str, recorder=None, replay: Optional[Callab
             notes.append(f"{sid}: the replay failed ({type(e).__name__}); S is measured, the bridge is not")
             continue
         bt[sid] = TR.to_core_legs(res)
+        used_cfg[sid] = by_day
         replays[sid] = {"legs": len(bt[sid]), "variants": res.get("variants"), "took_s": res.get("took_s")}
         notes += [f"{sid}: {x}" if not str(x).startswith(sid) else str(x) for x in res.get("notes") or []]
     recorder = Path(recorder) if recorder else _recorder()
@@ -234,11 +237,114 @@ def analyse(tree, d_from: str, d_to: str, recorder=None, replay: Optional[Callab
                         "sessions_recorded": len(sessions)})
     worst = max((abs(float(r.get("unexplained") or 0)) for r in out["days"]), default=0.0)
     s["unexplained_max"] = round(worst, 2)
+    # ── TRUST_EDITION_20261218 ── the same sessions replayed at the app's current default settings (the shipped Edition)
+    s["edition"] = {}
+    kills = {tuple(x.split(" ", 1)) for x in s.get("kill_days") or []}
+    for sid in sorted(bt):
+        try:
+            s["edition"][sid] = edition_effect(sid, bt[sid], used_cfg.get(sid) or {}, cal, kills, d1, d2, run,
+                                               (edition or _edition_cfg)(sid))
+        except Exception as e:
+            notes.append(f"{sid}: the Edition replay failed ({type(e).__name__}); the other numbers stand")
     # ── TRUST_WIDEN_20261217 ── a strategy outside the bridge that traded LIVE in this window is named
     s["uncovered"] = TL.uncovered(TL.first_path(tree / "data" / "app.db", tree / "db" / "app.db"), d_from)
     if worst > 0.01:
         notes.append(f"the bridge does not add up on at least one day (largest gap ₹{worst:.2f})")
     out["notes"] = notes
+    return out
+
+
+# ── TRUST_EDITION_20261218 ── (TD-282) the Edition replay
+ED_IGNORE = ("trade_execution_mode", "enabled", "paper_lots")   # not rules: which book, on / off, the paper size
+
+
+def _edition_cfg(sid: str) -> Optional[dict]:
+    """The app's current default settings of a strategy (the shipped Edition), a copy; None when it has none."""
+    import json
+    try:
+        from app.config.strategy_loader import DEFAULT_STRATEGY_CONFIGS
+        c = DEFAULT_STRATEGY_CONFIGS.get(sid)
+        return json.loads(json.dumps(c)) if c else None
+    except Exception:
+        return None
+
+
+def _rules_key(sid: str, cfg: dict) -> str:
+    """The settings as rules, at one lot: two sessions with the same key replay to the same trades."""
+    import json
+    from app.trust import trust_replay as TR
+    c = TR.with_lots(sid, {k: v for k, v in (cfg or {}).items() if k not in ED_IGNORE}, 1)
+    return json.dumps(c, sort_keys=True, default=str)
+
+
+def _leg_net(lg: dict, cm) -> Optional[float]:
+    """A replay leg's net at the replay's own size: the runner's figures when it gave them (Velvet folds its wing
+    into the short), else LOCKED v4 on the leg's prices. None while it has no exit."""
+    from app.trust import trust_core as TC
+    if lg.get("exit_px") is None or lg.get("entry_px") is None or lg.get("exit_dt") is None:
+        return None
+    if lg.get("gross") is not None:
+        return float(lg["gross"]) - float(lg.get("charges") or 0.0)
+    return TC.leg_pnl(lg["direction"], lg["entry_px"], lg["exit_px"], lg["qty"], cm)[2]
+
+
+def edition_effect(sid: str, as_run: List[dict], by_day: Dict[str, dict], cal: dict, kills: set,
+                   d1: date, d2: date, run: Callable, ed_cfg: Optional[dict]) -> dict:
+    """The backtest of the window's LIVE sessions twice, both at one lot: as the sessions ran (`as_run`, the
+    bridge's replay legs) and at the Edition's settings (`ed_cfg`, replayed here). A leg counts on the session
+    it was ENTERED; a leg still open at the window's end stays out (counted in `open`).
+    -> {"same", "views": {view: {"sessions", "as_run", "edition", "diff", "diff_per_session"}}, "open", "note"}"""
+    from app.trust import trust_core as TC, trust_replay as TR
+    out = {"same": False, "views": {}, "open": {"as_run": 0, "edition": 0}, "note": ""}
+    if not ed_cfg:
+        out["note"] = "no default settings for this strategy"
+        return out
+    key = _rules_key(sid, ed_cfg)
+    lo, hi = d1.isoformat(), d2.isoformat()
+    sess = [d for d in TC.live_days(cal, sid, lo, hi)] or sorted(
+        {lg["entry_dt"].date().isoformat() for lg in as_run if lg.get("entry_dt")})
+    # a session with no settings of its own ran on the previous session's (as the replay does)
+    cur, ran = None, {}
+    for d in sorted(set(sess) | set(by_day)):
+        cur = by_day.get(d, cur)
+        ran[d] = cur
+    out["same"] = bool(sess) and all(ran.get(d) is not None and _rules_key(sid, ran[d]) == key for d in sess)
+    if out["same"]:
+        ed = as_run
+        out["note"] = "every session ran at the Edition's settings"
+    else:
+        x, every = d1, {}
+        while x <= d2:
+            every[x.isoformat()] = ed_cfg
+            x += timedelta(days=1)
+        ed = TR.to_core_legs(run(sid, d1, d2, every))
+    cm = TC._charges_mod()
+
+    def per_day(legs, which):
+        tot: Dict[str, float] = {}
+        for lg in legs:
+            if not lg.get("entry_dt"):
+                continue
+            n = _leg_net(lg, cm)
+            if n is None or lg["exit_dt"].date().isoformat() > hi:
+                out["open"][which] += 1
+                continue
+            d = lg["entry_dt"].date().isoformat()
+            tot[d] = tot.get(d, 0.0) + n
+        return tot
+    a, e = per_day(as_run, "as_run"), (per_day(ed, "edition") if not out["same"] else None)
+    if e is None:
+        e = a
+        out["open"]["edition"] = out["open"]["as_run"]
+    for view in TC.VIEWS:
+        days = [d for d in sess if TC.in_view(view, d, sid, kills, cal)]
+        sa, se = sum(a.get(d, 0.0) for d in days), sum(e.get(d, 0.0) for d in days)
+        n = len(days)
+        out["views"][view] = {"sessions": n, "as_run": round(sa, 2), "edition": round(se, 2),
+                              "diff": round(se - sa, 2),
+                              "as_run_per_session": round(sa / n, 1) if n else None,
+                              "edition_per_session": round(se / n, 1) if n else None,
+                              "diff_per_session": round((se - sa) / n, 1) if n else None}
     return out
 
 
