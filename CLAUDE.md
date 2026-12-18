@@ -35,7 +35,7 @@ Open `REPO_MAP.md` first. Per strategy (by codename) it names the engine, backte
 - `git status` on every target before patching (an `M` is a stop sign); assert the parent fence.
 - Read the latest `main`, never a file rebuilt from memory.
 - Push and release any time (PUSH_ANYTIME_20261118); installing an update in market hours is the user's call — the app's update banner warns first.
-- Hard limits live in `.claude/settings.json` (CLAUDE_GUARDS_20261218), because a prompt can be lost and a setting can't: the broker keys and licence under `~/.scalp-app` are never read or edited (DEF-113), commands that throw away uncommitted work or delete tags and releases are refused (DEF-185), and a deploy, a VPS install or an `rm` under `~/.scalp-app` asks first. That file changes only through an apply script.
+- Hard limits live in `.claude/settings.json` (CLAUDE_GUARDS_20261218), because a prompt can be lost and a setting can't: the broker keys and licence under `~/.scalp-app` are never read or edited (DEF-113), commands that throw away uncommitted work or delete tags and releases are refused (DEF-185), and an `rm` under `~/.scalp-app` asks first. Applying a script, committing, pushing and releasing need only Anbu's request or yes in the conversation, not a prompt per command, so no ask rule covers them (CLAUDE_GUARDS_NOASK_20261218). That file changes only through an apply script.
 
 <!-- PRECOMMIT_20261117 -->
 - Commits run pre-commit (ruff errors, dual-tree parity, no backup files, REPO_MAP refresh); nothing runs on push.

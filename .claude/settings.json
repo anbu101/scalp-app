@@ -53,9 +53,6 @@
       "Bash(rtk gh repo edit *)"
     ],
     "ask": [
-      "Bash(*deploy-scalp.command*)",
-      "Bash(*deploy-monitor.command*)",
-      "Bash(*scalp-update install*)",
       "Bash(rm *.scalp-app*)",
       "Bash(rtk rm *.scalp-app*)"
     ]
