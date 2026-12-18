@@ -108,7 +108,7 @@ function Mini({ path, prev, up }) {
 // This week / This month cards, side by side, without the dash or the mini line, and with the
 // cards' 16 px inner padding so their text lines up with the cards' (the chart's footer still
 // names the dashed index; the selected chip is filled, no accent outline — DASH_TIDY_20261126)
-function IndexChips({ market, on, toggle, compact, start = false, under = false }) {   // ── INDEX_LEFT_20261118 ── start: left-align (pre-open hero)
+export function IndexChips({ market, on, toggle, compact, start = false, under = false }) {   // ── FLEET_HERO_20261218 ── exported: the Fleet page's top uses the same tickers   // ── INDEX_LEFT_20261118 ── start: left-align (pre-open hero)
   return (
     <div role="group" aria-label="Show an index on the chart" data-testid="calm-index-chips" data-place={under ? "under" : undefined}
       style={{ display: "flex", gap: SP.sm, flexWrap: "wrap", justifyContent: compact || start || under ? "flex-start" : "flex-end", minWidth: 0, maxWidth: "100%" }}>

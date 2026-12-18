@@ -5,6 +5,8 @@
 // analytics' percentages, ratios, hold times and chart labels printed as the website prints them).
 // FLEET_APP_SUPPORT_20261216 — TD-263 part 3: TC-FLEETAPP-0040 (Support: where it reads and posts, every change behind a
 // fresh code kept nowhere). The pages drawn and clicked through: scripts/test_fleet_views.mjs (0035…0039).
+// FLEET_HERO_20261218 — TD-294: TC-FLEETAPP-0048 (the dashboard's top, pages/FleetHero.jsx: the Dashboard's chart and tickers,
+// no call of its own, only the chart's two choices kept in the browser). Drawn and clicked: scripts/test_fleet_views.mjs (0045…0047).
 // The Fleet page inside the app: admin licences only (route, nav, phone tab, shortcut), it talks only to the app's own
 // backend (/api/fleet-view/*), shows machine texts as plain text, and prints money and times as the website does.
 import { readFileSync } from "node:fs";
@@ -25,6 +27,7 @@ const kit = read("pages/fleetKit.jsx");
 const day = read("pages/FleetDay.jsx");   // ── FLEET_APP_DAY_20261216 ── Day summary, Health
 const sup = read("pages/FleetSupport.jsx");   // ── FLEET_APP_SUPPORT_20261216 ── Support
 const page = [shell, views, kit, day, sup].join("\n");
+const heroSrc = read("pages/FleetHero.jsx");   // ── FLEET_HERO_20261218 ── (TD-294) the dashboard's top
 const fn = (name) => {
   const m = page.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n\\}`));
   ok(m, `${name} not found in the Fleet page`);
@@ -120,7 +123,7 @@ tc("TC-FLEETAPP-0018", "The website's Machine, Alerts, Trades and Timeline open 
   ok(/onClick=\{\(\) => go\("machine", \{ key: m\.key \}\)\}>Details →/.test(shell), "a machine card does not open its page in the app");
   ok(/go\("alerts", \{ device: a\.key, unacked: "1", days: "7" \}\)/.test(shell) && /go\("machine", \{ key: a\.key \}\)/.test(shell),
     "Needs attention does not open Alerts / the machine in the app");
-  ok(/onClick=\{\(\) => go\("timeline"\)\}>Timeline →/.test(shell) && /onClick=\{\(\) => go\("alerts", \{ unacked: "1", days: "7" \}\)\} \/>/.test(shell),
+  ok(/onClick=\{\(\) => go\("timeline"\)\}>Timeline →/.test(shell) && /onClick=\{\(\) => go\("alerts", \{ unacked: "1", days: "7" \}\)\} \/>/.test(heroSrc),   // ── FLEET_HERO_20261218 ── the count sits in the top's strip now
     "the feed's Timeline or the alerts count does not open in the app");
   ok(!/openExternal\(portalLink\(portal, `\/(alerts|timeline|machine)/.test(shell), "the dashboard still sends Alerts / Timeline / a machine to the website");
   ok((views.match(/openExternal\(/g) || []).length === 1 && !/Support ↗/.test(views) && /openExternal\(r\.debug_url\)/.test(views),
@@ -230,6 +233,23 @@ tc("TC-FLEETAPP-0028", "The analytics read as on the website: percentages, ratio
   ].filter(([, , a, b]) => a !== b);
   ok(diffs.length === 0, `${diffs.length} differ from the website, e.g. ${JSON.stringify(diffs.slice(0, 4))}`);
   ok(site.none.join("|") === [f.pct(null), f.ratio(null), f.hold(null)].join("|"), `missing values: ${site.none}`);
+});
+
+// ── FLEET_HERO_20261218 ── (TD-294)
+tc("TC-FLEETAPP-0048", "The dashboard's new top keeps the page's rules: it is drawn by the Dashboard's own chart and tickers, makes no call of "
+  + "its own (the index line comes through the Dashboard's hook, from the app's backend), names no outside address, writes no HTML, and "
+  + "keeps only the chart's two choices in the browser, never the sign-in; the five boxes are gone", () => {
+  const code = heroSrc.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  ok(/<FleetHero d=\{d\} isMobile=\{isMobile\} go=\{go\} onlineSub=\{onlineSub\} \/>/.test(shell) && !/<Kpi\b/.test(shell), "Fleet.jsx does not draw FleetHero in place of the boxes");
+  ok(/import CalmChart from "\.\.\/components\/calm\/CalmChart";/.test(code) && /import \{ IndexChips, INDEX_COLOR \} from "\.\.\/components\/calm\/CalmHero";/.test(code)
+     && /import \{ useIndexPaths \} from "\.\.\/components\/calm\/useIndexPaths";/.test(code), "the top does not use the Dashboard's chart, tickers and index hook");
+  ok(!/fetch\(|getApiBase|XMLHttpRequest|WebSocket/.test(code), "the top calls a backend by itself");
+  ok(!/https?:\/\/|sslip|139\.59/.test(code), "the top names an outside address");
+  ok(!/dangerouslySetInnerHTML|innerHTML/.test(code), "the top writes HTML");
+  const keys = [...code.matchAll(/"(scalp\.[^"]+)"/g)].map((m) => m[1]).sort();
+  ok(keys.join("|") === "scalp.fleet.chartMachines|scalp.fleet.indexOverlay" && !/sessionStorage|document\.cookie|\btoken\b/i.test(code),
+    `the top keeps something else in the browser: ${keys}`);
+  ok(/const canPick = machines\.length > 1;/.test(code) && /useState\(\(\) => stored\(MACHINES_KEY, \[\]\)\)/.test(code), "machines are on the chart without being picked");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

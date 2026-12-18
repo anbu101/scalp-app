@@ -10,6 +10,8 @@
 // ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) TC-FLEETAPP-0035…0039: Support (the menu, the answers in the website's
 // words, Logs, Settings with its live rules and Save, Actions, Audit), every change behind a fresh code, drawn from what
 // the Fleet Monitor's own functions answer (app_fleet.support / support_home) and read against pages._support_result.
+// ── FLEET_HERO_20261218 ── (TD-294) TC-FLEETAPP-0045…0047: the dashboard's top (pages/FleetHero.jsx): the big fleet MTM with
+// Closed / Open / From high, the four figures in a strip, machines added to the chart on request, the index tickers.
 //   node frontend/scripts/test_fleet_views.mjs
 // Needs frontend/node_modules (react, react-dom, react-router-dom, jsdom, esbuild).
 import { createRequire } from "module";
@@ -55,6 +57,7 @@ for (const k of ["window", "document", "navigator", "HTMLElement", "Node", "Even
   "requestAnimationFrame", "cancelAnimationFrame", "HTMLInputElement", "HTMLSelectElement"]) {
   Object.defineProperty(globalThis, k, { value: k === "window" ? W : W[k], configurable: true, writable: true });
 }
+Object.defineProperty(globalThis, "localStorage", { value: W.localStorage, configurable: true });   // ── FLEET_HERO_20261218 ── the chart's picks
 const OPENED = [];
 W.open = (u) => { OPENED.push(u); return null; };
 const BLOBS = [];
@@ -76,7 +79,7 @@ globalThis.fetch = W.fetch = async (url, opts = {}) => {
   const key = Object.keys(ROUTES).find((k) => rel === k || (k.endsWith("*") && rel.startsWith(k.slice(0, -1))));
   const v = key ? ROUTES[key] : { signed_in: false };
   const body = typeof v === "function" ? v(rel, opts) : v;
-  return { status: 200, json: async () => body };
+  return { ok: true, status: 200, json: async () => body };   // ── FLEET_HERO_20261218 ── ok: the Dashboard's index hook reads it
 };
 const wrap = (data) => ({ ok: true, signed_in: true, username: "anbu", portal: "https://portal.test", fetched_at: NOW, data: { ok: true, ...data } });
 
@@ -809,6 +812,124 @@ await tc("TC-FLEETAPP-0039", "Actions: Update / Roll back / Restart each ask for
   ok(at.includes("Ravi <b> · who did what") && at.includes("16 Dec 10:28:20anbuaskedrestart the app <b> (from the Scalp app)")
     && at.includes("answeredrestart → ok"), `audit ${at}`);
   au.unmount();
+});
+
+// ── FLEET_HERO_20261218 ── (TD-294) the dashboard's top: pages/FleetHero.jsx ──────────────────────────────────────────
+const IDX = "/api/fleet/indices";
+const idxAnswer = { ok: true, indices: {
+  NIFTY: { ltp: 25744.5, prev_close: 25660, path: [[600, 25600], [601, 25650], [602, 25744.5]] },
+  BANKNIFTY: { ltp: 63816.1, prev_close: 63581, path: [[600, 63500], [601, 63700], [602, 63816.1]] } } };
+const heroMachine = (key, label, series, mtm) => ({ key, label, status: "ok", status_text: "online", version: "12.0.94", updated_at: NOW,
+  kite: { state: "ok" }, unacked: 0, has_numbers: mtm !== null, mtm, booked: mtm, open_legs: 0, series, strategies: [], problem: false });
+const heroData = (totals, ms, fleet) => wrap({ user: { username: "anbu", role: "admin" }, now: NOW,
+  totals: { booked: -16421.5, open_legs: 10, risk_to_stops: 6458, online: ms.length, machines: ms.length, not_reporting: [], unacked: 0,
+    oldest_unacked: null, ...totals }, fleet_series: fleet, attention: [], attention_more: 0, machines: ms, strategies: [], feed: [] });
+const threeMachines = [
+  heroMachine("K/1 ?", "Ravi <b>", [[600, 500], [601, 1500], [602, -2000]], -2000),
+  heroMachine("K-2", "Anbu", [[600, 500.5], [601, 999], [602, -2791.5]], -2791.5),
+  heroMachine("K-3", "Idle", [], null)];
+const fleetLine = [[600, 1000.5], [601, 2499], [602, -4791.5]];
+const hero = (el) => el.querySelector('[data-testid="fleet-hero"]');
+const part = (el, id) => { const p = el.querySelector(`[data-testid="fleet-hero-split"] [data-part="${id}"]`); return p ? norm(p.textContent) : null; };
+
+await tc("TC-FLEETAPP-0045", "The dashboard's top is the app Dashboard's hero for the fleet: the fleet MTM as the big number, then Closed / Open "
+  + "/ From high (today's high taken from the fleet's line), rupees rounded as the website (a .50 to the even rupee); the four other "
+  + "figures sit in a strip under it; a portal that does not send closed / open yet leaves those two out and the rest still shows", async () => {
+  localStorage.clear();
+  ROUTES = { data: heroData({ mtm: -4791.5, realised: 6090.5, unrealised: -10882 }, threeMachines, fleetLine), [IDX]: idxAnswer };
+  const p = fresh("/fleet");
+  await until(() => hero(p.el), "the top section");
+  const fig = p.el.querySelector('[data-testid="fleet-hero-figure"]').textContent;
+  ok(fig === "−₹4,792", `big number ${fig}`);
+  ok(hero(p.el).textContent.includes("Fleet MTM today · all 3 machines"), "the label does not say how many machines");
+  ok(part(p.el, "closed") === "Closed▲₹6,090" && part(p.el, "open") === "Open▼₹10,882" && part(p.el, "high") === "From high▼₹7,290",
+    `split ${part(p.el, "closed")} | ${part(p.el, "open")} | ${part(p.el, "high")}`);
+  const strip = norm(p.el.querySelector('[data-testid="fleet-hero-strip"]').textContent);
+  ok(strip === "Booked after charges−₹16,422closed tradesOpen legs10risk to stops +₹6,458Machines online3 / 3all reportingAlerts to acknowledge0none",
+    `strip ${strip}`);
+  ok(!p.el.textContent.includes("Fleet MTM today · LIVE"), "the old boxes are still drawn");
+  ok(p.el.querySelector('[data-testid="calm-chart"] path[data-line="fleet"]'), "the fleet's line is not on the chart");
+  p.unmount();
+  // an older portal: no realised / unrealised in the totals; and a fleet at its high
+  ROUTES = { data: heroData({ mtm: 2499 }, threeMachines.slice(0, 1), [[600, 1000.5], [601, 2499]]), [IDX]: idxAnswer };
+  const q = fresh("/fleet");
+  await until(() => hero(q.el), "the top section");
+  ok(part(q.el, "closed") === null && part(q.el, "open") === null && part(q.el, "high") === "At today's high",
+    `older portal: ${part(q.el, "closed")} | ${part(q.el, "open")} | ${part(q.el, "high")}`);
+  ok(hero(q.el).textContent.includes("Fleet MTM today · 1 machine"), "one machine is not named as one");
+  q.unmount();
+});
+
+await tc("TC-FLEETAPP-0046", "Machines on the chart: with two or more machines there is a chip per machine, none picked at first (the chart "
+  + "shows the fleet's line only); picking one adds its own line with its name at the line's end (plain text), picking a second adds "
+  + "that too, picking again takes it off; the pick is remembered; a machine with no line today cannot be picked; with one machine "
+  + "there is nothing to pick", async () => {
+  localStorage.clear();
+  ROUTES = { data: heroData({ mtm: -4791.5, realised: 6090.5, unrealised: -10882 }, threeMachines, fleetLine), [IDX]: idxAnswer };
+  const p = fresh("/fleet");
+  await until(() => p.el.querySelector('[data-testid="fleet-hero-machines"]'), "the machine chips");
+  const chips = () => [...p.el.querySelectorAll('[data-testid="fleet-hero-machines"] button')];
+  const chip = (key) => chips().find((b) => b.getAttribute("data-machine") === key);
+  const ends = () => [...p.el.querySelectorAll("[data-chart-end-label]")].map((e) => `${e.getAttribute("data-chart-end-label")}=${e.textContent}`).sort();
+  ok(chips().map((b) => b.getAttribute("data-machine")).join("|") === "K-2|K-3|K/1 ?", `chips, by name: ${chips().map((b) => b.getAttribute("data-machine"))}`);
+  ok(chips().every((b) => b.getAttribute("aria-pressed") === "false") && ends().length === 0, "a machine is on the chart before anyone picked it");
+  ok(chip("K-3").disabled && !chip("K-2").disabled, "a machine with no line today can be picked");
+  ok(norm(chip("K/1 ?").textContent) === "Ravi <b>−₹2,000" && !chip("K/1 ?").querySelector("b b"), `chip ${chip("K/1 ?").textContent}`);
+  click(chip("K/1 ?"));
+  await until(() => ends().length === 2, "the machine's line and the fleet's, each named");
+  ok(ends().join("|") === "fleet=Fleet|m:K/1 ?=Ravi <b>" && chip("K/1 ?").getAttribute("aria-pressed") === "true", `after one pick: ${ends()}`);
+  click(chip("K-2"));
+  await until(() => ends().length === 3, "two machines and the fleet");
+  ok(localStorage.getItem("scalp.fleet.chartMachines") === JSON.stringify(["K/1 ?", "K-2"]), `kept: ${localStorage.getItem("scalp.fleet.chartMachines")}`);
+  ok(p.el.querySelectorAll('[data-testid="calm-chart"] svg path').length === 4, "fleet + two machines + NIFTY should be four lines");
+  p.unmount();
+  const q = fresh("/fleet");                                    // the pick is still there on the next visit
+  await until(() => q.el.querySelectorAll("[data-chart-end-label]").length === 3, "the remembered pick");
+  const qchip = (key) => [...q.el.querySelectorAll('[data-testid="fleet-hero-machines"] button')].find((b) => b.getAttribute("data-machine") === key);
+  click(qchip("K/1 ?"));
+  await until(() => q.el.querySelectorAll("[data-chart-end-label]").length === 2, "one machine taken off");
+  click(qchip("K-2"));
+  await until(() => q.el.querySelectorAll("[data-chart-end-label]").length === 0, "back to the fleet's line only");
+  ok(localStorage.getItem("scalp.fleet.chartMachines") === "[]", `kept: ${localStorage.getItem("scalp.fleet.chartMachines")}`);
+  q.unmount();
+  localStorage.setItem("scalp.fleet.chartMachines", JSON.stringify(["K/1 ?"]));
+  ROUTES = { data: heroData({ mtm: -2000 }, threeMachines.slice(0, 1), threeMachines[0].series), [IDX]: idxAnswer };
+  const one = fresh("/fleet");
+  await until(() => hero(one.el), "the top section");
+  ok(!one.el.querySelector('[data-testid="fleet-hero-machines"]') && one.el.querySelectorAll("[data-chart-end-label]").length === 0
+    && one.el.querySelector('path[data-line="fleet"]'), "one machine: its line is the fleet's, so no chips and one line");
+  one.unmount();
+});
+
+await tc("TC-FLEETAPP-0047", "NIFTY and BANKNIFTY on the Fleet page: the tickers (price, % from yesterday's close) come from the app's own "
+  + "backend, NIFTY is drawn dashed behind the fleet's line at first, a ticker adds or removes its index, the choice is kept apart "
+  + "from the Dashboard's; with no index prices the page still draws the fleet", async () => {
+  localStorage.clear();
+  localStorage.setItem("scalp.dashboard.indexOverlay", JSON.stringify(["BANKNIFTY"]));   // the Dashboard's own choice
+  ROUTES = { data: heroData({ mtm: -4791.5, realised: 6090.5, unrealised: -10882 }, threeMachines, fleetLine), [IDX]: idxAnswer };
+  const p = fresh("/fleet");
+  await until(() => p.el.querySelector('[data-testid="calm-index-chips"] [data-index="NIFTY"]'), "the tickers");
+  ok(CALLS.some((c) => c.rel === IDX && c.method === "GET"), "the index line was not asked from the app's backend");
+  const tick = (k) => p.el.querySelector(`[data-testid="calm-index-chips"] [data-index="${k}"]`);
+  ok(norm(tick("NIFTY").textContent) === "NIFTY25,744.50+0.33%" && norm(tick("BANKNIFTY").textContent) === "BANKNIFTY63,816.10+0.37%",
+    `tickers ${tick("NIFTY").textContent} | ${tick("BANKNIFTY").textContent}`);
+  await until(() => p.el.querySelector('path[data-overlay="NIFTY"]'), "NIFTY on the chart");
+  ok(!p.el.querySelector('path[data-overlay="BANKNIFTY"]') && tick("NIFTY").getAttribute("aria-pressed") === "true", "BANKNIFTY drawn before it was picked");
+  click(tick("BANKNIFTY"));
+  await until(() => p.el.querySelector('path[data-overlay="BANKNIFTY"]'), "BANKNIFTY on the chart");
+  click(tick("NIFTY"));
+  await until(() => !p.el.querySelector('path[data-overlay="NIFTY"]'), "NIFTY off the chart");
+  ok(localStorage.getItem("scalp.fleet.indexOverlay") === JSON.stringify(["BANKNIFTY"])
+    && localStorage.getItem("scalp.dashboard.indexOverlay") === JSON.stringify(["BANKNIFTY"]), "the two pages share one choice");
+  p.unmount();
+  localStorage.clear();
+  ROUTES = { data: heroData({ mtm: -4791.5 }, threeMachines, fleetLine), [IDX]: { ok: false } };
+  const q = fresh("/fleet");
+  await until(() => q.el.querySelector('path[data-line="fleet"]'), "the fleet's line");
+  await sleep(60);
+  ok(!q.el.querySelector('[data-testid="calm-index-chips"] [data-index]') && !q.el.querySelector("path[data-overlay]")
+    && q.el.querySelector('[data-testid="fleet-hero-figure"]').textContent === "−₹4,792", "no index prices broke the top section");
+  q.unmount();
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

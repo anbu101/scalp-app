@@ -14,7 +14,9 @@ const pctTxt = (v) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}%`;
 const px = (v) => v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function CalmChart({ lines, overlays = [], nowMin, height = 220, compact = false }) {
-  // lines: [{ key, label, path: [[min, v], …], color, dash, primary }]
+  // lines: [{ key, label, path: [[min, v], …], color, dash, primary, labelColor }]
+  // ── FLEET_HERO_20261218 ── labelColor (optional): a second line's end label in that colour instead of grey
+  // (the Fleet page draws several machines; the Dashboard passes none, so nothing changes there)
   // overlays: [{ key, label, color, prev, path: [[min, price], …] }]
   const box = useRef(null);
   const [hover, setHover] = useState(null);
@@ -92,7 +94,7 @@ export default function CalmChart({ lines, overlays = [], nowMin, height = 220, 
               <span key={l.key}>
                 <span aria-hidden="true" style={{ position: "absolute", left: `calc(${left}% - 5px)`, top: `calc(${top}% - 5px)`, width: 10, height: 10, borderRadius: 5,
                   background: l.primary ? l.color : C.page, border: l.primary ? 0 : `2px solid ${l.color}`, boxSizing: "border-box" }} />
-                {both && <span data-chart-end-label={l.key} style={{ position: "absolute", right: compact ? 0 : SP.lg, top: `calc(${top}% ${lblTop})`, ...T.meta, color: l.primary ? l.color : C.muted }}>{l.label}</span>}
+                {both && <span data-chart-end-label={l.key} style={{ position: "absolute", right: compact ? 0 : SP.lg, top: `calc(${top}% ${lblTop})`, ...T.meta, color: l.primary ? l.color : (l.labelColor || C.muted) }}>{l.label}</span>}
               </span>
             );
           })}

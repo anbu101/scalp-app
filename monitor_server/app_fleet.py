@@ -12,6 +12,9 @@ works once, same audit), keeps the session token on its own backend and sends it
 facts() reads the same inputs as pages.fleet_page and uses its helpers (status, _machine_facts, booked_net,
 out_of_date, _fleet_series), so the app and the website show the same numbers (TC-MONSRV-0150 compares them).
 Plain values only: no HTML; the app escapes every text it shows.
+── FLEET_HERO_20261218 ── (TD-294) totals.realised / totals.unrealised: the fleet's closed and open P&L, for the
+"Closed / Open" line under the app's big number. Sent only when the two add up to totals.mtm (every machine sent
+both); otherwise None, and the app leaves that line out rather than show parts that do not make the whole.
 
 ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) the website's other reading pages, as data, same inputs and filters:
   GET  /api/v1/app/machine/{key}            → machine()   (pages.machine_page)
@@ -100,6 +103,7 @@ def facts(user: Dict[str, Any], devs, snaps, unacked, now: float, today: str, at
     series = series or {}
     labels = {d["key"]: d["label"] for d in devs}
     total_mtm = total_booked = total_risk = 0.0
+    total_real = total_unreal = 0.0   # ── FLEET_HERO_20261218 ──
     total_open = online = n_old = 0
     risk_known = False
     offline_names: List[str] = []
@@ -118,6 +122,8 @@ def facts(user: Dict[str, Any], devs, snaps, unacked, now: float, today: str, at
             offline_names.append(d["label"])
         total_mtm += float(tot.get("gross") or 0)
         total_booked += pages.booked_net(tot) or 0.0 if tot else 0.0
+        total_real += _num(tot.get("realised")) or 0.0       # ── FLEET_HERO_20261218 ──
+        total_unreal += _num(tot.get("unrealised")) or 0.0
         total_open += int(tot.get("open_legs") or 0)
         if tot.get("stops_known"):
             risk_known = True
@@ -173,6 +179,7 @@ def facts(user: Dict[str, Any], devs, snaps, unacked, now: float, today: str, at
     feed_rows = [{"ts": r["ts"], "icon": pages._ev_icon(r), "kind": r.get("kind"), "key": r["device_key"],
                   "machine": labels.get(r["device_key"], str(r["device_key"])[:8]), "text": str(r.get("summary") or "")}
                  for r in feed]
+    split_ok = abs(total_real + total_unreal - total_mtm) < 0.01   # ── FLEET_HERO_20261218 ── the parts make the whole
     return {
         "ok": True,
         "user": {"username": user.get("username"), "role": user.get("role")},
@@ -180,6 +187,8 @@ def facts(user: Dict[str, Any], devs, snaps, unacked, now: float, today: str, at
         "totals": {
             "mtm": _num(total_mtm), "booked": _num(total_booked), "open_legs": total_open,   # ── FLEET_APP_VIEWS_20261216 ── unrounded (DEF-192)
             "risk_to_stops": _num(total_risk) if risk_known and total_open else None,
+            "realised": _num(total_real) if split_ok else None,       # ── FLEET_HERO_20261218 ── closed / open,
+            "unrealised": _num(total_unreal) if split_ok else None,   # unrounded as the rest (DEF-192)
             "online": online, "machines": len(devs), "out_of_date": n_old, "not_reporting": offline_names,
             "unacked": un_total, "oldest_unacked": min((a["ts"] for a in attention), default=None),
         },

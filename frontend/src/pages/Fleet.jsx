@@ -11,6 +11,9 @@
  * Shows: fleet MTM today with its line, booked after charges, open legs, machines online, alerts to acknowledge;
  * Needs attention; one card per machine (status, version, Kite, alerts, MTM, booked, its strategies); fleet by
  * strategy; the live feed.
+ * ── FLEET_HERO_20261218 ── (TD-294) the top is pages/FleetHero.jsx now: the app Dashboard's hero for the fleet (big MTM,
+ * Closed / Open / From high, NIFTY / BANKNIFTY, the fleet's line with the index, machines added to the chart on
+ * request) and the four other figures in a strip under it. The five boxes are gone.
  * ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) and, in the app too, the website's Machine page (a card's Details),
  * Alerts (with Acknowledge), Trades (with the CSV) and Timeline: pages/FleetViews.jsx, picked by ?v= in the address
  * (#/fleet?v=alerts&device=…, the website's own filter names), so Back works. Support stays on the website (↗).
@@ -25,11 +28,12 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { colors, spacing, typography, alpha, pnlColor } from "../tokens";
-import { inr, hm, hms, ago, api, useFleetData, box, small, mono, linkBtn, tag, h4, Spark, Kpi, KiteTag, STATUS_COLOR,
+import { inr, hm, hms, ago, api, useFleetData, box, small, mono, linkBtn, tag, h4, Spark, KiteTag, STATUS_COLOR,
   Frame, Waiting } from "./fleetKit";
 import { MachineView, AlertsView, TradesView, TimelineView } from "./FleetViews";
 import { DayView, HealthView } from "./FleetDay";   // ── FLEET_APP_DAY_20261216 ── (TD-263 part 2)
 import { SupportView } from "./FleetSupport";     // ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3)
+import FleetHero from "./FleetHero";              // ── FLEET_HERO_20261218 ── (TD-294) the dashboard's top
 
 const POLL_MS = 5000;          // the machines report every 5 s in market hours; the backend keeps one answer 4 s
 
@@ -165,19 +169,7 @@ function DashboardView({ ctx }) {   // ── FLEET_APP_VIEWS_20261216 ── wa
         background: colors.warningBg, color: colors.warning }} data-testid="fleet-stale">
         {error} Showing the numbers from {hms(view.fetched_at)} IST.</div>}
 
-      <div style={{ display: "grid", gap: spacing.md, gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(6, minmax(0, 1fr))" }}>
-        <Kpi wide label="Fleet MTM today · LIVE" value={inr(t.mtm)} valueColor={pnlColor(t.mtm)} sub="realised + open, before charges">
-          {!isMobile && <Spark points={d.fleet_series} width={170} height={46} />}
-        </Kpi>
-        <Kpi label="Booked after charges" value={inr(t.booked)} valueColor={pnlColor(t.booked)} sub="closed trades" />
-        <Kpi label="Open legs" value={String(t.open_legs ?? 0)}
-          sub={t.risk_to_stops !== null && t.risk_to_stops !== undefined ? `risk to stops ${inr(t.risk_to_stops)}` : "across the fleet"} />
-        <Kpi label="Machines online" value={`${t.online ?? 0} / ${t.machines ?? 0}`} sub={onlineSub}
-          valueColor={t.online < t.machines ? colors.warning : undefined} />
-        <Kpi label="Alerts to acknowledge" value={String(t.unacked ?? 0)} valueColor={t.unacked ? colors.danger : undefined}
-          sub={t.oldest_unacked ? `oldest ${hm(t.oldest_unacked)}` : "none"}
-          onClick={() => go("alerts", { unacked: "1", days: "7" })} />
-      </div>
+      <FleetHero d={d} isMobile={isMobile} go={go} onlineSub={onlineSub} />   {/* ── FLEET_HERO_20261218 ── (TD-294) */}
 
       {att.length > 0 && (
         <div style={{ ...box, marginTop: spacing.md, borderColor: alpha(colors.danger, 40) }} data-testid="fleet-attention">

@@ -196,6 +196,14 @@ check("TC-MONSRV-0153 the fleet line keeps its minutes: each machine is carried 
       and next(m for m in f2["machines"] if m["key"] == "KEY-RAVI")["series"] == [[600, 100.0], [601, 200.0]],
       (f2["fleet_series"],))
 
+# ── FLEET_HERO_20261218 ── (TD-294) closed / open for the app's big number
+check("TC-MONSRV-0182 the fleet's closed and open P&L go to the app when they add up to the fleet MTM "
+      "(closed +600 and open +500 make +1,100; a machine that sends no open figure and has no open legs counts as 0); "
+      "when a machine sends only its MTM they are left out (None), never a pair that does not make the whole",
+      (t["realised"], t["unrealised"]) == (600, 500) and t["realised"] + t["unrealised"] == t["mtm"]
+      and f2["totals"]["mtm"] == 1200 and f2["totals"]["realised"] is None and f2["totals"]["unrealised"] is None,
+      (t, f2["totals"]))
+
 out = api.post("/api/v1/app/logout", headers=H)
 after = api.get("/api/v1/app/fleet", headers=H)
 v_tok = login("friend", "viewer-pass-123", auth.totp_at(sec_v, step)).json().get("token", "")
