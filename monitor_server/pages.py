@@ -359,6 +359,40 @@ def _ver(text: str) -> str:
 
 CSS += "".join(f".sr[data-sid={sid}]{{--ac:{ac}}}" for sid, ac in support_schema.ACCENT.items())   # SUPPORT_ONE2ONE_20261215 (DEF-172): the rail accents as stylesheet rules; an inline style="--ac:" is blocked by the CSP (style-src self)
 CSS += ".eqc{width:100%;height:auto;display:block}"   # ── FLEET_DAY_ANALYTICS_20261215 ── the Day summary equity curve
+# ── FLEET_WEB_HERO_20261218 ── (TD-296) the Fleet page's top (hero_html): figures left, chart right, the strip under them.
+# A part of a row carries a left divider; the row is pulled left by one divider and the box clips it, so the part that
+# starts a line shows none (as the app). The chart is drawn twice, wide and narrow, so its words stay readable on a phone.
+CSS += """
+.wh{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px 12px}
+.wh-top{display:flex;flex-wrap:wrap;gap:16px 26px;align-items:stretch}
+.wh-l{flex:0 1 auto;max-width:500px;min-width:0;display:flex;flex-direction:column;gap:12px}
+.wh-r{flex:999 1 480px;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;gap:8px}
+.wh-lab{display:flex;gap:8px;align-items:center;color:var(--dim);font-size:12.5px}
+.wh-live{border:1px solid var(--fg);color:var(--fg);border-radius:4px;padding:0 5px;font:700 10.5px var(--disp);letter-spacing:.08em}
+.wh-big{font-size:68px;line-height:1;font-weight:750;letter-spacing:-2px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.wh-split{overflow:hidden}.wh-split>div{display:flex;flex-wrap:wrap;align-items:baseline;row-gap:4px;margin-left:-13px;font-size:17px;line-height:25px}
+.wh-split .p{display:inline-flex;gap:5px;align-items:baseline;white-space:nowrap;margin-left:6px;padding-left:6px;border-left:1px solid var(--line)}
+.wh-split small{font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);font-weight:600}
+.wh-split i{font-style:normal;font-size:13px}.wh-split b{font-weight:700;font-variant-numeric:tabular-nums}
+.wh-split .g{color:var(--dim)}.wh-split .g2{color:var(--mut)}
+.wh-ticks,.wh-ms{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.wh-ms{justify-content:flex-end}
+.wh-t,.wh-m{display:inline-flex;gap:8px;align-items:center;border:1px solid var(--line2);border-radius:4px;padding:6px 11px;
+background:var(--panel2);color:var(--fg);font-size:13px;white-space:nowrap}
+.wh-t:hover,.wh-m:hover{text-decoration:none;border-color:var(--acc)}
+.wh-t.on,.wh-m.on{background:var(--panel3);border-color:var(--mag);box-shadow:inset 0 -2px 0 var(--mag)}
+.wh-m.off{opacity:.45;cursor:default}.wh-t b,.wh-m b{font-weight:650}.wh-t .n,.wh-m .n{font-variant-numeric:tabular-nums}
+.wh-add{color:var(--dim);font-size:12px}
+.wh-c{width:100%;height:auto;display:block;overflow:visible}.wh-c.nar{display:none}
+.wh-empty{border:1px dashed var(--line);border-radius:10px;color:var(--dim);padding:60px 14px;text-align:center}
+.wh-note{color:var(--dim);font-size:12px}
+.wh-strip{overflow:hidden;border-top:1px solid var(--line);margin-top:14px}
+.wh-strip>div{display:flex;flex-wrap:wrap;row-gap:12px;padding-top:12px;margin-left:-19px}
+.ws{flex:1 1 180px;min-width:0;padding:0 18px;border-left:1px solid var(--line);color:var(--fg)}a.ws:hover{text-decoration:none}
+.ws small{display:block;color:var(--cyan);font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+.ws .v{font-size:22px;font-weight:750;margin-top:2px;white-space:nowrap;font-variant-numeric:tabular-nums}.ws .s{color:var(--dim);font-size:11.5px}
+@media (max-width:700px){.wh{padding:12px}.wh-big{font-size:44px;letter-spacing:-1px}.wh-c.wide{display:none}.wh-c.nar{display:block}
+.wh-ms{justify-content:flex-start}.wh-note{display:none}.ws{flex:1 1 40%}.ws .v{font-size:19px}}
+"""
 CSS += sounds.WEB_CSS       # ── FLEET_SOUNDS_20261217 ── (TD-265) the ♪ button, its panel and what it played
 APP_JS += sounds.web_js()   # ── FLEET_SOUNDS_20261217 ── the player (added after APP_JS's %-formatting)
 CSS_VER = _ver(CSS)
@@ -490,6 +524,12 @@ def _series(points: Iterable[tuple]) -> List[float]:
 
 def _fleet_series(series: Dict[str, List[tuple]], keys: Iterable[str]) -> List[float]:
     """Sum of the machines' per-minute MTM, each carried forward from its last point."""
+    return [v for _, v in _fleet_path(series, keys)]   # ── FLEET_WEB_HERO_20261218 ── the same sum, with its minutes
+
+
+def _fleet_path(series: Dict[str, List[tuple]], keys: Iterable[str]) -> List[tuple]:
+    """── FLEET_WEB_HERO_20261218 ── [(minute, fleet MTM)]: the machines' per-minute MTM added up, each carried forward
+    from its last point."""
     keys = [k for k in keys if series.get(k)]
     minutes = sorted({m for k in keys for m, _ in series[k]})
     last = {k: 0.0 for k in keys}
@@ -499,7 +539,7 @@ def _fleet_series(series: Dict[str, List[tuple]], keys: Iterable[str]) -> List[f
         for k in keys:
             if m in by[k]:
                 last[k] = by[k][m]
-        out.append(sum(last.values()))
+        out.append((m, sum(last.values())))
     return out
 
 
@@ -555,13 +595,252 @@ def kite_attention_due(data, now: float) -> bool:
     return d.weekday() < 5 if td is None else bool(td)
 
 
+# ── FLEET_WEB_HERO_20261218 ── (TD-296) the Fleet page's top, as the app's (TD-294, option A): the fleet MTM as the big
+# number, Closed / Open / From high, the NIFTY / BANKNIFTY tickers, the day's chart (the app's CalmChart, drawn here as
+# SVG: the page allows no inline script or style), machines added to the chart on request, and the four other figures
+# in a strip. The chart's choices live in the page address (m = a machine, ix = the index lines), so the live refresh,
+# which asks for the same address, keeps them; nothing is kept in the browser.
+HERO_OPEN, HERO_CLOSE = 555, 930                                   # 09:15 … 15:30 IST
+INDEX_COLOR = {"NIFTY": "#5FA8D3", "BANKNIFTY": "#D9A441"}         # the app's (CalmHero INDEX_COLOR)
+MACHINE_COLORS = ("#9B8AFB", "#2DD4BF", "#FB923C", "#94A3B8", "#F472B6")   # the app's (FleetHero MACHINE_COLORS)
+C_UP, C_DOWN, C_LINE, C_MUTED, C_PANEL = "#39ff8c", "#ff4d6d", "#3b2a6e", "#a493d6", "#160c3a"
+
+
+def _px(v: Any) -> str:
+    """An index price as the app's ticker prints it: Indian grouping, two decimals (25,744.68)."""
+    x = round(float(v), 2)
+    whole, frac = f"{abs(x):.2f}".split(".")
+    return ("−" if x < 0 else "") + inr(int(whole), False).replace("₹", "") + "." + frac
+
+
+def _pct(v: float) -> str:
+    return f'{"+" if v >= 0 else "−"}{abs(v):.2f}%'
+
+
+def _hm_min(m: int) -> str:
+    return f"{int(m) // 60:02d}:{int(m) % 60:02d}"
+
+
+def hero_picks(m_values: Optional[Iterable[str]], ix_value: Optional[str], devs) -> Dict[str, List[str]]:
+    """What the chart shows, from the page address: m = a machine's own line (repeatable; only a machine in the fleet
+    counts), ix = the index lines, comma-separated ("none" = no index line). Nothing given = no machine and NIFTY,
+    as the app starts."""
+    keys = {d["key"] for d in devs}
+    m: List[str] = []
+    for k in m_values or []:
+        if k in keys and k not in m:
+            m.append(k)
+    if ix_value is None:
+        ix = ["NIFTY"]
+    else:
+        want = {p.strip().upper() for p in str(ix_value).split(",")}
+        ix = [x for x in INDEX_COLOR if x in want]
+    return {"m": m[:20], "ix": ix}
+
+
+def _picks_href(m: List[str], ix: List[str]) -> str:
+    q = [("m", k) for k in m]
+    if ix != ["NIFTY"]:
+        q.append(("ix", ",".join(ix) or "none"))
+    return "/?" + urlencode(q) if q else "/"
+
+
+def _toggled(items: List[str], item: str, order: List[str]) -> List[str]:
+    on = set(items) ^ {item}
+    return [x for x in order if x in on]
+
+
+def _swatch(color: str, dash: bool = False) -> str:
+    da = ' stroke-dasharray="4 3"' if dash else ""
+    return (f'<svg width="16" height="4" viewBox="0 0 16 4" aria-hidden="true"><line x1="0" x2="16" y1="2" y2="2" '
+            f'stroke="{color}" stroke-width="2.5"{da}/></svg>')
+
+
+def hero_chart(lines, overlays, now_min: int, w: int = 1000, h: int = 240, compact: bool = False, cls: str = "wide") -> str:
+    """The app's CalmChart as one SVG: the day from 09:15 to now (a young session is not a short line in an empty box);
+    the fleet's line solid in its sign colour, a picked machine's thinner in its own colour; an index dashed, as % from
+    yesterday's close on its own scale on the right; a dot at each line's end and, with more than one line, its name
+    there (the highest above its dot, the rest stacked below). "" when there is nothing to draw."""
+    drawn = [ln for ln in lines if ln.get("path")]
+    ovs = [dict(o, pct=[(m, (p - o["prev"]) / o["prev"] * 100) for m, p in o["path"]])
+           for o in overlays if o.get("prev") and len(o.get("path") or []) > 1]
+    if not drawn and not ovs:
+        return ""
+    x0, last = HERO_OPEN, HERO_OPEN
+    for p in [ln["path"] for ln in drawn] + [o["path"] for o in ovs]:
+        last = max(last, p[-1][0])
+    x1 = min(HERO_CLOSE, max(last, min(now_min, HERO_CLOSE), HERO_OPEN + 15))
+    vals = [v for ln in drawn for _, v in ln["path"]] + [0.0]
+    a, b = min(vals), max(vals)
+    pad = (b - a or 1000) * 0.1
+    lo, hi = a - pad, b + pad
+    pv = [v for o in ovs for _, v in o["pct"]] + [0.0]
+    pa, pb = min(pv), max(pv)
+    ppad = max(0.05, (pb - pa) * 0.12)
+    plo, phi = pa - ppad, pb + ppad
+    right = (44 if compact else 54) if ovs else 0
+    pw, axis, fs = w - right, 24, 11 if compact else 12
+
+    def X(m):
+        return (m - x0) / max(1, x1 - x0) * pw
+
+    def Y(v):
+        return 6 + (h - 12) * (hi - v) / ((hi - lo) or 1)
+
+    def YP(v):
+        return 6 + (h - 12) * (phi - v) / ((phi - plo) or 1)
+
+    def d(path, y=Y):
+        pts = [(m, v) for m, v in path if x0 <= m <= x1]
+        return " ".join(f'{"L" if i else "M"}{X(m):.1f},{y(v):.1f}' for i, (m, v) in enumerate(pts))
+
+    aria = ", ".join([f'{ln["label"]} {inr(ln["path"][-1][1])}' for ln in drawn]
+                     + [f'{o["label"]} {_pct(o["pct"][-1][1])} from yesterday\'s close' for o in ovs])
+    out = [f'<svg class="wh-c {cls}" viewBox="0 0 {w} {h + axis}" role="img" data-chart="{cls}" '
+           f'aria-label="{e(f"MTM today, {_hm_min(x0)} to {_hm_min(x1)}: {aria}")}">']
+    if drawn:
+        out.append(f'<line x1="0" x2="{pw}" y1="{Y(0):.1f}" y2="{Y(0):.1f}" stroke="{C_LINE}" stroke-width="1"/>')
+    for o in ovs:
+        out.append(f'<path data-overlay="{e(o["key"])}" d="{d(o["pct"], YP)}" fill="none" stroke="{o["color"]}" '
+                   'stroke-width="1.5" stroke-dasharray="5 4" stroke-opacity="0.9"/>')
+    for ln in drawn:
+        if not ln.get("primary"):
+            out.append(f'<path data-line="{e(ln["key"])}" d="{d(ln["path"])}" fill="none" stroke="{ln["color"]}" '
+                       'stroke-width="1.75" stroke-linejoin="round"/>')
+    for ln in drawn:
+        if ln.get("primary"):
+            out.append(f'<path data-line="{e(ln["key"])}" d="{d(ln["path"])}" fill="none" stroke="{ln["color"]}" '
+                       'stroke-width="2.5" stroke-linejoin="round"/>')
+    order = sorted(drawn, key=lambda ln: (Y(ln["path"][-1][1]), 0 if ln.get("primary") else 1))
+    for rank, ln in enumerate(order):
+        m, v = ln["path"][-1]
+        cx, cy = X(min(m, x1)), Y(v)
+        if ln.get("primary"):
+            out.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4.5" fill="{ln["color"]}"/>')
+        else:
+            out.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4" fill="{C_PANEL}" stroke="{ln["color"]}" stroke-width="2"/>')
+        if len(drawn) > 1:
+            ly = max(fs, min(h - 2, cy - 10 if rank == 0 else cy + 18 + (rank - 1) * 15))
+            col = ln["color"] if ln.get("primary") else ln.get("label_color", C_MUTED)
+            out.append(f'<text data-end-label="{e(ln["key"])}" x="{pw - 14}" y="{ly:.1f}" text-anchor="end" fill="{col}" '
+                       f'font-size="{fs}">{e(ln["label"])}</text>')
+    if ovs:   # top of the scale, 0 % (yesterday's close), the bottom when the index is below it: never two labels on one another
+        rng = phi - plo
+        top, bot = phi - rng * 0.06, plo + rng * 0.06
+        ticks = [top]
+        if plo < 0 < phi and abs(top) > rng * 0.15:
+            ticks.append(0.0)
+        if bot < -0.05 and abs(bot) > rng * 0.15 and abs(bot - top) > rng * 0.15:
+            ticks.append(bot)
+        for v in ticks:
+            t = "0%" if abs(v) < 0.005 else re.sub(r"(\.\d)\d%", r"\1%", _pct(v))
+            out.append(f'<text x="{w - 2}" y="{YP(v) + 4:.1f}" text-anchor="end" fill="{ovs[0]["color"]}" font-size="{fs - 1}">{t}</text>')
+    tks = [x0, round(x0 + (x1 - x0) / 3), round(x0 + 2 * (x1 - x0) / 3), x1]
+    for i, m in enumerate(tks):
+        txt = (_hm_min(HERO_CLOSE) if m >= HERO_CLOSE else f"Now {_hm_min(m)}") if i == 3 else _hm_min(m)
+        anchor = "start" if i == 0 else "end" if i == 3 else "middle"
+        out.append(f'<text x="{X(m):.1f}" y="{h + axis - 6}" text-anchor="{anchor}" fill="{C_MUTED}" font-size="{fs}">{txt}</text>')
+    return "".join(out) + "</svg>"
+
+
+def hero_html(devs, series, indices, picks, now: float, mtm: float, real: Optional[float], unreal: Optional[float],
+              mach_mtm: Dict[str, Any], strip: str) -> str:
+    """The Fleet page's top (see HERO_OPEN): left the figures and tickers, right the machine chips and the chart, the
+    strip under both. `real` / `unreal` = the fleet's closed and open P&L, None when they do not add up to `mtm`."""
+    picks = picks or {"m": [], "ix": ["NIFTY"]}
+    indices = indices or {}
+    dt_now = datetime.fromtimestamp(float(now), IST)
+    now_min = dt_now.hour * 60 + dt_now.minute
+    machines = sorted(devs, key=lambda d: (str(d.get("label") or "").lower(), str(d["key"])))
+    order = [d["key"] for d in machines]
+    color = {k: MACHINE_COLORS[i % len(MACHINE_COLORS)] for i, k in enumerate(order)}
+    can_pick = len(machines) > 1   # with one machine its line is the fleet's
+    fpath = _fleet_path(series, order)
+    lines = [{"key": "fleet", "label": "Fleet", "path": fpath, "color": C_DOWN if round(mtm) < 0 else C_UP, "primary": True}]
+    for k in picks["m"]:
+        if can_pick and len(series.get(k) or []) > 1:
+            lab = next(d["label"] for d in machines if d["key"] == k)
+            lines.append({"key": "m:" + k, "label": lab, "path": list(series[k]), "color": color[k], "label_color": color[k]})
+    ovs = [{"key": n, "label": n, "color": INDEX_COLOR[n], "prev": indices[n].get("prev_close"), "path": indices[n].get("path") or []}
+           for n in picks["ix"] if n in indices]
+
+    n = len(devs)
+    label = "Fleet MTM today · " + ("no machine yet" if not n else "1 machine" if n == 1 else f"all {n} machines")
+    parts = []
+    if real is not None and round(real):
+        parts.append(("closed", "Closed", "pos" if real > 0 else "neg", "▲" if real > 0 else "▼", inr(abs(real), False),
+                      f'Closed trades {"made" if real > 0 else "lost"} {inr(abs(real), False)}, before charges'))
+    if unreal is not None and round(unreal):
+        parts.append(("open", "Open", "pos" if unreal > 0 else "neg", "▲" if unreal > 0 else "▼", inr(abs(unreal), False),
+                      f'Open positions are {"up" if unreal > 0 else "down"} {inr(abs(unreal), False)}'))
+    if fpath:
+        off = max([v for _, v in fpath] + [mtm]) - mtm
+        parts.append(("high", "From high", "g", "▼", inr(off, False), f"{inr(off, False)} below today's high") if off > 0.5
+                     else ("high", "At today's high", "g", "", "", "At today's high"))
+    split = ""
+    if parts:
+        split = ('<div class="wh-split"><div data-testid="fleet-hero-split">' + "".join(
+            f'<span class="p" data-part="{pid}" title="{e(tt)}"><small>{k}</small>'
+            + (f'<i class="{c}">{ar}</i><b class="{"g2" if c == "g" else c}">{v}</b>' if v else "") + "</span>"
+            for pid, k, c, ar, v, tt in parts) + "</div></div>")
+    ticks = []
+    for name in INDEX_COLOR:
+        ix = indices.get(name) or {}
+        ltp, prev = ix.get("ltp"), ix.get("prev_close")
+        if not ltp or not prev:
+            continue
+        on = name in picks["ix"]
+        pct = (ltp - prev) / prev * 100
+        ticks.append(f'<a class="wh-t{" on" if on else ""}" data-index="{name}" aria-pressed="{"true" if on else "false"}" '
+                     f'href="{e(_picks_href(picks["m"], _toggled(picks["ix"], name, list(INDEX_COLOR))))}" '
+                     f'title="{"Take" if on else "Put"} {name} {"off" if on else "on"} the chart">{_swatch(INDEX_COLOR[name], True)}'
+                     f'<b>{name}</b><span class="n">{_px(ltp)}</span><span class="n {"pos" if pct >= 0 else "neg"}">{_pct(pct)}</span></a>')
+    chips = ""
+    if can_pick:
+        cs = []
+        for d in machines:
+            k = d["key"]
+            fig = f'<span class="n">{money(mach_mtm[k])}</span>' if mach_mtm.get(k) is not None else ""
+            if len(series.get(k) or []) > 1:
+                on = k in picks["m"]
+                cs.append(f'<a class="wh-m{" on" if on else ""}" data-machine="{e(k)}" aria-pressed="{"true" if on else "false"}" '
+                          f'href="{e(_picks_href(_toggled(picks["m"], k, order), picks["ix"]))}">{_swatch(color[k])}'
+                          f'<b>{e(d["label"])}</b>{fig}</a>')
+            else:
+                cs.append(f'<span class="wh-m off" data-machine="{e(k)}" aria-disabled="true" title="No line for this machine today yet">'
+                          f'{_swatch(color[k])}<b>{e(d["label"])}</b>{fig}</span>')
+        chips = '<div class="wh-ms" data-testid="fleet-hero-machines"><span class="wh-add">Add a machine</span>' + "".join(cs) + "</div>"
+    wide = hero_chart(lines, ovs, now_min, 820, 230, False, "wide")   # drawn at about its own size on a laptop: words stay readable
+    chart = (wide + hero_chart(lines, ovs, now_min, 420, 150, True, "nar")) if wide else \
+        '<div class="wh-empty">The day\'s line starts at the first order.</div>'
+    drawn_ovs = [o["label"] for o in ovs if o["prev"] and len(o["path"]) > 1]
+    note = (f'<div class="wh-note">Dashed: {" and ".join(drawn_ovs)} % from yesterday\'s close, on the right scale.</div>'
+            if drawn_ovs else "")
+    return ('<section class="wh" data-testid="fleet-hero"><div class="wh-top"><div class="wh-l">'
+            f'<div class="wh-lab"><span class="wh-live">LIVE</span>{label}</div>'
+            f'<div class="wh-big" data-testid="fleet-hero-figure">{money(mtm)}</div>{split}'
+            + (f'<div class="wh-ticks">{"".join(ticks)}</div>' if ticks else "")
+            + f'</div><div class="wh-r">{chips}{chart}{note}</div></div>'
+            f'<div class="wh-strip"><div data-testid="fleet-hero-strip">{strip}</div></div></section>')
+
+
+def _ws(label: str, value: str, sub: str = "", href: str = "") -> str:
+    """── FLEET_WEB_HERO_20261218 ── one figure of the strip under the top."""
+    tag = "a" if href else "div"
+    at = f' href="{href}"' if href else ""
+    return (f'<{tag} class="ws"{at}><small>{e(label)}</small>'
+            f'<div class="v">{value}</div>' + (f'<div class="s">{sub}</div>' if sub else "") + f"</{tag}>")
+
+
 def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram",   # ── FLEET_SWITCH_LABEL_20261127 ── channel
                attention=(), series=None, feed=(), partial: bool = False,
-               min_version: Optional[str] = None) -> str:   # ── FLEET_OUTDATED_WIDE_20261130 ──
+               min_version: Optional[str] = None,   # ── FLEET_OUTDATED_WIDE_20261130 ──
+               indices=None, picks=None) -> str:    # ── FLEET_WEB_HERO_20261218 ── index lines; the chart's choices
     """── FLEET_PORTAL_REDESIGN_20261127 ── fleet boxes, Needs attention, machines × strategies, live feed."""
     series = series or {}
     labels = {d["key"]: d["label"] for d in devs}
     total_mtm = total_booked = total_risk = 0.0
+    total_real = total_unreal = 0.0   # ── FLEET_WEB_HERO_20261218 ── Closed / Open
     total_open = online = 0
     risk_known = False
     offline_names, items, mach = [], [], []
@@ -577,6 +856,8 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
         if st_cls in ("bad", "warn", "idle"):
             offline_names.append(d["label"])
         total_mtm += float(tot.get("gross") or 0)   # ── FLEET_MTM_AND_SUMMARY_20261127 ── MTM, as the app's headline
+        total_real += float(tot.get("realised") or 0)     # ── FLEET_WEB_HERO_20261218 ──
+        total_unreal += float(tot.get("unrealised") or 0)
         total_booked += booked_net(tot) or 0.0 if tot else 0.0
         total_open += int(tot.get("open_legs") or 0)
         if tot.get("stops_known"):
@@ -606,21 +887,20 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
     mach.sort(key=lambda m: (not m["problem"], -float(m["tot"].get("gross") or 0), str(m["d"]["label"]).lower()))
     cols = sorted(strat_machines, key=lambda k: (-strat_machines[k], k.lower()))
 
-    # ── boxes
-    fleet_line = _fleet_series(series, [d["key"] for d in devs])
+    # ── the top: the app's hero for the fleet (── FLEET_WEB_HERO_20261218 ──, TD-296; was five boxes)
     un_total = sum(unacked.values())
     oldest = min((a["ts"] for a in attention), default=None)
-    hero = ('<div class="hero">'
-            f'<div class="k big"><div><small>Fleet MTM today · LIVE</small><div class="v">{money(total_mtm)}</div>'
-            f'<div class="s">realised + open, before charges</div></div>{spark(fleet_line, 180, 46, "pos" if total_mtm >= 0 else "neg")}</div>'
-            + _kpi("Booked after charges", money(total_booked), "closed trades")
-            + _kpi("Open legs", str(total_open), f"risk to stops {inr(total_risk)}" if risk_known and total_open else "across the fleet")
-            + _kpi("Machines online", f'{online} <span class="muted">/ {len(devs)}</span>',
+    strip = (_ws("Booked after charges", money(total_booked), "closed trades")
+             + _ws("Open legs", str(total_open), f"risk to stops {inr(total_risk)}" if risk_known and total_open else "across the fleet")
+             + _ws("Machines online", f'{online} <span class="muted">/ {len(devs)}</span>',
                    " · ".join(x for x in (e(", ".join(offline_names[:3]) + (" not reporting" if offline_names else "")) or "all reporting",
                                           f"{n_old} out of date" if n_old else "") if x))   # ── FLEET_OUTDATED_WIDE_20261130 ──
-            + _kpi("Alerts to acknowledge", f'<span class="{"neg" if un_total else ""}">{un_total}</span>',
-                   f"oldest {hm(oldest)}" if oldest else "none")
-            + '</div>')
+             + _ws("Alerts to acknowledge", f'<span class="{"neg" if un_total else ""}">{un_total}</span>',
+                   f"oldest {hm(oldest)}" if oldest else "none", "/alerts?unacked=1&amp;days=7"))
+    split_ok = abs(total_real + total_unreal - total_mtm) < 0.01   # the parts make the whole, or they are left out
+    hero = hero_html(devs, series, indices, picks, now, total_mtm, total_real if split_ok else None,
+                     total_unreal if split_ok else None,
+                     {m["d"]["key"]: (m["tot"].get("gross") if m["tot"] else None) for m in mach}, strip)
 
     # ── needs attention
     rows_att = []

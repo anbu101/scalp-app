@@ -494,11 +494,15 @@ def fleet(request: Request):
     now = time.time()
     today = pages.now_ist_day(now)
     attention = store.alerts(None, True, now - 7 * 86400, limit=50)   # ── FLEET_PORTAL_REDESIGN_20261127 ── unacked, newest first
-    return pages.fleet_page(u, store.devices(), store.snapshots(), store.unacked_counts(now - 7 * 86400),
+    devs = store.devices()
+    # ── FLEET_WEB_HERO_20261218 ── (TD-296) the chart's choices from the address; the index lines from the machines' reports
+    picks = pages.hero_picks(request.query_params.getlist("m"), request.query_params.get("ix"), devs)
+    return pages.fleet_page(u, devs, store.snapshots(), store.unacked_counts(now - 7 * 86400),
                             now, today, relay.target_label(),
                             attention=attention, series=store.mtm_series(today),
                             feed=store.events(today, None, store.KNOWN_KINDS, limit=12), partial=_partial(request),
-                            min_version=_min_version(now))   # ── FLEET_OUTDATED_WIDE_20261130 ──
+                            min_version=_min_version(now),   # ── FLEET_OUTDATED_WIDE_20261130 ──
+                            indices=store.index_series(today), picks=picks)
 
 
 @app.get("/machine/{key}", response_class=HTMLResponse)   # ── FLEET_PORTAL_REDESIGN_20261127 ── one machine

@@ -109,7 +109,26 @@ CREATE TABLE IF NOT EXISTS ledger (
   device_key TEXT NOT NULL, trade_id TEXT NOT NULL, strategy_id TEXT, entry_ts INTEGER, exit_ts INTEGER,
   entry_day TEXT, exit_day TEXT, data TEXT NOT NULL, updated_at REAL NOT NULL, PRIMARY KEY (device_key, trade_id));
 CREATE INDEX IF NOT EXISTS ledger_entry_day ON ledger (entry_day);
+-- ── FLEET_WEB_HERO_20261218 ── (TD-296) NIFTY / BANKNIFTY, one point a minute, from the machines' snapshots
+CREATE TABLE IF NOT EXISTS index_points (
+  idx TEXT NOT NULL, day TEXT NOT NULL, minute INTEGER NOT NULL, price REAL NOT NULL, prev_close REAL NOT NULL,
+  PRIMARY KEY (idx, day, minute));
 """
+INDEX_NAMES = ("NIFTY", "BANKNIFTY")   # ── FLEET_WEB_HERO_20261218 ──
+INDEX_OPEN_MIN, INDEX_CLOSE_MIN = 555, 930   # 09:15 … 15:30 IST
+
+
+def _index_point(v: Any) -> Optional[tuple]:
+    """── FLEET_WEB_HERO_20261218 ── (price, previous close) from a snapshot's index entry, or None: both numbers, above
+    zero, and the price within 20 % of the previous close (an index never moves that far in a day: anything else is
+    a bad reading, not the market)."""
+    if not isinstance(v, dict):
+        return None
+    ltp, prev = v.get("ltp"), v.get("prev_close")
+    if not all(isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0 and x == x and x != float("inf")
+               for x in (ltp, prev)):
+        return None
+    return (float(ltp), float(prev)) if abs(ltp - prev) <= 0.2 * prev else None
 
 
 def init_db() -> None:
@@ -361,6 +380,18 @@ def store_snapshot(device_key: str, snap: Dict[str, Any], now: float) -> None:
             d = datetime.fromtimestamp(now, IST)
             c.execute("INSERT OR REPLACE INTO mtm_points (device_key, day, minute, gross) VALUES (?,?,?,?)",
                       (device_key, day, d.hour * 60 + d.minute, float(gross)))
+        # ── FLEET_WEB_HERO_20261218 ── the market's minute, from whichever machine reported last in it (09:15–15:30 IST,
+        # today only); an app older than v12.0.97 sends no `indices` and adds nothing
+        ix = snap.get("indices")
+        if isinstance(ix, dict) and day == ist_day(now):
+            d = datetime.fromtimestamp(now, IST)
+            m = d.hour * 60 + d.minute
+            if INDEX_OPEN_MIN <= m <= INDEX_CLOSE_MIN:
+                for name in INDEX_NAMES:
+                    pt = _index_point(ix.get(name))
+                    if pt:
+                        c.execute("INSERT OR REPLACE INTO index_points (idx, day, minute, price, prev_close) VALUES (?,?,?,?,?)",
+                                  (name, day, m, pt[0], pt[1]))
         for lg in (snap.get("legs") or [])[:1000]:
             if not isinstance(lg, dict) or not lg.get("id"):
                 continue
@@ -577,6 +608,17 @@ def mtm_series(day: str) -> Dict[str, List[tuple]]:
     return out
 
 
+def index_series(day: str) -> Dict[str, Dict[str, Any]]:
+    """── FLEET_WEB_HERO_20261218 ── (TD-296) {"NIFTY": {"path": [(minute, price), …], "ltp", "prev_close"}, …} for the
+    day: the last point's price and previous close are the ticker's. An index with no point today is left out."""
+    out: Dict[str, Dict[str, Any]] = {}
+    for r in _rows("SELECT idx, minute, price, prev_close FROM index_points WHERE day=? ORDER BY idx, minute", (day,)):
+        o = out.setdefault(r["idx"], {"path": []})
+        o["path"].append((int(r["minute"]), float(r["price"])))
+        o["ltp"], o["prev_close"] = float(r["price"]), float(r["prev_close"])
+    return out
+
+
 def day_summaries(day: str) -> List[Dict[str, Any]]:
     out = []
     for r in _rows(f"SELECT * FROM day_summary WHERE day=? AND {IN_FLEET}", (day,)):   # ── FLEET_MEMBERSHIP_20261127 ──
@@ -680,3 +722,4 @@ def housekeeping(now: Optional[float] = None) -> None:
                   (now - KEEP_EVENTS_DAYS * 86400,))
         c.execute("DELETE FROM audit WHERE ts < ?", (now - KEEP_EVENTS_DAYS * 86400,))
         c.execute("DELETE FROM mtm_points WHERE day < ?", (ist_day(now - KEEP_MTM_DAYS * 86400),))   # ── FLEET_LIVE_5S_20261127 ──
+        c.execute("DELETE FROM index_points WHERE day < ?", (ist_day(now - KEEP_MTM_DAYS * 86400),))   # ── FLEET_WEB_HERO_20261218 ──

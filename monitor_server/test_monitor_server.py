@@ -543,7 +543,9 @@ check("TC-MONSRV-0047 the machine leads with MTM like the app (+₹6,240 = reali
       "charges' (−₹12,986) and Charges; no 'Net today'; the Fleet row shows the same MTM",
       '<small>MTM today</small><div class="v"><span class="pos">+₹6,240</span>' in cardp and "−₹444" in cardp
       and '<small>Booked after charges</small><div class="v"><span class="neg">−₹12,986</span>' in cardp and "Net today" not in cardp
-      and "Fleet MTM today · LIVE" in fl47 and "+₹6,240" in fl47, cardp[cardp.find("MTM today") - 50: cardp.find("MTM today") + 400])
+      and '<span class="wh-live">LIVE</span>Fleet MTM today' in fl47   # ── FLEET_WEB_HERO_20261218 ── the top's label (was a box)
+      and '<div class="wh-big" data-testid="fleet-hero-figure"><span class="pos">+₹6,240</span>' in fl47,
+      cardp[cardp.find("MTM today") - 50: cardp.find("MTM today") + 400])
 trp = ad.get(f"/trades?from={today}&to={today}&device=KEY-RAVI").text
 yday = pages.datetime.fromtimestamp(y_entry, store.IST).strftime("%d %b")
 check("TC-MONSRV-0048 a leg carried from yesterday shows its entry DATE in Trades (row dated by its exit)",
@@ -2153,6 +2155,129 @@ check("TC-MONSRV-0147 the Settings rail's mode dot has its own margin (.sr .dot{
       '<span class="dot live">' in rail147 and ".sr .dot{margin:0;" in pages.CSS and ".live{margin-left:auto" in pages.CSS,
       rail147[:300])
 
+# ── FLEET_WEB_HERO_20261218 ── (TD-296) the Fleet page's top, as the app's: index points, the top, the chart, the picks ──
+from datetime import datetime as _dt   # noqa: E402
+_ixd = "2020-01-06"
+_ix_at = lambda h, mi, sec=0: _dt(2020, 1, 6, h, mi, sec, tzinfo=store.IST).timestamp()   # noqa: E731
+_ixs = lambda ix: {"day": _ixd, "totals": {"gross": 1}, "rows": [], "indices": ix}   # noqa: E731
+store.store_snapshot("IX-T", _ixs({"NIFTY": {"ltp": 25600.0, "prev_close": 25660.0},
+                                   "BANKNIFTY": {"ltp": 63500.0, "prev_close": 63581.0}}), _ix_at(10, 0, 5))
+store.store_snapshot("IX-T", _ixs({"NIFTY": {"ltp": 25610.25, "prev_close": 25660.0}}), _ix_at(10, 0, 50))   # same minute: the last wins
+store.store_snapshot("IX-T", _ixs({"NIFTY": {"ltp": 25650.0, "prev_close": 25660.0},
+                                   "SENSEX": {"ltp": 80000.0, "prev_close": 80000.0}}), _ix_at(10, 1))   # another index: never kept
+for _bad in ({"ltp": 0, "prev_close": 25660.0}, {"ltp": True, "prev_close": 25660.0}, {"ltp": "25700", "prev_close": 25660.0},
+             {"ltp": 25700.0}, {"ltp": 31000.0, "prev_close": 25660.0}, {"ltp": float("nan"), "prev_close": 25660.0}, "x", None):
+    store.store_snapshot("IX-T", _ixs({"NIFTY": _bad}), _ix_at(10, 2))   # a bad reading adds nothing
+store.store_snapshot("IX-T", _ixs({"NIFTY": {"ltp": 25500.0, "prev_close": 25660.0}}), _ix_at(9, 14))    # before 09:15
+store.store_snapshot("IX-T", _ixs({"NIFTY": {"ltp": 25500.0, "prev_close": 25660.0}}), _ix_at(15, 31))   # after 15:30
+store.store_snapshot("IX-T", dict(_ixs({"NIFTY": {"ltp": 25500.0, "prev_close": 25660.0}}), day="2020-01-03"), _ix_at(10, 3))   # not today
+store.store_snapshot("IX-T", {"day": _ixd, "totals": {"gross": 1}, "rows": []}, _ix_at(10, 4))   # an app older than v12.0.97
+store.store_snapshot("IX-T", dict(_ixs({"NIFTY": {"ltp": 25700.0, "prev_close": 25660.0}}), error="feed down"), _ix_at(10, 5))
+ixser = store.index_series(_ixd)
+store.housekeeping()
+ixgone = store.index_series(_ixd)
+check("TC-MONSRV-0183 the portal keeps NIFTY / BANKNIFTY one point a minute from the machines' reports, 09:15–15:30 IST and "
+      "today only, the last report in a minute winning; the ticker is the last point; another index, a zero, non-number "
+      "or missing price, a price more than 20% from the previous close, a report from an older app or one that failed "
+      "adds nothing; old days are cleared with the MTM points",
+      ixser == {"NIFTY": {"path": [(600, 25610.25), (601, 25650.0)], "ltp": 25650.0, "prev_close": 25660.0},
+                "BANKNIFTY": {"path": [(600, 63500.0)], "ltp": 63500.0, "prev_close": 63581.0}} and ixgone == {},
+      (ixser, ixgone))
+
+_hnow = _dt(2027, 1, 15, 11, 0, tzinfo=store.IST).timestamp()
+_hday = "2027-01-15"
+_hdev = lambda k, lab: {"key": k, "label": lab, "enabled": 1, "relay": 1, "last_seen": _hnow}   # noqa: E731
+_hsnap = lambda g, r, u: {"day": _hday, "ts": _hnow, "market_open": 1, "data": {"totals": dict(   # noqa: E731
+    {"gross": g, "realised": r, "open_legs": 0}, **({} if u is None else {"unrealised": u})), "rows": []}}
+h_devs = [_hdev("K/1 ?", "Ravi <b>"), _hdev("K-2", "Anbu"), _hdev("K-3", "Idle")]
+h_snaps = {"K/1 ?": _hsnap(-2000, 3090.5, -5090.5), "K-2": _hsnap(-2791.5, 3000, -5791.5)}
+h_ser = {"K/1 ?": [(600, 500.0), (601, 1500.0), (602, -2000.0)], "K-2": [(600, 500.5), (601, 999.0), (602, -2791.5)]}
+h_ix = {"NIFTY": {"path": [(600, 25600.0), (601, 25650.0), (602, 25744.5)], "ltp": 25744.5, "prev_close": 25660.0},
+        "BANKNIFTY": {"path": [(600, 63500.0), (601, 63700.0), (602, 63816.1)], "ltp": 63816.1, "prev_close": 63581.0}}
+hp = lambda picks=None, devs=h_devs, snaps=h_snaps, ser=h_ser, ix=h_ix: pages.fleet_page(   # noqa: E731
+    U, devs, snaps, {}, _hnow, _hday, "Telegram", series=ser, indices=ix, picks=picks)
+_top = lambda html: html[html.index('<section class="wh"'):html.index("</section>") + 10]   # noqa: E731
+_part = lambda html, pid: (re.search(r'data-part="%s"[^>]*>(.*?)</span>' % pid, html) or [None, None])[1]   # noqa: E731
+h0 = hp()
+h_old = hp(snaps={"K/1 ?": _hsnap(-2000, 3090.5, None), "K-2": _hsnap(-2791.5, 3000, -5791.5)})
+h_one = hp(devs=h_devs[1:2], snaps={"K-2": _hsnap(999, 999, 0)}, ser={"K-2": [(600, 500.0), (601, 999.0)]})
+h_none = hp(ser={}, ix={})
+check("TC-MONSRV-0184 the Fleet page's top is the app's hero for the fleet: the fleet MTM as the big number labelled with "
+      "the number of machines, then Closed / Open / From high (the high from the fleet's line), rupees rounded as "
+      "elsewhere on the site; the four other figures sit in a strip under it (Alerts to acknowledge opens Alerts); "
+      "the five boxes are gone; Closed / Open are left out when they do not add up to the MTM; with one machine at "
+      "its high it reads 'At today's high'; with nothing yet the chart says the line starts at the first order",
+      '<div class="wh-big" data-testid="fleet-hero-figure"><span class="neg">−₹4,792</span></div>' in h0
+      and '<span class="wh-live">LIVE</span>Fleet MTM today · all 3 machines' in h0
+      and _part(h0, "closed") == '<small>Closed</small><i class="pos">▲</i><b class="pos">₹6,090</b>'
+      and _part(h0, "open") == '<small>Open</small><i class="neg">▼</i><b class="neg">₹10,882</b>'
+      and _part(h0, "high") == '<small>From high</small><i class="g">▼</i><b class="g2">₹7,290</b>'
+      and re.sub(r"<[^>]+>", " ", _top(h0)[_top(h0).index('data-testid="fleet-hero-strip">') + 31:]).split()[:16]
+      == ["Booked", "after", "charges", "+₹6,090", "closed", "trades", "Open", "legs", "0", "across", "the", "fleet",
+          "Machines", "online", "3", "/"]
+      and '<a class="ws" href="/alerts?unacked=1&amp;days=7"><small>Alerts to acknowledge</small>' in h0
+      and 'class="hero"' not in h0 and "k big" not in h0
+      and _part(h_old, "closed") is None and _part(h_old, "open") is None and _part(h_old, "high") is not None
+      and "Fleet MTM today · 1 machine<" in h_one and _part(h_one, "high") == "<small>At today's high</small>"
+      and "fleet-hero-machines" not in h_one
+      and "The day's line starts at the first order." in h_none and "wh-ticks" not in h_none and "<svg class=\"wh-c" not in h_none,
+      (_part(h0, "closed"), _part(h0, "open"), _part(h0, "high"), _part(h_one, "high"), _top(h0)[-900:]))
+_t0 = _top(h0)
+_tk = lambda html, n: re.search(r'<a class="wh-t[^"]*" data-index="%s"[^>]*>.*?</a>' % n, html).group(0)   # noqa: E731
+_chip = lambda html, k: re.search(r'<(a|span) class="wh-m[^"]*" data-machine="%s"[^>]*>' % re.escape(pages.e(k)), html).group(0)   # noqa: E731
+_txt = lambda h: re.sub(r"<[^>]+>", "", h)   # noqa: E731
+h_pick = _top(hp({"m": ["K/1 ?", "K-2"], "ix": ["NIFTY", "BANKNIFTY"]}))
+h_noix = _top(hp({"m": [], "ix": []}))
+h_noprice = _top(hp(ix={}))
+check("TC-MONSRV-0185 the Fleet page's chart, as the app's: at first the fleet's line only, NIFTY dashed on a right-hand % "
+      "scale and its ticker pressed, each ticker with its price and % from yesterday's close; a chip per machine in name "
+      "order, a machine with no line today not pickable; picked machines add their own lines with their names at the "
+      "ends (plain text); each chip and ticker links to the same page with that one choice switched; no index line "
+      "when none is picked or no machine sends prices; the chart is drawn wide and narrow (phone)",
+      _t0.count('data-line="fleet"') == 2 and 'data-line="m:' not in _t0 and "data-end-label" not in _t0
+      and _t0.count('data-overlay="NIFTY"') == 2 and 'data-overlay="BANKNIFTY"' not in _t0
+      and 'data-chart="wide"' in _t0 and 'data-chart="nar"' in _t0
+      and "Dashed: NIFTY % from yesterday's close, on the right scale." in _t0
+      and _txt(_tk(_t0, "NIFTY")) == "NIFTY25,744.50+0.33%" and 'aria-pressed="true" href="/?ix=none"' in _tk(_t0, "NIFTY")
+      and _txt(_tk(_t0, "BANKNIFTY")) == "BANKNIFTY63,816.10+0.37%"
+      and 'aria-pressed="false" href="/?ix=NIFTY%2CBANKNIFTY"' in _tk(_t0, "BANKNIFTY")
+      and [m for m in re.findall(r'data-machine="([^"]+)"', _t0)] == ["K-2", "K-3", "K/1 ?"]
+      and _chip(_t0, "K-3").startswith('<span class="wh-m off"')
+      and 'href="/?m=K%2F1+%3F"' in _chip(_t0, "K/1 ?") and "<b>Ravi &lt;b&gt;</b>" in _t0
+      and h_pick.count('data-line="m:K/1 ?"') == 2 and h_pick.count('data-line="m:K-2"') == 2
+      and 'stroke="#FB923C"' in h_pick and 'stroke="#9B8AFB"' in h_pick
+      and sorted(re.findall(r'data-end-label="([^"]+)"[^>]*>([^<]*)<', h_pick)) == sorted(
+          [("fleet", "Fleet"), ("m:K/1 ?", "Ravi &lt;b&gt;"), ("m:K-2", "Anbu")] * 2)
+      and 'aria-pressed="true" href="/?m=K-2&amp;ix=NIFTY%2CBANKNIFTY"' in _chip(h_pick, "K/1 ?")
+      and 'href="/?m=K%2F1+%3F&amp;m=K-2&amp;ix=BANKNIFTY"' in _tk(h_pick, "NIFTY")
+      and h_pick.count("data-overlay=") == 4 and "Dashed: NIFTY and BANKNIFTY %" in h_pick
+      and "data-overlay" not in h_noix and 'aria-pressed="false" href="/"' in _tk(h_noix, "NIFTY")
+      and "data-overlay" not in h_noprice and "wh-ticks" not in h_noprice and h_noprice.count('data-line="fleet"') == 2,
+      (_tk(_t0, "NIFTY"), _chip(_t0, "K/1 ?"), _chip(h_pick, "K/1 ?"), re.findall(r'data-end-label="([^"]+)"[^>]*>([^<]*)<', h_pick)))
+
+with store.conn() as _c:   # today's NIFTY as the machines' reports would have left it at 10:00–10:02
+    for _m, _p in ((600, 25600.0), (601, 25650.0), (602, 25744.5)):
+        _c.execute("INSERT OR REPLACE INTO index_points (idx, day, minute, price, prev_close) VALUES (?,?,?,?,?)",
+                   ("NIFTY", today, _m, _p, 25660.0))
+_keys = [d["key"] for d in store.devices()]
+r186 = {q: admin.get("/" + q).text for q in ("", "?ix=none", "?ix=banknifty,nifty", "?m=NOPE&m=" + _keys[0] + "&m=" + _keys[0])}
+r186p = admin.get("/?ix=none", headers={"X-Partial": "1"}).text
+csp = admin.get("/").headers.get("content-security-policy", "")
+check("TC-MONSRV-0186 the chart's choices come from the page address (m = a machine in the fleet, repeatable; ix = the "
+      "index lines, 'none' for none; anything else ignored), so the live refresh, which asks for the same address, "
+      "keeps them; the index line is read from what the machines sent today; the top writes no inline script or style "
+      "(the site's CSP allows neither)",
+      pages.hero_picks(None, None, h_devs) == {"m": [], "ix": ["NIFTY"]}
+      and pages.hero_picks(["K-2", "NOPE", "K-2", "K-3"], "none", h_devs) == {"m": ["K-2", "K-3"], "ix": []}
+      and pages.hero_picks([], " banknifty ,x,NIFTY", h_devs) == {"m": [], "ix": ["NIFTY", "BANKNIFTY"]}
+      and pages.hero_picks([], "", h_devs)["ix"] == []
+      and 'data-index="NIFTY" aria-pressed="true"' in r186[""] and 'data-overlay="NIFTY"' in r186[""]
+      and 'data-index="NIFTY" aria-pressed="false"' in r186["?ix=none"] and "data-overlay" not in r186["?ix=none"]
+      and "data-overlay" not in r186p and 'data-overlay="NIFTY"' in r186["?ix=banknifty,nifty"]
+      and r186["?m=NOPE&m=" + _keys[0] + "&m=" + _keys[0]].count("NOPE") == 0
+      and all(" style=" not in _top(h) and "<script" not in _top(h) for h in (h0, hp({"m": ["K-2"], "ix": ["NIFTY"]})))
+      and "script-src 'self'" in csp and "'unsafe-inline'" not in csp.split("script-src")[1].split(";")[0],
+      ({k: v[v.find('data-index="NIFTY"'):v.find('data-index="NIFTY"') + 60] for k, v in r186.items()}, csp))
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
 sys.exit(1 if FAILS else 0)

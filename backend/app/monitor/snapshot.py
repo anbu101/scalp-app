@@ -5,7 +5,11 @@
 # totals, _legs_for for the legs), so a number in the portal can never
 # disagree with a number on the machine. LIVE book only.
 #
-#   build() -> {"day", "market_open", "totals", "rows", "legs", "warnings"}
+#   build() -> {"day", "market_open", "totals", "rows", "legs", "warnings", "indices"}
+#
+# ── FLEET_WEB_HERO_20261218 ── (TD-296) `indices`: NIFTY / BANKNIFTY last price and previous close as the app's own
+# index badges show them (MarketIndicesState, in memory: no broker call). The portal keeps one point a minute
+# from them to draw the market behind the fleet's MTM on the website.
 #
 # `legs` are today's LIVE legs read from the trade tables (open, entered
 # today, or exited today). The portal stores them by leg id, so its trade
@@ -104,6 +108,26 @@ def trade_ready_now(now: float) -> bool | None:
         return None
 
 
+INDEX_KEYS = ("NIFTY", "BANKNIFTY")   # ── FLEET_WEB_HERO_20261218 ──
+
+
+def indices() -> Dict[str, Any]:
+    """── FLEET_WEB_HERO_20261218 ── {"NIFTY": {"ltp", "prev_close"}, …} for an index whose both numbers are known and
+    above zero; {} when the index state cannot be read. Never raises."""
+    try:
+        from app.marketdata.market_indices_state import MarketIndicesState
+        snap = MarketIndicesState.snapshot() or {}
+    except Exception:
+        return {}
+    out = {}
+    for idx in INDEX_KEYS:
+        s = snap.get(idx) if isinstance(snap, dict) else None
+        ltp, prev = (s or {}).get("ltp"), (s or {}).get("prev_close")
+        if all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in (ltp, prev)):
+            out[idx] = {"ltp": round(float(ltp), 2), "prev_close": round(float(prev), 2)}
+    return out
+
+
 def _pick(d: Dict[str, Any], keys) -> Dict[str, Any]:
     return {k: d.get(k) for k in keys}
 
@@ -152,6 +176,7 @@ def build() -> Dict[str, Any]:
                 "totals": _pick((feed.get("totals") or {}).get("LIVE") or {}, TOTAL_KEYS),
                 "rows": rows, "legs": legs[:MAX_LEGS],
                 "warnings": [str(w)[:200] for w in (list(feed.get("warnings") or []) + warns)][:20],
-                "vps": os.getenv("SCALP_SUPERVISED", "").strip().lower() == "systemd"}   # ── REMOTE_UPDATE_20261216 ──
+                "vps": os.getenv("SCALP_SUPERVISED", "").strip().lower() == "systemd",   # ── REMOTE_UPDATE_20261216 ──
+                "indices": indices()}   # ── FLEET_WEB_HERO_20261218 ──
     except Exception as e:
         return {"error": repr(e)[:300]}
