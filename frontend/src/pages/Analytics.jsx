@@ -37,6 +37,7 @@
 import { useEffect, useState, useRef, useCallback, useMemo, createContext, useContext } from "react";   // ── TRADE_REPLAY_LIVE_20261017 ── context
 import SlippagePanel from "../components/analytics/SlippagePanel";   // ── SLIP_VIEW_20261031 ──
 import TrustPanel from "../components/analytics/TrustPanel";         // ── TRUST_VIEW_20261217 ──
+import GapRiskPanel from "../components/analytics/GapRiskPanel";     // ── GAP_RISK_20261218 ──
 import { getApiBase } from "../api/base";
 import { useMarketData } from "../context/MarketDataContext"; // ── INDEX_BADGES_20260827 ──
 import MarketBadge from "../components/MarketBadge";            // ── INDEX_BADGES_20260827 ──
@@ -1934,6 +1935,7 @@ export default function Analytics() {
               ["monthly",   "📅 Monthly"],
               ...(entLoaded && isAdminUi ? [["slippage",  "💸 Slippage"]] : []),   // ── SLIP_VIEW_20261031 ── ── SLIP_SOURCE_20261217 ── admin only
               ...(entLoaded && isAdminUi ? [["trust", "🔎 Trust"]] : []),   // ── TRUST_VIEW_20261217 ── admin only, fail-closed
+              ...(entLoaded && isAdminUi ? [["gaprisk", "🌙 Gap risk"]] : []),   // ── GAP_RISK_20261218 ── admin only, fail-closed
             ].map(([k, label]) => (
               <button key={k} onClick={() => setActiveTab(k)} style={tabBtn(k)}>{label}</button>
             ))}
@@ -1944,6 +1946,8 @@ export default function Analytics() {
           {activeTab === "slippage" && entLoaded && isAdminUi && <SlippagePanel />}
           {/* ── TRUST_VIEW_20261217 ── LIVE against the backtest: slippage and the gap (admin only) */}
           {activeTab === "trust" && entLoaded && isAdminUi && <TrustPanel />}
+          {/* ── GAP_RISK_20261218 ── what the open positions lose on an overnight gap (admin only) */}
+          {activeTab === "gaprisk" && entLoaded && isAdminUi && <GapRiskPanel />}
 
           {activeTab === "overview" && (
             metrics ? (

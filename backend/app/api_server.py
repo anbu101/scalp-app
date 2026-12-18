@@ -359,6 +359,9 @@ app.include_router(slippage_router, dependencies=[Depends(_require_admin_ui)])
 # ── TRUST_VIEW_20261217 ── backtest trust (/api/trust/*), same admin gate (each route also checks the licence)
 from app.trust.trust_routes import router as trust_router
 app.include_router(trust_router, dependencies=[Depends(_require_admin_ui)])
+# ── GAP_RISK_20261218 ── overnight gap risk (/api/gap-risk/*), same admin gate (each route also checks the licence)
+from app.risk.gap_risk_routes import router as gap_risk_router
+app.include_router(gap_risk_router, dependencies=[Depends(_require_admin_ui)])
 # ── BROKER_RECON_20261029 ── fleet broker reconciliation (/api/recon/*), same admin gate
 from app.recon.recon_routes import router as recon_router
 app.include_router(recon_router, dependencies=[Depends(_require_admin_ui)])
@@ -1163,6 +1166,16 @@ async def _run_heavy_startup():
                                   max_instances=1, coalesce=True)
         except Exception as _trust_job_err:
             write_audit_log(f"[SYSTEM] backtest-trust evening job NOT scheduled: {_trust_job_err!r}")
+        # ── GAP_RISK_20261218 ── (TD-289) the evening gap-risk line, 15:20 on a trading day: what the LIVE legs carried
+        # tonight lose if NIFTY opens 1,000 / 1,500 points away. Telegram on an admin licence, a line to the Fleet
+        # Monitor from every machine that carries LIVE legs, nothing on a standard user's machine. Read-only.
+        try:
+            from app.risk.gap_risk import evening_job as _gap_risk_job, JOB_TIME as _GAP_RISK_TIME
+            scheduler.add_job(_gap_risk_job, trigger="cron", day_of_week="mon-fri", hour=_GAP_RISK_TIME[0],
+                              minute=_GAP_RISK_TIME[1], id="gap_risk_evening", replace_existing=True,
+                              timezone="Asia/Kolkata", max_instances=1, coalesce=True)
+        except Exception as _gap_risk_err:
+            write_audit_log(f"[SYSTEM] gap-risk line NOT scheduled: {_gap_risk_err!r}")
         # ── TRUST_VIEW_20261217 ── the week's trust line, Fridays after the evening run
         try:
             from app.trust.trust_job import friday_job as _trust_friday_job, FRIDAY_TIME as _TRUST_FRIDAY
