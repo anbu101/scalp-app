@@ -13,7 +13,7 @@ const OPEN = 555, CLOSE = 930, W = 1000;
 const pctTxt = (v) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}%`;
 const px = (v) => v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export default function CalmChart({ lines, overlays = [], nowMin, height = 220, compact = false }) {
+export default function CalmChart({ lines, overlays = [], nowMin, height = 220, compact = false, note = true }) {   // ── FLEET_DASH_LAYOUT_20261218 ── note={false}: no "Dashed: …" line (the Fleet page's low chart)
   // lines: [{ key, label, path: [[min, v], …], color, dash, primary, labelColor }]
   // ── FLEET_HERO_20261218 ── labelColor (optional): a second line's end label in that colour instead of grey
   // (the Fleet page draws several machines; the Dashboard passes none, so nothing changes there)
@@ -116,7 +116,7 @@ export default function CalmChart({ lines, overlays = [], nowMin, height = 220, 
       <div aria-hidden="true" style={{ display: "flex", justifyContent: "space-between", marginTop: SP.sm, marginRight: rightPad, ...T.meta, color: C.muted }}>
         {ticks.map((m, i) => <span key={i}>{i === ticks.length - 1 ? endLabel(m) : hhmm(m)}</span>)}
       </div>
-      {ovs.length > 0 && !compact && (
+      {ovs.length > 0 && !compact && note && (
         <div style={{ marginTop: SP.xs, ...T.meta, color: C.muted }}>Dashed: {ovs.map((o) => o.label).join(" and ")} % from yesterday's close, on the right scale.</div>
       )}
     </div>

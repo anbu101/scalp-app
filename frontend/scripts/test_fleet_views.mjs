@@ -238,7 +238,7 @@ await tc("TC-FLEETAPP-0023", "Trades in the app: filters apply on Show (ticked m
 });
 
 await tc("TC-FLEETAPP-0024", "Timeline in the app: another day shows its events (time on the machine, received) without polling, "
-  + "Today goes back; the dashboard's Details, Timeline and alert count open the app's pages", async () => {
+  + "Today goes back; the dashboard's machine name, Timeline and alert count open the app's pages", async () => {
   ROUTES = {
     "view/timeline*": (rel) => wrap({ badge: 0, now: NOW, day: rel.includes("day=2026-12-01") ? "2026-12-01" : "2026-12-16", today: "2026-12-16",
       live: !rel.includes("day=2026-12-01"), filters: { day: rel.includes("day=2026-12-01") ? "2026-12-01" : "2026-12-16", device: "" }, machines,
@@ -257,10 +257,11 @@ await tc("TC-FLEETAPP-0024", "Timeline in the app: another day shows its events 
   click(byText(p.el, "button", "Today"));
   await until(() => p.where() === "/fleet?v=timeline", `address ${p.where()}`);
   click(byText(p.el, '[role="tab"]', "Dashboard"));
-  await until(() => byText(p.el, "button", "Details →"), "the dashboard");
+  const first = () => p.el.querySelector('[data-testid="fleet-machine"] button');   // ── FLEET_DASH_LAYOUT_20261218 ── the machine's name opens it (the table has no Details button)
+  await until(() => first(), "the dashboard");
   ok(p.where() === "/fleet", `address ${p.where()}`);
   await until(() => byText(p.el, '[role="tab"]', "Alerts").textContent.includes("3"), "the dashboard's count on the Alerts tab");
-  click(byText(p.el, "button", "Details →"));
+  click(first());
   await until(() => p.where() === "/fleet?v=machine&key=KEY%2F1+%3F", `address ${p.where()}`);
   p.unmount();
   const q = fresh("/fleet");
@@ -929,6 +930,49 @@ await tc("TC-FLEETAPP-0047", "NIFTY and BANKNIFTY on the Fleet page: the tickers
   await sleep(60);
   ok(!q.el.querySelector('[data-testid="calm-index-chips"] [data-index]') && !q.el.querySelector("path[data-overlay]")
     && q.el.querySelector('[data-testid="fleet-hero-figure"]').textContent === "−₹4,792", "no index prices broke the top section");
+  q.unmount();
+});
+
+// ── FLEET_DASH_LAYOUT_20261218 ── (TD-300) the dashboard laid out as the website's ─────────────────────────────────────
+await tc("TC-FLEETAPP-0049", "The dashboard is laid out as the website's: the top, then the website's Machines × strategies table "
+  + "(a cell per strategy, MTM today, Booked after charges, the fleet's sums in the last row; machine texts plain) in the left "
+  + "column and the live feed beside it; the big number, Closed / Open / From high and the tickers share one row; a machine's "
+  + "name opens it; on a phone the machines are cards", async () => {
+  localStorage.clear();
+  const ms = [
+    { ...heroMachine("K/1 ?", "Ravi <b>", [[600, 500], [602, -2000]], -2000), booked: -3090.5,
+      strategies: [{ name: "Velvet", mtm: -2500, in_trade: true, closed_trades: 3, open_legs: 2 }, { name: "Icefield", mtm: 500, in_trade: false, closed_trades: 1, open_legs: 0 }] },
+    { ...heroMachine("K-2", "Anbu", [[600, 500.5], [602, -2791.5]], -2791.5), booked: 1200,
+      strategies: [{ name: "Velvet", mtm: -2791.5, in_trade: false, closed_trades: 2, open_legs: 0 }] },
+    heroMachine("K-3", "Idle", [], null)];
+  const data = heroData({ mtm: -4791.5, realised: 6090.5, unrealised: -10882, booked: -1890.5 }, ms, fleetLine);
+  data.data.strategies = [{ name: "Velvet", machines: 2, mtm: -5291.5 }, { name: "Icefield", machines: 1, mtm: 500 }];
+  ROUTES = { data, [IDX]: idxAnswer };
+  const p = fresh("/fleet");
+  await until(() => p.el.querySelector('[data-testid="fleet-matrix"]') && p.el.querySelector('[data-testid="calm-index-chips"] [data-index]'), "the table and the tickers");
+  const cols = p.el.querySelector('[data-testid="fleet-columns"]');
+  ok(cols.children.length === 2 && cols.children[0].querySelector('[data-testid="fleet-hero"]') && cols.children[0].querySelector('[data-testid="fleet-matrix"]')
+    && cols.children[1].getAttribute("data-testid") === "fleet-feed", "the top and the table are not one column with the feed beside it");
+  const row = p.el.querySelector('[data-testid="fleet-hero-row"]');
+  ok(row.querySelector('[data-testid="fleet-hero-figure"]') && row.querySelector('[data-testid="fleet-hero-split"]')
+    && row.querySelector('[data-testid="calm-index-chips"]'), "the number, the split and the tickers are not one row");
+  ok(!p.el.textContent.includes("Dashed:"), "the Dashed note is still drawn");
+  const heads = [...p.el.querySelectorAll('[data-testid="fleet-matrix"] th')].map((x) => x.textContent);
+  ok(heads.join("|") === "Machine|Velvet|Icefield|MTM today|Booked after charges|Today", `columns ${heads.join("|")}`);
+  const rows = [...p.el.querySelectorAll('[data-testid="fleet-machine"]')].map((r) => [...r.children].map((c) => norm(c.textContent)));
+  ok(rows.length === 3 && rows[0][0].startsWith("Ravi <b>") && rows[0][1] === "−₹2,500●3 tr · 2 legs open" && rows[0][2] === "+₹500" + "1 tr"
+    && rows[0][3] === "−₹2,000" && rows[0][4] === "−₹3,090" && rows[1][2] === "·" && rows[1][4] === "+₹1,200" && rows[2][3] === "—" && rows[2][4] === "—",
+    `rows ${JSON.stringify(rows)}`);
+  ok(!p.el.querySelector('[data-testid="fleet-matrix"] b b') && p.el.querySelector('[data-testid="fleet-matrix"]').innerHTML.includes("Ravi &lt;b&gt;"), "a machine name was drawn as HTML");
+  const total = [...p.el.querySelector('[data-testid="fleet-matrix-total"]').children].map((c) => norm(c.textContent));
+  ok(total.join("|") === "Fleet|−₹5,292" + "2 mach.|+₹500" + "1 mach.|−₹4,792|−₹1,890|", `fleet row ${total.join("|")}`);
+  click(p.el.querySelector('[data-testid="fleet-machine"] button'));
+  await until(() => p.where() === "/fleet?v=machine&key=K%2F1+%3F", `address ${p.where()}`);
+  p.unmount();
+  const q = fresh("/fleet", 390);
+  await until(() => hero(q.el), "the phone page");
+  ok(!q.el.querySelector('[data-testid="fleet-matrix"]') && q.el.querySelectorAll('[data-testid="fleet-machine"]').length === 3
+    && q.el.querySelector('[data-testid="fleet-strategies"]'), "a phone does not show the machine cards");
   q.unmount();
 });
 

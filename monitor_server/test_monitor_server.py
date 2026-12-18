@@ -2237,7 +2237,6 @@ check("TC-MONSRV-0185 the Fleet page's chart, as the app's: at first the fleet's
       _t0.count('data-line="fleet"') == 2 and 'data-line="m:' not in _t0 and "data-end-label" not in _t0
       and _t0.count('data-overlay="NIFTY"') == 2 and 'data-overlay="BANKNIFTY"' not in _t0
       and 'data-chart="wide"' in _t0 and 'data-chart="nar"' in _t0
-      and "Dashed: NIFTY % from yesterday's close, on the right scale." in _t0
       and _txt(_tk(_t0, "NIFTY")) == "NIFTY25,744.50+0.33%" and 'aria-pressed="true" href="/?ix=none"' in _tk(_t0, "NIFTY")
       and _txt(_tk(_t0, "BANKNIFTY")) == "BANKNIFTY63,816.10+0.37%"
       and 'aria-pressed="false" href="/?ix=NIFTY%2CBANKNIFTY"' in _tk(_t0, "BANKNIFTY")
@@ -2250,7 +2249,7 @@ check("TC-MONSRV-0185 the Fleet page's chart, as the app's: at first the fleet's
           [("fleet", "Fleet"), ("m:K/1 ?", "Ravi &lt;b&gt;"), ("m:K-2", "Anbu")] * 2)
       and 'aria-pressed="true" href="/?m=K-2&amp;ix=NIFTY%2CBANKNIFTY"' in _chip(h_pick, "K/1 ?")
       and 'href="/?m=K%2F1+%3F&amp;m=K-2&amp;ix=BANKNIFTY"' in _tk(h_pick, "NIFTY")
-      and h_pick.count("data-overlay=") == 4 and "Dashed: NIFTY and BANKNIFTY %" in h_pick
+      and h_pick.count("data-overlay=") == 4
       and "data-overlay" not in h_noix and 'aria-pressed="false" href="/"' in _tk(h_noix, "NIFTY")
       and "data-overlay" not in h_noprice and "wh-ticks" not in h_noprice and h_noprice.count('data-line="fleet"') == 2,
       (_tk(_t0, "NIFTY"), _chip(_t0, "K/1 ?"), _chip(h_pick, "K/1 ?"), re.findall(r'data-end-label="([^"]+)"[^>]*>([^<]*)<', h_pick)))
@@ -2278,6 +2277,25 @@ check("TC-MONSRV-0186 the chart's choices come from the page address (m = a mach
       and all(" style=" not in _top(h) and "<script" not in _top(h) for h in (h0, hp({"m": ["K-2"], "ix": ["NIFTY"]})))
       and "script-src 'self'" in csp and "'unsafe-inline'" not in csp.split("script-src")[1].split(";")[0],
       ({k: v[v.find('data-index="NIFTY"'):v.find('data-index="NIFTY"') + 60] for k, v in r186.items()}, csp))
+# ── FLEET_DASH_LAYOUT_20261218 ── (TD-300) the Fleet page on one screen: the top as wide as the table, the feed beside both
+_ix187 = lambda html, *marks: [html.index(m) for m in marks]   # noqa: E731
+h_att = hp(devs=[dict(h_devs[0], last_seen=_hnow - 4000)] + h_devs[1:])
+_o0 = _ix187(h0, '<div class="side fl"><div class="side-l"><section class="wh"', '<div class="wh-row"><div class="wh-big"',
+             '<div class="wh-split">', '<div class="wh-ticks">', 'data-testid="fleet-hero-machines"', 'data-chart="wide"',
+             'data-testid="fleet-hero-strip"', "MACHINES × STRATEGIES", "LIVE FEED")
+_mx = h0[h0.index('<div class="mx">'):h0.index('<div class="legend">')]
+_bk = [re.sub(r"<[^>]+>", "", c) for c in re.findall(r'data-col="booked">(.*?)</td>', _mx)]
+check("TC-MONSRV-0187 the Fleet page's layout: the top, Needs attention and the machines table share the left column and "
+      "the live feed sits beside all of it; in the top the big number, Closed / Open / From high and the tickers are "
+      "one row, then the machine chips, the chart across the section (drawn low, 900 × 170) and the strip; no "
+      "'Dashed:' note; the table has a 'Booked after charges' column (closed trades minus charges, '—' for a machine "
+      "with no report) with the fleet's sum in the last row, and the MTM cell no longer carries it",
+      _o0 == sorted(_o0) and "wh-note" not in h0 and "Dashed:" not in h0 and 'viewBox="0 0 900 194"' in h0
+      and h_att.index('<section class="wh"') < h_att.index("NEEDS ATTENTION") < h_att.index("MACHINES × STRATEGIES") < h_att.index("LIVE FEED")
+      and re.search(r'<th>MTM today</th><th class="bk" title="[^"]+">Booked after charges</th><th>Today</th>', _mx) is not None
+      and _bk == ["—", "+₹3,090", "+₹3,000", "+₹6,090"] and "<small>booked" not in _mx
+      and "@media (max-width:1100px){.side.fl{grid-template-columns:1fr}}" in pages.CSS,
+      (_o0, _bk, "NEEDS ATTENTION" in h_att))
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
 sys.exit(1 if FAILS else 0)

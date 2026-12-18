@@ -14,6 +14,9 @@
  * ── FLEET_HERO_20261218 ── (TD-294) the top is pages/FleetHero.jsx now: the app Dashboard's hero for the fleet (big MTM,
  * Closed / Open / From high, NIFTY / BANKNIFTY, the fleet's line with the index, machines added to the chart on
  * request) and the four other figures in a strip under it. The five boxes are gone.
+ * ── FLEET_DASH_LAYOUT_20261218 ── (TD-300) laid out as the website's Fleet page: the top, Needs attention and the
+ * website's "Machines × strategies · MTM today" table (with a Booked after charges column) in the left column, the
+ * live feed beside all of it from the top. On a phone the table is the machine cards, as on the website.
  * ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) and, in the app too, the website's Machine page (a card's Details),
  * Alerts (with Acknowledge), Trades (with the CSV) and Timeline: pages/FleetViews.jsx, picked by ?v= in the address
  * (#/fleet?v=alerts&device=…, the website's own filter names), so Back works. Support stays on the website (↗).
@@ -145,6 +148,99 @@ function MachineCard({ m, now, go }) {
   );
 }
 
+/* ── FLEET_DASH_LAYOUT_20261218 ── (TD-300) the website's "Machines × strategies · MTM today" table (pages.fleet_page):
+ * a row per machine, a cell per strategy tinted by how much it made or lost (pages._heat's steps), the machine's MTM,
+ * its Booked after charges (closed trades minus charges: the day's actual P&L so far) and its line; the fleet's sums
+ * in the last row. Texts from machines are plain text. */
+export function heat(v) {
+  const x = Number(v) || 0, a = Math.abs(x);
+  if (Math.round(x) === 0) return colors.bg.tertiary;
+  const lvl = a < 1000 ? 0 : a < 3000 ? 1 : a < 7000 ? 2 : 3;
+  return x > 0 ? alpha(colors.success, [10, 18, 28, 42][lvl]) : alpha(colors.danger, [12, 22, 34, 50][lvl]);
+}
+function MachinesTable({ d, go }) {
+  const t = d.totals || {};
+  const cols = (d.strategies || []).map((s) => s.name);
+  const th = { ...small, fontWeight: 500, textAlign: "right", padding: "4px 7px", whiteSpace: "nowrap", verticalAlign: "bottom" };
+  const td = { padding: "7px 7px", borderRadius: 9, textAlign: "right", whiteSpace: "nowrap", verticalAlign: "middle", fontSize: 14,
+    fontVariantNumeric: "tabular-nums", color: colors.text.primary };
+  const sub = { display: "block", fontSize: 11, fontWeight: 400, color: colors.text.secondary, whiteSpace: "nowrap" };
+  const tot = { ...td, fontWeight: 700, fontSize: 15 };
+  const money = (v, has = true) => (has ? <span style={{ color: pnlColor(v) }}>{inr(v)}</span> : "—");
+  const fleetTd = { ...td, borderTop: `1px solid ${colors.border.light}`, borderRadius: 0, color: colors.text.secondary };
+  return (
+    <div style={{ ...box, padding: spacing.md }} data-testid="fleet-matrix">
+      <div style={h4}><span>Machines × strategies · MTM today</span>
+        <button type="button" style={{ ...linkBtn, padding: "2px 8px", fontSize: 11 }} onClick={() => go("day")}>Day summary →</button></div>
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ borderCollapse: "separate", borderSpacing: 3, width: "100%" }}>
+          <thead><tr>
+            <th style={{ ...th, textAlign: "left" }}>Machine</th>
+            {cols.map((c) => <th key={c} style={th}>{c}</th>)}
+            <th style={th}>MTM today</th>
+            <th style={{ ...th, whiteSpace: "normal", lineHeight: 1.25, minWidth: 84 }} title="Closed trades after charges: the actual P&L of the day so far">Booked after charges</th>
+            <th style={th}>Today</th>
+          </tr></thead>
+          <tbody>
+            {d.machines.map((m) => {
+              const sc = STATUS_COLOR[m.status] || colors.text.muted;
+              const by = Object.fromEntries((m.strategies || []).map((s) => [s.name, s]));
+              const line = [`v${m.version || "?"}`, m.updated_at ? `updated ${ago(m.updated_at, d.now)}` : "no report yet",
+                m.kite?.state === "ok" ? "Kite ✓" : null].filter(Boolean).join(" · ");
+              return (
+                <tr key={m.key} data-testid="fleet-machine">
+                  <td style={{ ...td, textAlign: "left" }}>
+                    <span style={{ display: "inline-block", width: 9, height: 9, borderRadius: "50%", background: sc, marginRight: 8,
+                      boxShadow: m.status === "ok" ? `0 0 6px ${alpha(sc, 60)}` : "none" }} title={m.status_text} />
+                    <button type="button" onClick={() => go("machine", { key: m.key })} title="Open this machine's positions"
+                      style={{ background: "transparent", border: 0, padding: 0, cursor: "pointer", font: "inherit", fontSize: 15, fontWeight: 650,
+                        color: colors.text.primary }}>{m.label}</button>
+                    {m.status !== "ok" && <span style={tag(m.status === "bad" ? colors.danger : colors.warning)}>{m.status_text}</span>}
+                    {m.update_to && <span style={tag(colors.warning)} title={`runs v${m.version}; Min App Ver is v${m.update_to}`}>Update available · v{m.update_to}</span>}
+                    {m.unacked > 0 && <span style={tag(colors.danger)}>{m.unacked} alert{m.unacked === 1 ? "" : "s"}</span>}
+                    <KiteTag kite={m.kite} />
+                    {m.error && <span style={tag(colors.warning)}>numbers not built</span>}
+                    <span style={{ ...sub, color: colors.text.muted, whiteSpace: "normal" }}>{line}</span>
+                  </td>
+                  {cols.map((c) => {
+                    const s = by[c];
+                    if (!s) return <td key={c} style={{ ...td, color: colors.border.light }}>·</td>;
+                    return (
+                      <td key={c} style={{ ...td, background: heat(s.mtm) }}>
+                        {inr(s.mtm)}{s.in_trade && <span style={{ color: colors.success, marginLeft: 4 }} title="in a trade now">●</span>}
+                        <span style={sub}>{s.closed_trades} tr{s.open_legs ? ` · ${s.open_legs} legs open` : ""}</span>
+                      </td>
+                    );
+                  })}
+                  <td style={tot}>{money(m.mtm, m.has_numbers)}</td>
+                  <td style={tot} data-col="booked">{money(m.booked, m.has_numbers)}</td>
+                  <td style={{ ...td, padding: "0 2px" }}><Spark points={m.series} width={80} height={28} fill={false} /></td>
+                </tr>
+              );
+            })}
+            <tr data-testid="fleet-matrix-total">
+              <td style={{ ...fleetTd, textAlign: "left" }}>Fleet</td>
+              {(d.strategies || []).map((s) => (
+                <td key={s.name} style={fleetTd}><b style={{ color: pnlColor(s.mtm) }}>{inr(s.mtm)}</b><span style={sub}>{s.machines} mach.</span></td>
+              ))}
+              <td style={{ ...fleetTd, fontWeight: 700, fontSize: 15 }}>{money(t.mtm)}</td>
+              <td style={{ ...fleetTd, fontWeight: 700, fontSize: 15 }} data-col="booked">{money(t.booked)}</td>
+              <td style={fleetTd} />
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div style={{ ...small, display: "flex", flexWrap: "wrap", gap: spacing.md, marginTop: spacing.sm, alignItems: "center" }}>
+        <span><i style={{ display: "inline-block", width: 14, height: 9, borderRadius: 2, background: heat(5000), marginRight: 5 }} />profit</span>
+        <span><i style={{ display: "inline-block", width: 14, height: 9, borderRadius: 2, background: heat(-5000), marginRight: 5 }} />loss</span>
+        <span><b style={{ color: colors.success }}>●</b> in a trade now</span>
+        <span>· = not traded today</span>
+        <span>Click a machine for its positions</span>
+      </div>
+    </div>
+  );
+}
+
 function DashboardView({ ctx }) {   // ── FLEET_APP_VIEWS_20261216 ── was Dashboard({ d, view, … }); now loads its own data
   const isMobile = useIsMobile();
   const { view, error } = useFleetData("data", POLL_MS, ctx.onSignedOut);
@@ -169,45 +265,47 @@ function DashboardView({ ctx }) {   // ── FLEET_APP_VIEWS_20261216 ── wa
         background: colors.warningBg, color: colors.warning }} data-testid="fleet-stale">
         {error} Showing the numbers from {hms(view.fetched_at)} IST.</div>}
 
-      <FleetHero d={d} isMobile={isMobile} go={go} onlineSub={onlineSub} />   {/* ── FLEET_HERO_20261218 ── (TD-294) */}
+      {/* ── FLEET_DASH_LAYOUT_20261218 ── (TD-300) the website's layout: the top, Needs attention and the table in the left
+          column; the live feed beside all of it, from the top */}
+      <div style={{ display: "grid", gap: spacing.md, alignItems: "stretch",
+        gridTemplateColumns: isMobile ? "1fr" : "minmax(0, 3fr) minmax(260px, 1fr)" }} data-testid="fleet-columns">
+        <div style={{ display: "flex", flexDirection: "column", gap: spacing.md, minWidth: 0 }}>
+          <FleetHero d={d} isMobile={isMobile} go={go} onlineSub={onlineSub} />   {/* ── FLEET_HERO_20261218 ── (TD-294) */}
 
-      {att.length > 0 && (
-        <div style={{ ...box, marginTop: spacing.md, borderColor: alpha(colors.danger, 40) }} data-testid="fleet-attention">
-          <div style={h4}><span>Needs attention · {att.length + (d.attention_more || 0)}</span></div>
-          {att.map((a, i) => (
-            <div key={`${a.kind}-${a.alert_id ?? a.key}-${i}`} style={{ display: "flex", alignItems: "center", gap: spacing.sm,
-              padding: "7px 0", borderTop: i ? `1px solid ${colors.border.dark}` : "none", fontSize: 13 }}>
-              <span style={{ width: 22, textAlign: "center" }}>{a.icon}</span>
-              <span style={{ flex: 1, color: colors.text.secondary, minWidth: 0 }}>
-                <b style={{ color: colors.text.primary }}>{a.machine}{a.codename ? ` · ${a.codename}` : ""}</b> — {a.text}
-              </span>
-              <span style={{ ...small, ...mono }}>{a.ts ? hm(a.ts) : ""}</span>
-              <button type="button" style={linkBtn} onClick={() => (a.alert_id
-                ? go("alerts", { device: a.key, unacked: "1", days: "7" })
-                : go("machine", { key: a.key }))}>Open →</button>
-            </div>
-          ))}
-          {d.attention_more > 0 && (
-            <div style={{ marginTop: spacing.sm }}>
-              <button type="button" style={{ ...linkBtn, border: "none", padding: 0, color: colors.primary }}
-                onClick={() => go("alerts", { unacked: "1", days: "7" })}>
-                +{d.attention_more} more unacknowledged → Alerts</button>
+          {att.length > 0 && (
+            <div style={{ ...box, borderColor: alpha(colors.danger, 40) }} data-testid="fleet-attention">
+              <div style={h4}><span>Needs attention · {att.length + (d.attention_more || 0)}</span></div>
+              {att.map((a, i) => (
+                <div key={`${a.kind}-${a.alert_id ?? a.key}-${i}`} style={{ display: "flex", alignItems: "center", gap: spacing.sm,
+                  padding: "7px 0", borderTop: i ? `1px solid ${colors.border.dark}` : "none", fontSize: 13 }}>
+                  <span style={{ width: 22, textAlign: "center" }}>{a.icon}</span>
+                  <span style={{ flex: 1, color: colors.text.secondary, minWidth: 0 }}>
+                    <b style={{ color: colors.text.primary }}>{a.machine}{a.codename ? ` · ${a.codename}` : ""}</b> — {a.text}
+                  </span>
+                  <span style={{ ...small, ...mono }}>{a.ts ? hm(a.ts) : ""}</span>
+                  <button type="button" style={linkBtn} onClick={() => (a.alert_id
+                    ? go("alerts", { device: a.key, unacked: "1", days: "7" })
+                    : go("machine", { key: a.key }))}>Open →</button>
+                </div>
+              ))}
+              {d.attention_more > 0 && (
+                <div style={{ marginTop: spacing.sm }}>
+                  <button type="button" style={{ ...linkBtn, border: "none", padding: 0, color: colors.primary }}
+                    onClick={() => go("alerts", { unacked: "1", days: "7" })}>
+                    +{d.attention_more} more unacknowledged → Alerts</button>
+                </div>
+              )}
             </div>
           )}
-        </div>
-      )}
 
-      <div style={{ display: "grid", gap: spacing.md, marginTop: spacing.md, alignItems: "start",
-        gridTemplateColumns: isMobile ? "1fr" : "minmax(0, 2fr) minmax(280px, 1fr)" }}>
-        <div>
-          <div style={{ ...h4, marginTop: 4 }}><span>Machines · MTM today</span></div>
           {(d.machines || []).length === 0
             ? <div style={{ ...box, ...small }}>No machine is in the fleet yet.</div>
-            : <div style={{ display: "grid", gap: spacing.md, gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(380px, 1fr))" }}>
+            : !isMobile ? <MachinesTable d={d} go={go} />
+            : <div style={{ display: "grid", gap: spacing.md, gridTemplateColumns: "1fr" }}>
                 {d.machines.map((m) => <MachineCard key={m.key} m={m} now={d.now} go={go} />)}
               </div>}
-          {(d.strategies || []).length > 0 && (
-            <div style={{ ...box, marginTop: spacing.md, padding: spacing.md }} data-testid="fleet-strategies">
+          {isMobile && (d.strategies || []).length > 0 && (
+            <div style={{ ...box, padding: spacing.md }} data-testid="fleet-strategies">
               <div style={h4}><span>Fleet by strategy</span>
                 <button type="button" style={{ ...linkBtn, padding: "2px 8px", fontSize: 11 }}
                   onClick={() => go("day")}>Day summary →</button></div>

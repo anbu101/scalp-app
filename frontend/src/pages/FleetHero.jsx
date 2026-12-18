@@ -11,6 +11,9 @@
  *
  * Data: the answer the dashboard already loads (/api/fleet-view/data: totals, fleet_series, each machine's series)
  * plus the app's own index line (useIndexPaths → /api/fleet/indices on the app's backend, as on the Dashboard).
+ * ── FLEET_DASH_LAYOUT_20261218 ── (TD-300) laid out as the website's top now, in a panel as wide as the machines table:
+ * one row (the big number, Closed / Open / From high, the tickers), the machine chips, then the chart across the
+ * panel's whole width, low enough that the table under it is on the first screen; the four figures in a thin strip.
  * Nothing here calls the Fleet Monitor itself. Closed / Open need totals.realised / totals.unrealised
  * (monitor_server/app_fleet.py, same fence); a portal that does not send them yet leaves those two out and the rest
  * still draws. Rupees round as the website does (fleetKit.inr). Machine names are shown as plain text.
@@ -22,7 +25,7 @@ import { IndexChips, INDEX_COLOR } from "../components/calm/CalmHero";
 import { useIndexPaths } from "../components/calm/useIndexPaths";
 import { nowMinIst } from "../components/fleet/fleetFormat";
 import { colors } from "../tokens";
-import { inr, hm, mono } from "./fleetKit";
+import { inr, hm, mono, box } from "./fleetKit";
 
 const OVERLAY_KEY = "scalp.fleet.indexOverlay";     // which index is drawn (the Dashboard keeps its own choice)
 const MACHINES_KEY = "scalp.fleet.chartMachines";   // which machines' lines are drawn
@@ -49,7 +52,7 @@ export function fleetPeak(series, mtm) {
 
 /* Closed ▼ ₹14,890 │ Open ▲ ₹9,664 │ From high ▼ ₹7,570 — the Dashboard's line (CalmHero HeroSplit), fleet figures */
 function Split({ realised, unrealised, mtm, peak, compact }) {
-  const size = compact ? 15 : 17;
+  const size = compact ? 14 : 17;
   const lab = { fontSize: Math.round(size * 0.55), letterSpacing: "0.14em", textTransform: "uppercase", color: C.muted, fontWeight: 600 };
   const parts = [];
   const r = numOrNull(realised), u = numOrNull(unrealised);
@@ -87,7 +90,7 @@ function Split({ realised, unrealised, mtm, peak, compact }) {
 function MachineChips({ machines, picked, toggle, compact }) {
   return (
     <div role="group" aria-label="Show a machine's own line on the chart" data-testid="fleet-hero-machines"
-      style={{ display: "flex", gap: SP.sm, flexWrap: "wrap", alignItems: "center", justifyContent: compact ? "flex-start" : "flex-end", minWidth: 0 }}>
+      style={{ display: "flex", gap: SP.sm, flexWrap: "wrap", alignItems: "center", justifyContent: "flex-start", minWidth: 0 }}>
       <span style={{ ...T.meta, color: C.muted }}>Add a machine</span>
       {machines.map((m) => {
         const sel = picked.includes(m.key);
@@ -95,8 +98,8 @@ function MachineChips({ machines, picked, toggle, compact }) {
         return (
           <button key={m.key} type="button" aria-pressed={sel} data-machine={m.key} disabled={none} onClick={() => toggle(m.key)}
             title={none ? `${m.label} has no line yet today` : sel ? `Take ${m.label} off the chart` : `Add ${m.label}'s own line to the chart`}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 36, maxWidth: "100%", cursor: none ? "default" : "pointer", font: "inherit",
-              ...T.meta, fontSize: 13, color: C.ink, borderRadius: 999, padding: `${SP.xs + 2}px ${SP.md + 2}px`, opacity: none ? 0.5 : 1,
+            style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 30, maxWidth: "100%", cursor: none ? "default" : "pointer", font: "inherit",
+              ...T.meta, fontSize: 13, color: C.ink, borderRadius: 999, padding: `${SP.xs}px ${SP.md + 2}px`, opacity: none ? 0.5 : 1,
               background: sel ? C.surface : "transparent", border: `1px solid ${C.line}` }}>
             <span aria-hidden="true" style={{ width: 14, flexShrink: 0, borderTop: `2px solid ${sel ? m.color : C.muted}` }} />
             <b style={{ fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.label}</b>
@@ -112,12 +115,14 @@ function Stat({ label, value, sub, valueColor, onClick, first, compact }) {
   const Tag = onClick ? "button" : "div";
   return (
     <Tag type={onClick ? "button" : undefined} onClick={onClick}
-      style={{ flex: compact ? "1 1 40%" : "1 1 180px", minWidth: 0, textAlign: "left", font: "inherit", color: "inherit", background: "transparent",
+      style={{ flex: compact ? "1 1 40%" : "1 1 150px", minWidth: 0, textAlign: "left", font: "inherit", color: "inherit", background: "transparent",
         border: 0, borderLeft: first ? "1px solid transparent" : `1px solid ${C.line}`, borderRadius: 0, margin: 0,
-        padding: `2px ${SP.md}px 2px ${SP.lg}px`, cursor: onClick ? "pointer" : undefined }}>
+        padding: `0 ${SP.md}px 0 ${SP.lg}px`, cursor: onClick ? "pointer" : undefined }}>
       <div style={{ fontSize: 11, fontWeight: 500, lineHeight: 1.3, letterSpacing: "0.5px", textTransform: "uppercase", color: C.muted }}>{label}</div>
-      <div style={{ ...mono, fontSize: 20, fontWeight: 700, marginTop: 4, whiteSpace: "nowrap", color: valueColor || C.ink }}>{value}</div>
-      {sub && <div style={{ ...T.meta, color: C.muted, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sub}</div>}
+      <div style={{ display: "flex", flexWrap: compact ? "wrap" : "nowrap", alignItems: "baseline", columnGap: SP.sm, minWidth: 0 }}>
+        <span style={{ ...mono, fontSize: 17, fontWeight: 700, whiteSpace: "nowrap", color: valueColor || C.ink }}>{value}</span>
+        {sub && <span style={{ ...T.meta, color: C.muted, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sub}</span>}
+      </div>
     </Tag>
   );
 }
@@ -144,33 +149,26 @@ export default function FleetHero({ d, isMobile, go, onlineSub }) {
       .map((m) => ({ key: `m:${m.key}`, label: m.label, path: m.series, color: m.color, labelColor: m.color, primary: false })) : []);
   const overlays = on.filter((k) => market?.[k]?.prev && (market[k].path || []).length > 1)
     .map((k) => ({ key: k, label: k, color: INDEX_COLOR[k], prev: market[k].prev, path: market[k].path }));
-  const bigStyle = compact ? T.heroSm : { ...T.hero, fontSize: 80, lineHeight: "84px" };
+  const bigStyle = compact ? T.heroSm : { ...T.hero, fontSize: 40, lineHeight: "44px" };
   const n = t.machines ?? machines.length;
 
   return (
-    <div data-testid="fleet-hero" style={{ display: "flex", flexDirection: "column", gap: compact ? SP.lg : SP.xl, marginBottom: SP.lg }}>
-      <section aria-label="Fleet today" style={{ display: "flex", flexDirection: compact ? "column" : "row", flexWrap: "wrap", rowGap: SP.lg,
-        columnGap: compact ? SP.lg : SP.xxxl }}>
-        <div style={{ alignSelf: compact ? undefined : "flex-start", flex: compact ? "1 1 auto" : "1 1 460px", minWidth: compact ? 0 : 300,
-          maxWidth: compact ? undefined : 620, display: "flex", flexDirection: "column", gap: compact ? SP.md : SP.lg }}>
-          <div>
-            <div style={{ display: "flex", alignItems: "center", gap: SP.sm, ...T.meta, color: C.muted }}>
-              <span style={{ ...T.meta, fontWeight: 600, letterSpacing: "0.06em", color: C.ink, border: `1px solid ${C.ink}`, borderRadius: 4, padding: `0 ${SP.xs}px` }}>LIVE</span>
-              <span title="realised + open, before charges">Fleet MTM today · {n === 1 ? "1 machine" : `all ${n} machines`}</span>
-            </div>
-            <div data-testid="fleet-hero-figure" style={{ ...bigStyle, color: tone(mtm ?? 0), whiteSpace: "nowrap" }}>{inr(t.mtm)}</div>
-          </div>
-          <Split realised={t.realised} unrealised={t.unrealised} mtm={t.mtm} peak={fleetPeak(series, t.mtm)} compact={compact} />
-          {!compact && <IndexChips market={market} on={on} toggle={toggleIndex} under />}
+    <div data-testid="fleet-hero" style={{ ...box, padding: `${SP.md}px ${SP.lg}px`, display: "flex", flexDirection: "column", gap: SP.sm }}>
+      <section aria-label="Fleet today" style={{ display: "flex", flexDirection: "column", gap: SP.sm, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: SP.sm, ...T.meta, color: C.muted }}>
+          <span style={{ ...T.meta, fontWeight: 600, letterSpacing: "0.06em", color: C.ink, border: `1px solid ${C.ink}`, borderRadius: 4, padding: `0 ${SP.xs}px` }}>LIVE</span>
+          <span title="realised + open, before charges">Fleet MTM today · {n === 1 ? "1 machine" : `all ${n} machines`}</span>
         </div>
-        <div style={{ flex: compact ? "1 1 auto" : "999 1 480px", minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "flex-end", gap: SP.md }}>
-          {compact && <IndexChips market={market} on={on} toggle={toggleIndex} compact />}
-          {canPick && <MachineChips machines={machines} picked={picked} toggle={toggleMachine} compact={compact} />}
-          <CalmChart lines={lines} overlays={overlays} nowMin={nowMin} height={compact ? 120 : 240} compact={compact} />
+        <div data-testid="fleet-hero-row" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: SP.md, rowGap: SP.sm, minWidth: 0 }}>
+          <div data-testid="fleet-hero-figure" style={{ ...bigStyle, color: tone(mtm ?? 0), whiteSpace: "nowrap" }}>{inr(t.mtm)}</div>
+          <Split realised={t.realised} unrealised={t.unrealised} mtm={t.mtm} peak={fleetPeak(series, t.mtm)} compact />
+          <div style={{ marginLeft: compact ? 0 : "auto", minWidth: 0 }}><IndexChips market={market} on={on} toggle={toggleIndex} compact dense={!compact} /></div>
         </div>
+        {canPick && <MachineChips machines={machines} picked={picked} toggle={toggleMachine} compact={compact} />}
+        <CalmChart lines={lines} overlays={overlays} nowMin={nowMin} height={compact ? 120 : 170} compact={compact} note={false} />
       </section>
       <div style={{ overflow: "hidden", borderTop: `1px solid ${C.line}` }}>
-        <div data-testid="fleet-hero-strip" style={{ display: "flex", flexWrap: "wrap", rowGap: SP.md, paddingTop: SP.md, marginLeft: -(SP.lg + 1) }}>
+        <div data-testid="fleet-hero-strip" style={{ display: "flex", flexWrap: "wrap", rowGap: SP.sm, paddingTop: SP.sm, marginLeft: -(SP.lg + 1) }}>
           <Stat first compact={compact} label="Booked after charges" value={inr(t.booked)} valueColor={tone(numOrNull(t.booked) ?? 0)} sub="closed trades" />
           <Stat compact={compact} label="Open legs" value={String(t.open_legs ?? 0)}
             sub={t.risk_to_stops !== null && t.risk_to_stops !== undefined ? `risk to stops ${inr(t.risk_to_stops)}` : "across the fleet"} />

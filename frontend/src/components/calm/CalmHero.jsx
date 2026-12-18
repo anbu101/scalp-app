@@ -108,10 +108,11 @@ function Mini({ path, prev, up }) {
 // This week / This month cards, side by side, without the dash or the mini line, and with the
 // cards' 16 px inner padding so their text lines up with the cards' (the chart's footer still
 // names the dashed index; the selected chip is filled, no accent outline — DASH_TIDY_20261126)
-export function IndexChips({ market, on, toggle, compact, start = false, under = false }) {   // ── FLEET_HERO_20261218 ── exported: the Fleet page's top uses the same tickers   // ── INDEX_LEFT_20261118 ── start: left-align (pre-open hero)
+export function IndexChips({ market, on, toggle, compact, start = false, under = false, dense = false }) {   // ── FLEET_DASH_LAYOUT_20261218 ── dense: the Fleet page's one-row top (smaller chips, no swatch)
+  //   // ── FLEET_HERO_20261218 ── exported: the Fleet page's top uses the same tickers   // ── INDEX_LEFT_20261118 ── start: left-align (pre-open hero)
   return (
     <div role="group" aria-label="Show an index on the chart" data-testid="calm-index-chips" data-place={under ? "under" : undefined}
-      style={{ display: "flex", gap: SP.sm, flexWrap: "wrap", justifyContent: compact || start || under ? "flex-start" : "flex-end", minWidth: 0, maxWidth: "100%" }}>
+      style={{ display: "flex", gap: dense ? 6 : SP.sm, flexWrap: "wrap", justifyContent: compact || start || under ? "flex-start" : "flex-end", minWidth: 0, maxWidth: "100%" }}>
       {INDEX_KEYS.map((k) => {
         const m = market?.[k] || {};
         if (m.ltp == null) return null;
@@ -121,10 +122,10 @@ export function IndexChips({ market, on, toggle, compact, start = false, under =
         return (
           <button key={k} type="button" aria-pressed={sel} data-index={k} onClick={() => toggle(k)}
             title={sel ? `Hide ${k} from the chart` : `Draw ${k}'s move behind your MTM line`}
-            style={{ display: "inline-flex", alignItems: "center", gap: under ? 6 : SP.sm, flexShrink: 0, minHeight: 36, cursor: "pointer", font: "inherit",
-              ...T.meta, fontSize: 13, color: C.ink, borderRadius: RADIUS.pill, padding: `${SP.xs + 2}px ${under ? SP.lg : SP.md + 2}px`,
-              background: sel ? C.surface : "transparent", border: `1px solid ${C.line}` }}>   {/* ── SELECT_ACCENT_20261117 ──   ── DASH_TIDY_20261126 ── selected = filled, no accent outline */}
-            {!under && <span aria-hidden="true" style={{ width: 14, borderTop: `2px dashed ${sel ? INDEX_COLOR[k] : C.muted}` }} />}
+            style={{ display: "inline-flex", alignItems: "center", gap: under || dense ? 6 : SP.sm, flexShrink: 0, minHeight: dense ? 30 : 36, cursor: "pointer", font: "inherit",
+              ...T.meta, fontSize: dense ? 12.5 : 13, color: C.ink, borderRadius: RADIUS.pill, padding: dense ? `${SP.xs}px ${SP.sm + 2}px` : `${SP.xs + 2}px ${under ? SP.lg : SP.md + 2}px`,
+              background: sel ? C.surface : "transparent", border: `1px solid ${dense && sel ? INDEX_COLOR[k] : C.line}` }}>   {/* ── SELECT_ACCENT_20261117 ──   ── DASH_TIDY_20261126 ── selected = filled, no accent outline */}
+            {!under && !dense && <span aria-hidden="true" style={{ width: 14, borderTop: `2px dashed ${sel ? INDEX_COLOR[k] : C.muted}` }} />}
             <b style={{ fontWeight: 600 }}>{k}</b>
             <span style={{ ...T.num }}>{fmtPx(m.ltp)}</span>
             {chg != null && <span style={{ ...T.num, fontWeight: 600, color: up ? C.up : C.down }}>{chg >= 0 ? "+" : "−"}{Math.abs(chg).toFixed(2)}%</span>}

@@ -363,35 +363,35 @@ CSS += ".eqc{width:100%;height:auto;display:block}"   # ── FLEET_DAY_ANALYTI
 # A part of a row carries a left divider; the row is pulled left by one divider and the box clips it, so the part that
 # starts a line shows none (as the app). The chart is drawn twice, wide and narrow, so its words stay readable on a phone.
 CSS += """
-.wh{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px 12px}
-.wh-top{display:flex;flex-wrap:wrap;gap:16px 26px;align-items:stretch}
-.wh-l{flex:0 1 auto;max-width:500px;min-width:0;display:flex;flex-direction:column;gap:12px}
-.wh-r{flex:999 1 480px;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;gap:8px}
+.wh{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 16px 10px}
+.mx th{vertical-align:bottom}.mx th.bk{white-space:normal;line-height:1.25;min-width:84px}.side.fl{margin-top:0;grid-template-columns:minmax(0,2.6fr) minmax(0,1fr)}.side-l{display:flex;flex-direction:column;gap:14px;min-width:0}.side-l .att{margin:0}
+.wh{display:flex;flex-direction:column;gap:8px}.wh-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.wh-row .wh-ticks{margin-left:auto}
 .wh-lab{display:flex;gap:8px;align-items:center;color:var(--dim);font-size:12.5px}
 .wh-live{border:1px solid var(--fg);color:var(--fg);border-radius:4px;padding:0 5px;font:700 10.5px var(--disp);letter-spacing:.08em}
-.wh-big{font-size:68px;line-height:1;font-weight:750;letter-spacing:-2px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.wh-split{overflow:hidden}.wh-split>div{display:flex;flex-wrap:wrap;align-items:baseline;row-gap:4px;margin-left:-13px;font-size:17px;line-height:25px}
-.wh-split .p{display:inline-flex;gap:5px;align-items:baseline;white-space:nowrap;margin-left:6px;padding-left:6px;border-left:1px solid var(--line)}
+.wh-big{font-size:42px;line-height:1;font-weight:750;letter-spacing:-1.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.wh-split{overflow:hidden}.wh-split>div{display:flex;flex-wrap:wrap;align-items:baseline;row-gap:4px;margin-left:-11px;font-size:14px;line-height:24px}
+.wh-split .p{display:inline-flex;gap:5px;align-items:baseline;white-space:nowrap;margin-left:5px;padding-left:5px;border-left:1px solid var(--line)}
 .wh-split small{font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim);font-weight:600}
 .wh-split i{font-style:normal;font-size:13px}.wh-split b{font-weight:700;font-variant-numeric:tabular-nums}
 .wh-split .g{color:var(--dim)}.wh-split .g2{color:var(--mut)}
-.wh-ticks,.wh-ms{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.wh-ms{justify-content:flex-end}
-.wh-t,.wh-m{display:inline-flex;gap:8px;align-items:center;border:1px solid var(--line2);border-radius:4px;padding:6px 11px;
-background:var(--panel2);color:var(--fg);font-size:13px;white-space:nowrap}
+.wh-ticks,.wh-ms{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.wh-t,.wh-m{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line2);border-radius:4px;padding:4px 7px;
+background:var(--panel2);color:var(--fg);font-size:12.5px;white-space:nowrap}
 .wh-t:hover,.wh-m:hover{text-decoration:none;border-color:var(--acc)}
 .wh-t.on,.wh-m.on{background:var(--panel3);border-color:var(--mag);box-shadow:inset 0 -2px 0 var(--mag)}
 .wh-m.off{opacity:.45;cursor:default}.wh-t b,.wh-m b{font-weight:650}.wh-t .n,.wh-m .n{font-variant-numeric:tabular-nums}
 .wh-add{color:var(--dim);font-size:12px}
 .wh-c{width:100%;height:auto;display:block;overflow:visible}.wh-c.nar{display:none}
-.wh-empty{border:1px dashed var(--line);border-radius:10px;color:var(--dim);padding:60px 14px;text-align:center}
-.wh-note{color:var(--dim);font-size:12px}
-.wh-strip{overflow:hidden;border-top:1px solid var(--line);margin-top:14px}
-.wh-strip>div{display:flex;flex-wrap:wrap;row-gap:12px;padding-top:12px;margin-left:-19px}
-.ws{flex:1 1 180px;min-width:0;padding:0 18px;border-left:1px solid var(--line);color:var(--fg)}a.ws:hover{text-decoration:none}
-.ws small{display:block;color:var(--cyan);font-size:11px;letter-spacing:.08em;text-transform:uppercase}
-.ws .v{font-size:22px;font-weight:750;margin-top:2px;white-space:nowrap;font-variant-numeric:tabular-nums}.ws .s{color:var(--dim);font-size:11.5px}
-@media (max-width:700px){.wh{padding:12px}.wh-big{font-size:44px;letter-spacing:-1px}.wh-c.wide{display:none}.wh-c.nar{display:block}
-.wh-ms{justify-content:flex-start}.wh-note{display:none}.ws{flex:1 1 40%}.ws .v{font-size:19px}}
+.wh-empty{border:1px dashed var(--line);border-radius:10px;color:var(--dim);padding:44px 14px;text-align:center}
+.wh-strip{overflow:hidden;border-top:1px solid var(--line);margin-top:2px}
+.wh-strip>div{display:flex;flex-wrap:wrap;row-gap:8px;padding-top:8px;margin-left:-15px}
+.ws{flex:1 1 170px;min-width:0;padding:0 14px;border-left:1px solid var(--line);color:var(--fg);display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px}a.ws:hover{text-decoration:none}
+.ws small{flex:1 0 100%;color:var(--cyan);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase}
+.ws .v{font-size:17px;font-weight:750;white-space:nowrap;font-variant-numeric:tabular-nums}.ws .s{color:var(--dim);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+@media (max-width:700px){.wh{padding:12px}.wh-big{font-size:40px;letter-spacing:-1px}.wh-c.wide{display:none}.wh-c.nar{display:block}
+.wh-row .wh-ticks{margin-left:0}.ws{flex:1 1 40%}}
+@media (max-width:1100px){.side.fl{grid-template-columns:1fr}}
 """
 CSS += sounds.WEB_CSS       # ── FLEET_SOUNDS_20261217 ── (TD-265) the ♪ button, its panel and what it played
 APP_JS += sounds.web_js()   # ── FLEET_SOUNDS_20261217 ── the player (added after APP_JS's %-formatting)
@@ -745,8 +745,8 @@ def hero_chart(lines, overlays, now_min: int, w: int = 1000, h: int = 240, compa
 
 def hero_html(devs, series, indices, picks, now: float, mtm: float, real: Optional[float], unreal: Optional[float],
               mach_mtm: Dict[str, Any], strip: str) -> str:
-    """The Fleet page's top (see HERO_OPEN): left the figures and tickers, right the machine chips and the chart, the
-    strip under both. `real` / `unreal` = the fleet's closed and open P&L, None when they do not add up to `mtm`."""
+    """The Fleet page's top (see HERO_OPEN): the figures and tickers in one row, the machine chips, the chart across,
+    the strip under it. `real` / `unreal` = the fleet's closed and open P&L, None when they do not add up to `mtm`."""
     picks = picks or {"m": [], "ix": ["NIFTY"]}
     indices = indices or {}
     dt_now = datetime.fromtimestamp(float(now), IST)
@@ -810,17 +810,16 @@ def hero_html(devs, series, indices, picks, now: float, mtm: float, real: Option
                 cs.append(f'<span class="wh-m off" data-machine="{e(k)}" aria-disabled="true" title="No line for this machine today yet">'
                           f'{_swatch(color[k])}<b>{e(d["label"])}</b>{fig}</span>')
         chips = '<div class="wh-ms" data-testid="fleet-hero-machines"><span class="wh-add">Add a machine</span>' + "".join(cs) + "</div>"
-    wide = hero_chart(lines, ovs, now_min, 820, 230, False, "wide")   # drawn at about its own size on a laptop: words stay readable
+    # ── FLEET_DASH_LAYOUT_20261218 ── (TD-300) one row (the number, Closed / Open / From high, the tickers), then the
+    # chart across the section's whole width, low enough that the table under it is on the first screen; no note line
+    wide = hero_chart(lines, ovs, now_min, 900, 170, False, "wide")   # drawn at about its own size on a laptop: words stay readable
     chart = (wide + hero_chart(lines, ovs, now_min, 420, 150, True, "nar")) if wide else \
         '<div class="wh-empty">The day\'s line starts at the first order.</div>'
-    drawn_ovs = [o["label"] for o in ovs if o["prev"] and len(o["path"]) > 1]
-    note = (f'<div class="wh-note">Dashed: {" and ".join(drawn_ovs)} % from yesterday\'s close, on the right scale.</div>'
-            if drawn_ovs else "")
-    return ('<section class="wh" data-testid="fleet-hero"><div class="wh-top"><div class="wh-l">'
+    return ('<section class="wh" data-testid="fleet-hero">'
             f'<div class="wh-lab"><span class="wh-live">LIVE</span>{label}</div>'
-            f'<div class="wh-big" data-testid="fleet-hero-figure">{money(mtm)}</div>{split}'
+            f'<div class="wh-row"><div class="wh-big" data-testid="fleet-hero-figure">{money(mtm)}</div>{split}'
             + (f'<div class="wh-ticks">{"".join(ticks)}</div>' if ticks else "")
-            + f'</div><div class="wh-r">{chips}{chart}{note}</div></div>'
+            + f'</div>{chips}{chart}'
             f'<div class="wh-strip"><div data-testid="fleet-hero-strip">{strip}</div></div></section>')
 
 
@@ -954,7 +953,8 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
                        f'{f" · {ol} legs open" if ol else ""}</small></td>')
         trs.append(f'<tr><td class="nm"><span class="dot d-{st_cls}"></span><a href="/machine/{e(key)}">{e(d["label"])}</a>{tags}{kite}'
                    f'<small>{sub}</small></td>{"".join(tds)}'
-                   f'<td class="tot">{money(mtm) if m["tot"] else "—"}<small>booked {inr(booked_net(tot)) if tot else "—"}</small></td>'
+                   f'<td class="tot">{money(mtm) if m["tot"] else "—"}</td>'
+                   f'<td class="tot" data-col="booked">{money(booked_net(tot)) if tot else "—"}</td>'   # ── FLEET_DASH_LAYOUT_20261218 ── its own column
                    f'<td>{trend}</td></tr>')
         chips = "".join(
             f'<span class="{_heat(float(r.get("gross") or 0))}">{e(c)} <b>{inr(r.get("gross") or 0)}</b>'
@@ -969,10 +969,11 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
     if devs:
         fleet_tds = "".join(f'<td class="{"pos" if strat_tot[c] > 0 else "neg" if strat_tot[c] < 0 else ""}"><b>{inr(strat_tot[c])}</b>'
                             f'<small>{strat_machines[c]} mach.</small></td>' for c in cols)
-        trs.append(f'<tr class="fleet"><td class="nm">Fleet</td>{fleet_tds}<td class="tot">{money(total_mtm)}</td><td></td></tr>')
+        trs.append(f'<tr class="fleet"><td class="nm">Fleet</td>{fleet_tds}<td class="tot">{money(total_mtm)}</td>'
+                   f'<td class="tot" data-col="booked">{money(total_booked)}</td><td></td></tr>')
         head = "".join(f"<th>{e(c)}</th>" for c in cols)
         grid = (f'<div class="box"><h4>MACHINES × STRATEGIES · MTM TODAY <a href="/day">Day summary →</a></h4>'
-                f'<div class="mx"><table><tr><th>Machine</th>{head}<th>MTM today</th><th>Today</th></tr>{"".join(trs)}</table></div>'
+                f'<div class="mx"><table><tr><th>Machine</th>{head}<th>MTM today</th><th class="bk" title="Closed trades after charges: the actual P&amp;L of the day so far">Booked after charges</th><th>Today</th></tr>{"".join(trs)}</table></div>'
                 '<div class="legend"><span><i class="sw h-p3"></i>profit</span><span><i class="sw h-n3"></i>loss</span>'
                 '<span><b class="live-dot">●</b> in a trade now</span><span>· = not traded today</span>'
                 '<span>Click a machine for its positions</span></div>'
@@ -981,7 +982,8 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
                 + '</div></div>')
     else:
         grid = '<div class="box"><p class="empty">No machine is in the fleet yet.</p></div>'
-    body = hero + att + f'<div class="side">{grid}{_feed(feed, labels)}</div>'   # ── FLEET_ADMIN_IN_LICENSE_20261130 ── no approval lists here
+    # ── FLEET_DASH_LAYOUT_20261218 ── the top is as wide as the table; the live feed is back at the upper right
+    body = f'<div class="side fl"><div class="side-l">{hero}{att}{grid}</div>{_feed(feed, labels)}</div>'   # ── FLEET_ADMIN_IN_LICENSE_20261130 ── no approval lists here
     return layout("Fleet", body, user, "/", live=True, badge=un_total, partial=partial)
 
 
