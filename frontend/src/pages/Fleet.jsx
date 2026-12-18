@@ -150,8 +150,8 @@ function MachineCard({ m, now, go }) {
 
 /* ── FLEET_DASH_LAYOUT_20261218 ── (TD-300) the website's "Machines × strategies · MTM today" table (pages.fleet_page):
  * a row per machine, a cell per strategy tinted by how much it made or lost (pages._heat's steps), the machine's MTM,
- * its Booked after charges (closed trades minus charges: the day's actual P&L so far) and its line; the fleet's sums
- * in the last row. Texts from machines are plain text. */
+ * its Booked after charges (closed trades minus charges: the day's actual P&L so far); the fleet's sums in the last
+ * row. ── FLEET_FEED_SCROLL_20261218 ── the Today line column is gone (Anbu: the table looked cramped). Texts from machines are plain text. */
 export function heat(v) {
   const x = Number(v) || 0, a = Math.abs(x);
   if (Math.round(x) === 0) return colors.bg.tertiary;
@@ -179,7 +179,6 @@ function MachinesTable({ d, go }) {
             {cols.map((c) => <th key={c} style={th}>{c}</th>)}
             <th style={th}>MTM today</th>
             <th style={{ ...th, whiteSpace: "normal", lineHeight: 1.25, minWidth: 84 }} title="Closed trades after charges: the actual P&L of the day so far">Booked after charges</th>
-            <th style={th}>Today</th>
           </tr></thead>
           <tbody>
             {d.machines.map((m) => {
@@ -213,8 +212,7 @@ function MachinesTable({ d, go }) {
                     );
                   })}
                   <td style={tot}>{money(m.mtm, m.has_numbers)}</td>
-                  <td style={tot} data-col="booked">{money(m.booked, m.has_numbers)}</td>
-                  <td style={{ ...td, padding: "0 2px" }}><Spark points={m.series} width={80} height={28} fill={false} /></td>
+                  <td style={tot} data-col="booked">{money(m.booked, m.has_numbers)}</td>   {/* ── FLEET_FEED_SCROLL_20261218 ── no Today column */}
                 </tr>
               );
             })}
@@ -225,7 +223,6 @@ function MachinesTable({ d, go }) {
               ))}
               <td style={{ ...fleetTd, fontWeight: 700, fontSize: 15 }}>{money(t.mtm)}</td>
               <td style={{ ...fleetTd, fontWeight: 700, fontSize: 15 }} data-col="booked">{money(t.booked)}</td>
-              <td style={fleetTd} />
             </tr>
           </tbody>
         </table>
@@ -321,13 +318,17 @@ function DashboardView({ ctx }) {   // ── FLEET_APP_VIEWS_20261216 ── wa
             </div>
           )}
         </div>
-        <div style={{ ...box, padding: spacing.md }} data-testid="fleet-feed">
+        {/* ── FLEET_FEED_SCROLL_20261218 ── the feed is as tall as the left column and scrolls on its own (its bar shows on
+            hover only: index.css .fleet-feed-scroll); a phone, one column, caps it instead */}
+        <div style={{ ...box, padding: spacing.md, display: "flex", flexDirection: "column", minHeight: 320 }} data-testid="fleet-feed">
           <div style={h4}>
             <span>Live feed</span>
             <button type="button" style={{ ...linkBtn, padding: "2px 8px", fontSize: 11 }}
               onClick={() => go("timeline")}>Timeline →</button>
           </div>
           {(d.feed || []).length === 0 && <div style={small}>Nothing yet today.</div>}
+          <div className="fleet-feed-scroll" data-testid="fleet-feed-list" style={isMobile ? { maxHeight: 480, overflowY: "auto" }
+            : { flex: "1 1 0", minHeight: 0, contain: "size", overflowY: "auto", marginRight: -spacing.sm, paddingRight: spacing.sm }}>
           {(d.feed || []).map((e, i) => (
             <div key={`${e.ts}-${i}`} style={{ display: "flex", gap: spacing.sm, padding: "5px 0", fontSize: 12,
               borderTop: i ? `1px solid ${colors.border.dark}` : "none", color: colors.text.secondary }}>
@@ -336,6 +337,7 @@ function DashboardView({ ctx }) {   // ── FLEET_APP_VIEWS_20261216 ── wa
               <span style={{ minWidth: 0 }}><b style={{ color: colors.text.primary }}>{e.machine}</b> {e.text}</span>
             </div>
           ))}
+          </div>
         </div>
       </div>
     </>

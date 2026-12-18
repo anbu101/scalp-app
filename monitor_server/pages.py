@@ -230,7 +230,10 @@ input:focus,select:focus{outline:2px solid rgba(255,60,172,.55);outline-offset:0
 .b-ok{background:rgba(57,255,140,.12);color:var(--up)}.b-idle,.b-paused{background:rgba(143,127,194,.16);color:var(--mut)}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;color:var(--dim);font-size:11.5px;padding:2px 16px 12px}
 .legend span{display:inline-flex;gap:6px;align-items:center}.sw{width:14px;height:10px;border-radius:3px;display:inline-block}
-.feed{padding:0 14px 10px}.ev{display:flex;gap:9px;padding:8px 0;border-top:1px solid var(--line);font-size:13px;align-items:flex-start}
+.feed{padding:0 14px 10px}
+.side.fl>.box{display:flex;flex-direction:column;min-height:320px}
+.side.fl>.box>.feed{flex:1 1 0;min-height:0;contain:size;overflow-y:auto;scrollbar-width:thin;scrollbar-color:transparent transparent}
+.side.fl>.box>.feed:hover,.side.fl>.box>.feed:focus-within{scrollbar-color:var(--line2) transparent}.ev{display:flex;gap:9px;padding:8px 0;border-top:1px solid var(--line);font-size:13px;align-items:flex-start}
 .ev:first-child{border-top:0}.ev time{color:var(--dim);font-variant-numeric:tabular-nums;min-width:38px}.ev .i{width:18px;text-align:center}
 .ev .t{min-width:0;overflow-wrap:anywhere}
 .mlist{display:none}
@@ -340,12 +343,14 @@ var w=f.querySelectorAll('[data-when]');for(var i=0;i<w.length;i++)w[i].hidden=!
 var d=f.querySelectorAll('[data-dis]');for(var q=0;q<d.length;q++){var off=ok(f,JSON.parse(d[q].getAttribute('data-dis')));var ins=d[q].querySelectorAll('input,select');for(var j=0;j<ins.length;j++)ins[j].disabled=off;}
 var mu=f.querySelectorAll('[data-multi]');for(var u=0;u<mu.length;u++){var cb=mu[u].querySelectorAll('input[data-opt]'),on=[];for(var x=0;x<cb.length;x++)if(cb[x].checked)on.push(cb[x].getAttribute('data-opt'));
 if(!on.length&&cb.length){cb[0].checked=true;on.push(cb[0].getAttribute('data-opt'));}mu[u].querySelector('input[type=hidden]').value=JSON.stringify(on);}}}/* SUPPORT_ONE2ONE_20261215: the app's show / disable rules, judged live on the form */
+function kept(){var o={},e=m.querySelectorAll('[data-keep-scroll]');for(var i=0;i<e.length;i++)o[e[i].getAttribute('data-keep-scroll')]=e[i].scrollTop;return o;}
+function rekeep(o){var e=m.querySelectorAll('[data-keep-scroll]');for(var i=0;i<e.length;i++){var v=o[e[i].getAttribute('data-keep-scroll')];if(v)e[i].scrollTop=v;}}/* FLEET_FEED_SCROLL_20261218: a box that scrolls on its own keeps its place across the refresh */
 function badge(){var b=m.querySelector('#nbv');if(!b)return;var n=b.getAttribute('data-n');
 var all=document.querySelectorAll('.nb');for(var i=0;i<all.length;i++){all[i].textContent=n;all[i].hidden=(n==='0');}}
 function poll(){if(!m||busy||document.hidden||typing())return;busy=true;
 fetch(purl(),{headers:{'X-Partial':'1'},credentials:'same-origin',cache:'no-store'}).then(function(r){
 if(r.redirected||r.url.indexOf('/login')>=0){location.href='/login';return null;}if(!r.ok)throw new Error(r.status);return r.text();
-}).then(function(t){if(t===null)return;if(t!==m.getAttribute('data-h')){var op=opened();m.innerHTML=t;m.setAttribute('data-h',t);reopen(op);badge();tails();conds();}
+}).then(function(t){if(t===null)return;if(t!==m.getAttribute('data-h')){var op=opened(),ks=kept();m.innerHTML=t;m.setAttribute('data-h',t);reopen(op);rekeep(ks);badge();tails();conds();}
 last=Date.now();fails=0;}).catch(function(){fails++;}).then(function(){busy=false;tick();});}
 if(m){var pu=purl();if(pu!==location.pathname+location.search)history.replaceState(null,'',pu);tails();conds();document.addEventListener('input',conds);document.addEventListener('change',conds);setInterval(poll,%d);setInterval(tick,1000);document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});}
 })();""" % LIVE_POLL_MS
@@ -391,7 +396,7 @@ background:var(--panel2);color:var(--fg);font-size:12.5px;white-space:nowrap}
 .ws .v{font-size:17px;font-weight:750;white-space:nowrap;font-variant-numeric:tabular-nums}.ws .s{color:var(--dim);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 @media (max-width:700px){.wh{padding:12px}.wh-big{font-size:40px;letter-spacing:-1px}.wh-c.wide{display:none}.wh-c.nar{display:block}
 .wh-row .wh-ticks{margin-left:0}.ws{flex:1 1 40%}}
-@media (max-width:1100px){.side.fl{grid-template-columns:1fr}}
+@media (max-width:1100px){.side.fl{grid-template-columns:1fr}.side.fl>.box>.feed{contain:none;max-height:480px}}
 """
 CSS += sounds.WEB_CSS       # ── FLEET_SOUNDS_20261217 ── (TD-265) the ♪ button, its panel and what it played
 APP_JS += sounds.web_js()   # ── FLEET_SOUNDS_20261217 ── the player (added after APP_JS's %-formatting)
@@ -566,7 +571,7 @@ def _feed(rows, labels, title_link: str = '<a href="/timeline">Timeline →</a>'
     items = "".join(f'<div class="ev"><time>{hm(r["ts"])}</time><span class="i">{_ev_icon(r)}</span>'
                     f'<span class="t"><b>{e(labels.get(r["device_key"], r["device_key"][:8]))}</b> {e(r.get("summary"))}</span></div>'
                     for r in rows)
-    return (f'<div class="box"><h4>{head} {title_link}</h4><div class="feed">'
+    return (f'<div class="box"><h4>{head} {title_link}</h4><div class="feed" data-keep-scroll="feed">'
             + (items or '<p class="muted small">Nothing yet today.</p>') + '</div></div>')
 
 
@@ -939,7 +944,6 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
                + ("" if d.get("relay", 1) else f" · not sent to {e(channel)}"))   # ── FLEET_SWITCH_LABEL_20261127 ──
         mtm = tot.get("gross")
         line = _series(series.get(key, []))
-        trend = spark(line, 96, 28, "neg" if (mtm or 0) < 0 else "pos", fill=False) if len(line) > 1 else ""
         tds = []
         for c in cols:
             r = m["cells"].get(c)
@@ -954,8 +958,7 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
         trs.append(f'<tr><td class="nm"><span class="dot d-{st_cls}"></span><a href="/machine/{e(key)}">{e(d["label"])}</a>{tags}{kite}'
                    f'<small>{sub}</small></td>{"".join(tds)}'
                    f'<td class="tot">{money(mtm) if m["tot"] else "—"}</td>'
-                   f'<td class="tot" data-col="booked">{money(booked_net(tot)) if tot else "—"}</td>'   # ── FLEET_DASH_LAYOUT_20261218 ── its own column
-                   f'<td>{trend}</td></tr>')
+                   f'<td class="tot" data-col="booked">{money(booked_net(tot)) if tot else "—"}</td></tr>')   # ── FLEET_DASH_LAYOUT_20261218 ── its own column; ── FLEET_FEED_SCROLL_20261218 ── no Today column
         chips = "".join(
             f'<span class="{_heat(float(r.get("gross") or 0))}">{e(c)} <b>{inr(r.get("gross") or 0)}</b>'
             f'{" <span class=live-dot>●</span>" if int(r.get("open_legs") or 0) or r.get("state") == "OPEN" else ""}'
@@ -970,10 +973,10 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
         fleet_tds = "".join(f'<td class="{"pos" if strat_tot[c] > 0 else "neg" if strat_tot[c] < 0 else ""}"><b>{inr(strat_tot[c])}</b>'
                             f'<small>{strat_machines[c]} mach.</small></td>' for c in cols)
         trs.append(f'<tr class="fleet"><td class="nm">Fleet</td>{fleet_tds}<td class="tot">{money(total_mtm)}</td>'
-                   f'<td class="tot" data-col="booked">{money(total_booked)}</td><td></td></tr>')
+                   f'<td class="tot" data-col="booked">{money(total_booked)}</td></tr>')
         head = "".join(f"<th>{e(c)}</th>" for c in cols)
         grid = (f'<div class="box"><h4>MACHINES × STRATEGIES · MTM TODAY <a href="/day">Day summary →</a></h4>'
-                f'<div class="mx"><table><tr><th>Machine</th>{head}<th>MTM today</th><th class="bk" title="Closed trades after charges: the actual P&amp;L of the day so far">Booked after charges</th><th>Today</th></tr>{"".join(trs)}</table></div>'
+                f'<div class="mx"><table><tr><th>Machine</th>{head}<th>MTM today</th><th class="bk" title="Closed trades after charges: the actual P&amp;L of the day so far">Booked after charges</th></tr>{"".join(trs)}</table></div>'
                 '<div class="legend"><span><i class="sw h-p3"></i>profit</span><span><i class="sw h-n3"></i>loss</span>'
                 '<span><b class="live-dot">●</b> in a trade now</span><span>· = not traded today</span>'
                 '<span>Click a machine for its positions</span></div>'

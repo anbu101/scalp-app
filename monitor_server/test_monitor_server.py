@@ -2292,10 +2292,27 @@ check("TC-MONSRV-0187 the Fleet page's layout: the top, Needs attention and the 
       "with no report) with the fleet's sum in the last row, and the MTM cell no longer carries it",
       _o0 == sorted(_o0) and "wh-note" not in h0 and "Dashed:" not in h0 and 'viewBox="0 0 900 194"' in h0
       and h_att.index('<section class="wh"') < h_att.index("NEEDS ATTENTION") < h_att.index("MACHINES × STRATEGIES") < h_att.index("LIVE FEED")
-      and re.search(r'<th>MTM today</th><th class="bk" title="[^"]+">Booked after charges</th><th>Today</th>', _mx) is not None
+      and re.search(r'<th>MTM today</th><th class="bk" title="[^"]+">Booked after charges</th></tr>', _mx) is not None   # FLEET_FEED_SCROLL_20261218: no Today column
       and _bk == ["—", "+₹3,090", "+₹3,000", "+₹6,090"] and "<small>booked" not in _mx
-      and "@media (max-width:1100px){.side.fl{grid-template-columns:1fr}}" in pages.CSS,
+      and "@media (max-width:1100px){.side.fl{grid-template-columns:1fr}" in pages.CSS,   # FLEET_FEED_SCROLL_20261218: the rule also caps the feed
       (_o0, _bk, "NEEDS ATTENTION" in h_att))
+# ── FLEET_FEED_SCROLL_20261218 ── (TD-301) no Today column; the live feed scrolls on its own and keeps its place
+_heads = re.findall(r"<th[^>]*>(.*?)</th>", _mx)
+_rows = re.findall(r'<tr[^>]*>(.*?)</tr>', _mx, re.S)
+_feed = h0[h0.index("LIVE FEED"):]
+check("TC-MONSRV-0188 the machines table has no Today column (the last column is Booked after charges, every row has "
+      "as many cells as the header, no line drawn in the table); the Fleet page's live feed box is as tall as the left "
+      "column and its list scrolls on its own with the bar hidden until hovered; on a narrow screen the list is capped "
+      "instead; the live refresh puts a scrolled list back where it was",
+      _heads[-1] == "Booked after charges" and "Today" not in _heads and "<svg" not in _mx
+      and all(len(re.findall(r"<t[dh][ >]", r)) == len(_heads) for r in _rows if "<t" in r)
+      and '<div class="feed" data-keep-scroll="feed">' in _feed
+      and ".side.fl>.box>.feed{flex:1 1 0;min-height:0;contain:size;overflow-y:auto;scrollbar-width:thin;scrollbar-color:transparent transparent}" in pages.CSS
+      and ".side.fl>.box>.feed:hover" in pages.CSS
+      and ".side.fl>.box>.feed{contain:none;max-height:480px}" in pages.CSS
+      and "ks=kept();m.innerHTML=t;" in pages.APP_JS and "rekeep(ks);" in pages.APP_JS
+      and "[data-keep-scroll]" in pages.APP_JS,
+      (_heads, [len(re.findall(r"<t[dh][ >]", r)) for r in _rows]))
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
 sys.exit(1 if FAILS else 0)

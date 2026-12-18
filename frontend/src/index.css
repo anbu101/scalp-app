@@ -333,3 +333,11 @@ body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Ro
 .card { background:#0b1220; padding:12px 16px; border-radius:8px; box-shadow: 0 2px 6px rgba(0,0,0,0.6); }
 .btn { background:#06b6d4; color:#051923; padding:8px 12px; border-radius:6px; border:none; cursor:pointer; }
 .small { font-size:0.9rem; color:#9fb3c8; }
+
+/* ── FLEET_FEED_SCROLL_20261218 ── the Fleet page's live feed scrolls on its own; its bar shows only on hover */
+.fleet-feed-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.fleet-feed-scroll:hover { scrollbar-color: rgba(127, 127, 127, 0.45) transparent; }
+.fleet-feed-scroll::-webkit-scrollbar { width: 6px !important; height: 6px !important; }
+.fleet-feed-scroll::-webkit-scrollbar-track { background: transparent !important; }
+.fleet-feed-scroll::-webkit-scrollbar-thumb { background: transparent !important; border: 0 !important; border-radius: 3px; }
+.fleet-feed-scroll:hover::-webkit-scrollbar-thumb { background: rgba(127, 127, 127, 0.45) !important; }

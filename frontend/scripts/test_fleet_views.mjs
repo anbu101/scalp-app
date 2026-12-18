@@ -958,14 +958,14 @@ await tc("TC-FLEETAPP-0049", "The dashboard is laid out as the website's: the to
     && row.querySelector('[data-testid="calm-index-chips"]'), "the number, the split and the tickers are not one row");
   ok(!p.el.textContent.includes("Dashed:"), "the Dashed note is still drawn");
   const heads = [...p.el.querySelectorAll('[data-testid="fleet-matrix"] th')].map((x) => x.textContent);
-  ok(heads.join("|") === "Machine|Velvet|Icefield|MTM today|Booked after charges|Today", `columns ${heads.join("|")}`);
+  ok(heads.join("|") === "Machine|Velvet|Icefield|MTM today|Booked after charges", `columns ${heads.join("|")}`);   // FLEET_FEED_SCROLL_20261218: no Today column
   const rows = [...p.el.querySelectorAll('[data-testid="fleet-machine"]')].map((r) => [...r.children].map((c) => norm(c.textContent)));
   ok(rows.length === 3 && rows[0][0].startsWith("Ravi <b>") && rows[0][1] === "−₹2,500●3 tr · 2 legs open" && rows[0][2] === "+₹500" + "1 tr"
     && rows[0][3] === "−₹2,000" && rows[0][4] === "−₹3,090" && rows[1][2] === "·" && rows[1][4] === "+₹1,200" && rows[2][3] === "—" && rows[2][4] === "—",
     `rows ${JSON.stringify(rows)}`);
   ok(!p.el.querySelector('[data-testid="fleet-matrix"] b b') && p.el.querySelector('[data-testid="fleet-matrix"]').innerHTML.includes("Ravi &lt;b&gt;"), "a machine name was drawn as HTML");
   const total = [...p.el.querySelector('[data-testid="fleet-matrix-total"]').children].map((c) => norm(c.textContent));
-  ok(total.join("|") === "Fleet|−₹5,292" + "2 mach.|+₹500" + "1 mach.|−₹4,792|−₹1,890|", `fleet row ${total.join("|")}`);
+  ok(total.join("|") === "Fleet|−₹5,292" + "2 mach.|+₹500" + "1 mach.|−₹4,792|−₹1,890", `fleet row ${total.join("|")}`);
   click(p.el.querySelector('[data-testid="fleet-machine"] button'));
   await until(() => p.where() === "/fleet?v=machine&key=K%2F1+%3F", `address ${p.where()}`);
   p.unmount();
@@ -974,6 +974,40 @@ await tc("TC-FLEETAPP-0049", "The dashboard is laid out as the website's: the to
   ok(!q.el.querySelector('[data-testid="fleet-matrix"]') && q.el.querySelectorAll('[data-testid="fleet-machine"]').length === 3
     && q.el.querySelector('[data-testid="fleet-strategies"]'), "a phone does not show the machine cards");
   q.unmount();
+});
+
+// ── FLEET_FEED_SCROLL_20261218 ── (TD-301) no Today column; the live feed scrolls on its own ─────────────────────────────
+await tc("TC-FLEETAPP-0050", "The machines table has no Today column (Booked after charges is the last; every row has as many cells "
+  + "as the header; no line drawn in the table); the live feed's list scrolls on its own inside a box as tall as the left column, "
+  + "its bar shown on hover only; on a phone the list is capped at 480 px", async () => {
+  localStorage.clear();
+  const ms = [{ ...heroMachine("K-1", "Ravi", [[600, 500], [602, -2000]], -2000), booked: -3090.5,
+    strategies: [{ name: "Velvet", mtm: -2000, in_trade: true, closed_trades: 3, open_legs: 2 }] }];
+  const data = heroData({ mtm: -2000, realised: 1000, unrealised: -3000, booked: -3090.5 }, ms, fleetLine);
+  data.data.strategies = [{ name: "Velvet", machines: 1, mtm: -2000 }];
+  data.data.feed = Array.from({ length: 30 }, (_, i) => ({ ts: NOW - i * 600, icon: "➕", kind: "TRADE_ENTRY", key: "K-1", machine: "Ravi", text: `entry ${i}` }));
+  ROUTES = { data, [IDX]: idxAnswer };
+  const p = fresh("/fleet");
+  await until(() => p.el.querySelector('[data-testid="fleet-matrix"]') && p.el.querySelector('[data-testid="fleet-feed-list"]'), "the table and the feed");
+  const heads = [...p.el.querySelectorAll('[data-testid="fleet-matrix"] th')].map((x) => x.textContent);
+  ok(heads[heads.length - 1] === "Booked after charges" && !heads.includes("Today"), `columns ${heads.join("|")}`);
+  const trs = [...p.el.querySelectorAll('[data-testid="fleet-matrix"] tr')];
+  ok(trs.every((r) => r.children.length === heads.length), `cells per row ${trs.map((r) => r.children.length).join(",")}`);
+  ok(!p.el.querySelector('[data-testid="fleet-matrix"] svg'), "a line is still drawn in the table");
+  const feed = p.el.querySelector('[data-testid="fleet-feed"]'), list = p.el.querySelector('[data-testid="fleet-feed-list"]');
+  ok(feed.style.display === "flex" && feed.style.flexDirection === "column", `feed box ${feed.getAttribute("style")}`);
+  ok(list.className.includes("fleet-feed-scroll") && list.style.overflowY === "auto" && list.style.flex.startsWith("1 1 0") && list.style.contain === "size",
+    `feed list ${list.getAttribute("style")}`);
+  ok(list.children.length === 30 && feed.contains(list), `feed items ${list.children.length}`);
+  p.unmount();
+  const q = fresh("/fleet", 390);
+  await until(() => q.el.querySelector('[data-testid="fleet-feed-list"]'), "the phone page");
+  const ql = q.el.querySelector('[data-testid="fleet-feed-list"]');
+  ok(ql.style.maxHeight === "480px" && ql.style.overflowY === "auto" && ql.style.contain === "", `phone feed list ${ql.getAttribute("style")}`);
+  q.unmount();
+  const css = createRequire(import.meta.url)("fs").readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/index.css"), "utf8");
+  ok(css.includes(".fleet-feed-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; }")
+    && css.includes(".fleet-feed-scroll:hover { scrollbar-color:"), "the feed's scroll bar is not hidden until hover");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
