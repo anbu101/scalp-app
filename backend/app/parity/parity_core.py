@@ -806,6 +806,147 @@ def tag_vet_near(rows: List[dict], idx: dict, d: date) -> List[dict]:
 # ── VET_NEAR_OBS_20261106 END ───────────────────────────────────────────────────────
 
 
+# ── PICK_RECORD_20261218 BEGIN ── (TD-297) a different strike that was only a tie at the cap ──────
+# Both sides pick the dearest premium at or under the leg's cap. The backtest reads the close of the
+# minute before entry, the app a quote a few seconds into the entry minute, so a strike sitting at
+# the cap can fall on either side. Such a row is still "Different strike", but it now says so, with
+# the cap and the two prices: the app's from its pick record (exports/picks), the backtest's from
+# the replay's own candles. A leg entered on an earlier day is marked "carried in", so the same
+# pick is not read as a new difference on the day it is closed.
+STRIKE_STEP = 50
+CAP_TIE_MAX_S = 90          # picks further apart than this are a timing difference, not a tie
+
+
+def cap_candles(pack: str, bt: List[dict], legs: List[dict]) -> dict:
+    """{symbol: [(ts, open, high, low, close)]} around the entries, read while the pack exists."""
+    both = [l for l in list(bt or []) + list(legs or []) if l.get("symbol") and l.get("entry_ts") and not l.get("synthetic")]
+    if not both:
+        return {}
+    ts = [int(l["entry_ts"]) for l in both]
+    out: dict = {}
+    c = sqlite3.connect(pack)
+    try:
+        for sym in sorted({l["symbol"] for l in both})[:80]:
+            out[sym] = [tuple(r) for r in c.execute(
+                "SELECT ts, open, high, low, close FROM backtest_candles_1m WHERE tradingsymbol=? AND ts>=? AND ts<=? ORDER BY ts",
+                (sym, min(ts) - 600, max(ts) + 120))]
+    finally:
+        c.close()
+    return out
+
+
+def _bt_view(cidx: dict, b: dict, other: str, max_age_s: int = 180) -> Tuple[float, List[float]]:
+    """(the runner's price of its own strike, the prices it may have had for `other`; [] = cannot be told).
+    The runners do not all pick on the same candle: the close of the candle before the entry minute
+    (a morning entry, Tigris), or the open or the close of the entry minute's own candle (an Icarus /
+    Icefield adjustment buy, a second condor). So no candle is assumed: a reading is used only when
+    it reproduces the runner's own entry price for its own strike. More than one reading can do so
+    (a close of 3.20 followed by an open of 3.20): every such price for the other strike is returned,
+    and a tie is only called when all of them say so. No label is better than a comforting wrong one."""
+    ts, own = int(b["entry_ts"]), float(b["entry"])
+
+    def before(sym):
+        best = None
+        for c in cidx.get(sym) or []:
+            if c[0] < ts and ts - c[0] <= max_age_s:
+                best = c
+        return float(best[4]) if best and best[4] else None
+
+    def at(sym, k):
+        for c in cidx.get(sym) or []:
+            if c[0] <= ts < c[0] + 60:
+                return float(c[k]) if c[k] else None
+        return None
+
+    reads = (before, lambda s: at(s, 1), lambda s: at(s, 4))
+    seen = []
+    for rd in reads:
+        mine = rd(b["symbol"])
+        if mine is not None and abs(mine - own) <= 0.011:
+            seen.append(rd(other))
+    if not seen or any(v is None for v in seen):
+        return own, []
+    return own, sorted(set(seen), key=seen.index)
+
+
+def _cap_tie(b: dict, a: dict, rec: Optional[dict], cidx: dict) -> dict:
+    own, others = _bt_view(cidx, b, a["symbol"])
+    outs = [_cap_tie_at(b, a, rec, own, o) for o in (others or [None])]
+    if len({o["tie"] for o in outs}) > 1:          # the readings disagree: not known
+        outs[0].update(tie=None, text=None)
+    return outs[0]
+
+
+def _cap_tie_at(b: dict, a: dict, rec: Optional[dict], own: float, other: Optional[float]) -> dict:
+    steps = int(round(abs((a.get("strike") or 0) - (b.get("strike") or 0)) / STRIKE_STEP))
+    apart = abs(int(a["entry_ts"]) - int(b["entry_ts"]))
+    bs, as_ = b["symbol"], a["symbol"]
+    bt_saw = {bs: own, as_: other}
+    near = {str(x[0]): float(x[1]) for x in ((rec or {}).get("near") or []) if len(x) >= 2}
+    app_saw = {as_: ((rec or {}).get("px") or near.get(as_) or float(a["entry"])), bs: near.get(bs)}
+    cap = float(rec["cap"]) if rec and rec.get("cap") is not None else None
+    # the contract the cap decides on: the dearer of the two (a lower CE strike, a higher PE strike)
+    if other is not None and own != other:
+        hi = bs if own > other else as_
+    else:
+        lower = bs if (b.get("strike") or 0) < (a.get("strike") or 0) else as_
+        hi = lower if str(a.get("type") or "").upper() == "CE" else (as_ if lower == bs else bs)
+    out = {"tie": None, "steps": steps, "cap": cap, "sym": hi, "bt_px": bt_saw.get(hi), "app_px": app_saw.get(hi),
+           "at": (rec or {}).get("at"), "recorded": bool(rec), "text": None}
+    if apart > CAP_TIE_MAX_S:
+        out["tie"] = "no"
+        out["text"] = f"picked {apart / 60:.0f} min apart: a timing difference, not a tie at the cap"
+        return out
+    if cap is not None and other is not None and app_saw[bs] is not None:
+        def rule(saw):
+            ok = [s for s in (bs, as_) if saw[s] <= cap]
+            return max(ok, key=lambda s: saw[s]) if ok else None
+        tie = rule(bt_saw) == bs and rule(app_saw) == as_
+        out["tie"] = "yes" if tie else "no"
+        out["text"] = ((f"tie at the cap ₹{cap:g}: {hi} was ₹{bt_saw[hi]:.2f} on the backtest's candle and "
+                        f"₹{app_saw[hi]:.2f} when the app picked" + (f" ({out['at']})" if out["at"] else ""))
+                       if tie else f"the prices on record do not explain this by the app's cap ₹{cap:g}")
+        return out
+    # No record of what the app saw (an earlier day, or another machine's book). One case still follows
+    # from the rule itself: the backtest passed over the dearer strike at a price ABOVE what the app then
+    # took that same strike at, one strike apart. With one cap on both sides, the cap lies between the two.
+    # The other direction (the backtest took the dearer strike) proves nothing without the cap: no label.
+    if steps == 1 and other is not None and hi == as_ and other > float(a["entry"]) > own:
+        out["tie"] = "likely"
+        out["app_px"] = float(a["entry"])
+        out["text"] = (f"likely a tie at the cap: {hi} was ₹{other:.2f} on the backtest's candle; "
+                       f"the app took it at ₹{float(a['entry']):.2f}")
+    return out
+
+
+def tag_cap_ties(rows: List[dict], sid: str, book: str, d: date, cidx: dict, picks_root=None) -> List[dict]:
+    """Marks carried-in legs and explains DIFF_STRIKE rows. Never raises; a row it cannot read is left as it is."""
+    try:
+        from app.engine import pick_record as PR
+    except Exception:
+        PR = None
+    cache: dict = {}
+
+    def recs(day: str) -> list:
+        if day not in cache:
+            cache[day] = PR.load(day, picks_root) if PR else []
+        return cache[day]
+
+    for r in rows:
+        try:
+            b, a = r.get("bt"), r.get("app")
+            if r.get("status") in ("MATCHED", "DIFF_STRIKE") and a and a.get("entry_day") and a["entry_day"] < d.isoformat():
+                r["carried_in"] = True
+            if r.get("status") != "DIFF_STRIKE" or not a or not b:
+                continue
+            rec = PR.find(recs(a.get("entry_day") or d.isoformat()), sid, book, a["symbol"], a["entry_ts"], action=a.get("side")) if PR else None
+            r["cap_tie"] = _cap_tie(b, a, rec, cidx or {})
+        except Exception:
+            continue
+    return rows
+# ── PICK_RECORD_20261218 END ────────────────────────────────────────────────────────────────
+
+
 def summarise(rows: List[dict]) -> dict:
     cnt = {k: sum(1 for r in rows if r["status"] == k) for k in ("MATCHED", "DIFF_STRIKE", "MISSED", "EXTRA", "HEDGE", "SYNTHETIC")}
     paired = [r for r in rows if r["status"] in ("MATCHED", "DIFF_STRIKE")]
@@ -856,7 +997,11 @@ def summarise(rows: List[dict]) -> dict:
             "near_min_pts": (min([r["near_pts"] for r in near] + [r["tnear_pts"] for r in tnear])
                              if (near or tnear) else None),
             "timing_near": len(tnear),
-            "entry_same_minute": entry_same, "exit_compared": len(exit_cmp), "exit_same_minute": exit_same}   # ── PARITY_POLISH_20261107 ──
+            "entry_same_minute": entry_same, "exit_compared": len(exit_cmp), "exit_same_minute": exit_same,   # ── PARITY_POLISH_20261107 ──
+            # ── PICK_RECORD_20261218 ── different strikes that were a tie at the cap; legs entered on an earlier day
+            "cap_ties": sum(1 for r in rows if r["status"] == "DIFF_STRIKE" and (r.get("cap_tie") or {}).get("tie") in ("yes", "likely")),
+            "cap_ties_likely": sum(1 for r in rows if r["status"] == "DIFF_STRIKE" and (r.get("cap_tie") or {}).get("tie") == "likely"),
+            "diff_strike_carried": sum(1 for r in rows if r["status"] == "DIFF_STRIKE" and r.get("carried_in"))}
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -942,7 +1087,7 @@ def _variant_of(b: dict, day_var: dict) -> int:
 
 
 def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Optional[List[dict]] = None,
-            cfg_provider=None) -> dict:
+            cfg_provider=None, picks_root=None) -> dict:
     """── TRUST_PARITY_20261217 ── (TD-278) `legs_raw`: the app-side legs of this strategy in the store's shape
     (what fleet_today_routes._legs_for returns), for trades that did not happen on this machine (a VPS's LIVE
     book read from its mirror). `cfg_provider(day, sid, until=None) -> (settings | None, notes)`: the settings
@@ -991,6 +1136,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
     pack, pinfo = build_pack(d, main_path, d_from=d_from)
     summ: dict = {}
     vidx = None                                            # ── VET_NEAR_OBS_20261106 ──
+    cidx: dict = {}                                        # ── PICK_RECORD_20261218 ── candles around each entry
     try:
         # ── VET_FEED_PARITY_20261109 ── a special session inside the replay: Velvet / Timberwolf read
         # it as indicator history only (exactly what their live warm-up does);
@@ -1028,6 +1174,10 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
                 vidx = vet_bar_index(pack, cfg, d_from, d)
             except Exception as _ve:
                 notes.append(f"near-threshold check unavailable: {type(_ve).__name__}: {_ve}")
+        try:                                               # ── PICK_RECORD_20261218 ── read while the pack exists
+            cidx = cap_candles(pack, bt, legs)
+        except Exception:
+            cidx = {}
     except Exception as e:
         return {"ok": False, "error": f"replay failed: {type(e).__name__}: {e}", "pack": pinfo, "notes": notes,
                 "app_fp": fp}
@@ -1047,6 +1197,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
         rows.append(r)
     rows = pair_across_open(rows)                          # ── PARITY_OPEN_PAIR_20261102 ──
     rows = mark_exit_missed(reclass_hedges(rows, bt))      # ── VET_NEAR_OBS_20261106 ──
+    rows = tag_cap_ties(rows, sid, book, d, cidx, picks_root)   # ── PICK_RECORD_20261218 ── (TD-297)
     if vidx:
         rows = tag_vet_near(rows, vidx, d)
     _de = summ.get("diag_emc") or {}                       # ── EMC_WARM_CLIP_20261030 ──
@@ -1135,7 +1286,11 @@ def line_for(res: dict) -> str:
     if v == "differs at a near-threshold bar":             # ── VET_NEAR_OBS_20261106 ──
         return f"{name}{tag} ⚠ near-threshold ({s.get('near_min_pts') or 0:g} pts)"
     if v == "same trades, different strikes":
-        return f"{name}{tag} ⚠ {s.get('diff_strike', 0)} different strike"
+        # ── PICK_RECORD_20261218 ── say when they were ties at the cap (kept short: the evening card shows 30 characters)
+        n, k = s.get("diff_strike", 0), s.get("cap_ties", 0)
+        if k and k >= n:
+            return f"{name}{tag} ⚠ {n} strike tie{'s' if n != 1 else ''} at the cap"
+        return f"{name}{tag} ⚠ {n} different strike" + (f" · {k} tie{'s' if k != 1 else ''}" if k else "")
     parts = [f"{s[k]} {k}" for k in ("missed", "extra") if s.get(k)]
     if s.get("exit_missed"):                               # ── VET_NEAR_OBS_20261106 ──
         parts.append(f"{s['exit_missed']} exit missed")

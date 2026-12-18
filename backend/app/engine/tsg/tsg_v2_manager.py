@@ -241,6 +241,13 @@ class TsgV2Manager(TsgManager):
             what = (f"{'SELL' if r['action'] == 'SELL' else 'BUY'} {r['opt_type']} ≤ ₹{r['cap']:g}"
                     f" ({'bank re-entry' if r['kind'] == 'BANK' else ('noon buy, index ' + format(r.get('move', 0), '+.2f') + '%') if r['kind'] == 'NOON' else 'adjustment after ' + r['kind']})")   # ── TSG_V2_ED2_20261217 ──
             pick, _og_why = self._og_pick(core, r, ladder)   # ── OPEN_GUARD_20261217 ──
+            try:                                           # ── PICK_RECORD_20261218 ── (TD-297) what the pick saw: log only
+                from app.engine import pick_record as _PR
+                _PR.note(self.STRATEGY_ID, "PAPER" if self._paper else "LIVE", r.get("kind"), r.get("root") or r.get("kind"),
+                         r["action"], r["opt_type"], r["cap"], (pick[0] if pick else None), ladder.get(r["opt_type"]),
+                         px=(pick[1] if pick else None))
+            except Exception:
+                pass
             if pick is None and _og_why:
                 core.landing_failed(r)
                 _BT.open_refused(self.STRATEGY_ID, r["action"], "", _og_why, where=what, final=True)

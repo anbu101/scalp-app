@@ -1818,6 +1818,11 @@ class ICGroupManager:
                 self._second = sec
                 return False
         sel = select_ic_strikes(legs_cfg, ce, pe, tokens, expiry, skip=_og_skip)
+        try:                                               # ── PICK_RECORD_20261218 ── (TD-297) what the pick saw: log only
+            from app.engine import pick_record as _PR
+            _PR.note_ic(self.strategy_id, "PAPER" if self._paper else "LIVE", "SECOND", legs_cfg, ce, pe, sel)
+        except Exception:
+            pass
         if not sel.ok:
             return _skip(f"strike selection: {sel.skip_reason}")
         if sel.wing_absent:
@@ -2068,6 +2073,12 @@ class ICGroupManager:
             cands, self.strategy_id, "BUY", _aq,
             lambda pool: select_strike(pool, cap=_acap, fallback_cheapest=False),
             live=not self._paper, log=write_audit_log, tag=f"[IC][{self.strategy_id}][ADJ]")
+        try:                                               # ── PICK_RECORD_20261218 ── (TD-297) what the pick saw: log only
+            from app.engine import pick_record as _PR
+            _PR.note(self.strategy_id, "PAPER" if self._paper else "LIVE", "ADJ", f"{src_leg_id}A", "BUY",
+                     src.opt_type, _acap, getattr(pick, "symbol", None), cands, px=getattr(pick, "ltp", None))
+        except Exception:
+            pass
         if pick is None and _og_why:
             _bt().open_refused(self.strategy_id, "BUY", "", _og_why,
                                where=f"adjustment for {src_leg_id} dropped", final=True)

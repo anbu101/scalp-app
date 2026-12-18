@@ -797,6 +797,11 @@ class ICEngine:
         _og_left = 3
         while True:
             selection = select_ic_strikes(legs_cfg, ce, pe, tokens, expiry, skip=_og_skip)
+            try:                                           # ── PICK_RECORD_20261218 ── (TD-297) what the pick saw: log only
+                from app.engine import pick_record as _PR
+                _PR.note_ic(self.sid, mode, "ENTRY", legs_cfg, ce, pe, selection)
+            except Exception:
+                pass
 
             # ── IC4_ICEFIELD_20261211 ── today's adjustment switch, decided
             # before the first order (one quote; unreadable → adjustments on).

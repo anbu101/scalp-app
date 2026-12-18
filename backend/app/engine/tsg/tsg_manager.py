@@ -330,6 +330,11 @@ class TsgManager:
             _BT.open_refused(_sid(self), "OPEN", "", _og_why,
                              where="basket entry — retried while the entry window lasts")
             return False
+        try:                                               # ── PICK_RECORD_20261218 ── (TD-297) what the pick saw: log only
+            from app.engine import pick_record as _PR
+            _PR.note_tsg(_sid(self), mode, "ENTRY", self._legs_cfg(cfg), ladder, planned)
+        except Exception:
+            pass
         self._core = core
         self._entry_date = today
         if planned is None:
