@@ -23,11 +23,7 @@ code. Use it to check the Test Cases tab against the code.
 If the Sheet cannot be reached in a session (no Claude Docs connector), say so in that
 session, and list the rows that still need adding.
 
-<!-- REPO_MAP_20261117 -->
-## Start here: REPO_MAP.md
-
-Open `REPO_MAP.md` first. Per strategy (by codename) it names the engine, backtest runner, defaults / Settings / Backtest-form line ranges, panel and test suites, plus the dual tree, shared modules and fences. After adding or moving files run `python3 scripts/gen_repo_map.py` (`--check` says if it is stale). Tests: `python3 scripts/run_suites.py PATH` (failures + summary only).
-
+<!-- CLAUDE_MD_BUDGET_20261218 -->
 ## Rules
 
 - Every change ships as ONE self-contained, idempotent `apply_<name>.py`: dated fence `NAME_YYYYMMDD`, `.bak-<FENCE>` backups, `--rollback`. Deliver the script alone ("run only the script").
@@ -47,3 +43,8 @@ Open `REPO_MAP.md` first. Per strategy (by codename) it names the engine, backte
 
 <!-- DISK_HYGIENE_20261212 -->
 - Disk: a test run removes its own temp files (`backend/app/__init__.py` guard; `run_suites.py` points TMPDIR at its throw-away HOME and sweeps stale leftovers first). `python3 scripts/disk_cleanup.py` lists what the project left on the disk; `--yes` removes it, `--build` also the regenerable build output. Every suite still gets its temp folders from `tempfile` (never a fixed path), so the guard covers it.
+
+<!-- REPO_MAP_20261117 -->
+## Start here: REPO_MAP.md
+
+Open `REPO_MAP.md` first. Per strategy (by codename) it names the engine, backtest runner, defaults / Settings / Backtest-form line ranges, panel and test suites, plus the dual tree, shared modules and fences. After adding or moving files run `python3 scripts/gen_repo_map.py` (`--check` says if it is stale). Tests: `python3 scripts/run_suites.py PATH` (failures + summary only).
