@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# backend/app/risk/test_gap_risk.py — ── GAP_RISK_20261218 ── (TD-289) TC-GAPRISK-0001…0021
+# backend/app/risk/test_gap_risk.py — ── GAP_RISK_20261218 ── (TD-289) TC-GAPRISK-0001…0022
 #
 # The evening gap-risk line: what the open LIVE legs lose or gain if NIFTY opens 1,000 / 1,500 points away,
 # who is told (an admin licence: Telegram; every machine: the Fleet Monitor; a standard user: nothing on the
@@ -122,6 +122,42 @@ try:
     check("TC-GAPRISK-0006", "00:10 IST on the 18th is the 18th, not the UTC day", len(early["legs"]) == 2 and early["skipped"][0]["symbol"] == "NIFTY26D1825800CE", early["skipped"])
     before = run(rows, px=px, now=ts("2026-12-17", "15:20"))
     check("TC-GAPRISK-0006", "the day before, it is carried and counted", len(before["legs"]) == 3 and not before["skipped"], before["skipped"])
+
+    # ── TC-GAPRISK-0022 ── ── GAP_RISK_MONTHLY_20261218 ── a contract named by month, on its own expiry day
+    from datetime import date as _date
+    mrows = [("VET_V1", [leg("NIFTY26DEC25800CE", True, 65), leg("NIFTY27JAN25800CE", True, 65)], None)]
+    mpx = {"NIFTY26DEC25800CE": 12.0, "NIFTY27JAN25800CE": 300.0}
+    listed = {"NIFTY26DEC25800CE": _date(2026, 12, 29), "NIFTY27JAN25800CE": _date(2027, 1, 26)}
+
+    def mrun(day, exp):
+        return GR.collect("LIVE", ts(day, "15:20"), read=lambda t: mrows, mark=lambda s, t: mpx.get(s), spot=lambda: 25900.0,
+                          cfg_for=lambda sid: CFG.get(sid, {}), settings={}, expiry_of=exp)
+
+    on = mrun("2026-12-29", listed.get)
+    check("TC-GAPRISK-0022", "on its expiry day the month's contract is left out, next month's stays", [x["symbol"] for x in on["legs"]] == ["NIFTY27JAN25800CE"]
+          and on["skipped"] == [{"strategy_id": "VET_V1", "symbol": "NIFTY26DEC25800CE", "why": "expires today"}], (on["legs"], on["skipped"]))
+    check("TC-GAPRISK-0022", "the day before, both are carried", len(mrun("2026-12-28", listed.get)["legs"]) == 2)
+    check("TC-GAPRISK-0022", "no contract list: it is counted (risk shown, never hidden)", len(mrun("2026-12-29", lambda s: None)["legs"]) == 2)
+    check("TC-GAPRISK-0022", "a failing lookup falls back to the day in the name", len(mrun("2026-12-29", lambda s: 1 / 0)["legs"]) == 2
+          and len(run([("IC_V4", [leg("NIFTY26D1825800CE", True, 65)], None)], px={"NIFTY26D1825800CE": 10.0})["legs"]) == 0)
+    moved = GR.collect("LIVE", ts("2026-12-17", "15:20"), read=lambda t: [("IC_V4", [leg("NIFTY26D1825800CE", True, 65)], None)], mark=lambda s, t: 10.0,
+                       spot=lambda: 25900.0, cfg_for=lambda sid: CFG.get(sid, {}), settings={}, expiry_of=lambda s: _date(2026, 12, 17))
+    check("TC-GAPRISK-0022", "a listed day earlier than the name's (expiry moved for a holiday) wins", not moved["legs"] and moved["skipped"][0]["why"] == "expires today", moved)
+    from app.fetcher import zerodha_instruments as ZI
+    check("TC-GAPRISK-0022", "the list lives under the throw-away home here, and a missing list reads as 'not known'", str(ROOT) in str(ZI.INSTRUMENTS_PATH)
+          and GR._listed_expiry("NIFTY26DEC25800CE") is None, ZI.INSTRUMENTS_PATH)
+    ZI.INSTRUMENTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    ZI.INSTRUMENTS_PATH.write_text("instrument_token,exchange_token,tradingsymbol,name,last_price,expiry,strike,tick_size,lot_size,instrument_type,segment,exchange\n"
+                                   "1,1,NIFTY26DEC25800CE,NIFTY,0.0,2026-12-29,25800.0,0.05,65,CE,NFO-OPT,NFO\n"
+                                   "2,2,NIFTY26DECFUT,NIFTY,0.0,2026-12-29,0,0.05,65,FUT,NFO-FUT,NFO\n"
+                                   "3,3,BANKNIFTY26DEC55000CE,BANKNIFTY,0.0,2026-12-29,55000.0,0.05,30,CE,NFO-OPT,NFO\n"
+                                   "4,4,NIFTY27JAN25800PE,NIFTY,0.0,not-a-date,25800.0,0.05,65,PE,NFO-OPT,NFO\n", encoding="utf-8")
+    check("TC-GAPRISK-0022", "the real reader: a NIFTY option's listed day; futures, other indexes and a bad date are not known",
+          GR._listed_expiry("NIFTY26DEC25800CE") == _date(2026, 12, 29) and GR._listed_expiry("NIFTY26DECFUT") is None
+          and GR._listed_expiry("BANKNIFTY26DEC55000CE") is None and GR._listed_expiry("NIFTY27JAN25800PE") is None)
+    real = GR.collect("LIVE", ts("2026-12-29", "15:20"), read=lambda t: mrows, mark=lambda s, t: mpx.get(s), spot=lambda: 25900.0, cfg_for=lambda sid: CFG.get(sid, {}), settings={})
+    check("TC-GAPRISK-0022", "and collect uses it by default", [x["symbol"] for x in real["legs"]] == ["NIFTY27JAN25800CE"], real["legs"])
+    ZI.INSTRUMENTS_PATH.unlink()
 
     # ── TC-GAPRISK-0007 ── gaps in what can be read are named, never guessed silently
     r = run([("IC_V4", IC + [leg("BANKNIFTY26D2255000CE", True, 30), leg("NIFTY26D2226000CE", True, 65, entry=40.0)], None), ("VET_V1", None, "OperationalError")])

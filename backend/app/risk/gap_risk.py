@@ -232,6 +232,34 @@ def _spot() -> Optional[float]:
     return None
 
 
+# ── GAP_RISK_MONTHLY_20261218 ── the expiry day of a contract, from the exchange's contract list the app keeps
+# (~/.scalp-app/state/instruments.csv, refreshed daily). A contract of the month's last week is named by month
+# (NIFTY26DEC25800CE): its name has no day, so without this it was counted as carried on its own expiry day.
+_LISTED: dict = {"key": None, "map": {}}
+
+
+def _listed_expiry(symbol: str) -> Optional[date]:
+    """Expiry day of a NIFTY option as the exchange lists it; None when the list or the contract is not there."""
+    try:
+        import csv
+        from app.fetcher.zerodha_instruments import INSTRUMENTS_PATH
+        p = Path(INSTRUMENTS_PATH)
+        key = (str(p), p.stat().st_mtime)
+        if _LISTED["key"] != key:
+            m = {}
+            with open(p, newline="", encoding="utf-8") as f:
+                for r in csv.DictReader(f):
+                    if r.get("name") == UNDERLYING and r.get("instrument_type") in ("CE", "PE"):
+                        try:
+                            m[r["tradingsymbol"]] = date.fromisoformat(str(r.get("expiry") or "")[:10])
+                        except Exception:
+                            continue
+            _LISTED.update(key=key, map=m)
+        return _LISTED["map"].get(symbol)
+    except Exception:
+        return None
+
+
 def _cfg(sid: str) -> dict:
     try:
         from app.config.strategy_loader import load_strategy_config
@@ -249,8 +277,9 @@ def _lot(cfg: dict) -> int:
 
 def collect(book: str = "LIVE", now: Optional[float] = None, *, read: Optional[Callable] = None,
             mark: Optional[Callable] = None, spot: Optional[Callable] = None, cfg_for: Optional[Callable] = None,
-            settings: Optional[dict] = None) -> dict:
+            settings: Optional[dict] = None, expiry_of: Optional[Callable] = None) -> dict:
     """The open legs of one book that will be carried tonight, and what a gap does to them. Never raises."""
+    expiry_of = expiry_of or _listed_expiry          # ── GAP_RISK_MONTHLY_20261218 ──
     t = float(now or time.time())
     book = "PAPER" if str(book or "").upper() == "PAPER" else "LIVE"
     st = clean_settings(settings) if settings is not None else load_settings()
@@ -284,7 +313,11 @@ def collect(book: str = "LIVE", now: Optional[float] = None, *, read: Optional[C
             if not p or p["underlying"] != UNDERLYING:
                 out["skipped"].append({"strategy_id": sid, "symbol": sym, "why": "not a NIFTY option"})
                 continue
-            if p["expiry"] is not None and p["expiry"] <= today:
+            try:                                     # ── GAP_RISK_MONTHLY_20261218 ── the listed day first, the day in the name next
+                ex = expiry_of(sym) or p["expiry"]
+            except Exception:
+                ex = p["expiry"]
+            if ex is not None and ex <= today:
                 out["skipped"].append({"strategy_id": sid, "symbol": sym, "why": "expires today"})
                 continue
             try:
