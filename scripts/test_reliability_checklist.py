@@ -13,6 +13,7 @@
 #                                     ── DEPLOY_TAG_GUARD_20261216 ── (DEF-185) TC-GATE-0089…0091 (CL-25); 0038/0040 count 25 items
 #                                     ── OPEN_GUARD_20261217 ── (DEF-194) TC-GATE-0095…0098 (CL-27); 0038/0040 count 27 items
 #                                     ── EXEC_PUBLIC_ONLY_20261217 ── (DEF-207) TC-GATE-0099…0104 (CL-28); 0038/0040 count 28 items
+#                                     ── FLEET_BOOK_GUARD_20261218 ── (DEF-222) TC-GATE-0105…0108 (CL-29); 0038/0040 count 29 items
 #
 # Checks of the diff-triggered checklist (scripts/checklist/items.py) and the commit gate
 # (scripts/hooks/reliability_checklist.py) in throw-away git repos — never this repo's index.
@@ -372,8 +373,8 @@ git(d, "commit", "-qm", "c1", "--no-verify")
 rc, out = cli("--range", "HEAD~1..HEAD")
 chk("TC-GATE-0037", "--range A..B replays a past commit", rc == 1 and "CL-02 fail" in out, out)
 rc, out = cli("--list")
-chk("TC-GATE-0038", "--list shows 28 items, each with trigger, check and incidents",
-    "28 items" in out and out.count("incidents:") == 28 and out.count("trigger:") == 28, out[:300])
+chk("TC-GATE-0038", "--list shows 29 items, each with trigger, check and incidents",
+    "29 items" in out and out.count("incidents:") == 29 and out.count("trigger:") == 29, out[:300])
 commit(d, "x")
 rc, out = cli("--report")
 chk("TC-GATE-0039", "--report summarises the log", rc == 0 and "commits logged" in out, out)
@@ -584,12 +585,49 @@ chk("TC-GATE-0104", "CL-28: a reach split over two lines fails at its first line
     and status_of(fin2, "CL-28") == "fail" and "gtt_y.py:2 reaches executor._kite" in out2, (fin, fin2, out2[-400:]))
 shutil.rmtree(d, ignore_errors=True)
 
+# ── FLEET_BOOK_GUARD_20261218 ── CL-29: an order a strategy places is announced when it fills (DEF-222) ──
+d = repo()
+LAND_OLD = ("class V2(Base):\n"
+            "    def _land(self, leg, what):\n"
+            "        res = self._place_and_confirm(leg)\n"
+            "        if res.get('ok'):\n"
+            "            self._notify(f'{leg.symbol} landed — {what}')\n"
+            "        return res\n")
+rc, out, fin = one(d, "backend/app/engine/tsg/tsg_v2_x.py", LAND_OLD)
+chk("TC-GATE-0105", "CL-29: the Tigris 2 landing shape (an entry order, only the in-app bell) fails, naming DEF-222",
+    status_of(fin, "CL-29") == "fail" and "DEF-222" in out and "tsg_v2_x.py:3: an entry order" in out, (fin, out[-700:]))
+LAND_NEW = LAND_OLD + ("    def _notify_landing(self, leg, what):\n"
+                       "        from app.api.telegram_api import notify_trade_entry\n"
+                       "        notify_trade_entry({'strategy_id': 'TSG_V2', 'symbol': leg.symbol, 'note': what})\n")
+rc, out, fin = one(d, "backend/app/engine/tsg/tsg_v2_x.py", LAND_NEW)
+rc2, out2, fin2 = one(d, "backend/app/engine/tsg/tsg_v2_x.py", LAND_NEW.replace("_place_and_confirm(leg)", "_place_and_confirm(leg, 2)"))
+chk("TC-GATE-0106", "CL-29: once the file announces the entry (from a sibling function) a new order line passes",
+    status_of(fin, "CL-29") is None and status_of(fin2, "CL-29") == "pass", (fin, fin2, out2[-500:]))
+rc, out, fin = one(d, "backend/app/engine/new/new_manager.py",
+                   "from app.api.telegram_api import notify_trade_entry\n\n\n"
+                   "def enter(ex, s):\n    oid = ex.place_sell_entry(s, 1, 65)\n    notify_trade_entry({'symbol': s})\n    return oid\n\n\n"
+                   "def leave(ex, s):\n    return ex.place_buy_exit(s, 65, 'SL')\n")
+chk("TC-GATE-0107", "CL-29: a new strategy that announces its entry but not its exit fails on the exit line only",
+    status_of(fin, "CL-29") == "fail" and "new_manager.py:11: an exit order" in out and "new_manager.py:5: an entry order" not in out,
+    (fin, out[-700:]))
+rc, out, fin = one(d, "backend/app/engine/new/test_new_x.py", "oid = ex.place_buy('X', 1, 65)\n")
+rc2, out2, fin2 = one(d, "backend/app/execution/exec_x.py", "def f(ex):\n    return ex.place_buy('X', 1, 65)\n")
+rc3, out3, fin3 = one(d, "backend/app/engine/new/new_y.py", "# ex.place_buy('X', 1, 65)\nx = 1\n")
+rc4, out4, fin4 = one(d, "backend/app/engine/new/new_z.py",
+                      "# notify_trade_entry( is only named in this comment\n"
+                      "def f(ex):\n    return ex.place_buy('X', 1, 65)\n")
+chk("TC-GATE-0108", "CL-29: a test, the execution layer and a commented order do not trigger it; an announce that is "
+    "only a comment does not count",
+    status_of(fin, "CL-29") is None and status_of(fin2, "CL-29") is None and status_of(fin3, "CL-29") is None
+    and status_of(fin4, "CL-29") == "fail", (fin, fin2, fin3, fin4))
+shutil.rmtree(d, ignore_errors=True)
+
 # ── items.py itself ──────────────────────────────────────────────────
 ns = {}
 exec(compile(open(ITEMS).read(), ITEMS, "exec"), ns)
 ids = [i["id"] for i in ns["ITEMS"]]
-chk("TC-GATE-0040", "items: unique ids CL-01…CL-28, kind auto|ack, every item names its incidents",
-    ids == [f"CL-{n:02d}" for n in range(1, 29)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
+chk("TC-GATE-0040", "items: unique ids CL-01…CL-29, kind auto|ack, every item names its incidents",
+    ids == [f"CL-{n:02d}" for n in range(1, 30)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
                                                          and i["trigger"] and i["check"] for i in ns["ITEMS"]), ids)
 
 print("\n" + ("ALL RELIABILITY CHECKLIST CHECKS PASSED" if F == 0 else f"{F} FAILURES"))

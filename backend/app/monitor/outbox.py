@@ -9,6 +9,7 @@
 #   mark_sent(upto_seq)     rows <= upto_seq are sent
 #   prune()                 sent rows older than KEEP_SENT_S go; unsent rows
 #                           are capped at MAX_UNSENT (oldest dropped, counted)
+#   recent(since_ts)        rows queued since then, sent or not (monitor/book_guard.py)
 #   epoch()                 random id made with the file: the server de-dups on
 #                           (device, epoch, seq), so a deleted outbox that
 #                           restarts seq at 1 can never collide with old rows
@@ -107,6 +108,27 @@ def pending(limit: int = 200) -> List[dict]:
             data = json.loads(payload)
         except Exception:
             data = {"unreadable": True}
+        out.append({"seq": seq, "ts": ts, "kind": kind, "data": data})
+    return out
+
+
+# ── FLEET_BOOK_GUARD_20261218 ── every row queued at or after since_ts, sent or not: what the book
+# guard reads to see which trades were announced. Raises when the file cannot be read (the guard then
+# judges nothing: an unreadable outbox must not look like "no strategy announced anything").
+def recent(since_ts: float, limit: int = 5000) -> List[dict]:
+    with _lock:
+        c = _conn()
+        try:
+            rows = c.execute("SELECT seq, ts, kind, payload FROM outbox WHERE ts >= ? ORDER BY seq LIMIT ?",
+                             (float(since_ts), int(limit))).fetchall()
+        finally:
+            c.close()
+    out = []
+    for seq, ts, kind, body in rows:
+        try:
+            data = json.loads(body)
+        except Exception:
+            data = {}
         out.append({"seq": seq, "ts": ts, "kind": kind, "data": data})
     return out
 

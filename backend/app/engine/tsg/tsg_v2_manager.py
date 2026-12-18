@@ -264,8 +264,31 @@ class TsgV2Manager(TsgManager):
                 landed_bank = landed_bank or r["kind"] == "BANK"
                 self._notify(f"{self.STRATEGY_ID} {leg.leg_id} {leg.action} {leg.symbol} "
                              f"@ {leg.entry_price} — {what}")
+                self._notify_landing(leg, what)   # ── FLEET_BOOK_GUARD_20261218 ──
         core.landings_done(landed_bank)
         self._persist()
+
+    # ── FLEET_BOOK_GUARD_20261218 ── (DEF-222) a mid-day order that filled is a trade entry like any
+    # other. _land() rang only the in-app bell, so the noon buy, a bank re-entry and the adjustment buy
+    # reached neither Telegram nor the Fleet Monitor (18 Dec: the VPS's 12:00 LIVE noon buy). Their
+    # exits were already sent (_execute_exits → _notify_group_exit). Best-effort: never breaks a landing.
+    def _notify_landing(self, leg, what: str) -> None:
+        try:
+            from app.api.telegram_api import notify_trade_entry
+            stop = float(getattr(leg, "stop_px", 0) or 0)
+            notify_trade_entry({
+                "strategy_id": self.STRATEGY_ID,     # label = codename (UI_MASK)
+                "mode":        "paper" if self._paper else "live",
+                "symbol":      leg.symbol,
+                "side":        f"{leg.action} {leg.opt_type}",
+                "action":      leg.action,
+                "entry_price": leg.entry_price,
+                "quantity":    leg.qty,
+                "sl":          stop if stop > 0 else None,
+                "note":        what,
+            })
+        except Exception as e:
+            write_audit_log(f"[TSG2][TG_LANDING_FAIL] {getattr(leg, 'leg_id', '?')}: {e!r}")
 
     def _og_pick(self, core, r: dict, ladder):
         """── OPEN_GUARD_20261217 ── LIVE: pick()'s own rule (the dearest

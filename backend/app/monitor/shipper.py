@@ -34,6 +34,7 @@ from typing import Any, Dict, Optional, Tuple
 from app.event_bus.audit_logger import write_audit_log
 from app.monitor import outbox, snapshot, support   # ── SUPPORT_DOOR_20261214 ──
 from app.monitor import ledger as ledger_mod   # ── FLEET_LEDGER_20261215 ──
+from app.monitor import book_guard   # ── FLEET_BOOK_GUARD_20261218 ── a LIVE trade nobody announced
 
 MONITOR_IP = "139.59.8.202"
 MONITOR_HOST = "139-59-8-202.sslip.io"
@@ -60,6 +61,7 @@ BACKOFF_MAX_S = 300
 REFUSED_WAIT_S = 1800
 PAUSED_WAIT_S = 600
 PRUNE_EVERY_S = 3600
+GUARD_EVERY_S = 30         # ── FLEET_BOOK_GUARD_20261218 ── the trade book is checked against the alerts this often
 TIMEOUT_S = 10.0
 # ── SUPPORT_DOOR_20261214 ── (TD-176 piece 5) the droplet's reply carries waiting support requests, so the app
 # must call even when it has nothing to send: a light poll (no snapshot) every SUPPORT_POLL_S when idle, and every
@@ -121,7 +123,8 @@ class Shipper:
     """One instance per process. step() does one cycle synchronously and
     returns the seconds to wait before the next; tests drive it directly."""
 
-    def __init__(self, clock=time.time, poster=None, snap=None, ident=None, broker=None, ledger=None):   # ── FLEET_LEDGER_20261215 ── ledger
+    def __init__(self, clock=time.time, poster=None, snap=None, ident=None, broker=None, ledger=None,   # ── FLEET_LEDGER_20261215 ── ledger
+                 guard=None):                                                                          # ── FLEET_BOOK_GUARD_20261218 ──
         self.clock = clock
         self.poster = poster or post
         self.snap = snap or snapshot.build
@@ -140,6 +143,8 @@ class Shipper:
         self.next_poll = 0.0
         self.support_fast_until = 0.0
         self.ledger = ledger or ledger_mod.Ledger()   # ── FLEET_LEDGER_20261215 ── (TD-244) the trade ledger
+        self.guard = guard or book_guard.scan         # ── FLEET_BOOK_GUARD_20261218 ── (TD-295)
+        self.next_guard = 0.0
 
     def _log_state(self, state: str, msg: str) -> None:
         if state != self.state:
@@ -191,6 +196,14 @@ class Shipper:
         legs_hash = None
         if snap_due:
             snap = self.snap()
+            # ── FLEET_BOOK_GUARD_20261218 ── a LIVE leg in the trade book that no strategy announced gets its
+            # event here (it rides the next tick). Before the legs are dropped as "same as last time".
+            if now >= self.next_guard:
+                self.next_guard = now + GUARD_EVERY_S
+                try:
+                    self.guard(snap.get("legs") if isinstance(snap, dict) else None, now)
+                except Exception:
+                    pass
             legs_hash = _legs_hash(snap.get("legs")) if isinstance(snap, dict) else None
             if (legs_hash is not None and legs_hash == self.legs_hash
                     and now - self.legs_sent_at < LEGS_FULL_S):   # ── FLEET_LIVE_5S_20261127 ──

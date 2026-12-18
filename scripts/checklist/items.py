@@ -13,6 +13,7 @@
 #                              ── SUPPORT_TABLES_GUARD_20261216 ── CL-26 (DEF-186)
 #                              ── OPEN_GUARD_20261217 ── CL-27 (DEF-194…DEF-206)
 #                              ── EXEC_PUBLIC_ONLY_20261217 ── CL-28 (DEF-207)
+#                              ── FLEET_BOOK_GUARD_20261218 ── CL-29 (DEF-222)
 #
 # The reliability checklist. Each item has
 #   trigger  — something you can read from the staged diff (paths + added lines)
@@ -717,6 +718,58 @@ def exec_reaches(src):
     return out
 
 
+# ── CL-29 an order a strategy places is announced when it fills (DEF-222) ──
+# ── FLEET_BOOK_GUARD_20261218 ── an entry or exit reaches Telegram and the Fleet
+# Monitor only through a notify_* call (api/telegram_api → monitor/tap); the
+# in-app bell (record_alert / _notify) reaches neither. A file that places orders
+# and never makes the call trades in silence. Read per file, on purpose: on
+# 18 Dec 2026 every engine file that places an order also announces (often from a
+# sibling function, which a call-graph rule would miss), except the one this item
+# comes from. monitor/book_guard.py is the net behind it at run time.
+ANNOUNCE_DIR = "backend/app/engine/"
+ENTRY_ORDER = re.compile(r"\.place_(?:buy|wing_buy|sell_entry)\(|\bplace_wing\(|\b_place_and_confirm\(")
+EXIT_ORDER = re.compile(r"\.place_(?:buy_exit|market_sell|exit)\(")
+ENTRY_SAID = re.compile(r"\bnotify_(?:trade|group)_entry\b")
+EXIT_SAID = re.compile(r"\bnotify_(?:sl|tp|manual|group|trade)_exit\b")
+
+
+def unannounced_orders(src, lines):
+    """Of `lines` ((line number, text) of added order lines), those whose file never
+    announces that kind of fill: (line number, "entry" | "exit")."""
+    code = "\n".join(t for t in src.splitlines() if not t.strip().startswith("#"))
+    out = []
+    for n, t in lines:
+        if ENTRY_ORDER.search(t) and not ENTRY_SAID.search(code):
+            out.append((n, "entry"))
+        if EXIT_ORDER.search(t) and not EXIT_SAID.search(code):
+            out.append((n, "exit"))
+    return out
+
+
+def cl29(ctx):
+    fs = []
+    for f in ctx.files:
+        if f.status == "D" or not (f.path.startswith(ANNOUNCE_DIR) and f.path.endswith(".py")) or is_test(f.path):
+            continue
+        lines = [(n, t) for n, t in f.added if not t.strip().startswith("#")
+                 and (ENTRY_ORDER.search(t) or EXIT_ORDER.search(t))]
+        if lines:
+            fs.append((f, lines))
+    if not fs:
+        return False, [], ""
+    out = []
+    for f, lines in fs:
+        for n, what in unannounced_orders(f.new_text(), lines):
+            call = "notify_trade_entry / notify_group_entry" if what == "entry" else \
+                "notify_sl_exit / notify_tp_exit / notify_manual_exit / notify_group_exit"
+            out.append(f"{f.path}:{n}: an {what} order in a file that never calls {call} (app.api.telegram_api) — "
+                       f"when it fills, Telegram and the Fleet Monitor hear nothing; the in-app bell (record_alert, "
+                       f"_notify) reaches neither (DEF-222: Tigris 2's noon buy, bank re-entry and adjustment buy). "
+                       f"Announce the fill where it is booked, with a test that reads the monitor outbox "
+                       f"(engine/tsg/test_tsg_v2_landing_alerts.py) — or ack which file announces it")
+    return True, out, f"{len(fs)} engine file(s) with a new order line"
+
+
 def cl28(ctx):
     out, scanned = [], 0
     for f in ctx.files:
@@ -893,4 +946,15 @@ ITEMS = [
          incidents="DEF-207 (17 Dec: Harbor (HA_V1) built its LIVE orders through executor.broker_manager and "
                    "executor._relay_call; through the facade every LIVE buy was refused as 'trade session not "
                    "ready' and every exit sell failed, and no suite caught it: the test fakes had both)"),
+    dict(id="CL-29", kind="auto", title="An order a strategy places is announced when it fills", fn=cl29,
+         trigger="an added line in backend/app/engine/** (not tests) places an entry order (.place_buy( / "
+                 ".place_wing_buy( / .place_sell_entry( / place_wing( / _place_and_confirm() or an exit order "
+                 "(.place_buy_exit( / .place_market_sell( / .place_exit()",
+         check="the same file calls notify_trade_entry / notify_group_entry (entry) or a notify_*_exit (exit) of "
+               "app.api.telegram_api: that call is the only road to Telegram and the Fleet Monitor; a file whose "
+               "fills another file announces takes an ack naming it",
+         incidents="DEF-222 (18 Dec: Tigris 2 LIVE on the VPS — the 12:00 noon buy was at the broker and in the "
+                   "trade book, the Fleet Monitor's Timeline and Telegram trades channel never showed it; "
+                   "tsg_v2_manager._land rang only the in-app bell for the noon buy, the bank re-entry and the "
+                   "adjustment buy, since v12.0.75)"),
 ]
