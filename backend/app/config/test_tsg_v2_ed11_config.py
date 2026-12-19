@@ -67,5 +67,6 @@ def test_tc_tsg2_0027_saved_after_ed11_read_as_is(sdir):
 def test_tc_tsg2_0028_backtest_and_live_agree():
     from app.backtest.tsg.backtest_tsg_runner import TSG_V2_BT_DEFAULTS as B
     d = L.DEFAULT_STRATEGY_CONFIGS["TSG_V2"]
-    assert B["mtm_bank_target"] == d["mtm_bank_per_lot"] * 10
+    # ── TSG2_BANK_PER_LOT_20261219 ── (DEF-225) the same key and figure on both sides; it was a ₹35,000 run total
+    assert B["mtm_bank_per_lot"] == d["mtm_bank_per_lot"] == 3500 and "mtm_bank_target" not in B
     assert (B["adj_buy_ce_max"], B["adj_sl_from"]) == (d["adj_buy_ce_max"], d["adj_sl_from"])

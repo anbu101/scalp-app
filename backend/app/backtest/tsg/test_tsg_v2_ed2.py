@@ -74,7 +74,9 @@ def test_tc_tsg2_0029_ed2_defaults():
     assert (d["wing_max_away"], d["adj_sl_expiry_only"], d["noon_buy"]) == (3.5, True, True)
     assert (d["noon_time"], d["noon_move_pct"], d["noon_cap"], d["noon_stop_pct"], d["noon_be_pct"],
             d["noon_check"], d["noon_min_mtm_per_lot"]) == ("12:00", 0.25, 120, 40, 50, "13:30", 2000)
-    assert (d["mtm_bank_target"], d["adj_buy_ce_max"], d["adj_sl_from"]) == (35000, 110, "14:00")
+    # ── TSG2_BANK_PER_LOT_20261219 ── (DEF-225) the bank is ₹3,500 a lot (₹35,000 at the Edition's 10 lots)
+    assert (d["mtm_bank_per_lot"], d["adj_buy_ce_max"], d["adj_sl_from"]) == (3500, 110, "14:00")
+    assert "mtm_bank_target" not in d and d["legs"][0]["lots"] == 10
     assert [l["premium_max"] for l in d["legs"]] == [120, 120, 5, 5]
 
 

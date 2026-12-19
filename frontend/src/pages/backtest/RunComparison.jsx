@@ -25,6 +25,7 @@
 import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import AiPanel from "./AiPanel";   // ── AI_PANEL ──
 import ReportView, { buildReportHtml } from "./ReportView";   // ── REPORT_VIEW ──
+import { tsgBankText } from "./tsgBankPerLot";   // ── TSG2_BANK_PER_LOT_20261219 ──
 import { lotCompOf, lotCompChip, scaleLots, lotSizeOf, perBaseLotOf } from "./lotCompounding";   // ── LOT_COMP_20260924 ── ── LOT_COMP_EQ_20260924 ──
 import { fmtIcSl, brkParamSummary, orvParamSummary, orbParamSummary, stfcParamSummary, emcParamSummary } from "./paramFormat";   // ── STRAT_PRUNE_20261216 ── cbo/fvg formatters gone   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── IC_IV_SL ── ── CBO_PARAMS_EXPORT_20260830 ──
 
@@ -169,7 +170,7 @@ const PARAM_DEFS = [
   { key: "tsg_iv_delta",     label: "IV SL Δpts",   get: (r) => Number(r.config?.iv_sl_delta_pts) > 0 ? `+${r.config.iv_sl_delta_pts}` : null },   // ── TSG_IV_SL_DELTA ──
   { key: "tsg_trail",        label: "Trail arm/gb", get: (r) => (Number(r.config?.mtm_trail_arm) > 0 && Number(r.config?.mtm_trail_giveback) > 0) ? `${r.config.mtm_trail_arm}/${r.config.mtm_trail_giveback}` : null },   // ── TSG_TRAIL ──
   { key: "tsg_iv12",         label: "IV keep hedge", get: (r) => r.config?.iv_keep_hedge ? "yes" : null },   // ── TSG_IV12 ──
-  { key: "tsg2_bank",        label: "Bank ₹",       get: (r) => Number(r.config?.mtm_bank_target) > 0 ? `${r.config.mtm_bank_target} ${r.config.bank_mode === "RESTRIKE" ? "restrike" : "same"}` : null },   // ── TSG_V2_20261216 ──
+  { key: "tsg2_bank",        label: "Bank ₹",       get: (r) => tsgBankText(r.config) ? `${tsgBankText(r.config).slice(1)} ${r.config.bank_mode === "RESTRIKE" ? "restrike" : "same"}` : null },   // ── TSG_V2_20261216 ── ── TSG2_BANK_PER_LOT_20261219 ── "3500/lot", or an older run's total
   { key: "tsg2_adj",         label: "Buy after stop", get: (r) => (Number(r.config?.adj_buy_ce_max) > 0 || Number(r.config?.adj_buy_pe_max) > 0) ? `CE≤${r.config.adj_buy_ce_max || 0} PE≤${r.config.adj_buy_pe_max || 0}${r.config.adj_after_iv_sl !== false ? " ·IV" : ""}${r.config.adj_after_mtm_sl ? " ·SL" : ""} trail ${r.config.adj_trail_arm_pct || 0}/${r.config.adj_trail_giveback_pct || 0}` : null },   // ── TSG_V2_20261216 ──
   { key: "tsg_iv13",         label: "Min entry IV", get: (r) => Number(r.config?.min_entry_iv) > 0 ? `${r.config.min_entry_iv}` : null },   // ── TSG_IV13 ──
   { key: "tsg_short_skew",   label: "Short skew",   get: (r) => (r.config?.short_skew_mult != null && Number(r.config.short_skew_mult) !== 1) ? r.config.short_skew_mult : null },

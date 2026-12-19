@@ -193,7 +193,8 @@ def test_tc_tsg2_0010_edition_defaults():
     assert [l["premium_max"] for l in d["legs"]] == [120, 120, 5, 5]
     assert all(l["lots"] == 10 for l in d["legs"])
     # ── TSG_V2_ED11_20261216 ── Edition 1.1: bank 45,000 → 35,000, cap 100 → 110, adj_sl_from 14:00
-    assert (d["iv_sl_delta_pts"], d["mtm_bank_target"], d["bank_mode"], d["bank_reentry_cutoff"]) == (4.5, 35000, "RESTRIKE", "14:30")
+    # ── TSG2_BANK_PER_LOT_20261219 ── (DEF-225) ₹3,500 a lot, was a ₹35,000 run total
+    assert (d["iv_sl_delta_pts"], d["mtm_bank_per_lot"], d["bank_mode"], d["bank_reentry_cutoff"]) == (4.5, 3500, "RESTRIKE", "14:30")
     assert (d["adj_buy_ce_max"], d["adj_buy_pe_max"], d["adj_after_iv_sl"], d["adj_after_mtm_sl"]) == (110, 0, True, True)
     assert d["adj_sl_from"] == "14:00"
     assert (d["adj_trail_arm_pct"], d["adj_trail_giveback_pct"], d["adj_sl_pct"], d["mtm_sl_per_lot"]) == (75, 25, 0, 3500)

@@ -215,7 +215,10 @@ TSG_V2_BT_DEFAULTS = {
     "mtm_check": "intrabar", "mtm_sl_hard_mult": 1.05,
     "iv_sl_pct": 0, "iv_sl_delta_pts": 4.5, "iv_keep_hedge": False,
     "min_entry_iv": 0.10, "mtm_trail_arm": 0, "mtm_trail_giveback": 0,
-    "mtm_bank_target": 35000, "bank_mode": "RESTRIKE", "bank_max_per_day": 0,   # ── TSG_V2_ED11_20261216 ── was 45000
+    # ── TSG2_BANK_PER_LOT_20261219 ── (DEF-225) the bank is ₹3,500 PER LOT × the day's SELL lots, live's own
+    # key and rule (strategy_loader mtm_bank_per_lot, tsg_v2_manager). It was "mtm_bank_target": 35000, one
+    # figure for the run whatever its lots: right at the Edition's 10 lots (3,500 × 10), 5× too far at 2 lots.
+    "mtm_bank_per_lot": 3500, "bank_mode": "RESTRIKE", "bank_max_per_day": 0,   # ── TSG_V2_ED11_20261216 ── was 4,500 a lot
     "bank_reentry_cutoff": "14:30",
     "adj_buy_ce_max": 110, "adj_buy_pe_max": 0,   # ── TSG_V2_ED11_20261216 ── was 100
     "adj_after_iv_sl": True, "adj_after_mtm_sl": True,
@@ -240,6 +243,11 @@ TSG_V2_BT_DEFAULTS = {
         {"id": "L4", "action": "BUY",  "opt_type": "PE", "lots": 10, "premium_max": 5},
     ],
 }
+
+
+def _blank(v) -> bool:
+    """── TSG2_BANK_PER_LOT_20261219 ── a per-lot key that is absent or empty (0 is a value: off)."""
+    return v is None or str(v).strip() == ""
 
 
 def norm_tsg_leg(raw: dict) -> dict:
@@ -946,6 +954,12 @@ def _run_tsg_backtest_impl(
       mtm_bank_target  float ₹ (default 0 = off) ── TSG_BANK_20260911 ──
                        day MTM − bank_base ≥ target closes the open SELL
                        legs (MTM_BANK); they re-enter next minute
+      mtm_bank_per_lot float ₹ PER LOT (── TSG2_BANK_PER_LOT_20261219 ──, DEF-225).
+                       Present (any number, 0 = off) → the bank target is
+                       this × the day's SELL-leg lots (after DTE × lots and
+                       compounding), as live sets it, and mtm_bank_target is
+                       not read. Absent / blank → mtm_bank_target, one figure
+                       for the run (a run saved before this replays the same).
       bank_mode        "SAME" | "RESTRIKE" (default SAME): same contracts
                        vs fresh premium-cap selection from the ladder
       bank_max_per_day int (default 0 = unlimited)
@@ -965,7 +979,12 @@ def _run_tsg_backtest_impl(
 
     cfg = config_override or {}
     if strategy_id == "TSG_V2":   # ── TSG_V2_20261216 ── the edition's rules fill any key a caller left out
-        cfg = {**TSG_V2_BT_DEFAULTS, **cfg}
+        _v2d = dict(TSG_V2_BT_DEFAULTS)
+        # ── TSG2_BANK_PER_LOT_20261219 ── (DEF-225) a config that names the bank as a run total and no
+        # per-lot figure (every run saved before this change) keeps its total: the default per lot stays out.
+        if "mtm_bank_target" in cfg and _blank(cfg.get("mtm_bank_per_lot")):
+            _v2d.pop("mtm_bank_per_lot", None)
+        cfg = {**_v2d, **cfg}
     entry_min = _hm_to_min(cfg.get("entry_time", "09:16"), 9 * 60 + 16)
     exit_min = _hm_to_min(cfg.get("exit_time", "15:25"), 15 * 60 + 25)
     mtm_target = float(cfg.get("mtm_target", 5000) or 0)
@@ -1003,6 +1022,9 @@ def _run_tsg_backtest_impl(
     parallel_workers = int(cfg.get("parallel_workers", 1) or 1)
     # ── TSG_BANK_20260911 ──
     mtm_bank_target = abs(float(cfg.get("mtm_bank_target", 0) or 0))
+    # ── TSG2_BANK_PER_LOT_20261219 ── (DEF-225) per lot wins over the run total, as the SL's per lot does
+    bank_per_lot = (None if _blank(cfg.get("mtm_bank_per_lot"))
+                    else abs(float(cfg.get("mtm_bank_per_lot") or 0)))
     bank_mode = ("RESTRIKE" if str(cfg.get("bank_mode", "SAME") or "SAME")
                  .strip().upper() == "RESTRIKE" else "SAME")
     bank_max_per_day = max(0, int(cfg.get("bank_max_per_day", 0) or 0))
@@ -1048,6 +1070,9 @@ def _run_tsg_backtest_impl(
     _comp = _LotComp(cfg, date_from, max((int(l["lots"]) for l in legs_cfg), default=0))
     if sl_per_lot is not None:   # ── TSG_SL_PER_LOT_20261015 ── base-day total (reporting)
         mtm_sl = sl_per_lot * _tsg_sell_lots(legs_cfg)
+    if bank_per_lot is not None:   # ── TSG2_BANK_PER_LOT_20261219 ── base-day total (reporting)
+        mtm_bank_target = bank_per_lot * _tsg_sell_lots(legs_cfg)
+        bank_diag_level = mtm_bank_target if mtm_bank_target > 0 else 1000.0
     _comp_rs0 = (mtm_target, mtm_sl, mtm_trail_arm, mtm_trail_giveback, mtm_bank_target)
     if not any(l["action"] == "SELL" for l in legs_cfg):
         return {"run_id": None, "aborted": True,
@@ -1157,6 +1182,8 @@ def _run_tsg_backtest_impl(
         }
         if sl_per_lot is not None:   # ── TSG_SL_PER_LOT_20261015 ──
             base_diag["mtm_sl_per_lot"] = sl_per_lot
+        if bank_per_lot is not None:   # ── TSG2_BANK_PER_LOT_20261219 ──
+            base_diag["mtm_bank_per_lot"] = bank_per_lot
         for k, v in merged_diag.items():
             if k != "days_total":
                 base_diag[k] = v
@@ -1198,6 +1225,7 @@ def _run_tsg_backtest_impl(
         "mtm_exit_days": 0, "mtm_sl_exit_days": 0, "eod_exit_days": 0,
         # ── TSG_BANK_20260911 ──
         "mtm_bank_target": mtm_bank_target, "bank_mode": bank_mode,
+        **({"mtm_bank_per_lot": bank_per_lot} if bank_per_lot is not None else {}),   # ── TSG2_BANK_PER_LOT_20261219 ── then mtm_bank_target = the base-day total
         "bank_max_per_day": bank_max_per_day,
         "bank_reentry_cutoff": cfg.get("bank_reentry_cutoff", "14:30"),
         "bank_events": 0, "bank_days": 0, "bank_reentry_fail": 0,
@@ -1319,6 +1347,10 @@ def _run_tsg_backtest_impl(
         # trades (DTE × lots + compounding above) — per-lot × SELL lots.
         if sl_per_lot is not None:
             mtm_sl = sl_per_lot * _tsg_sell_lots(_legs_day)
+        # ── TSG2_BANK_PER_LOT_20261219 ── (DEF-225) so does the bank: per lot × this day's SELL lots,
+        # live's rule (tsg_v2_manager: mtm_bank_per_lot × the day's lots).
+        if bank_per_lot is not None:
+            mtm_bank_target = bank_per_lot * _tsg_sell_lots(_legs_day)
         # ── TSG_V2_ED2_20261217 ── expiry day or not: the wings' cap and the post-SL buy
         _is_exp = (d.isoformat() == want_expiry)
         if wing_max_away > 0 and not _is_exp:
