@@ -776,9 +776,22 @@ def admin_rebind(req: KeyRequest, x_admin_secret: str | None = Header(default=No
 def admin_set_min_version(req: SetMinVersionRequest, x_admin_secret: str | None = Header(default=None)):
     """Set the lowest app version considered current. Apps below this show
     a soft 'update available' banner (advisory only - never blocks trading).
-    Set it to a version you have actually published, never ahead of it."""
+    Set it to a version you have actually published, never ahead of it.
+    ── MIN_VER_GUARD_20261219 ── (DEF-224) only X.Y.Z, and only a release whose update manifest can be read (0.0.0 turns
+    the nudge off). "12.100" was once saved: every machine looked out of date and no update could be had."""
     _require_admin(x_admin_secret)
-    server_meta.set_min_version(req.min_version.strip())
+    v = req.min_version.strip().lstrip("vV")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", v):
+        raise HTTPException(status_code=400, detail=f"not a version: {v!r} (write all three numbers, e.g. 12.0.100)")
+    if v != "0.0.0":
+        try:   # read afresh (not update_pin's cache), so a release published a minute ago is seen
+            m = update_pin.fetch(update_pin.MANIFEST_URL.format(version=v, target="linux", arch="x86_64"))
+            if not isinstance(m, dict) or not m.get("platforms"):
+                raise ValueError("no platforms in it")
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"release v{v} is not published (its update manifest cannot be "
+                                                        f"read: {str(e)[:120]}); nothing was changed")
+    server_meta.set_min_version(v)
     return {"status": "ok", "min_version": server_meta.get_min_version()}
 
 

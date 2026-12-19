@@ -246,7 +246,8 @@ def _badge(now: Optional[float] = None) -> int:
 
 # ── FLEET_OUTDATED_WIDE_20261130 ── (TD-138) the newest app version: the release the app's updater installs (the
 # "latest" manifest on GitHub), or the licence server's /min_version when that is higher or GitHub cannot be read.
-# Cached 10 min (1 min after a failed read, keeping the last good number); None = unknown, and then no machine is
+# Cached 1 min (MIN_VER_GUARD_20261219, DEF-224: was 10, so a corrected Min App Ver showed late), keeping the last good
+# number after a failed read; None = unknown, and then no machine is
 # marked out of date.
 LATEST_URLS = [u for u in os.environ.get(
     "MONSRV_LATEST_URLS",
@@ -270,7 +271,7 @@ def _read_version(url: str) -> Optional[str]:
 
 def _min_version(now: Optional[float] = None) -> Optional[str]:
     now = time.time() if now is None else now
-    if now - _latest_cache["at"] < (600 if _latest_cache["ok"] else 60):
+    if now - _latest_cache["at"] < 60:   # ── MIN_VER_GUARD_20261219 ── (DEF-224) once a minute, from the local licence server
         return _latest_cache["v"]
     found = [v for v in (_read_version(u) for u in LATEST_URLS) if v]
     v = found[0] if found else None

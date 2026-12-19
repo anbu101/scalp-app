@@ -139,6 +139,30 @@ check("TC-PIN-0008 GET /update/... reads Min App Ver from the admin setting: 200
       and json.loads(r200b.body)["version"] == "12.0.54",
       (r200.status_code, r204.status_code, r400.status_code))
 
+# ── MIN_VER_GUARD_20261219 ── (DEF-224) Min App Ver is X.Y.Z and names a published release, or it is not saved
+from fastapi import HTTPException   # noqa: E402
+
+
+def set_mv(v):
+    try:
+        return server.admin_set_min_version(server.SetMinVersionRequest(min_version=v),
+                                            x_admin_secret="test-admin-secret")["min_version"]
+    except HTTPException as e:
+        return (e.status_code, str(e.detail))
+
+
+fresh()
+server_meta.set_min_version("12.0.53")
+bad = [set_mv(v) for v in ("12.100", "12.0", "12.0.x", "12.0.53.1", "12.0.60")]
+kept = server_meta.get_min_version()
+ok54, off = set_mv("v12.0.54"), set_mv("0.0.0")
+check("TC-PIN-0010 License Admin's Min App Ver takes only three numbers (12.100, 12.0, 12.0.x, 12.0.53.1 refused) "
+      "naming a published release (12.0.60, not on GitHub, refused) and changes nothing when it refuses; a published "
+      "one (v12.0.54, the v dropped) is saved, and 0.0.0 (nudge off) needs no release",
+      [b[0] if isinstance(b, tuple) else b for b in bad] == [400] * 5 and "not a version" in bad[0][1]
+      and "not published" in bad[4][1] and kept == "12.0.53" and ok54 == "12.0.54" and off == "0.0.0",
+      (bad, kept, ok54, off))
+
 src = (HERE / "deploy-license-server.command").read_text()
 check("TC-PIN-0009 deploy-license-server.command checks and copies update_pin.py", src.count("update_pin.py") >= 2)
 

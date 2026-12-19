@@ -347,7 +347,8 @@ check("TC-SUP-0030 a desktop app refuses update and rollback (it updates from it
 os.environ["SCALP_SUPERVISED"] = "systemd"
 support.UPDATE_DELAY_S = 0.05
 VU.current_version = lambda: "12.0.78"
-VU.latest_version = lambda force=False: "12.0.79"
+_real_latest = VU.latest_version   # ── MIN_VER_GUARD_20261219 ──
+VU.latest_version = lambda force=False, strict=False: "12.0.79"
 reqf = VU.vps_dir() / "update-request.json"
 support._market_hours = lambda now=None: True
 m1 = ask("update")
@@ -374,13 +375,41 @@ check("TC-SUP-0032 update (confirmed): answers at once with v12.0.78 → v12.0.7
 
 reqf.unlink()
 support._open_live_legs = lambda: 0
-VU.latest_version = lambda force=False: None
+VU.latest_version = lambda force=False, strict=False: None
 n1 = ask("update")
-VU.latest_version = lambda force=False: "12.0.78"
+VU.latest_version = lambda force=False, strict=False: "12.0.78"
 n2 = ask("update")
 check("TC-SUP-0033 update: no version offered (Min App Ver not above the running one) or the same version = refused",
       not n1["ok"] and "no update is offered" in n1["error"] and not n2["ok"] and "already running" in n2["error"]
       and not reqf.exists(), (n1, n2))
+
+# ── MIN_VER_GUARD_20261219 ── (DEF-224) the licence server cannot answer: refused, never an earlier answer
+VU.latest_version = _real_latest
+_saved_fetch = VU._fetch_manifest
+VU._latest.update(at=time.time(), version="12.0.97", error=None)   # seen earlier, still cached
+
+
+def _no_release():
+    raise RuntimeError("release v12.100 manifest unavailable (OSError: 404 Not Found)")
+
+
+VU._fetch_manifest = _no_release
+s1 = ask("update")
+s1_req = reqf.exists()
+VU._fetch_manifest = lambda: {"version": "12.0.80"}
+s2 = ask("update")
+time.sleep(0.4)
+s2_body = json.loads(reqf.read_text()) if reqf.exists() else {}
+if reqf.exists():
+    reqf.unlink()
+VU._fetch_manifest = _saved_fetch
+VU.latest_version = lambda force=False, strict=False: "12.0.78"
+check("TC-SUP-0036 update to Min App Ver when the licence server cannot name the release (Min App Ver 12.100, no such "
+      "release): refused with the reason and nothing asked of the updater, never the 12.0.97 read earlier; when it "
+      "answers again (12.0.80) that version is asked for",
+      not s1["ok"] and "could not say which version" in s1["error"] and "12.100" in s1["error"] and not s1_req
+      and s2["ok"] and s2["data"]["to_version"] == "12.0.80" and s2_body.get("version") == "12.0.80",
+      (s1, s1_req, s2, s2_body))
 
 r0 = ask("rollback")
 (VU.vps_dir() / "update-state.json").write_text(json.dumps({"current": "12.0.78", "previous": "12.0.76"}))

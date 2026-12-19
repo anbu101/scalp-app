@@ -102,6 +102,7 @@ check("TC-VPS-0105 install needs {confirm: UPDATE} and a plain version number; a
       (c1, c2, c3) == (400, 400, 400) and not (VPS / "update-request.json").exists())
 
 # ── 0106: request written; second request refused ───────────────────
+V._fetch_manifest = manifest("12.0.51")   # ── MIN_VER_GUARD_20261219 ── the licence server answers again (0104 left it failing)
 code, body = V.request_install({"confirm": "UPDATE", "version": "v12.0.51"})
 req = json.loads((VPS / "update-request.json").read_text()) if (VPS / "update-request.json").exists() else {}
 code2, _ = V.request_install({"confirm": "UPDATE"})
@@ -125,6 +126,38 @@ check("TC-VPS-0107 while the updater reports a running step, install is 409; a '
       code_running == 409 and shown == "installing" and stale.get("state") == "failed" and code_after == 202,
       (code_running, shown, stale, code_after))
 (VPS / "update-request.json").unlink()
+
+# ── 0113: MIN_VER_GUARD_20261219 (DEF-224) an install never falls back to an earlier answer ──
+reset_cache()
+V._fetch_manifest = manifest("12.0.97")
+V.latest_version()                                   # a good answer, cached
+V._fetch_manifest = manifest(RuntimeError("release v12.100 manifest unavailable (OSError: 404 Not Found)"))
+code113, body113 = V.request_install({"confirm": "UPDATE"})
+banner113 = V.latest_version()
+import app.license.license_client as _LC   # noqa: E402
+
+
+class _R503:
+    status_code = 503
+
+    def json(self):
+        return {"error": "release v12.100 manifest unavailable (OSError: 404 Not Found)"}
+
+
+_orig_lr = _LC.license_request
+_LC.license_request = lambda *a, **k: _R503()
+try:
+    V._default_fetch_manifest()
+    why113 = ""
+except Exception as e:
+    why113 = str(e)
+_LC.license_request = _orig_lr
+V._fetch_manifest = manifest("12.0.51")
+check("TC-VPS-0113 Update with no version named asks the licence server afresh; when it cannot answer (Min App Ver "
+      "names a release that does not exist) the install is refused (503) with the server's reason and writes nothing, "
+      "never installing an earlier answer (12.0.97); the banner still shows the last good one",
+      code113 == 503 and "12.100" in body113.get("error", "") and not (VPS / "update-request.json").exists()
+      and banner113 == "12.0.97" and "12.100" in why113, (code113, body113, banner113, why113))
 
 # ── 0108: Restart App under systemd ─────────────────────────────────
 spawned, exits = [], []

@@ -1248,8 +1248,8 @@ server.LATEST_URLS = [f"{_vb}/gh.json", f"{_vb}/min"]
 server._latest_cache.update(at=0.0, v=None, ok=False)
 both = server._min_version(5000.0)
 _vers["/gh.json"] = b'{"version": "12.0.35"}'
-cached = server._min_version(5100.0)          # within 10 min: still the cached number
-fresh = server._min_version(5700.0)           # after 10 min: read again
+cached = server._min_version(5030.0)          # within a minute: still the cached number (MIN_VER_GUARD_20261219)
+fresh = server._min_version(5061.0)           # after a minute: read again
 server.LATEST_URLS = [f"{_vb}/missing", f"{_vb}/min"]
 server._latest_cache.update(at=0.0, v=None, ok=False)
 only_min = server._min_version(5000.0)
@@ -1273,7 +1273,7 @@ n_in = len(store.devices())
 check("TC-MONSRV-0093 a machine on an older app version than the latest release shows an amber 'Update available · v<latest>' tag on the "
       "fleet (desktop and phone rows) and on its own page, and 'Machines online' counts how many are out of date; a "
       "machine on the latest shows none; when the latest cannot be read nothing is marked; the latest is the higher of "
-      "the release manifest and the licence server's min_version, read at most every 10 min, keeping the last good one",
+      "the release manifest and the licence server's min_version, read at most once a minute, keeping the last good one",
       both == "12.0.34" and cached == "12.0.34" and fresh == "12.0.35" and only_min == "12.0.33" and kept == "12.0.33"
       and unknown is None
       and old_fleet.count("Update available · v999.0.0") >= 2 and "Update available · v999.0.0" in old_mach   # ── REMOTE_UPDATE_20261216 ──

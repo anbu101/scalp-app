@@ -79,13 +79,22 @@ def _default_fetch_manifest() -> dict:
     r = license_request("GET", UPDATE_PATH.format(current=cur), timeout=10)
     if r.status_code in (204, 404):          # no update / a licence server from before the pin
         return {}
-    r.raise_for_status()
+    if r.status_code >= 400:   # ── MIN_VER_GUARD_20261219 ── (DEF-224) the licence server's own reason
+        try:
+            why = str((r.json() or {}).get("error") or "")
+        except Exception:
+            why = ""
+        raise RuntimeError(why or f"licence server answered HTTP {r.status_code}")
     return r.json()
 
 
-def latest_version(force: bool = False) -> Optional[str]:
+def latest_version(force: bool = False, strict: bool = False) -> Optional[str]:
+    """The version Min App Ver offers. Cached 15 min; a failed read keeps the last good one (the banner).
+    ── MIN_VER_GUARD_20261219 ── (DEF-224) strict = asked to INSTALL: always read afresh, and a failed read raises,
+    never handing back an earlier answer (19 Dec: Min App Ver "12.100" could not be read, and an update installed the
+    12.0.97 seen hours before)."""
     now = time.time()
-    if not force and now - _latest["at"] < LATEST_TTL_S:
+    if not force and not strict and now - _latest["at"] < LATEST_TTL_S:
         return _latest["version"]
     fetch = _fetch_manifest or _default_fetch_manifest
     try:
@@ -93,6 +102,8 @@ def latest_version(force: bool = False) -> Optional[str]:
         _latest.update(at=now, version=v if _vtuple(v) else None, error=None)
     except Exception as e:
         _latest.update(at=now, error=str(e)[:200])     # keep the last good version
+        if strict:
+            raise RuntimeError(f"the licence server could not say which version to install ({str(e)[:200]})") from e
     return _latest["version"]
 
 
@@ -137,7 +148,10 @@ def request_install(payload: Optional[dict]):
         return 400, {"success": False, "error": f"not a version: {version!r}"}
     # ── UPDATE_PIN_20261208 ── no version named: the offered (Min App Ver) one, never "latest"
     if version is None:
-        version = latest_version()
+        try:   # ── MIN_VER_GUARD_20261219 ── (DEF-224) read afresh; never install an earlier answer
+            version = latest_version(strict=True)
+        except Exception as e:
+            return 503, {"success": False, "error": str(e)[:300]}
         if version is None:
             return 409, {"success": False, "error": "no update is offered (Min App Ver)"}
     with _lock:

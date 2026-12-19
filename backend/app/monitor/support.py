@@ -692,7 +692,12 @@ def do_update(args: Dict[str, Any], by: str) -> Dict[str, Any]:
     from app.api import vps_update_routes as VU
     n = _update_guard(args, "update")
     cur = VU.current_version()
-    want = str(args.get("version") or "").strip().lstrip("vV") or VU.latest_version(force=True)
+    want = str(args.get("version") or "").strip().lstrip("vV")
+    if not want:   # ── MIN_VER_GUARD_20261219 ── (DEF-224) asked afresh; a failed read refuses, never an earlier answer
+        try:
+            want = VU.latest_version(force=True, strict=True)
+        except Exception as e:
+            raise ValueError(f"refused: {e}")
     if not want:
         raise ValueError(f"refused: no update is offered — Min App Ver (License Admin) is not above v{cur}")
     if VU._vtuple(want) is None:
