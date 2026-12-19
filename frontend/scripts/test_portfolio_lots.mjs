@@ -131,6 +131,7 @@ const SID = { A: "TMA_V2", B: "IC_V4", V: "VET_V1" };
 const tradesOf = (tag, lots) => SPEC.map((s, i) => ({ s, i })).filter(({ s }) => s[0] === tag).map(({ s, i }, j) => ({
   tradingsymbol: `NIFTY-${tag}-${j}`, direction: s[1], entry_ts: ts(s[2], 10, j), exit_ts: ts(s[3], 15, j),
   entry_price: s[4], exit_price: s[5], ...PRICED[lots][i],
+  ...(tag === "V" && j === 3 ? {} : { dte: j % 5 }),   // ── PF_DTE_PERIODS_20261219 ── sessions to expiry (one Velvet row has none)
 }));
 const runOf = (tag, lots, extra = {}) => ({ run_id: `${SID[tag]}-run-${lots}-0001`, strategy_id: SID[tag], underlying: "NIFTY", status: "done",
   date_from: "2024-01-01", date_to: "2024-04-30", config: { lots, ...extra }, summary: { net_pnl: 0, total_trades: 0, max_drawdown: 0 } });
@@ -257,9 +258,9 @@ await tc("TC-PFLOTS-0006", "The page names a run's plain-rupee limits and what t
 
 const three = () => compose([entryOf("A", 2), entryOf("B", 3), entryOf("V", 2)], { TMA_V2: 3, IC_V4: 2, VET_V1: 1 });
 
-await tc("TC-PFLOTS-0007", "Net by day, week, month, quarter, year, financial year and weekday: every table adds up to the portfolio's net; the month "
+await tc("TC-PFLOTS-0007", "Net by day, week, month, quarter, year, financial year and DTE: every table adds up to the portfolio's net; the month "
   + "table is the page's own monthly table; weeks start on Monday and an idle week is listed; 31 Mar and 1 Apr (IST) fall in different "
-  + "financial years; weekdays run Monday first with their day counts", async () => {
+  + "financial years; DTE runs 0 first, Unknown last, with its day counts", async () => {
   const { pf } = three();
   for (const [u] of L.PERIOD_UNITS) {
     const t = L.periodTable(pf, u);
@@ -284,9 +285,11 @@ await tc("TC-PFLOTS-0007", "Net by day, week, month, quarter, year, financial ye
   ok(L.periodKeyOf("2024-05-15", "quarter") === "2024-Q2" && L.periodLabel("2024-Q2", "quarter") === "Q2 2024" && L.periodTable(pf, "quarter").rows.length === 2, "quarters");
   const d = L.periodTable(pf, "day");
   ok(d.rows.length === pf.days.length && d.rows.every((r, i) => r.key === pf.days[i].day && near(r.total, pf.days[i].total, 1e-9)), "day rows differ from the page's days");
-  const wd = L.periodTable(pf, "weekday");
-  ok(wd.rows[0].label === "Monday" && wd.rows.map((r) => r.key).join("") === "12345" + (wd.rows.length > 5 ? "0" : ""), wd.rows.map((r) => r.label).join("|"));
-  ok(wd.rows.reduce((a, r) => a + r.days, 0) === pf.days.length && wd.rows.every((r) => r.greenDays + r.redDays <= r.days), "weekday day counts");
+  const dt = L.periodTable(pf, "dte");   // ── PF_DTE_PERIODS_20261219 ── (was weekday)
+  ok(dt.rows.map((r) => r.key).join(",") === "0,1,2,3,4,?" && dt.rows[0].label === "0 DTE · expiry day" && dt.rows[5].label === "Unknown",
+    dt.rows.map((r) => r.label).join("|"));
+  ok(dt.rows.every((r) => r.greenDays + r.redDays <= r.days && r.days >= 1 && r.greenTrades <= r.n.reduce((a, b) => a + b, 0)), "dte day counts");
+  ok(!L.PERIOD_UNITS.some(([k]) => k === "weekday"), "Weekday is gone from the choices");
   const cs = L.columnStats(["a", "b", "c", "d", "e", "f"], [5, -1, -2, 0, -3, 9], [true, true, true, false, true, true]);
   ok(cs.green === 2 && cs.red === 3 && cs.idle === 1 && cs.maxRedRun === 2 && cs.redRunFrom === "b" && cs.redRunTo === "c" && cs.worst.k === "e" && cs.best.k === "f"
     && near(cs.avg, 8 / 5, 1e-9) && near(cs.avgRed, -2, 1e-9) && near(cs.avgGreen, 7, 1e-9) && near(cs.pctGreen, 40, 1e-9), JSON.stringify(cs));
@@ -336,6 +339,26 @@ await tc("TC-PFLOTS-0010", "The PDF report of a portfolio with lots set on the d
   ok(near(body.kpis.combined_net, pf.combinedNet, 1e-9) && body.portfolio_sizing === null, "kpis");
   const asRun = L.buildPortfolioReportPayload({ ...L.composePortfolio([entryOf("A", 2), entryOf("B", 3)], {}), shared: null, lotsDial: null }, {});
   ok(asRun.strategies[0].sizing.base_lots === 2 && asRun.strategies[0].sizing.mode === "fixed", "as run is unchanged");
+});
+
+await tc("TC-PFLOTS-0015", "DTE table: each trade goes to the DTE it was entered at (an overnight trade stays at its entry DTE), every "
+  + "strategy's column adds up to its net; Trades, Green trades, Days (entry days at that DTE) and Green days are counted on the combined net "
+  + "of those trades; a trade with no DTE is Unknown, listed last", async () => {   // ── PF_DTE_PERIODS_20261219 ──
+  const ev = (entry, exit, dte, net) => ({ ts: ts(exit[0], exit[1]), ets: ts(entry[0], entry[1]), dte, net });
+  const pf = { perStrat: [
+    { events: [ev(["2024-01-02", 10], ["2024-01-02", 14], 0, 500), ev(["2024-01-03", 10], ["2024-01-04", 11], 2, -300),
+               ev(["2024-01-09", 10], ["2024-01-09", 12], 0, -200), ev(["2024-01-10", 10], ["2024-01-10", 12], undefined, 50)] },
+    { events: [ev(["2024-01-02", 9], ["2024-01-02", 15], 0, -100), ev(["2024-01-03", 9], ["2024-01-03", 15], 2, 700),
+               ev(["2024-01-05", 9], ["2024-01-05", 15], "4", 40)] } ] };
+  const t = L.periodTable(pf, "dte");
+  ok(t.rows.map((r) => r.key).join(",") === "0,2,4,?", t.rows.map((r) => r.key).join(","));
+  const [z, two, four, unk] = t.rows;
+  ok(z.per[0] === 300 && z.per[1] === -100 && z.total === 200 && z.n.join() === "2,1" && z.greenTrades === 1, JSON.stringify(z));
+  ok(z.days === 2 && z.greenDays === 1 && z.redDays === 1, `0 DTE days ${z.days}/${z.greenDays}/${z.redDays}`);   // 2 Jan +400, 9 Jan −200
+  ok(two.total === 400 && two.days === 1 && two.greenDays === 1 && two.greenTrades === 1, JSON.stringify(two));      // 3 Jan: −300 (closed 4 Jan) + 700
+  ok(four.per[1] === 40 && four.label === "4 DTE" && unk.label === "Unknown" && unk.per[0] === 50 && unk.days === 1, JSON.stringify([four, unk]));
+  ok(t.rows.reduce((a, r) => a + r.per[0], 0) === 50 && t.rows.reduce((a, r) => a + r.per[1], 0) === 640, "columns add up");
+  ok(L.dteKeyOf(null) === "?" && L.dteKeyOf("") === "?" && L.dteKeyOf(-1) === "?" && L.dteKeyOf("x") === "?" && L.dteKeyOf(0) === "0" && L.dteKeyOf("3") === "3", "keys");
 });
 
 // ── the page ──
@@ -478,7 +501,7 @@ await tc("TC-PFLOTS-0013", "Find a combination on the page: it counts the mixes 
 });
 
 await tc("TC-PFLOTS-0014", "The Day · Week · Month tab (Monthly before): Month by default with the scoreboard; Week, Day, Quarter, Year, Financial year and "
-  + "Weekday redraw the table; Red only and Worst first work; the tab follows the lots on the dial. The Drawdowns tab lists the falls and the "
+  + "DTE redraw the table; Red only and Worst first work; the tab follows the lots on the dial. The Drawdowns tab lists the falls and the "
   + "stretches. The launcher offers Velvet, Ionic and Ember, and stages a run for each strategy picked", async () => {
   localStorage.clear();
   const p = fresh();
@@ -508,9 +531,15 @@ await tc("TC-PFLOTS-0014", "The Day · Week · Month tab (Monthly before): Month
   click(q(p, '[data-testid="pf-period-order-worst"]'));
   const worst = [...red].sort((a, b) => a.total - b.total)[0];
   await until(() => rowsOf()[0].children[4].textContent === money(worst.total), "worst first");
-  click(q(p, '[data-testid="pf-period-unit-weekday"]'));
-  await until(() => rowsOf()[0].children[0].textContent === "Monday" && !q(p, '[data-testid="pf-period-stats"]'), "weekdays");
-  ok(localStorage.getItem("scalp.portfolio.periodUnit") === "weekday", "the unit is remembered");
+  click(q(p, '[data-testid="pf-period-unit-dte"]'));   // ── PF_DTE_PERIODS_20261219 ── (was Weekday)
+  const dt = L.periodTable(pf, "dte");
+  await until(() => rowsOf()[0].children[0].textContent === "0 DTE · expiry day" && !q(p, '[data-testid="pf-period-stats"]'), "DTE rows");
+  const heads = qa(p, '[data-testid="pf-period-table"] th').map((h) => h.textContent);
+  ok(rowsOf().length === dt.rows.length && rowsOf()[rowsOf().length - 1].children[0].textContent === "Unknown"
+    && heads.slice(-5).join("|") === "Trades|Green trades|Days|Green days|Average a day"
+    && rowsOf()[0].children[4].textContent === money(dt.rows[0].total)
+    && rowsOf()[0].children[5].textContent === String(dt.rows[0].n.reduce((a, b) => a + b, 0)), `DTE table ${heads.join("|")}`);
+  ok(localStorage.getItem("scalp.portfolio.periodUnit") === "dte" && !q(p, '[data-testid="pf-period-unit-weekday"]'), "the unit is remembered; no Weekday");
   click(q(p, '[data-testid="pf-tab-drawdowns"]'));
   await until(() => q(p, '[data-testid="pf-dd-table"]'), "the drawdowns tab");
   const dd = L.drawdownEpisodes(pf, 10);
@@ -527,6 +556,20 @@ await tc("TC-PFLOTS-0014", "The Day · Week · Month tab (Monthly before): Month
   const staged = CALLS.filter((c2) => c2.url === "/api/backtest/queue/enqueue").map((c2) => c2.body.strategy_id).sort().join();
   ok(staged === "TMA_V2,VET_V1", `staged strategies ${staged}`);
   p.unmount();
+});
+
+await tc("TC-PFLOTS-0016", "A Portfolio page last left on Weekday opens the Day · Week · Month tab on DTE (Weekday is no longer offered); a page "
+  + "with no remembered choice opens on Month", async () => {   // ── PF_DTE_PERIODS_20261219 ──
+  for (const [saved, want] of [["weekday", "0 DTE · expiry day"], [null, "Jan 2024"]]) {
+    localStorage.clear();
+    if (saved) localStorage.setItem("scalp.portfolio.periodUnit", saved);
+    const p = fresh();
+    await composed(p);
+    click(q(p, '[data-testid="pf-tab-periods"]'));
+    await until(() => q(p, '[data-testid="pf-period-row"]') && q(p, '[data-testid="pf-period-row"]').children[0].textContent === want, `opens on ${want}`);
+    ok(!q(p, '[data-testid="pf-period-unit-weekday"]') && q(p, '[data-testid="pf-period-unit-dte"]').textContent === "DTE", "the choices");
+    p.unmount();
+  }
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

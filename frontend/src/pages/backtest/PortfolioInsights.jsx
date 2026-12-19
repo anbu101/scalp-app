@@ -2,20 +2,25 @@
 //
 // ── PF_LOTS_DIAL_20261219 ── (TD-303) two tabs of Backtest → Portfolio.
 //   PeriodsTab    the old Monthly tab, now by day / week / month / quarter / year /
-//                 financial year / weekday: the scoreboard, then one row a period.
+//                 financial year / DTE (PF_DTE_PERIODS_20261219, in place of weekday):
+//                 the scoreboard, then one row a period.
 //   DrawdownsTab  every fall of the combined curve from a high, the worst
 //                 stretches of 1 week … 1 year, and the red-day runs.
 // All figures come from the composed `pf` through portfolioStats.js, so they
 // follow the basis (tax) and the sizing (as run / set lots / shared equity) shown.
 import React, { useMemo, useState } from "react";
-import { PERIOD_UNITS, unitNoun, periodTable, periodLabel, drawdownEpisodes, rollingWindows, dayStreaks,
+import { PERIOD_UNITS, unitNoun, periodTable, periodLabel, drawdownEpisodes, rollingWindows, dayStreaks, DTE_UNKNOWN,
          dayLabel, istDayOf } from "./portfolioStats";
 
 // A share that is not quite all (or not quite none) never prints as 100% (or 0%).
 const pct0 = (v) => { const r = Math.round(v); return `${v < 100 && r >= 100 ? 99 : v > 0 && r <= 0 ? 1 : r}%`; };
 const UNIT_KEY = "scalp.portfolio.periodUnit";
 const readUnit = () => {
-  try { const u = localStorage.getItem(UNIT_KEY); return PERIOD_UNITS.some(([k]) => k === u) ? u : "month"; } catch { return "month"; }
+  try {
+    const u0 = localStorage.getItem(UNIT_KEY);
+    const u = u0 === "weekday" ? "dte" : u0;             // ── PF_DTE_PERIODS_20261219 ── DTE took Weekday's place
+    return PERIOD_UNITS.some(([k]) => k === u) ? u : "month";
+  } catch { return "month"; }
 };
 
 function Pills({ c, items, value, onPick, testid }) {
@@ -39,15 +44,15 @@ export function PeriodsTab({ ui, pf }) {
   const [order, setOrder] = useState("old");               // old | new | worst
   const pickUnit = (u) => { setUnit(u); try { localStorage.setItem(UNIT_KEY, u); } catch { /* storage unavailable */ } };
   const table = useMemo(() => periodTable(pf, unit), [pf, unit]);
-  const isWd = unit === "weekday";
+  const isDte = unit === "dte";   // ── PF_DTE_PERIODS_20261219 ── no scoreboard, no filters: one row a DTE
   const rows = useMemo(() => {
     let r = table.rows;
-    if (isWd) return r;                                    // five rows, always Monday first
+    if (isDte) return r;                                    // 0 DTE first, Unknown last
     if (show === "red") r = r.filter((x) => x.traded && x.total < 0);
     if (order === "new") r = [...r].reverse();
     else if (order === "worst") r = [...r].sort((a, b) => a.total - b.total);
     return r;
-  }, [table, show, order, isWd]);
+  }, [table, show, order, isDte]);
   const noun = unitNoun(unit);
   const cols = [...table.stats.per, table.stats.combined];
   const cell = { padding: "8px 10px", textAlign: "right", ...typography.mono, whiteSpace: "nowrap" };
@@ -78,7 +83,7 @@ export function PeriodsTab({ ui, pf }) {
         <span style={{ ...typography.label, color: c.text.muted }}>{pf.anyTaxed ? "Net P&L after tax" : "Net P&L"} by</span>
         <Pills c={c} items={PERIOD_UNITS} value={unit} onPick={pickUnit} testid="pf-period-unit" />
       </div>
-      {!isWd && (
+      {!isDte && (
         <div style={{ overflowX: "auto" }}>
           <table data-testid="pf-period-stats" style={{ width: "100%", borderCollapse: "collapse", ...typography.bodyMedium, marginBottom: spacing.lg,
             border: `1px solid ${c.border.light}`, borderRadius: 8 }}>
@@ -106,7 +111,7 @@ export function PeriodsTab({ ui, pf }) {
           </table>
         </div>
       )}
-      {!isWd && (
+      {!isDte && (
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8, fontSize: 11.5, color: c.text.muted }}>
           <span>Show</span>
           <Pills c={c} items={[["all", `All ${noun}`], ["red", "Red only"]]} value={show} onPick={setShow} testid="pf-period-show" />
@@ -122,7 +127,9 @@ export function PeriodsTab({ ui, pf }) {
               <th style={{ ...head, textAlign: "left", ...typography.label, color: c.text.muted }}>{PERIOD_UNITS.find(([k]) => k === unit)[1]}</th>
               {pf.perStrat.map((s) => <th key={s.run.run_id} style={head}><StratChip sid={s.run.strategy_id} c={c} /></th>)}
               <th style={{ ...head, ...typography.label, color: c.text.primary }}>Combined</th>
-              {isWd && <><th style={{ ...head, ...typography.label, color: c.text.muted }}>Days</th>
+              {isDte && <><th style={{ ...head, ...typography.label, color: c.text.muted }}>Trades</th>
+                <th style={{ ...head, ...typography.label, color: c.text.muted }}>Green trades</th>
+                <th style={{ ...head, ...typography.label, color: c.text.muted }}>Days</th>
                 <th style={{ ...head, ...typography.label, color: c.text.muted }}>Green days</th>
                 <th style={{ ...head, ...typography.label, color: c.text.muted }}>Average a day</th></>}
             </tr>
@@ -135,7 +142,9 @@ export function PeriodsTab({ ui, pf }) {
                   <td key={i} style={{ ...cell, ...pnlStyle(p) }}>{m.n[i] === 0 ? <span style={{ color: c.text.muted }}>—</span> : money(p)}</td>
                 ))}
                 <td style={{ ...cell, fontWeight: 800, ...pnlStyle(m.total) }}>{m.traded ? money(m.total) : <span style={{ color: c.text.muted }}>—</span>}</td>
-                {isWd && <>
+                {isDte && <>
+                  <td style={cell}>{m.n.reduce((a, b) => a + b, 0)}</td>
+                  <td style={cell}>{m.n.some((x) => x > 0) ? `${((m.greenTrades / m.n.reduce((a, b) => a + b, 0)) * 100).toFixed(0)}%` : "—"}</td>
                   <td style={cell}>{m.days}</td>
                   <td style={cell}>{m.greenDays + m.redDays ? `${((m.greenDays / (m.greenDays + m.redDays)) * 100).toFixed(0)}%` : "—"}</td>
                   <td style={{ ...cell, ...pnlStyle(m.total) }}>{m.days ? money(Math.round(m.total / m.days)) : "—"}</td>
@@ -149,8 +158,11 @@ export function PeriodsTab({ ui, pf }) {
         </table>
       </div>
       <div style={{ marginTop: spacing.md, fontSize: 11, color: c.text.tertiary, lineHeight: 1.5 }}>
-        {isWd
-          ? "Each trade is counted on the weekday it closed. A weekday that carries most of the profit, or most of the losses, is worth knowing before you size up."
+        {isDte
+          ? <>DTE is the number of trading sessions from the day a trade was entered to its contract&apos;s expiry (0 = expiry day), the same figure as each
+            run&apos;s own DTE breakdown, so it reads the same before and after expiry moved from Thursday to Tuesday. A trade is counted at the DTE it was
+            entered and with what it booked when it closed. A day is a day on which a trade was entered at that DTE; its figure is the combined net of
+            those trades.{rows.some((r) => r.key === DTE_UNKNOWN) ? " Unknown: trades whose contract expiry could not be placed on the trading calendar." : ""}</>
           : unit === "day"
             ? "A day here is a day on which at least one strategy closed a trade; a trade is counted on the day it closed."
             : `A trade is counted in the ${noun.replace(/s$/, "")} it closed. Where one strategy's red is covered by another's green the mix is working; a period with every column red is the risk that remains.`}

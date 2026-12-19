@@ -279,7 +279,8 @@ export function composePortfolio(entries, opts = {}) {
     const preTaxNet = closed.reduce((a, t) => a + netOf(t), 0);
     // realization events at exit_ts (see header note); after-tax: FY factor per trade
     const events = closed
-      .map((t) => ({ ts: t.exit_ts, net: useTax ? netOf(t) * plan.factorOf(t) : netOf(t) }))
+      .map((t) => ({ ts: t.exit_ts, net: useTax ? netOf(t) * plan.factorOf(t) : netOf(t),
+                     dte: t.dte, ets: t.entry_ts }))   // ── PF_DTE_PERIODS_20261219 ── the DTE table groups by these
       .sort((a, b) => a.ts - b.ts);
     let eq = 0, peak = 0, dd = 0;
     const curve = events.map((e) => {

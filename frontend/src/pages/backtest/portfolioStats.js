@@ -6,7 +6,7 @@
 // the rest of the page shows), so these tables can never disagree with it.
 //
 //   periodTable      net per strategy and combined by day, week, month, quarter,
-//                    calendar year, financial year or weekday, with a scoreboard
+//                    calendar year, financial year or DTE (PF_DTE_PERIODS_20261219), with a scoreboard
 //   drawdownEpisodes every fall of the combined curve from a high: how deep, how
 //                    long to the low, how long to a new high, who dug it
 //   rollingWindows   the worst / typical / best stretch of 1 week … 1 year
@@ -23,9 +23,9 @@ export const dayLabel = (iso) => `${iso.slice(8, 10)} ${MON[Number(iso.slice(5, 
 
 export const PERIOD_UNITS = [
   ["day", "Day"], ["week", "Week"], ["month", "Month"], ["quarter", "Quarter"],
-  ["year", "Year"], ["fy", "Financial year"], ["weekday", "Weekday"],
+  ["year", "Year"], ["fy", "Financial year"], ["dte", "DTE"],   // ── PF_DTE_PERIODS_20261219 ── DTE in place of Weekday
 ];
-const UNIT_NOUN = { day: "days", week: "weeks", month: "months", quarter: "quarters", year: "years", fy: "financial years", weekday: "weekdays" };
+const UNIT_NOUN = { day: "days", week: "weeks", month: "months", quarter: "quarters", year: "years", fy: "financial years", dte: "days to expiry" };
 export const unitNoun = (u) => UNIT_NOUN[u] || "periods";
 
 // The period a day (IST, "YYYY-MM-DD") belongs to. Keys sort in time order.
@@ -40,7 +40,6 @@ export function periodKeyOf(iso, unit, fyMonth = 4) {
     case "quarter": return `${y}-Q${Math.floor((m - 1) / 3) + 1}`;
     case "year": return String(y);
     case "fy": return String(m >= fyMonth ? y : y - 1);  // the year the FY starts in
-    case "weekday": return String(new Date(utc(iso)).getUTCDay());
     default: return iso.slice(0, 7);
   }
 }
@@ -51,9 +50,17 @@ export function periodLabel(key, unit) {
     case "quarter": return `${key.slice(5)} ${key.slice(0, 4)}`;
     case "year": return key;
     case "fy": return `FY ${key}-${pad((Number(key) + 1) % 100)}`;
-    case "weekday": return WD[Number(key)] || key;
+    case "dte": return key === DTE_UNKNOWN ? "Unknown" : key === "0" ? "0 DTE · expiry day" : `${key} DTE`;   // ── PF_DTE_PERIODS_20261219 ──
     default: return `${MON[Number(key.slice(5, 7)) - 1]} ${key.slice(0, 4)}`;
   }
+}
+// ── PF_DTE_PERIODS_20261219 ── a trade's DTE: trading sessions from the day it was ENTERED to its contract's
+// expiry, 0 = expiry day. The backend attaches it to every trade of a run (GET /runs/{id}, trading_calendar
+// attach_dte), the same figure as a run's own DTE breakdown. No figure (no expiry, no calendar) = Unknown.
+export const DTE_UNKNOWN = "?";
+export function dteKeyOf(dte) {
+  const d = Number(dte);
+  return dte != null && dte !== "" && Number.isFinite(d) && d >= 0 ? String(Math.floor(d)) : DTE_UNKNOWN;
 }
 // The key after `key` (calendar-continuous units only).
 function nextKey(key, unit) {
@@ -93,7 +100,7 @@ export function columnStats(keys, vals, traded) {
 
 // Net per strategy and combined, by period. Week, month, quarter, year and FY
 // are calendar-continuous (a period nobody traded is shown, so red runs are real
-// consecutive periods); day lists the days somebody realised a trade; weekday
+// consecutive periods); day lists the days somebody realised a trade; dte
 // is Monday…Friday (plus a weekend day if a special session traded).
 export function periodTable(pf, unit = "month", fyMonth = 4) {
   const k = pf.perStrat.length;
@@ -103,26 +110,35 @@ export function periodTable(pf, unit = "month", fyMonth = 4) {
     if (!r) { r = { key, label: periodLabel(key, unit), per: Array(k).fill(0), n: Array(k).fill(0), total: 0 }; map.set(key, r); }
     return r;
   };
-  const dayTot = new Map();                              // weekday unit: the combined day totals behind each weekday
+  // ── PF_DTE_PERIODS_20261219 ── dte unit: a trade goes to the DTE it was entered at; the combined net of the
+  // trades entered on one day at one DTE makes that day's figure (Days, Green days, Average a day).
+  const isDte = unit === "dte";
+  const dayTot = new Map();                              // dte unit: "<key>|<entry day>" -> combined net
   pf.perStrat.forEach((s, i) => {
     for (const e of s.events) {
       const d = istDayOf(e.ts);
-      const r = rowOf(periodKeyOf(d, unit, fyMonth));
+      const key = isDte ? dteKeyOf(e.dte) : periodKeyOf(d, unit, fyMonth);
+      const r = rowOf(key);
       r.per[i] += e.net; r.n[i] += 1; r.total += e.net;
-      if (unit === "weekday") dayTot.set(d, (dayTot.get(d) || 0) + e.net);
+      if (isDte) {
+        const dk = `${key}|${istDayOf(e.ets || e.ts)}`;
+        dayTot.set(dk, (dayTot.get(dk) || 0) + e.net);
+        r.greenTrades = (r.greenTrades || 0) + (e.net > 0 ? 1 : 0);
+      }
     }
   });
   let keys = [...map.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  if (keys.length && unit !== "day" && unit !== "weekday") {
+  if (keys.length && unit !== "day" && !isDte) {
     const last = keys[keys.length - 1];
     for (let key = keys[0], guard = 0; key < last && guard < 5000; key = nextKey(key, unit), guard++) rowOf(key);
     keys = [...map.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   }
-  if (unit === "weekday") {
-    keys = keys.sort((a, b) => ((Number(a) + 6) % 7) - ((Number(b) + 6) % 7));   // Monday first
-    for (const key of keys) { const r = map.get(key); r.days = 0; r.greenDays = 0; r.redDays = 0; }
-    for (const [d, v] of dayTot) {
-      const r = map.get(periodKeyOf(d, "weekday"));
+  if (isDte) {                                           // 0 DTE first, Unknown last
+    const ord = (k) => (k === DTE_UNKNOWN ? Infinity : Number(k));
+    keys = keys.sort((a, b) => ord(a) - ord(b));
+    for (const key of keys) { const r = map.get(key); r.days = 0; r.greenDays = 0; r.redDays = 0; r.greenTrades = r.greenTrades || 0; }
+    for (const [dk, v] of dayTot) {
+      const r = map.get(dk.slice(0, dk.indexOf("|")));
       r.days += 1; if (v > 0) r.greenDays += 1; else if (v < 0) r.redDays += 1;
     }
   }
