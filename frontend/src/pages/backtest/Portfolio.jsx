@@ -38,6 +38,9 @@ import { fyTaxOf } from "./lotCompounding";   // ── PF_NET_AFTER_TAX_2026093
 import { lotCompOf, baseLotsOf, lotSizeOf, taxActiveOf } from "./lotCompounding";   // ── PF_PDF_REDACT_20261015 ──
 import { SHARED_DEFAULTS, sharedSettingsOf, sharedSizingErrors, applySharedEquity,
          sharedSizingBlockOf, sharedAccountBlockOf } from "./portfolioSizing";   // ── PF_SHARED_EQUITY_20261024 ── portfolio-level compounding
+import { lotsDialErrors, applyFixedLots, fixedLotsSizingBlockOf } from "./portfolioLots";   // ── PF_LOTS_DIAL_20261219 ── set lots without a new run
+import PortfolioLotsPanel from "./PortfolioLotsPanel";
+import { PeriodsTab, DrawdownsTab } from "./PortfolioInsights";
 import { STRATEGY_DISPLAY } from "../../strategies/displayNames";   // ── PF_PDF_CODENAME_20261015 ── non-admin codenames
 import { getApiBase } from "../../api/base";   // ── PF_SAVED_PDF_20261008 ── raw fetch for the PDF bytes
 
@@ -83,7 +86,8 @@ const STRAT_LABEL = {
 // ── WICK_PST_V1_REMOVAL ── WICK_V1 / PST_V1 dropped from the launcher (their
 // runners are gone). The colour + short-label maps above deliberately keep
 // their entries so archived runs still plot and label correctly.
-const LAUNCHABLE = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA_V2", "TSG_V1", "TSG_V2"];   // ── PST_REMOVAL_20260909 ── PST launch chips removed
+const LAUNCHABLE = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V4", "IC_V3", "TMA_V1", "TMA_V2", "TSG_V1", "TSG_V2",
+  "VET_V1", "EMC_V1", "ORB_V1", "BRK_V1"];   // ── PF_LOTS_DIAL_20261219 ── + Ionic, Velvet, Ember, Outrider, Breaker (the form builds all of them)   // ── PST_REMOVAL_20260909 ── PST launch chips removed
 
 // Lot sizes for the premium-notional exposure estimate (qty = lots × lot size).
 const LOT_SIZE = { NIFTY: 65, BANKNIFTY: 30 };
@@ -457,7 +461,9 @@ export function buildPortfolioReportPayload(pf, ctx = {}) {
     const dayRow = wi ? pf.days.find((d) => d.day === wi.k) : null;
     return {
       label: lab(sid), color: ACCENT[sid] || "#6b6680",
-      sizing: pf.shared ? sharedSizingBlockOf(pf.shared, i) : reportSizingOf(s.run, s.closed),   // ── PF_SHARED_EQUITY_20261024 ──
+      sizing: pf.shared ? sharedSizingBlockOf(pf.shared, i)   // ── PF_SHARED_EQUITY_20261024 ──
+        : pf.lotsDial ? fixedLotsSizingBlockOf(pf.lotsDial.rows.find((r) => r.runId === s.run.run_id))   // ── PF_LOTS_DIAL_20261219 ── the lots on the dial
+          : reportSizingOf(s.run, s.closed),
       net: fin(s.net), pre_tax_net: fin(s.preTaxNet), tax: fin(s.tax), taxed: !!s.taxed,
       max_dd: fin(s.maxDD), rdd: rdd === Infinity ? null : fin(rdd), rdd_inf: rdd === Infinity,
       trades: s.tradeCount,
@@ -842,7 +848,7 @@ export default function Portfolio({
   }, [stratKey]);
   const patchSizing = useCallback((p) => {
     setSizing((cur) => {
-      const n = { ...cur, ...p };
+      const n = { ...cur, ...(typeof p === "function" ? p(cur) : p) };   // ── PF_LOTS_DIAL_20261219 ── a function reads the newest settings (two quick clicks)
       try { localStorage.setItem(`scalp.portfolio.sizing.${stratKey}`, JSON.stringify(n)); } catch { /* storage unavailable */ }
       return n;
     });
@@ -851,6 +857,15 @@ export default function Portfolio({
     if (!allLoaded) return null;
     const entries = selRuns.map((r) => ({ run: r, trades: detail[r.run_id] }));
     const afterTax = taxBasis === "after";
+    // ── PF_LOTS_DIAL_20261219 ── "lots": every strategy at the lots set on the dial (0 = left out), no new run
+    if (sizing.mode === "lots") {
+      const lerrs = lotsDialErrors(entries, sizing);
+      if (!lerrs.length) {
+        const fx = applyFixedLots(entries, sizing);
+        return { ...composePortfolio(fx.entries, { afterTax }), shared: null, sharedErrors: [], lotsDial: fx, lotsErrors: [] };
+      }
+      return { ...composePortfolio(entries, { afterTax }), shared: null, sharedErrors: [], lotsDial: null, lotsErrors: lerrs };
+    }
     if (sizing.mode === "shared") {
       const errs = sharedSizingErrors(entries, sizing);
       if (!errs.length) {
@@ -1118,7 +1133,7 @@ export default function Portfolio({
             {launchOpen ? "▾" : "▸"} Stage a portfolio
           </button>
           <span style={{ fontSize: 12, color: c.text.muted }}>
-            Enqueue 2–3 strategies over one shared date range (each with its own current form params), then compose the finished runs below.
+            Run 2–{MAX_PF} strategies once over one shared date range (each with its own current form settings, at any lots), then compose the finished runs below and set each strategy's lots there (Sizing → Set lots).
           </span>
           <div style={{ marginLeft: "auto", display: "flex", gap: spacing.sm, alignItems: "center" }}>
             {msg && (
@@ -1384,6 +1399,8 @@ export default function Portfolio({
                 <span key={s.run.run_id} style={{ display: "flex", alignItems: "center", gap: 6 }}>
                   <StratChip sid={s.run.strategy_id} c={c} />
                   <span style={{ fontSize: 10, ...typography.mono, color: c.text.muted }}>{s.run.run_id.slice(0, 8)}</span>
+                  {pf.lotsDial && s.closed[0] && <span data-testid="pf-head-lots" style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999,
+                    border: `1px solid ${c.border.light}`, color: c.text.secondary }}>{s.closed[0].pf_lots} lots</span>}   {/* ── PF_LOTS_DIAL_20261219 ── */}
                   {s.taxed && <span title={`${s.taxRate != null ? `${+s.taxRate.toFixed(2)}% ` : ""}FY tax spread over each FY's trades (${s.taxSource})`}
                     style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, border: `1px solid ${c.border.light}`, color: c.text.secondary }}>after tax</span>}
                 </span>
@@ -1508,7 +1525,7 @@ export default function Portfolio({
           <Card elevated style={{ padding: spacing.md, marginBottom: spacing.lg }}>
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
               <span style={{ ...typography.label, color: c.text.muted, marginRight: 4 }}>Sizing</span>
-              {[["run", "As run"], ["shared", "Shared equity · portfolio compounding"]].map(([k, label]) => (
+              {[["run", "As run"], ["lots", "Set lots"], ["shared", "Shared equity · portfolio compounding"]].map(([k, label]) => (   /* ── PF_LOTS_DIAL_20261219 ── */
                 <button key={k} data-testid={`pf-sizing-${k}`} onClick={() => patchSizing({ mode: k })}
                   style={{ padding: "4px 10px", borderRadius: 6, fontSize: 11.5, cursor: "pointer", fontWeight: sizing.mode === k ? 700 : 500,
                            border: `1px solid ${sizing.mode === k ? c.primary : c.border.light}`,
@@ -1518,9 +1535,19 @@ export default function Portfolio({
               <span style={{ fontSize: 11, color: c.text.tertiary, marginLeft: 4 }}>
                 {sizing.mode === "shared"
                   ? "One account sizes every strategy; the start-lot ratio is kept as the account grows or shrinks."
-                  : "Each run at the lots it was backtested with."}
+                  : sizing.mode === "lots"
+                    ? "You set each strategy's lots; the runs are not repeated."
+                    : "Each run at the lots it was backtested with."}
               </span>
             </div>
+            {/* ── PF_LOTS_DIAL_20261219 ── the lots dial and the combination finder */}
+            {sizing.mode === "lots" && (
+              <PortfolioLotsPanel
+                ui={{ c, spacing, typography, pnlStyle, fmtInr, money, StratChip, inputStyle, smallBtn }}
+                selRuns={selRuns} entries={selRuns.map((r) => ({ run: r, trades: detail[r.run_id] }))}
+                sizing={sizing} patchSizing={patchSizing} pf={pf} fixed={pf.lotsDial} errors={pf.lotsErrors || []}
+                label={(sid) => STRAT_LABEL[sid] || sid} />
+            )}
             {sizing.mode === "shared" && (() => {
               const st = sharedSettingsOf(selRuns.map((r) => ({ run: r })), sizing);
               const W = selRuns.reduce((a, r) => a + (st.lots[r.strategy_id] || 0), 0);
@@ -1640,8 +1667,8 @@ export default function Portfolio({
           <div style={{ display: "flex", gap: 4, marginBottom: spacing.lg, background: c.bg.secondary,
             padding: 4, borderRadius: 8, border: `1px solid ${c.border.light}`, width: "fit-content", flexWrap: "wrap" }}>
             {[["overview", "Overview"], ["equity", "Equity"], ["correlation", "Correlation"],
-              ["exposure", "Exposure"], ["monthly", "Monthly"]].map(([k, label]) => (
-              <button key={k} style={tabBtn(k)} onClick={() => setTab(k)}>{label}</button>
+              ["exposure", "Exposure"], ["periods", "Day · Week · Month"], ["drawdowns", "Drawdowns"]].map(([k, label]) => (   /* ── PF_LOTS_DIAL_20261219 ── Monthly → any period; + Drawdowns */
+              <button key={k} data-testid={`pf-tab-${k}`} style={tabBtn(k)} onClick={() => setTab(k)}>{label}</button>
             ))}
           </div>
 
@@ -1859,95 +1886,12 @@ export default function Portfolio({
             </>
           )}
 
-          {/* ── MONTHLY ── */}
-          {tab === "monthly" && (
-            <Card elevated style={{ padding: spacing.lg, overflowX: "auto" }}>
-              <div style={{ ...typography.label, color: c.text.muted, marginBottom: spacing.md }}>
-                Monthly {pf.anyTaxed ? "net P&L after tax" : "net P&L"} — per strategy and combined
-              </div>
-              {/* ── PF_NET_AFTER_TAX_20260930 ── month scoreboard: green / red counts, streaks, extremes */}
-              {(() => {
-                const cols = [...pf.monthlyStats.per, pf.monthlyStats.combined];
-                const cell = { padding: "8px 10px", textAlign: "right", ...typography.mono, whiteSpace: "nowrap" };
-                const lab = { padding: "8px 10px", fontSize: 12, color: c.text.secondary, whiteSpace: "nowrap" };
-                const anyIdle = cols.some((x) => x.idle > 0);
-                const rows = [
-                  ["Green months", (x) => <span style={{ color: c.profit, fontWeight: 700 }}>{x.green}</span>],
-                  ["Red months", (x) => <span style={{ color: c.loss, fontWeight: 700 }}>{x.red}</span>],
-                  ["% green", (x) => (x.pctGreen == null ? "—" : (
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                      <span style={{ width: 54, height: 6, borderRadius: 3, background: c.loss, overflow: "hidden", display: "inline-block" }}>
-                        <span style={{ display: "block", height: 6, width: `${x.pctGreen}%`, background: c.profit }} />
-                      </span>{x.pctGreen.toFixed(0)}%
-                    </span>))],
-                  ["Longest red run", (x) => (x.maxRedRun ? (
-                    <span title={`${fmtMonthLabel(x.redRunFrom)} → ${fmtMonthLabel(x.redRunTo)}`}>{x.maxRedRun} mo</span>) : "0")],
-                  ["Worst month", (x) => (x.worst ? <span title={fmtMonthLabel(x.worst.m)} style={pnlStyle(x.worst.v)}>{money(x.worst.v)}</span> : "—")],
-                  ["Best month", (x) => (x.best ? <span title={fmtMonthLabel(x.best.m)} style={pnlStyle(x.best.v)}>{money(x.best.v)}</span> : "—")],
-                  ...(anyIdle ? [["No-trade months", (x) => <span style={{ color: c.text.muted }}>{x.idle}</span>]] : []),
-                ];
-                return (
-                  <table data-testid="pf-month-stats" style={{ width: "100%", borderCollapse: "collapse", ...typography.bodyMedium, marginBottom: spacing.lg,
-                    border: `1px solid ${c.border.light}`, borderRadius: 8 }}>
-                    <thead style={{ background: c.bg.tertiary }}>
-                      <tr>
-                        <th style={{ padding: "9px 10px", textAlign: "left", ...typography.label, color: c.text.muted, borderBottom: `2px solid ${c.border.light}` }}>
-                          {pf.monthly.length} months
-                        </th>
-                        {pf.perStrat.map((s) => (
-                          <th key={s.run.run_id} style={{ padding: "9px 10px", textAlign: "right", borderBottom: `2px solid ${c.border.light}` }}>
-                            <StratChip sid={s.run.strategy_id} c={c} />
-                          </th>
-                        ))}
-                        <th style={{ padding: "9px 10px", textAlign: "right", ...typography.label, color: c.text.primary, borderBottom: `2px solid ${c.border.light}` }}>Combined</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map(([name, render]) => (
-                        <tr key={name} style={{ borderTop: `1px solid ${c.border.dark}` }}>
-                          <td style={lab}>{name}</td>
-                          {cols.map((x, i) => (
-                            <td key={i} style={{ ...cell, ...(i === cols.length - 1 ? { fontWeight: 800 } : {}) }}>{render(x)}</td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                );
-              })()}
-              <table style={{ width: "100%", borderCollapse: "collapse", ...typography.bodyMedium }}>
-                <thead style={{ background: c.bg.tertiary }}>
-                  <tr>
-                    <th style={{ padding: "9px 10px", textAlign: "left", ...typography.label, color: c.text.muted, borderBottom: `2px solid ${c.border.light}` }}>Month</th>
-                    {pf.perStrat.map((s) => (
-                      <th key={s.run.run_id} style={{ padding: "9px 10px", textAlign: "right", borderBottom: `2px solid ${c.border.light}` }}>
-                        <StratChip sid={s.run.strategy_id} c={c} />
-                      </th>
-                    ))}
-                    <th style={{ padding: "9px 10px", textAlign: "right", ...typography.label, color: c.text.primary, borderBottom: `2px solid ${c.border.light}` }}>Combined</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pf.monthly.map((m) => (
-                    <tr key={m.month} style={{ borderTop: `1px solid ${c.border.dark}` }}>
-                      <td style={{ padding: "8px 10px", fontSize: 12, color: c.text.secondary, whiteSpace: "nowrap" }}>{fmtMonthLabel(m.month)}</td>
-                      {m.per.map((p, i) => (
-                        <td key={i} style={{ padding: "8px 10px", textAlign: "right", ...typography.mono, ...pnlStyle(p) }}>
-                          {m.n[i] === 0 ? <span style={{ color: c.text.muted }}>—</span> : money(p)}
-                        </td>
-                      ))}
-                      <td style={{ padding: "8px 10px", textAlign: "right", ...typography.mono, fontWeight: 800, ...pnlStyle(m.total) }}>
-                        {m.n.some((x) => x > 0) ? money(m.total) : <span style={{ color: c.text.muted }}>—</span>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <div style={{ marginTop: spacing.md, fontSize: 11, color: c.text.tertiary }}>
-                Months where one strategy's red is covered by another's green are the diversification working; months where
-                every column is red are the risk that remains.
-              </div>
-            </Card>
+          {/* ── PF_LOTS_DIAL_20261219 ── PERIODS (the old Monthly tab, by any period) and DRAWDOWNS: PortfolioInsights.jsx */}
+          {tab === "periods" && (
+            <PeriodsTab ui={{ c, spacing, typography, pnlStyle, Card, KpiTile, fmtInr, money, StratChip }} pf={pf} />
+          )}
+          {tab === "drawdowns" && (
+            <DrawdownsTab ui={{ c, spacing, typography, pnlStyle, Card, KpiTile, fmtInr, money, StratChip }} pf={pf} />
           )}
         </div>
       )}
