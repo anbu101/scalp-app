@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # scripts/mutation/test_weekly.py — ── WEEKLY_MUTATION_20261128 ── (TD-133) TC-MUT-0016…0022
+# ── WEEKLY_RESUME_20261220 ── (TD-307 / DEF-226) TC-MUT-0023…0029: the resumable run (tick)
 #
 # Checks the weekly mutation job without mutmut: reading SUMMARY.md and
 # survivors.txt, the comparison with last week, a whole run with a fake runner
@@ -160,8 +161,13 @@ chk("TC-MUT-0021", "the default job is Saturday 10:00 local time (IST on the Mac
     "at normal CPU priority (Nice 5, not Background), logging to <out>/launchd.log",
     pl["Label"] == "com.scalp.weekly-mutation" and pl["StartCalendarInterval"] == {"Weekday": 6, "Hour": 10, "Minute": 0}
     and pa[:3] == ["/usr/bin/caffeinate", "-i", "/py"] and pa[3].endswith("scripts/mutation/weekly.py")
-    and pa[4:] == ["run", "--notify", "--work", "/w", "--out", "/o"] and pl["ProcessType"] == "Standard" and pl["Nice"] == 5 and pl["LowPriorityIO"] is True
-    and pl["StandardOutPath"] == "/o/launchd.log" and pl["RunAtLoad"] is False, pl)
+    and pa[4:] == ["tick", "--notify", "--work", "/w", "--out", "/o", "--day", "sat", "--time", "10:00"]
+    and pl["ProcessType"] == "Standard" and pl["Nice"] == 5 and pl["LowPriorityIO"] is True
+    and pl["StandardOutPath"] == "/o/launchd.log", pl)
+# ── WEEKLY_RESUME_20261220 ── (TD-307) the job also runs at login and every 30 min, to carry on
+chk("TC-MUT-0021", "the job also starts at login (RunAtLoad) and every 30 minutes (StartInterval 1800), "
+    "so a restarted or woken Mac carries on an unfinished run", pl["RunAtLoad"] is True
+    and pl["StartInterval"] == 1800, pl)
 agents_before = os.path.exists(W.AGENTS) and sorted(os.listdir(W.AGENTS))
 r = subprocess.run([sys.executable, os.path.join(HERE, "weekly.py"), "install", "--print", "--day", "sun",
                     "--time", "09:30", "--out", os.path.join(TMP, "o2")], capture_output=True, env=dict(os.environ))
@@ -173,6 +179,150 @@ chk("TC-MUT-0021", "install --print shows the plist for another day / time and c
 bad = subprocess.run([sys.executable, os.path.join(HERE, "weekly.py"), "install", "--print", "--day", "xyz"],
                      capture_output=True, text=True)
 chk("TC-MUT-0021", "a bad --day is refused (exit 2)", bad.returncode == 2 and "bad arguments" in bad.stderr, bad.stderr)
+
+# ── WEEKLY_RESUME_20261220 ── (TD-307 / DEF-226) a run that survives a lid, a sleep, a restart
+L = lambda y, mo, d, h, mi: W.time.mktime((y, mo, d, h, mi, 0, 0, 0, -1))   # noqa: E731  local time
+SAT10 = L(2026, 12, 19, 10, 0)                                       # Saturday 19 Dec 2026 10:00
+# ── TC-MUT-0023 the week's slot, market hours, the next open ─────────
+chk("TC-MUT-0023", "the week's slot is the last Saturday 10:00 on or before now",
+    W.slot_of(SAT10, 6, 10, 0) == SAT10 and W.slot_of(SAT10 - 60, 6, 10, 0) == L(2026, 12, 12, 10, 0)
+    and W.slot_of(L(2026, 12, 20, 15, 0), 6, 10, 0) == SAT10 and W.slot_of(L(2026, 12, 25, 23, 0), 6, 10, 0) == SAT10
+    and W.slot_of(L(2026, 12, 26, 10, 0), 6, 10, 0) == L(2026, 12, 26, 10, 0)
+    and W.slot_of(L(2026, 12, 23, 12, 0), 0, 9, 30) == L(2026, 12, 20, 9, 30))
+chk("TC-MUT-0023", "market hours are Mon–Fri 08:45 to 15:45 local time; weekends never",
+    [W.in_market(L(2026, 12, 21, h, mi)) for h, mi in ((8, 44), (8, 45), (15, 44), (15, 45))]
+    == [False, True, True, False] and not W.in_market(L(2026, 12, 19, 10, 0))
+    and not W.in_market(L(2026, 12, 20, 12, 0)) and W.in_market(L(2026, 12, 25, 12, 0)))
+chk("TC-MUT-0023", "the next open: Saturday → Monday 08:45; Monday 08:45 → Tuesday; Friday evening → Monday",
+    W.next_open(SAT10) == L(2026, 12, 21, 8, 45) and W.next_open(L(2026, 12, 21, 8, 45)) == L(2026, 12, 22, 8, 45)
+    and W.next_open(L(2026, 12, 25, 16, 0)) == L(2026, 12, 28, 8, 45)
+    and W.next_open(L(2026, 12, 21, 8, 44)) == L(2026, 12, 21, 8, 45))
+
+# ── TC-MUT-0024… tick with a fake runner ─────────────────────────────
+MODS = ["broker_truth", "exit_order_driver"]
+tw, to = os.path.join(TMP, "twork"), os.path.join(TMP, "tout")
+fake2 = os.path.join(TMP, "fake_runner2.py")
+with open(fake2, "w") as f:
+    f.write("import json, os, sys\n"
+            "a = sys.argv[1:]\n"
+            "w = a[a.index('--work') + 1]\n"
+            "mod = a[a.index('--work') - 1]\n"
+            "cf = os.path.join(os.path.dirname(w), 'calls.json')\n"
+            "calls = json.load(open(cf)) if os.path.exists(cf) else []\n"
+            "n = sum(1 for c in calls if c[c.index('--work') - 1] == mod)\n"
+            "calls.append(a)\n"
+            "json.dump(calls, open(cf, 'w'))\n"
+            "plan = json.loads(os.environ.get('FAKE_PLAN', '{}')).get(mod, ['done'])\n"
+            "st = plan[min(n, len(plan) - 1)]\n"
+            "sp = os.path.join(w, 'state.json')\n"
+            "state = json.load(open(sp)) if os.path.exists(sp) else {}\n"
+            "state[mod] = {'status': st}\n"
+            "os.makedirs(os.path.join(w, mod), exist_ok=True)\n"
+            "json.dump(state, open(sp, 'w'))\n"
+            "open(os.path.join(w, 'SUMMARY.md'), 'w').write(open(os.environ['FAKE_SUMMARY']).read())\n"
+            "sys.exit(0 if st == 'done' or st.startswith('paused') else 1)\n")
+
+
+def reset_tick():
+    for d in (tw, to):
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+    cf = os.path.join(TMP, "calls.json")
+    if os.path.exists(cf):
+        os.remove(cf)
+
+
+def calls():
+    cf = os.path.join(TMP, "calls.json")
+    return json.load(open(cf)) if os.path.exists(cf) else []
+
+
+def T(now, plan=None):
+    os.environ["FAKE_PLAN"] = json.dumps(plan or {})
+    return W.tick(tw, to, 12, 6, 10, 0, runner=fake2, modules=MODS, now_fn=lambda: now)
+
+
+def pend():
+    return W._jload(os.path.join(to, "pending.json"))
+
+
+reset_tick()
+rc = T(SAT10 + 300)
+cs = calls()
+res = json.load(open(os.path.join(os.path.realpath(os.path.join(to, "latest")), "result.json")))
+budget = str(int((L(2026, 12, 21, 8, 45) - SAT10 - 300) / 60))
+chk("TC-MUT-0024", "due on Saturday: every module runs on its own, afresh, with a budget up to Monday's open; "
+    "then a snapshot (slot recorded), latest, the slot marked done and nothing left pending; exit 0",
+    rc == 0 and cs == [["--fresh", m, "--work", tw, "--budget-min", budget] for m in MODS]
+    and res["complete"] and res["slot"] == SAT10 and W.done_slot(to) == SAT10 and pend() is None, (rc, cs, res.get("slot")))
+rc = T(SAT10 + 3600)
+chk("TC-MUT-0024", "the same week again (the 30-minute tick): nothing runs", rc == 0 and len(calls()) == 2, calls())
+
+reset_tick()
+W._jsave(os.path.join(to, "pending.json"),
+         {"slot": SAT10, "started": SAT10, "mods": {"broker_truth": {"status": "done", "tries": 1, "begun": True},
+                                                     "exit_order_driver": {"status": "running", "tries": 1, "begun": True}}})
+rc = T(L(2026, 12, 19, 18, 30))
+cs = calls()
+chk("TC-MUT-0025", "after a restart killed the run mid-module: the next tick carries on that module WITHOUT "
+    "--fresh (mutmut resumes), skips the finished one and writes the snapshot",
+    rc == 0 and len(cs) == 1 and cs[0][:2] == ["exit_order_driver", "--work"] and "--fresh" not in cs[0]
+    and pend() is None and W.done_slot(to) == SAT10, cs)
+
+reset_tick()
+W.set_done_slot(to, L(2026, 12, 12, 10, 0))
+rc = T(L(2026, 12, 21, 10, 0))
+chk("TC-MUT-0026", "a run due on Monday 10:00 (Mac off all weekend) waits for the close: nothing starts in "
+    "market hours", rc == 0 and calls() == [] and pend() is None)
+rc = T(L(2026, 12, 21, 8, 40))
+chk("TC-MUT-0026", "less than 10 minutes before the open: nothing starts", rc == 0 and calls() == [] and pend() is not None
+    and all(v["tries"] == 0 for v in pend()["mods"].values()), pend())
+rc = T(L(2026, 12, 21, 16, 0), {"broker_truth": ["paused (budget) — rerun to resume"]})
+p = pend()
+chk("TC-MUT-0026", "a module stopped by its budget at the open is paused, not failed: the run waits, pending",
+    rc == 0 and p and p["mods"]["broker_truth"]["status"] == "paused (market hours)"
+    and p["mods"]["broker_truth"]["tries"] == 0 and len(calls()) == 1
+    and calls()[0][-1] == str(int((L(2026, 12, 22, 8, 45) - L(2026, 12, 21, 16, 0)) / 60)), (p, calls()))
+rc = T(L(2026, 12, 22, 16, 0))
+cs = calls()
+chk("TC-MUT-0026", "after the close it carries on: the paused module resumes (no --fresh), the next starts afresh",
+    rc == 0 and len(cs) == 3 and "--fresh" not in cs[1] and cs[1][0] == "broker_truth" and cs[2][0] == "--fresh"
+    and pend() is None, cs)
+
+reset_tick()
+rc = T(SAT10 + 60, {"broker_truth": ["mutmut exit 2 (see log)"]})
+res = json.load(open(os.path.join(os.path.realpath(os.path.join(to, "latest")), "result.json")))
+nb = [c for c in calls() if "broker_truth" in c]
+chk("TC-MUT-0027", "a module that keeps failing is tried 3 times (then resumed, never afresh again), given up, "
+    "the others still run, and the run is kept as INCOMPLETE: exit 1",
+    rc == 1 and len(nb) == 3 and "--fresh" in nb[0] and "--fresh" not in nb[1] + nb[2]
+    and res["modules_run"]["broker_truth"]["status"] == "gave up"
+    and res["modules_run"]["exit_order_driver"]["status"] == "done" and not res["complete"]
+    and W.done_slot(to) == SAT10, (rc, nb, res.get("modules_run")))
+
+reset_tick()
+W._jsave(os.path.join(to, "pending.json"),
+         {"slot": L(2026, 12, 12, 10, 0), "started": L(2026, 12, 12, 10, 0),
+          "mods": {m: {"status": "running", "tries": 1, "begun": True} for m in MODS}})
+rc = T(SAT10 + 60)
+runs = sorted(d for d in os.listdir(to) if W.RUN_DIR.fullmatch(d))
+first = json.load(open(os.path.join(to, runs[0], "result.json"))) if runs else {}
+chk("TC-MUT-0028", "last week's run still unfinished when this week's is due: it is kept as INCOMPLETE "
+    "(said why), then this week's run starts afresh",
+    len(runs) == 2 and first.get("closed_because") == "next week's run due" and not first.get("complete")
+    and first.get("slot") == L(2026, 12, 12, 10, 0) and W.done_slot(to) == SAT10
+    and [c[0] for c in calls()] == ["--fresh", "--fresh"], (runs, first.get("closed_because"), calls()))
+
+reset_tick()
+import fcntl  # noqa: E402
+held = open(os.path.join(to, "tick.lock"), "w")
+fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+rc = T(SAT10 + 60)
+held.close()
+chk("TC-MUT-0029", "a tick while another is running does nothing", rc == 0 and calls() == [] and pend() is None)
+W.set_done_slot(to, 0)
+rc = T(SAT10 + 60)
+chk("TC-MUT-0029", "the lock is the process's: once that process ends the next tick runs", rc == 0 and len(calls()) == 2)
 
 # ── TC-MUT-0022 standard library only ────────────────────────────────
 tree = ast.parse(open(os.path.join(HERE, "weekly.py"), encoding="utf-8").read())

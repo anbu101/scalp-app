@@ -11,7 +11,9 @@
 #                                   (install again to change it: the old job is replaced)
 #   python3 scripts/mutation/weekly.py status                  installed? when? last run?
 #   python3 scripts/mutation/weekly.py run-now                 start the agent's job once, now
-#   python3 scripts/mutation/weekly.py run                     the job itself, in this shell
+#   python3 scripts/mutation/weekly.py run                     one whole run now, in this shell (no resume)
+#   python3 scripts/mutation/weekly.py tick                    what launchd runs: start this week's run when it
+#                                                              is due, or carry on an unfinished one (below)
 #   python3 scripts/mutation/weekly.py snapshot                keep what ~/scalp-mutation holds now as a
 #                                                              run (no mutants run): a baseline to compare with
 #   python3 scripts/mutation/weekly.py uninstall
@@ -24,9 +26,24 @@
 # survivors/<module>.txt and the tail of each module's mutmut.log; <out>/latest
 # points at it. Exit 0 when every module finished, 1 when one did not.
 # The job runs under `caffeinate -i` (the Mac does not idle-sleep mid-run). A Mac
-# that is asleep at the time runs the job when it wakes; one that is shut down
-# skips that week. A full run takes about 2.5 hours (5 modules, all CPUs but one).
+# that is asleep at the time runs the job when it wakes. A full run takes about
+# 7 hours (5 modules, all CPUs but one).
+# ── WEEKLY_RESUME_20261220 ── (TD-307 / DEF-226) a closed lid on battery slept the
+# Mac mid-run on 19 Dec and a restart then killed it: four modules never ran and no
+# snapshot was written. launchd now runs `tick` at the weekly time, at login and
+# every 30 minutes. tick works out the week's slot (the last <day> <time> on or
+# before now); a slot with no finished run gets one, run ONE MODULE AT A TIME (a
+# module's first go is --fresh, a later go resumes mutmut's saved results), with
+# its progress in <out>/pending.json. A tick that finds the run gone (restart,
+# crash, lid) carries on from the module it was in. It never runs in market hours
+# (Mon–Fri 08:45–15:45 local): a module gets --budget-min up to the next open and
+# pauses there; the first tick after the close resumes it. Every slot ends in a
+# snapshot: complete, or INCOMPLETE once a module has failed MAX_TRIES times or the
+# next week's slot arrives. On battery the start banner says to plug in (a closed
+# lid sleeps a Mac on battery whatever caffeinate says; the run then waits).
 # Stdlib only.
+import fcntl
+import importlib.util
 import json
 import os
 from collections import Counter
@@ -297,8 +314,18 @@ def do_run(work, out, keep, notify_end=False, runner=RUNNER, python=sys.executab
     rc = 0
     if kind == "run":
         rc = subprocess.run([python, runner, "--fresh", "--work", work], cwd=ROOT).returncode
+    return publish(work, out, keep, rc, started, kind, notify_end)
+
+
+def publish(work, out, keep, rc, started, kind="run", notify_end=False, extra=None):
+    """Snapshot what the work folder holds as one run, compare, report, point latest at it."""
     run_dir = new_run_dir(out, started)
     cur = snapshot(work, run_dir, rc, started, time.time() - started, kind)
+    cur.update(extra or {})
+    for m, v in (cur.get("modules_run") or {}).items():    # WEEKLY_RESUME_20261220: the run's own record
+        cur["modules"].setdefault(m, {"survivors": 0})["status"] = v["status"]
+    if cur.get("modules_run"):
+        cur["complete"] = rc == 0 and all(v["status"] == "done" for v in cur["modules"].values())
     prev_dir, prev = previous(out, run_dir)
     cmp = compare(cur, prev)
     with open(os.path.join(run_dir, "result.json"), "w", encoding="utf-8") as f:
@@ -311,6 +338,175 @@ def do_run(work, out, keep, notify_end=False, runner=RUNNER, python=sys.executab
     if notify_end:
         notify("Scalp mutation: " + head.split(" (")[0], f"{new} new survivors" if cmp else "first run")
     return 0 if cur["complete"] or kind == "snapshot" else 1
+
+
+# ── WEEKLY_RESUME_20261220 ── resumable weekly run (TD-307) ─────────────
+MARKET_OPEN, MARKET_CLOSE = (8, 45), (15, 45)      # local time = IST on the Macs, Mon–Fri
+MAX_TRIES = 3                                      # goes at one module before it is given up
+TICK_EVERY_S = 1800                                # launchd's StartInterval
+MIN_BUDGET_MIN = 10                                # less than this before the open: wait
+
+
+def slot_of(now, weekday, hour, minute):
+    """The latest <weekday hour:minute> local time on or before now (weekday 0 = Sunday,
+    as launchd counts)."""
+    lt = time.localtime(now)
+    back = ((lt.tm_wday + 1) % 7 - weekday) % 7
+    for extra in (0, 7):
+        t = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday - back - extra, hour, minute, 0, 0, 0, -1))
+        if t <= now:
+            return t
+    return t
+
+
+def in_market(now):
+    lt = time.localtime(now)
+    m = lt.tm_hour * 60 + lt.tm_min
+    return lt.tm_wday <= 4 and MARKET_OPEN[0] * 60 + MARKET_OPEN[1] <= m < MARKET_CLOSE[0] * 60 + MARKET_CLOSE[1]
+
+
+def next_open(now):
+    """The next market open (Mon–Fri MARKET_OPEN local time) after now."""
+    lt = time.localtime(now)
+    for d in range(8):
+        t = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + d, MARKET_OPEN[0], MARKET_OPEN[1], 0, 0, 0, -1))
+        if t > now and time.localtime(t).tm_wday <= 4:
+            return t
+    return now + 7 * 86400
+
+
+def runner_modules(runner=RUNNER):
+    """The runner's module order (mutmut_run.ORDER), read without running it."""
+    spec = importlib.util.spec_from_file_location("mutmut_run_order", runner)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return list(mod.ORDER)
+
+
+def _jload(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def _jsave(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, path)
+
+
+def pending_path(out):
+    return os.path.join(out, "pending.json")
+
+
+def done_slot(out):
+    return (_jload(os.path.join(out, "done_slot.json"), {}) or {}).get("slot", 0)
+
+
+def set_done_slot(out, slot):
+    _jsave(os.path.join(out, "done_slot.json"), {"slot": slot, "at": time.strftime("%Y-%m-%d %H:%M",
+                                                                                     time.localtime(slot))})
+
+
+def power_source():
+    """'battery', 'ac' or '' (cannot tell / not a Mac)."""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        r = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return "battery" if "Battery Power" in r else "ac" if "AC Power" in r else ""
+
+
+def run_modules(work, out, p, runner, python, now_fn):
+    """Run the slot's modules still to do, one at a time; a module that fails is tried
+    again (resuming) up to MAX_TRIES goes in all. → 'finished' | 'market'."""
+    for mod, m in p["mods"].items():
+        while m["status"] not in ("done", "gave up"):
+            if m["tries"] >= MAX_TRIES:
+                m["status"] = "gave up"
+                _jsave(pending_path(out), p)
+                break
+            now = now_fn()
+            budget = (next_open(now) - now) / 60
+            if in_market(now) or budget < MIN_BUDGET_MIN:
+                return "market"
+            fresh = not m["begun"]
+            m.update(begun=True, tries=m["tries"] + 1, status="running",
+                     last=time.strftime("%Y-%m-%d %H:%M", time.localtime(now)))
+            _jsave(pending_path(out), p)
+            rc = subprocess.run([python, runner] + (["--fresh"] if fresh else []) + [mod, "--work", work,
+                                "--budget-min", str(int(budget))], cwd=ROOT).returncode
+            st = str(((_jload(os.path.join(work, "state.json"), {}) or {}).get(mod) or {}).get("status", "missing"))
+            if st.startswith("paused (budget)"):      # stopped for the market: not a failed go
+                m.update(tries=m["tries"] - 1, status="paused (market hours)")
+                _jsave(pending_path(out), p)
+                return "market"
+            m["status"] = "done" if st == "done" and rc == 0 else f"runner exit {rc}" if st == "done" else st
+            _jsave(pending_path(out), p)
+    return "finished"
+
+
+def tick(work, out, keep, weekday, hour, minute, notify_end=False, runner=RUNNER, python=sys.executable,
+         modules=None, now_fn=time.time):
+    """launchd's entry: start the week's run when due, else carry on an unfinished one."""
+    os.makedirs(out, exist_ok=True)
+    lockf = open(os.path.join(out, "tick.lock"), "w")
+    try:
+        fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)   # released when this process ends, however
+    except OSError:
+        print("a weekly run is already going")
+        return 0
+    try:
+        now = now_fn()
+        slot = slot_of(now, weekday, hour, minute)
+        p = _jload(pending_path(out))
+        if p and p.get("slot", 0) < slot:              # last week's never finished: close it
+            print("the next week's slot arrived before the last run finished — snapshot as INCOMPLETE")
+            _finish(work, out, keep, p, notify_end, why="next week's run due")
+            p = None
+        if p is None:
+            if done_slot(out) >= slot:
+                return 0                                # this week's run is done: nothing to do
+            if in_market(now):
+                return 0                                # due, but not in market hours
+            p = {"fence": "WEEKLY_RESUME_20261220", "slot": slot, "started": now,
+                 "mods": {m: {"status": "to do", "tries": 0, "begun": False}
+                          for m in (modules or runner_modules(runner))}}
+            _jsave(pending_path(out), p)
+            on_batt = power_source() == "battery"
+            print(f"weekly run for {time.strftime('%a %d %b %H:%M', time.localtime(slot))} started"
+                  + (" — ON BATTERY: plug in, a closed lid sleeps the Mac" if on_batt else ""))
+            if notify_end:
+                notify("Scalp mutation: weekly run started",
+                       "On battery: plug in, a closed lid pauses it" if on_batt else "about 7 hours")
+        else:
+            print("carrying on the unfinished weekly run: "
+                  + ", ".join(f"{m} {v['status']}" for m, v in p["mods"].items()))
+        if run_modules(work, out, p, runner, python, now_fn) == "market":
+            print("paused for market hours — the first tick after the close carries on")
+            return 0
+        return _finish(work, out, keep, p, notify_end)
+    finally:
+        lockf.close()
+
+
+def _finish(work, out, keep, p, notify_end, why=""):
+    complete = all(v["status"] == "done" for v in p["mods"].values())
+    extra = {"slot": p["slot"], "modules_run": p["mods"]}
+    if why:
+        extra["closed_because"] = why
+    rc = publish(work, out, keep, 0 if complete else 1, p["started"], "run", notify_end, extra)
+    set_done_slot(out, p["slot"])
+    try:
+        os.remove(pending_path(out))
+    except OSError:
+        pass
+    return rc
 
 
 # ── launchd ──────────────────────────────────────────────────────────
@@ -329,19 +525,22 @@ def parse_when(day, hhmm):
 def build_plist(weekday, hour, minute, work, out, python=sys.executable, path_env=None):
     env = {"PATH": path_env or os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"),
            "HOME": os.path.expanduser("~"), "LANG": "en_US.UTF-8", "PYTHONUNBUFFERED": "1"}
+    day = {v: k for k, v in DAYS.items()}[weekday]
     return {
         "Label": LABEL,
-        "ProgramArguments": ["/usr/bin/caffeinate", "-i", python, THIS, "run", "--notify",
-                             "--work", work, "--out", out],
+        # ── WEEKLY_RESUME_20261220 ── tick: at the weekly time, at login and every 30 min
+        "ProgramArguments": ["/usr/bin/caffeinate", "-i", python, THIS, "tick", "--notify",
+                             "--work", work, "--out", out, "--day", day, "--time", f"{hour:02d}:{minute:02d}"],
         "WorkingDirectory": ROOT,
         "StartCalendarInterval": {"Weekday": weekday, "Hour": hour, "Minute": minute},
+        "StartInterval": TICK_EVERY_S,
         "EnvironmentVariables": env,
         "StandardOutPath": os.path.join(out, "launchd.log"),
         "StandardErrorPath": os.path.join(out, "launchd.log"),
         "ProcessType": "Standard",     # WEEKLY_JOBS_PRIORITY_20261206: Background = efficiency cores, 6-7x slower (DEF-132)
         "LowPriorityIO": True,
         "Nice": 5,
-        "RunAtLoad": False,
+        "RunAtLoad": True,             # a Mac restarted mid-run carries on at login
     }
 
 
@@ -381,6 +580,8 @@ def main(argv):
 
     if cmd == "run":
         return do_run(work, out, keep, "--notify" in flags)
+    if cmd == "tick":
+        return tick(work, out, keep, wd, hh, mm, "--notify" in flags)
     if cmd == "snapshot":
         return do_run(work, out, keep, False, kind="snapshot")
     if cmd == "install":
@@ -394,6 +595,8 @@ def main(argv):
             return 2
         os.makedirs(AGENTS, exist_ok=True)
         os.makedirs(out, exist_ok=True)
+        if not done_slot(out) and not os.path.exists(pending_path(out)):
+            set_done_slot(out, slot_of(time.time(), wd, hh, mm))   # the first run is the next slot, not now
         launchctl("bootout", f"gui/{uid}/{LABEL}")            # replace an older install
         with open(p, "wb") as f:
             f.write(data)
@@ -403,7 +606,8 @@ def main(argv):
             return 1
         print(f"installed {LABEL}: {describe(pl)}\n  plist   {p}\n  reports {out}/latest/report.md\n"
               f"  python  {pl['ProgramArguments'][2]}\n"
-              "  A sleeping Mac runs it on wake; a shut-down one skips the week.")
+              "  A sleeping or restarted Mac carries on when it wakes / at login (never in market\n"
+              "  hours); a run not finished by the next week is kept as INCOMPLETE.")
         if not any(RUN_DIR.fullmatch(d) for d in os.listdir(out)) and os.path.exists(os.path.join(work, "SUMMARY.md")):
             print("  baseline: the results already in the work folder are kept as the first run to compare with")
             do_run(work, out, keep, False, kind="snapshot")
@@ -428,6 +632,12 @@ def main(argv):
         print(f"{LABEL}: {describe(pl)} — {'loaded' if rc == 0 else 'NOT loaded'}"
               + (f", last exit {last.group(1)}" if last else "")
               + (f"\n  latest run: {os.path.realpath(latest)}" if os.path.exists(latest) else "\n  no run yet"))
+        pend = _jload(pending_path(out))
+        if pend:
+            print(f"  unfinished run for {time.strftime('%a %d %b %H:%M', time.localtime(pend['slot']))}: "
+                  + ", ".join(f"{m} {v['status']}" for m, v in pend["mods"].items()))
+        if pl.get("ProgramArguments", [None] * 5)[4] != "tick":
+            print("  this install predates the resumable run (TD-307): run install again")
         return 0
     if cmd == "run-now":
         rc, msg = launchctl("kickstart", f"gui/{uid}/{LABEL}")
