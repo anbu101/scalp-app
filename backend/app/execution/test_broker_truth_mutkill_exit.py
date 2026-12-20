@@ -30,6 +30,10 @@
 #   TC-EXEC-0409  send_exit_once: the order still goes out when the tag context cannot be made
 #   TC-EXEC-0410  exit intents are dated by the IST day even on a machine on UTC
 #   TC-EXEC-0411  expected_net: another holder unknown -> None (never raises)
+# ── EMPTY_TAG_GUARD_20261220 ── (TD-309)
+#   TC-EXEC-0433  find_tagged with an empty or missing tag finds nothing (never the first untagged order)
+#   TC-EXEC-0434  no tag from the tag maker → no exit note written, the exit still placed once
+#   TC-EXEC-0435  a saved note with an empty tag (damaged file) never adopts a manual untagged order
 # Run:  cd backend && SCALP_TEST_MODE=1 PYTHONPATH=. python3 app/execution/test_broker_truth_mutkill_exit.py
 import os
 import sys
@@ -568,11 +572,54 @@ def t_expected_net():
     fresh()
 
 
+# ── EMPTY_TAG_GUARD_20261220 ── (TD-309) an empty tag never matches an untagged order
+def t_empty_tag():
+    manual = dict(o("M1"), tag="")
+    ours = dict(o("A1"), tag="STAB12")
+    book = Ex([manual, ours])
+    got = [BT.find_tagged(book, t) for t in ("", None, "  ")]
+    check("TC-EXEC-0433 find_tagged: an empty / missing tag finds nothing, never the untagged order",
+          got == [(None, True)] * 3, got)
+    r = BT.find_tagged(book, "STAB12")
+    check("TC-EXEC-0433b …a real tag still finds its order", r[0] and r[0]["order_id"] == "A1" and r[1], r)
+    check("TC-EXEC-0433c …an unreadable book with a real tag is still 'cannot tell'",
+          BT.find_tagged(Ex(boom=True), "STAB12") == (None, False))
+
+    BT.INTENT_DIR = TMP / "intent"
+    BT._INTENTS.pop("SX3", None)
+    real = IG.new_order_tag
+    IG.new_order_tag = lambda: ""
+    calls = []
+    try:
+        tag = BT.exit_intent_note("SX3", "k", X, "BUY", 65, "SL", now=T0, run="R1")
+        notes = BT.exit_intents("SX3")
+        r = BT.send_exit_once("SX3", "k", Ex([]), symbol=X, txn="BUY", qty=65, reason="SL",
+                              place=lambda: calls.append(1) or "NEW", run="R1", now=T0)
+        notes2 = BT.exit_intents("SX3")
+    finally:
+        IG.new_order_tag = real
+    check("TC-EXEC-0434 no tag from the tag maker → no note written, None returned",
+          tag is None and notes == {}, (tag, notes))
+    check("TC-EXEC-0434b …send_exit_once still places the exit once, and writes no note",
+          r == "NEW" and calls == [1] and notes2 == {}, (r, calls, notes2))
+
+    BT._INTENTS.pop("SX4", None)
+    BT._INTENTS["SX4"] = {"k": {"tag": "", "symbol": X, "txn": "BUY", "qty": 65, "reason": "SL",
+                                "ts": float(T0), "run": "OLD",
+                                "day": datetime.now(BT._IST).date().isoformat()}}
+    calls = []
+    r = BT.send_exit_once("SX4", "k", Ex([manual]), symbol=X, txn="BUY", qty=65, reason="SL",
+                          place=lambda: calls.append(1) or "NEW", run="R2", now=T0 + 600)
+    check("TC-EXEC-0435 a saved note with an empty tag (damaged) never adopts a manual untagged order: "
+          "a new exit is placed", r == "NEW" and calls == [1], (r, calls))
+    BT._INTENTS.pop("SX4", None)
+
+
 if __name__ == "__main__":
     for fn in (t_drain_idle, t_drain_writes, t_persist, t_db_rows, t_db_fail, t_db_cache, t_db_sids,
                t_exit_seen_filters, t_exit_seen_time, t_exit_seen_claims, t_flat_exit_order,
                t_flat_counting, t_flat_logs, t_net_ends_flat_run, t_net_shared_log, t_foreign_fill,
-               t_send_no_tag_ctx, t_intent_ist_day, t_expected_net):
+               t_send_no_tag_ctx, t_intent_ist_day, t_expected_net, t_empty_tag):
         try:
             fn()
         except Exception as e:

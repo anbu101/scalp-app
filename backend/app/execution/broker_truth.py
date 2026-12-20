@@ -1057,6 +1057,8 @@ def exit_intent_note(sid: str, key: str, symbol: str, txn: str, qty: int,
     try:
         from app.execution import instance_guard as _IG
         tag = _IG.new_order_tag()
+        if not tag:                 # ── EMPTY_TAG_GUARD_20261220 ── (TD-309) no tag, no note
+            return None
         with _INTENT_LOCK:
             d = _intent_load(sid)
             d[str(key)] = {"tag": tag, "symbol": symbol, "txn": txn, "qty": int(qty),
@@ -1090,6 +1092,11 @@ def exit_intent_done(sid: str, key: str) -> None:
 
 def find_tagged(executor, tag: str):
     """(order or None, readable). Never raises."""
+    # ── EMPTY_TAG_GUARD_20261220 ── (TD-309) an empty tag names no order: it must never
+    # adopt the first UNTAGGED order in the book (a manual one) as "the exit sent before
+    # the restart"
+    if tag is None or not str(tag).strip():
+        return None, True
     try:
         orders = executor.get_orders()
     except Exception:
