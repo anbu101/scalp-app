@@ -11,6 +11,13 @@
 #   TC-EXEC-0267  verifiers per strategy (read only, -1 = cannot tell)
 #   TC-EXEC-0268…0276  kill(): report, audit, alerts, CRITICAL, flip, settle, watch
 #
+# ── KILL_KICKER_20261220 ── (TD-308 / DEF-228 / DEF-229) the TMA_V2 weekend kicker:
+#   TC-EXEC-0340  _kill_tma2 counts the kicker: closed / remaining / what to do, in order
+#   TC-EXEC-0341  the TMA_V2 verifier counts the kicker (group + kicker)
+#   TC-EXEC-0342  KILL with the kicker's sell unfilled: NOT flat, mode stays LIVE, the
+#                 watch flips to PAPER only once the kicker is gone too
+#   TC-EXEC-0343  IC_V4 with a LIVE group open under a non-LIVE mode is killable
+#
 # Same stub-injection convention as test_kill_switch.py (no strategy engine is
 # imported). Run: python3 test_kill_switch_adapters.py
 import ast
@@ -207,7 +214,7 @@ CONTRACT = [
 METHODS = [
     # (file, class, methods it must define, self.<attr> it must set)
     ("engine/tma/tma_trade_manager.py", "TMATradeManager", ["kill_close"], ["group"]),
-    ("engine/tma2/tma2_trade_manager.py", "TMA2TradeManager", ["kill_close"], ["group"]),
+    ("engine/tma2/tma2_trade_manager.py", "TMA2TradeManager", ["kill_close"], ["group", "kick"]),
     ("engine/vet/vet_manager.py", "VetManager", ["kill"], ["pos"]),
     ("engine/ic/ic_group_manager.py", "ICGroupManager",
      ["kill_all", "has_open_group", "is_paper"], ["_core"]),
@@ -886,6 +893,95 @@ def test_0276_spawn_runs_a_daemon_thread(monkeypatch):
     monkeypatch.setattr(KS.threading, "Thread", T)
     REAL_SPAWN(lambda: hit.append(1))
     assert hit == [1] and seen[0]["daemon"] is True and seen[0]["name"] == "kill-watch"
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# ── KILL_KICKER_20261220 ── (TD-308 / DEF-228 / DEF-229) the TMA_V2 weekend kicker
+# ════════════════════════════════════════════════════════════════════════════
+class _KickMgr:
+    """A TMA2 manager with a spread group and a weekend kicker long; kill_close closes
+    the ones listed in `closes`."""
+    def __init__(self, group=True, kick=True, closes=("group", "kick"), boom=False):
+        self.group = {"id": 1} if group else None
+        self.kick = {"symbol": "NIFTY26DEC24000CE", "mode": "LIVE"} if kick else None
+        self.closes, self.boom, self.ts = closes, boom, []
+
+    def kill_close(self, ts):
+        self.ts.append(ts)
+        if self.boom:
+            raise RuntimeError("broker gone")
+        for a in self.closes:
+            setattr(self, a, None)
+
+
+KICK_TXT = "weekend kicker still open — its sell is being retried; retry KILL or sell it in Kite"
+GROUP_TXT = ("group still open — forced exit is retrying its GTT cancel "
+             "(armed-GTT double-fire guard); retry KILL")
+
+
+# TC-EXEC-0340 — _kill_tma2: the kicker counts in closed / remaining and says what to do
+def test_0340_kill_tma2_counts_the_kicker():
+    run = KS._kill_tma2
+    MGR["TMA_V2"] = _KickMgr()                                         # both close
+    assert run() == {"closed": 2, "remaining": 0, "detail": []}
+    MGR["TMA_V2"] = _KickMgr(group=False)                              # the kicker alone
+    assert run() == {"closed": 1, "remaining": 0, "detail": []}
+    MGR["TMA_V2"] = _KickMgr(group=False, closes=())                   # kicker alone, stuck
+    assert run() == {"closed": 0, "remaining": 1, "detail": [KICK_TXT]}
+    MGR["TMA_V2"] = _KickMgr(closes=("group",))                        # group closed, kicker not
+    assert run() == {"closed": 1, "remaining": 1, "detail": [KICK_TXT]}
+    MGR["TMA_V2"] = _KickMgr(closes=("kick",))                         # kicker sold, group not
+    assert run() == {"closed": 1, "remaining": 1, "detail": [GROUP_TXT]}
+    MGR["TMA_V2"] = _KickMgr(closes=())                                # neither: kicker first
+    assert run() == {"closed": 0, "remaining": 2, "detail": [KICK_TXT, GROUP_TXT]}
+    MGR["TMA_V2"] = _KickMgr(boom=True)                                # manager raises
+    assert run() == {"closed": 0, "remaining": 2,
+                     "detail": ["kill_close ERROR RuntimeError('broker gone')"]}
+    assert "[KILL][TMA_V2][MGR_ERR] RuntimeError('broker gone')" in AUDIT
+    MGR["TMA_V2"] = _KickMgr(group=False, boom=True)
+    assert run()["remaining"] == 1
+    MGR["TMA_V2"] = _KickMgr(group=False, kick=False, boom=True)
+    assert run()["remaining"] == 0
+
+
+# TC-EXEC-0341 — the TMA_V2 verifier reads the kicker as well as the group
+def test_0341_tma2_verifier_counts_the_kicker():
+    assert KS._verify("TMA_V2") == 0                                   # no manager
+    MGR["TMA_V2"] = _KickMgr()
+    assert KS._verify("TMA_V2") == 2
+    MGR["TMA_V2"] = _KickMgr(group=False)
+    assert KS._verify("TMA_V2") == 1
+    MGR["TMA_V2"] = _KickMgr(kick=False)
+    assert KS._verify("TMA_V2") == 1
+    MGR["TMA_V2"] = _KickMgr(group=False, kick=False)
+    assert KS._verify("TMA_V2") == 0
+
+
+# TC-EXEC-0342 — KILL with the kicker's sell unfilled: never reads flat, never flips early
+def test_0342_kill_with_open_kicker_does_not_flip():
+    m = _KickMgr(closes=("group",))
+    MGR["TMA_V2"] = m
+    _live("TMA_V2")
+    res = KS.kill("TMA_V2")
+    assert res["ok"] is False and res["closed"] == 1 and res["remaining"] == 1
+    assert res["mode_flipped"] is False and res["watching"] is True
+    assert KICK_TXT in res["detail"]
+    assert CFG["TMA_V2"]["trade_execution_mode"] == "LIVE"             # not labelled PAPER
+    assert ("TMA_V2", {"trade_execution_mode": "PAPER"}) not in SAVED
+    assert len(SPAWNED) == 1
+    m.kick = None                                                      # the kicker's sell fills
+    SPAWNED[0]()                                                       # the watch runs
+    assert CFG["TMA_V2"]["trade_execution_mode"] == "PAPER"
+
+
+# TC-EXEC-0343 — IC_V4: a LIVE group open while the mode is not LIVE is still killable
+def test_0343_ic_v4_live_group_override():
+    CFG["IC_V4"] = {"trade_execution_mode": "PAPER"}
+    IC_GM["IC_V4"] = _GM({})
+    e = KS.eligibility()["IC_V4"]
+    assert e["eligible"] is True and e["reason"] == "LIVE group open (mode PAPER)"
+    IC_GM["IC_V4"] = _GM({}, paper=True)
+    assert KS.eligibility()["IC_V4"]["eligible"] is False
 
 
 if __name__ == "__main__":

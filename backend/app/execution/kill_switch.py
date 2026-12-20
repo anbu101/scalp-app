@@ -214,6 +214,17 @@ def _v_selection(module: str, attr: str) -> Callable[[], int]:
     return _f
 
 
+def _v_tma2() -> int:
+    # ── KILL_KICKER_20261220 ── (DEF-229) the weekend kicker's long is open exposure too:
+    # reading only `group` let a KILL whose kicker sell had not filled settle as flat and
+    # flip TMA_V2 to PAPER with the kicker still held in Kite
+    from app.engine.tma2.tma2_selection_loop import get_manager
+    m = get_manager()
+    if m is None:
+        return 0
+    return (1 if getattr(m, "group", None) else 0) + (1 if getattr(m, "kick", None) else 0)
+
+
 def _v_pos(module: str) -> Callable[[], int]:
     return lambda: 0 if getattr(_runtime_mgr(module), "pos", None) is None else 1
 
@@ -243,7 +254,7 @@ _VERIFIERS: Dict[str, Callable[[], int]] = {
     "IC_V2":    _v_ic("IC_V2"),
     "IC_V4":    _v_ic("IC_V4"),
     "TMA_V1":   _v_selection("app.engine.tma.tma_selection_loop", "group"),
-    "TMA_V2":   _v_selection("app.engine.tma2.tma2_selection_loop", "group"),
+    "TMA_V2":   _v_tma2,   # ── KILL_KICKER_20261220 ── group + weekend kicker (DEF-229)
     "VET_V1":   _v_selection("app.engine.vet.vet_selection_loop", "pos"),
     "BRK_V1":   _v_pos("app.engine.brk.brk_runtime"),
     "ORB_V1":   _v_pos("app.engine.orb.orb_runtime"),
