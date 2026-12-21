@@ -4,6 +4,7 @@ Open-source agent skills copied into this repo, pinned to one upstream commit ea
 Installed by `apply_skills_pack.py` (fence `SKILLS_PACK_20261117`). QA Register: TD-036, TC-SKILLS-0001…0012.
 `skills-pack.lock.json` holds the sha256 of every installed file; `python3 apply_skills_pack.py --verify` checks them.
 Vercel UI skills added by `apply_skills_vercel.py` (fence `SKILLS_VERCEL_20261120`); their hashes are in `skills-vercel.lock.json`, and `python3 apply_skills_vercel.py --verify` checks them.
+pstack and Matt Pocock skills added by `apply_skills_pstack_mp.py` (fence `SKILLS_PSTACK_MP_20261221`, TD-310); their hashes are in `skills-pstack-mp.lock.json`, and `python3 apply_skills_pstack_mp.py --verify` checks them.
 
 | Skill | Upstream | Commit | Upstream path | Licence | Local changes |
 |---|---|---|---|---|---|
@@ -17,6 +18,12 @@ Vercel UI skills added by `apply_skills_vercel.py` (fence `SKILLS_VERCEL_2026112
 | backtest-expert | tradermonty/claude-trading-skills | f91ef00cda33 | skills/backtest-expert | MIT (LICENSE in folder) | none |
 | react-best-practices | vercel-labs/agent-skills | 1a2c79d4e6c4 | skills/react-best-practices | MIT (UPSTREAM-LICENSE.md in folder; upstream repo has no LICENSE file) | `UPSTREAM-LICENSE.md` added |
 | web-design-guidelines | vercel-labs/agent-skills | 1a2c79d4e6c4 | skills/web-design-guidelines | MIT (LICENSE in folder, from vercel-labs/web-interface-guidelines) | rules pinned in `guidelines.md` (web-interface-guidelines `command.md` @ 434b7f913646); SKILL.md reads it instead of fetching GitHub main |
+| blast-radius | cursor/plugins | 6e5454d31229 | pstack/skills/blast-radius | MIT (LICENSE in folder, from pstack/LICENSE) | none |
+| create-formal-verification-skill | cursor/plugins | 6e5454d31229 | pstack/skills/create-formal-verification-skill | MIT (LICENSE in folder, from pstack/LICENSE) | none |
+| maintain-formal-verification-skill | cursor/plugins | 6e5454d31229 | pstack/skills/maintain-formal-verification-skill | MIT (LICENSE in folder, from pstack/LICENSE) | none |
+| grilling | mattpocock/skills | 6634aff3416b | skills/productivity/grilling | MIT (LICENSE in folder, from the repo root) | `agents/openai.yaml` (Codex metadata) left out |
+| domain-modeling | mattpocock/skills | 6634aff3416b | skills/engineering/domain-modeling | MIT (LICENSE in folder, from the repo root) | `agents/openai.yaml` (Codex metadata) left out |
+| grill-with-docs | mattpocock/skills | 6634aff3416b | skills/engineering/grill-with-docs | MIT (LICENSE in folder, from the repo root) | `agents/openai.yaml` (Codex metadata) left out |
 
 ## Notes for this project
 
@@ -28,6 +35,11 @@ Vercel UI skills added by `apply_skills_vercel.py` (fence `SKILLS_VERCEL_2026112
 - **react-best-practices** (SKILLS_VERCEL_20261120) is written for Next.js. Our frontend is React 18 (Create React App, webpack) in Tauri, with no server rendering: use the `rerender-`, `rendering-`, `js-`, `client-` and most `bundle-` rules (live ticks make re-renders the main cost); skip `server-`, `async-api-routes`, `async-suspense-boundaries`, `bundle-dynamic-imports` (next/dynamic), hydration rules, and anything that needs React 19 (`rendering-activity`, `useEffectEvent`).
 - **web-design-guidelines** (SKILLS_VERCEL_20261120): review pass, findings as `file:line`. Desktop app, so skip URL-state/deep-link, safe-area, touch and hydration rules, and the Title Case copy rule. The `tabular-nums`, focus, `transition: all`, virtualise-long-lists and `Intl.NumberFormat` rules do apply. To update the rules, re-pin `guidelines.md` from a new upstream commit with a new apply script.
 - **Not vendored**: superpowers writing-plans (depends on unvendored skills), anthropics mcp-builder (no MCP work planned), Remotion skills (the promo toolkit does not use Remotion; Remotion has its own licence terms), tradermonty edge-strategy-reviewer / drawdown-circuit-breaker / signal-postmortem (tied to that repo's own pipeline or US data APIs).
+- **blast-radius, create-formal-verification-skill, maintain-formal-verification-skill** (SKILLS_PSTACK_MP_20261221) run only when typed (`/blast-radius` and so on): upstream sets `disable-model-invocation`. They name pstack skills that are not vendored. For `how`, `why` and `arena`, do that step in the session itself; for `unslop`, use `humanizer` if the session lists it; for `/statechart`, read the model checker's own output and tell a counterexample as steps in the code's words.
+- **blast-radius**: this repo has no pull requests, so "pull the PR and its commits" means the apply script's diff (`git diff`, or the scratch clone before and after). Its proof script follows the `verify` skill: through `scripts/run_suites.py` or with a throw-away HOME, never the backend from source with the real HOME, and nothing but a GET to `:47321`.
+- **Formal verification**: TLA+'s checker (TLC) is a Java program; check `java -version` first and say so if Java is missing. A model check follows the same `verify` rules as any test. Both skills say not to change product code: a property the code breaks goes on the QA Register as a defect, and the model, the generated project skill and any fix ship through an apply script like every other change.
+- **grilling, domain-modeling, grill-with-docs** (SKILLS_PSTACK_MP_20261221): type `/grill-with-docs` for an interview that also writes the docs. `grilling` and `domain-modeling` are not typed-only upstream, so a session may also pick them up when asked to "grill" a plan or to settle a term. `GLOSSARY.md` goes at the repo root and decision records in `docs/adr/` (neither exists before the first use). `REPO_MAP.md` stays the map from a strategy's codename to its files; the glossary only defines words.
+- **Not vendored from these sources** (SKILLS_PSTACK_MP_20261221): pstack `poteto-mode` and its playbooks (built on pull requests, stacks and CI), `statechart`, `arena`, `interrogate` and the principle skills (covered by skills already here); Matt Pocock's `tdd`, `diagnosing-bugs` and `code-review` (duplicates of skills already here) and his spec / ticket / triage skills (they need an issue tracker; the QA Register does that job). gstack was reviewed and skipped: it is built on pull requests, installs global hooks, and its second-model review sends code to another provider by default.
 
 ## Updating a skill
 

@@ -1,0 +1,32 @@
+{
+ "fence": "SKILLS_PSTACK_MP_20261221",
+ "parent": "SKILLS_VERCEL_20261120",
+ "upstream": {
+  "cursor/plugins": "6e5454d3122958dd6a90e7299668a37cf2440ec3",
+  "mattpocock/skills": "6634aff3416b6cd9cc6ac825ab68349096ff35eb"
+ },
+ "skills": [
+  "blast-radius",
+  "create-formal-verification-skill",
+  "domain-modeling",
+  "grill-with-docs",
+  "grilling",
+  "maintain-formal-verification-skill"
+ ],
+ "files": {
+  "blast-radius/LICENSE": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e",
+  "blast-radius/SKILL.md": "4248d03e22365207d2e5f90c9542720f80a88a6b42fd542ef88dde3cf9f9223f",
+  "create-formal-verification-skill/LICENSE": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e",
+  "create-formal-verification-skill/SKILL.md": "30ef0ac27612ecd16fdc081112113221d673053cef3f8603db11932193861211",
+  "domain-modeling/ADR-FORMAT.md": "76f8be226ec34c6dbc298f6cdecade75f012b30001ff13cf0ca3a620761656b4",
+  "domain-modeling/GLOSSARY-FORMAT.md": "479bb4d9cae0ef5cca8fa23ffb5ed5b1b93b41490878315551ceb0c727146cb6",
+  "domain-modeling/LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
+  "domain-modeling/SKILL.md": "d0ad21ef16c6d77ef309b24916c4a0fa38f54fed61b9ec07d31e6f26ac967092",
+  "grill-with-docs/LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
+  "grill-with-docs/SKILL.md": "7de372c13488f1ee96cc11cd8907b56b6809cc93eef776eeddd37de6b6cbe3fe",
+  "grilling/LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
+  "grilling/SKILL.md": "f0596f6b01bf15857a2f237f1243cb70e38663d6bf44f13955c83fb0263ca5bb",
+  "maintain-formal-verification-skill/LICENSE": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e",
+  "maintain-formal-verification-skill/SKILL.md": "0c96f54293542d3818b68754562b338073958781a9684454611dca37592e2d2c"
+ }
+}
