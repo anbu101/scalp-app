@@ -914,6 +914,20 @@ check("TC-MONSRV-0195 the app's Fleet data carries, for each strategy of a machi
       and _xrs["Velvet"]["detail"]["open"][0]["sl"] == 199.6 and _xrs["Velvet"]["detail"]["key"] == _xk,
       (_xst, _xrs.get("Velvet")))
 
+# ── FLEET_STRAT_ONE_20261221 ── (DEF-230, DEF-231) the note for a machine on an older app, and the date on an earlier-day leg
+_xsn_old = {k: (dict(v, data={a: b for a, b in v["data"].items() if a != "marks"}) if k == _xk else v) for k, v in _xsn.items()}
+_xlegs_old = {_xk: [dict(lg, entry_ts=int(_xnow) - 3 * 86400) for lg in _xlegs[_xk] if lg.get("id") == "LIVE:x1"]}
+_xver = next(d for d in _xdv if d["key"] == _xk).get("app_version")
+_xfo = app_fleet.facts(user, _xdv, _xsn_old, {}, _xnow, _xday, legs=_xlegs_old)
+_xdo = next(x for x in next(m for m in _xfo["machines"] if m["key"] == _xk)["strategies"] if x["name"] == "Velvet")["detail"]
+check("TC-MONSRV-0199 the app's Fleet data carries the panel's note for a machine whose app sends no live prices (with "
+      "the version that machine runs) and, on a leg entered on an earlier day, that date; with prices the note is empty",
+      _xver and _xdo["prices"] is False and _xdo["note"].startswith(f"This machine runs v{_xver}, which does not send live prices")
+      and _xdo["note"].endswith("Update its app to v12.0.107 or later to see them.")
+      and _xdo["open"][0]["ltp"] is None and re.fullmatch(r"\d{1,2} [A-Z][a-z]{2}", _xdo["open"][0]["entry_day"]) is not None
+      and _xd["note"] == "" and _xd["open"][0]["entry_day"] == "",
+      (_xver, _xdo.get("note"), _xdo["open"][0].get("entry_day")))
+
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
 sys.exit(1 if FAILS else 0)

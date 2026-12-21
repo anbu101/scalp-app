@@ -47,6 +47,10 @@ function ends(open) {
   return "TARGET ← PRICE";
 }
 const barNote = (b) => `${b.left === "entry" ? "from entry · " : ""}${b.text}`;
+/* ── FLEET_STRAT_ONE_20261221 ── (DEF-231) a leg entered on an earlier day carries that date (the portal's `entry_day`: "18 Dec") */
+const entered = (v) => (v.entry_ts ? `${v.entry_day ? `${v.entry_day} ` : ""}${hm(v.entry_ts)}` : "—");
+/* (DEF-230) why the legs have no price: the portal's `note` (the machine's app version and what to update to) */
+const OLD_APP = "This machine's app does not send live prices, stops and targets yet: update it to the latest version";
 
 export default function StrategyDetail({ d, go, onClose, stacked = false }) {
   const open = d.open || [], closed = d.closed || [];
@@ -71,6 +75,13 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
         </span>
       </div>
 
+      {open.length > 0 && !d.prices && (   /* ── FLEET_STRAT_ONE_20261221 ── (DEF-230) above the legs, so "—" does not read as a stopped feed */
+        <div data-testid="fleet-x-note" style={{ fontSize: 12.5, color: colors.warning, background: alpha(colors.warning, 8),
+          border: `1px solid ${alpha(colors.warning, 28)}`, borderRadius: 8, padding: "7px 10px", margin: "0 0 10px" }}>
+          {d.note || OLD_APP}
+        </div>
+      )}
+
       {w && (
         <div data-testid="fleet-x-whole" style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "6px 12px", fontSize: 12.5,
           color: colors.text.secondary, margin: "0 0 10px", padding: "8px 10px", background: alpha(colors.text.muted, 8), borderRadius: 8 }}>
@@ -93,7 +104,7 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
               <tr key={v.id} data-testid="fleet-x-leg">
                 <td style={{ ...td, ...first }}><Side side={v.side} /><b>{v.name}</b>
                   <span style={{ ...dim, marginLeft: 6 }}>{[v.expiry, `${v.qty} qty`].filter(Boolean).join(" · ")}</span></td>
-                <td style={td}>{v.entry_ts ? hm(v.entry_ts) : "—"}</td>
+                <td style={td}>{entered(v)}</td>
                 <td style={td}>{px(v.entry)}</td>
                 <td style={td}><b>{px(v.ltp)}</b>{v.stale && <span style={{ ...dim, marginLeft: 6 }}>old</span>}</td>
                 <td style={{ ...td, color: pnlColor(v.pnl) }}><b>{v.pnl === null || v.pnl === undefined ? "—" : inr(v.pnl)}</b></td>
@@ -113,7 +124,7 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
               <div><Side side={v.side} /><b style={{ color: colors.text.primary }}>{v.name}</b>
                 <span style={{ ...dim, marginLeft: 6 }}>{[v.expiry, `${v.qty} qty`].filter(Boolean).join(" · ")}</span></div>
               <div style={{ ...pairs, marginTop: 2 }}>
-                {pair("Entered", v.entry_ts ? hm(v.entry_ts) : "—")}{pair("Entry", px(v.entry))}
+                {pair("Entered", entered(v))}{pair("Entry", px(v.entry))}
                 {pair("LTP", `${px(v.ltp)}${v.stale ? " (old)" : ""}`)}
                 {pair("P&L", v.pnl === null || v.pnl === undefined ? "—" : inr(v.pnl), pnlColor(v.pnl))}
                 {v.tp !== null && v.tp !== undefined && pair("Target", px(v.tp))}
@@ -133,7 +144,7 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
               color: colors.text.secondary }}>
               <div><Side side={v.side} />{v.name}<span style={{ ...dim, marginLeft: 6 }}>{v.qty} qty</span></div>
               <div style={pairs}>
-                {pair("In → out", `${v.entry_ts ? hm(v.entry_ts) : "—"} → ${v.exit_ts ? hm(v.exit_ts) : "—"}`)}
+                {pair("In → out", `${entered(v)} → ${v.exit_ts ? hm(v.exit_ts) : "—"}`)}
                 {pair("Price", `${px(v.entry)} → ${px(v.exit)}`)}{pair("Exit", v.reason || "—")}
                 {pair("P&L", v.pnl === null || v.pnl === undefined ? "—" : inr(v.pnl), pnlColor(v.pnl))}
               </div>
@@ -143,7 +154,7 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
               {closed.map((v) => (
                 <tr key={v.id} data-testid="fleet-x-closed-leg">
                   <td style={{ ...tdc, ...first }}><Side side={v.side} />{v.name}<span style={{ ...dim, marginLeft: 6 }}>{v.qty} qty</span></td>
-                  <td style={tdc}>{v.entry_ts ? hm(v.entry_ts) : "—"} → {v.exit_ts ? hm(v.exit_ts) : "—"}</td>
+                  <td style={tdc}>{entered(v)} → {v.exit_ts ? hm(v.exit_ts) : "—"}</td>
                   <td style={tdc}>{px(v.entry)} → {px(v.exit)}</td>
                   <td style={tdc}>{v.reason || "—"}</td>
                   <td style={{ ...tdc, color: pnlColor(v.pnl) }}>{v.pnl === null || v.pnl === undefined ? "—" : inr(v.pnl)}</td>
@@ -155,10 +166,9 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
       )}
 
       {open.length === 0 && closed.length === 0 && <div style={dim}>No legs of today reported for this strategy yet.</div>}
-      {open.length > 0 && (
+      {open.length > 0 && d.prices && (
         <div style={{ ...dim, marginTop: spacing.sm }} data-testid="fleet-x-foot">
-          {d.prices ? `Prices as this machine reported them at ${d.asof ? hms(d.asof) : "—"} · sent every 5 s in market hours`
-            : "This machine's app does not send live prices, stops and targets yet: update it to the latest version"}
+          {`Prices as this machine reported them at ${d.asof ? hms(d.asof) : "—"} · sent every 5 s in market hours`}
         </div>
       )}
     </div>

@@ -1014,7 +1014,7 @@ await tc("TC-FLEETAPP-0050", "The machines table has no Today column (Booked aft
 await tc("TC-FLEETAPP-0051", "A strategy's box in the machines table opens its legs under that machine's row: the header (MTM, closed, open, "
   + "legs), each open leg with BUY / SELL, strike, expiry, quantity, entered, entry, LTP, P&L, target, stop and the distance bar with "
   + "its note, the whole-strategy bar, Closed today with the exit reason, and when the prices were reported; the open box is marked; "
-  + "several can be open; the 5-second refresh keeps them open and shows the new price; Close and a second click shut it; Trades opens "
+  + "the 5-second refresh keeps it open and shows the new price; Close and a second click shut it; Trades opens "
   + "that machine's and strategy's trades; a strategy with no detail (an older portal) is not clickable; texts from a machine are plain; "
   + "on a phone the chip on the machine's card opens the same panel with a leg's figures stacked", async () => {
   localStorage.clear();
@@ -1067,17 +1067,21 @@ await tc("TC-FLEETAPP-0051", "A strategy's box in the machines table opens its l
   ok(cl.startsWith("CLOSED TODAY") && cl.includes("NIFTY 25900 PE") && cl.includes("200.60 → 294.75") && cl.includes("FLIP <b>") && cl.includes("−₹6,120")
     && !v.querySelector('[data-testid="fleet-x-closed"] b'), `closed ${cl}`);
   ok(norm(v.querySelector('[data-testid="fleet-x-foot"]').textContent).startsWith("Prices as this machine reported them at "), "no line saying when the prices were reported");
-  click(boxes()[1]);
-  await until(() => panels().length === 2, "both panels");
-  const w = panels().find((x) => x.getAttribute("data-x") === "K/1 ?|TSG_V2");
+  click(boxes()[1]);   // FLEET_STRAT_ONE_20261221: the next box takes the place of the open one
+  await until(() => panels().length === 1 && panels()[0].getAttribute("data-x") === "K/1 ?|TSG_V2", "Tigris 2's panel alone");
+  const w = panels()[0];
   const wt = norm(w.querySelector('[data-testid="fleet-x-whole"]').textContent);
   ok(wt.includes("Whole strategy: bank at +₹7,000") && wt.includes("stop at −₹7,000") && wt.includes("₹5,505 to the bank · ₹8,495 above the stop")
     && w.querySelector('[data-testid="fleet-x-whole"] [data-testid="fleet-x-bar"]').getAttribute("data-pos") === "0.3932", `whole ${wt}`);
   ok([...w.querySelectorAll('[data-testid="fleet-x-open"] th')].length === 7 && !w.querySelector('[data-testid="fleet-x-closed"]'), "a strategy with no leg bars still has the bar column, or shows Closed today");
+  click(boxes()[0]);
+  await until(() => panels().length === 1 && panels()[0].getAttribute("data-x") === "K/1 ?|VET_V1", "Velvet's panel again");
   ROUTES = { data: mk(101.5), [IDX]: idxAnswer };
-  await until(() => panels().length === 2 && norm(panels().find((x) => x.getAttribute("data-x") === "K/1 ?|VET_V1").textContent).includes("101.50"), "the refreshed price in the open panel", 9000);
-  click(panels().find((x) => x.getAttribute("data-x") === "K/1 ?|TSG_V2").querySelector('[data-testid="fleet-x-close"]'));
-  await until(() => panels().length === 1 && panels()[0].getAttribute("data-x") === "K/1 ?|VET_V1", "Close shuts only its panel");
+  await until(() => panels().length === 1 && norm(panels()[0].textContent).includes("101.50"), "the refreshed price in the open panel", 9000);
+  click(panels()[0].querySelector('[data-testid="fleet-x-close"]'));
+  await until(() => panels().length === 0 && !p.el.querySelector('[data-testid="fleet-x-row"]'), "Close shuts the panel");
+  click(boxes()[0]);
+  await until(() => panels().length === 1, "the panel once more");
   click(boxes()[0]);
   await until(() => panels().length === 0 && !p.el.querySelector('[data-testid="fleet-x-row"]'), "a second click shuts the panel");
   click(boxes()[0]);
@@ -1088,6 +1092,10 @@ await tc("TC-FLEETAPP-0051", "A strategy's box in the machines table opens its l
   const q = fresh("/fleet", 390);
   await until(() => q.el.querySelector('[data-testid="fleet-machine"] [data-testid="fleet-x-box"]'), "the phone's machine card");
   const chips = [...q.el.querySelectorAll('[data-testid="fleet-machine"] [data-testid="fleet-x-box"]')];
+  // FLEET_STRAT_ONE_20261221: the box that was open when Trades was pressed is still open (TC-FLEETAPP-0052); shut it first
+  await until(() => q.el.querySelector('[data-testid="fleet-x-panel"]'), "the remembered panel");
+  click(q.el.querySelector('[data-testid="fleet-x-close"]'));
+  await until(() => !q.el.querySelector('[data-testid="fleet-x-panel"]'), "Close on the phone");
   ok(chips.length === 2 && !q.el.querySelector('[data-testid="fleet-x-panel"]'), `phone chips ${chips.length}`);
   click(chips[0]);
   await until(() => q.el.querySelector('[data-testid="fleet-machine"] [data-testid="fleet-x-panel"]'), "the phone's panel under the card");
@@ -1095,7 +1103,76 @@ await tc("TC-FLEETAPP-0051", "A strategy's box in the machines table opens its l
   ok(!qp.querySelector("table") && ql.includes("NIFTY 25550 CE") && ql.includes("Entered ") && ql.includes("Entry 133.05") && ql.includes("LTP 101.50")
     && ql.includes("Target 66.50") && ql.includes("Stop 199.60") && ql.includes("39.25 pts to target"), `phone leg ${ql}`);
   ok(!norm(qp.querySelectorAll('[data-testid="fleet-x-leg"]')[1].textContent).includes("Target"), "a leg with no target shows an empty Target on a phone");
+  click(qp.querySelector('[data-testid="fleet-x-close"]'));
+  await until(() => !q.el.querySelector('[data-testid="fleet-x-panel"]'), "Close before the next case");
   q.unmount();
+});
+
+// ── FLEET_STRAT_ONE_20261221 ── (TD-312, DEF-230, DEF-231, DEF-232) one box at a time, remembered; the date; the old-app note ──────────
+await tc("TC-FLEETAPP-0052", "Only one strategy's legs are open at a time: a click on another box (also on another machine) closes the open "
+  + "one. The open box is remembered while the app is open, so Trades → and coming back finds it open; Close forgets it. A leg entered on an earlier "
+  + "day shows that date before its time, open or closed. A machine whose app sends no live prices says why at the top of the panel, with "
+  + "the version to update to, and has no 'Prices as…' line", async () => {
+  localStorage.clear();
+  const NOTE = "This machine runs v12.0.106, which does not send live prices, stops and targets yet. Update its app to v12.0.107 or later to see them.";
+  const det = (key, id, name, o) => ({ key, id, name, mtm: 100, realised: 0, unrealised: 100, prices: true, asof: NOW - 2, whole: null, note: "",
+    open: [{ id: `${id}:1`, side: "SELL", name: "NIFTY 25650 CE", expiry: "22 Dec", qty: 130, entry: 97.7, entry_ts: NOW - 3600, entry_day: "",
+      ltp: 90, stale: false, sl: null, tp: null, pnl: 1001, bar: null }], closed: [], ...o });
+  const old = det("K-1", "IC_V4", "Icefield", { prices: false, note: NOTE,
+    open: [{ id: "a", side: "BUY", name: "NIFTY 25150 PE", expiry: "22 Dec", qty: 130, entry: 3.85, entry_ts: NOW - 3 * 86400, entry_day: "18 Dec",
+      ltp: null, stale: false, sl: null, tp: null, pnl: null, bar: null }],
+    closed: [{ id: "b", side: "SELL", name: "NIFTY 25450 PE", expiry: "22 Dec", qty: 130, entry: 83.2, entry_ts: NOW - 86400, entry_day: "20 Dec",
+      exit: 26, exit_ts: NOW - 7200, reason: "NEXT_OPEN", pnl: 7436 }] });
+  const st = (name, id, detail) => ({ name, id, mtm: 100, in_trade: true, closed_trades: 0, open_legs: 1, detail });
+  const ms = [{ ...heroMachine("K-1", "Ravi", [[600, 500]], 200), booked: 0,
+    strategies: [st("Icefield", "IC_V4", old), st("Velvet", "VET_V1", det("K-1", "VET_V1", "Velvet"))] },
+  { ...heroMachine("K-2", "Sita", [[600, 100]], 100), booked: 0, strategies: [st("Velvet", "VET_V1", det("K-2", "VET_V1", "Velvet"))] }];
+  const data = heroData({ mtm: 300, realised: 0, unrealised: 300, booked: 0 }, ms, fleetLine);
+  data.data.strategies = [{ name: "Icefield", machines: 1, mtm: 100 }, { name: "Velvet", machines: 2, mtm: 200 }];
+  ROUTES = { data, [IDX]: idxAnswer };
+  const p = fresh("/fleet");
+  await until(() => p.el.querySelector('[data-testid="fleet-matrix"]'), "the table");
+  const boxes = () => [...p.el.querySelectorAll('[data-testid="fleet-matrix"] [data-testid="fleet-x-box"]')];
+  const panels = (el = p.el) => [...el.querySelectorAll('[data-testid="fleet-x-panel"]')].map((x) => x.getAttribute("data-x"));
+  ok(boxes().length === 3 && panels().length === 0, `boxes ${boxes().length}, panels ${panels()}`);
+  click(boxes()[0]);
+  await until(() => panels().join() === "K-1|IC_V4", "Icefield's panel");
+  click(boxes()[1]);
+  await until(() => panels().join() === "K-1|VET_V1", `a second box on the same machine did not replace the first: ${panels()}`);
+  click(boxes()[2]);
+  await until(() => panels().join() === "K-2|VET_V1", `a box on another machine did not replace the open one: ${panels()}`);
+  ok(boxes().filter((b) => b.getAttribute("aria-expanded") === "true").length === 1 && p.el.querySelectorAll('[data-testid="fleet-x-row"]').length === 1,
+    "more than one box is marked open");
+  click(boxes()[0]);
+  await until(() => panels().join() === "K-1|IC_V4", "Icefield's panel again");
+  const v = p.el.querySelector('[data-testid="fleet-x-panel"]');
+  const note = v.querySelector('[data-testid="fleet-x-note"]');
+  ok(note && norm(note.textContent) === NOTE && !v.querySelector('[data-testid="fleet-x-foot"]')
+    && (note.compareDocumentPosition(v.querySelector('[data-testid="fleet-x-open"]')) & 4) === 4, "the old-app note is not at the top of the panel");
+  const leg = [...v.querySelector('[data-testid="fleet-x-leg"]').children].map((c) => norm(c.textContent));
+  ok(/^18 Dec \d\d:\d\d$/.test(leg[1]) && leg[3] === "—" && leg[4] === "—", `an earlier-day open leg ${JSON.stringify(leg)}`);
+  const cl = [...v.querySelector('[data-testid="fleet-x-closed-leg"]').children].map((c) => norm(c.textContent));
+  ok(/^20 Dec \d\d:\d\d → \d\d:\d\d$/.test(cl[1]), `an earlier-day closed leg ${JSON.stringify(cl)}`);
+  click([...v.querySelectorAll("button")].find((b) => b.textContent.startsWith("Trades")));
+  await until(() => p.where().startsWith("/fleet?v=trades&device=K-1"), `address ${p.where()}`);
+  p.unmount();
+  const b = fresh("/fleet");
+  await until(() => b.el.querySelector('[data-testid="fleet-x-panel"]'), "the remembered box is not open after coming back from Trades");
+  ok(panels(b.el).join() === "K-1|IC_V4", `remembered ${panels(b.el)}`);
+  click(b.el.querySelector('[data-testid="fleet-x-close"]'));
+  await until(() => panels(b.el).length === 0, "Close");
+  b.unmount();
+  const c = fresh("/fleet");
+  await until(() => c.el.querySelector('[data-testid="fleet-matrix"]'), "the table");
+  ok(panels(c.el).length === 0, "a closed box came back");
+  click(c.el.querySelectorAll('[data-testid="fleet-matrix"] [data-testid="fleet-x-box"]')[1]);
+  await until(() => panels(c.el).join() === "K-1|VET_V1", "Velvet");
+  const vt = c.el.querySelector('[data-testid="fleet-x-panel"]');
+  ok(!vt.querySelector('[data-testid="fleet-x-note"]') && norm(vt.querySelector('[data-testid="fleet-x-foot"]').textContent).startsWith("Prices as this machine reported them at ")
+    && /^\d\d:\d\d$/.test(norm(vt.querySelector('[data-testid="fleet-x-leg"]').children[1].textContent)), "a machine with prices shows a note, or a date on a leg of today");
+  click(vt.querySelector('[data-testid="fleet-x-close"]'));
+  await until(() => panels(c.el).length === 0, "Close at the end");
+  c.unmount();
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

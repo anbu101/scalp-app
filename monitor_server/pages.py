@@ -425,6 +425,7 @@ background:var(--panel2);color:var(--fg);font-size:12.5px;white-space:nowrap}
 .xc{margin-top:10px}.xc h5{margin:0 0 2px;font-size:11px;font-weight:500;letter-spacing:.06em;color:var(--dim)}
 .xd .xc .xt td{font-size:12.5px;color:var(--mut);padding:5px 8px}.xd .xc .xt td:first-child{padding-left:2px}
 .xf{font-size:11px;color:var(--faint);margin:8px 0 0}
+.xw{font-size:12.5px;color:var(--amb);background:rgba(255,210,63,.08);border:1px solid rgba(255,210,63,.28);border-radius:8px;padding:7px 10px;margin:0 0 10px}
 .mrow .cells a.cx{color:inherit;text-decoration:none;border-radius:8px;padding:4px 8px;font-size:12px;font-variant-numeric:tabular-nums}
 .mrow .cells a.cx.sel{outline:2px solid var(--fg);outline-offset:-1px}
 .mrow .xd{margin:10px 0 0;padding:10px 10px 8px}
@@ -887,7 +888,8 @@ def _ws(label: str, value: str, sub: str = "", href: str = "") -> str:
 _SYM_W = re.compile(r"^([A-Z&]+?)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$")
 _SYM_M = re.compile(r"^([A-Z&]+?)(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d+(?:\.\d+)?)(CE|PE)$")
 _MON = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-X_MAX = 12
+X_MAX = 1   # ── FLEET_STRAT_ONE_20261221 ── (TD-312) one strategy open at a time: the next box closes the one before
+PRICES_FROM = "12.0.107"   # the first app version whose report carries live prices, stops and targets
 _X_SID = re.compile(r"^[A-Za-z0-9_]{1,24}$")
 
 
@@ -979,13 +981,33 @@ def _whole_bar(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return None
 
 
-def strategy_detail(key: str, snap: Optional[Dict[str, Any]], row: Dict[str, Any], legs: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
+def _entry_day(ts: Any, day: Any) -> str:
+    """── FLEET_STRAT_ONE_20261221 ── (DEF-231) "18 Dec" for a leg entered on a day other than `day` (carried overnight), else ""."""
+    try:
+        d = datetime.fromtimestamp(float(ts), IST)
+    except Exception:
+        return ""
+    return "" if d.strftime("%Y-%m-%d") == str(day) else f"{d.day} {d:%b}"
+
+
+def _no_prices_note(app_version: Any) -> str:
+    """── FLEET_STRAT_ONE_20261221 ── (DEF-230) why a machine's legs have no price: its app is older than PRICES_FROM. Said with the
+    version it runs, at the top of the panel, so "—" does not read as a price feed that stopped."""
+    v = str(app_version or "").strip()
+    return ((f"This machine runs v{v}, which does not send live prices, stops and targets yet. " if v
+             else "This machine's app does not send live prices, stops and targets yet. ")
+            + f"Update its app to v{PRICES_FROM} or later to see them.")
+
+
+def strategy_detail(key: str, snap: Optional[Dict[str, Any]], row: Dict[str, Any], legs: Iterable[Dict[str, Any]],
+                    app_version: Any = None) -> Dict[str, Any]:
     """One strategy on one machine, today: its open legs (with the machine's latest marks), today's closed legs and the
     whole-strategy bar. `legs` = the machine's legs of today (store.fleet_legs); `row` = the strategy's row in the
     machine's snapshot. Every figure is a number or None; the two drawers format them."""
     data = (snap or {}).get("data") or {}
     marks = data.get("marks") if isinstance(data.get("marks"), dict) else None
     sid = str(row.get("id") or "")
+    day = str((snap or {}).get("day") or data.get("day") or now_ist_day(time.time()))   # ── FLEET_STRAT_ONE_20261221 ── a leg from an earlier day shows its date
     opn, closed = [], []
     for lg in legs or []:
         if not isinstance(lg, dict) or str(lg.get("strategy_id") or "") != sid:
@@ -995,7 +1017,7 @@ def strategy_detail(key: str, snap: Optional[Dict[str, Any]], row: Dict[str, Any
         name, exp = leg_name(lg.get("symbol"))
         entry = _fnum(lg.get("entry"))
         v: Dict[str, Any] = {"id": str(lg.get("id") or ""), "side": "SELL" if short else "BUY", "name": name, "expiry": exp,
-                             "qty": qty, "entry": entry, "entry_ts": lg.get("entry_ts")}
+                             "qty": qty, "entry": entry, "entry_ts": lg.get("entry_ts"), "entry_day": _entry_day(lg.get("entry_ts"), day)}
         if lg.get("open"):
             mk = (marks or {}).get(v["id"])
             ltp = _fnum(mk[0]) if isinstance(mk, (list, tuple)) and mk else None
@@ -1013,7 +1035,8 @@ def strategy_detail(key: str, snap: Optional[Dict[str, Any]], row: Dict[str, Any
     return {"key": key, "id": sid, "name": str(row.get("codename") or sid or "?"),
             "mtm": _fnum(row.get("gross")), "realised": _fnum(row.get("realised")), "unrealised": _fnum(row.get("unrealised")),
             "open": opn, "closed": closed, "whole": _whole_bar(row) if opn else None,
-            "prices": marks is not None, "asof": (snap or {}).get("ts")}
+            "prices": marks is not None, "asof": (snap or {}).get("ts"),
+            "note": "" if marks is not None or not opn else _no_prices_note(app_version)}   # ── FLEET_STRAT_ONE_20261221 ──
 
 
 def x_picks(values: Optional[Iterable[str]], devs) -> List[str]:
@@ -1024,11 +1047,11 @@ def x_picks(values: Optional[Iterable[str]], devs) -> List[str]:
         k, sep, sid = str(v).rpartition("|")
         if sep and k in keys and _X_SID.match(sid) and v not in out:
             out.append(str(v))
-    return out[:X_MAX]
+    return out[-X_MAX:]   # ── FLEET_STRAT_ONE_20261221 ── the last one asked for
 
 
 def _x_toggled(xs: List[str], item: str) -> List[str]:
-    return [x for x in xs if x != item] if item in xs else (list(xs) + [item])[-X_MAX:]
+    return [] if item in xs else [item]   # ── FLEET_STRAT_ONE_20261221 ── opening a box closes the one that was open
 
 
 def _bar_svg(pos: float, mark: Optional[float] = None) -> str:
@@ -1043,6 +1066,13 @@ def _bar_svg(pos: float, mark: Optional[float] = None) -> str:
 
 def _px(v: Optional[float]) -> str:
     return f"{v:,.2f}" if v is not None else "—"
+
+
+def _entered(v: Dict[str, Any]) -> str:
+    """── FLEET_STRAT_ONE_20261221 ── (DEF-231) when a leg was entered: the time, with the date before it for an earlier day."""
+    if not v.get("entry_ts"):
+        return "—"
+    return (f'{e(v["entry_day"])} ' if v.get("entry_day") else "") + hm(v["entry_ts"])
 
 
 def _detail_html(d: Dict[str, Any], close_href: str) -> str:
@@ -1079,7 +1109,7 @@ def _detail_html(d: Dict[str, Any], close_href: str) -> str:
                        f'{"from entry · " if b["left"] == "entry" else ""}{e(b["text"])}</small></td>' if b else '<td class="w"></td>')
             trs.append(
                 f'<tr><td><span class="sd {"s" if v["side"] == "SELL" else "b"}">{v["side"]}</span><b>{e(v["name"])}</b><small>{e(sub)}</small></td>'
-                f'<td data-l="Entered">{hm(v["entry_ts"]) if v["entry_ts"] else "—"}</td><td data-l="Entry">{_px(v["entry"])}</td>'
+                f'<td data-l="Entered">{_entered(v)}</td><td data-l="Entry">{_px(v["entry"])}</td>'
                 f'<td data-l="LTP"><b>{_px(v["ltp"])}</b>{"<small>old</small>" if v["stale"] else ""}</td>'
                 f'<td data-l="P&amp;L" class="{"pos" if (pnl or 0) > 0 else "neg" if (pnl or 0) < 0 else ""}"><b>{inr(pnl) if pnl is not None else "—"}</b></td>'
                 f'<td data-l="Target"{"" if v["tp"] is not None else " class=na"}>{_px(v["tp"])}</td>'
@@ -1092,17 +1122,17 @@ def _detail_html(d: Dict[str, Any], close_href: str) -> str:
             pnl = v["pnl"]
             trs.append(
                 f'<tr><td><span class="sd {"s" if v["side"] == "SELL" else "b"}">{v["side"]}</span>{e(v["name"])}<small>{v["qty"]} qty</small></td>'
-                f'<td data-l="In → out">{hm(v["entry_ts"]) if v["entry_ts"] else "—"} → {hm(v["exit_ts"]) if v["exit_ts"] else "—"}</td>'
+                f'<td data-l="In → out">{_entered(v)} → {hm(v["exit_ts"]) if v["exit_ts"] else "—"}</td>'
                 f'<td data-l="Price">{_px(v["entry"])} → {_px(v["exit"])}</td><td data-l="Exit">{e(v["reason"] or "—")}</td>'
                 f'<td data-l="P&amp;L" class="{"pos" if (pnl or 0) > 0 else "neg" if (pnl or 0) < 0 else ""}">{inr(pnl) if pnl is not None else "—"}</td></tr>')
         body += f'<div class="xc"><h5>CLOSED TODAY</h5><table class="xt">{"".join(trs)}</table></div>'
     if not n_open and not n_closed:
         body = '<p class="xf">No legs of today reported for this strategy yet.</p>'
     foot = ""
-    if n_open:
-        foot = ('<div class="xf">' + (f'Prices as this machine reported them at {hms(d["asof"])} · sent every 5 s in market hours'
-                                      if d["prices"] else "This machine's app does not send live prices, stops and targets yet: update it to the latest version") + '</div>')
-    return f'<div class="xd" data-x="{e(d["key"])}|{e(d["id"])}">{head}{whole}{body}{foot}</div>'
+    if n_open and d["prices"]:
+        foot = f'<div class="xf">Prices as this machine reported them at {hms(d["asof"])} · sent every 5 s in market hours</div>'
+    note = f'<div class="xw">{e(d["note"])}</div>' if d.get("note") else ""   # ── FLEET_STRAT_ONE_20261221 ── (DEF-230) above the legs, not under them
+    return f'<div class="xd" data-x="{e(d["key"])}|{e(d["id"])}">{head}{note}{whole}{body}{foot}</div>'
 
 
 def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram",   # ── FLEET_SWITCH_LABEL_20261127 ── channel
@@ -1232,7 +1262,7 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
             xhref[c] = _picks_href(pk["m"], pk["ix"], _x_toggled(xs, xk)) if _X_SID.match(str(r.get("id") or "")) else None
             if is_open:
                 xopen.add(c)
-                panels.append(_detail_html(strategy_detail(key, m["s"], r, (legs or {}).get(key) or []), xhref[c]))
+                panels.append(_detail_html(strategy_detail(key, m["s"], r, (legs or {}).get(key) or [], d.get("app_version")), xhref[c]))
             inner = (f'{inr(v)}{live}<small>{e(r.get("closed_trades") or 0)} tr'
                      f'{f" · {ol} legs open" if ol else ""}</small>')
             tds.append(f'<td class="{_heat(v)}{" sel" if is_open else ""}">'

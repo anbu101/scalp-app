@@ -100,6 +100,10 @@ function SignIn({ note, onDone }) {
 
 /* ── the dashboard ── */
 const boxBtn = { background: "transparent", border: 0, font: "inherit", color: "inherit", cursor: "pointer", textAlign: "inherit" };
+/* ── FLEET_STRAT_ONE_20261221 ── (DEF-232) the open strategy box, kept in memory while the app is open (the page stores nothing in
+   the browser, TC-FLEETAPP-0010): Trades → and Back, or another Fleet tab and back, finds the same box open. */
+let openBox = "";
+
 function MachineCard({ m, now, go, open, toggle }) {
   const sc = STATUS_COLOR[m.status] || colors.text.muted;
   const shown = (m.strategies || []).filter((s) => s.detail && open[`${m.key}|${s.id}`]);   // ── FLEET_STRAT_DETAIL_20261221 ──
@@ -278,8 +282,10 @@ function DashboardView({ ctx }) {   // ── FLEET_APP_VIEWS_20261216 ── wa
   const go = ctx.go;
   const t = d?.totals || {};
   const setBadge = ctx.setBadge;
-  const [open, setOpen] = useState({});   // ── FLEET_STRAT_DETAIL_20261221 ── the open strategy boxes: { "<machine key>|<strategy id>": true }
-  const toggle = useCallback((k) => setOpen((o) => { const n = { ...o }; if (n[k]) delete n[k]; else n[k] = true; return n; }), []);
+  // ── FLEET_STRAT_DETAIL_20261221 ── the open strategy box: { "<machine key>|<strategy id>": true }
+  // ── FLEET_STRAT_ONE_20261221 ── (TD-312) one at a time: opening a box closes the one that was open; `openBox` remembers it
+  const [open, setOpen] = useState(() => (openBox ? { [openBox]: true } : {}));
+  const toggle = useCallback((k) => setOpen((o) => { openBox = o[k] ? "" : k; return openBox ? { [openBox]: true } : {}; }), []);
   useEffect(() => { if (d) setBadge(t.unacked ?? 0); }, [d, t.unacked, setBadge]);
   const frame = (body) => (
     <Frame ctx={ctx} tab="" username={d?.user?.username || view?.username} fetchedAt={view?.fetched_at}

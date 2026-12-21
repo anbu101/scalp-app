@@ -2376,7 +2376,8 @@ x_devs = [_hdev("K/1 ?", "Ravi <b>"), _hdev("K-2", "Anbu")]
 xp = lambda x, legs=True: pages.fleet_page(   # noqa: E731
     U, x_devs, {"K-2": x_snap}, {}, _hnow, _hday, "Telegram", series={}, indices=h_ix,
     picks=pages.hero_picks(["K-2"], "NIFTY,BANKNIFTY", x_devs, x), legs={"K-2": x_legs} if legs else None)
-x0, x1 = xp([]), xp(["K-2|VET_V1", "K-2|TSG_V2", "K-2|TMA_V2"])
+x0, x1 = xp([]), xp(["K-2|VET_V1"])   # FLEET_STRAT_ONE_20261221 (TD-312): one box open at a time
+x1t, x1m, x3 = xp(["K-2|TSG_V2"]), xp(["K-2|TMA_V2"]), xp(["K-2|VET_V1", "K-2|TSG_V2", "K-2|TMA_V2"])
 _xmx = lambda h: h[h.index('<div class="mx">'):h.index('<div class="legend">')]   # noqa: E731
 _xml = lambda h: h[h.index('<div class="mlist">'):h.index("LIVE FEED")]   # noqa: E731
 _xa = lambda h, name: re.search(r'<td class="([^"]*)"><a class="cx" data-live-nav href="([^"]*)" title="(\w+) %s&#39;s legs">' % name, h).groups()   # noqa: E731
@@ -2385,20 +2386,20 @@ _xrow = re.search(r'<tr class="xp"><td colspan="(\d+)">', _xmx(x1))
 _xv = x1[x1.index('<div class="xd" data-x="K-2|VET_V1">'):]
 _xv = _xv[:_xv.index('<div class="xd"', 10)] if '<div class="xd"' in _xv[10:] else _xv
 check("TC-MONSRV-0191 on the Fleet page a strategy's box is a link that opens its legs under that machine's row (and under "
-      "its card on a phone), in the table's column order, several at once; the open box is marked and its link closes "
-      "it; the open boxes are in the page address (x), which the chart's chips keep and which keeps the chart's choices; "
+      "its card on a phone); the open box is marked and its link closes "
+      "it; the open box is in the page address (x), which the chart's chips keep and which keeps the chart's choices; "
       "the panel shows the header figures, a Trades link for that machine and strategy, Close, the open legs table "
       "with a distance bar, the whole-strategy bar, Closed today, and when the prices were reported; a strategy with "
       "closed legs only opens to Closed today alone; text from the machine is escaped; no inline style or script",
       'class="xd"' not in x0 and 'class="xp"' not in x0
       and _xa(x0, "Velvet")[1:] == ("/?m=K-2&amp;ix=NIFTY%2CBANKNIFTY&amp;x=K-2%7CVET_V1", "Show")
       and "sel" not in _xa(x0, "Velvet")[0].split()
-      and _xa(x1, "Velvet")[1:] == ("/?m=K-2&amp;ix=NIFTY%2CBANKNIFTY&amp;x=K-2%7CTSG_V2&amp;x=K-2%7CTMA_V2", "Close")
+      and _xa(x1, "Velvet")[1:] == ("/?m=K-2&amp;ix=NIFTY%2CBANKNIFTY", "Close")
       and "sel" in _xa(x1, "Velvet")[0].split()
-      and _xpan == ["K-2|TSG_V2", "K-2|TMA_V2", "K-2|VET_V1"] and _xrow.group(1) == str(len(re.findall(r"<th[ >]", _xmx(x1)[:_xmx(x1).index("</tr>")])))
+      and _xpan == ["K-2|VET_V1"] and _xrow.group(1) == str(len(re.findall(r"<th[ >]", _xmx(x1)[:_xmx(x1).index("</tr>")])))
       and re.findall(r'<div class="xd" data-x="([^"]*)">', _xml(x1)) == _xpan
       and '<a class="cx h-n3 sel" data-live-nav href=' in _xml(x1).replace("h-n4", "h-n3").replace("h-n2", "h-n3").replace("h-n1", "h-n3")
-      and 'data-index="BANKNIFTY" aria-pressed="true" href="/?m=K-2&amp;x=K-2%7CVET_V1&amp;x=K-2%7CTSG_V2&amp;x=K-2%7CTMA_V2"' in x1
+      and 'data-index="BANKNIFTY" aria-pressed="true" href="/?m=K-2&amp;x=K-2%7CVET_V1"' in x1
       and '<b class="n">Velvet</b>' in _xv and '<a href="/trades?device=K-2&strategy=VET_V1">Trades →</a>' in _xv.replace("&amp;", "&")
       and ">Close ✕</a>" in _xv and "2 legs open · 1 closed today" in _xv
       and "<th>OPEN LEGS</th><th>ENTERED</th><th>ENTRY</th><th>LTP</th><th>P&amp;L</th><th>TARGET</th><th>STOP</th><th class=\"w\">TARGET ← PRICE → STOP</th>" in _xv
@@ -2408,22 +2409,23 @@ check("TC-MONSRV-0191 on the Fleet page a strategy's box is a link that opens it
       and '<rect class="xb-p" x="57.5" y="0" width="3" height="14"/>' in _xv and "39.25 pts to target · 93.85 pts to stop" in _xv
       and "<h5>CLOSED TODAY</h5>" in _xv and "FLIP &lt;b&gt;" in _xv and "FLIP <b>" not in _xv
       and "Prices as this machine reported them at 10:59:58" in _xv
-      and "Whole strategy: bank at" in x1 and "₹5,505 to the bank · ₹8,495 above the stop" in x1
+      and "Whole strategy: bank at" in x1t and "₹5,505 to the bank · ₹8,495 above the stop" in x1t
       and all(" style=" not in h and "<script" not in h for h in (_xmx(x1), _xml(x1)))
       and "Click a strategy box for its legs" in x0 and "Click a machine for its positions" not in x0,
       (_xpan, _xa(x0, "Velvet"), _xa(x1, "Velvet"), _xrow and _xrow.group(1), _xv[:1500]))
-_xtma = x1[x1.index('<div class="xd" data-x="K-2|TMA_V2">'):]
+_xtma = x1m[x1m.index('<div class="xd" data-x="K-2|TMA_V2">'):]
 _xtma = _xtma[:_xtma.index('<div class="xd"', 10)]
 x_noprice = pages.fleet_page(U, x_devs, {"K-2": {"day": _hday, "ts": _hnow, "market_open": 1, "data": {"totals": x_snap["data"]["totals"], "rows": x_rows}}},
                              {}, _hnow, _hday, "Telegram", series={}, indices=h_ix, picks=pages.hero_picks([], None, x_devs, ["K-2|VET_V1"]),
                              legs={"K-2": x_legs})
-check("TC-MONSRV-0192 the open boxes in the address are checked: a machine not in the fleet, a strategy id that is not an id, "
-      "a repeat or more than twelve are dropped; a machine key with odd characters works; a box of a strategy the "
+check("TC-MONSRV-0192 the open box in the address is checked: a machine not in the fleet and a strategy id that is not an id "
+      "are dropped, and of several the last one counts; a machine key with odd characters works; a box of a strategy the "
       "machine no longer reports opens nothing; a strategy with no legs of today says so, one with closed legs only "
       "opens to Closed today alone; a machine on an older app "
       "(no marks) shows its legs with — for the price and says the app needs updating",
-      pages.x_picks(["K-2|VET_V1", "NOPE|VET_V1", "K-2|bad id", "K-2|VET_V1", "K-2", "|X", "K/1 ?|IC_V4"], x_devs) == ["K-2|VET_V1", "K/1 ?|IC_V4"]
-      and len(pages.x_picks([f"K-2|S{i}" for i in range(30)], x_devs)) == 12
+      pages.x_picks(["K-2|VET_V1", "NOPE|VET_V1", "K-2|bad id", "K-2|VET_V1", "K-2", "|X", "K/1 ?|IC_V4"], x_devs) == ["K/1 ?|IC_V4"]
+      and pages.x_picks(["K/1 ?|IC_V4", "K-2|VET_V1", "NOPE|VET_V1", "K-2|bad id"], x_devs) == ["K-2|VET_V1"]
+      and pages.x_picks([f"K-2|S{i}" for i in range(30)], x_devs) == ["K-2|S29"]
       and pages.hero_picks(None, None, x_devs)["x"] == []
       and 'class="xd"' not in xp(["K-2|GONE_V9", "K/1 ?|VET_V1"])
       and "No legs of today reported for this strategy yet." in xp(["K-2|TMA_V2"], legs=False)
@@ -2432,6 +2434,46 @@ check("TC-MONSRV-0192 the open boxes in the address are checked: a machine not i
       and '<td data-l="LTP"><b>—</b></td>' in x_noprice and "does not send live prices, stops and targets yet" in x_noprice
       and "Prices as this machine reported" not in x_noprice and "TARGET ← PRICE → STOP" not in x_noprice,
       (pages.x_picks(["K-2|VET_V1", "NOPE|VET_V1", "K-2|bad id", "K/1 ?|IC_V4"], x_devs), _xtma[:600]))
+# ── FLEET_STRAT_ONE_20261221 ── (TD-312, DEF-230, DEF-231) one box at a time; the date on a leg from an earlier day; the old-app note
+_x3 = re.findall(r'<div class="xd" data-x="([^"]*)">', x3)
+_yl = [_xl(21, "IC_V4", "NIFTY26D2225650CE", True, 130, 97.7, _xt(9, 18), sl=195.4),
+       _xl(22, "IC_V4", "NIFTY26D2225150PE", False, 130, 3.85, _xt(9, 18) - 3 * 86400),
+       _xl(23, "IC_V4", "NIFTY26D2225450PE", True, 130, 83.2, _xt(9, 18) - 86400, open=False, exit=26.0, exit_ts=_xt(9, 16), reason="NEXT_OPEN", gross=7436.0),
+       _xl(24, "IC_V4", "NIFTY26D2225650PE", True, 130, 95.17, _xt(9, 18), open=False, exit=137.35, exit_ts=_xt(10, 15), reason="SL", gross=-5483.0)]
+_ysn = lambda **k: {"day": _hday, "ts": _hnow - 2, "market_open": 1, "data": dict({"totals": {}, "rows": x_rows}, **k)}   # noqa: E731
+_yd = pages.strategy_detail("K-2", _ysn(marks={"LIVE:21": [90.0, 0], "LIVE:22": [4.0, 0]}), x_rows[1], _yl, "12.0.107")
+_yo = pages.strategy_detail("K-2", _ysn(), x_rows[1], _yl, "12.0.106")
+_yu = pages.strategy_detail("K-2", _ysn(), x_rows[1], _yl)
+_yc = pages.strategy_detail("K-2", _ysn(), x_rows[3], x_legs, "12.0.106")
+_yh, _yoh = pages._detail_html(_yd, "/"), pages._detail_html(_yo, "/")
+check("TC-MONSRV-0196 a leg entered on an earlier day shows that date before its time, open or closed today (carried "
+      "overnight: '14 Jan 09:18 → 09:16'); a leg entered today shows the time alone",
+      [(v["name"], v["entry_day"]) for v in _yd["open"]] == [("NIFTY 25150 PE", "12 Jan"), ("NIFTY 25650 CE", "")]
+      and [(v["name"], v["entry_day"]) for v in _yd["closed"]] == [("NIFTY 25450 PE", "14 Jan"), ("NIFTY 25650 PE", "")]
+      and '<td data-l="Entered">12 Jan 09:18</td>' in _yh and '<td data-l="Entered">09:18</td>' in _yh
+      and '<td data-l="In → out">14 Jan 09:18 → 09:16</td>' in _yh and '<td data-l="In → out">09:18 → 10:15</td>' in _yh,
+      (_yd["open"], _yd["closed"]))
+check("TC-MONSRV-0197 only one strategy's legs are open at a time: an address with several x opens the last one alone, an "
+      "open box's link closes it, and every other box's link opens that box in its place (never two)",
+      _x3 == ["K-2|TMA_V2", "K-2|TMA_V2"] and pages.X_MAX == 1
+      and pages._x_toggled(["K-2|VET_V1"], "K-2|TSG_V2") == ["K-2|TSG_V2"] and pages._x_toggled(["K-2|VET_V1"], "K-2|VET_V1") == []
+      and pages._x_toggled([], "K-2|VET_V1") == ["K-2|VET_V1"]
+      and _xa(x1, "Tigris 2")[1:] == ("/?m=K-2&amp;ix=NIFTY%2CBANKNIFTY&amp;x=K-2%7CTSG_V2", "Show")
+      and _xa(x3, "Velvet")[1:] == ("/?m=K-2&amp;ix=NIFTY%2CBANKNIFTY&amp;x=K-2%7CVET_V1", "Show")
+      and not re.search(r'href="[^"]*(?:\?|amp;)x=[^"]*amp;x=', x1 + x3),
+      (_x3, _xa(x1, "Tigris 2"), _xa(x3, "Velvet")))
+check("TC-MONSRV-0198 a machine whose app sends no live prices says why at the top of the panel, before the legs: the "
+      "version it runs and the version to update to; with prices there is no such note and the last line says when "
+      "they were reported; a strategy with closed legs only has no note",
+      _yo["note"] == "This machine runs v12.0.106, which does not send live prices, stops and targets yet. Update its app to v12.0.107 or later to see them."
+      and _yu["note"] == "This machine's app does not send live prices, stops and targets yet. Update its app to v12.0.107 or later to see them."
+      and _yd["note"] == "" and _yc["note"] == "" and pages.PRICES_FROM == "12.0.107"
+      and '<div class="xw">This machine runs v12.0.106, which does not send' in _yoh
+      and _yoh.index('<div class="xw">') < _yoh.index("<th>OPEN LEGS</th>") and 'class="xf"' not in _yoh
+      and 'class="xw"' not in _yh and "Prices as this machine reported them at" in _yh
+      and 'class="xw"' not in pages._detail_html(_yc, "/")
+      and ".xw{font-size:12.5px;color:var(--amb)" in pages.CSS,
+      (_yo["note"], _yu["note"], _yoh[:400]))
 # the store and the route: today's legs by machine, and the page the server sends for an address with x
 _xk = _keys[0]
 _xnow = time.time()
