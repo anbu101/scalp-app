@@ -1157,6 +1157,11 @@ def _run_vet_backtest_impl(
     _hist_only = {str(x) for x in ((config_override or {}).get("history_only_days") or [])}
     if _hist_only:
         diag["history_only_bars"] = 0
+    # ── PARITY_FLAT_START_20261221 ── (DEF-233) a parity replay that starts on a morning the live app already
+    # held a position: the range-start entry (VET·START) stands in for that carried position, which the live
+    # app never counted as one of the day's entries, so it does not count against max_trades_per_day.
+    # Default off: a normal backtest's start entry is a real entry and counts, as before.
+    _start_uncapped = bool((config_override or {}).get("parity_start_uncapped"))
     for i in range(tradable_from, len(bars)):
         b, st, d = bars[i], states[i], day_of[i]
         if _hist_only and d.isoformat() in _hist_only:     # ── VET_FEED_PARITY_20261109 ──
@@ -1443,7 +1448,8 @@ def _run_vet_backtest_impl(
                                hedge_last_mark=(hw[1] if hw else 0.0),
                                hedge_synth=(hw[2] if hw else False),
                                hedge_strike=(hw[3] if hw else 0.0))
-                    day_entries += 1
+                    if not (_start_uncapped and tag == "VET·START"):   # ── PARITY_FLAT_START_20261221 ──
+                        day_entries += 1
                     _dte_count(_etag)   # ── VET_DTE_LOTS_20261005 ──
                     traded_days.add(d)
                     open_days.add(d)

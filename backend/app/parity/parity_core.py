@@ -1086,6 +1086,30 @@ def _variant_of(b: dict, day_var: dict) -> int:
 # ── PARITY_RECHECK_20261202 END ──
 
 
+# ── PARITY_FLAT_START_20261221 ── (DEF-233, TD-317) Velvet 21 Dec 2026: "✗ 1 extra", app −₹55,152 against a
+# backtest ₹0. The replay began on the entry day of the oldest leg carried into the day (18 Dec), FLAT. But
+# Velvet holds a position every night: on 18 Dec the app already held 25750PE from 17 Dec. The flat backtest
+# re-opened that side at 09:19 (VET·START), which used one of the day's max_trades_per_day (2): the 09:24 flip
+# was the second, so the 11:04 flip into 25900PE was blocked and the app's 21 Dec exit of it had nothing to
+# pair with. Replayed from 17 Dec the day matched exactly. Now the replay starts on the last day the app
+# began with NO position of that book (the chain of carries walked back, within MAX_CARRY_DAYS); when the
+# chain is longer than that, the backtest's re-opening entry on the first day is not counted against Velvet's
+# daily trade cap (parity_start_uncapped), as the live app never counted the position it carried.
+def flat_start(sid: str, start: date, book: str, floor: date, raw: List[dict]) -> Tuple[date, bool]:
+    """(day, held): walk back from `start` while the app began the day holding a leg of `book` entered on an
+    earlier day, never past `floor`. held=True when it still held one on the morning of the day returned."""
+    cur = start
+    while True:
+        legs, _ = app_legs(sid, cur, raw=raw)
+        prev = [datetime.fromtimestamp(l["entry_ts"], IST).date() for l in legs
+                if l["book"] == book and l["carried_in"] and l["entry_ts"]]
+        if not prev:
+            return cur, False
+        if cur <= floor:
+            return cur, True
+        cur = max(min(prev), floor)
+
+
 def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Optional[List[dict]] = None,
             cfg_provider=None, picks_root=None) -> dict:
     """── TRUST_PARITY_20261217 ── (TD-278) `legs_raw`: the app-side legs of this strategy in the store's shape
@@ -1106,6 +1130,26 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
         notes.append(f"position carried in from {d_from.isoformat()} — the backtest is replayed from that day")
     if first < d_from:
         notes.append(f"a leg entered on {first.isoformat()} is older than {MAX_CARRY_DAYS} days — not replayed from its entry")
+    held_at_start = False                                  # ── PARITY_FLAT_START_20261221 ── (DEF-233)
+    if d_from < d:
+        try:
+            if legs_raw is not None:
+                _all = legs_raw
+            else:
+                from app.api import fleet_today_routes as F
+                _all = F._legs_for(sid, [])
+            d_flat, held_at_start = flat_start(sid, d_from, book, d - timedelta(days=MAX_CARRY_DAYS), _all)
+        except Exception as _fe:
+            d_flat = d_from
+            notes.append(f"the carry before {d_from.isoformat()} could not be read ({type(_fe).__name__}): "
+                         "replayed from that day")
+        if d_flat < d_from:
+            notes.append(f"the app already held a position on the morning of {d_from.isoformat()} — replayed from "
+                         f"{d_flat.isoformat()}, the last day it started with none, so the backtest carries the same one")
+            d_from = d_flat
+        if held_at_start:
+            notes.append(f"the app already held a position on the morning of {d_from.isoformat()}, more than "
+                         f"{MAX_CARRY_DAYS} days back — the backtest starts that day flat")
     cfg_day = d_from
     need = int(MIN_REPLAY_SESSIONS.get(sid, 1))
     if need > 1:
@@ -1133,6 +1177,11 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
         changed = sorted(k for k, v in day_var.items() if v)
         notes.append(f"Settings differ between the replayed days: legs entered on {', '.join(changed)} are "
                      f"replayed with that day's own opening config ({len(variants)} replays)")
+    if held_at_start and sid == "VET_V1":                  # ── PARITY_FLAT_START_20261221 ── (DEF-233)
+        # The live app held that position overnight: it was no entry of that day, so the backtest's re-opening
+        # of it (VET·START) must not use up one of the day's max_trades_per_day either.
+        cfg = dict(cfg, parity_start_uncapped=True)
+        variants = [dict(v, parity_start_uncapped=True) for v in variants]
     pack, pinfo = build_pack(d, main_path, d_from=d_from)
     summ: dict = {}
     vidx = None                                            # ── VET_NEAR_OBS_20261106 ──
