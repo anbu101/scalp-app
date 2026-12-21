@@ -5,11 +5,19 @@
 # totals, _legs_for for the legs), so a number in the portal can never
 # disagree with a number on the machine. LIVE book only.
 #
-#   build() -> {"day", "market_open", "totals", "rows", "legs", "warnings", "indices"}
+#   build() -> {"day", "market_open", "totals", "rows", "legs", "marks", "warnings", "indices"}
 #
 # ── FLEET_WEB_HERO_20261218 ── (TD-296) `indices`: NIFTY / BANKNIFTY last price and previous close as the app's own
 # index badges show them (MarketIndicesState, in memory: no broker call). The portal keeps one point a minute
 # from them to draw the market behind the fleet's MTM on the website.
+#
+# ── FLEET_STRAT_DETAIL_20261221 ── (TD-311) what the portal needs to show how far an OPEN leg is from its exit:
+#   `marks`  {leg id: [ltp, 1 if that mark is old else 0]} — the Dashboard feed's own mark of every open leg. It is
+#            its own key because it moves every tick, while the shipper sends `legs` only when a leg changes.
+#   `sl` / `tp` on an open leg — the stop and target prices its trade row holds (left out where there is none).
+#   `target` on the row of a strategy that exits on its whole MTM, beside the feed's `stop`:
+#            {"kind": "bank" | "target", "at": ₹ of day MTM}.
+# Read only, own queries, never raises: a failure leaves the fields out and the legs as they were.
 #
 # `legs` are today's LIVE legs read from the trade tables (open, entered
 # today, or exited today). The portal stores them by leg id, so its trade
@@ -132,6 +140,79 @@ def _pick(d: Dict[str, Any], keys) -> Dict[str, Any]:
     return {k: d.get(k) for k in keys}
 
 
+def _px(v: Any):
+    """A recorded stop / target price: a positive number, or None (0 and blanks mean "none")."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return round(f, 2) if f > 0 else None
+
+
+def _levels(F, sid: str) -> Dict[str, tuple]:
+    """── FLEET_STRAT_DETAIL_20261221 ── {leg id: (sl, tp)} of a strategy's OPEN LIVE legs, as its trade rows hold them
+    (the ids are closed_recent's: "LIVE:<row id>"). Each store is read on its own; one that fails is skipped."""
+    out: Dict[str, tuple] = {}
+    import sqlite3
+    try:
+        with sqlite3.connect(F._db_path(), timeout=5) as conn:
+            for sql in ("SELECT trade_id, sl_price, tp_price FROM trades WHERE strategy_id=? AND exit_time IS NULL",
+                        "SELECT paper_trade_id, sl_price, tp_price FROM paper_trades WHERE strategy_name=?"
+                        " AND state='OPEN' AND UPPER(COALESCE(trade_mode,''))='LIVE'"):
+                try:
+                    for rid, sl, tp in conn.execute(sql, (sid,)):
+                        out[f"LIVE:{rid}"] = (_px(sl), _px(tp))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    tbl = getattr(F, "PRIVATE_TABLES", {}).get(sid)
+    if tbl:
+        try:
+            from app.api.trade_history_routes import _query_tma_live
+            for d in _query_tma_live(None, None, table=tbl, strategy_id=sid) or []:
+                if d.get("state") == "OPEN":
+                    out[f"LIVE:{d.get('trade_id')}"] = (_px(d.get("sl_price")), _px(d.get("tp_price")))
+        except Exception:
+            pass
+    return out
+
+
+def _target_for(sid: str, now: float):
+    """── FLEET_STRAT_DETAIL_20261221 ── the day-MTM level at which a whole-MTM strategy books, beside the feed's
+    `stop`: Tigris / Tigris 2's MTM target when one is set, else Tigris 2's next bank while one can still happen
+    (the bank is measured on the basket since the last bank, so its level in day MTM = target + bank base + the noon
+    buy's own P&L). None when the strategy has no such level, or it cannot be read."""
+    if sid not in ("TSG_V1", "TSG_V2"):
+        return None
+    try:
+        from app.engine.tsg import tsg_runtime as _tr
+        gm = _tr.get_tsg_manager() if sid == "TSG_V1" else _tr.get_tsg2_manager()
+        if gm is None or getattr(gm, "_core", None) is None:
+            return None
+        if not gm._lock.acquire(timeout=0.25):   # the engine is mid-tick: no level this time, never wait on it
+            return None
+        try:
+            c = gm._core
+            if c is None or not c.open_ids():
+                return None
+            if float(getattr(c, "mtm_target", 0) or 0) > 0:
+                return {"kind": "target", "at": round(float(c.mtm_target), 2)}
+            bank = float(getattr(c, "bank_target", 0) or 0)
+            if bank <= 0 or getattr(c, "post_sl", False) or getattr(c, "stopped", False):
+                return None
+            if int(getattr(c, "bank_max", 0) or 0) > 0 and int(getattr(c, "banks", 0) or 0) >= int(c.bank_max):
+                return None
+            hhmm = time.strftime("%H:%M", time.gmtime(float(now) + 19800))   # IST
+            if hhmm > str(getattr(c, "bank_cutoff", "") or "23:59"):
+                return None
+            return {"kind": "bank", "at": round(bank + float(getattr(c, "bank_base", 0) or 0) + float(c.noon_mtm({})), 2)}
+        finally:
+            gm._lock.release()
+    except Exception:
+        return None
+
+
 def build() -> Dict[str, Any]:
     try:
         from app.api import fleet_today_routes as F
@@ -147,6 +228,8 @@ def build() -> Dict[str, Any]:
                 continue
             row = _pick(r, ROW_KEYS)
             row["codename"] = codename(r.get("id"))
+            if r.get("open_legs"):   # ── FLEET_STRAT_DETAIL_20261221 ──
+                row["target"] = _target_for(str(r.get("id")), now)
             ev = r.get("last_event")
             row["last_event"] = ({"ts": ev.get("ts"), "kind": ev.get("kind"), "text": str(ev.get("text") or "")[:160]}
                                  if isinstance(ev, dict) else None)
@@ -154,8 +237,10 @@ def build() -> Dict[str, Any]:
         day0 = CR._day_start(now)
         warns: List[str] = []
         legs = []
+        marks: Dict[str, list] = {}   # ── FLEET_STRAT_DETAIL_20261221 ──
         for row in rows:
             sid = row["id"]
+            lv = None   # ── FLEET_STRAT_DETAIL_20261221 ── read once per strategy, only when it has an open leg
             try:
                 for lg in F._legs_for(sid, warns):
                     if lg.get("book") != "LIVE":
@@ -165,6 +250,20 @@ def build() -> Dict[str, Any]:
                         continue
                     x = _pick(lg, LEG_KEYS)
                     x["strategy_id"] = sid
+                    if lg.get("open"):   # ── FLEET_STRAT_DETAIL_20261221 ── live price, stop and target of an open leg
+                        try:
+                            ltp, _mts, stale = F._mark(lg.get("symbol"), now)
+                            if ltp is not None:
+                                marks[str(lg.get("id"))] = [round(float(ltp), 2), 1 if stale else 0]
+                            if lv is None:
+                                lv = _levels(F, sid)
+                            sl, tp = lv.get(str(lg.get("id")), (None, None))
+                            if sl is not None:
+                                x["sl"] = sl
+                            if tp is not None:
+                                x["tp"] = tp
+                        except Exception:
+                            pass
                     legs.append(x)
             except Exception as e:
                 warns.append(f"{sid} legs: {e!r}"[:200])
@@ -175,6 +274,7 @@ def build() -> Dict[str, Any]:
                 "trading_day": _trading_day(),   # ── KITE_ATTN_HOURS_20261218 ──
                 "totals": _pick((feed.get("totals") or {}).get("LIVE") or {}, TOTAL_KEYS),
                 "rows": rows, "legs": legs[:MAX_LEGS],
+                "marks": {x["id"]: marks[x["id"]] for x in legs[:MAX_LEGS] if x.get("id") in marks},   # ── FLEET_STRAT_DETAIL_20261221 ──
                 "warnings": [str(w)[:200] for w in (list(feed.get("warnings") or []) + warns)][:20],
                 "vps": os.getenv("SCALP_SUPERVISED", "").strip().lower() == "systemd",   # ── REMOTE_UPDATE_20261216 ──
                 "indices": indices()}   # ── FLEET_WEB_HERO_20261218 ──

@@ -1010,5 +1010,93 @@ await tc("TC-FLEETAPP-0050", "The machines table has no Today column (Booked aft
     && css.includes(".fleet-feed-scroll:hover { scrollbar-color:"), "the feed's scroll bar is not hidden until hover");
 });
 
+// ── FLEET_STRAT_DETAIL_20261221 ── (TD-311) a strategy's box opens its legs under the machine ───────────────────────────
+await tc("TC-FLEETAPP-0051", "A strategy's box in the machines table opens its legs under that machine's row: the header (MTM, closed, open, "
+  + "legs), each open leg with BUY / SELL, strike, expiry, quantity, entered, entry, LTP, P&L, target, stop and the distance bar with "
+  + "its note, the whole-strategy bar, Closed today with the exit reason, and when the prices were reported; the open box is marked; "
+  + "several can be open; the 5-second refresh keeps them open and shows the new price; Close and a second click shut it; Trades opens "
+  + "that machine's and strategy's trades; a strategy with no detail (an older portal) is not clickable; texts from a machine are plain; "
+  + "on a phone the chip on the machine's card opens the same panel with a leg's figures stacked", async () => {
+  localStorage.clear();
+  const leg = (id, side, name, o) => ({ id, side, name, expiry: "22 Dec", qty: 65, entry: 133.05, entry_ts: NOW - 3600, ...o });
+  const velvet = (ltp) => ({ key: "K/1 ?", id: "VET_V1", name: "Velvet <i>", mtm: -4459, realised: -6146, unrealised: 1687, prices: true, asof: NOW - 2, whole: null,
+    open: [leg("LIVE:1", "SELL", "NIFTY 25550 CE", { ltp, stale: false, sl: 199.6, tp: 66.5, pnl: 1774.5,
+      bar: { pos: 0.2949, mark: 0.5, left: "target", right: "stop", text: "39.25 pts to target · 93.85 pts to stop" } }),
+    leg("LIVE:2", "BUY", "NIFTY 26200 CE", { entry: 3.95, ltp: 2.6, stale: true, sl: null, tp: null, pnl: -87.75, bar: null })],
+    closed: [leg("LIVE:3", "SELL", "NIFTY 25900 PE", { entry: 200.6, exit: 294.75, exit_ts: NOW - 3000, reason: "FLIP <b>", pnl: -6119.75 })] });
+  const tigris = { key: "K/1 ?", id: "TSG_V2", name: "Tigris 2", mtm: 1495, realised: 0, unrealised: 1495, prices: true, asof: NOW - 2,
+    whole: { stop: -7000, target: 7000, kind: "bank", pos: 0.3932, mark: 0.5, text: "₹5,505 to the bank · ₹8,495 above the stop" },
+    open: [leg("LIVE:7", "SELL", "NIFTY 25700 CE", { entry: 62.4, ltp: 55.1, stale: false, sl: null, tp: null, pnl: 949, bar: null })], closed: [] };
+  const mk = (ltp) => {
+    const ms = [{ ...heroMachine("K/1 ?", "Ravi", [[600, 500], [602, -2000]], -2964), booked: -6146,
+      strategies: [{ name: "Velvet <i>", id: "VET_V1", mtm: -4459, in_trade: true, closed_trades: 1, open_legs: 2, detail: velvet(ltp) },
+        { name: "Tigris 2", id: "TSG_V2", mtm: 1495, in_trade: true, closed_trades: 0, open_legs: 1, detail: tigris },
+        { name: "Old", id: "OLD_V1", mtm: 0, in_trade: false, closed_trades: 1, open_legs: 0, detail: null }] }];
+    const data = heroData({ mtm: -2964, realised: -6146, unrealised: 3182, booked: -6146 }, ms, fleetLine);
+    data.data.strategies = [{ name: "Velvet <i>", machines: 1, mtm: -4459 }, { name: "Tigris 2", machines: 1, mtm: 1495 }, { name: "Old", machines: 1, mtm: 0 }];
+    return data;
+  };
+  ROUTES = { data: mk(105.75), [IDX]: idxAnswer };
+  const p = fresh("/fleet");
+  await until(() => p.el.querySelector('[data-testid="fleet-matrix"]'), "the table");
+  const boxes = () => [...p.el.querySelectorAll('[data-testid="fleet-matrix"] [data-testid="fleet-x-box"]')];
+  const panels = () => [...p.el.querySelectorAll('[data-testid="fleet-x-panel"]')];
+  ok(boxes().length === 2 && panels().length === 0 && !p.el.querySelector('[data-testid="fleet-x-row"]'), `boxes ${boxes().length}, panels ${panels().length} before a click`);
+  ok(boxes()[0].getAttribute("aria-expanded") === "false" && norm(boxes()[0].textContent) === "−₹4,459●1 tr · 2 legs open", `box ${norm(boxes()[0].textContent)}`);
+  ok(p.el.textContent.includes("Click a strategy box for its legs"), "the legend does not say a box can be clicked");
+  click(boxes()[0]);
+  await until(() => panels().length === 1, "Velvet's panel");
+  const row = p.el.querySelector('[data-testid="fleet-x-row"]');
+  ok(row.previousElementSibling.getAttribute("data-testid") === "fleet-machine" && row.children.length === 1
+    && row.children[0].getAttribute("colspan") === "6", "the panel is not one cell across the table, under the machine's row");
+  const v = panels()[0], vt = norm(v.textContent);
+  ok(v.getAttribute("data-x") === "K/1 ?|VET_V1" && boxes()[0].getAttribute("aria-expanded") === "true" && boxes()[0].parentElement.style.outline.includes("2px"),
+    "the open box is not marked");
+  ok(vt.includes("Velvet <i>") && !v.querySelector("i i, b i") && vt.includes("MTM −₹4,459") && vt.includes("closed −₹6,146") && vt.includes("open +₹1,687")
+    && vt.includes("2 legs open · 1 closed today"), `header ${vt.slice(0, 120)}`);
+  const heads = [...v.querySelectorAll('[data-testid="fleet-x-open"] th')].map((x) => x.textContent);
+  ok(heads.join("|") === "OPEN LEGS|ENTERED|ENTRY|LTP|P&L|TARGET|STOP|TARGET ← PRICE → STOP", `leg columns ${heads.join("|")}`);
+  const legs = [...v.querySelectorAll('[data-testid="fleet-x-leg"]')].map((r) => [...r.children].map((c) => norm(c.textContent)));
+  ok(legs.length === 2 && legs[0][0] === "SELLNIFTY 25550 CE22 Dec · 65 qty" && legs[0][2] === "133.05" && legs[0][3] === "105.75" && legs[0][4] === "+₹1,774"
+    && legs[0][5] === "66.50" && legs[0][6] === "199.60" && legs[0][7] === "39.25 pts to target · 93.85 pts to stop"
+    && legs[1][0] === "BUYNIFTY 26200 CE22 Dec · 65 qty" && legs[1][3] === "2.60old" && legs[1][4] === "−₹88" && legs[1][5] === "—" && legs[1][6] === "—" && legs[1][7] === "",
+    `legs ${JSON.stringify(legs)}`);
+  const bars = [...v.querySelectorAll('[data-testid="fleet-x-bar"]')];
+  ok(bars.length === 1 && bars[0].getAttribute("data-pos") === "0.2949" && bars[0].children.length === 2, `bars ${bars.length}`);
+  const cl = norm(v.querySelector('[data-testid="fleet-x-closed"]').textContent);
+  ok(cl.startsWith("CLOSED TODAY") && cl.includes("NIFTY 25900 PE") && cl.includes("200.60 → 294.75") && cl.includes("FLIP <b>") && cl.includes("−₹6,120")
+    && !v.querySelector('[data-testid="fleet-x-closed"] b'), `closed ${cl}`);
+  ok(norm(v.querySelector('[data-testid="fleet-x-foot"]').textContent).startsWith("Prices as this machine reported them at "), "no line saying when the prices were reported");
+  click(boxes()[1]);
+  await until(() => panels().length === 2, "both panels");
+  const w = panels().find((x) => x.getAttribute("data-x") === "K/1 ?|TSG_V2");
+  const wt = norm(w.querySelector('[data-testid="fleet-x-whole"]').textContent);
+  ok(wt.includes("Whole strategy: bank at +₹7,000") && wt.includes("stop at −₹7,000") && wt.includes("₹5,505 to the bank · ₹8,495 above the stop")
+    && w.querySelector('[data-testid="fleet-x-whole"] [data-testid="fleet-x-bar"]').getAttribute("data-pos") === "0.3932", `whole ${wt}`);
+  ok([...w.querySelectorAll('[data-testid="fleet-x-open"] th')].length === 7 && !w.querySelector('[data-testid="fleet-x-closed"]'), "a strategy with no leg bars still has the bar column, or shows Closed today");
+  ROUTES = { data: mk(101.5), [IDX]: idxAnswer };
+  await until(() => panels().length === 2 && norm(panels().find((x) => x.getAttribute("data-x") === "K/1 ?|VET_V1").textContent).includes("101.50"), "the refreshed price in the open panel", 9000);
+  click(panels().find((x) => x.getAttribute("data-x") === "K/1 ?|TSG_V2").querySelector('[data-testid="fleet-x-close"]'));
+  await until(() => panels().length === 1 && panels()[0].getAttribute("data-x") === "K/1 ?|VET_V1", "Close shuts only its panel");
+  click(boxes()[0]);
+  await until(() => panels().length === 0 && !p.el.querySelector('[data-testid="fleet-x-row"]'), "a second click shuts the panel");
+  click(boxes()[0]);
+  await until(() => panels().length === 1, "the panel again");
+  click([...panels()[0].querySelectorAll("button")].find((b) => b.textContent.startsWith("Trades")));
+  await until(() => p.where() === "/fleet?v=trades&device=K%2F1+%3F&strategy=VET_V1", `address ${p.where()}`);
+  p.unmount();
+  const q = fresh("/fleet", 390);
+  await until(() => q.el.querySelector('[data-testid="fleet-machine"] [data-testid="fleet-x-box"]'), "the phone's machine card");
+  const chips = [...q.el.querySelectorAll('[data-testid="fleet-machine"] [data-testid="fleet-x-box"]')];
+  ok(chips.length === 2 && !q.el.querySelector('[data-testid="fleet-x-panel"]'), `phone chips ${chips.length}`);
+  click(chips[0]);
+  await until(() => q.el.querySelector('[data-testid="fleet-machine"] [data-testid="fleet-x-panel"]'), "the phone's panel under the card");
+  const qp = q.el.querySelector('[data-testid="fleet-x-panel"]'), ql = norm(qp.querySelector('[data-testid="fleet-x-leg"]').textContent);
+  ok(!qp.querySelector("table") && ql.includes("NIFTY 25550 CE") && ql.includes("Entered ") && ql.includes("Entry 133.05") && ql.includes("LTP 101.50")
+    && ql.includes("Target 66.50") && ql.includes("Stop 199.60") && ql.includes("39.25 pts to target"), `phone leg ${ql}`);
+  ok(!norm(qp.querySelectorAll('[data-testid="fleet-x-leg"]')[1].textContent).includes("Target"), "a leg with no target shows an empty Target on a phone");
+  q.unmount();
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

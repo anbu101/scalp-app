@@ -99,7 +99,8 @@ def _kite(b: Any) -> Optional[Dict[str, Any]]:
 
 
 def facts(user: Dict[str, Any], devs, snaps, unacked, now: float, today: str, attention=(), series=None, feed=(),
-          min_version: Optional[str] = None) -> Dict[str, Any]:
+          min_version: Optional[str] = None,
+          legs=None) -> Dict[str, Any]:   # ── FLEET_STRAT_DETAIL_20261221 ── today's legs by machine (store.fleet_legs)
     series = series or {}
     labels = {d["key"]: d["label"] for d in devs}
     total_mtm = total_booked = total_risk = 0.0
@@ -134,7 +135,12 @@ def facts(user: Dict[str, Any], devs, snaps, unacked, now: float, today: str, at
             ol = int(r.get("open_legs") or 0)
             strats.append({"name": name, "mtm": _num(r.get("gross") or 0), "open_legs": ol,
                            "closed_trades": int(r.get("closed_trades") or 0),
-                           "in_trade": bool(ol or r.get("state") == "OPEN")})
+                           "in_trade": bool(ol or r.get("state") == "OPEN"),
+                           # ── FLEET_STRAT_DETAIL_20261221 ── (TD-311) what the box opens to: pages.strategy_detail, the
+                           # website's own reading (legs, marks, stops, targets, the bars), as data
+                           "id": str(r.get("id") or "") or None,
+                           "detail": pages.strategy_detail(d["key"], s, r, legs.get(d["key"]) or [])
+                           if legs is not None and r.get("id") else None})
             strat_machines[name] = strat_machines.get(name, 0) + 1
             strat_tot[name] = strat_tot.get(name, 0.0) + float(r.get("gross") or 0)
         n_un = int(unacked.get(d["key"], 0))

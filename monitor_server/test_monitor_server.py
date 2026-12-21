@@ -1118,7 +1118,8 @@ check("TC-MONSRV-0086 machines × strategies: a column per strategy traded today
       "profit/loss shade with ● while in a trade and its trades; a Fleet row per strategy; machines with a problem "
       "first; on a phone the same as machine rows with strategy chips",
       "<th>Icarus</th>" in fp and "<th>Velvet</th>" in fp and "<th>Timberwolf</th>" not in fp
-      and '<td class="h-p3">+₹3,100 <span class="live-dot">●</span>' in fp and '<td class="h-n1">−₹600<small>1 tr</small>' in fp
+      and re.search(r'<td class="h-p3">(<a class="cx" data-live-nav href="[^"]*" title="[^"]*">)?\+₹3,100 <span class="live-dot">●</span>', fp)   # FLEET_STRAT_DETAIL_20261221: the box is a link when the row has a strategy id
+      and re.search(r'<td class="h-n1">(<a class="cx" data-live-nav href="[^"]*" title="[^"]*">)?−₹600<small>1 tr</small>', fp)
       and "mach.</small>" in fp and 'class="mlist"' in fp and 'class="mrow"' in fp
       and mx.index("Bravo") < mx.index("Alpha"), fp[fp.find('class="mx"'):fp.find('class="mx"') + 300])
 
@@ -2266,9 +2267,9 @@ check("TC-MONSRV-0186 the chart's choices come from the page address (m = a mach
       "index lines, 'none' for none; anything else ignored), so the live refresh, which asks for the same address, "
       "keeps them; the index line is read from what the machines sent today; the top writes no inline script or style "
       "(the site's CSP allows neither)",
-      pages.hero_picks(None, None, h_devs) == {"m": [], "ix": ["NIFTY"]}
-      and pages.hero_picks(["K-2", "NOPE", "K-2", "K-3"], "none", h_devs) == {"m": ["K-2", "K-3"], "ix": []}
-      and pages.hero_picks([], " banknifty ,x,NIFTY", h_devs) == {"m": [], "ix": ["NIFTY", "BANKNIFTY"]}
+      pages.hero_picks(None, None, h_devs) == {"m": [], "ix": ["NIFTY"], "x": []}
+      and pages.hero_picks(["K-2", "NOPE", "K-2", "K-3"], "none", h_devs) == {"m": ["K-2", "K-3"], "ix": [], "x": []}
+      and pages.hero_picks([], " banknifty ,x,NIFTY", h_devs) == {"m": [], "ix": ["NIFTY", "BANKNIFTY"], "x": []}
       and pages.hero_picks([], "", h_devs)["ix"] == []
       and 'data-index="NIFTY" aria-pressed="true"' in r186[""] and 'data-overlay="NIFTY"' in r186[""]
       and 'data-index="NIFTY" aria-pressed="false"' in r186["?ix=none"] and "data-overlay" not in r186["?ix=none"]
@@ -2313,6 +2314,166 @@ check("TC-MONSRV-0188 the machines table has no Today column (the last column is
       and "ks=kept();m.innerHTML=t;" in pages.APP_JS and "rekeep(ks);" in pages.APP_JS
       and "[data-keep-scroll]" in pages.APP_JS,
       (_heads, [len(re.findall(r"<t[dh][ >]", r)) for r in _rows]))
+# ── FLEET_STRAT_DETAIL_20261221 ── (TD-311) a strategy's box opens its legs under the machine's row
+_xt = lambda h, m: int(_dt(2027, 1, 15, h, m, tzinfo=store.IST).timestamp())   # noqa: E731
+_xl = lambda i, sid, sym, short, qty, entry, t, **k: dict(   # noqa: E731
+    {"id": f"LIVE:{i}", "strategy_id": sid, "symbol": sym, "short": short, "qty": qty, "entry": entry, "entry_ts": t, "open": True}, **k)
+x_legs = [_xl(1, "VET_V1", "NIFTY26D2225550CE", True, 65, 133.05, _xt(9, 20), sl=199.6, tp=66.5),
+          _xl(2, "VET_V1", "NIFTY26D2226200CE", False, 65, 3.95, _xt(9, 20)),
+          _xl(3, "VET_V1", "NIFTY26D2225900PE", True, 65, 200.6, _xt(9, 16), open=False, exit=294.75, exit_ts=_xt(9, 20), reason="FLIP <b>", gross=-6119.75),
+          _xl(4, "IC_V4", "BANKNIFTY26DEC63200PE", True, 30, 100.0, _xt(9, 18), sl=200.0),
+          _xl(5, "IC_V4", "NIFTY26O1325000CE", False, 30, 50.0, _xt(9, 18), tp=80.0),
+          _xl(6, "IC_V4", "ODD SYMBOL", False, 30, 50.0, _xt(9, 19), sl=40.0, tp=80.0),
+          _xl(7, "TSG_V2", "NIFTY26D2225700CE", True, 130, 62.4, _xt(9, 16)),
+          _xl(8, "OTHER", "NIFTY26D2225700CE", True, 130, 62.4, _xt(9, 16)),
+          _xl(9, "TMA_V2", "NIFTY26D2225450CE", False, 65, 165.7, _xt(10, 21), open=False, exit=145.65, exit_ts=_xt(10, 31), reason="SL", gross=-1303.25)]
+x_rows = [{"id": "VET_V1", "codename": "Velvet", "gross": -4459.0, "realised": -6146.0, "unrealised": 1687.0, "open_legs": 2, "closed_trades": 2, "state": "OPEN"},
+          {"id": "IC_V4", "codename": "Icefield", "gross": 500.0, "realised": 0.0, "unrealised": 500.0, "open_legs": 3, "closed_trades": 0, "state": "OPEN"},
+          {"id": "TSG_V2", "codename": "Tigris 2", "gross": 1495.0, "realised": 0.0, "unrealised": 1495.0, "open_legs": 1, "closed_trades": 0,
+           "state": "OPEN", "stop": -7000.0, "target": {"kind": "bank", "at": 7000.0}},
+          {"id": "TMA_V2", "codename": "Timberwolf", "gross": -1303.0, "realised": -1303.0, "unrealised": 0.0, "open_legs": 0, "closed_trades": 1, "state": "CLOSED"}]
+x_marks = {"LIVE:1": [105.75, 0], "LIVE:2": [2.6, 1], "LIVE:4": [150.0, 0], "LIVE:5": [65.0, 0], "LIVE:6": [39.0, 0], "LIVE:7": [55.1, 0]}
+x_snap = {"day": _hday, "ts": _hnow - 2, "market_open": 1,
+          "data": {"totals": {"gross": -3767.0, "realised": -7449.0, "unrealised": 3682.0, "open_legs": 6}, "rows": x_rows, "marks": x_marks}}
+xd = {r["id"]: pages.strategy_detail("K-2", x_snap, r, x_legs) for r in x_rows}
+xd_old = pages.strategy_detail("K-2", {"ts": _hnow, "data": {"rows": x_rows}}, x_rows[0], x_legs)
+_xo = lambda sid, i: xd[sid]["open"][i]   # noqa: E731
+_wb = lambda **k: pages._whole_bar(dict({"gross": 1495.0}, **k))   # noqa: E731
+check("TC-MONSRV-0189 a strategy's detail is read from the machine's own report: each OPEN leg with BUY / SELL, the strike "
+      "and expiry read from the symbol (weekly and monthly; an unknown symbol as it is), quantity, entry, the "
+      "machine's latest mark (flagged when old), P&L from that mark, its stop and target, and where the price stands "
+      "between them (0 = the target, 1 = the stop, also for a bought leg; from the entry when it has a stop only; "
+      "clipped at the ends; no bar without a level or a price); today's closed legs with exit, reason and P&L; a leg of "
+      "another strategy is not shown. A report without marks (an older app) gives legs with no price",
+      (_xo("VET_V1", 0)["side"], _xo("VET_V1", 0)["name"], _xo("VET_V1", 0)["expiry"], _xo("VET_V1", 0)["qty"]) == ("SELL", "NIFTY 25550 CE", "22 Dec", 65)
+      and (_xo("VET_V1", 0)["ltp"], _xo("VET_V1", 0)["pnl"], _xo("VET_V1", 0)["sl"], _xo("VET_V1", 0)["tp"]) == (105.75, 1774.5, 199.6, 66.5)
+      and _xo("VET_V1", 0)["bar"] == {"pos": 0.2949, "mark": 0.5, "left": "target", "right": "stop", "text": "39.25 pts to target · 93.85 pts to stop"}
+      and (_xo("VET_V1", 1)["side"], _xo("VET_V1", 1)["stale"], _xo("VET_V1", 1)["pnl"], _xo("VET_V1", 1)["bar"]) == ("BUY", True, -87.75, None)
+      and [(v["name"], v["exit"], v["reason"], v["pnl"]) for v in xd["VET_V1"]["closed"]] == [("NIFTY 25900 PE", 294.75, "FLIP <b>", -6119.75)]
+      and (_xo("IC_V4", 0)["name"], _xo("IC_V4", 0)["expiry"]) == ("BANKNIFTY 63200 PE", "Dec")
+      and _xo("IC_V4", 0)["bar"] == {"pos": 0.5, "mark": None, "left": "entry", "right": "stop", "text": "50.00 pts to stop"}
+      and (_xo("IC_V4", 1)["name"], _xo("IC_V4", 1)["expiry"]) == ("NIFTY 25000 CE", "13 Oct")
+      and _xo("IC_V4", 1)["bar"] == {"pos": 0.5, "mark": None, "left": "target", "right": "entry", "text": "15.00 pts to target"}
+      and (_xo("IC_V4", 2)["name"], _xo("IC_V4", 2)["expiry"]) == ("ODD SYMBOL", "")
+      and (_xo("IC_V4", 2)["bar"]["pos"], _xo("IC_V4", 2)["bar"]["text"]) == (1.0, "at or past the stop")
+      and len(xd["TSG_V2"]["open"]) == 1 and xd["TMA_V2"]["open"] == [] and xd["TMA_V2"]["whole"] is None
+      and xd["VET_V1"]["prices"] is True and xd["VET_V1"]["asof"] == _hnow - 2
+      and xd_old["prices"] is False and [(v["ltp"], v["pnl"], v["bar"]) for v in xd_old["open"]] == [(None, None, None)] * 2
+      and pages._leg_bar(100.0, 10.0, 200.0, 50.0)["pos"] == 0.0 and pages._leg_bar(100.0, None, 200.0, 50.0) is None,
+      (xd["VET_V1"], xd["IC_V4"]["open"]))
+check("TC-MONSRV-0190 a strategy that exits on its whole MTM gets one bar for the strategy: today's MTM between the level it "
+      "books at (the app's `target`, a bank or a target) and its stop, with the rupees left to each; with a stop only, "
+      "from ₹0 to the stop; none for a strategy with neither, or with no open leg",
+      xd["TSG_V2"]["whole"] == {"stop": -7000.0, "target": 7000.0, "kind": "bank", "pos": 0.3932, "mark": 0.5,
+                                "text": "₹5,505 to the bank · ₹8,495 above the stop"}
+      and _wb(stop=-7000.0) == {"stop": -7000.0, "target": None, "kind": "target", "pos": 0.0, "mark": None, "text": "₹8,495 above the stop"}
+      and _wb(stop=-7000.0, gross=-3500.0)["pos"] == 0.5
+      and _wb(stop=-7000.0, target={"kind": "target", "at": 1000.0})["text"] == "at or past the target"
+      and _wb(stop=-7000.0, gross=-7100.0, target={"kind": "bank", "at": 7000.0})["text"] == "at or past the stop"
+      and _wb() is None and _wb(stop=None, target={"kind": "bank", "at": "x"}) is None and xd["VET_V1"]["whole"] is None,
+      (xd["TSG_V2"]["whole"], _wb(stop=-7000.0)))
+x_devs = [_hdev("K/1 ?", "Ravi <b>"), _hdev("K-2", "Anbu")]
+xp = lambda x, legs=True: pages.fleet_page(   # noqa: E731
+    U, x_devs, {"K-2": x_snap}, {}, _hnow, _hday, "Telegram", series={}, indices=h_ix,
+    picks=pages.hero_picks(["K-2"], "NIFTY,BANKNIFTY", x_devs, x), legs={"K-2": x_legs} if legs else None)
+x0, x1 = xp([]), xp(["K-2|VET_V1", "K-2|TSG_V2", "K-2|TMA_V2"])
+_xmx = lambda h: h[h.index('<div class="mx">'):h.index('<div class="legend">')]   # noqa: E731
+_xml = lambda h: h[h.index('<div class="mlist">'):h.index("LIVE FEED")]   # noqa: E731
+_xa = lambda h, name: re.search(r'<td class="([^"]*)"><a class="cx" data-live-nav href="([^"]*)" title="(\w+) %s&#39;s legs">' % name, h).groups()   # noqa: E731
+_xpan = re.findall(r'<div class="xd" data-x="([^"]*)">', _xmx(x1))
+_xrow = re.search(r'<tr class="xp"><td colspan="(\d+)">', _xmx(x1))
+_xv = x1[x1.index('<div class="xd" data-x="K-2|VET_V1">'):]
+_xv = _xv[:_xv.index('<div class="xd"', 10)] if '<div class="xd"' in _xv[10:] else _xv
+check("TC-MONSRV-0191 on the Fleet page a strategy's box is a link that opens its legs under that machine's row (and under "
+      "its card on a phone), in the table's column order, several at once; the open box is marked and its link closes "
+      "it; the open boxes are in the page address (x), which the chart's chips keep and which keeps the chart's choices; "
+      "the panel shows the header figures, a Trades link for that machine and strategy, Close, the open legs table "
+      "with a distance bar, the whole-strategy bar, Closed today, and when the prices were reported; a strategy with "
+      "closed legs only opens to Closed today alone; text from the machine is escaped; no inline style or script",
+      'class="xd"' not in x0 and 'class="xp"' not in x0
+      and _xa(x0, "Velvet")[1:] == ("/?m=K-2&amp;ix=NIFTY%2CBANKNIFTY&amp;x=K-2%7CVET_V1", "Show")
+      and "sel" not in _xa(x0, "Velvet")[0].split()
+      and _xa(x1, "Velvet")[1:] == ("/?m=K-2&amp;ix=NIFTY%2CBANKNIFTY&amp;x=K-2%7CTSG_V2&amp;x=K-2%7CTMA_V2", "Close")
+      and "sel" in _xa(x1, "Velvet")[0].split()
+      and _xpan == ["K-2|TSG_V2", "K-2|TMA_V2", "K-2|VET_V1"] and _xrow.group(1) == str(len(re.findall(r"<th[ >]", _xmx(x1)[:_xmx(x1).index("</tr>")])))
+      and re.findall(r'<div class="xd" data-x="([^"]*)">', _xml(x1)) == _xpan
+      and '<a class="cx h-n3 sel" data-live-nav href=' in _xml(x1).replace("h-n4", "h-n3").replace("h-n2", "h-n3").replace("h-n1", "h-n3")
+      and 'data-index="BANKNIFTY" aria-pressed="true" href="/?m=K-2&amp;x=K-2%7CVET_V1&amp;x=K-2%7CTSG_V2&amp;x=K-2%7CTMA_V2"' in x1
+      and '<b class="n">Velvet</b>' in _xv and '<a href="/trades?device=K-2&strategy=VET_V1">Trades →</a>' in _xv.replace("&amp;", "&")
+      and ">Close ✕</a>" in _xv and "2 legs open · 1 closed today" in _xv
+      and "<th>OPEN LEGS</th><th>ENTERED</th><th>ENTRY</th><th>LTP</th><th>P&amp;L</th><th>TARGET</th><th>STOP</th><th class=\"w\">TARGET ← PRICE → STOP</th>" in _xv
+      and '<span class="sd s">SELL</span><b>NIFTY 25550 CE</b><small>22 Dec · 65 qty</small>' in _xv
+      and '<td data-l="LTP"><b>105.75</b></td>' in _xv and '<td data-l="LTP"><b>2.60</b><small>old</small></td>' in _xv
+      and '<td data-l="Target">66.50</td><td data-l="Stop">199.60</td>' in _xv and '<td data-l="Target" class=na>—</td>' in _xv
+      and '<rect class="xb-p" x="57.5" y="0" width="3" height="14"/>' in _xv and "39.25 pts to target · 93.85 pts to stop" in _xv
+      and "<h5>CLOSED TODAY</h5>" in _xv and "FLIP &lt;b&gt;" in _xv and "FLIP <b>" not in _xv
+      and "Prices as this machine reported them at 10:59:58" in _xv
+      and "Whole strategy: bank at" in x1 and "₹5,505 to the bank · ₹8,495 above the stop" in x1
+      and all(" style=" not in h and "<script" not in h for h in (_xmx(x1), _xml(x1)))
+      and "Click a strategy box for its legs" in x0 and "Click a machine for its positions" not in x0,
+      (_xpan, _xa(x0, "Velvet"), _xa(x1, "Velvet"), _xrow and _xrow.group(1), _xv[:1500]))
+_xtma = x1[x1.index('<div class="xd" data-x="K-2|TMA_V2">'):]
+_xtma = _xtma[:_xtma.index('<div class="xd"', 10)]
+x_noprice = pages.fleet_page(U, x_devs, {"K-2": {"day": _hday, "ts": _hnow, "market_open": 1, "data": {"totals": x_snap["data"]["totals"], "rows": x_rows}}},
+                             {}, _hnow, _hday, "Telegram", series={}, indices=h_ix, picks=pages.hero_picks([], None, x_devs, ["K-2|VET_V1"]),
+                             legs={"K-2": x_legs})
+check("TC-MONSRV-0192 the open boxes in the address are checked: a machine not in the fleet, a strategy id that is not an id, "
+      "a repeat or more than twelve are dropped; a machine key with odd characters works; a box of a strategy the "
+      "machine no longer reports opens nothing; a strategy with no legs of today says so, one with closed legs only "
+      "opens to Closed today alone; a machine on an older app "
+      "(no marks) shows its legs with — for the price and says the app needs updating",
+      pages.x_picks(["K-2|VET_V1", "NOPE|VET_V1", "K-2|bad id", "K-2|VET_V1", "K-2", "|X", "K/1 ?|IC_V4"], x_devs) == ["K-2|VET_V1", "K/1 ?|IC_V4"]
+      and len(pages.x_picks([f"K-2|S{i}" for i in range(30)], x_devs)) == 12
+      and pages.hero_picks(None, None, x_devs)["x"] == []
+      and 'class="xd"' not in xp(["K-2|GONE_V9", "K/1 ?|VET_V1"])
+      and "No legs of today reported for this strategy yet." in xp(["K-2|TMA_V2"], legs=False)
+      and "<th>OPEN LEGS</th>" not in _xtma and "Whole strategy" not in _xtma and "<h5>CLOSED TODAY</h5>" in _xtma
+      and "10:21 → 10:31" in _xtma and "165.70 → 145.65" in _xtma and "1 closed today" in _xtma and "Prices as" not in _xtma
+      and '<td data-l="LTP"><b>—</b></td>' in x_noprice and "does not send live prices, stops and targets yet" in x_noprice
+      and "Prices as this machine reported" not in x_noprice and "TARGET ← PRICE → STOP" not in x_noprice,
+      (pages.x_picks(["K-2|VET_V1", "NOPE|VET_V1", "K-2|bad id", "K/1 ?|IC_V4"], x_devs), _xtma[:600]))
+# the store and the route: today's legs by machine, and the page the server sends for an address with x
+_xk = _keys[0]
+_xnow = time.time()
+_xday = pages.now_ist_day(_xnow)
+_xts = int(_xnow) - 600
+_xs = lambda legs, **k: dict({"day": _xday, "market_open": True, "totals": {"gross": 10.0, "realised": 0.0, "unrealised": 10.0, "open_legs": 1},   # noqa: E731
+                             "rows": [{"id": "VET_V1", "codename": "Velvet", "gross": 10.0, "realised": 0.0, "unrealised": 10.0,
+                                       "open_legs": 1, "closed_trades": 1, "state": "OPEN"}], "legs": legs}, **k)
+store.store_snapshot(_xk, _xs([_xl("gone", "VET_V1", "NIFTY26D2225000CE", True, 65, 10.0, _xts),
+                               _xl("old", "VET_V1", "NIFTY26D2225100CE", True, 65, 10.0, _xts - 5 * 86400, open=False, exit=5.0, exit_ts=_xts - 5 * 86400 + 60)]),
+                     _xnow - 400)
+store.store_snapshot(_xk, _xs([_xl("a", "VET_V1", "NIFTY26D2225550CE", True, 65, 133.05, _xts, sl=199.6, tp=66.5),
+                               _xl("b", "VET_V1", "NIFTY26D2225900PE", True, 65, 200.6, _xts - 300, open=False, exit=294.75, exit_ts=_xts, reason="FLIP", gross=-6119.75)],
+                              marks={"LIVE:a": [105.75, 0]}), _xnow - 4)
+store.store_snapshot(_xk, {k: v for k, v in _xs(None, marks={"LIVE:a": [104.0, 0]}, legs_same=True).items() if k != "legs"}, _xnow - 1)
+_fl = store.fleet_legs(_xday)
+_xq = "?x=" + httpx.QueryParams({"x": _xk + "|VET_V1"})["x"].replace("|", "%7C")
+r_x = admin.get("/", params=[("x", _xk + "|VET_V1"), ("x", "NOPE|VET_V1")])
+r_xp = admin.get("/", params=[("x", _xk + "|VET_V1")], headers={"X-Partial": "1"})
+r_x0 = admin.get("/")
+check("TC-MONSRV-0193 the portal reads today's legs by machine for the open boxes: a leg closed today and each leg still open "
+      "in the machine's latest leg list, in the order entered; an open leg the machine stopped sending and a leg "
+      "closed on another day are left out. The Fleet page the server sends for an address with x holds that panel, "
+      "with the price from the machine's latest report (marks arrive every tick, also when the leg list does not), "
+      "and so does the part the live refresh fetches; without x there is no panel",
+      [lg["id"] for lg in _fl.get(_xk, [])] == ["LIVE:b", "LIVE:a"]
+      and r_x.status_code == 200 and r_x.text.count('<div class="xd" data-x=') == 2 and "NOPE" not in r_x.text
+      and '<td data-l="LTP"><b>104.00</b></td>' in r_x.text and "NIFTY 25550 CE" in r_x.text and "FLIP" in r_x.text
+      and "NIFTY 25000 CE" not in r_x.text and "NIFTY 25100 CE" not in r_x.text
+      and '<td data-l="LTP"><b>104.00</b></td>' in r_xp.text and "<html" not in r_xp.text
+      and 'class="xd"' not in r_x0.text and 'data-live-nav href="/?x=' in r_x0.text,
+      ([lg["id"] for lg in _fl.get(_xk, [])], r_x.status_code, r_x.text.count('class="xd"')))
+check("TC-MONSRV-0194 a click on a strategy box or its Close swaps the page in place (the address is replaced and the live "
+      "refresh fetches it at once, so the page keeps its place); a click with a modifier key, or with no history "
+      "support, follows the link as usual; the panel's styles are in the stylesheet, the phone layout stacks a leg's "
+      "figures under its name",
+      "a[data-live-nav]" in pages.APP_JS and "history.replaceState(null,'',a.getAttribute('href'))" in pages.APP_JS
+      and "ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey" in pages.APP_JS and "if(busy)again=true;else poll();" in pages.APP_JS
+      and "if(again){again=false;poll();}" in pages.APP_JS
+      and ".mx td.sel{outline:2px solid var(--fg)" in pages.CSS and ".mx tr.xp>td{" in pages.CSS and ".xb-p{fill:var(--fg)}" in pages.CSS
+      and ".mrow .xd .xt td[data-l]::before{content:attr(data-l) \" \"" in pages.CSS and ".mrow .xd .xt td.na{display:none}" in pages.CSS,
+      pages.APP_JS[-700:])
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
 sys.exit(1 if FAILS else 0)

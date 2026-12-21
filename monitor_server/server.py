@@ -382,7 +382,8 @@ def app_fleet_data(request: Request):
     today = pages.now_ist_day(now)
     return app_fleet.facts(u, store.devices(), store.snapshots(), store.unacked_counts(now - 7 * 86400), now, today,
                            attention=store.alerts(None, True, now - 7 * 86400, limit=50), series=store.mtm_series(today),
-                           feed=store.events(today, None, store.KNOWN_KINDS, limit=12), min_version=_min_version(now))
+                           feed=store.events(today, None, store.KNOWN_KINDS, limit=12), min_version=_min_version(now),
+                           legs=store.fleet_legs(today))   # ── FLEET_STRAT_DETAIL_20261221 ── a strategy box opens to its legs
 
 
 @app.post("/api/v1/app/logout")
@@ -497,13 +498,15 @@ def fleet(request: Request):
     attention = store.alerts(None, True, now - 7 * 86400, limit=50)   # ── FLEET_PORTAL_REDESIGN_20261127 ── unacked, newest first
     devs = store.devices()
     # ── FLEET_WEB_HERO_20261218 ── (TD-296) the chart's choices from the address; the index lines from the machines' reports
-    picks = pages.hero_picks(request.query_params.getlist("m"), request.query_params.get("ix"), devs)
+    picks = pages.hero_picks(request.query_params.getlist("m"), request.query_params.get("ix"), devs,
+                             request.query_params.getlist("x"))   # ── FLEET_STRAT_DETAIL_20261221 ── the open strategy boxes
     return pages.fleet_page(u, devs, store.snapshots(), store.unacked_counts(now - 7 * 86400),
                             now, today, relay.target_label(),
                             attention=attention, series=store.mtm_series(today),
                             feed=store.events(today, None, store.KNOWN_KINDS, limit=12), partial=_partial(request),
                             min_version=_min_version(now),   # ── FLEET_OUTDATED_WIDE_20261130 ──
-                            indices=store.index_series(today), picks=picks)
+                            indices=store.index_series(today), picks=picks,
+                            legs=store.fleet_legs(today) if picks["x"] else None)
 
 
 @app.get("/machine/{key}", response_class=HTMLResponse)   # ── FLEET_PORTAL_REDESIGN_20261127 ── one machine

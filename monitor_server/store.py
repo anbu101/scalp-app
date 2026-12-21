@@ -586,6 +586,28 @@ def legs(day_from: str, day_to: str, device_key: Any, strategy_id: Optional[str]
     return out
 
 
+def fleet_legs(day: str) -> Dict[str, List[Dict[str, Any]]]:
+    """── FLEET_STRAT_DETAIL_20261221 ── (TD-311) today's legs of every machine in the fleet, by machine, in the order
+    entered: a leg closed today, and each leg still open as of the machine's latest leg list (an open row the app
+    stopped sending is left out, as open_legs does). Each item is the leg as the app sent it."""
+    rows = _rows(f"SELECT device_key, is_open, data, updated_at FROM legs WHERE (day=? OR is_open=1) AND {IN_FLEET}"
+                 " ORDER BY COALESCE(entry_ts, 0), leg_id", (str(day),))
+    newest: Dict[str, float] = {}
+    for r in rows:
+        newest[r["device_key"]] = max(newest.get(r["device_key"], 0.0), float(r["updated_at"] or 0))
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for r in rows:
+        if r["is_open"] and float(r["updated_at"] or 0) < newest[r["device_key"]] - 180:
+            continue
+        try:
+            lg = json.loads(r["data"])
+        except Exception:
+            continue
+        if isinstance(lg, dict):
+            out.setdefault(r["device_key"], []).append(lg)
+    return out
+
+
 def open_legs(device_key: str) -> List[Dict[str, Any]]:
     """── FLEET_LIVE_5S_20261127 ── the machine's open legs as of its latest leg list: a row the app stopped
     sending (not refreshed within 3 min of the newest) is left out rather than shown as open forever."""

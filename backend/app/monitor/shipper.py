@@ -114,7 +114,8 @@ def _legs_hash(legs: Any) -> Optional[str]:
     import hashlib
     import json
     key = [(lg.get("id"), bool(lg.get("open")), lg.get("qty"), lg.get("entry"), lg.get("exit"), lg.get("entry_ts"),
-            lg.get("exit_ts"), lg.get("reason"), None if lg.get("open") else lg.get("net"))
+            lg.get("exit_ts"), lg.get("reason"), None if lg.get("open") else lg.get("net"),
+            lg.get("sl"), lg.get("tp"))   # ── FLEET_STRAT_DETAIL_20261221 ── a moved stop or target resends the list
            for lg in legs if isinstance(lg, dict)]
     return hashlib.sha1(json.dumps(key, default=str).encode()).hexdigest()
 

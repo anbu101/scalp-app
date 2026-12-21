@@ -351,7 +351,10 @@ function poll(){if(!m||busy||document.hidden||typing())return;busy=true;
 fetch(purl(),{headers:{'X-Partial':'1'},credentials:'same-origin',cache:'no-store'}).then(function(r){
 if(r.redirected||r.url.indexOf('/login')>=0){location.href='/login';return null;}if(!r.ok)throw new Error(r.status);return r.text();
 }).then(function(t){if(t===null)return;if(t!==m.getAttribute('data-h')){var op=opened(),ks=kept();m.innerHTML=t;m.setAttribute('data-h',t);reopen(op);rekeep(ks);badge();tails();conds();}
-last=Date.now();fails=0;}).catch(function(){fails++;}).then(function(){busy=false;tick();});}
+last=Date.now();fails=0;}).catch(function(){fails++;}).then(function(){busy=false;tick();if(again){again=false;poll();}});}
+var again=false;document.addEventListener('click',function(ev){var a=ev.target&&ev.target.closest?ev.target.closest('a[data-live-nav]'):null;
+if(!a||!m||!m.contains(a)||ev.defaultPrevented||ev.button||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||!window.history||!history.replaceState)return;
+ev.preventDefault();history.replaceState(null,'',a.getAttribute('href'));if(busy)again=true;else poll();});/* FLEET_STRAT_DETAIL_20261221: open / close a strategy box without leaving the place on the page */
 if(m){var pu=purl();if(pu!==location.pathname+location.search)history.replaceState(null,'',pu);tails();conds();document.addEventListener('input',conds);document.addEventListener('change',conds);setInterval(poll,%d);setInterval(tick,1000);document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});}
 })();""" % LIVE_POLL_MS
 
@@ -396,6 +399,43 @@ background:var(--panel2);color:var(--fg);font-size:12.5px;white-space:nowrap}
 .ws .v{font-size:17px;font-weight:750;white-space:nowrap;font-variant-numeric:tabular-nums}.ws .s{color:var(--dim);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 @media (max-width:700px){.wh{padding:12px}.wh-big{font-size:40px;letter-spacing:-1px}.wh-c.wide{display:none}.wh-c.nar{display:block}
 .wh-row .wh-ticks{margin-left:0}.ws{flex:1 1 40%}}
+/* ── FLEET_STRAT_DETAIL_20261221 ── (TD-311) a strategy's box opens its legs under the machine's row */
+.mx td a.cx{display:block;color:inherit;text-decoration:none;margin:-7px -9px;padding:7px 9px;border-radius:9px}
+.mx td.sel{outline:2px solid var(--fg);outline-offset:-1px;position:relative}
+.mx td.sel::after{content:"";position:absolute;left:50%;bottom:-9px;margin-left:-7px;border:7px solid transparent;border-top-color:var(--fg);border-bottom:0}
+.mx tr.xp>td{padding:4px 0 2px;text-align:left;white-space:normal;border-radius:0}
+.xd{background:var(--panel2);border:1px solid var(--line2);border-radius:10px;padding:12px 14px 10px;margin:4px 0 6px;text-align:left;white-space:normal}
+.xh{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap;margin-bottom:8px}
+.xh b.n{font-size:15px;font-weight:700;color:var(--fg)}
+.xh .f{font-size:12.5px;color:var(--dim)}.xh .f b{font-weight:650;font-size:13.5px;color:var(--fg)}
+.xh .r{margin-left:auto;display:flex;gap:14px;font-size:12px}.xh .r a{color:var(--dim)}
+.xs{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;font-size:12.5px;color:var(--mut);margin:0 0 10px;padding:8px 10px;background:rgba(255,255,255,.04);border-radius:8px}
+.xs .xb{flex:1 1 160px;min-width:120px}
+.xb{display:block;width:100%;height:14px}
+.xb-g{fill:rgba(57,255,140,.5)}.xb-m{fill:rgba(255,255,255,.16)}.xb-r{fill:rgba(255,77,109,.6)}.xb-p{fill:var(--fg)}.xb-e{fill:var(--dim)}
+.xd .xt{border-collapse:collapse;border-spacing:0;width:100%}
+.xd .xt th{font-size:11px;color:var(--dim);font-weight:500;padding:3px 8px;text-align:right;letter-spacing:.03em;white-space:nowrap}
+.xd .xt td{padding:7px 8px;border-radius:0;border-top:1px solid var(--line);font-size:13.5px;font-weight:400;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--fg)}
+.xd .xt td.pos{color:var(--up)}.xd .xt td.neg{color:var(--dn)}
+.xd .xt th:first-child,.xd .xt td:first-child{text-align:left;padding-left:2px}
+.xd .xt td small{display:inline;margin-left:6px;font-size:11px;color:var(--dim);font-weight:400}
+.xd .xt th.w,.xd .xt td.w{width:30%;padding-left:18px;text-align:left}.xd .xt td.w small{display:block;margin:2px 0 0}
+.sd{font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 5px;margin-right:7px}
+.sd.s{background:rgba(255,77,109,.2);color:var(--dn)}.sd.b{background:rgba(57,255,140,.16);color:var(--up)}
+.xc{margin-top:10px}.xc h5{margin:0 0 2px;font-size:11px;font-weight:500;letter-spacing:.06em;color:var(--dim)}
+.xd .xc .xt td{font-size:12.5px;color:var(--mut);padding:5px 8px}.xd .xc .xt td:first-child{padding-left:2px}
+.xf{font-size:11px;color:var(--faint);margin:8px 0 0}
+.mrow .cells a.cx{color:inherit;text-decoration:none;border-radius:8px;padding:4px 8px;font-size:12px;font-variant-numeric:tabular-nums}
+.mrow .cells a.cx.sel{outline:2px solid var(--fg);outline-offset:-1px}
+.mrow .xd{margin:10px 0 0;padding:10px 10px 8px}
+.mrow .xd .xt,.mrow .xd .xt tbody,.mrow .xd .xt tr{display:block}
+.mrow .xd .xt tr:first-child:not(:only-child){display:none}
+.mrow .xd .xc .xt tr:first-child{display:block}
+.mrow .xd .xt tr{border-top:1px solid var(--line);padding:6px 0}
+.mrow .xd .xt td{display:inline-block;border:0;padding:1px 12px 1px 0;font-size:13px;text-align:left}
+.mrow .xd .xt td:first-child,.mrow .xd .xt td.w{display:block;width:auto;padding:0 0 2px}
+.mrow .xd .xt td.na{display:none}
+.mrow .xd .xt td[data-l]::before{content:attr(data-l) " ";color:var(--dim);font-size:11px}
 @media (max-width:1100px){.side.fl{grid-template-columns:1fr}.side.fl>.box>.feed{contain:none;max-height:480px}}
 """
 CSS += sounds.WEB_CSS       # ── FLEET_SOUNDS_20261217 ── (TD-265) the ♪ button, its panel and what it played
@@ -626,7 +666,8 @@ def _hm_min(m: int) -> str:
     return f"{int(m) // 60:02d}:{int(m) % 60:02d}"
 
 
-def hero_picks(m_values: Optional[Iterable[str]], ix_value: Optional[str], devs) -> Dict[str, List[str]]:
+def hero_picks(m_values: Optional[Iterable[str]], ix_value: Optional[str], devs,
+               x_values: Optional[Iterable[str]] = None) -> Dict[str, List[str]]:   # ── FLEET_STRAT_DETAIL_20261221 ── x: the open strategy boxes
     """What the chart shows, from the page address: m = a machine's own line (repeatable; only a machine in the fleet
     counts), ix = the index lines, comma-separated ("none" = no index line). Nothing given = no machine and NIFTY,
     as the app starts."""
@@ -640,13 +681,14 @@ def hero_picks(m_values: Optional[Iterable[str]], ix_value: Optional[str], devs)
     else:
         want = {p.strip().upper() for p in str(ix_value).split(",")}
         ix = [x for x in INDEX_COLOR if x in want]
-    return {"m": m[:20], "ix": ix}
+    return {"m": m[:20], "ix": ix, "x": x_picks(x_values, devs)}
 
 
-def _picks_href(m: List[str], ix: List[str]) -> str:
+def _picks_href(m: List[str], ix: List[str], x: Iterable[str] = ()) -> str:
     q = [("m", k) for k in m]
     if ix != ["NIFTY"]:
         q.append(("ix", ",".join(ix) or "none"))
+    q += [("x", v) for v in x]   # ── FLEET_STRAT_DETAIL_20261221 ── a chart choice keeps the open strategy boxes, and the other way round
     return "/?" + urlencode(q) if q else "/"
 
 
@@ -797,7 +839,7 @@ def hero_html(devs, series, indices, picks, now: float, mtm: float, real: Option
         on = name in picks["ix"]
         pct = (ltp - prev) / prev * 100
         ticks.append(f'<a class="wh-t{" on" if on else ""}" data-index="{name}" aria-pressed="{"true" if on else "false"}" '
-                     f'href="{e(_picks_href(picks["m"], _toggled(picks["ix"], name, list(INDEX_COLOR))))}" '
+                     f'href="{e(_picks_href(picks["m"], _toggled(picks["ix"], name, list(INDEX_COLOR)), picks.get("x") or []))}" '
                      f'title="{"Take" if on else "Put"} {name} {"off" if on else "on"} the chart">{_swatch(INDEX_COLOR[name], True)}'
                      f'<b>{name}</b><span class="n">{_px(ltp)}</span><span class="n {"pos" if pct >= 0 else "neg"}">{_pct(pct)}</span></a>')
     chips = ""
@@ -809,7 +851,7 @@ def hero_html(devs, series, indices, picks, now: float, mtm: float, real: Option
             if len(series.get(k) or []) > 1:
                 on = k in picks["m"]
                 cs.append(f'<a class="wh-m{" on" if on else ""}" data-machine="{e(k)}" aria-pressed="{"true" if on else "false"}" '
-                          f'href="{e(_picks_href(_toggled(picks["m"], k, order), picks["ix"]))}">{_swatch(color[k])}'
+                          f'href="{e(_picks_href(_toggled(picks["m"], k, order), picks["ix"], picks.get("x") or []))}">{_swatch(color[k])}'
                           f'<b>{e(d["label"])}</b>{fig}</a>')
             else:
                 cs.append(f'<span class="wh-m off" data-machine="{e(k)}" aria-disabled="true" title="No line for this machine today yet">'
@@ -836,12 +878,242 @@ def _ws(label: str, value: str, sub: str = "", href: str = "") -> str:
             f'<div class="v">{value}</div>' + (f'<div class="s">{sub}</div>' if sub else "") + f"</{tag}>")
 
 
+# ── FLEET_STRAT_DETAIL_20261221 ── (TD-311) a strategy's box on the Fleet page opens its legs under the machine's row:
+# each open leg with entry, live price, P&L, stop, target and where the price stands between them; a strategy that
+# exits on its whole MTM gets one bar for the strategy; then today's closed legs with their exit reason. The open
+# boxes are in the page address (x = "<machine key>|<strategy id>", repeatable), as the chart's choices are, so the
+# live refresh keeps them. strategy_detail() is the one reading of the numbers: the website draws it (_detail_html)
+# and the app's Fleet page gets it as data (app_fleet.facts).
+_SYM_W = re.compile(r"^([A-Z&]+?)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$")
+_SYM_M = re.compile(r"^([A-Z&]+?)(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d+(?:\.\d+)?)(CE|PE)$")
+_MON = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+X_MAX = 12
+_X_SID = re.compile(r"^[A-Za-z0-9_]{1,24}$")
+
+
+def leg_name(symbol: Any) -> tuple:
+    """("NIFTY 25550 CE", "22 Dec") from NIFTY26D2225550CE (weekly: YY, month 1-9 / O / N / D, DD) or
+    ("NIFTY 25550 CE", "Dec") from NIFTY26DEC25550CE (monthly); anything else comes back as it is, with ""."""
+    s = str(symbol or "").strip().upper()
+    w = _SYM_W.match(s)
+    if w:
+        mon = _MON["123456789OND".index(w.group(3))]
+        return f"{w.group(1)} {w.group(5)} {w.group(6)}", f"{int(w.group(4))} {mon}"
+    m = _SYM_M.match(s)
+    if m:
+        return f"{m.group(1)} {m.group(4)} {m.group(5)}", m.group(3).title()
+    return str(symbol or "?"), ""
+
+
+def _fnum(v: Any) -> Optional[float]:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f and abs(f) != float("inf") else None
+
+
+def _clamp01(v: float) -> float:
+    return round(max(0.0, min(1.0, v)), 4)
+
+
+def _pts(v: float) -> str:
+    return f"{abs(v):,.2f}"
+
+
+def _leg_bar(entry: Optional[float], ltp: Optional[float], sl: Optional[float], tp: Optional[float]) -> Optional[Dict[str, Any]]:
+    """Where the live price stands: 0 = the left end, 1 = the stop (or, with no stop, the entry). The left end is the
+    target when the leg has one, else the entry. None when there is no live price or neither level."""
+    if ltp is None or (sl is None and tp is None):
+        return None
+    if sl is not None and tp is not None:
+        span = sl - tp
+        if not span:
+            return None
+        pos = (ltp - tp) / span
+        text = ("at or past the stop" if pos >= 1 else "at or past the target" if pos <= 0
+                else f"{_pts(ltp - tp)} pts to target · {_pts(sl - ltp)} pts to stop")
+        return {"pos": _clamp01(pos), "mark": _clamp01((entry - tp) / span) if entry is not None else None,
+                "left": "target", "right": "stop", "text": text}
+    if entry is None:
+        return None
+    if sl is not None:
+        span = sl - entry
+        if not span:
+            return None
+        pos = (ltp - entry) / span
+        return {"pos": _clamp01(pos), "mark": None, "left": "entry", "right": "stop",
+                "text": "at or past the stop" if pos >= 1 else f"{_pts(sl - ltp)} pts to stop"}
+    span = entry - tp
+    if not span:
+        return None
+    pos = (ltp - tp) / span
+    return {"pos": _clamp01(pos), "mark": None, "left": "target", "right": "entry",
+            "text": "at or past the target" if pos <= 0 else f"{_pts(ltp - tp)} pts to target"}
+
+
+def _whole_bar(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """A strategy that exits on its whole MTM: where today's MTM stands between the level it books at (left) and its
+    stop (right). The app sends `stop` (₹, negative) and, from the FLEET_STRAT_DETAIL release on, `target` {"kind", "at"}."""
+    stop = _fnum(row.get("stop"))
+    tgt = row.get("target") if isinstance(row.get("target"), dict) else None
+    at = _fnum(tgt.get("at")) if tgt else None
+    if stop is None and at is None:
+        return None
+    mtm = float(_fnum(row.get("gross")) or 0)
+    kind = "bank" if tgt and tgt.get("kind") == "bank" else "target"
+    if stop is not None and at is not None and at > stop:
+        span = at - stop
+        pos = (at - mtm) / span
+        text = (f"at or past the {kind}" if pos <= 0 else "at or past the stop" if pos >= 1
+                else f"{inr(at - mtm, sign=False)} to the {kind} · {inr(mtm - stop, sign=False)} above the stop")
+        return {"stop": stop, "target": at, "kind": kind, "pos": _clamp01(pos), "mark": _clamp01(at / span), "text": text}
+    if stop is not None and stop < 0:
+        pos = mtm / stop
+        return {"stop": stop, "target": None, "kind": kind, "pos": _clamp01(pos), "mark": None,
+                "text": "at or past the stop" if pos >= 1 else f"{inr(mtm - stop, sign=False)} above the stop"}
+    if at is not None and at > 0:
+        pos = (at - mtm) / at
+        return {"stop": None, "target": at, "kind": kind, "pos": _clamp01(pos), "mark": None,
+                "text": f"at or past the {kind}" if pos <= 0 else f"{inr(at - mtm, sign=False)} to the {kind}"}
+    return None
+
+
+def strategy_detail(key: str, snap: Optional[Dict[str, Any]], row: Dict[str, Any], legs: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
+    """One strategy on one machine, today: its open legs (with the machine's latest marks), today's closed legs and the
+    whole-strategy bar. `legs` = the machine's legs of today (store.fleet_legs); `row` = the strategy's row in the
+    machine's snapshot. Every figure is a number or None; the two drawers format them."""
+    data = (snap or {}).get("data") or {}
+    marks = data.get("marks") if isinstance(data.get("marks"), dict) else None
+    sid = str(row.get("id") or "")
+    opn, closed = [], []
+    for lg in legs or []:
+        if not isinstance(lg, dict) or str(lg.get("strategy_id") or "") != sid:
+            continue
+        short = bool(lg.get("short"))
+        qty = int(_fnum(lg.get("qty")) or 0)
+        name, exp = leg_name(lg.get("symbol"))
+        entry = _fnum(lg.get("entry"))
+        v: Dict[str, Any] = {"id": str(lg.get("id") or ""), "side": "SELL" if short else "BUY", "name": name, "expiry": exp,
+                             "qty": qty, "entry": entry, "entry_ts": lg.get("entry_ts")}
+        if lg.get("open"):
+            mk = (marks or {}).get(v["id"])
+            ltp = _fnum(mk[0]) if isinstance(mk, (list, tuple)) and mk else None
+            sl, tp = _fnum(lg.get("sl")), _fnum(lg.get("tp"))
+            v.update(ltp=ltp, stale=bool(ltp is not None and len(mk) > 1 and mk[1]), sl=sl, tp=tp,
+                     pnl=round(((entry - ltp) if short else (ltp - entry)) * qty, 2) if ltp is not None and entry is not None else None,
+                     bar=_leg_bar(entry, ltp, sl, tp))
+            opn.append(v)
+        else:
+            v.update(exit=_fnum(lg.get("exit")), exit_ts=lg.get("exit_ts"), reason=str(lg.get("reason") or ""),
+                     pnl=_fnum(lg.get("gross")))
+            closed.append(v)
+    opn.sort(key=lambda v: (int(v["entry_ts"] or 0), v["side"] != "SELL", v["name"]))
+    closed.sort(key=lambda v: (int(v["exit_ts"] or 0), v["side"] != "SELL", v["name"]))
+    return {"key": key, "id": sid, "name": str(row.get("codename") or sid or "?"),
+            "mtm": _fnum(row.get("gross")), "realised": _fnum(row.get("realised")), "unrealised": _fnum(row.get("unrealised")),
+            "open": opn, "closed": closed, "whole": _whole_bar(row) if opn else None,
+            "prices": marks is not None, "asof": (snap or {}).get("ts")}
+
+
+def x_picks(values: Optional[Iterable[str]], devs) -> List[str]:
+    """The open strategy boxes from the page address: "<machine key>|<strategy id>", a machine in the fleet only."""
+    keys = {d["key"] for d in devs}
+    out: List[str] = []
+    for v in values or []:
+        k, sep, sid = str(v).rpartition("|")
+        if sep and k in keys and _X_SID.match(sid) and v not in out:
+            out.append(str(v))
+    return out[:X_MAX]
+
+
+def _x_toggled(xs: List[str], item: str) -> List[str]:
+    return [x for x in xs if x != item] if item in xs else (list(xs) + [item])[-X_MAX:]
+
+
+def _bar_svg(pos: float, mark: Optional[float] = None) -> str:
+    """The distance bar (no inline style: the CSP allows none): green end = left, red end = right, a thick tick for
+    the live figure and a thin one for the entry (or ₹0)."""
+    tick = f'<rect class="xb-e" x="{mark * 200 - 0.5:.1f}" y="2" width="1" height="10"/>' if mark is not None else ""
+    return ('<svg class="xb" viewBox="0 0 200 14" preserveAspectRatio="none" aria-hidden="true">'
+            '<rect class="xb-g" x="0" y="4" width="70" height="6"/><rect class="xb-m" x="70" y="4" width="60" height="6"/>'
+            f'<rect class="xb-r" x="130" y="4" width="70" height="6"/>{tick}'
+            f'<rect class="xb-p" x="{max(0.0, min(197.0, pos * 200 - 1.5)):.1f}" y="0" width="3" height="14"/></svg>')
+
+
+def _px(v: Optional[float]) -> str:
+    return f"{v:,.2f}" if v is not None else "—"
+
+
+def _detail_html(d: Dict[str, Any], close_href: str) -> str:
+    n_open, n_closed = len(d["open"]), len(d["closed"])
+    counts = " · ".join(x for x in (f'{n_open} leg{"" if n_open == 1 else "s"} open' if n_open else "",
+                                    f"{n_closed} closed today" if n_closed else "") if x) or "no legs today"
+    head = (f'<div class="xh"><b class="n">{e(d["name"])}</b><span class="f">MTM <b>{money(d["mtm"])}</b></span>'
+            f'<span class="f">closed <b>{money(d["realised"])}</b></span>'
+            + (f'<span class="f">open <b>{money(d["unrealised"])}</b></span>' if n_open else "")
+            + f'<span class="f">{counts}</span><span class="r">'
+            f'<a href="/trades?{urlencode({"device": d["key"], "strategy": d["id"]})}">Trades →</a>'
+            f'<a class="xc-x" data-live-nav href="{e(close_href)}">Close ✕</a></span></div>')
+    whole = ""
+    w = d["whole"]
+    if w:
+        whole = ('<div class="xs"><span>Whole strategy'
+                 + (f': {e(w["kind"])} at <b class="pos">{inr(w["target"])}</b>' if w["target"] is not None else "") + '</span>'
+                 + _bar_svg(w["pos"], w["mark"])
+                 + (f'<span>stop at <b class="neg">{inr(w["stop"])}</b></span>' if w["stop"] is not None else "")
+                 + f'<span>{e(w["text"])}</span></div>')
+    body = ""
+    if n_open:
+        bars = any(v["bar"] for v in d["open"])
+        ends = "TARGET ← PRICE → STOP" if any(v["bar"] and v["bar"]["left"] == "target" and v["bar"]["right"] == "stop" for v in d["open"]) \
+            else "PRICE → STOP" if any(v["bar"] and v["bar"]["right"] == "stop" for v in d["open"]) else "TARGET ← PRICE"
+        trs = []
+        for v in d["open"]:
+            sub = " · ".join(x for x in (v["expiry"], f'{v["qty"]} qty') if x)
+            pnl = v["pnl"]
+            bar = ""
+            if bars:
+                b = v["bar"]
+                bar = (f'<td class="w">{_bar_svg(b["pos"], b["mark"])}<small>'
+                       f'{"from entry · " if b["left"] == "entry" else ""}{e(b["text"])}</small></td>' if b else '<td class="w"></td>')
+            trs.append(
+                f'<tr><td><span class="sd {"s" if v["side"] == "SELL" else "b"}">{v["side"]}</span><b>{e(v["name"])}</b><small>{e(sub)}</small></td>'
+                f'<td data-l="Entered">{hm(v["entry_ts"]) if v["entry_ts"] else "—"}</td><td data-l="Entry">{_px(v["entry"])}</td>'
+                f'<td data-l="LTP"><b>{_px(v["ltp"])}</b>{"<small>old</small>" if v["stale"] else ""}</td>'
+                f'<td data-l="P&amp;L" class="{"pos" if (pnl or 0) > 0 else "neg" if (pnl or 0) < 0 else ""}"><b>{inr(pnl) if pnl is not None else "—"}</b></td>'
+                f'<td data-l="Target"{"" if v["tp"] is not None else " class=na"}>{_px(v["tp"])}</td>'
+                f'<td data-l="Stop"{"" if v["sl"] is not None else " class=na"}>{_px(v["sl"])}</td>{bar}</tr>')
+        body += ('<table class="xt"><tr><th>OPEN LEGS</th><th>ENTERED</th><th>ENTRY</th><th>LTP</th><th>P&amp;L</th><th>TARGET</th><th>STOP</th>'
+                 + (f'<th class="w">{ends}</th>' if bars else "") + f'</tr>{"".join(trs)}</table>')
+    if n_closed:
+        trs = []
+        for v in d["closed"]:
+            pnl = v["pnl"]
+            trs.append(
+                f'<tr><td><span class="sd {"s" if v["side"] == "SELL" else "b"}">{v["side"]}</span>{e(v["name"])}<small>{v["qty"]} qty</small></td>'
+                f'<td data-l="In → out">{hm(v["entry_ts"]) if v["entry_ts"] else "—"} → {hm(v["exit_ts"]) if v["exit_ts"] else "—"}</td>'
+                f'<td data-l="Price">{_px(v["entry"])} → {_px(v["exit"])}</td><td data-l="Exit">{e(v["reason"] or "—")}</td>'
+                f'<td data-l="P&amp;L" class="{"pos" if (pnl or 0) > 0 else "neg" if (pnl or 0) < 0 else ""}">{inr(pnl) if pnl is not None else "—"}</td></tr>')
+        body += f'<div class="xc"><h5>CLOSED TODAY</h5><table class="xt">{"".join(trs)}</table></div>'
+    if not n_open and not n_closed:
+        body = '<p class="xf">No legs of today reported for this strategy yet.</p>'
+    foot = ""
+    if n_open:
+        foot = ('<div class="xf">' + (f'Prices as this machine reported them at {hms(d["asof"])} · sent every 5 s in market hours'
+                                      if d["prices"] else "This machine's app does not send live prices, stops and targets yet: update it to the latest version") + '</div>')
+    return f'<div class="xd" data-x="{e(d["key"])}|{e(d["id"])}">{head}{whole}{body}{foot}</div>'
+
+
 def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram",   # ── FLEET_SWITCH_LABEL_20261127 ── channel
                attention=(), series=None, feed=(), partial: bool = False,
                min_version: Optional[str] = None,   # ── FLEET_OUTDATED_WIDE_20261130 ──
-               indices=None, picks=None) -> str:    # ── FLEET_WEB_HERO_20261218 ── index lines; the chart's choices
+               indices=None, picks=None,            # ── FLEET_WEB_HERO_20261218 ── index lines; the chart's choices
+               legs=None) -> str:                   # ── FLEET_STRAT_DETAIL_20261221 ── today's legs by machine (store.fleet_legs), for the open boxes
     """── FLEET_PORTAL_REDESIGN_20261127 ── fleet boxes, Needs attention, machines × strategies, live feed."""
     series = series or {}
+    pk = picks or {"m": [], "ix": ["NIFTY"]}
+    xs = list(pk.get("x") or [])
     labels = {d["key"]: d["label"] for d in devs}
     total_mtm = total_booked = total_risk = 0.0
     total_real = total_unreal = 0.0   # ── FLEET_WEB_HERO_20261218 ── Closed / Open
@@ -945,6 +1217,8 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
         mtm = tot.get("gross")
         line = _series(series.get(key, []))
         tds = []
+        panels = []   # ── FLEET_STRAT_DETAIL_20261221 ── the opened boxes of this machine, in column order
+        xhref, xopen = {}, set()
         for c in cols:
             r = m["cells"].get(c)
             if not r:
@@ -953,22 +1227,35 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
             v = float(r.get("gross") or 0)
             ol = int(r.get("open_legs") or 0)
             live = ' <span class="live-dot">●</span>' if ol or r.get("state") == "OPEN" else ""
-            tds.append(f'<td class="{_heat(v)}">{inr(v)}{live}<small>{e(r.get("closed_trades") or 0)} tr'
-                       f'{f" · {ol} legs open" if ol else ""}</small></td>')
+            xk = f'{key}|{r.get("id")}'
+            is_open = xk in xs
+            xhref[c] = _picks_href(pk["m"], pk["ix"], _x_toggled(xs, xk)) if _X_SID.match(str(r.get("id") or "")) else None
+            if is_open:
+                xopen.add(c)
+                panels.append(_detail_html(strategy_detail(key, m["s"], r, (legs or {}).get(key) or []), xhref[c]))
+            inner = (f'{inr(v)}{live}<small>{e(r.get("closed_trades") or 0)} tr'
+                     f'{f" · {ol} legs open" if ol else ""}</small>')
+            tds.append(f'<td class="{_heat(v)}{" sel" if is_open else ""}">'
+                       + (f'<a class="cx" data-live-nav href="{e(xhref[c])}" title="{"Close" if is_open else "Show"} {e(c)}&#39;s legs">{inner}</a>'
+                          if xhref[c] else inner) + '</td>')
         trs.append(f'<tr><td class="nm"><span class="dot d-{st_cls}"></span><a href="/machine/{e(key)}">{e(d["label"])}</a>{tags}{kite}'
                    f'<small>{sub}</small></td>{"".join(tds)}'
                    f'<td class="tot">{money(mtm) if m["tot"] else "—"}</td>'
                    f'<td class="tot" data-col="booked">{money(booked_net(tot)) if tot else "—"}</td></tr>')   # ── FLEET_DASH_LAYOUT_20261218 ── its own column; ── FLEET_FEED_SCROLL_20261218 ── no Today column
+        if panels:
+            trs.append(f'<tr class="xp"><td colspan="{len(cols) + 3}">{"".join(panels)}</td></tr>')
         chips = "".join(
-            f'<span class="{_heat(float(r.get("gross") or 0))}">{e(c)} <b>{inr(r.get("gross") or 0)}</b>'
+            (f'<a class="cx {_heat(float(r.get("gross") or 0))}{" sel" if c in xopen else ""}" data-live-nav href="{e(xhref[c])}">'
+             if xhref.get(c) else f'<span class="{_heat(float(r.get("gross") or 0))}">')
+            + f'{e(c)} <b>{inr(r.get("gross") or 0)}</b>'
             f'{" <span class=live-dot>●</span>" if int(r.get("open_legs") or 0) or r.get("state") == "OPEN" else ""}'
-            f'<small>{e(r.get("closed_trades") or 0)} tr</small></span>'
+            f'<small>{e(r.get("closed_trades") or 0)} tr</small>' + ("</a>" if xhref.get(c) else "</span>")
             for c, r in m["cells"].items()) or '<span class="none">No live trades today</span>'
         mrows.append(f'<div class="mrow"><div class="h"><span class="dot d-{st_cls}"></span><a href="/machine/{e(key)}">{e(d["label"])}</a>'
                      f'{tags}{kite}<span class="mt">{money(mtm) if m["tot"] else "—"}</span></div>'
                      f'<div class="sub"><span>{sub} · booked {inr(booked_net(tot)) if tot else "—"}</span>'
                      f'{spark(line, 70, 18, "neg" if (mtm or 0) < 0 else "pos", fill=False) if len(line) > 1 else ""}</div>'
-                     f'<div class="cells">{chips}</div></div>')
+                     f'<div class="cells">{chips}</div>{"".join(panels)}</div>')
     if devs:
         fleet_tds = "".join(f'<td class="{"pos" if strat_tot[c] > 0 else "neg" if strat_tot[c] < 0 else ""}"><b>{inr(strat_tot[c])}</b>'
                             f'<small>{strat_machines[c]} mach.</small></td>' for c in cols)
@@ -979,7 +1266,7 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
                 f'<div class="mx"><table><tr><th>Machine</th>{head}<th>MTM today</th><th class="bk" title="Closed trades after charges: the actual P&amp;L of the day so far">Booked after charges</th></tr>{"".join(trs)}</table></div>'
                 '<div class="legend"><span><i class="sw h-p3"></i>profit</span><span><i class="sw h-n3"></i>loss</span>'
                 '<span><b class="live-dot">●</b> in a trade now</span><span>· = not traded today</span>'
-                '<span>Click a machine for its positions</span></div>'
+                '<span>Click a strategy box for its legs · a machine for its page</span></div>'
                 f'<div class="mlist">{"".join(mrows)}'
                 + (f'<div class="fleetrow">Fleet by strategy: ' + " · ".join(f'{e(c)} {money(strat_tot[c])}' for c in cols) + '</div>' if cols else "")
                 + '</div></div>')

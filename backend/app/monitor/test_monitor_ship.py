@@ -627,6 +627,106 @@ check("TC-MON-0037 a single-leg trade carries action BUY / SELL (from action, tr
       "a leg name like L2A gives none",
       acts == ["BUY", "SELL", "SELL", ""], acts)
 
+# ── FLEET_STRAT_DETAIL_20261221 ── (TD-311) an open leg carries its live price, stop and target; Tigris its MTM level
+import sqlite3 as _sq   # noqa: E402
+import threading as _th   # noqa: E402
+import time as _tm   # noqa: E402
+import app.api.trade_history_routes as TH   # noqa: E402
+import app.engine.tsg.tsg_runtime as TR   # noqa: E402
+_keep = (F.get_fleet_today, F._legs_for, CR._day_start, F._mark, F._db_path, TH._query_tma_live, TR.get_tsg_manager, TR.get_tsg2_manager)
+_dbf = os.path.join(TMP, "detail.db")
+with _sq.connect(_dbf) as _c:
+    _c.execute("CREATE TABLE trades (trade_id TEXT, strategy_id TEXT, sl_price REAL, tp_price REAL, exit_time INTEGER)")
+    _c.execute("CREATE TABLE paper_trades (paper_trade_id TEXT, strategy_name TEXT, sl_price REAL, tp_price REAL, state TEXT, trade_mode TEXT)")
+    _c.executemany("INSERT INTO trades VALUES (?,?,?,?,?)", [("t1", "IC_V4", 199.6, 66.5, None), ("t2", "IC_V4", 0.0, 0.0, None),
+                                                              ("t9", "IC_V4", 50.0, 10.0, 123)])
+    _c.executemany("INSERT INTO paper_trades VALUES (?,?,?,?,?,?)", [("p1", "IC_V4", 12.5, 0, "OPEN", "live"), ("p2", "IC_V4", 77, 7, "OPEN", "PAPER")])
+F._db_path = lambda: _dbf
+F.get_fleet_today = lambda: {"ok": True, "day": "2027-01-15", "session": {"market_open": True}, "totals": {"LIVE": {}},
+                             "strategies": [{"id": "IC_V4", "book": "LIVE", "state": "OPEN", "open_legs": 4},
+                                            {"id": "VET_V1", "book": "LIVE", "state": "OPEN", "open_legs": 1},
+                                            {"id": "TSG_V2", "book": "LIVE", "state": "OPEN", "open_legs": 1},
+                                            {"id": "TSG_V1", "book": "LIVE", "state": "CLOSED", "open_legs": 0}]}
+_L = {"IC_V4": [{"id": "LIVE:t1", "book": "LIVE", "open": True, "entry_ts": DAY0 + 1, "symbol": "A"},
+                {"id": "LIVE:t2", "book": "LIVE", "open": True, "entry_ts": DAY0 + 2, "symbol": "B"},
+                {"id": "LIVE:p1", "book": "LIVE", "open": True, "entry_ts": DAY0 + 3, "symbol": "C"},
+                {"id": "LIVE:t0", "book": "LIVE", "open": True, "entry_ts": DAY0 + 4, "symbol": "NOMARK"},
+                {"id": "LIVE:t9", "book": "LIVE", "open": False, "entry_ts": DAY0 + 5, "exit_ts": DAY0 + 6, "symbol": "A"}],
+      "VET_V1": [{"id": "LIVE:vet_trades:7", "book": "LIVE", "open": True, "entry_ts": DAY0 + 7, "symbol": "V"}],
+      "TSG_V2": [{"id": "LIVE:g1", "book": "LIVE", "open": True, "entry_ts": DAY0 + 8, "symbol": "BOOM"}], "TSG_V1": []}
+F._legs_for = lambda sid, w: [dict(x) for x in _L[sid]]
+CR._day_start = lambda now: DAY0
+def _fake_mark(sym, now):
+    if sym == "BOOM":
+        raise RuntimeError("mark gone")
+    return {"A": (105.754, now, False), "B": (2.6, now - 900, True), "C": (9.0, now, False), "V": (41.0, now, False)}.get(sym, (None, None, False))
+F._mark = _fake_mark
+TH._query_tma_live = lambda a, b, table=None, strategy_id=None: (
+    [{"trade_id": f"{table}:7", "state": "OPEN", "sl_price": 60.25, "tp_price": None},
+     {"trade_id": f"{table}:8", "state": "CLOSED", "sl_price": 1, "tp_price": 2}] if table == "vet_trades" else [])
+class _Core:
+    mtm_target = 0.0; bank_target = 7000.0; bank_base = 3500.0; bank_max = 2; banks = 1; bank_cutoff = "23:59"; post_sl = False; stopped = False
+    def open_ids(self): return ["x"]
+    def noon_mtm(self, eff): return -250.0
+class _Mgr:
+    def __init__(self, core): self._core, self._lock = core, _th.RLock()
+_core2 = _Core()
+TR.get_tsg2_manager = lambda: _Mgr(_core2)
+TR.get_tsg_manager = lambda: None
+snap = snapshot.build()
+_lg = {x["id"]: x for x in snap["legs"]}
+_rw = {r["id"]: r for r in snap["rows"]}
+_mk = snap.get("marks")
+check("TC-MON-0053 the snapshot carries `marks`, the Dashboard feed's own mark of every OPEN LIVE leg by leg id "
+      "(1 when that mark is old); an open leg carries the stop and target its trade row holds, from the trades "
+      "table, the LIVE rows of paper_trades and a private table; a 0 or missing level is left out; a leg with no "
+      "mark has none; a closed leg and a PAPER row carry nothing; a mark that raises leaves the leg as it was; no "
+      "leg carries a live price of its own (the leg list is not sent every tick)",
+      _mk == {"LIVE:t1": [105.75, 0], "LIVE:t2": [2.6, 1], "LIVE:p1": [9.0, 0], "LIVE:vet_trades:7": [41.0, 0]}
+      and (_lg["LIVE:t1"].get("sl"), _lg["LIVE:t1"].get("tp")) == (199.6, 66.5)
+      and "sl" not in _lg["LIVE:t2"] and "tp" not in _lg["LIVE:t2"]
+      and (_lg["LIVE:p1"].get("sl"), "tp" in _lg["LIVE:p1"]) == (12.5, False)
+      and "sl" not in _lg["LIVE:t0"] and not ({"sl", "tp"} & set(_lg["LIVE:t9"]))
+      and (_lg["LIVE:vet_trades:7"].get("sl"), "tp" in _lg["LIVE:vet_trades:7"]) == (60.25, False)
+      and "LIVE:g1" in _lg and len(_lg) == 7 and not any("ltp" in x for x in _lg.values()), (_mk, _lg))
+_h0 = shipper._legs_hash([{"id": "a", "open": True, "sl": 10.0}])
+check("TC-MON-0055 a moved stop or target changes the leg list's fingerprint, so the list is sent again; the live "
+      "price is not part of it",
+      _h0 != shipper._legs_hash([{"id": "a", "open": True, "sl": 11.0}])
+      and _h0 != shipper._legs_hash([{"id": "a", "open": True, "sl": 10.0, "tp": 5.0}])
+      and _h0 == shipper._legs_hash([{"id": "a", "open": True, "sl": 10.0, "ltp": 99}]), _h0)
+_t_bank = _rw["TSG_V2"].get("target")
+_core2.mtm_target = 9000.0
+_t_tgt = snapshot._target_for("TSG_V2", _tm.time())
+_core2.mtm_target = 0.0
+_core2.banks = 2
+_t_max = snapshot._target_for("TSG_V2", _tm.time())
+_core2.banks, _core2.post_sl = 0, True
+_t_sl = snapshot._target_for("TSG_V2", _tm.time())
+_core2.post_sl, _core2.bank_cutoff = False, "00:00"
+_t_cut = snapshot._target_for("TSG_V2", _tm.time())
+_core2.bank_cutoff = "23:59"
+_held = _Mgr(_core2)
+_held._lock = _th.Lock()
+_held._lock.acquire()
+TR.get_tsg2_manager = lambda: _held
+_t0 = _tm.time()
+_t_busy = snapshot._target_for("TSG_V2", _tm.time())
+_t_wait = _tm.time() - _t0
+TR.get_tsg2_manager = lambda: (_ for _ in ()).throw(RuntimeError("no manager"))
+_snap_broken = snapshot.build()
+check("TC-MON-0054 a strategy that exits on its whole MTM sends the day-MTM level it books at: Tigris 2's next bank "
+      "(bank + what is already banked + the noon buy's own P&L) while a bank can still happen, the MTM target when "
+      "one is set; none after the last allowed bank, after the basket stop, past the bank cutoff, for a strategy "
+      "with no open leg or of another kind; a manager that cannot be read gives none and the snapshot is still built; "
+      "while the engine holds its lock the level is skipped within a second, never waited for",
+      _t_bank == {"kind": "bank", "at": 10250.0} and _t_tgt == {"kind": "target", "at": 9000.0}
+      and _t_max is None and _t_sl is None and _t_cut is None and _t_busy is None and _t_wait < 1.0
+      and "target" not in _rw["TSG_V1"] and _rw["IC_V4"].get("target") is None and _rw["VET_V1"].get("target") is None
+      and {r["id"]: r.get("target") for r in _snap_broken["rows"]}["TSG_V2"] is None and len(_snap_broken["legs"]) == 7,
+      (_t_bank, _t_tgt, _t_max, _t_sl, _t_cut, _snap_broken.get("error")))
+(F.get_fleet_today, F._legs_for, CR._day_start, F._mark, F._db_path, TH._query_tma_live, TR.get_tsg_manager, TR.get_tsg2_manager) = _keep
+
 shutil.rmtree(TMP, ignore_errors=True)
-print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({37 - len(FAILS)}/37)")   # ── TRADE_SIDE_20261216 ──
+print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({40 - len(FAILS)}/40)")   # ── FLEET_STRAT_DETAIL_20261221 ── +3
 sys.exit(1 if FAILS else 0)

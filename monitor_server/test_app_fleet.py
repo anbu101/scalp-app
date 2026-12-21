@@ -171,7 +171,8 @@ check("TC-MONSRV-0151 machines come problem-first, each with status, version, 'u
       "log-out in the website's words; texts stay plain (no HTML), the app escapes them",
       names[0] in ("Anbu main", "Dhivakar VPS", "Ravi <b>") and ravi["label"] == "Ravi <b>" and ravi["unacked"] == 1
       and ravi["mtm"] == 1500 and ravi["booked"] == 880 and ravi["kite"]["state"] == "ok" and ravi["update_to"] == "12.0.81"
-      and ravi["strategies"] == [{"name": "Icarus", "mtm": 1500, "open_legs": 1, "closed_trades": 2, "in_trade": True}]
+      and [{k: v for k, v in x.items() if k not in ("id", "detail")} for x in ravi["strategies"]]   # FLEET_STRAT_DETAIL_20261221: + id, detail (TC-MONSRV-0195)
+      == [{"name": "Icarus", "mtm": 1500, "open_legs": 1, "closed_trades": 2, "in_trade": True}]
       and anbu["kite"]["state"] == "out" and ("CRITICAL", "KEY-RAVI") in kinds and ("OFFLINE", "KEY-DHIV") in kinds
       and ("KITE", "KEY-ANBU") in kinds and isinstance(crit["alert_id"], int) and crit["codename"] == "Icarus"
       and "<script>" in crit["text"] and "&lt;" not in crit["text"]
@@ -877,6 +878,41 @@ check("TC-MONSRV-0172 every strategy's Settings form in the app starts as the we
       "as the website's form holds them (defaults, a whole number kept apart from a decimal, yes / no, lists as JSON), "
       "the legs' S·CE / B·PE and the suffix texts",
       not bad172 and n172 > 300, (n172, bad172[:6]))
+
+# ── FLEET_STRAT_DETAIL_20261221 ── (TD-311) the app's Fleet page gets a strategy's legs with the dashboard data
+_xk = "KEY-RAVI"
+_xnow = time.time()
+_xday = pages.now_ist_day(_xnow)
+_xsnap = {"day": _xday, "market_open": True, "totals": {"gross": 1774.5, "realised": 0.0, "unrealised": 1774.5, "open_legs": 1},
+          "rows": [{"id": "VET_V1", "codename": "Velvet", "gross": 1774.5, "realised": 0.0, "unrealised": 1774.5, "open_legs": 1,
+                    "closed_trades": 0, "state": "OPEN"},
+                   {"codename": "No id", "gross": -50.0, "open_legs": 0, "closed_trades": 1, "state": "CLOSED"}],
+          "legs": [{"id": "LIVE:x1", "strategy_id": "VET_V1", "symbol": "NIFTY26D2225550CE", "short": True, "qty": 65, "entry": 133.05,
+                    "entry_ts": int(_xnow) - 600, "open": True, "sl": 199.6, "tp": 66.5}],
+          "marks": {"LIVE:x1": [105.75, 0]}}
+store.store_snapshot(_xk, _xsnap, _xnow - 2)
+_xsn, _xdv = store.snapshots(), store.devices()
+_xlegs = store.fleet_legs(_xday)
+_xf = app_fleet.facts(user, _xdv, _xsn, {}, _xnow, _xday, legs=_xlegs)
+_xf0 = app_fleet.facts(user, _xdv, _xsn, {}, _xnow, _xday)
+_xst = {x["name"]: x for x in next(m for m in _xf["machines"] if m["key"] == _xk)["strategies"]}
+_xst0 = {x["name"]: x for x in next(m for m in _xf0["machines"] if m["key"] == _xk)["strategies"]}
+_xr = api.get("/api/v1/app/fleet", headers=HA).json()
+_xrs = {x["name"]: x for x in next(m for m in _xr["machines"] if m["key"] == _xk)["strategies"]}
+_xd = _xst["Velvet"]["detail"]
+check("TC-MONSRV-0195 the app's Fleet data carries, for each strategy of a machine, its id and the website's own detail "
+      "(pages.strategy_detail: open legs with price, stop, target and the bar, closed legs, the whole-strategy bar), so "
+      "the app shows the same figures as the website's panel; a row with no strategy id, or a caller that passes no "
+      "legs, gets none; the data door sends it",
+      _xst["Velvet"]["id"] == "VET_V1"
+      and _xd == pages.strategy_detail(_xk, _xsn[_xk], _xsnap["rows"][0], _xlegs[_xk])
+      and (_xd["open"][0]["name"], _xd["open"][0]["ltp"], _xd["open"][0]["pnl"], _xd["open"][0]["bar"]["text"])
+      == ("NIFTY 25550 CE", 105.75, 1774.5, "39.25 pts to target · 93.85 pts to stop")
+      and _xd["prices"] is True and _xd["closed"] == [] and _xd["whole"] is None
+      and _xst["No id"]["id"] is None and _xst["No id"]["detail"] is None
+      and _xst0["Velvet"]["id"] == "VET_V1" and _xst0["Velvet"]["detail"] is None
+      and _xrs["Velvet"]["detail"]["open"][0]["sl"] == 199.6 and _xrs["Velvet"]["detail"]["key"] == _xk,
+      (_xst, _xrs.get("Velvet")))
 
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
