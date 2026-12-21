@@ -1042,8 +1042,8 @@ def _stop_near(r: dict, cfg: dict, sidx: dict, d: date) -> Optional[dict]:
     between = (lv[s] - STOP_TOL <= x < lv[o]) if sell else (lv[o] < x <= lv[s] + STOP_TOL)
     if between:
         out["near"] = True
-        out["text"] = (f"stop near the line: the entries put the stops at backtest {lv['bt']:.2f} / app "
-                       f"{lv['app']:.2f}; the {word} {x:.2f} ({out['at']}) passed only the {who[s]}'s")
+        out["text"] = (f"the entries put the stops at backtest {lv['bt']:.2f} / app {lv['app']:.2f}; "
+                       f"the {word} {x:.2f} ({out['at']}) passed only the {who[s]}'s")
     else:
         out["text"] = (f"the stops were backtest {lv['bt']:.2f} / app {lv['app']:.2f} and the {word} {x:.2f} "
                        f"({out['at']}): not explained by the two entry prices")
@@ -1075,7 +1075,7 @@ def tag_stop_near(rows: List[dict], sid: str, cfg: dict, sidx: dict, d: date) ->
             if (f.get("status") == want and g and g["side"] == "BUY" and g.get("type") == x.get("type")
                     and 0 <= int(g["entry_ts"]) - int(x["exit_ts"]) <= STOP_FOLLOW_S and not f.get("stop_follow")):
                 f["stop_follow"] = {"text": f"the {('backtest' if s == 'bt' else 'app')}'s adjustment after its "
-                                            f"{x['symbol'][-7:]} stop at {hhmm(int(x['exit_ts']))} (stop near the line)",
+                                            f"{x['symbol'][-7:]} stop at {hhmm(int(x['exit_ts']))}",
                                     "of": x["symbol"]}
                 break
     return rows

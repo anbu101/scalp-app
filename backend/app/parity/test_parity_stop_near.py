@@ -136,7 +136,7 @@ check("TC-PAR-0185 the sold 25600PE: stops at backtest 113.53 / app 115.38 (42% 
       "10:23 between them → 'stop near the line', stopped by the backtest",
       res.get("ok") and r.get("exit_missed") and sn.get("near") is True and sn.get("stopped") == "bt"
       and sn.get("bt_stop") == 113.53 and sn.get("app_stop") == 115.38 and sn.get("extreme") == 113.95
-      and sn.get("at") == "10:23" and "stop near the line" in (sn.get("text") or ""), (res.get("error"), r))
+      and sn.get("at") == "10:23" and "passed only the backtest's" in (sn.get("text") or ""), (res.get("error"), r))
 f = row(res, ADJ, "MISSED")
 check("TC-PAR-0186 the backtest's 25550PE bought at 10:23, a minute after that stop, is its adjustment: counted with it",
       bool(f.get("stop_follow")) and "adjustment" in f["stop_follow"]["text"], f)
