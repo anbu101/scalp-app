@@ -22,6 +22,7 @@ const STATUS = {
 };
 const VERDICT = { "match": "var(--c-success)", "same trades, timing differs": "var(--c-warning)",
   "differs at a near-threshold bar": "var(--c-warning)",   /* ── VET_NEAR_OBS_20261106 ── */
+  "stop near the line": "var(--c-warning)",                /* ── PARITY_STOP_NEAR_20261221 ── */
   "same trades, app exited manually": "var(--c-warning)",
   "same trades, different strikes": "var(--c-warning)", "trades differ": "var(--c-loss)", "no trades on either side": "var(--c-text-muted)" };
 const signed = (v) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}`);
@@ -34,6 +35,9 @@ const signedRs = (v) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""
 function rowLabel(r) {
   const base = STATUS[r.status] || { c: "var(--c-text-muted)", t: r.status };
   if (r.near) return { c: "var(--c-warning)", t: "Near-threshold", was: r.exit_missed ? "exit missed by app" : base.t.toLowerCase() };
+  /* ── PARITY_STOP_NEAR_20261221 ── a stop only one side took: its entry put the stop on the other side of the bar's high / low */
+  if (r.stop_near && r.stop_near.near) return { c: "var(--c-warning)", t: "Stop near the line" };
+  if (r.stop_follow) return { c: "var(--c-warning)", t: "Adjustment · stop near the line" };
   if (r.exit_missed) return { c: "var(--c-loss)", t: "Exit missed by app" };
   /* ── PICK_RECORD_20261218 ── a different strike that was only a tie at the premium cap */
   if (r.status === "DIFF_STRIKE" && r.cap_tie && (r.cap_tie.tie === "yes" || r.cap_tie.tie === "likely")) return { ...base, t: "Different strike · tie at the cap" };
@@ -189,7 +193,7 @@ export default function ParityPanel({ Card, btn, inputStyle, apiCall, fmtInr }) 
             <span style={{ fontSize: 15, fontWeight: 700, color: VERDICT[s.verdict] || colors.text.primary }}>{res.name} · {res.day} · {s.verdict}</span>
             <span style={{ fontSize: 12.5, color: colors.text.secondary }}>
               {s.matched} matched · {s.diff_strike} different strike · {s.missed} missed · {s.extra} extra
-              {s.hedge ? ` · ${s.hedge} hedge` : ""}{s.synthetic ? ` · ${s.synthetic} modelled` : ""}{s.open ? ` · ${s.open} still open` : ""}{s.manual_exits ? ` · ${s.manual_exits} manual exit${s.manual_exits > 1 ? "s" : ""}` : ""}{s.exit_missed ? ` · ${s.exit_missed} exit missed` : ""}{s.near_threshold ? ` · ${s.near_threshold} near-threshold` : ""}{s.cap_ties ? ` · ${s.cap_ties} tie at the cap` : ""}{/* ── PARITY_POLISH_20261107 ── entries and exits counted apart */ s.entry_same_minute == null
+              {s.hedge ? ` · ${s.hedge} hedge` : ""}{s.synthetic ? ` · ${s.synthetic} modelled` : ""}{s.open ? ` · ${s.open} still open` : ""}{s.manual_exits ? ` · ${s.manual_exits} manual exit${s.manual_exits > 1 ? "s" : ""}` : ""}{s.exit_missed ? ` · ${s.exit_missed} exit missed` : ""}{s.near_threshold ? ` · ${s.near_threshold} near-threshold` : ""}{s.cap_ties ? ` · ${s.cap_ties} tie at the cap` : ""}{/* ── PARITY_STOP_NEAR_20261221 ── */ s.stop_near ? ` · ${s.stop_near} stop near the line` : ""}{/* ── PARITY_POLISH_20261107 ── entries and exits counted apart */ s.entry_same_minute == null
                 ? ` · ${s.same_minute}/${s.paired} same minute`
                 : ` · ${s.entry_same_minute}/${s.paired} entered same minute${s.exit_compared ? ` · ${s.exit_same_minute}/${s.exit_compared} exited same minute` : ""}`}
               {res.replayed_from && res.replayed_from !== res.day ? ` · replayed from ${res.replayed_from}` : ""}
@@ -217,7 +221,7 @@ export default function ParityPanel({ Card, btn, inputStyle, apiCall, fmtInr }) 
                   const x = r.bt || r.app;
                   return (
                     <tr key={i} style={{ borderTop: `1px solid ${colors.border.light}` }}>
-                      <td style={{ ...td, color: st.c, fontWeight: 700, whiteSpace: "nowrap" }}>{st.t}{r.open ? <div style={{ fontWeight: 500, color: colors.text.muted }}>open · entry only</div> : null}{r.near ? <NearNote r={{ ...r, was: st.was }} /> : null}{/* ── PICK_RECORD_20261218 ── */ r.cap_tie && r.cap_tie.text ? <div style={{ fontWeight: 500, color: colors.text.muted, whiteSpace: "normal", maxWidth: 240, marginTop: 2 }}>{r.cap_tie.text}</div> : null}{r.carried_in ? <div style={{ fontWeight: 500, color: colors.text.muted }}>carried in · entered {(r.app || r.bt || {}).entry_day || "earlier"}</div> : null}</td>
+                      <td style={{ ...td, color: st.c, fontWeight: 700, whiteSpace: "nowrap" }}>{st.t}{r.open ? <div style={{ fontWeight: 500, color: colors.text.muted }}>open · entry only</div> : null}{r.near ? <NearNote r={{ ...r, was: st.was }} /> : null}{/* ── PICK_RECORD_20261218 ── */ r.cap_tie && r.cap_tie.text ? <div style={{ fontWeight: 500, color: colors.text.muted, whiteSpace: "normal", maxWidth: 240, marginTop: 2 }}>{r.cap_tie.text}</div> : null}{/* ── PARITY_STOP_NEAR_20261221 ── */ (r.stop_near || r.stop_follow) && (r.stop_near || r.stop_follow).text ? <div style={{ fontWeight: 500, color: colors.text.muted, whiteSpace: "normal", maxWidth: 240, marginTop: 2 }}>{(r.stop_near || r.stop_follow).text}</div> : null}{r.carried_in ? <div style={{ fontWeight: 500, color: colors.text.muted }}>carried in · entered {(r.app || r.bt || {}).entry_day || "earlier"}</div> : null}</td>
                       <td style={{ ...td, whiteSpace: "nowrap" }}>{x.side} {x.type}</td>
                       <td style={td}><Leg l={r.bt} fmtInr={fmtInr} pnl={r.bt_pnl} day={res.day} scaled={r.bt_pnl_at_app_qty} /></td>
                       <td style={td}><Leg l={r.app} fmtInr={fmtInr} pnl={r.app_pnl} day={res.day} /></td>

@@ -947,6 +947,141 @@ def tag_cap_ties(rows: List[dict], sid: str, book: str, d: date, cidx: dict, pic
 # ── PICK_RECORD_20261218 END ────────────────────────────────────────────────────────────────
 
 
+# ── PARITY_STOP_NEAR_20261221 BEGIN ── (DEF-234, TD-318) ─────────────────────────────────────
+# 21 Dec 2026 Icarus "✗ 1 missed, 1 exit missed": both sides sold 25600PE at 09:18, the backtest at 79.95 (the
+# 09:17 candle's close), the app at 81.25 (its tick at 09:18:02). A 42% stop is 113.53 against 115.38; the day's
+# high, 113.95 at 10:23, lay between them. The backtest stopped out and bought its adjustment 25550PE; the app,
+# rightly by its own entry, held on. Not a trading fault: the label says so, and the adjustment counts with it.
+STOP_NEAR_SIDS = ("IC_V2", "IC_V4")
+STOP_TOL = 0.06               # a fill's rounding to the tick, and a stop's own rounding
+STOP_FOLLOW_S = 300           # an adjustment opened this soon after a stop is that stop's follow-on
+
+
+def stop_candles(pack: str, bt: List[dict], legs: List[dict], d: date) -> dict:
+    """{symbol: [(ts, open, high, low, close)]} for the day of every leg a side closed on a stop that day."""
+    ds, de = day_start(d), day_start(d) + 86400
+    syms, first = set(), {}
+    for l in list(bt or []) + list(legs or []):
+        if (str(l.get("reason") or "").upper() == "SL" and l.get("symbol") and l.get("exit_ts")
+                and ds <= int(l["exit_ts"]) < de):
+            syms.add(l["symbol"])
+    if not syms:
+        return {}
+    for l in list(bt or []) + list(legs or []):
+        if l.get("symbol") in syms and l.get("entry_ts"):
+            first[l["symbol"]] = min(first.get(l["symbol"], de), int(l["entry_ts"]))
+    out: dict = {}
+    c = sqlite3.connect(pack)
+    try:
+        for sym in sorted(syms)[:20]:
+            out[sym] = [tuple(r) for r in c.execute(
+                "SELECT ts, open, high, low, close FROM backtest_candles_1m WHERE tradingsymbol=? AND ts>=? AND ts<? ORDER BY ts",
+                (sym, min(first.get(sym, ds), ds) - 60, de))]
+    finally:
+        c.close()
+    return out
+
+
+def _stop_setting(cfg: dict, side: str, typ: str) -> Optional[Tuple[float, str]]:
+    """The one (sl_val, sl_mode) a leg of this side and type runs with; None when none, or more than one."""
+    try:
+        from app.backtest.ic import backtest_ic_runner as R
+        legs = (cfg or {}).get("legs") or R.DEFAULT_LEGS
+        adj = (cfg or {}).get("adjust") or (R.DEFAULT_ADJUST if (cfg or {}).get("adjust_on_sl") else {})
+    except Exception:
+        return None
+    seen = set()
+    for l in legs:
+        if int(l.get("lots") or 0) <= 0 or str(l.get("opt_type") or "").upper() != typ:
+            continue
+        if str(l.get("action") or "").upper() == side and float(l.get("sl_val") or 0) > 0:
+            seen.add((float(l["sl_val"]), str(l.get("sl_mode") or "pct")))
+        a = adj.get(l.get("id")) if side == "BUY" and str(l.get("action") or "").upper() == "SELL" else None
+        if (cfg or {}).get("adjust_on_sl") and a and a.get("enabled", True) and float(a.get("sl_val") or 0) > 0:
+            seen.add((float(a["sl_val"]), str(a.get("sl_mode") or "pct")))
+    return seen.pop() if len(seen) == 1 else None
+
+
+def _stop_near(r: dict, cfg: dict, sidx: dict, d: date) -> Optional[dict]:
+    b, a = r.get("bt"), r.get("app")
+    if r.get("status") != "MATCHED" or not b or not a:
+        return None
+    ds, de = day_start(d), day_start(d) + 86400
+    stopped = [k for k, x in (("bt", b), ("app", a)) if str(x.get("reason") or "").upper() == "SL"
+               and x.get("exit_ts") and ds <= int(x["exit_ts"]) < de]
+    if len(stopped) != 1:
+        return None
+    s = stopped[0]
+    o = "app" if s == "bt" else "bt"
+    xs, xo = r[s], r[o]
+    if xo.get("exit_ts") and int(xo["exit_ts"]) < int(xs["exit_ts"]):
+        return None                                        # the other side was out first: no stop to compare
+    side, typ = b["side"], str(b.get("type") or "").upper()
+    st = _stop_setting(cfg, side, typ)
+    if not st:
+        return None
+    from app.backtest.ic.ic_v1_engine import sl_price
+    lv = {k: sl_price(side, float(r[k]["entry"]), st[0], st[1]) for k in ("bt", "app")}
+    if lv["bt"] is None or lv["app"] is None or xs.get("exit") is None:
+        return None
+    sell = side == "SELL"
+    # the stopped side's exit must be its own stop (or a gap through it), or this is some other exit
+    if (float(xs["exit"]) < lv[s] - STOP_TOL) if sell else (float(xs["exit"]) > lv[s] + STOP_TOL):
+        return None
+    t0 = max(int(b["entry_ts"]), int(a["entry_ts"]))
+    t1 = int(xo["exit_ts"]) if xo.get("exit_ts") else de
+    cs = [c for c in (sidx or {}).get(b["symbol"]) or [] if c[0] + 60 > t0 and c[0] < t1 and c[2] and c[3]]
+    if not cs:
+        return None
+    ext = max(cs, key=lambda c: c[2]) if sell else min(cs, key=lambda c: c[3])
+    x = float(ext[2] if sell else ext[3])
+    word = "high" if sell else "low"
+    who = {"bt": "backtest", "app": "app"}
+    out = {"near": False, "stopped": s, "bt_stop": round(lv["bt"], 2), "app_stop": round(lv["app"], 2),
+           "extreme": round(x, 2), "at": hhmm(int(ext[0])), "pct": st[0] if st[1] == "pct" else None}
+    between = (lv[s] - STOP_TOL <= x < lv[o]) if sell else (lv[o] < x <= lv[s] + STOP_TOL)
+    if between:
+        out["near"] = True
+        out["text"] = (f"stop near the line: the entries put the stops at backtest {lv['bt']:.2f} / app "
+                       f"{lv['app']:.2f}; the {word} {x:.2f} ({out['at']}) passed only the {who[s]}'s")
+    else:
+        out["text"] = (f"the stops were backtest {lv['bt']:.2f} / app {lv['app']:.2f} and the {word} {x:.2f} "
+                       f"({out['at']}): not explained by the two entry prices")
+    return out
+
+
+def tag_stop_near(rows: List[dict], sid: str, cfg: dict, sidx: dict, d: date) -> List[dict]:
+    """A stop taken by one side only because the two entry prices put the stop levels either side of the
+    bar's high (a SELL) or low (a BUY). The adjustment that side opened after it counts as the same event.
+    Icarus / Icefield only; report only; never raises."""
+    if sid not in STOP_NEAR_SIDS or not sidx:
+        return rows
+    for r in rows:
+        try:
+            sn = _stop_near(r, cfg, sidx, d)
+            if sn:
+                r["stop_near"] = sn
+        except Exception:
+            continue
+    for r in rows:
+        sn = r.get("stop_near") or {}
+        if not sn.get("near"):
+            continue
+        s = sn["stopped"]
+        x = r[s]
+        want = "MISSED" if s == "bt" else "EXTRA"
+        for f in rows:
+            g = f.get(s)
+            if (f.get("status") == want and g and g["side"] == "BUY" and g.get("type") == x.get("type")
+                    and 0 <= int(g["entry_ts"]) - int(x["exit_ts"]) <= STOP_FOLLOW_S and not f.get("stop_follow")):
+                f["stop_follow"] = {"text": f"the {('backtest' if s == 'bt' else 'app')}'s adjustment after its "
+                                            f"{x['symbol'][-7:]} stop at {hhmm(int(x['exit_ts']))} (stop near the line)",
+                                    "of": x["symbol"]}
+                break
+    return rows
+# ── PARITY_STOP_NEAR_20261221 END ───────────────────────────────────────────────────────────────
+
+
 def summarise(rows: List[dict]) -> dict:
     cnt = {k: sum(1 for r in rows if r["status"] == k) for k in ("MATCHED", "DIFF_STRIKE", "MISSED", "EXTRA", "HEDGE", "SYNTHETIC")}
     paired = [r for r in rows if r["status"] in ("MATCHED", "DIFF_STRIKE")]
@@ -957,6 +1092,10 @@ def summarise(rows: List[dict]) -> dict:
     exit_missed = sum(1 for r in rows if r.get("exit_missed"))
     differ = [r for r in rows if r["status"] in ("MISSED", "EXTRA") or r.get("exit_missed")]
     near = [r for r in differ if r.get("near")]
+    # ── PARITY_STOP_NEAR_20261221 ── a stop one side took only because its entry put the stop lower / higher
+    stop_near = [r for r in rows if (r.get("stop_near") or {}).get("near")]
+    stop_follow = [r for r in rows if r.get("stop_follow")]
+    stop_explained = [r for r in differ if (r.get("stop_near") or {}).get("near") or r.get("stop_follow")]
     # ── VET_FEED_PARITY_20261109 ── paired legs whose timing was measured (Velvet)
     timing = [r for r in paired if r.get("tnear_pts") is not None]
     tnear = [r for r in timing if r.get("tnear")]
@@ -976,6 +1115,8 @@ def summarise(rows: List[dict]) -> dict:
         verdict = "no trades on either side"
     elif (differ or timing) and len(near) + len(tnear) == len(differ) + len(timing):   # ── VET_FEED_PARITY_20261109 ── incl. timing
         verdict = "differs at a near-threshold bar"
+    elif differ and stop_near and len(stop_explained) == len(differ):   # ── PARITY_STOP_NEAR_20261221 ──
+        verdict = "stop near the line"
     elif cnt["MISSED"] or cnt["EXTRA"] or exit_missed:
         verdict = "trades differ"
     elif cnt["DIFF_STRIKE"]:
@@ -1001,7 +1142,9 @@ def summarise(rows: List[dict]) -> dict:
             # ── PICK_RECORD_20261218 ── different strikes that were a tie at the cap; legs entered on an earlier day
             "cap_ties": sum(1 for r in rows if r["status"] == "DIFF_STRIKE" and (r.get("cap_tie") or {}).get("tie") in ("yes", "likely")),
             "cap_ties_likely": sum(1 for r in rows if r["status"] == "DIFF_STRIKE" and (r.get("cap_tie") or {}).get("tie") == "likely"),
-            "diff_strike_carried": sum(1 for r in rows if r["status"] == "DIFF_STRIKE" and r.get("carried_in"))}
+            "diff_strike_carried": sum(1 for r in rows if r["status"] == "DIFF_STRIKE" and r.get("carried_in")),
+            # ── PARITY_STOP_NEAR_20261221 ── stops either side of the bar's high / low, and their adjustments
+            "stop_near": len(stop_near), "stop_follow": len(stop_follow), "stop_explained": len(stop_explained)}
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -1186,6 +1329,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
     summ: dict = {}
     vidx = None                                            # ── VET_NEAR_OBS_20261106 ──
     cidx: dict = {}                                        # ── PICK_RECORD_20261218 ── candles around each entry
+    sidx: dict = {}                                        # ── PARITY_STOP_NEAR_20261221 ── the day of each stopped leg
     try:
         # ── VET_FEED_PARITY_20261109 ── a special session inside the replay: Velvet / Timberwolf read
         # it as indicator history only (exactly what their live warm-up does);
@@ -1227,6 +1371,11 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
             cidx = cap_candles(pack, bt, legs)
         except Exception:
             cidx = {}
+        if sid in STOP_NEAR_SIDS:                          # ── PARITY_STOP_NEAR_20261221 ── read while the pack exists
+            try:
+                sidx = stop_candles(pack, bt, legs, d)
+            except Exception:
+                sidx = {}
     except Exception as e:
         return {"ok": False, "error": f"replay failed: {type(e).__name__}: {e}", "pack": pinfo, "notes": notes,
                 "app_fp": fp}
@@ -1249,6 +1398,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
     rows = tag_cap_ties(rows, sid, book, d, cidx, picks_root)   # ── PICK_RECORD_20261218 ── (TD-297)
     if vidx:
         rows = tag_vet_near(rows, vidx, d)
+    rows = tag_stop_near(rows, sid, cfg, sidx, d)          # ── PARITY_STOP_NEAR_20261221 ── (TD-318)
     _de = summ.get("diag_emc") or {}                       # ── EMC_WARM_CLIP_20261030 ──
     if _de.get("opt_tracks"):
         notes.append(f"backtest option warm-up: {_de.get('opt_warm_bars_sum', 0)} bars over {_de['opt_tracks']} contract(s) "
@@ -1334,6 +1484,8 @@ def line_for(res: dict) -> str:
         return f"{name}{tag} ⚠ manual exit · {n} leg{'s' if n != 1 else ''}"
     if v == "differs at a near-threshold bar":             # ── VET_NEAR_OBS_20261106 ──
         return f"{name}{tag} ⚠ near-threshold ({s.get('near_min_pts') or 0:g} pts)"
+    if v == "stop near the line":                          # ── PARITY_STOP_NEAR_20261221 ──
+        return f"{name}{tag} ⚠ stop near the line"
     if v == "same trades, different strikes":
         # ── PICK_RECORD_20261218 ── say when they were ties at the cap (kept short: the evening card shows 30 characters)
         n, k = s.get("diff_strike", 0), s.get("cap_ties", 0)
@@ -1343,6 +1495,8 @@ def line_for(res: dict) -> str:
     parts = [f"{s[k]} {k}" for k in ("missed", "extra") if s.get(k)]
     if s.get("exit_missed"):                               # ── VET_NEAR_OBS_20261106 ──
         parts.append(f"{s['exit_missed']} exit missed")
+    if s.get("stop_explained") and v == "trades differ":   # ── PARITY_STOP_NEAR_20261221 ── some of them, not all
+        parts.append(f"{s['stop_explained']} by a stop near the line")
     return f"{name}{tag} ✗ " + (", ".join(parts) or (v or "differs"))
 
 
