@@ -36,7 +36,8 @@ function rowLabel(r) {
   const base = STATUS[r.status] || { c: "var(--c-text-muted)", t: r.status };
   if (r.near) return { c: "var(--c-warning)", t: "Near-threshold", was: r.exit_missed ? "exit missed by app" : base.t.toLowerCase() };
   /* ── PARITY_STOP_NEAR_20261221 ── a stop only one side took: its entry put the stop on the other side of the bar's high / low */
-  if (r.stop_near && r.stop_near.near) return { c: "var(--c-warning)", t: "Stop near the line" };
+  if (r.stop_near && r.stop_near.near) return { c: "var(--c-warning)", t: /* ── PARITY_STOP_NEAR2_20261222 ── */
+    r.stop_near.kind === "trail" ? "Trailing exit near the line" : r.stop_near.kind === "mtm" ? "MTM stop near the line" : "Stop near the line" };
   if (r.stop_follow) return { c: "var(--c-warning)", t: "Adjustment · stop near the line" };
   if (r.exit_missed) return { c: "var(--c-loss)", t: "Exit missed by app" };
   /* ── PICK_RECORD_20261218 ── a different strike that was only a tie at the premium cap */

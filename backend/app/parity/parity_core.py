@@ -952,7 +952,7 @@ def tag_cap_ties(rows: List[dict], sid: str, book: str, d: date, cidx: dict, pic
 # 09:17 candle's close), the app at 81.25 (its tick at 09:18:02). A 42% stop is 113.53 against 115.38; the day's
 # high, 113.95 at 10:23, lay between them. The backtest stopped out and bought its adjustment 25550PE; the app,
 # rightly by its own entry, held on. Not a trading fault: the label says so, and the adjustment counts with it.
-STOP_NEAR_SIDS = ("IC_V2", "IC_V4")
+STOP_NEAR_SIDS = ("IC_V2", "IC_V4", "TSG_V2")     # ── PARITY_STOP_NEAR2_20261222 ── + Tigris 2 (its MTM stop)
 STOP_TOL = 0.06               # a fill's rounding to the tick, and a stop's own rounding
 STOP_FOLLOW_S = 300           # an adjustment opened this soon after a stop is that stop's follow-on
 
@@ -961,10 +961,18 @@ def stop_candles(pack: str, bt: List[dict], legs: List[dict], d: date) -> dict:
     """{symbol: [(ts, open, high, low, close)]} for the day of every leg a side closed on a stop that day."""
     ds, de = day_start(d), day_start(d) + 86400
     syms, first = set(), {}
+    mtm = False
     for l in list(bt or []) + list(legs or []):
-        if (str(l.get("reason") or "").upper() == "SL" and l.get("symbol") and l.get("exit_ts")
-                and ds <= int(l["exit_ts"]) < de):
+        why = str(l.get("reason") or "").upper()
+        # ── PARITY_STOP_NEAR2_20261222 ── a trailing exit (TP) and the basket's MTM stop are read too
+        if why in ("SL", "TP", "MTM_SL") and l.get("symbol") and l.get("exit_ts") and ds <= int(l["exit_ts"]) < de:
             syms.add(l["symbol"])
+            mtm = mtm or why == "MTM_SL"
+    if mtm:                                                # every leg held that day makes the basket's MTM
+        for l in list(bt or []) + list(legs or []):
+            if (l.get("symbol") and l.get("entry_ts") and int(l["entry_ts"]) < de
+                    and (not l.get("exit_ts") or int(l["exit_ts"]) >= ds)):
+                syms.add(l["symbol"])
     if not syms:
         return {}
     for l in list(bt or []) + list(legs or []):
@@ -1050,22 +1058,187 @@ def _stop_near(r: dict, cfg: dict, sidx: dict, d: date) -> Optional[dict]:
     return out
 
 
+# ── PARITY_STOP_NEAR2_20261222 BEGIN ── (TD-323) ─────────────────────────────────────────────────────────
+# Two more levels hang on each side's own entry price. 22 Dec 2026, Dhivakar's VPS:
+#  · Icefield's adjustment buy 25550PE: the backtest at 76.55, the app at 86.75. The trailing exit arms on a close
+#    75% over entry (133.96 / 151.81); the morning's best close, 139.6 at 10:33, armed only the backtest's, which
+#    trailed out at 10:46 (+3,250); the app's armed at 11:19 and trailed out at 13:28 (+16,744).
+#  · Tigris 2: the basket's MTM stop ₹3,500. At the 10:04 close the backtest's MTM was −3,526, the app's −3,367
+#    (its entries took ₹159 more credit): the backtest stopped at 10:05, the app at 10:33.
+def _trail_setting(cfg: dict, typ: str) -> Optional[Tuple[float, float]]:
+    """The one (trail_arm %, trail_pct %) an adjustment buy of this type runs with; None when none, or several."""
+    try:
+        from app.backtest.ic import backtest_ic_runner as R
+        legs = (cfg or {}).get("legs") or R.DEFAULT_LEGS
+        adj = (cfg or {}).get("adjust") or (R.DEFAULT_ADJUST if (cfg or {}).get("adjust_on_sl") else {})
+    except Exception:
+        return None
+    if not (cfg or {}).get("adjust_on_sl"):
+        return None
+    seen = set()
+    for l in legs:
+        if (int(l.get("lots") or 0) <= 0 or str(l.get("action") or "").upper() != "SELL"
+                or str(l.get("opt_type") or "").upper() != typ):
+            continue
+        a = adj.get(l.get("id")) or {}
+        if a.get("enabled", True) and float(a.get("trail_arm") or 0) > 0 and float(a.get("trail_pct") or 0) > 0:
+            seen.add((float(a["trail_arm"]), float(a["trail_pct"])))
+    return seen.pop() if len(seen) == 1 else None
+
+
+def _trail_near(r: dict, cfg: dict, sidx: dict, d: date) -> Optional[dict]:
+    """A bought adjustment trailed out by one side well before the other: the arm level is a % over each side's
+    own entry, and the best close lay between the two."""
+    b, a = r.get("bt"), r.get("app")
+    if r.get("status") != "MATCHED" or not b or not a or b.get("side") != "BUY":
+        return None
+    ds, de = day_start(d), day_start(d) + 86400
+    tp = [k for k, x in (("bt", b), ("app", a)) if str(x.get("reason") or "").upper() == "TP"
+          and x.get("exit_ts") and ds <= int(x["exit_ts"]) < de]
+    if not tp:
+        return None
+    e = min(tp, key=lambda k: int(r[k]["exit_ts"]))
+    o = "app" if e == "bt" else "bt"
+    xe, xo = r[e], r[o]
+    if xo.get("exit_ts") and int(xo["exit_ts"]) - int(xe["exit_ts"]) < 60:
+        return None                                        # out in the same minute: nothing to explain
+    st = _trail_setting(cfg, str(b.get("type") or "").upper())
+    if not st or xe.get("exit") is None:
+        return None
+    arm = {k: float(r[k]["entry"]) * (1 + st[0] / 100.0) for k in ("bt", "app")}
+    t0, t1 = max(int(b["entry_ts"]), int(a["entry_ts"])), int(xe["exit_ts"])
+    cs = [c for c in (sidx or {}).get(b["symbol"]) or [] if c[0] + 60 > t0 and c[0] <= t1 and c[4]]
+    if not cs:
+        return None
+    best = max(cs, key=lambda c: c[4])
+    bc = float(best[4])
+    # the earlier side's exit must be a trailing exit off that best close (a fixed target is something else)
+    if float(xe["exit"]) > bc * (1 - st[1] / 100.0) + STOP_TOL:
+        return None
+    who = {"bt": "backtest", "app": "app"}
+    out = {"near": False, "kind": "trail", "stopped": e, "bt_arm": round(arm["bt"], 2), "app_arm": round(arm["app"], 2),
+           "extreme": round(bc, 2), "at": hhmm(int(best[0])), "pct": st[0]}
+    if arm[e] - STOP_TOL <= bc < arm[o]:
+        out["near"] = True
+        out["text"] = (f"the trailing exit arms {st[0]:g}% over entry: backtest at {arm['bt']:.2f}, app at "
+                       f"{arm['app']:.2f}; the best close {bc:.2f} ({out['at']}) armed only the {who[e]}'s, "
+                       f"which trailed out at {float(xe['exit']):.2f}")
+    else:
+        out["text"] = (f"trailing exit armed at backtest {arm['bt']:.2f} / app {arm['app']:.2f}, best close {bc:.2f} "
+                       f"({out['at']}): not explained by the two entry prices")
+    return out
+
+
+def _mtm_level(cfg: dict) -> float:
+    """Tigris 2's basket stop in ₹, as its runner reads it on the first day (per lot × the sold lots, else the total)."""
+    c = cfg or {}
+    pl = c.get("mtm_sl_per_lot")
+    if pl is not None and str(pl).strip() != "":
+        lots = max([int(l.get("lots") or 0) for l in c.get("legs") or [] if str(l.get("action") or "").upper() == "SELL"]
+                   or [int(c.get("lots") or 0)])
+        return abs(float(pl)) * lots
+    return abs(float(c.get("mtm_sl") or 0))
+
+
+def _mark(cs: list, t: int) -> Optional[float]:
+    px = None
+    for c in cs or []:
+        if c[0] > t:
+            break
+        if c[4]:
+            px = float(c[4])
+    return px
+
+
+def _mtm_near(rows: List[dict], cfg: dict, sidx: dict, d: date) -> None:
+    """Tigris 2: the basket stopped on its MTM by one side, the other held. Each side's day MTM is marked on the
+    same minute closes from its own entries; when the stopped side's close crossed the stop and the other side's
+    never did, every leg of the basket is labelled. A stop only the hard (intraminute) check made gets no label."""
+    lv = _mtm_level(cfg)
+    if lv <= 0:
+        return
+    ds, de = day_start(d), day_start(d) + 86400
+    who = {"bt": "backtest", "app": "app"}
+    for e in ("bt", "app"):
+        o = "app" if e == "bt" else "bt"
+        hits = [r for r in rows if r.get("status") in ("MATCHED", "DIFF_STRIKE") and r.get(e)
+                and str(r[e].get("reason") or "").upper() == "MTM_SL" and r[e].get("exit_ts")
+                and ds <= int(r[e]["exit_ts"]) < de]
+        if not hits:
+            continue
+        tm = min(int(r[e]["exit_ts"]) for r in hits) // 60 * 60
+        basket = [r for r in hits if int(r[e]["exit_ts"]) // 60 * 60 == tm]
+        if any(r[o].get("exit_ts") and int(r[o]["exit_ts"]) - tm < 60 for r in basket):
+            continue                                       # the other side was out in that minute too
+        legs = {k: [r[k] for r in rows if r.get(k) and r.get("status") != "SYNTHETIC"] for k in ("bt", "app")}
+        if any(int(x.get("entry_ts") or 0) < ds for k in legs for x in legs[k]):
+            continue                                       # a leg carried in: the day MTM is not this sum
+        t0 = max(int(r[k]["entry_ts"]) for r in basket for k in ("bt", "app")) // 60 * 60
+        ts = [c[0] for c in (sidx or {}).get(basket[0]["bt"]["symbol"]) or [] if t0 <= c[0] < tm]
+        if not ts:
+            continue
+
+        def mtm(k, t):
+            tot = 0.0
+            for x in legs[k]:
+                if int(x["entry_ts"]) >= t + 60:
+                    continue
+                if x.get("exit_ts") and int(x["exit_ts"]) <= t:
+                    tot += _pnl(x) or 0.0
+                    continue
+                px = _mark((sidx or {}).get(x["symbol"]), t)
+                if px is None:
+                    return None
+                tot += ((px - x["entry"]) if x["side"] == "BUY" else (x["entry"] - px)) * (x.get("qty") or 0)
+            return tot
+
+        path = [(t, mtm(e, t), mtm(o, t)) for t in ts]
+        if any(m is None or n is None for _, m, n in path):
+            continue
+        cross = next((p for p in path if p[1] <= -lv), None)
+        if cross is None:
+            continue                                       # only the hard stop: not told from the closes
+        low = min(path, key=lambda p: p[2])
+        sn = {"near": low[2] > -lv, "kind": "mtm", "stopped": e, "level": round(lv, 2), "at": hhmm(cross[0]),
+              "bt_mtm": round(cross[1] if e == "bt" else cross[2], 2),
+              "app_mtm": round(cross[2] if e == "bt" else cross[1], 2)}
+        gap = cross[2] - cross[1]
+        if sn["near"]:
+            later = (f"stopped at {hhmm(int(basket[0][o]['exit_ts']))}" if basket[0][o].get("exit_ts") else "held on")
+            sn["text"] = (f"MTM stop −₹{lv:,.0f}: at the {sn['at']} close the {who[e]}'s MTM was −₹{abs(cross[1]):,.0f}, "
+                          f"the {who[o]}'s −₹{abs(cross[2]):,.0f} (its entries ₹{abs(gap):,.0f} apart); "
+                          f"the {who[o]} {later}")
+        else:
+            sn["text"] = (f"MTM stop −₹{lv:,.0f}: the {who[o]}'s MTM also reached it by the {hhmm(low[0])} close "
+                          f"(−₹{abs(low[2]):,.0f}): not explained by the two entry prices")
+        for r in basket:
+            if not (r.get("stop_near") or {}).get("near"):
+                r["stop_near"] = dict(sn)
+# ── PARITY_STOP_NEAR2_20261222 END ───────────────────────────────────────────────────────────────────────
+
+
 def tag_stop_near(rows: List[dict], sid: str, cfg: dict, sidx: dict, d: date) -> List[dict]:
     """A stop taken by one side only because the two entry prices put the stop levels either side of the
     bar's high (a SELL) or low (a BUY). The adjustment that side opened after it counts as the same event.
     Icarus / Icefield only; report only; never raises."""
     if sid not in STOP_NEAR_SIDS or not sidx:
         return rows
-    for r in rows:
+    if sid == "TSG_V2":                                    # ── PARITY_STOP_NEAR2_20261222 ── the basket's MTM stop
         try:
-            sn = _stop_near(r, cfg, sidx, d)
-            if sn:
-                r["stop_near"] = sn
+            _mtm_near(rows, cfg, sidx, d)
         except Exception:
-            continue
+            pass
+    else:
+        for r in rows:
+            try:
+                sn = _stop_near(r, cfg, sidx, d) or _trail_near(r, cfg, sidx, d)   # ── PARITY_STOP_NEAR2_20261222 ──
+                if sn:
+                    r["stop_near"] = sn
+            except Exception:
+                continue
     for r in rows:
         sn = r.get("stop_near") or {}
-        if not sn.get("near"):
+        if not sn.get("near") or sn.get("kind") == "trail" or not (r.get(sn.get("stopped")) or {}).get("exit_ts"):
             continue
         s = sn["stopped"]
         x = r[s]
@@ -1111,6 +1284,9 @@ def summarise(rows: List[dict]) -> dict:
     exit_diff = [r for r in paired if r.get("open_side")
                  or (r["exit_delta_min"] is not None and abs(r["exit_delta_min"]) >= 1)]
     manual = [r for r in exit_diff if str((r["app"] or {}).get("reason") or "").upper() in MANUAL_REASONS]
+    # ── PARITY_STOP_NEAR2_20261222 ── every exit the engines took at different times is a stop near the line
+    auto_exit = [r for r in exit_diff if r not in manual]
+    stop_timing = bool(auto_exit) and all((r.get("stop_near") or {}).get("near") for r in auto_exit)
     if not [r for r in rows if r["status"] not in ("HEDGE", "SYNTHETIC")]:
         verdict = "no trades on either side"
     elif (differ or timing) and len(near) + len(tnear) == len(differ) + len(timing):   # ── VET_FEED_PARITY_20261109 ── incl. timing
@@ -1144,7 +1320,8 @@ def summarise(rows: List[dict]) -> dict:
             "cap_ties_likely": sum(1 for r in rows if r["status"] == "DIFF_STRIKE" and (r.get("cap_tie") or {}).get("tie") == "likely"),
             "diff_strike_carried": sum(1 for r in rows if r["status"] == "DIFF_STRIKE" and r.get("carried_in")),
             # ── PARITY_STOP_NEAR_20261221 ── stops either side of the bar's high / low, and their adjustments
-            "stop_near": len(stop_near), "stop_follow": len(stop_follow), "stop_explained": len(stop_explained)}
+            "stop_near": len(stop_near), "stop_follow": len(stop_follow), "stop_explained": len(stop_explained),
+            "stop_timing": stop_timing}                                                     # ── PARITY_STOP_NEAR2_20261222 ──
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -1469,6 +1646,9 @@ def line_for(res: dict) -> str:
     if v == "same trades, timing differs":
         deltas = [abs(r.get("entry_delta_min") or 0) for r in res.get("rows") or [] if r.get("entry_delta_min") is not None]
         worst = max(deltas) if deltas else 0
+        if worst < 1 and s.get("stop_timing"):            # ── PARITY_STOP_NEAR2_20261222 ──
+            n_man = s.get("manual_exits", 0)
+            return f"{name}{tag} ⚠ stop near the line" + (f" · {n_man} manual exit{'s' if n_man != 1 else ''}" if n_man else "")
         if worst < 1:                                      # ── PARITY_OPEN_PAIR_20261102 ── entries agree:
             rws = res.get("rows") or []                    # say what differs — engine exits vs a person's
             man = lambda r: str((r.get("app") or {}).get("reason") or "").upper() in MANUAL_REASONS  # noqa: E731
@@ -1489,8 +1669,9 @@ def line_for(res: dict) -> str:
     if v == "same trades, different strikes":
         # ── PICK_RECORD_20261218 ── say when they were ties at the cap (kept short: the evening card shows 30 characters)
         n, k = s.get("diff_strike", 0), s.get("cap_ties", 0)
+        sn_ = " · stop near the line" if s.get("stop_near") else ""   # ── PARITY_STOP_NEAR2_20261222 ──
         if k and k >= n:
-            return f"{name}{tag} ⚠ {n} strike tie{'s' if n != 1 else ''} at the cap"
+            return f"{name}{tag} ⚠ {n} strike tie{'s' if n != 1 else ''} at the cap" + sn_
         return f"{name}{tag} ⚠ {n} different strike" + (f" · {k} tie{'s' if k != 1 else ''}" if k else "")
     parts = [f"{s[k]} {k}" for k in ("missed", "extra") if s.get(k)]
     if s.get("exit_missed"):                               # ── VET_NEAR_OBS_20261106 ──
