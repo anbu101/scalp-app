@@ -3712,6 +3712,25 @@ class ICGroupManager:
     def leg_runtime(self, leg_id: str) -> dict:
         return dict(self._rt.get(leg_id) or {})
 
+    # ── IC_TRAIL_VIEW_20261222 ── (TD-319) read only: what the Dashboard panel and the Fleet report show of T
+    def trail_view(self, leg_id: str) -> Optional[dict]:
+        """The trailing SL of an open adjustment buy, as _adj_trail_minute_check works it: `high` = the best 1-minute
+        close since entry, `arm_at` = the high at which it starts, `sl` = the level a 1-minute close at or under closes
+        the leg (None until it has started). None when the leg has no trail, is closed, or was carried overnight."""
+        try:
+            leg = self._core.legs.get(leg_id)
+            tr = (self._rt.get(leg_id) or {}).get("trail")
+            if leg is None or not tr or not leg.is_adjust or leg.state != L_OPEN or leg.carried:
+                return None
+            entry = float(leg.entry_price or 0)
+            if entry <= 0:
+                return None
+            arm, pct = float(tr["arm"]), float(tr["pct"])
+            high, armed = max(float(tr.get("best") or entry), entry), bool(tr.get("armed"))
+            return {"armed": armed, "high": round(high, 2), "arm_at": round(entry * (1 + arm / 100.0), 2),
+                    "sl": round(high * (1 - pct / 100.0), 2) if armed else None, "arm_pct": arm, "give_pct": pct}
+        except Exception:
+            return None
 
     def is_paper(self) -> bool:
         return self._paper

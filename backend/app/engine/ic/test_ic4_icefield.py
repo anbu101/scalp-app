@@ -27,6 +27,8 @@
 #   TC-IC4-0014  the ·ADJ buy has no fixed target, arms at +75 % of entry on a minute
 #                close, closes (TP) at the first minute close 25 % under the best;
 #                the trail state survives a persist / restore
+#   ── IC_TRAIL_VIEW_20261222 ── (TD-319)
+#   TC-IC4-0214  what the Dashboard and the Fleet report read of T: a new high moves the high AND the SL together
 #   TC-IC4-0013  a tick reaches EVERY open leg on that instrument (not just the first)
 # Run: cd backend/app/engine/ic && python3 -m pytest -q test_ic4_icefield.py
 import time as _real_time
@@ -303,6 +305,44 @@ def test_tc_ic4_0014_adjustment_trailing_target(clock):
     minute(110.0)                                      # 110 ≤ 112.5 → closed, reason TP
     assert l1a.state == L_CLOSED and l1a.exit_reason == "TP"
     assert "IC_ADJ_TRAIL" in ALERTS
+
+
+# ── IC_TRAIL_VIEW_20261222 ── (TD-319) the reading the two pages show
+def test_tc_ic4_0214_trail_view_moves_high_and_sl_together(clock):
+    cfg = _ic4_cfg()
+    cfg["adjust"]["L1"].update({"tp_val": 0, "trail_arm": 75, "trail_pct": 25})
+    m, ex, g = _mgr(cfg, clock)
+    m.on_tick(11, g.legs["L1"].sl + 1)
+    ex.ltp["N24100PE"] = 70.0; LTPStore.set("N24100PE", 70.0)
+    clock[0] += 61
+    m.process_due(int(clock[0]))                       # L1A bought @ 80: starts at 140
+    l1a, tok = g.legs["L1A"], m._rt["L1A"]["token"]
+    view = lambda: (lambda v: (v["armed"], v["high"], v["sl"]))(m.trail_view("L1A"))   # noqa: E731
+
+    def minute(ltp):
+        clock[0] += 30
+        m.on_tick(tok, ltp)
+        clock[0] = (int(clock[0]) // 60 + 1) * 60 + 5
+        m.process_due(int(clock[0]))
+
+    assert m.trail_view("L1A") == {"armed": False, "high": 80.0, "arm_at": 140.0, "sl": None, "arm_pct": 75.0, "give_pct": 25.0}
+    minute(100.0)
+    assert view() == (False, 100.0, None)              # a new high before the start: shown, no SL yet
+    minute(150.0)
+    assert view() == (True, 150.0, 112.5)
+    minute(200.0)
+    assert view() == (True, 200.0, 150.0)              # a new high: both move
+    minute(180.0)
+    assert view() == (True, 200.0, 150.0)              # a lower close: neither moves
+    before = dict(m._rt["L1A"]["trail"])
+    m.trail_view("L1A")
+    assert m._rt["L1A"]["trail"] == before             # reading changes nothing
+    assert m.trail_view("L2") is None and m.trail_view("NOPE") is None   # a leg with no trail
+    l1a.carried = True
+    assert m.trail_view("L1A") is None                 # carried: the engine no longer trails it
+    l1a.carried = False
+    minute(150.0)                                      # 150 <= 150: closed AT the SL shown
+    assert l1a.state == L_CLOSED and l1a.exit_reason == "TP" and m.trail_view("L1A") is None
 
 
 def test_tc_ic4_0014b_no_trail_keys_no_trail(clock):

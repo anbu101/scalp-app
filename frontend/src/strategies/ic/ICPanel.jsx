@@ -33,12 +33,13 @@
  * MTC_MARKET_OUT, EOD_MTC, EOD, NEXT_OPEN, UNWIND, BROKER_EXIT, MANUAL.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { getICState, squareOffIC } from "../../api";
 import { colors, spacing } from "../../tokens";
 import { useEntitlements } from "../../hooks/useEntitlements";   // ── UI_MASK ──
 import { stratName } from "../displayNames";                      // ── UI_MASK ──
 import BrokerChip from "../../components/BrokerChip"; // ACC2_W3
+import TrailRow from "./TrailRow.jsx";   // ── IC_TRAIL_VIEW_20261222 ──
 import { getApiBase } from "../../api/base";                       // ── CLOSED_RECENT_20260921 ──
 import ClosedRecent, { useClosedGroups } from "../../components/ClosedRecent";   // ── CLOSED_RECENT_20260921 ──
 
@@ -374,7 +375,8 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
               </thead>
               <tbody>
                 {legs.map((l) => (
-                  <tr key={l.leg_id} style={{
+                  <Fragment key={l.leg_id}>
+                  <tr style={{
                     color: C.textSec,
                     opacity: l.phantom ? 0.55 : 1,     // ADJ_ONLY sim legs dimmed
                   }}>
@@ -467,6 +469,8 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
                       {l.phantom && (l.state === "OPEN" ? l.open_pnl : l.pnl) != null ? " (sim)" : ""}
                     </td>
                   </tr>
+                  {showParams && <TrailRow leg={l} colSpan={10} />}   {/* ── IC_TRAIL_VIEW_20261222 ── (UI_MASK: levels are admin-only) */}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

@@ -420,6 +420,7 @@ background:var(--panel2);color:var(--fg);font-size:12.5px;white-space:nowrap}
 .xd .xt th:first-child,.xd .xt td:first-child{text-align:left;padding-left:2px}
 .xd .xt td small{display:inline;margin-left:6px;font-size:11px;color:var(--dim);font-weight:400}
 .xd .xt th.w,.xd .xt td.w{width:30%;padding-left:18px;text-align:left}.xd .xt td.w small{display:block;margin:2px 0 0}
+.xd .xt td.w small.tr{white-space:normal}.xd .xt td.w small.tr b{color:var(--fg);font-weight:650}.xd .xt td.w small.tr.on b{color:var(--up)}
 .sd{font-size:10.5px;font-weight:700;border-radius:4px;padding:1px 5px;margin-right:7px}
 .sd.s{background:rgba(255,77,109,.2);color:var(--dn)}.sd.b{background:rgba(57,255,140,.16);color:var(--up)}
 .xc{margin-top:10px}.xc h5{margin:0 0 2px;font-size:11px;font-weight:500;letter-spacing:.06em;color:var(--dim)}
@@ -954,6 +955,42 @@ def _leg_bar(entry: Optional[float], ltp: Optional[float], sl: Optional[float], 
             "text": "at or past the target" if pos <= 0 else f"{_pts(ltp - tp)} pts to target"}
 
 
+def _trail(tr: Any, entry: Optional[float], ltp: Optional[float], sl: Optional[float]) -> Optional[Dict[str, Any]]:
+    """── IC_TRAIL_VIEW_20261222 ── (TD-319) a bought leg's trailing SL as its machine sent it (snapshot.py `trails`), and its
+    bar. Not started: from the level where it starts (left) to the stop (right), the entry marked. Started: from the
+    high (left) to the trailing SL (right). None when the report has none for this leg (another leg, an older app)."""
+    if not isinstance(tr, dict):
+        return None
+    high, at, tsl = _fnum(tr.get("high")), _fnum(tr.get("arm_at")), _fnum(tr.get("sl"))
+    armed = bool(tr.get("armed")) and tsl is not None
+    if high is None or at is None:
+        return None
+    out: Dict[str, Any] = {"armed": armed, "high": high, "arm_at": at, "sl": tsl if armed else None,
+                           "arm_pct": _fnum(tr.get("arm_pct")), "give_pct": _fnum(tr.get("give_pct")), "bar": None}
+    left, right = (high, tsl) if armed else (at, sl if sl is not None else entry)
+    if ltp is None or right is None or left <= right:
+        return out
+    pos = (left - ltp) / (left - right)
+    if armed:
+        text = "at or past the trailing SL" if pos >= 1 else f"{_pts(ltp - tsl)} pts to trailing SL"
+    else:
+        text = ("at or past the stop" if pos >= 1 and sl is not None else
+                "starts if this minute closes here" if pos <= 0 else f"{_pts(at - ltp)} pts to trailing start")
+        if sl is not None and pos < 1:
+            text += f" · {_pts(ltp - sl)} pts to stop"
+    out["bar"] = {"pos": _clamp01(pos), "mark": _clamp01((left - entry) / (left - right)) if entry is not None and not armed else None,
+                  "left": "high" if armed else "trail", "right": "stop", "text": text}
+    return out
+
+
+def _trail_note(t: Dict[str, Any]) -> str:
+    """── IC_TRAIL_VIEW_20261222 ── the line under the bar: the high and the SL it gives, or where the trailing starts."""
+    if t["armed"]:
+        return f'Trailing SL <b>{_px(t["sl"])}</b> · high <b>{_px(t["high"])}</b>'
+    pct = f' (+{t["arm_pct"]:g}%)' if t["arm_pct"] is not None else ""
+    return f'Trailing SL starts at <b>{_px(t["arm_at"])}</b>{pct} · high <b>{_px(t["high"])}</b>'
+
+
 def _whole_bar(row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """A strategy that exits on its whole MTM: where today's MTM stands between the level it books at (left) and its
     stop (right). The app sends `stop` (₹, negative) and, from the FLEET_STRAT_DETAIL release on, `target` {"kind", "at"}."""
@@ -1006,6 +1043,7 @@ def strategy_detail(key: str, snap: Optional[Dict[str, Any]], row: Dict[str, Any
     machine's snapshot. Every figure is a number or None; the two drawers format them."""
     data = (snap or {}).get("data") or {}
     marks = data.get("marks") if isinstance(data.get("marks"), dict) else None
+    trails = data.get("trails") if isinstance(data.get("trails"), dict) else {}   # ── IC_TRAIL_VIEW_20261222 ──
     sid = str(row.get("id") or "")
     day = str((snap or {}).get("day") or data.get("day") or now_ist_day(time.time()))   # ── FLEET_STRAT_ONE_20261221 ── a leg from an earlier day shows its date
     opn, closed = [], []
@@ -1022,9 +1060,11 @@ def strategy_detail(key: str, snap: Optional[Dict[str, Any]], row: Dict[str, Any
             mk = (marks or {}).get(v["id"])
             ltp = _fnum(mk[0]) if isinstance(mk, (list, tuple)) and mk else None
             sl, tp = _fnum(lg.get("sl")), _fnum(lg.get("tp"))
+            t = _trail(trails.get(v["id"]), entry, ltp, sl)   # ── IC_TRAIL_VIEW_20261222 ── its bar stands in for the plain one
+            tbar = t.pop("bar") if t else None
             v.update(ltp=ltp, stale=bool(ltp is not None and len(mk) > 1 and mk[1]), sl=sl, tp=tp,
                      pnl=round(((entry - ltp) if short else (ltp - entry)) * qty, 2) if ltp is not None and entry is not None else None,
-                     bar=_leg_bar(entry, ltp, sl, tp))
+                     bar=tbar or _leg_bar(entry, ltp, sl, tp), trail=t)
             opn.append(v)
         else:
             v.update(exit=_fnum(lg.get("exit")), exit_ts=lg.get("exit_ts"), reason=str(lg.get("reason") or ""),
@@ -1095,7 +1135,7 @@ def _detail_html(d: Dict[str, Any], close_href: str) -> str:
                  + f'<span>{e(w["text"])}</span></div>')
     body = ""
     if n_open:
-        bars = any(v["bar"] for v in d["open"])
+        bars = any(v["bar"] or v["trail"] for v in d["open"])   # ── IC_TRAIL_VIEW_20261222 ── or a trailing SL to name
         ends = "TARGET ← PRICE → STOP" if any(v["bar"] and v["bar"]["left"] == "target" and v["bar"]["right"] == "stop" for v in d["open"]) \
             else "PRICE → STOP" if any(v["bar"] and v["bar"]["right"] == "stop" for v in d["open"]) else "TARGET ← PRICE"
         trs = []
@@ -1105,8 +1145,11 @@ def _detail_html(d: Dict[str, Any], close_href: str) -> str:
             bar = ""
             if bars:
                 b = v["bar"]
-                bar = (f'<td class="w">{_bar_svg(b["pos"], b["mark"])}<small>'
-                       f'{"from entry · " if b["left"] == "entry" else ""}{e(b["text"])}</small></td>' if b else '<td class="w"></td>')
+                bar = (f'{_bar_svg(b["pos"], b["mark"])}<small>'
+                       f'{"from entry · " if b["left"] == "entry" else ""}{e(b["text"])}</small>' if b else "")
+                if v["trail"]:   # ── IC_TRAIL_VIEW_20261222 ──
+                    bar += f'<small class="tr{" on" if v["trail"]["armed"] else ""}">{_trail_note(v["trail"])}</small>'
+                bar = f'<td class="w">{bar}</td>'
             trs.append(
                 f'<tr><td><span class="sd {"s" if v["side"] == "SELL" else "b"}">{v["side"]}</span><b>{e(v["name"])}</b><small>{e(sub)}</small></td>'
                 f'<td data-l="Entered">{_entered(v)}</td><td data-l="Entry">{_px(v["entry"])}</td>'

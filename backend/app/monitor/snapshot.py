@@ -19,6 +19,10 @@
 #            {"kind": "bank" | "target", "at": ₹ of day MTM}.
 # Read only, own queries, never raises: a failure leaves the fields out and the legs as they were.
 #
+# ── IC_TRAIL_VIEW_20261222 ── (TD-319) `trails` {leg id: ICGroupManager.trail_view}: the high and the trailing SL of an
+#   open condor adjustment buy. Its own key, like `marks`: it is sent on every tick, so a new high and the SL it gives
+#   reach the portal together without the whole leg list being sent again.
+#
 # `legs` are today's LIVE legs read from the trade tables (open, entered
 # today, or exited today). The portal stores them by leg id, so its trade
 # history comes from the database and a trade whose notify call never ran
@@ -178,6 +182,24 @@ def _levels(F, sid: str) -> Dict[str, tuple]:
     return out
 
 
+def _trails(sid: str) -> Dict[str, dict]:
+    """── IC_TRAIL_VIEW_20261222 ── {leg id: trailing SL} of a condor's open LIVE adjustment buys, from the engine."""
+    out: Dict[str, dict] = {}
+    if sid not in ("IC_V1", "IC_V2", "IC_V4"):
+        return out
+    try:
+        from app.engine.ic.ic_runtime import get_ic_manager
+        gm = get_ic_manager(sid)
+        core = gm.current_group() if gm is not None and not gm.is_paper() else None
+        for lid in list(core.legs) if core is not None else []:
+            v, rid = gm.trail_view(lid), gm.leg_runtime(lid).get("db_id")
+            if v and rid:
+                out[f"LIVE:{rid}"] = v
+    except Exception:
+        pass
+    return out
+
+
 def _target_for(sid: str, now: float):
     """── FLEET_STRAT_DETAIL_20261221 ── the day-MTM level at which a whole-MTM strategy books, beside the feed's
     `stop`: Tigris / Tigris 2's MTM target when one is set, else Tigris 2's next bank while one can still happen
@@ -238,8 +260,11 @@ def build() -> Dict[str, Any]:
         warns: List[str] = []
         legs = []
         marks: Dict[str, list] = {}   # ── FLEET_STRAT_DETAIL_20261221 ──
+        trails: Dict[str, dict] = {}   # ── IC_TRAIL_VIEW_20261222 ──
         for row in rows:
             sid = row["id"]
+            if row.get("open_legs"):   # ── IC_TRAIL_VIEW_20261222 ──
+                trails.update(_trails(str(sid)))
             lv = None   # ── FLEET_STRAT_DETAIL_20261221 ── read once per strategy, only when it has an open leg
             try:
                 for lg in F._legs_for(sid, warns):
@@ -275,6 +300,7 @@ def build() -> Dict[str, Any]:
                 "totals": _pick((feed.get("totals") or {}).get("LIVE") or {}, TOTAL_KEYS),
                 "rows": rows, "legs": legs[:MAX_LEGS],
                 "marks": {x["id"]: marks[x["id"]] for x in legs[:MAX_LEGS] if x.get("id") in marks},   # ── FLEET_STRAT_DETAIL_20261221 ──
+                "trails": trails,   # ── IC_TRAIL_VIEW_20261222 ──
                 "warnings": [str(w)[:200] for w in (list(feed.get("warnings") or []) + warns)][:20],
                 "vps": os.getenv("SCALP_SUPERVISED", "").strip().lower() == "systemd",   # ── REMOTE_UPDATE_20261216 ──
                 "indices": indices()}   # ── FLEET_WEB_HERO_20261218 ──

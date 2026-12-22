@@ -1175,5 +1175,43 @@ await tc("TC-FLEETAPP-0052", "Only one strategy's legs are open at a time: a cli
   c.unmount();
 });
 
+// ── IC_TRAIL_VIEW_20261222 ── (TD-319) the trailing SL of an adjustment buy ──────────
+await tc("TC-FLEETAPP-0053", "An Icefield adjustment buy shows its trailing SL under the bar, on a desktop and on a phone: where it starts and the "
+  + "high so far, then the SL and the high once it is on; the 5-second refresh moves both to a new high; the sold leg shows none, and neither "
+  + "does a leg from a portal that sends no trail", async () => {
+  localStorage.clear();
+  const leg = (id, side, o) => ({ id, side, name: side === "BUY" ? "NIFTY 25550 PE" : "NIFTY 25500 CE", expiry: "22 Dec", qty: 130, entry: 86.75,
+    entry_ts: NOW - 3600, entry_day: "", ltp: 143.25, stale: false, sl: 60.72, tp: null, pnl: 7345,
+    bar: { pos: 0.1, mark: null, left: "trail", right: "stop", text: "8.56 pts to trailing start" }, ...o });
+  const mk = (trail) => {
+    const d = { key: "K-1", id: "IC_V4", name: "Icefield", mtm: 100, realised: 0, unrealised: 100, prices: true, asof: NOW - 2, whole: null, note: "",
+      open: [leg("s", "SELL", {}), leg("b", "BUY", { trail })], closed: [] };
+    const data = heroData({ mtm: 100, realised: 0, unrealised: 100, booked: 0 }, [{ ...heroMachine("K-1", "Ravi", [[600, 100]], 100), booked: 0,
+      strategies: [{ name: "Icefield", id: "IC_V4", mtm: 100, in_trade: true, closed_trades: 0, open_legs: 2, detail: d }] }], fleetLine);
+    data.data.strategies = [{ name: "Icefield", machines: 1, mtm: 100 }];
+    return data;
+  };
+  const wait = { armed: false, high: 143.25, arm_at: 151.81, sl: null, arm_pct: 75, give_pct: 25 };
+  const notes = (el) => [...el.querySelectorAll('[data-testid="fleet-x-trail"]')].map((x) => `${x.getAttribute("data-armed")} ${norm(x.textContent)}`).join("|");
+  for (const [w, box] of [[1280, '[data-testid="fleet-matrix"]'], [390, '[data-testid="fleet-machine"]']]) {
+    localStorage.clear();
+    ROUTES = { data: mk(wait), [IDX]: idxAnswer };
+    const p = w === 390 ? fresh("/fleet", 390) : fresh("/fleet");
+    await until(() => p.el.querySelector(`${box} [data-testid="fleet-x-box"]`), "the box");
+    if (!p.el.querySelector('[data-testid="fleet-x-panel"]')) click(p.el.querySelector(`${box} [data-testid="fleet-x-box"]`));
+    await until(() => p.el.querySelector('[data-testid="fleet-x-panel"]'), "the panel");
+    ok(notes(p.el) === "0 Trailing SL starts at 151.81 (+75%) · high 143.25", `${w}: before it starts: ${notes(p.el)}`);
+    ROUTES = { data: mk({ ...wait, armed: true, high: 160, sl: 120 }), [IDX]: idxAnswer };
+    await until(() => notes(p.el) === "1 Trailing SL 120.00 · high 160.00", `${w}: on: ${notes(p.el)}`, 9000);
+    ROUTES = { data: mk({ ...wait, armed: true, high: 200, sl: 150 }), [IDX]: idxAnswer };
+    await until(() => notes(p.el) === "1 Trailing SL 150.00 · high 200.00", `${w}: a new high: ${notes(p.el)}`, 9000);
+    ROUTES = { data: mk(undefined), [IDX]: idxAnswer };
+    await until(() => notes(p.el) === "", `${w}: no trail sent: ${notes(p.el)}`, 9000);
+    click(p.el.querySelector('[data-testid="fleet-x-close"]'));
+    await until(() => !p.el.querySelector('[data-testid="fleet-x-panel"]'), "Close");
+    p.unmount();
+  }
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

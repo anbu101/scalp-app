@@ -119,6 +119,7 @@ def get_ic_state(sid: str):
                         "entry_price":   leg.entry_price,
                         "sl":            leg.sl,
                         "tp":            leg.tp,
+                        "trail":         gm.trail_view(leg.leg_id) if hasattr(gm, "trail_view") else None,   # ── IC_TRAIL_VIEW_20261222 ──
                         "state":         leg.state,
                         "exit_price":    leg.exit_price,
                         "exit_reason":   leg.exit_reason,

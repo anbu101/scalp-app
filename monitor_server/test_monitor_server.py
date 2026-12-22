@@ -2516,6 +2516,34 @@ check("TC-MONSRV-0194 a click on a strategy box or its Close swaps the page in p
       and ".mx td.sel{outline:2px solid var(--fg)" in pages.CSS and ".mx tr.xp>td{" in pages.CSS and ".xb-p{fill:var(--fg)}" in pages.CSS
       and ".mrow .xd .xt td[data-l]::before{content:attr(data-l) \" \"" in pages.CSS and ".mrow .xd .xt td.na{display:none}" in pages.CSS,
       pages.APP_JS[-700:])
+# ── IC_TRAIL_VIEW_20261222 ── (TD-319) the trailing SL of an Icefield adjustment buy: the high and the SL it gives
+_tl = [_xl(31, "IC_V4", "NIFTY26D2225550PE", False, 130, 86.75, _xt(9, 20), sl=60.72), _xl(32, "IC_V4", "NIFTY26D2225500CE", True, 130, 85.5, _xt(9, 18), sl=121.41)]
+_tw = {"armed": False, "high": 143.25, "arm_at": 151.81, "sl": None, "arm_pct": 75.0, "give_pct": 25.0}
+_ton = dict(_tw, armed=True, high=160.0, sl=120.0)
+def _td(ltp, tr, app="12.0.111"):   # noqa: E302
+    return pages.strategy_detail("K-2", _ysn(marks={"LIVE:31": [ltp, 0], "LIVE:32": [12.85, 0]}, **({"trails": {"LIVE:31": tr}} if tr is not None else {})),
+                                 x_rows[1], _tl, app)
+_tleg = lambda d: next(v for v in d["open"] if v["side"] == "BUY")   # noqa: E731
+_t1, _t2, _t3 = _td(143.25, _tw), _td(150.0, _ton), _td(190.0, dict(_ton, high=200.0, sl=150.0))
+_t0 = _td(143.25, None, "12.0.110")
+_th1, _th2, _th3, _th0 = (pages._detail_html(d, "/") for d in (_t1, _t2, _t3, _t0))
+check("TC-MONSRV-0200 an Icefield adjustment buy shows its trailing SL under the bar: before it starts, the level where it "
+      "starts and the high so far, the bar running from that level to the stop with the entry marked; once started, "
+      "the SL and the high, the bar running from the high to the SL; a new high moves both; the sold leg and a "
+      "machine on an app that sends no trail are drawn as before; a malformed trail is left out",
+      _tleg(_t1)["trail"] == dict(_tw) and _tleg(_t1)["bar"] == {"pos": 0.094, "mark": 0.7142, "left": "trail", "right": "stop",
+                                                                   "text": "8.56 pts to trailing start · 82.53 pts to stop"}
+      and "Trailing SL starts at <b>151.81</b> (+75%) · high <b>143.25</b>" in _th1 and '<small class="tr">' in _th1
+      and _tleg(_t2)["bar"] == {"pos": 0.25, "mark": None, "left": "high", "right": "stop", "text": "30.00 pts to trailing SL"}
+      and '<small class="tr on">Trailing SL <b>120.00</b> · high <b>160.00</b></small>' in _th2
+      and "Trailing SL <b>150.00</b> · high <b>200.00</b>" in _th3 and '<td data-l="Stop">60.72</td>' in _th3
+      and _tleg(_td(155.0, _tw))["bar"]["text"] == "starts if this minute closes here · 94.28 pts to stop"
+      and _tleg(_td(119.0, _ton))["bar"]["text"] == "at or past the trailing SL"
+      and _tleg(_td(None, _ton))["bar"] is None and "Trailing SL <b>120.00</b>" in pages._detail_html(_td(None, _ton), "/")
+      and _tleg(_t0)["trail"] is None and _tleg(_t0)["bar"] == pages._leg_bar(86.75, 143.25, 60.72, None) and "Trailing" not in _th0
+      and [v["trail"] for v in _t2["open"] if v["side"] == "SELL"] == [None] and _th2.count("Trailing SL") == 1
+      and _tleg(_td(143.25, "x"))["trail"] is None and _tleg(_td(143.25, {"armed": True, "high": "?"}))["trail"] is None,
+      (_tleg(_t1), _tleg(_t2), _tleg(_t3), _tleg(_t0)))
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
 sys.exit(1 if FAILS else 0)

@@ -725,8 +725,35 @@ check("TC-MON-0054 a strategy that exits on its whole MTM sends the day-MTM leve
       and "target" not in _rw["TSG_V1"] and _rw["IC_V4"].get("target") is None and _rw["VET_V1"].get("target") is None
       and {r["id"]: r.get("target") for r in _snap_broken["rows"]}["TSG_V2"] is None and len(_snap_broken["legs"]) == 7,
       (_t_bank, _t_tgt, _t_max, _t_sl, _t_cut, _snap_broken.get("error")))
+# ── IC_TRAIL_VIEW_20261222 ── (TD-319) the trailing SL of a condor's adjustment buy travels on every tick
+import app.engine.ic.ic_runtime as IR   # noqa: E402
+_keep_ic = IR.get_ic_manager
+_tv = {"armed": True, "high": 160.0, "arm_at": 151.81, "sl": 120.0, "arm_pct": 75.0, "give_pct": 25.0}
+class _ICMgr:
+    paper = False
+    def current_group(self): return type("G", (), {"legs": {"L1": 1, "L1A": 1, "L2A": 1}})()
+    def is_paper(self): return self.paper
+    def trail_view(self, lid): return dict(_tv) if lid in ("L1A", "L2A") else None
+    def leg_runtime(self, lid): return {"db_id": {"L1": "t1", "L1A": "t2"}.get(lid)}   # L2A: no trade row yet
+_icm = _ICMgr()
+IR.get_ic_manager = lambda sid: _icm if sid == "IC_V4" else None
+_tr1 = snapshot.build()
+_tv.update(high=200.0, sl=150.0)
+_tr2 = snapshot.build()
+_icm.paper = True
+_tr3 = snapshot.build()
+IR.get_ic_manager = lambda sid: (_ for _ in ()).throw(RuntimeError("no manager"))
+_tr4 = snapshot.build()
+IR.get_ic_manager = _keep_ic
+check("TC-MON-0056 the snapshot carries `trails`, the high and the trailing SL of a condor's open LIVE adjustment buy by leg id; "
+      "a new high and its SL go out together in the next report while the leg list's fingerprint stays the same (the list "
+      "is not sent again); a leg with no trail or no trade row, and a paper group, send none; an engine that cannot be "
+      "read gives none and the snapshot is still built",
+      _tr1["trails"] == {"LIVE:t2": dict(_tv, high=160.0, sl=120.0)} and _tr2["trails"] == {"LIVE:t2": _tv}
+      and shipper._legs_hash(_tr1["legs"]) == shipper._legs_hash(_tr2["legs"]) and _tr3["trails"] == {}
+      and _tr4["trails"] == {} and len(_tr4["legs"]) == 7, (_tr1.get("trails"), _tr2.get("trails"), _tr3.get("trails"), _tr4.get("error")))
 (F.get_fleet_today, F._legs_for, CR._day_start, F._mark, F._db_path, TH._query_tma_live, TR.get_tsg_manager, TR.get_tsg2_manager) = _keep
 
 shutil.rmtree(TMP, ignore_errors=True)
-print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({40 - len(FAILS)}/40)")   # ── FLEET_STRAT_DETAIL_20261221 ── +3
+print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({41 - len(FAILS)}/41)")   # ── FLEET_STRAT_DETAIL_20261221 ── +3
 sys.exit(1 if FAILS else 0)

@@ -46,6 +46,16 @@ function ends(open) {
   if (open.some((v) => v.bar && v.bar.right === "stop")) return "PRICE → STOP";
   return "TARGET ← PRICE";
 }
+/* ── IC_TRAIL_VIEW_20261222 ── (TD-319) a bought leg's trailing SL (the portal's `trail`): the high and the SL it gives, or where it starts */
+function TrailNote({ t }) {
+  const b = (v) => <b style={{ color: t.armed ? colors.success : colors.text.primary, fontVariantNumeric: "tabular-nums" }}>{px(v)}</b>;
+  return (
+    <div data-testid="fleet-x-trail" data-armed={t.armed ? "1" : "0"} style={{ ...dim, marginTop: 2 }}>
+      {t.armed ? <>Trailing SL {b(t.sl)} · high {b(t.high)}</>
+        : <>Trailing SL starts at {b(t.arm_at)}{t.arm_pct !== null && t.arm_pct !== undefined && ` (+${t.arm_pct}%)`} · high {b(t.high)}</>}
+    </div>
+  );
+}
 const barNote = (b) => `${b.left === "entry" ? "from entry · " : ""}${b.text}`;
 /* ── FLEET_STRAT_ONE_20261221 ── (DEF-231) a leg entered on an earlier day carries that date (the portal's `entry_day`: "18 Dec") */
 const entered = (v) => (v.entry_ts ? `${v.entry_day ? `${v.entry_day} ` : ""}${hm(v.entry_ts)}` : "—");
@@ -58,7 +68,7 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
     closed.length ? `${closed.length} closed today` : ""].filter(Boolean).join(" · ") || "no legs today";
   const fig = (label, v) => (
     <span style={{ fontSize: 12.5, color: colors.text.muted }}>{label} <b style={{ fontSize: 13.5, color: pnlColor(v) }}>{inr(v)}</b></span>);
-  const bars = open.some((v) => v.bar);
+  const bars = open.some((v) => v.bar || v.trail);
   const w = d.whole;
   return (
     <div data-testid="fleet-x-panel" data-x={`${d.key}|${d.id}`} style={{ background: colors.bg.tertiary, border: `1px solid ${colors.border.light}`,
@@ -111,7 +121,8 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
                 <td style={td}>{px(v.tp)}</td>
                 <td style={td}>{px(v.sl)}</td>
                 {bars && <td style={{ ...td, textAlign: "left", paddingLeft: 18, whiteSpace: "normal" }}>
-                  {v.bar && <><DistanceBar pos={v.bar.pos} mark={v.bar.mark} /><span style={dim}>{barNote(v.bar)}</span></>}</td>}
+                  {v.bar && <><DistanceBar pos={v.bar.pos} mark={v.bar.mark} /><span style={dim}>{barNote(v.bar)}</span></>}
+                  {v.trail && <TrailNote t={v.trail} />}</td>}
               </tr>
             ))}
           </tbody>
@@ -131,6 +142,7 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
                 {v.sl !== null && v.sl !== undefined && pair("Stop", px(v.sl))}
               </div>
               {v.bar && <><DistanceBar pos={v.bar.pos} mark={v.bar.mark} /><div style={dim}>{barNote(v.bar)}</div></>}
+              {v.trail && <TrailNote t={v.trail} />}
             </div>
           ))}
         </div>

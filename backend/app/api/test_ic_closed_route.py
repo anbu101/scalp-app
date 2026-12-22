@@ -189,6 +189,27 @@ print("── 9. existing endpoints untouched")
 st = R.get_ic_state("IC_V2")
 check("/state still answers with its keys", {"mode", "engine_up", "group", "latched_today"} <= set(st))
 
+print("── 10. trailing SL of an adjustment buy (IC_TRAIL_VIEW_20261222, TD-319)")
+import types   # noqa: E402
+import app.engine.ic.ic_runtime as IR   # noqa: E402
+_mk_leg = lambda lid, **k: types.SimpleNamespace(**dict(dict(   # noqa: E731
+    leg_id=lid, action="BUY", opt_type="PE", symbol=lid, qty=130, entry_price=86.75, sl=60.72, tp=None, state="OPEN", exit_price=None,
+    exit_reason=None, mtc_repinned=False, wing_fallback=False, pnl=lambda: None), **k))
+_view = {"armed": True, "high": 160.0, "arm_at": 151.81, "sl": 120.0, "arm_pct": 75.0, "give_pct": 25.0}
+_core = types.SimpleNamespace(legs={k: _mk_leg(k) for k in ("L2", "L2A")}, state="OPEN", mtc_fired=False, double_sl_minute=False)
+_gm = types.SimpleNamespace(_latch_today=lambda: True, current_group=lambda: _core, leg_runtime=lambda lid: {}, is_paper=lambda: False,
+                            trail_view=lambda lid: dict(_view) if lid == "L2A" else None)
+_keep_rt = (IR.get_ic_manager, IR.get_ic_engine)
+IR.get_ic_manager, IR.get_ic_engine = (lambda sid: _gm), (lambda sid: object())
+_g1 = R.get_ic_state("IC_V4")["group"]
+_view.update(high=200.0, sl=150.0)
+_g2 = R.get_ic_state("IC_V4")["group"]
+IR.get_ic_manager, IR.get_ic_engine = _keep_rt
+_by = lambda g: {x["leg_id"]: x["trail"] for x in g["legs"]}   # noqa: E731
+check("TC-IC4-0215 /state gives each leg its trailing SL as the engine has it now (none for a leg without one): a new high "
+      "and the SL it gives are in the next answer", _by(_g1) == {"L2": None, "L2A": dict(_view, high=160.0, sl=120.0)}
+      and _by(_g2) == {"L2": None, "L2A": _view}, str((_g1, _g2)))
+
 license_state.ui_level = _real_level
 print()
 if FAILS:
