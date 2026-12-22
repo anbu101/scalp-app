@@ -370,8 +370,9 @@ class VetManager:
         pmax = float(self.cfg.get("premium_max") or 0)
         px = float(pick["ltp"])
         if (pmax > 0 and px > pmax) or (pmin > 0 and px < pmin):
-            write_audit_log(f"[VET][MGR] {pick['tradingsymbol']} premium {px} "
-                            f"outside [{pmin},{pmax}] — no entry")
+            why = f"under the ₹{pmin:g} minimum" if pmin > 0 and px < pmin else f"over the ₹{pmax:g} maximum"
+            write_audit_log(f"[VET][MGR] {pick['tradingsymbol']} premium ₹{px:g} is {why} — "   # ── VET_MIN_PREMIUM_20261222 ──
+                            f"no entry")
             return None
         return pick
 

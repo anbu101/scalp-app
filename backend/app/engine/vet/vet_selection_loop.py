@@ -162,12 +162,21 @@ def sync_strike_offsets(manager, read_cfg_ex=_read_vet_cfg_ex) -> Optional[str]:
     old = {k: manager.cfg.get(k) for k in STRIKE_KEYS}
     new = {"atm_offset": cfg.get("atm_offset", old["atm_offset"]),
            "atm_offset_by_dte": cfg.get("atm_offset_by_dte") or {}}
-    if (int(old["atm_offset"] or 0) == int(new["atm_offset"] or 0)
+    said = []
+    # ── VET_MIN_PREMIUM_20261222 ── the minimum premium follows Settings the same way
+    try:
+        p_old = float(manager.cfg.get("premium_min") or 0)
+        p_new = float(cfg.get("premium_min", p_old) or 0)
+        if p_new != p_old:
+            manager.cfg["premium_min"] = p_new
+            said.append(f"minimum premium ₹{p_old:g} → " + (f"₹{p_new:g}" if p_new > 0 else "off"))
+    except (TypeError, ValueError) as e:
+        write_audit_log(f"[VET][MGR] minimum premium not read ({e!r}) — unchanged")
+    if not (int(old["atm_offset"] or 0) == int(new["atm_offset"] or 0)
             and (old["atm_offset_by_dte"] or {}) == new["atm_offset_by_dte"]):
-        return None
-    was = _strike_label(old)
-    manager.cfg.update(new)
-    return f"{was} → {_strike_label(new)}"
+        manager.cfg.update(new)
+        said.insert(0, f"{_strike_label(old)} → {_strike_label(new)}")
+    return "; ".join(said) or None
 # ── VET_STRIKE_DTE_20261210 END ──
 
 

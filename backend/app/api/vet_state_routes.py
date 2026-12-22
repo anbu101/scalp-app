@@ -228,6 +228,7 @@ def vet_state():
         "max_trades_per_day": int(cfg.get("max_trades_per_day") or 0),
         "hedge_enabled": bool(cfg.get("hedge_enabled")),
         "hedge_max_premium": cfg.get("hedge_max_premium"),
+        "premium_min": cfg.get("premium_min"),   # ── VET_MIN_PREMIUM_20261222 ──
     }
     # ── VET_SLTP_LIVE_20261015 ── what the NEXT entry will stamp (Settings now)
     try:

@@ -349,7 +349,7 @@ export default function VETPanel({ strategyId = "VET_V1", ltpMap = {} }) {
 
       <div style={{ fontSize: 10.5, color: colors.text.muted, padding: "0 4px" }}>
         {cfg.lots ?? "—"} lot{cfg.lots === 1 ? "" : "s"} × {cfg.lot_size ?? "—"} · no new entries ≥ {cfg.entry_cutoff || "15:00"}
-        {cfg.hedge_enabled ? ` · wing ≤ ₹${cfg.hedge_max_premium}` : ""} · today = exit-timestamp based (IST) · open card ignores entry day
+        {cfg.hedge_enabled ? ` · wing ≤ ₹${cfg.hedge_max_premium}` : ""}{Number(cfg.premium_min) > 0 ? ` · min premium ₹${cfg.premium_min}` : ""} · today = exit-timestamp based (IST) · open card ignores entry day
       </div>
     </div>
   );

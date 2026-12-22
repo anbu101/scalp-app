@@ -386,7 +386,10 @@ def live_cfg(sid: str) -> Tuple[dict, Optional[str]]:
         src = "defaults"
         if p.exists():
             with p.open("r", encoding="utf-8") as f:
-                SL.deep_update(cfg, json.load(f) or {})
+                saved = json.load(f) or {}
+            SL.deep_update(cfg, saved)
+            if sid == "VET_V1":   # ── VET_MIN_PREMIUM_20261222 ── the value the live engine reads
+                SL._vet_min_premium_move(saved, cfg)
             src = "settings"
     except Exception as e:
         return {}, f"config unreadable ({type(e).__name__}) — backtest defaults"

@@ -267,6 +267,8 @@ const DEFAULT_VET_CONFIG = {
   sl_pct: 0,
   tp_pct: 0,
   max_trades_per_day: 2,   // ── VET_ED31_20261213 ── (was 0; Bible Ed. 3.1: the opening entry + one flip)
+  premium_min: 30,         // ── VET_MIN_PREMIUM_20261222 ── (was 0 = off, and not shown)
+  premium_min_set: true,   // saved with it: the loader then follows the file's value, 0 too
   quantity: { lot_size: 65, lots: 10 },
   dte_lot_mult: {},   // ── VET_DTE_LIVE_20261005 ── off
   // ── VET_FLIP_GUARD_20261207 ── opening flip guard (TD-163)
@@ -2734,6 +2736,12 @@ function AdminSettings() {
                     </button>
                   </div>
                 </Field>
+                {/* ── VET_MIN_PREMIUM_20261222 ── (TD-324) */}
+                <Field label="Minimum Premium ₹ (0 = off)" helper="Default ₹30 (22 Dec 2026; was off). The chosen strike is not traded while its price is under this: there is little left to earn and the loss stays large. Velvet looks again at every 5-minute bar until the Entry Cutoff, and trades if the price is high enough by then. A flip still closes the open position. Study 2020 – 21 Dec 2026 at 10 lots with ₹0.25 slippage: ₹107.9L / max DD ₹4.05L against ₹106.2L / ₹4.07L without it; ₹50 earned the same with a larger drawdown (₹4.59L). Applies to the next entry, also mid-session.">
+                  <Input type="number" min="0" value={vetConfig.premium_min ?? 30}
+                    onChange={(e) => updateVET(["premium_min"], Math.max(0, Number(e.target.value) || 0))}
+                    style={{ maxWidth: 90 }} />
+                </Field>
                 {/* ── VET_SLTP_LIVE_20261015 ── SL/TP now applied live (backtest parity) */}
                 <Field label="SL % of entry premium (0 = off)" helper="⚠ The sealed config runs 0 — the exit IS the signal. SL 40 / 60 / 100% was tested under SELL (Bible Edition 2) and none improved the result. Non-zero here leaves the sealed config. Live: checked at each 5-minute close on the option's last 1-minute close (as the backtest), stamped on the position at entry; after an SL/TP exit, no re-entry until the trend changes.">
                   <Input type="number" min="0" value={vetConfig.sl_pct}
@@ -2750,6 +2758,7 @@ function AdminSettings() {
               <Group title="Sealed configuration (reference)">
                 <div style={{ fontSize: 12.5, lineHeight: 1.55, opacity: 0.85 }}>
                   <div><b>NIFTY Sell Positional + Wing, Edition 3.1</b> — SELL · POSITIONAL · trend 36 · ATM −1 with 0:0, 4+:−3 by days to expiry · wing ≤₹4 · flip guard 09:25–11:00 · cap 2 entries/day · no new entry from 14:30 · SL/TP 0 · no daily stop &nbsp;(2020-01-01 → 2026-12-11 at 10 lots: net ₹113.5L · max DD ₹4.46L · plan ≈ ₹6L) ← defaults</div>
+                  <div style={{ marginTop: 4 }}>Since 22 Dec 2026 also a minimum premium of ₹30 (TD-324), a risk rule: the study's result is about the same with and without it.</div>
                   <div style={{ marginTop: 4 }}>Edition 3 (no cap, 15:00 cutoff) on the same span: ₹129.2L / max DD ₹7.19L; Edition 2 base ₹91.8L / ₹6.69L. About half the study's wings were model-priced; live buys only real wings, so it takes fewer entries than the backtest at a ₹4 cap.</div>
                   <div style={{ marginTop: 4 }}>Retired: NIFTY Buy A, NIFTY Buy B, DIXON Monthly Buy (option buying is not used). Full doctrine, worked trades and limitations: <i>VET_V1_Strategy_Bible_Ed3</i> PDF; the Edition 3.1 defaults and the study table are in the QA Register (TD-207, 13 Dec 2026).</div>
                 </div>

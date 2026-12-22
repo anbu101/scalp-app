@@ -810,6 +810,10 @@ DEFAULT_STRATEGY_CONFIGS = {
     #    day and no new entry from 14:30: 2020-01-01..2026-12-11 at 10 lots
     #    ₹113.5L / max DD ₹4.46L vs the Edition 3 seal ₹129.2L / ₹7.19L
     #    (TD-207). The signal, the strikes and the wing are unchanged.
+    #    ── VET_MIN_PREMIUM_20261222 ── (TD-324) no entry in an option under ₹30. On 22 Dec 2026
+    #    LIVE sold 25350PE at ₹11.15 at 14:00 on expiry day: about ₹390 a lot to gain after
+    #    charges, ₹2,857 a lot to lose. 2020-01-01..2026-12-21 at 10 lots, ₹0.25 slippage a leg:
+    #    ₹107.9L / max DD ₹4.05L vs ₹106.2L / ₹4.07L without it. A risk rule, not a profit rule.
     "VET_V1": {
         "trade_execution_mode": "PAPER",
         "underlying": "NIFTY",
@@ -862,7 +866,11 @@ DEFAULT_STRATEGY_CONFIGS = {
         "max_trades_per_day": 2,    # ── VET_ED31_20261213 ── (was 0; Bible Ed. 3.1: the opening entry + one flip, a 2nd flip exits and stays flat till the next session)
 
         # ── selection filters (0 = off) ──
-        "premium_min": 0,
+        # ── VET_MIN_PREMIUM_20261222 ── (was 0) a cheaper pick is skipped and asked again at the
+        # next 5m bar, as the backtest. premium_min_set marks a file whose value was seen on the
+        # Settings page: see _vet_min_premium_move for one saved before this.
+        "premium_min": 30,
+        "premium_min_set": True,
         "premium_max": 0,
         "min_entry_dte": 0,
         "max_entry_dte": 0,
@@ -1078,6 +1086,21 @@ def _ic4_seed_from_ic2(default: dict) -> dict:
 
 DEFAULT_STRATEGY_CONFIGS["IC_V4"] = _ic4_overlay(DEFAULT_STRATEGY_CONFIGS["IC_V2"])
 # ── IC4_ICEFIELD_20261211 END ──
+
+
+# ── VET_MIN_PREMIUM_20261222 ── (TD-324) until this release every VET_V1.json was saved with
+# premium_min 0, a key the Settings page never showed, so nobody chose it. A file without
+# premium_min_set that sells options gets the ₹30 default. Read-time only (file untouched). The
+# next save writes premium_min_set, and from then on the file's value is followed, 0 (off) too.
+def _vet_min_premium_move(saved, merged: dict) -> None:
+    if not isinstance(saved, dict) or "premium_min_set" in saved:
+        return
+    try:
+        if float(saved.get("premium_min") or 0) == 0:
+            sells = str(merged.get("leg_action") or "").upper() == "SELL"
+            merged["premium_min"] = DEFAULT_STRATEGY_CONFIGS["VET_V1"]["premium_min"] if sells else 0
+    except (TypeError, ValueError) as e:
+        write_audit_log(f"[CONFIG][VET_MIN_PREMIUM] skipped: {e!r}")
 
 
 def _get_strategy_path(strategy_id: str) -> Path:
@@ -1318,6 +1341,9 @@ def _load_strategy_config_ex_uncached(strategy_id: str):   # ── SCALP_BT_CFG
                 merged["adj_buy_ce_max"] = 110
         except Exception as e:
             write_audit_log(f"[CONFIG][TSG_V2_ED11] migration skipped: {e!r}")
+
+    if strategy_id == "VET_V1":   # ── VET_MIN_PREMIUM_20261222 ──
+        _vet_min_premium_move(cfg, merged)
 
     # BACKTEST override (no-op when unset) — LAST step so it wins over disk.
     return _apply_bt_override(strategy_id, merged), False

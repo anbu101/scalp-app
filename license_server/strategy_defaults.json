@@ -709,7 +709,8 @@
     "min_entry_dte": 0,
     "min_entry_volume": 0,
     "premium_max": 0,
-    "premium_min": 0,
+    "premium_min": 30,
+    "premium_min_set": true,
     "quantity": {
       "lot_size": 65
     },
