@@ -29,6 +29,7 @@
 #                the trail state survives a persist / restore
 #   ── IC_TRAIL_VIEW_20261222 ── (TD-319)
 #   TC-IC4-0214  what the Dashboard and the Fleet report read of T: a new high moves the high AND the SL together
+#   TC-IC4-0219  (DEF-235) a high made after the start survives a restart, so the SL does not loosen
 #   TC-IC4-0013  a tick reaches EVERY open leg on that instrument (not just the first)
 # Run: cd backend/app/engine/ic && python3 -m pytest -q test_ic4_icefield.py
 import time as _real_time
@@ -343,6 +344,38 @@ def test_tc_ic4_0214_trail_view_moves_high_and_sl_together(clock):
     l1a.carried = False
     minute(150.0)                                      # 150 <= 150: closed AT the SL shown
     assert l1a.state == L_CLOSED and l1a.exit_reason == "TP" and m.trail_view("L1A") is None
+
+
+# ── IC_TRAIL_VIEW_20261222 ── (DEF-235) a high made after the start is on disk at once
+def test_tc_ic4_0219_restart_keeps_the_latest_high(clock, monkeypatch):
+    cfg = _ic4_cfg()
+    cfg["adjust"]["L1"].update({"tp_val": 0, "trail_arm": 75, "trail_pct": 25})
+    m, ex, g = _mgr(cfg, clock)
+    m.on_tick(11, g.legs["L1"].sl + 1)
+    ex.ltp["N24100PE"] = 70.0; LTPStore.set("N24100PE", 70.0)
+    clock[0] += 61
+    m.process_due(int(clock[0]))
+    tok = m._rt["L1A"]["token"]
+
+    def minute(ltp):
+        clock[0] += 30
+        m.on_tick(tok, ltp)
+        clock[0] = (int(clock[0]) // 60 + 1) * 60 + 5
+        m.process_due(int(clock[0]))
+
+    minute(150.0)                                      # started: SL 112.50
+    minute(200.0)                                      # a new high: SL 150
+    payload = ic_carry_store.load_session("IC_V2")
+    if isinstance(payload, tuple):
+        payload = payload[0]
+    m2, _ex2 = make_mgr()                              # the app restarts
+    assert m2.restore_session_payload(payload)
+    v = m2.trail_view("L1A")
+    assert (v["armed"], v["high"], v["sl"]) == (True, 200.0, 150.0)
+    saves = []
+    monkeypatch.setattr(m, "_persist_session", lambda: saves.append(1))
+    minute(180.0)                                      # no new high: nothing to save
+    assert saves == [] and g.legs["L1A"].state == L_OPEN
 
 
 def test_tc_ic4_0014b_no_trail_keys_no_trail(clock):

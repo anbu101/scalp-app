@@ -1083,13 +1083,16 @@ class ICGroupManager:
             entry = float(leg.entry_price or 0)
             if entry <= 0:
                 continue
-            tr["best"] = max(float(tr.get("best") or entry), close)
+            was = float(tr.get("best") or entry)
+            tr["best"] = max(was, close)
             arm_px = entry * (1 + float(tr["arm"]) / 100.0)
             if not tr.get("armed") and tr["best"] >= arm_px:
                 tr["armed"] = True
                 write_audit_log(f"[IC][{self.strategy_id}][ADJ][TRAIL][ARMED] {leg.leg_id} {leg.symbol} "
                                 f"best {tr['best']:.2f} >= {arm_px:.2f} (+{tr['arm']:g}%) — closes "
                                 f"{tr['pct']:g}% under the best close")
+                self._persist_session()
+            elif tr.get("armed") and tr["best"] > was:   # ── IC_TRAIL_VIEW_20261222 ── (DEF-235) a restart keeps this high, so the SL never loosens
                 self._persist_session()
             floor = tr["best"] * (1 - float(tr["pct"]) / 100.0)
             if tr.get("armed") and close <= floor:

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# apply_ic_trail_view.py — fence IC_TRAIL_VIEW_20261222 (TD-319)
+# apply_ic_trail_view.py — fence IC_TRAIL_VIEW_20261222 (TD-319, TD-320, DEF-235)
 # 22 Dec 2026, asked by Anbu: "The Adj BUY leg in IC4 has Trailing SL but those details are not visually shown in the
 # Dashboard or Fleet. Needs this in both places" and "It should update both new High and new SL everytime".
-# Display only: when the trailing starts, what it follows and when it sells are unchanged.
+# Items 1-5 are display only: when the trailing starts, what it follows and when it sells are unchanged. Item 6 is a fix (DEF-235, TD-320).
 #   1. ic_group_manager.py: trail_view(), a read of an open adjustment buy's trailing SL: the high (best 1-minute close
 #      since entry), the level where it starts, and the SL that high gives once started.
 #   2. ic_state_routes.py: each leg of /api/ic/<id>/state carries `trail`; the panel reads it every 5 s.
@@ -10,9 +10,11 @@
 #      as the stop levels are).
 #   4. snapshot.py: the Fleet report carries `trails` on every tick, so a new high and its SL reach the portal together.
 #   5. monitor_server/pages.py + FleetStrategyDetail.jsx: the website and the app's Fleet page show the same under the bar.
-# Goes live: 1-4 and the app's Fleet page with the next app release (each machine needs it to SEND its trail); the website with
+#   6. ic_group_manager.py: once trailing, every new high is saved to the session file, so a restart keeps the high and its SL
+#      (before, it came back with the high saved when the trailing started: 150 for a real 200, SL 112.50 for 150).
+# Goes live: 1-4, 6 and the app's Fleet page with the next app release (each machine needs it to SEND its trail); the website with
 # ./monitor_server/deploy-monitor.command. An older app or portal is drawn as before.
-# Tests: TC-IC4-0214..0218, TC-MON-0056, TC-MONSRV-0200, TC-FLEETAPP-0053.
+# Tests: TC-IC4-0214..0219, TC-MON-0056, TC-MONSRV-0200, TC-FLEETAPP-0053.
 # Run: python3 apply_ic_trail_view.py   Undo: --rollback   Flags: --repo PATH, --skip-tests, --force
 import os, shutil, signal, subprocess, sys, tempfile
 FENCE = "IC_TRAIL_VIEW_20261222"
@@ -72,7 +74,14 @@ EDITS = {'backend/app/api/ic_state_routes.py': [('                        "tp": 
                                               '      and _by(_g2) == {"L2": None, "L2A": _view}, str((_g1, _g2)))\n'
                                               '\n'
                                               'license_state.ui_level = _real_level\n')],
- 'backend/app/engine/ic/ic_group_manager.py': [('        return dict(self._rt.get(leg_id) or {})\n\n\n',
+ 'backend/app/engine/ic/ic_group_manager.py': [('            tr["best"] = max(float(tr.get("best") or entry), close)\n',
+                                                '            was = float(tr.get("best") or entry)\n            tr["best"] = max(was, close)\n'),
+                                               ('                                f"{tr[\'pct\']:g}% under the best close")\n',
+                                                '                                f"{tr[\'pct\']:g}% under the best close")\n'
+                                                '                self._persist_session()\n'
+                                                '            elif tr.get("armed") and tr["best"] > was:   # ── IC_TRAIL_VIEW_20261222 ── (DEF-235) a restart keeps this '
+                                                'high, so the SL never loosens\n'),
+                                               ('        return dict(self._rt.get(leg_id) or {})\n\n\n',
                                                 '        return dict(self._rt.get(leg_id) or {})\n'
                                                 '\n'
                                                 '    # ── IC_TRAIL_VIEW_20261222 ── (TD-319) read only: what the Dashboard panel and the Fleet report show of T\n'
@@ -99,7 +108,8 @@ EDITS = {'backend/app/api/ic_state_routes.py': [('                        "tp": 
  'backend/app/engine/ic/test_ic4_icefield.py': [('#                the trail state survives a persist / restore\n',
                                                  '#                the trail state survives a persist / restore\n'
                                                  '#   ── IC_TRAIL_VIEW_20261222 ── (TD-319)\n'
-                                                 '#   TC-IC4-0214  what the Dashboard and the Fleet report read of T: a new high moves the high AND the SL together\n'),
+                                                 '#   TC-IC4-0214  what the Dashboard and the Fleet report read of T: a new high moves the high AND the SL together\n'
+                                                 '#   TC-IC4-0219  (DEF-235) a high made after the start survives a restart, so the SL does not loosen\n'),
                                                 ('\ndef test_tc_ic4_0014b_no_trail_keys_no_trail(clock):\n',
                                                  '\n'
                                                  '# ── IC_TRAIL_VIEW_20261222 ── (TD-319) the reading the two pages show\n'
@@ -139,6 +149,38 @@ EDITS = {'backend/app/api/ic_state_routes.py': [('                        "tp": 
                                                  '    l1a.carried = False\n'
                                                  '    minute(150.0)                                      # 150 <= 150: closed AT the SL shown\n'
                                                  '    assert l1a.state == L_CLOSED and l1a.exit_reason == "TP" and m.trail_view("L1A") is None\n'
+                                                 '\n'
+                                                 '\n'
+                                                 '# ── IC_TRAIL_VIEW_20261222 ── (DEF-235) a high made after the start is on disk at once\n'
+                                                 'def test_tc_ic4_0219_restart_keeps_the_latest_high(clock, monkeypatch):\n'
+                                                 '    cfg = _ic4_cfg()\n'
+                                                 '    cfg["adjust"]["L1"].update({"tp_val": 0, "trail_arm": 75, "trail_pct": 25})\n'
+                                                 '    m, ex, g = _mgr(cfg, clock)\n'
+                                                 '    m.on_tick(11, g.legs["L1"].sl + 1)\n'
+                                                 '    ex.ltp["N24100PE"] = 70.0; LTPStore.set("N24100PE", 70.0)\n'
+                                                 '    clock[0] += 61\n'
+                                                 '    m.process_due(int(clock[0]))\n'
+                                                 '    tok = m._rt["L1A"]["token"]\n'
+                                                 '\n'
+                                                 '    def minute(ltp):\n'
+                                                 '        clock[0] += 30\n'
+                                                 '        m.on_tick(tok, ltp)\n'
+                                                 '        clock[0] = (int(clock[0]) // 60 + 1) * 60 + 5\n'
+                                                 '        m.process_due(int(clock[0]))\n'
+                                                 '\n'
+                                                 '    minute(150.0)                                      # started: SL 112.50\n'
+                                                 '    minute(200.0)                                      # a new high: SL 150\n'
+                                                 '    payload = ic_carry_store.load_session("IC_V2")\n'
+                                                 '    if isinstance(payload, tuple):\n'
+                                                 '        payload = payload[0]\n'
+                                                 '    m2, _ex2 = make_mgr()                              # the app restarts\n'
+                                                 '    assert m2.restore_session_payload(payload)\n'
+                                                 '    v = m2.trail_view("L1A")\n'
+                                                 '    assert (v["armed"], v["high"], v["sl"]) == (True, 200.0, 150.0)\n'
+                                                 '    saves = []\n'
+                                                 '    monkeypatch.setattr(m, "_persist_session", lambda: saves.append(1))\n'
+                                                 '    minute(180.0)                                      # no new high: nothing to save\n'
+                                                 '    assert saves == [] and g.legs["L1A"].state == L_OPEN\n'
                                                  '\n'
                                                  '\n'
                                                  'def test_tc_ic4_0014b_no_trail_keys_no_trail(clock):\n')],
