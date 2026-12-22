@@ -9,13 +9,21 @@ from app.slippage import slip_report as SR
 router = APIRouter(prefix="/api/slippage", tags=["slippage"])
 
 
+def _fresh() -> None:
+    """── SLIP_LABEL_JOB_20261222 ── orders sent today get their strategy without waiting for 15:36 (no broker call)."""
+    from app.slippage.slip_resolve import fresh
+    fresh()
+
+
 @router.get("/summary")
 def summary(days: int = 10):
+    _fresh()
     return {"ok": True, **SR.summary(max(1, min(int(days), 90)))}
 
 
 @router.get("/fills")
 def fills(days: int = 10):
+    _fresh()
     return {"ok": True, "fills": SR.fills(max(1, min(int(days), 90)))}
 
 

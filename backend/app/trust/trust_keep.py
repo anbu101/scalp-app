@@ -398,7 +398,21 @@ def prune_raw(now: int) -> int:
 
 
 def fill_job(now: Optional[int] = None, kite=None) -> Optional[dict]:
-    """Scheduler entry (FILL_TIMES, Mon–Fri). Never raises. Standard licence: the slippage fill fetch only,
+    """── SLIP_LABEL_JOB_20261222 ── (DEF-236) Scheduler entry (FILL_TIMES, Mon–Fri): _fill_job, then the stamps
+    of the last 30 days get their strategy, also when the broker could not be read. Never raises.
+    (A standard licence's slip_fill_job names them itself.)"""
+    res = _fill_job(now, kite)
+    try:
+        if is_admin():
+            from app.slippage import slip_resolve
+            slip_resolve.resolve_job()
+    except Exception:
+        pass
+    return res
+
+
+def _fill_job(now: Optional[int] = None, kite=None) -> Optional[dict]:
+    """Never raises. Standard licence: the slippage fill fetch only,
     as before. Admin licence: fills + the day book, repeated until the day is whole."""
     try:
         if not is_admin():

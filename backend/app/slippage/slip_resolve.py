@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -23,6 +24,10 @@ FENCE = "SLIP_SOURCE_20261217"
 IST = timezone(timedelta(hours=5, minutes=30))
 DAYS = 30
 EARLY_S, LATE_S = 60, 120                 # a send against the leg's booked time (Mac month: −43 s … +78 s)
+LEG_WAIT_S = 300                          # ── SLIP_LABEL_JOB_20261222 ── younger stamps: by order id only (the leg may not be booked yet)
+FRESH_S = 60                              # the Slippage page asks at most this often
+_FRESH = {"at": None}
+_FRESH_LOCK = threading.Lock()
 _SPLIT = re.compile(r"[,;|\s]+")
 
 # table, strategy (None = the row's own strategy_id), symbol, direction, entry time, exit time, role column,
@@ -146,7 +151,7 @@ def resolve(days: int = DAYS, now: Optional[float] = None, app_db=None) -> dict:
             for rid, oid, side, sym, sent, sid in rows:
                 out["checked"] += 1
                 hit, src = (ids.get(str(oid)) if oid else None), "ORDER_ID"
-                if hit is None:
+                if hit is None and now - float(sent) >= LEG_WAIT_S:     # ── SLIP_LABEL_JOB_20261222 ──
                     hit, src = by_leg(legs, str(sym or ""), str(side or ""), float(sent)), "LEG"
                 if hit is None or (sid and sid != hit[0]):          # an earlier label is never overwritten
                     out["open"] += 1
@@ -160,6 +165,20 @@ def resolve(days: int = DAYS, now: Optional[float] = None, app_db=None) -> dict:
         return out
     except Exception as e:
         return {**out, "error": type(e).__name__}
+
+
+def fresh() -> None:
+    """── SLIP_LABEL_JOB_20261222 ── (DEF-236) the Slippage page is opened: name what can be named now, at most once
+    in FRESH_S. A second request waits for the running pass, so both read the same labels. Never raises."""
+    try:
+        with _FRESH_LOCK:
+            at = _FRESH["at"]
+            if at is not None and time.monotonic() - at < FRESH_S:
+                return
+            resolve()
+            _FRESH["at"] = time.monotonic()
+    except Exception:
+        pass
 
 
 def resolve_job() -> Optional[dict]:

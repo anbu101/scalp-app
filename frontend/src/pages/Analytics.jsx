@@ -1222,7 +1222,7 @@ function OpenTradesPanel({ nonIcTrades, openCondors, ltpMap }) {
           Unrealised: {totalUnrealised >= 0 ? "+" : ""}{fmtInr(totalUnrealised)}
           {condorRealizedBanked !== 0 && (
             <span style={{ fontSize: 10, fontWeight: 400, color: C.textMuted, marginLeft: 8 }}>
-              ({condorRealizedBanked >= 0 ? "+" : "−"}{fmtInr(condorRealizedBanked)} banked on closed legs)   {/* ── ANALYTICS_GROUPED_20261111 ── sign was always "+" */}
+              ({condorRealizedBanked >= 0 ? "+" : ""}{fmtInr(condorRealizedBanked)} banked on closed legs)   {/* ── ANALYTICS_GROUPED_20261111 ── sign was always "+" */}
             </span>
           )}
         </div>
@@ -1738,7 +1738,7 @@ export default function Analytics() {
               </span>
             )}
             {metrics
-              ? `${metrics.totalTrades} closed · P&L before charges: ${metrics.totalPnL >= 0 ? "+" : "−"}${fmtInr(metrics.totalPnL)} · after charges: ${metrics.netAfterCharges >= 0 ? "+" : "−"}${fmtInr(metrics.netAfterCharges)}`   /* ── ANALYTICS_GROSS_PNL_20261209 ── */
+              ? `${metrics.totalTrades} closed · P&L before charges: ${metrics.totalPnL >= 0 ? "+" : ""}${fmtInr(metrics.totalPnL)} · after charges: ${metrics.netAfterCharges >= 0 ? "+" : ""}${fmtInr(metrics.netAfterCharges)}`   /* ── ANALYTICS_SIGN_20261222 ── fmtInr carries the minus · ── ANALYTICS_GROSS_PNL_20261209 ── */
               : "Select a date range to analyse your performance"}
           </p>
         </div>
@@ -1907,8 +1907,8 @@ export default function Analytics() {
               />
               <KpiCard
                 label="P&L before charges"
-                value={`${metrics.totalPnL >= 0 ? "+" : "−"}${fmtInr(metrics.totalPnL)}`}
-                sub={`Charges ${metrics.chargesEst ? "≈" : ""}${fmtInr(metrics.totalCharges)} · After ${metrics.netAfterCharges >= 0 ? "+" : "−"}${fmtInr(metrics.netAfterCharges)}`}
+                value={`${metrics.totalPnL >= 0 ? "+" : ""}${fmtInr(metrics.totalPnL)}`}
+                sub={`Charges ${metrics.chargesEst ? "≈" : ""}${fmtInr(metrics.totalCharges)} · After ${metrics.netAfterCharges >= 0 ? "+" : ""}${fmtInr(metrics.netAfterCharges)}`}
                 color={metrics.totalPnL >= 0 ? C.green : C.red}
               />
             </div>
