@@ -384,7 +384,8 @@ async def _vet_selection_loop_inner(zerodha_manager):
 
     state = {"cutoff_blocked": 0, "last_decision": None,
              "sltp_blocked": 0,   # ── VET_SLTP_LIVE_20261015 ──
-             "kill_blocked": 0}   # ── VET_KILL_BLOCK_20261123 ──
+             "kill_blocked": 0,   # ── VET_KILL_BLOCK_20261123 ──
+             "kill_told": None}   # ── VET_KILL_EXPIRY_20261223 ──
 
     def chain_list(side: str, ts: int) -> List[Dict]:
         """The manager's chain_fn: live ladder with last-print LTPs, the
@@ -739,6 +740,12 @@ async def _vet_selection_loop_inner(zerodha_manager):
             state["kill_blocked"] += 1
             write_audit_log(f"[VET][KILL_BLOCK] re-entry on {decision.get('side')} "
                             f"blocked — trend unchanged since the KILL")
+            # ── VET_KILL_EXPIRY_20261223 ── say it once a day and book: on
+            # 23 Dec only the log knew why a LIVE Velvet did not trade
+            if state["kill_told"] != manager.mode:
+                state["kill_told"] = manager.mode
+                _alert(f"VET_V1 is not taking the {decision.get('side')} trade: it was killed on that side, "
+                       f"so it waits {manager.kill_block_text()}.", "warning")
             return
         action = decision.get("action", HOLD)
         if action == HOLD:

@@ -231,6 +231,7 @@ class VetManager:
         # re-arm); None in harnesses = in memory only.
         self.kill_block_side: Optional[str] = None
         self.kill_block_path: Optional[str] = None
+        self.kill_block_until: Optional[str] = None   # ── VET_KILL_EXPIRY_20261223 ── last day the killed trade could have run
         # ── VET_MODE_FOLLOW_20261125 (DEF-102) ── Settings mode followed at
         # each entry. mode_reader() → 'LIVE' | 'PAPER' (the book Settings
         # ask for); executor_fn() builds the broker executor on demand.
@@ -1414,9 +1415,14 @@ class VetManager:
         self.freeze("kill switch")
         side = self.pos["side"] if self.pos else None      # ── VET_KILL_BLOCK_20261123 ──
         ts = ts or now_ts()
+        # ── VET_KILL_EXPIRY_20261223 ── how long the trade could still have run
+        if side and self.cfg.get("eod_square", True):
+            until = self._ist_day(ts)
+        else:
+            until = str(((self.pos or {}).get("main") or {}).get("expiry") or "")[:10] or None
         out = self.close_position(R_KILL, ts=ts)
         if side:
-            self.set_kill_block(side, ts)
+            self.set_kill_block(side, ts, until)
         return out
 
     # ── VET_KILL_BLOCK_20261123 BEGIN ── (apply KILL_PAPER_FLIP_20261123) ─
@@ -1427,11 +1433,28 @@ class VetManager:
     # opposite side, or neutral); then it clears for good. It holds in every
     # mode and across days. A trend change while the app is closed is not
     # seen: the first bar the app sees on another side clears it.
-    def set_kill_block(self, side: str, ts: Optional[int] = None) -> None:
+    # ── VET_KILL_EXPIRY_20261223 ── (DEF-239) the block stands in for the trade
+    # VET would still be carrying, so it ends with that trade: after the killed
+    # option's expiry day (or the kill day, when VET squares off daily) VET
+    # would have been flat and entered anew. 22 Dec: 25350PE killed on its own
+    # expiry day; on 23 Dec LIVE skipped the 09:20 PE entry it owed. A block
+    # saved without a date (older version) waits for the trend change only.
+    @staticmethod
+    def _ist_day(ts: int) -> str:
+        from datetime import datetime, timedelta, timezone
+        return datetime.fromtimestamp(int(ts), timezone(timedelta(hours=5, minutes=30))).date().isoformat()
+
+    def kill_block_text(self) -> str:
+        return "until the trend changes" + (
+            f" or {self.kill_block_until} has passed" if self.kill_block_until else "")
+
+    def set_kill_block(self, side: str, ts: Optional[int] = None,
+                       until: Optional[str] = None) -> None:
         self.kill_block_side = side
+        self.kill_block_until = until
         self._save_kill_block(ts)
-        write_audit_log(f"[VET][KILL_BLOCK] set: no new {side} entry until "
-                        f"the trend changes")
+        write_audit_log(f"[VET][KILL_BLOCK] set: no new {side} entry "
+                        f"{self.kill_block_text()}")
 
     def _save_kill_block(self, ts: Optional[int] = None) -> None:
         p = self.kill_block_path
@@ -1448,7 +1471,8 @@ class VetManager:
             tmp = p + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"side": self.kill_block_side,
-                           "since_ts": int(ts or now_ts())}, f)
+                           "since_ts": int(ts or now_ts()),
+                           "until": self.kill_block_until}, f)   # ── VET_KILL_EXPIRY_20261223 ──
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, p)
@@ -1467,15 +1491,17 @@ class VetManager:
             return self.kill_block_side
         try:
             with open(p, encoding="utf-8") as f:
-                side = str((json.load(f) or {}).get("side") or "").upper()
+                saved = json.load(f) or {}
+            side = str(saved.get("side") or "").upper()
         except Exception as e:
             write_audit_log(f"[VET][KILL_BLOCK] state file unreadable ({e!r}) "
                             f"— no block restored")
             return self.kill_block_side
         if side in ("CE", "PE"):
             self.kill_block_side = side
+            self.kill_block_until = str(saved.get("until") or "")[:10] or None   # ── VET_KILL_EXPIRY_20261223 ──
             write_audit_log(f"[VET][KILL_BLOCK] restored: no new {side} entry "
-                            f"until the trend changes (killed earlier)")
+                            f"{self.kill_block_text()} (killed earlier)")
         return self.kill_block_side
 
     def kill_gate(self, decision: Dict) -> bool:
@@ -1485,11 +1511,15 @@ class VetManager:
         if not blocked or self.pos is not None:
             return True
         want = decision.get("side") if decision.get("action") == ENTER else None
-        if want == blocked:
+        # ── VET_KILL_EXPIRY_20261223 ──
+        over = bool(self.kill_block_until and decision.get("bar_ts")
+                    and self._ist_day(decision["bar_ts"]) > self.kill_block_until)
+        if want == blocked and not over:
             return False
-        write_audit_log(f"[VET][KILL_BLOCK] trend changed (now "
-                        f"{want or 'neutral'}) — block on {blocked} cleared")
-        self.kill_block_side = None
+        write_audit_log(f"[VET][KILL_BLOCK] " + (
+            f"the killed trade would have ended by {self.kill_block_until}" if over
+            else f"trend changed (now {want or 'neutral'})") + f" — block on {blocked} cleared")
+        self.kill_block_side = self.kill_block_until = None
         self._save_kill_block()
         return True
     # ── VET_KILL_BLOCK_20261123 END ─────────────────────────────────────

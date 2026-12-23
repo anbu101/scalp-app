@@ -321,6 +321,57 @@ _i_load = _loop.find("manager.load_kill_block()")
 chk("TC-VET-0331 loop: the live manager gets the state file and restores the block at arm time",
     0 < _i_path < _i_load < _i_gate and "vet_kill_block.json" in _loop, (_i_path, _i_load))
 
+# ── VET_KILL_EXPIRY_20261223 (DEF-239) ── the block ends with the killed trade
+from datetime import datetime as _dt, timezone as _tz, timedelta as _td
+
+
+def _at(s):
+    return int(_dt.fromisoformat(s).replace(tzinfo=_tz(_td(hours=5, minutes=30))).timestamp())
+
+
+def _killed(name, at, **cfg):
+    """A PE killed at `at` (chain expiry 2026-08-27), then the next process's manager."""
+    p = os.path.join(tmpdir, "state", name + ".json")
+    a = mk({"leg_action": "SELL", **cfg}, db=os.path.join(tmpdir, name + ".db"))
+    a.kill_block_path = p
+    a.open_position("PE", ts=_at(at) - 300, bar_ts=_at(at) - 300, condition=1)
+    a.kill(ts=_at(at))
+    b = mk({"leg_action": "SELL", **cfg}, db=os.path.join(tmpdir, name + ".db"))
+    b.kill_block_path = p
+    b.load_kill_block()
+    return b, p
+
+
+def _pe(at):
+    return {"action": ENTER, "side": "PE", "bar_ts": _at(at), "condition": 1}
+
+
+kx, kp = _killed("kx", "2026-08-27T14:03:16", eod_square=False)
+chk("TC-VET-0423 killed on its expiry day: no PE again that day",
+    kx.kill_block_until == "2026-08-27" and kx.kill_gate(_pe("2026-08-27T14:25:00")) is False)
+chk("TC-VET-0423 ...and the next morning, same trend, the PE entry is taken and the file is gone",
+    kx.kill_gate(_pe("2026-08-28T09:15:00")) is True and kx.kill_block_side is None and not os.path.exists(kp)
+    and kx.open_position("PE", ts=_at("2026-08-28T09:20:00"), bar_ts=_at("2026-08-28T09:15:00"), condition=1) is not None)
+kc, _ = _killed("kc", "2026-08-21T15:10:00", eod_square=False)
+chk("TC-VET-0424 killed on Friday with days left (20 Nov): Monday, same trend, still no entry",
+    kc.kill_gate(_pe("2026-08-24T09:15:00")) is False
+    and kc.open_position("PE", ts=_at("2026-08-24T09:20:00"), bar_ts=_at("2026-08-24T09:15:00"), condition=1) is None)
+chk("TC-VET-0424 ...still none on the expiry day, and free the day after",
+    kc.kill_gate(_pe("2026-08-27T14:25:00")) is False and kc.kill_gate(_pe("2026-08-28T09:15:00")) is True)
+kd, _ = _killed("kd", "2026-08-24T11:00:00", eod_square=True)
+chk("TC-VET-0425 with daily square-off the block ends with the kill day",
+    kd.kill_gate(_pe("2026-08-24T11:05:00")) is False and kd.kill_gate(_pe("2026-08-25T09:15:00")) is True)
+ko = mk({"leg_action": "SELL"}, db=os.path.join(tmpdir, "ko.db"))
+ko.kill_block_path = os.path.join(tmpdir, "state", "ko.json")
+with open(ko.kill_block_path, "w") as _f:
+    _f.write('{"side": "PE", "since_ts": 1}')
+ko.load_kill_block()
+chk("TC-VET-0426 a block saved by an older version (no date) waits for the trend change, as before",
+    ko.kill_block_side == "PE" and ko.kill_block_until is None and ko.kill_gate(_pe("2026-12-23T09:15:00")) is False)
+_i_told = _loop.find('if state["kill_told"] != manager.mode:')
+chk("TC-VET-0427 loop: a blocked entry raises one alert per day and book, before returning",
+    0 < _i_gate < _i_told < _i_act and "manager.kill_block_text()" in _loop[_i_told:_i_told + 420])
+
 print("\n── 9. Settings mode followed at each entry (VET_MODE_FOLLOW_20261125, DEF-102) ──")
 from app.engine.vet.vet_manager import carried_book_mode
 WANT = ["LIVE"]
