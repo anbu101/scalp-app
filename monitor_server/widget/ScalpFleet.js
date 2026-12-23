@@ -6,6 +6,7 @@
 // First run: open it in Scriptable and paste a "phone widget" key (Fleet Monitor -> a machine -> Support -> Actions).
 // The key stays in the iPhone's Keychain, never in this file.
 // Saved as "Scalp Fleet Car" the same script draws the car version, for CarPlay's widget page.  -- FLEET_CAR_20261223 -- (TD-331)
+// Saved as "Scalp Fleet Map" it puts the fleet on a card beside Google Maps, on CarPlay's Dashboard.  -- FLEET_MAP_CARD_20261224 -- (TD-332)
 const PORTAL = "https://139-59-8-202.sslip.io";
 const KEY = "scalp_fleet_key";
 // A script cannot see that it is on the car's screen, so its name says so. CarPlay takes the background away and has a light and
@@ -221,6 +222,143 @@ function draw(v, family, now) {
   return w;
 }
 
+// ---- the map card: a Live Activity, the only thing CarPlay shows beside a map. Scriptable cannot make one, so the free PushWard app
+// does: the fleet's MTM, open legs, machines online and the time go through its server, no name, strategy or leg. It starts only when
+// asked for. While it is on, each refresh of a Scalp Fleet widget sends the new figures.  -- FLEET_MAP_CARD_20261224 -- (TD-332)
+const MAP = /\bmap\b/i.test(Script.name());
+const PUSHWARD = "https://api.pushward.app/activities";
+const PUSH_KEY = "pushward_key";
+const CARD = fm.joinPath(fm.documentsDirectory(), "scalp_fleet_map.json");      // {look, until, sent}: the card that is on
+const SLUG = { tiles: "scalp-fleet", big: "scalp-fleet-big" };
+const ON_FOR = 3 * 3600, GAP = 9 * 60, GONE_AFTER = 45 * 60;                    // the free plan has 250 updates a month
+
+class Problem extends Error {}
+
+function cardContent(d, look) {
+  const t = d.totals, n = d.attention_count, at = istTime(d.now), all = t.online === t.machines;
+  const ink = round(t.mtm) > 0 ? "#7CF29A" : round(t.mtm) < 0 ? "#FFA8A0" : "#FFFFFF", calm = "#FFFFFF", warn = "#FBBF24";
+  const common = { icon: "chart.line.uptrend.xyaxis", accent_color: ink, background_color: "#120C26" };
+  if (look === "big") {
+    return { template: "code", code: short(t.mtm), text_color: ink, ...common,
+             subtitle: [plural(t.open_legs, "leg"), n ? plural(n, "alert") : t.online + "/" + t.machines + " on", at].join(" \u00B7 ") };
+  }
+  const tile = (label, value, color) => ({ label, value, color });
+  return { template: "board", state: "At " + at, text_color: calm, ...common, tiles: [
+    tile("P&L", short(t.mtm), ink), tile("Legs", String(t.open_legs), calm),
+    n ? tile("Alerts", String(n), warn) : tile("On", t.online + "/" + t.machines, all ? calm : warn), tile("At", at, calm)] };
+}
+
+async function pushward(method, path, body) {
+  const r = new Request(PUSHWARD + path);
+  r.method = method;
+  r.timeoutInterval = 10;
+  r.headers = { Authorization: "Bearer " + Keychain.get(PUSH_KEY),
+                "Content-Type": method === "PATCH" ? "application/merge-patch+json" : "application/json" };
+  if (body) r.body = JSON.stringify(body);
+  let text;
+  try { text = await r.loadString(); } catch (e) { throw new Problem("No answer from PushWard. Check the internet."); }
+  const code = r.response.statusCode;
+  let answer = {};
+  try { answer = JSON.parse(text); } catch (e) { /* a removed card has no text */ }
+  if (code >= 200 && code < 300) return answer;
+  if (code === 404) return null;                                                // no such card
+  if (code === 401) { Keychain.remove(PUSH_KEY); throw new Problem("PushWard did not accept the key. Open Scalp Fleet Map in Scriptable and paste it again."); }
+  if (code === 429 && answer.code === "quota.exceeded") throw new Problem("This month's free PushWard updates are used up.");
+  throw new Problem("PushWard answered " + code + (answer.detail ? ": " + answer.detail : "") + ".");
+}
+
+function cardOn(now) {
+  try { const c = JSON.parse(fm.readString(CARD)); return SLUG[c.look] && c.until > now ? c : null; } catch (e) { return null; }
+}
+const keepCard = c => fm.writeString(CARD, JSON.stringify(c));
+
+async function sendCard(d, look, sound) {
+  const path = "/" + SLUG[look], body = { state: "ongoing", content: cardContent(d, look) };
+  if (sound) body.sound = "ding";                                               // a change with a sound is not held back
+  if (await pushward("PATCH", path, body)) return;
+  // A card that gets no new figures for 45 minutes takes itself away: an old P&L must not stay beside the map.
+  await pushward("POST", "", { slug: SLUG[look], name: "Fleet", priority: 10, stale_ttl: GONE_AFTER, ended_ttl: 3600, dismissal_ttl: 0 });
+  delete body.sound;
+  if (!(await pushward("PATCH", path, body))) throw new Problem("PushWard did not make the card. Try again.");
+}
+
+// Asked for: by the menu, a shortcut or Siri. Says what happened.
+async function showCard(got, now, look) {
+  if (!Keychain.contains(PUSH_KEY)) throw new Problem("Open Scalp Fleet Map in Scriptable once and paste the PushWard key.");
+  if (got.problem === "key") throw new Problem("Open Scalp Fleet in Scriptable and paste the phone widget key.");
+  if (got.problem) throw new Problem("Can't reach the Fleet Monitor. The card was not changed.");
+  const was = cardOn(now);
+  look = look || (was ? was.look : "tiles");
+  const change = !!was && was.look === look;
+  if (was && !change) await pushward("DELETE", "/" + SLUG[was.look]);
+  await sendCard(got.d, look, change);
+  keepCard({ look, until: now + ON_FOR, sent: now });
+  const a = (await pushward("GET", "/" + SLUG[look])) || {};
+  const figures = short(got.d.totals.mtm) + " at " + istTime(got.d.now);
+  if (a.devices_targeted === 0) return figures + " sent, but PushWard does not see this iPhone. Open PushWard once and allow notifications.";
+  if (change && a.devices_started === 0) return figures + " sent, but this iPhone has not told PushWard that the card is up. Open PushWard once, then try again.";
+  return figures + " sent to the card.";
+}
+
+async function removeCard() {
+  for (const look in SLUG) await pushward("DELETE", "/" + SLUG[look]);
+  if (fm.fileExists(CARD)) fm.remove(CARD);
+}
+
+// A widget has just fetched the figures: pass them on if the card is on. Whatever goes wrong here, the widget still draws.
+async function followCard(got, now) {
+  try {
+    const c = cardOn(now);
+    if (!c || got.problem || !got.d || now - c.sent < GAP || !Keychain.contains(PUSH_KEY)) return;
+    keepCard({ ...c, sent: now });                                              // first, so a second widget does not send it again
+    await sendCard(got.d, c.look, false);
+  } catch (e) { console.log("Scalp Fleet card: " + e.message); }
+}
+
+async function askForPushKey() {
+  const a = new Alert();
+  a.title = "PushWard key";
+  a.message = "In the PushWard app open Settings and copy the integration key (it starts with hlk_). It stays in this iPhone's Keychain.";
+  a.addSecureTextField("hlk_\u2026", "");
+  a.addAction("Save");
+  a.addCancelAction("Cancel");
+  if ((await a.presentAlert()) !== 0) return false;
+  const key = a.textFieldValue(0).trim();
+  if (!/^hlk_\S+$/.test(key)) {
+    const no = new Alert();
+    no.title = "Not a PushWard key"; no.message = "It starts with hlk_. Nothing was saved."; no.addAction("OK");
+    await no.presentAlert();
+    return false;
+  }
+  Keychain.set(PUSH_KEY, key);
+  return true;
+}
+
+async function cardMenu(got) {
+  let note = "";
+  for (;;) {
+    if (!Keychain.contains(PUSH_KEY) && !(await askForPushKey())) return;
+    const now = Date.now() / 1000, on = cardOn(now), other = on && on.look === "big" ? "tiles" : "big";
+    const m = new Alert();
+    m.title = "Fleet card beside the map";
+    m.message = [note, on ? "The card is on until " + istTime(on.until) + ". Widget refreshes keep it up to date." : "The card is off."].filter(Boolean).join("\n\n");
+    m.addAction(on ? "Update the card now" : "Show the card");
+    m.addAction(other === "big" ? "Show it with a big figure" : "Show it with tiles");
+    m.addDestructiveAction("Remove the card");
+    m.addCancelAction("Close");
+    const pick = await m.presentSheet();
+    if (pick === -1) return;
+    try {
+      if (pick === 2) { await removeCard(); note = "The card is gone."; continue; }
+      got = await load();
+      note = await showCard(got, Date.now() / 1000, pick === 1 ? other : null);
+    } catch (e) {
+      if (!(e instanceof Problem)) throw e;
+      note = e.message;
+    }
+  }
+}
+
 // ---- the figures --------------------------------------------------------------------------------------------------
 async function ask(key) {
   const r = new Request(PORTAL + "/api/v1/widget");
@@ -265,11 +403,20 @@ async function askForKey() {
   return true;
 }
 
+const byShortcut = MAP && !config.runsInWidget && !config.runsInApp;             // Shortcuts, Siri or a CarPlay automation: nobody to ask
 let got = await load();
-if (!config.runsInWidget && got.problem === "key" && (await askForKey())) got = await load();
+if (!config.runsInWidget && !byShortcut && got.problem === "key" && (await askForKey())) got = await load();
 const now = Date.now() / 1000;
-const family = config.widgetFamily || "large";
-const widget = draw(view(got.d, got.problem, now), family, now);
-Script.setWidget(widget);
-if (!config.runsInWidget) await (CAR ? widget.presentSmall() : widget.presentLarge());
+if (byShortcut) {
+  let said;
+  try { said = await showCard(got, now); } catch (e) { if (!(e instanceof Problem)) throw e; said = e.message; }
+  Script.setShortcutOutput(said);
+} else if (MAP && !config.runsInWidget) await cardMenu(got);
+else {
+  const family = config.widgetFamily || "large";
+  const widget = draw(view(got.d, got.problem, now), family, now);
+  Script.setWidget(widget);
+  if (config.runsInWidget) await followCard(got, now);
+  else await (CAR ? widget.presentSmall() : widget.presentLarge());
+}
 Script.complete();
