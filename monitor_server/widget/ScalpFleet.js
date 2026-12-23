@@ -5,9 +5,17 @@
 // Read-only. It asks the Fleet Monitor itself, so it works with the Mac off and without Tailscale. It cannot trade.
 // First run: open it in Scriptable and paste a "phone widget" key (Fleet Monitor -> a machine -> Support -> Actions).
 // The key stays in the iPhone's Keychain, never in this file.
+// Saved as "Scalp Fleet Car" the same script draws the car version, for CarPlay's widget page.  -- FLEET_CAR_20261223 -- (TD-331)
 const PORTAL = "https://139-59-8-202.sslip.io";
 const KEY = "scalp_fleet_key";
-const C = { bg: "#120C26", text: "#FFFFFF", muted: "#AFA9CC", up: "#4ADE80", down: "#FF7B8A", warn: "#FBBF24", rule: "#4A4368" };
+// A script cannot see that it is on the car's screen, so its name says so. CarPlay takes the background away and has a light and
+// a dark look, so there each colour is a pair: [light, dark].
+const CAR = /\bcar\b/i.test(Script.name());
+const C = CAR
+  ? { bg: ["#FFFFFF", "#120C26"], text: ["#000000", "#FFFFFF"], muted: ["#3F3F4A", "#D5D0E8"], up: ["#0B6B33", "#4ADE80"],
+      down: ["#B3132B", "#FF8D9A"], warn: ["#7A4300", "#FBBF24"] }
+  : { bg: "#120C26", text: "#FFFFFF", muted: "#AFA9CC", up: "#4ADE80", down: "#FF7B8A", warn: "#FBBF24", rule: "#4A4368" };
+const colour = c => (Array.isArray(c) ? Color.dynamic(new Color(c[0]), new Color(c[1])) : new Color(c));
 const fm = FileManager.local();
 const CACHE = fm.joinPath(fm.documentsDirectory(), "scalp_fleet.json");
 
@@ -64,7 +72,7 @@ function view(d, problem, now) {
 // ---- drawing ------------------------------------------------------------------------------------------------------
 function put(box, text, font, color, lines = 1) {
   const t = box.addText(text);
-  t.font = font; t.textColor = new Color(color); t.lineLimit = lines; t.minimumScaleFactor = lines === 1 ? 0.6 : 1;
+  t.font = font; t.textColor = colour(color); t.lineLimit = lines; t.minimumScaleFactor = lines === 1 ? 0.6 : 1;
   return t;
 }
 function line(box) { const s = box.addStack(); s.centerAlignContent(); return s; }
@@ -170,15 +178,35 @@ function large(w, v) {
       v.offline || more > 0 ? C.warn : C.muted);
 }
 
+// ---- the car version: small size only, read in a glance. Few words, each as large as its line allows, lakhs from one lakh up, and
+// figures that are no longer coming in lose their green or red.  -- FLEET_CAR_20261223 --
+const short = n => Math.abs(round(n)) < 100000 ? rupees(n) : (n > 0 ? "+" : "\u2212") + "\u20B9" + (Math.abs(n) / 100000).toFixed(2) + "L";
+const big = (text, most, wide = 0.52) => Math.min(most, Math.floor(138 / (text.length * wide)));   // 138 across; wide: letter width by size
+function car(w, v) {
+  const h = line(w), at = v.d ? istTime(v.d.now) : "", calls = v.d ? v.d.attention_count : 0;
+  put(h, "Fleet MTM", Font.semiboldSystemFont(14), C.muted);
+  h.addSpacer();
+  if (v.d && !v.offline) put(h, at, Font.semiboldSystemFont(14), C.text);
+  w.addSpacer();
+  const hero = v.d ? short(v.d.totals.mtm) : v.hero;
+  put(w, hero, Font.boldRoundedSystemFont(big(hero, 40, 0.6)), v.offline ? C.muted : v.tone || C.text);
+  w.addSpacer(2);
+  if (v.d) put(w, v.line, Font.semiboldSystemFont(big(v.line, 18)), C.text); else put(w, v.line, Font.semiboldSystemFont(15), C.text, 2);
+  w.addSpacer();
+  const foot = v.offline ? "Old, from " + at : calls ? v.foot : v.online;
+  if (foot) put(w, foot, Font.semiboldSystemFont(big(foot, 15)), v.warn || !v.allOnline ? C.warn : C.muted);
+}
+
 function draw(v, family, now) {
   const w = new ListWidget();
-  w.backgroundColor = new Color(C.bg);
-  w.setPadding(14, 16, 14, 16);
+  w.backgroundColor = colour(C.bg);
+  if (CAR) w.setPadding(10, 10, 10, 10); else w.setPadding(14, 16, 14, 16);
   w.url = v.setup ? URLScheme.forRunningScript() : PORTAL + "/";
   const hm = istTime(now), day = new Date((now + 19800) * 1000).getUTCDay();
   const open = day > 0 && day < 6 && hm >= "09:00" && hm < "15:50";
   w.refreshAfterDate = new Date((now + (open ? 5 : 30) * 60) * 1000);
-  if (!v.d || family === "small") summary(w, v);
+  if (CAR) car(w, v);
+  else if (!v.d || family === "small") summary(w, v);
   else if (family === "medium") {
     const both = w.addStack();
     const left = both.addStack(); left.layoutVertically(); left.size = new Size(130, 0);
@@ -243,5 +271,5 @@ const now = Date.now() / 1000;
 const family = config.widgetFamily || "large";
 const widget = draw(view(got.d, got.problem, now), family, now);
 Script.setWidget(widget);
-if (!config.runsInWidget) await widget.presentLarge();
+if (!config.runsInWidget) await (CAR ? widget.presentSmall() : widget.presentLarge());
 Script.complete();

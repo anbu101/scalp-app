@@ -11,7 +11,7 @@ const strict = (o, name) => new Proxy(o, {   // a misspelt method or property mu
 
 function stack(kind) {
   const n = { kind, children: [], vertical: kind === "widget", url: null, size: null, backgroundColor: null, refreshAfterDate: null,
-    padding: null, centered: false,
+    padding: null, centered: false, async presentSmall() { n.presented = "small"; },   // ── FLEET_CAR_20261223 ──
     addText(text) { if (typeof text !== "string") throw new Error("addText needs a string, got " + typeof text);
       const t = strict({ kind: "text", text, font: null, textColor: null, lineLimit: 0, minimumScaleFactor: 1 }, "WidgetText"); n.children.push(t); return t; },
     addStack() { const s = stack("stack"); n.children.push(s); return s; },
@@ -22,8 +22,9 @@ function stack(kind) {
   return strict(n, kind);
 }
 
-/* answer: {status, body} | Error; family: null = opened in the app; typed: what is put in the key box (null = Cancel) */
-export async function run({ answer, family = "small", key = "swt_test", files = {}, now = Date.UTC(2026, 11, 23, 8, 0), typed = null }) {
+/* name: what the script is saved as in Scriptable   ── FLEET_CAR_20261223 ──
+   answer: {status, body} | Error; family: null = opened in the app; typed: what is put in the key box (null = Cancel) */
+export async function run({ answer, family = "small", key = "swt_test", files = {}, now = Date.UTC(2026, 11, 23, 8, 0), typed = null, name = "Scalp Fleet" }) {
   const out = { requests: [], alerts: [], files, chain: key ? { scalp_fleet_key: key } : {}, logs: [], widget: null, completed: false };
   class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(now); } static now() { return now; } }
   const font = (weight, design) => size => ({ size, weight, design });
@@ -41,7 +42,8 @@ export async function run({ answer, family = "small", key = "swt_test", files = 
       if (typeof a.body === "string") throw new Error("The data couldn't be read because it isn't in the correct format.");
       return JSON.parse(JSON.stringify(a.body)); } }, "Request"); return r; } },
     ListWidget: class { constructor() { return stack("widget"); } },
-    Color: class { constructor(hex, alpha = 1) { if (!/^#[0-9A-F]{6}$/i.test(hex)) throw new Error("bad colour " + hex); this.hex = hex; this.alpha = alpha; } },
+    Color: class { constructor(hex, alpha = 1) { if (!/^#[0-9A-F]{6}$/i.test(hex)) throw new Error("bad colour " + hex); this.hex = hex; this.alpha = alpha; }
+      static dynamic(light, dark) { return { light, dark }; } },   // ── FLEET_CAR_20261223 ──
     Font: strict({ systemFont: font(400), mediumSystemFont: font(500), semiboldSystemFont: font(600), semiboldRoundedSystemFont: font(600, "rounded"),
       boldRoundedSystemFont: font(700, "rounded") }, "Font"),
     Size: class { constructor(w, h) { this.width = w; this.height = h; } },
@@ -53,8 +55,8 @@ export async function run({ answer, family = "small", key = "swt_test", files = 
       fillPath() { im.marks.push({ d: path, fill }); }, strokePath() { im.marks.push({ d: path, stroke, width }); }, getImage: () => im }, "DrawContext"); return c; } },
     Alert: class { constructor() { const a = { title: "", message: "", secure: false }; out.alerts.push(a); return strict(Object.assign(a, { addSecureTextField() { a.secure = true; }, addAction() {}, addCancelAction() {},
       async presentAlert() { return a.secure && typed === null ? -1 : 0; }, textFieldValue: () => typed }), "Alert"); } },
-    URLScheme: { forRunningScript: () => "scriptable:///run/Scalp%20Fleet" },
-    Script: { setWidget: w => { out.widget = w; }, complete: () => { out.completed = true; } },
+    URLScheme: { forRunningScript: () => "scriptable:///run/" + encodeURIComponent(name) },
+    Script: { name: () => name, setWidget: w => { out.widget = w; }, complete: () => { out.completed = true; } },
     config: { runsInWidget: family !== null, widgetFamily: family },
     console: { log: m => out.logs.push(String(m)) },
   };
