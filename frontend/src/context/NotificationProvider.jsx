@@ -506,6 +506,8 @@ export function NotificationProvider({ children, health }) {
             if (data && typeof data === "object") {
               const events = Array.isArray(data.events) ? data.events : [];
               for (const evt of events) fireEvent(evt);
+              // ── TRADES_RETRY_20261223 ── the Trades page reloads its list on a trade event
+              if (events.some((e) => (e.event_type || "").toUpperCase() !== "ALERT")) window.dispatchEvent(new Event("scalp:trade"));
               if (typeof data.latest_id === "number") lastIdRef.current = data.latest_id;
             }
           }

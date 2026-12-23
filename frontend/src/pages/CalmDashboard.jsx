@@ -17,6 +17,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { useCarScreen } from "../hooks/useCarScreen";   // ── CAR_SCREEN_20261223 ──
 import { useEntitlements } from "../hooks/useEntitlements";
 import { useMarketData } from "../context/MarketDataContext";
 import StrategyHost, { META } from "../components/StrategyHost";
@@ -80,6 +81,7 @@ function buildCards(rows, filter, nameOf) {
 
 export default function CalmDashboard() {
   const isMobile = useIsMobile();
+  const car = useCarScreen();   // ── CAR_SCREEN_20261223 ── the page is only ~300 px tall: tighter top, no weekday
   const { isAdminUi } = useEntitlements();
   const { ltpMap } = useMarketData();
   const { data, loaded, error, ts } = useFleetToday(5000);
@@ -159,13 +161,14 @@ export default function CalmDashboard() {
   // ── WEEK_ON_DATELINE_20261120 ── a function: the hero hands in its This week / This month links,
   // which sit right after "closes in …"
   const dateLine = (periodLinks = null) => (
-    <div data-testid="calm-dateline" style={{ display: "flex", alignItems: "center", gap: SP.sm, flexWrap: "wrap", ...T.meta, fontSize: 13, color: C.muted, paddingRight: isMobile ? SP.xxl + SP.sm : 0 }}>
-      <span>{dateStr} · {clockNow()} · {sessionText(nowMin)}</span>
-      {periodLinks}
+    <div data-testid="calm-dateline" style={{ display: "flex", alignItems: "center", gap: car ? `${SP.xs}px ${SP.sm}px` : SP.sm, flexWrap: "wrap", ...T.meta, fontSize: car ? 12 : 13, color: C.muted, paddingRight: isMobile ? SP.xxl + SP.sm : 0 }}>
+      <span>{car ? "" : `${dateStr} · `}{clockNow()} · {sessionText(nowMin)}</span>
+      {!car && periodLinks}
       <BrokerBadge {...broker} />
       <span title={error ? String(error) : "fleet feed"} style={{ color: feedStale ? C.down : C.muted }}>
         {!loaded ? "· loading" : feedStale ? (error ? "· feed error, showing last good data" : `· feed stale ${feedAge}s`) : ""}
       </span>
+      {car && periodLinks}   {/* ── CAR_SCREEN_20261223 ── time and broker share the first line */}
     </div>
   );
 
@@ -174,10 +177,10 @@ export default function CalmDashboard() {
         alignItems: open ? "start" : "stretch" };   // an open card is tall: its row neighbours keep their own height
 
   return (
-    <div data-calm-root data-testid="calm-root" style={{ padding: isMobile ? `${SP.lg}px ${SP.lg}px ${SP.xxl}px` : `${SP.xl}px ${SP.xxl}px ${SP.xxxl}px`,
+    <div data-calm-root data-testid="calm-root" style={{ padding: car ? `${SP.sm}px ${SP.md}px ${SP.lg}px` : isMobile ? `${SP.lg}px ${SP.lg}px ${SP.xxl}px` : `${SP.xl}px ${SP.xxl}px ${SP.xxxl}px`,
       background: C.page, color: C.ink, minHeight: "100vh", fontFamily: "var(--c-font-ui)", ...T.body }}>
       <style>{`[data-testid=calm-why] [data-testid=replay-waiting] { border-bottom: 0 !important; }`}</style>
-      <div style={{ maxWidth: 3200 /* WIDE_SCREEN2_20261118: was 2000; a 32-inch (2560 px) fills, a 4K TV at 1x keeps readable lines */, margin: "0 auto",   /* WIDE_SCREEN_20261117: was 1360 — left 184 px empty on each side of a 16-inch MacBook Pro */ display: "flex", flexDirection: "column", gap: isMobile ? SP.xl : SP.xxxl }}>
+      <div style={{ maxWidth: 3200 /* WIDE_SCREEN2_20261118: was 2000; a 32-inch (2560 px) fills, a 4K TV at 1x keeps readable lines */, margin: "0 auto",   /* WIDE_SCREEN_20261117: was 1360 — left 184 px empty on each side of a 16-inch MacBook Pro */ display: "flex", flexDirection: "column", gap: car ? SP.md : isMobile ? SP.xl : SP.xxxl }}>
 
         {/* ── INDEX_PATH_20261117 ── the NIFTY / BANKNIFTY badges are now chips above the MTM chart */}
 
@@ -189,11 +192,11 @@ export default function CalmDashboard() {
 
         <BrokerIssues {...broker} isAdminUi={isAdminUi} meta={META} compact={isMobile} />
 
-        <CalmHero totals={data?.totals} paths={data?.paths} nowMin={nowMin} armed={idle.length} carried={carried} compact={isMobile} dateLine={dateLine} market={market}
+        <CalmHero totals={data?.totals} paths={data?.paths} nowMin={nowMin} armed={idle.length} carried={carried} compact={isMobile} car={car} dateLine={dateLine} market={market}
           aside={<ReadyPanel nowMin={nowMin} armed={fleet} isAdminUi={isAdminUi} compact={isMobile} />} />   {/* ── READY_PANEL_20261118 ── */}
 
         <section aria-label="Strategies today" data-testid="calm-strategies">
-          <div style={{ display: "flex", alignItems: "baseline", gap: SP.md, flexWrap: "wrap", marginBottom: SP.lg }}>
+          <div style={{ display: "flex", alignItems: "baseline", gap: SP.md, flexWrap: "wrap", marginBottom: car ? SP.sm : SP.lg }}>
             <h2 style={{ margin: 0, ...(isMobile ? { ...T.title, fontSize: 17 } : T.h2) }}>Strategies</h2>
             <span data-testid="calm-count" style={{ ...T.body, fontSize: 13, color: C.muted }}>
               {data ? `${active} of ${fleet} traded today${nOpen ? ` · ${nOpen} in a trade` : ""}` : "loading…"}

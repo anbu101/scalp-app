@@ -30,3 +30,7 @@ that page.
 ## Debug tools on Settings, admin only (DASH_TIDY_20261126)
 
     PYTHONPATH=../backend python3 uitest/test_ui_debug_menu.py  # 6 checks: no pill on any Dashboard layout; admin Settings has it; user Settings does not
+
+## Car display, about 280 x 240 points (CAR_SCREEN_20261223)
+
+    PYTHONPATH=../backend python3 uitest/test_ui_car.py         # 35 checks; its own port, so it may run while Scalp is open

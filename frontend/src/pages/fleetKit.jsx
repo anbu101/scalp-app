@@ -268,7 +268,7 @@ export function Frame({ ctx, tab, username, fetchedAt, every, webPath, portal, i
     <div style={{ maxWidth: 1400, margin: "0 auto", padding: isMobile ? `${spacing.md}px ${spacing.md}px 140px` : `${spacing.lg}px ${spacing.xxl}px 60px` }}
       data-testid={testId}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: spacing.md, flexWrap: "wrap",
-        marginBottom: spacing.sm }}>
+        marginBottom: spacing.sm, paddingRight: isMobile ? 40 : 0 /* ── CAR_SCREEN_20261223 ── (DEF-240) the bell sat on Sign out */ }}>
         <div>
           <div style={{ ...typography.headingLarge, color: colors.text.primary }}>🛰️ Fleet</div>
           <div style={small}>

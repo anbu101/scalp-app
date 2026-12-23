@@ -144,7 +144,7 @@ export default function NotificationCenter() {
 
       {/* Dropdown */}
       {open && (
-        <div
+        <div data-testid="bell-panel"   /* ── CAR_SCREEN_20261223 ── sized for a car display in index.css */
           style={{
             position: "absolute",
             top: 46,
@@ -192,7 +192,7 @@ export default function NotificationCenter() {
           </div>
 
           {/* List */}
-          <div style={{ maxHeight: 420, overflowY: "auto" }}>
+          <div data-testid="bell-list" style={{ maxHeight: 420, overflowY: "auto" }}>
             {items.length === 0 ? (
               <div
                 style={{

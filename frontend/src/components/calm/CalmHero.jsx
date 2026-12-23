@@ -43,8 +43,8 @@ function sentence(book, t, period, both) {
 // instead of a sentence. Labels small caps, arrows and figures in the profit / loss colour,
 // "from high" in grey. Each part appears only when it has a value. Week / month keep sentence().
 const inrAbs = (v) => `₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`;
-function HeroSplit({ t, both, compact }) {
-  const size = compact ? 15 : 17;
+function HeroSplit({ t, both, compact, car = false }) {   // ── CAR_SCREEN_20261223 ── car: smaller, so the three figures share a line
+  const size = car ? 13 : compact ? 15 : 17;
   const lab = { fontSize: Math.round(size * 0.55), letterSpacing: "0.14em", textTransform: "uppercase", color: C.muted, fontWeight: 600 };
   const arrow = { fontSize: Math.round(size * 0.75) };
   const r = Math.round(t.realised || 0), u = Math.round(t.unrealised || 0);
@@ -79,7 +79,7 @@ function HeroSplit({ t, both, compact }) {
         </div>
         </div>
       )}
-      {both && <span style={{ ...T.meta, color: C.muted }}>Live and Paper are never added together.</span>}
+      {both && !car && <span style={{ ...T.meta, color: C.muted }}>Live and Paper are never added together.</span>}
     </div>
   );
 }
@@ -163,7 +163,8 @@ function LiveTag() {
   return <span style={{ ...T.meta, fontWeight: 600, letterSpacing: "0.06em", color: C.ink, border: `1px solid ${C.ink}`, borderRadius: 4, padding: `0 ${SP.xs}px` }}>LIVE</span>;
 }
 
-export default function CalmHero({ totals, paths, nowMin, armed = 0, carried = 0, compact = false, dateLine, market = null, aside = null }) {   // ── READY_PANEL_20261118 ── aside
+export default function CalmHero({ totals, paths, nowMin, armed = 0, carried = 0, compact = false, car = false, dateLine, market = null, aside = null }) {   // ── CAR_SCREEN_20261223 ── car: compact, and tighter still
+    // ── READY_PANEL_20261118 ── aside
   const traded = ["LIVE", "PAPER"].filter((b) => totals?.[b]?.rows > 0);
   const [period, setPeriod] = useState("today");
   const [pick, setPick] = useState(null);
@@ -234,8 +235,8 @@ export default function CalmHero({ totals, paths, nowMin, armed = 0, carried = 0
 
   if (!heroBook) {
     return (
-      <section aria-label="Today" data-testid="calm-hero" data-book="none" style={{ display: "flex", flexDirection: compact ? "column" : "row", flexWrap: "wrap", alignItems: "flex-start", gap: compact ? SP.lg : SP.xxxl }}>
-        <div style={{ flex: compact ? "1 1 auto" : "1 1 460px", minWidth: 0, display: "flex", flexDirection: "column", gap: SP.lg }}>   {/* ── READY_PANEL_20261118 ── left column; the panel sits beside it */}
+      <section aria-label="Today" data-testid="calm-hero" data-book="none" style={{ display: "flex", flexDirection: compact ? "column" : "row", flexWrap: "wrap", alignItems: "flex-start", gap: car ? SP.sm : compact ? SP.lg : SP.xxxl }}>
+        <div style={{ flex: compact ? "1 1 auto" : "1 1 460px", minWidth: 0, display: "flex", flexDirection: "column", gap: car ? SP.sm : SP.lg }}>   {/* ── READY_PANEL_20261118 ── left column; the panel sits beside it */}
         {dl(null)}
         <div style={{ ...bigStyle, color: C.muted }}>₹0</div>
         <p style={{ margin: 0, ...T.lead, color: C.sub, maxWidth: 520 }}>
@@ -251,13 +252,14 @@ export default function CalmHero({ totals, paths, nowMin, armed = 0, carried = 0
   }
 
   const left = (
-    <div ref={leftRef} style={{ alignSelf: compact ? undefined : "flex-start", flex: compact ? "1 1 auto" : "1 1 460px", minWidth: compact ? 0 : 300, maxWidth: compact ? undefined : 620, display: "flex", flexDirection: "column", gap: compact ? SP.md : SP.lg }}>
+    <div ref={leftRef} style={{ alignSelf: compact ? undefined : "flex-start", flex: compact ? "1 1 auto" : "1 1 460px", minWidth: compact ? 0 : 300, maxWidth: compact ? undefined : 620, display: "flex", flexDirection: "column", gap: car ? SP.sm : compact ? SP.md : SP.lg }}>
       {compact ? dl(periodLinks) : null}   {/* desktop: the date line spans the hero, above both columns */}
       {compact && both && (
         <div role="group" aria-label="Book" style={{ display: "flex", gap: SP.sm }}>
           {traded.map((b) => (
             <button key={b} type="button" aria-pressed={b === heroBook} onClick={() => setPick(b)}
-              style={{ flex: 1, minHeight: 44, textAlign: "left", font: "inherit", cursor: "pointer", borderRadius: RADIUS.inner, padding: `${SP.sm}px ${SP.md}px`,
+              style={{ flex: 1, minHeight: car ? 34 : 44, textAlign: "left", font: "inherit", cursor: "pointer", borderRadius: RADIUS.inner, padding: car ? `${SP.xs}px ${SP.md}px` : `${SP.sm}px ${SP.md}px`,
+                ...(car ? { display: "flex", alignItems: "center", justifyContent: "space-between", gap: SP.sm } : null),   /* ── CAR_SCREEN_20261223 ── name and figure on one line */
                 background: b === heroBook ? C.surface : "transparent", border: `1px solid ${b === heroBook ? C.accent : C.line}`, boxShadow: b === heroBook ? `inset 0 0 0 1px ${C.accent}` : "none", color: C.ink }}>   {/* ── SELECT_ACCENT_20261117 ── */}
               <span style={{ display: "block", ...T.meta, color: C.muted }}>{BOOK_NAME[b]}</span>
               <span style={{ ...T.body, fontWeight: 600, color: tone(totals[b].gross), ...T.num }}>{fmtInr(totals[b].gross)}</span>
@@ -282,7 +284,7 @@ export default function CalmHero({ totals, paths, nowMin, armed = 0, carried = 0
           </button>
         )}
       </div>
-      {period === "today" ? <HeroSplit t={t} both={both} compact={compact} />   /* ── HERO_SPLIT_20261120 ── */
+      {period === "today" ? <HeroSplit t={t} both={both} compact={compact} car={car} />   /* ── HERO_SPLIT_20261120 ── */
         : <p data-testid="calm-hero-sentence" style={{ margin: 0, ...(compact ? T.body : T.lead), color: C.sub, maxWidth: 480 }}>{sentence(heroBook, t, period, both)}</p>}
       {!compact && market ? <IndexChips market={market} on={on} toggle={toggle} under /> : null}   {/* ── TICKERS_UNDER_20261120 ── */}
     </div>

@@ -23,6 +23,7 @@ import BackendBootGuard from "./components/BackendBootGuard";
 import StatusBar        from "./components/StatusBar";
 import NotificationCenter from "./components/NotificationCenter";
 import { useIsMobile }  from "./hooks/useIsMobile";
+import { useCarScreen, useCarPage } from "./hooks/useCarScreen";   // ── CAR_SCREEN_20261223 ──
 import { useEntitlements } from "./hooks/useEntitlements";   // ── UI_MASK ──
 import { usePageVisibility, CRYPTO_LAB_OPEN_TO_ALL } from "./hooks/usePageVisibility";   // ── PAGE_VISIBILITY_20261117 ──
 
@@ -106,8 +107,9 @@ function NavPnLPill() {
 /* ─────────────────────────────────────────────
    Bottom Tab Bar — mobile only
 ───────────────────────────────────────────── */
-function BottomTabBar({ health }) {
+function BottomTabBar({ health, car = false }) {   // ── CAR_SCREEN_20261223 ── car: one slim bar, icons + today's total
   const location = useLocation();
+  const { positions } = useMarketData();
   const { isVisible } = usePageVisibility();   // ── FLEET_IN_APP_20261216 ── the Fleet tab: admin licences, once "Show Fleet" is on
   const dotColor = !health.backendUp ? colors.danger
     : !health.zerodhaConnected ? colors.warning
@@ -120,6 +122,26 @@ function BottomTabBar({ health }) {
     { path: "/connections",  label: "Connect",   icon: "🔗" },
     ...(isVisible("/fleet") ? [{ path: "/fleet", label: "Fleet", icon: "🛰️" }] : []),   // ── FLEET_IN_APP_20261216 ── admin-only + App Settings → Pages
   ];
+  if (car) {
+    const total = positions?.totals?.total ?? 0;
+    return (
+      <nav data-testid="car-bar" style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 200, display: "flex", height: 42,
+        background: colors.bg.secondary, borderTop: `1px solid ${colors.border.light}` }}>
+        {tabs.map((tab) => {
+          const isActive = location.pathname === tab.path;
+          return (
+            <Link key={tab.path} to={tab.path} title={tab.label} aria-label={tab.label} style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center",
+              justifyContent: "center", textDecoration: "none", fontSize: 20, lineHeight: 1, background: isActive ? `${dotColor}10` : "transparent",
+              borderTop: `2px solid ${isActive ? dotColor : "transparent"}` }}>{tab.icon}</Link>
+          );
+        })}
+        <span data-testid="car-total" title="Today's P&L" style={{ display: "flex", alignItems: "center", padding: "0 10px", borderLeft: `1px solid ${colors.border.dark}`,
+          fontFamily: "monospace", fontWeight: 800, fontSize: 14, whiteSpace: "nowrap", color: total === 0 ? colors.text.muted : total > 0 ? colors.success : colors.danger }}>
+          {total >= 0 ? "+" : "−"}₹{Math.round(Math.abs(total)).toLocaleString("en-IN")}
+        </span>
+      </nav>
+    );
+  }
   return (
     <nav style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 200,
       background: colors.bg.secondary, borderTop: `1px solid ${colors.border.light}`,
@@ -404,11 +426,12 @@ const navItems = [
     so surface the same bell as a small fixed control)
 ───────────────────────────────────────────── */
 function MobileNotificationBell() {
+  const car = useCarScreen();   // ── CAR_SCREEN_20261223 ── car: up in the corner
   return (
     <div style={{
       position: "absolute",   // ── PHONE_FIT_20261215 ── scrolls away with the page header instead of covering cards
-      top: "calc(8px + env(safe-area-inset-top))",
-      right: 10,
+      top: car ? 0 : "calc(8px + env(safe-area-inset-top))",
+      right: car ? 4 : 10,
       zIndex: 201,
     }}>
       <NotificationCenter />
@@ -446,6 +469,8 @@ const DEFAULT_HEALTH = { backendUp: false, engineRunning: false, trading: false,
 export default function App() {
   const [health, setHealth] = useState(DEFAULT_HEALTH);
   const isMobile = useIsMobile();
+  const car = useCarScreen();   // ── CAR_SCREEN_20261223 ──
+  useCarPage(car);
 
   const pollHealth = useCallback(async () => {
       try {
@@ -504,8 +529,8 @@ export default function App() {
                   <Route path="/connections"  element={<Connections />} />
                   <Route path="/setup"        element={<Setup />} />   {/* ── SETUP_SCREEN_20261215 ── */}
                 </Routes>
-                {isMobile && <MobilePnLStrip />}
-                {isMobile && <BottomTabBar health={health} />}
+                {isMobile && !car && <MobilePnLStrip />}   {/* ── CAR_SCREEN_20261223 ── */}
+                {isMobile && <BottomTabBar health={health} car={car} />}
                 </SetupGate>
               </LicenseGate>
             </BackendBootGuard>
@@ -518,7 +543,7 @@ export default function App() {
             * { box-sizing: border-box; }
             body {
               margin: 0;
-              padding-bottom: ${isMobile ? "104px" : "30px"};
+              padding-bottom: ${car ? "50px" : isMobile ? "104px" : "30px"};
               font-family: var(--c-font-ui);   /* ── THEME_KOLAM_P2_20260906 ── */
               -webkit-font-smoothing: antialiased;
             }

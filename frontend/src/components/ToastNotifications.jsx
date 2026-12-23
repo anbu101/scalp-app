@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback } from "react";
+import { createContext, useContext, useState, useCallback, useMemo } from "react";
 import { colors as T } from "../tokens";   // ── THEME_PHASE2A_20260831 ──
 
 /* -------------------------
@@ -68,7 +68,9 @@ export function ToastProvider({ children }) {
     setToasts((prev) => prev.filter((toast) => toast.id !== id));
   }, []);
 
-  const toast = {
+  // ── TRADES_RETRY_20261223 ── (DEF-241) one object for good: a new one per pop-up restarted every loader and poller
+  // that depends on it
+  const toast = useMemo(() => ({
     success: (title, message, options = {}) =>
       addToast({ ...options, type: "success", title, message, icon: "✓" }),
     error: (title, message, options = {}) =>
@@ -78,7 +80,7 @@ export function ToastProvider({ children }) {
     info: (title, message, options = {}) =>
       addToast({ ...options, type: "info", title, message, icon: "ℹ" }),
     custom: (options) => addToast(options),
-  };
+  }), [addToast]);
 
   return (
     <ToastContext.Provider value={toast}>

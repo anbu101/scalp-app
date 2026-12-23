@@ -862,7 +862,9 @@ export default function PaperTrades() {
 
   const [loading,     setLoading]     = useState(true);
   const [paperTrades, setPaperTrades] = useState({ open: [], closed: [] });
-  const [lastUpdate,  setLastUpdate]  = useState(Date.now());
+  // ── TRADES_RETRY_20261223 ── (DEF-241) lastUpdate: the last good answer, null before the first; loadFailed: the last try failed
+  const [lastUpdate,  setLastUpdate]  = useState(null);
+  const [loadFailed,  setLoadFailed]  = useState(false);
   const [ltpMap,      setLtpMap]      = useState({});
   // ── TRADES_MULTI_STRAT_20261011 ── Set of canonical names; empty = All.
   const [stratSel,   setStratSel]   = useState(() => new Set());
@@ -915,15 +917,19 @@ export default function PaperTrades() {
       knownIdsRef.current = incomingIds;
 
       setLastUpdate(Date.now());
+      setLoadFailed(false);
       setUpdatePulse(true);
       setTimeout(() => setUpdatePulse(false), 600);
     } catch {
-      setPaperTrades({ open: [], closed: [] });
-      toast.error("Load Failed", "Could not load paper trades");
+      setLoadFailed(true);   // the last good trades stay on the page
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, []);
+
+  useEffect(() => {          // one message per outage, not one per try
+    if (loadFailed) toast.error("Load Failed", "Could not load paper trades");
+  }, [loadFailed, toast]);
 
   const loadLtp = useCallback(async () => {
     try {
@@ -939,7 +945,8 @@ export default function PaperTrades() {
     loadLtp();
     const t1 = setInterval(loadPaperTrades, 10_000);
     const t2 = setInterval(loadLtp, 3_000);
-    return () => { clearInterval(t1); clearInterval(t2); };
+    window.addEventListener("scalp:trade", loadPaperTrades);   // sent by NotificationProvider on an entry or exit
+    return () => { clearInterval(t1); clearInterval(t2); window.removeEventListener("scalp:trade", loadPaperTrades); };
   }, [loadPaperTrades, loadLtp]);
 
   /* ── Derived ──────────────────────────────── */
@@ -1124,20 +1131,21 @@ export default function PaperTrades() {
               <span style={{
                 display: "inline-flex", alignItems: "center", gap: 5,
                 fontSize: 10, fontWeight: 500,
-                color:      updatePulse ? colors.success    : colors.text.muted,
+                color:      loadFailed ? colors.danger   : updatePulse ? colors.success   : colors.text.muted,
                 padding:    "2px 8px",
                 borderRadius: 4,
-                background: updatePulse ? colors.successBg  : colors.bg.tertiary,
-                border:    `1px solid ${updatePulse ? alpha(colors.success, 31) : colors.border.dark}`,
+                background: loadFailed ? colors.dangerBg : updatePulse ? colors.successBg : colors.bg.tertiary,
+                border:    `1px solid ${loadFailed ? alpha(colors.danger, 31) : updatePulse ? alpha(colors.success, 31) : colors.border.dark}`,
                 transition: "all 0.4s ease",
               }}>
                 <span style={{
                   width: 5, height: 5, borderRadius: "50%", flexShrink: 0,
-                  background: updatePulse ? colors.success : colors.text.muted,
+                  background: loadFailed ? colors.danger : updatePulse ? colors.success : colors.text.muted,
                   boxShadow:  updatePulse ? `0 0 6px ${colors.success}` : "none",
                   transition: "all 0.4s ease",
                 }} />
-                {new Date(lastUpdate).toLocaleTimeString("en-IN", {
+                {loadFailed && (lastUpdate ? "Not updating since " : "Not loaded")}
+                {lastUpdate && new Date(lastUpdate).toLocaleTimeString("en-IN", {
                   hour: "2-digit", minute: "2-digit", second: "2-digit"
                 })}
               </span>
@@ -1331,8 +1339,9 @@ export default function PaperTrades() {
             <Card style={{ padding: spacing.xxl }}>
               <EmptyState
                 icon="📋"
-                title={datePreset === "today" && stratFilter === "ALL" ? "No trades today" : "No trades in this period"}
-                description="Adjust your date range or strategy filter."
+                title={!lastUpdate ? "Trades could not be loaded"
+                  : datePreset === "today" && stratFilter === "ALL" ? "No trades today" : "No trades in this period"}
+                description={!lastUpdate ? "Scalp tries again every 10 seconds." : "Adjust your date range or strategy filter."}
               />
             </Card>
           ) : (
@@ -1392,7 +1401,9 @@ export default function PaperTrades() {
             <EmptyState
               icon="📋"
               title={
-                datePreset === "today" && stratFilter === "ALL"
+                !lastUpdate
+                  ? "Trades could not be loaded"
+                  : datePreset === "today" && stratFilter === "ALL"
                   ? "No trades today"
                   : stratSel.size === 1
                   ? `No ${stratLabel} trades in this period`
@@ -1401,7 +1412,9 @@ export default function PaperTrades() {
                   : "No trades in this period"
               }
               description={
-                datePreset === "today"
+                !lastUpdate
+                  ? "Scalp tries again every 10 seconds."
+                  : datePreset === "today"
                   ? "Paper trades taken today will appear here. Switch to a wider date range to see historical trades."
                   : "No paper trades match the selected date range and strategy filter."
               }
