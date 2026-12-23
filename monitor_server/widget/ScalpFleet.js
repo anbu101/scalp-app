@@ -1,0 +1,247 @@
+// Variables used by Scriptable.
+// These must be at the very top of the file. Do not edit.
+// icon-color: deep-purple; icon-glyph: satellite-dish;
+// Scalp Fleet: the Fleet Monitor on the iPhone Home Screen, for the Scriptable app.  -- FLEET_WIDGET_20261223 -- (TD-330)
+// Read-only. It asks the Fleet Monitor itself, so it works with the Mac off and without Tailscale. It cannot trade.
+// First run: open it in Scriptable and paste a "phone widget" key (Fleet Monitor -> a machine -> Support -> Actions).
+// The key stays in the iPhone's Keychain, never in this file.
+const PORTAL = "https://139-59-8-202.sslip.io";
+const KEY = "scalp_fleet_key";
+const C = { bg: "#120C26", text: "#FFFFFF", muted: "#AFA9CC", up: "#4ADE80", down: "#FF7B8A", warn: "#FBBF24", rule: "#4A4368" };
+const fm = FileManager.local();
+const CACHE = fm.joinPath(fm.documentsDirectory(), "scalp_fleet.json");
+
+const ist = s => new Date((s + 19800) * 1000).toISOString();
+const istDay = s => ist(s).slice(0, 10);
+const istTime = s => ist(s).slice(11, 16);
+const plural = (n, one) => n + " " + one + (n === 1 ? "" : "s");
+
+// The Fleet page's rounding (fleetKit.inr): .50 goes to the even rupee, so both show the same figure.
+function round(n) {
+  const f = Math.floor(n), d = n - f;
+  return d > 0.5 || (d === 0.5 && f % 2 !== 0) ? f + 1 : f;
+}
+const tone = n => (round(n) > 0 ? C.up : round(n) < 0 ? C.down : C.text);
+function rupees(n) {
+  const r = round(n);
+  return (r > 0 ? "+" : r < 0 ? "\u2212" : "") + "\u20B9" + Math.abs(r).toLocaleString("en-IN");
+}
+
+// ---- what to show -------------------------------------------------------------------------------------------------
+function machineRow(m) {
+  const late = m.status !== "ok";
+  const kite = m.kite === "out" ? "Kite logged out" : m.kite === "off" ? "Kite trading off" : "";
+  return { mark: late ? "\u25CB" : "\u25CF", markColor: late || kite ? C.warn : C.up, name: m.label, value: m.mtm,
+           sub: late ? m.status_text : kite || (m.open_legs ? plural(m.open_legs, "leg") : ""), warn: late || !!kite };
+}
+const strategyRow = s => ({ name: s.name, value: s.mtm, sub: s.open_legs ? plural(s.open_legs, "leg") : "", warn: false });
+
+// One machine: its strategies. Several: the machines, then (large) the strategies of the whole fleet.
+function rows(d, family) {
+  const strategies = d.strategies.map(strategyRow);
+  if (d.machines.length < 2) {
+    const trouble = d.machines.map(machineRow).filter(r => r.warn);
+    return [...trouble, ...strategies];
+  }
+  const machines = d.machines.map(machineRow);
+  return family === "large" ? [...machines, ...strategies] : machines;
+}
+
+function view(d, problem, now) {
+  if (problem === "key") return { setup: true, hero: "Add the key", line: "Open in Scriptable", foot: "", warn: true };
+  if (!d || d.day !== istDay(now)) {
+    return { hero: "No figures", line: problem ? "Can't reach the Fleet Monitor" : "Nothing sent today", foot: "", warn: true };
+  }
+  const t = d.totals, at = istTime(d.now), n = d.attention_count;
+  return {
+    d, tone: tone(t.mtm), hero: rupees(t.mtm), online: t.online + "/" + t.machines + " online",
+    allOnline: t.online === t.machines, line: t.open_legs ? plural(t.open_legs, "open leg") : "Nothing open",
+    foot: problem ? "Not updating since " + at : n ? n + (n === 1 ? " needs" : " need") + " attention" : "At " + at,
+    warn: !!problem || n > 0, offline: !!problem,
+  };
+}
+
+// ---- drawing ------------------------------------------------------------------------------------------------------
+function put(box, text, font, color, lines = 1) {
+  const t = box.addText(text);
+  t.font = font; t.textColor = new Color(color); t.lineLimit = lines; t.minimumScaleFactor = lines === 1 ? 0.6 : 1;
+  return t;
+}
+function line(box) { const s = box.addStack(); s.centerAlignContent(); return s; }
+
+function header(box, v) {
+  const h = line(box);
+  put(h, "Fleet MTM", Font.semiboldSystemFont(12), C.muted);
+  h.addSpacer();
+  if (v.online) put(h, v.online, Font.mediumSystemFont(11), v.allOnline ? C.up : C.warn);
+}
+
+// The figure is never squeezed: a tight row loses its leg count first, then the end of the name (widths are estimates).
+function fit(r, size, width) {
+  const left = width - 12 - (r.mark ? size + 3 : 0) - (r.value === null ? 0 : rupees(r.value).length * size * 0.59);
+  const need = (name, sub) => name.length * size * 0.52 + (sub ? 5 + sub.length * (size - 2) * 0.52 : 0);
+  let { name, sub } = r;
+  if (!r.warn && need(name, sub) > left) sub = "";
+  while (name.length > 6 && need(name, sub) > left) name = name.replace(/\u2026$/, "").slice(0, -1).trimEnd() + "\u2026";
+  return { ...r, name, sub };
+}
+
+function listRow(box, row, size, width) {
+  const r = fit(row, size, width), s = line(box);
+  if (r.mark) { put(s, r.mark, Font.systemFont(size - 4), r.markColor); s.addSpacer(5); }
+  put(s, r.name, Font.mediumSystemFont(size), C.text);
+  if (r.sub) { s.addSpacer(5); put(s, r.sub, Font.systemFont(size - 2), r.warn ? C.warn : C.muted); }
+  s.addSpacer(6);
+  s.addSpacer();
+  if (r.value !== null) put(s, rupees(r.value), Font.semiboldRoundedSystemFont(size), tone(r.value));
+}
+
+function list(box, all, room, size, gap, width) {
+  const shown = all.length > room ? all.slice(0, room - 1) : all;
+  shown.forEach((r, i) => { if (i) box.addSpacer(gap); listRow(box, r, size, width); });
+  if (all.length > shown.length) {
+    box.addSpacer(gap);
+    put(box, "+" + (all.length - shown.length) + " more", Font.systemFont(size - 2), C.muted);
+  }
+}
+
+// The day's line, 09:15 to 15:45, with a rule at zero.
+function chart(points, w, h) {
+  const p = points.filter(([m]) => m >= 555 && m <= 945);
+  if (p.length < 2) return null;
+  const v = p.map(q => q[1]), hi = Math.max(0, ...v), lo = Math.min(0, ...v), span = hi - lo || 1;
+  const x = m => ((m - 555) / 390) * w, y = q => 3 + ((hi - q) / span) * (h - 6);
+  const ink = tone(v[v.length - 1]);
+  const c = new DrawContext();
+  c.size = new Size(w, h); c.opaque = false; c.respectScreenScale = true;
+  const zero = new Path();
+  zero.move(new Point(0, y(0))); zero.addLine(new Point(w, y(0)));
+  const edge = p.map(([m, q]) => new Point(x(m), y(q)));
+  const area = new Path();
+  area.move(new Point(edge[0].x, y(0)));
+  edge.forEach(q => area.addLine(q));
+  area.addLine(new Point(edge[edge.length - 1].x, y(0))); area.closeSubpath();
+  c.addPath(area); c.setFillColor(new Color(ink, 0.18)); c.fillPath();
+  c.addPath(zero); c.setStrokeColor(new Color(C.rule)); c.setLineWidth(1); c.strokePath();
+  const day = new Path();
+  day.move(edge[0]); edge.slice(1).forEach(q => day.addLine(q));
+  c.addPath(day); c.setStrokeColor(new Color(ink)); c.setLineWidth(2); c.strokePath();
+  return c.getImage();
+}
+
+function summary(box, v) {
+  header(box, v);
+  box.addSpacer();
+  put(box, v.hero, Font.boldRoundedSystemFont(v.hero.length > 8 ? 22 : 27), v.tone || C.text);
+  box.addSpacer(3);
+  put(box, v.line, Font.mediumSystemFont(14), C.text);
+  box.addSpacer();
+  if (v.foot) put(box, v.foot, Font.systemFont(12), v.warn ? C.warn : C.muted);
+}
+
+function large(w, v) {
+  const d = v.d, t = d.totals;
+  header(w, v);
+  w.addSpacer(4);
+  const top = line(w);
+  put(top, v.hero, Font.boldRoundedSystemFont(32), v.tone);
+  top.addSpacer();
+  put(top, v.line, Font.mediumSystemFont(14), C.text);
+  w.addSpacer(3);
+  const split = [];
+  if (t.realised !== null && t.unrealised !== null) split.push("Closed " + rupees(t.realised), "Open " + rupees(t.unrealised));
+  if (d.series.length) {
+    const down = Math.max(t.mtm, ...d.series.map(q => q[1])) - t.mtm;
+    if (round(down) > 0) split.push("From high " + rupees(-down));
+  }
+  if (split.length) put(w, split.join("  \u00B7  "), Font.systemFont(11), C.muted);
+  w.addSpacer(8);
+  const img = chart(d.series, 306, 64);
+  if (img) { const i = w.addImage(img); i.imageSize = new Size(306, 64); w.addSpacer(8); }
+  const calls = d.attention.slice(0, 2);
+  list(w, rows(d, "large"), 7 - calls.length + (img ? 0 : 3), 14, 5, 306);
+  w.addSpacer();
+  for (const a of calls) {
+    put(w, "! " + a.machine + ": " + a.text, Font.systemFont(12), C.warn);
+    w.addSpacer(3);
+  }
+  const more = d.attention_count - calls.length;          // the two above say themselves that they need attention
+  put(w, v.offline ? v.foot : (more > 0 ? more + " more to look at  \u00B7  " : "") + "At " + istTime(d.now), Font.systemFont(12),
+      v.offline || more > 0 ? C.warn : C.muted);
+}
+
+function draw(v, family, now) {
+  const w = new ListWidget();
+  w.backgroundColor = new Color(C.bg);
+  w.setPadding(14, 16, 14, 16);
+  w.url = v.setup ? URLScheme.forRunningScript() : PORTAL + "/";
+  const hm = istTime(now), day = new Date((now + 19800) * 1000).getUTCDay();
+  const open = day > 0 && day < 6 && hm >= "09:00" && hm < "15:50";
+  w.refreshAfterDate = new Date((now + (open ? 5 : 30) * 60) * 1000);
+  if (!v.d || family === "small") summary(w, v);
+  else if (family === "medium") {
+    const both = w.addStack();
+    const left = both.addStack(); left.layoutVertically(); left.size = new Size(130, 0);
+    summary(left, v);
+    both.addSpacer(16);
+    const right = both.addStack(); right.layoutVertically();
+    right.addSpacer();
+    const r = rows(v.d, "medium");
+    if (r.length) list(right, r, 5, 13, 7, 160); else put(right, "No trades today", Font.systemFont(13), C.muted);
+    right.addSpacer();
+  } else large(w, v);
+  return w;
+}
+
+// ---- the figures --------------------------------------------------------------------------------------------------
+async function ask(key) {
+  const r = new Request(PORTAL + "/api/v1/widget");
+  r.headers = { Authorization: "Bearer " + key };
+  r.timeoutInterval = 10;
+  const d = await r.loadJSON();
+  if (r.response.statusCode === 401) return { problem: "key" };
+  if (r.response.statusCode !== 200 || !d.ok || !d.totals) throw new Error("HTTP " + r.response.statusCode);
+  return { d };
+}
+
+async function load() {
+  try {
+    if (!Keychain.contains(KEY)) return { problem: "key" };
+    const got = await ask(Keychain.get(KEY));
+    if (got.d) fm.writeString(CACHE, JSON.stringify(got.d));
+    return got;
+  } catch (e) {
+    console.log("Scalp Fleet: " + e);
+    let d = null;
+    try { if (fm.fileExists(CACHE)) d = JSON.parse(fm.readString(CACHE)); } catch (_) {}
+    return { d, problem: "offline" };
+  }
+}
+
+async function askForKey() {
+  const a = new Alert();
+  a.title = "Scalp Fleet key";
+  a.message = "On the Fleet Monitor open a machine, Support, Actions. Make a token with Can = phone widget, then paste it here.";
+  a.addSecureTextField("swt_\u2026", "");
+  a.addAction("Save");
+  a.addCancelAction("Cancel");
+  if ((await a.presentAlert()) !== 0) return false;
+  const key = a.textFieldValue(0).trim();
+  if (!key.startsWith("swt_")) {          // a support token can change settings: it must not end up on a phone
+    const no = new Alert();
+    no.title = "Not a phone widget key"; no.message = "It starts with swt_. Nothing was saved."; no.addAction("OK");
+    await no.presentAlert();
+    return false;
+  }
+  Keychain.set(KEY, key);
+  return true;
+}
+
+let got = await load();
+if (!config.runsInWidget && got.problem === "key" && (await askForKey())) got = await load();
+const now = Date.now() / 1000;
+const family = config.widgetFamily || "large";
+const widget = draw(view(got.d, got.problem, now), family, now);
+Script.setWidget(widget);
+if (!config.runsInWidget) await widget.presentLarge();
+Script.complete();

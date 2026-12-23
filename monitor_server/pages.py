@@ -1997,7 +1997,9 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
                   'could use it.</span></div>')   # ── TG_CHANNEL_20261215 ──
     if new_token:
         notes += ('<div class="warnbox ok">Your new support token — shown once, copy it now:<div class="tok">' + e(new_token)
-                  + '</div><span class="muted">On your Mac: <code>scalp-support token save ' + e(new_token) + '</code></span></div>')
+                  + '</div><span class="muted">' + ("Paste it into Scalp Fleet in Scriptable on your iPhone."   # ── FLEET_WIDGET_20261223 ──
+                  if new_token.startswith("swt_") else
+                  "On your Mac: <code>scalp-support token save " + e(new_token) + "</code>") + '</span></div>')
     form = ""
     results = ""
     if tab == "health":
@@ -2025,7 +2027,7 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
                 '<button class="p">Change</button></form></div></div></details>'
                 '<datalist id="paths"><option value="trade_execution_mode"><option value="quantity.lots"><option value="lots"><option value="legs.0.lots">'
                 '<option value="s1.main.lots"><option value="c1.sell.lots"><option value="ce_lots"><option value="global.trade_on"></datalist>')
-        trs = "".join(f'<tr><td>{e(t.get("label") or "(no label)")}</td><td>{"read only" if t.get("scope") == "read" else "read and change"}</td>'   # ── DEBUG_LINK_20261215 ──
+        trs = "".join(f'<tr><td>{e(t.get("label") or "(no label)")}</td><td>{ {"read": "read only", "widget": "phone widget"}.get(t.get("scope"), "read and change") }</td>'   # ── DEBUG_LINK_20261215 / FLEET_WIDGET_20261223 ──
                       f'<td class="muted">{dt(t["created"])}</td>'
                       f'<td class="muted">{dt(t["last_used"]) if t.get("last_used") else "never"}</td>'
                       f'<td><form class="inline" method="post" action="/machine/{e(key)}/support/token">{csrf}<input type="hidden" name="action" value="revoke">'
@@ -2035,10 +2037,12 @@ def support_page(user, d, tab: str, reqs, audit_rows, tokens, strategies, now: f
                  f'<form class="filters keep" method="post" action="/machine/{e(key)}/support/token">{csrf}<input type="hidden" name="action" value="new">'
                  '<label>Label<input name="label" placeholder="Anbu MacBook" maxlength="60"></label>'
                  '<label>Can<select name="scope"><option value="full">read and change</option>'   # ── DEBUG_LINK_20261215 ──
-                 '<option value="read">read only (cloud Claude sessions)</option></select></label><button class="btn">New token</button></form>'
+                 '<option value="read">read only (cloud Claude sessions)</option>'
+                 '<option value="widget">phone widget (fleet summary only)</option></select></label><button class="btn">New token</button></form>'
                  '<p class="muted small">A token acts as you on every machine; it is shown once. Revoke it when a laptop is lost. '
                  'A read-only token reads logs, settings, health and alerts but can never change a setting or restart: '
-                 'give that one to the cloud environment the "Debug with Claude" link opens.</p></div></div>')
+                 'give that one to the cloud environment the "Debug with Claude" link opens. '
+                 'A phone widget key shows the fleet summary on your iPhone and opens nothing else.</p></div></div>')
         form += _tg_box(key, csrf, tg_links)   # ── TG_COMMANDS_20261215 ──
         # ── ACTIONS_ANSWER_20261216 ── (DEF-193) the machine's answer sits right under the Update and Restart buttons; it
         # was drawn below the tokens and Telegram boxes, out of sight, so a refused update looked like nothing happened

@@ -8,6 +8,7 @@ works once, same audit), keeps the session token on its own backend and sends it
   POST /api/v1/app/login    {username, password, code} → {ok, token, username, role} · 401 on any failure
   GET  /api/v1/app/fleet    → facts() below · 401 without a live session
   POST /api/v1/app/logout   ends that session
+  GET  /api/v1/widget       → widget(facts()) for the iPhone widget, by its own key   ── FLEET_WIDGET_20261223 ──
 
 facts() reads the same inputs as pages.fleet_page and uses its helpers (status, _machine_facts, booked_net,
 out_of_date, _fleet_series), so the app and the website show the same numbers (TC-MONSRV-0150 compares them).
@@ -204,6 +205,27 @@ def facts(user: Dict[str, Any], devs, snaps, unacked, now: float, today: str, at
         "machines": mach,
         "strategies": [{"name": c, "machines": strat_machines[c], "mtm": _num(strat_tot[c])} for c in cols],
         "feed": feed_rows,
+    }
+
+
+# ── FLEET_WIDGET_20261223 ── (TD-330) ────────────────────────────────────────────────────────────────────────────────
+def widget(f: Dict[str, Any]) -> Dict[str, Any]:
+    """facts() cut down to what the iPhone widget draws, field by field: no licence key, leg, price or account name."""
+    t = f["totals"]
+    legs: Dict[str, int] = {}
+    for m in f["machines"]:
+        for s in m["strategies"]:
+            legs[s["name"]] = legs.get(s["name"], 0) + s["open_legs"]
+    return {
+        "ok": True, "now": f["now"], "day": f["day"],
+        "totals": {k: t[k] for k in ("mtm", "realised", "unrealised", "open_legs", "online", "machines")},
+        "series": f["fleet_series"],
+        "attention": [{"machine": a["machine"], "text": a["text"][:140]} for a in f["attention"][:3]],
+        "attention_count": len(f["attention"]) + f["attention_more"],
+        "machines": [{"label": m["label"], "status": m["status"], "status_text": m["status_text"], "last_seen": m["last_seen"],
+                      "kite": (m["kite"] or {}).get("state"), "mtm": m["mtm"], "open_legs": m["open_legs"],
+                      "problem": m["problem"]} for m in f["machines"]],
+        "strategies": [{"name": s["name"], "mtm": s["mtm"], "open_legs": legs.get(s["name"], 0)} for s in f["strategies"]],
     }
 
 

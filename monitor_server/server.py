@@ -395,6 +395,23 @@ def app_logout(request: Request):
     return {"ok": True}
 
 
+# ── FLEET_WIDGET_20261223 ── (TD-330) the fleet on the iPhone Home Screen (tools/phone_widget/ScalpFleet.js). The widget has
+# no sign-in: it sends a "phone widget" key made on Support → Actions, which opens this address only, for reading.
+@app.get("/api/v1/widget")
+def widget_data(request: Request):
+    t = support.check_token(app_fleet.bearer(request.headers), prefix=support.WIDGET_PREFIX)
+    u = auth.get_user(t["username"]) if t else None
+    if not u or u["disabled"]:
+        return JSONResponse({"ok": False, "error": "a valid phone widget key is required"}, status_code=401)
+    now = time.time()
+    if not _rate_ok("tok:" + t["token_hash"], now):
+        return JSONResponse({"ok": False, "error": "too many requests"}, status_code=429)
+    today = pages.now_ist_day(now)
+    return app_fleet.widget(app_fleet.facts(
+        u, store.devices(), store.snapshots(), store.unacked_counts(now - 7 * 86400), now, today,
+        attention=store.alerts(None, True, now - 7 * 86400, limit=50), series=store.mtm_series(today)))
+
+
 # ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1) the website's Machine, Alerts, Trades and Timeline pages for the app:
 # the same inputs, filters and limits as the HTML routes below (machine, alerts, ack, trades, trades_csv, timeline),
 # the same Bearer session as /api/v1/app/fleet. Any signed-in account, viewer or admin, as on the website.
@@ -1034,9 +1051,9 @@ async def machine_support_token(request: Request, key: str):
     if u["role"] != "admin":
         return _support_page(request, u, d, "health", error="Admins only.", status=403)
     if f.get("action") == "new":
-        scope = "read" if f.get("scope") == "read" else "full"   # ── DEBUG_LINK_20261215 ──
+        scope = f.get("scope") if f.get("scope") in support.SCOPES else "full"   # ── DEBUG_LINK_20261215 / FLEET_WIDGET_20261223 ──
         tok = support.new_token(u["username"], f.get("label", "")[:60], scope=scope)
-        store.audit(u["username"], "support_token_new", f"{f.get('label', '')[:60]} ({'read only' if scope == 'read' else 'full'})", client_ip(request))
+        store.audit(u["username"], "support_token_new", f"{f.get('label', '')[:60]} ({ {'read': 'read only', 'widget': 'phone widget'}.get(scope, 'full') })", client_ip(request))
         return _support_page(request, u, d, "actions", new_token=tok)
     if f.get("action") == "tglink":   # ── TG_COMMANDS_20261215 ── a one-time code for /link in the admins' group
         code = tg_commands.new_link_code(u["username"])

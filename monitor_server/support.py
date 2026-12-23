@@ -42,6 +42,10 @@ MODE_VALUES = ("OFF", "PAPER", "LIVE", "PAPER_LIVE")
 LIVE_MODES = ("LIVE", "PAPER_LIVE")
 VTYPES = ("bool", "int", "float", "str", "json")   # ── SUPPORT_MIRROR_20261215 ── how a set value is typed
 TOKEN_PREFIX = "sst_"
+# ── FLEET_WIDGET_20261223 ── the iPhone widget's key: reads GET /api/v1/widget and nothing else. Its own prefix, so every
+# other door (check_token below, and the code before this change) refuses it
+WIDGET_PREFIX = "swt_"
+SCOPES = ("full", "read", "widget")
 TAB_OF = {"logs": "logs", "settings": "settings", "health": "health", "set": "actions", "restart": "actions",
           "update": "actions", "rollback": "actions"}   # ── REMOTE_UPDATE_20261216 ──
 
@@ -357,16 +361,16 @@ def _th(token: str) -> str:
 
 def new_token(username: str, label: str = "", now: Optional[float] = None, scope: str = "full") -> str:
     now = time.time() if now is None else now
-    tok = TOKEN_PREFIX + secrets.token_urlsafe(32)
+    tok = (WIDGET_PREFIX if scope == "widget" else TOKEN_PREFIX) + secrets.token_urlsafe(32)   # ── FLEET_WIDGET_20261223 ──
     with store.conn() as c:
         c.execute("INSERT INTO support_tokens (token_hash, username, label, created, scope) VALUES (?,?,?,?,?)",
-                  (_th(tok), username, str(label or "")[:60], now, "read" if scope == "read" else "full"))
+                  (_th(tok), username, str(label or "")[:60], now, scope if scope in SCOPES else "full"))
     return tok
 
 
-def check_token(token: Optional[str], now: Optional[float] = None) -> Optional[Dict[str, Any]]:
+def check_token(token: Optional[str], now: Optional[float] = None, prefix: str = TOKEN_PREFIX) -> Optional[Dict[str, Any]]:
     now = time.time() if now is None else now
-    if not token or not str(token).startswith(TOKEN_PREFIX) or len(token) > 120:
+    if not token or not str(token).startswith(prefix) or len(token) > 120:
         return None
     with store.conn() as c:
         r = c.execute("SELECT * FROM support_tokens WHERE token_hash=? AND revoked_at IS NULL", (_th(token),)).fetchone()
@@ -375,7 +379,7 @@ def check_token(token: Optional[str], now: Optional[float] = None) -> Optional[D
         if not r["last_used"] or now - r["last_used"] > 60:
             c.execute("UPDATE support_tokens SET last_used=? WHERE token_hash=?", (now, r["token_hash"]))
     return {"username": r["username"], "label": r["label"], "token_hash": r["token_hash"],
-            "scope": "read" if r["scope"] == "read" else "full"}   # ── DEBUG_LINK_20261215 ──
+            "scope": r["scope"] if r["scope"] in SCOPES else "full"}   # ── DEBUG_LINK_20261215 ──
 
 
 def list_tokens(username: str) -> List[Dict[str, Any]]:
@@ -383,7 +387,7 @@ def list_tokens(username: str) -> List[Dict[str, Any]]:
         rows = c.execute("SELECT token_hash, label, created, last_used, scope FROM support_tokens WHERE username=?"
                          " AND revoked_at IS NULL ORDER BY created DESC", (username,)).fetchall()
     return [{"id": r["token_hash"][:12], "label": r["label"], "created": r["created"], "last_used": r["last_used"],
-             "scope": "read" if r["scope"] == "read" else "full"}
+             "scope": r["scope"] if r["scope"] in SCOPES else "full"}
             for r in rows]
 
 
