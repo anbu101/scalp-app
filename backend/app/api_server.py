@@ -331,6 +331,8 @@ if emc_state_router is not None:   # ── EMC_V1_LIVE_20261011 ──
 app.include_router(vet_state_router)
 app.include_router(closed_recent_router)   # ── CLOSED_RECENT_FLEET_20260921 ──
 app.include_router(fleet_today_router)   # ── DASH_MODERN_20260925 ── GET /api/fleet/today
+from app.api.payoff_routes import router as payoff_router   # ── PAYOFF_20261224 ── (TD-346)
+app.include_router(payoff_router)   # ── PAYOFF_20261224 ── GET /api/fleet/payoff (read-only)
 from app.api.strategy_visibility_routes import router as strategy_visibility_router   # ── OFF_HIDDEN_20261117 ── (TD-009)
 app.include_router(strategy_visibility_router)   # ── OFF_HIDDEN_20261117 ── GET /api/strategies/visibility
 app.include_router(margin_log_router)    # ── MARGIN_LOG_20261016 ── /api/margin-log/*

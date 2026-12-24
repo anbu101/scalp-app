@@ -50,3 +50,10 @@ save a mode or lots calls `useLiveConfirm()` (src/components/LiveConfirm.jsx) be
 ## Settings that could not be loaded (AUDIT_FIXES_20261224)
 
     PYTHONPATH=../backend python3 uitest/test_ui_settings_load.py  # 16 checks; its own port, so it may run while Scalp is open
+
+## The Payoff card at the end of the Dashboard (PAYOFF_20261224)
+
+    PYTHONPATH=../backend python3 uitest/test_ui_payoff.py      # 38 checks; its own port, so it may run while Scalp is open
+                                                                # --shots FOLDER saves the card's pictures
+
+Answers come from `payoff_fixture.py`: made-up positions put through the real maths (`backend/app/risk/payoff.py`).

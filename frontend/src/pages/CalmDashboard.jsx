@@ -35,6 +35,7 @@ import { StrategyCard, IdleCard } from "../components/calm/StrategyCard";
 import { useMeters } from "../components/calm/useMeters";
 import { useIndexPaths } from "../components/calm/useIndexPaths";
 import ReadyPanel from "../components/calm/ReadyPanel";   // ── READY_PANEL_20261118 ──   // ── INDEX_PATH_20261117 ──
+import PayoffCard from "../components/calm/PayoffCard";   // ── PAYOFF_20261224 ──
 
 const FOCUS_STORAGE_KEY = "scalp.strategyHost.focusId";   // shared with StrategyHost and the Classic page
 const FILTER_KEY = "scalp.dashboard.calmFilter";
@@ -243,6 +244,9 @@ export default function CalmDashboard() {
             <StrategyHost ltpMap={ltpMap} focus={shownFocus} onFocus={pick} rail={false} recent="collapsed" meter={false} />
           </TodayRowsContext.Provider>
         </section>
+
+        {/* ── PAYOFF_20261224 ── (TD-346) all open positions as one payoff chart. Last on the page: nothing above it moves */}
+        <PayoffCard live={data?.totals?.LIVE?.open_legs || 0} paper={data?.totals?.PAPER?.open_legs || 0} filter={f} isAdminUi={isAdminUi} compact={isMobile} car={car} />
 
         {/* ── DASH_TIDY_20261126 ── the Debug tools live on Settings (admin) now */}
       </div>
