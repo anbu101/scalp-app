@@ -341,6 +341,8 @@ from app.api.vps_update_routes import router as vps_update_router   # ── VPS
 app.include_router(vps_update_router)       # ── VPS_UPDATER_20261208 ── /api/vps/update (VPS under systemd only)
 from app.api.support_routes import router as support_router   # ── SUPPORT_DOOR_20261214 ──
 app.include_router(support_router)          # ── SUPPORT_DOOR_20261214 ── /api/support/* (the user's switch, the banner)
+from app.api.local_access_routes import router as local_access_router   # ── LOCAL_API_GUARD_20261224 ── (DEF-252)
+app.include_router(local_access_router)     # ── LOCAL_API_GUARD_20261224 ── /api/local-access/* (the Wi-Fi control switch)
 from app.api.setup_routes import router as setup_router   # ── SETUP_SCREEN_20261215 ── (TD-232)
 app.include_router(setup_router)            # ── SETUP_SCREEN_20261215 ── /api/setup/* (the first-run Setup screen)
 from app.api.fleet_view_routes import router as fleet_view_router   # ── FLEET_IN_APP_20261216 ── (TD-260)
@@ -497,23 +499,16 @@ else:
 # CORS
 # --------------------------------------------------
 
-if SCALP_ENV == "desktop":
-    allow_origins = [
-        "tauri://localhost",
-        "http://tauri.localhost",
-        "https://tauri.localhost",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:47321",
-        "http://127.0.0.1:47321",
-        "*",
-    ]
-else:
-    allow_origins = ["http://localhost:3000", "http://127.0.0.1:3000", "*"]
+# ── LOCAL_API_GUARD_20261224 ── (DEF-252) no more "*": only the app's window and pages served by this computer may read
+# the answers from another origin. LocalApiGuard decides who may CHANGE something (this computer, Tailscale, and Wi-Fi
+# devices only when the user allowed it). It is added first so it runs inside CORS: a refusal keeps its CORS headers.
+from app.utils.local_api_guard import CORS_ORIGIN_REGEX, WINDOW_ORIGINS, LocalApiGuard
+app.add_middleware(LocalApiGuard)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=allow_origins,
+    allow_origins=list(WINDOW_ORIGINS),
+    allow_origin_regex=CORS_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

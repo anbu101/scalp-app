@@ -64,6 +64,7 @@ import { getApiBase } from "../api/base";
 import { applyTheme, normalizeTheme, currentTheme } from "../theme";   // ── THEME_PHASE1_20260831 ── ── THEME_THALAPATHY_20260906 ── currentTheme
 import { stratName as maskedStratName } from "../strategies/displayNames";   // ── UI_MASK ──
 import { useEntitlements } from "../hooks/useEntitlements";   // ── UI_MASK ──
+import { REFUSED_EVENT } from "../utils/controlRefused";   // ── LOCAL_API_GUARD_20261224 ──
 
 const POLL_MS = 3000;
 const SETTINGS_POLL_MS = 30000;
@@ -397,6 +398,19 @@ export function NotificationProvider({ children, health }) {
       else toast.info(title, body, opts);
     }
   }, [toast, addNotification]);
+
+  // ── LOCAL_API_GUARD_20261224 ── (DEF-252) a change the app refused from this device: say so, whatever the pop-up setting
+  // is (it answers a tap). Once per 5 s, so a page that saves several things at once shows one.
+  const refusedAt = useRef(0);
+  useEffect(() => {
+    const onRefused = (e) => {
+      if (Date.now() - refusedAt.current < 5000) return;
+      refusedAt.current = Date.now();
+      toast.error("Nothing was changed", e.detail, { duration: 12000 });
+    };
+    window.addEventListener(REFUSED_EVENT, onRefused);
+    return () => window.removeEventListener(REFUSED_EVENT, onRefused);
+  }, [toast]);
 
   /* ── Load + persist app settings ── */
   const refresh = useCallback(async () => {

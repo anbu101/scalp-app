@@ -9,3 +9,7 @@ Public names only (EXEC_PUBLIC_ONLY_20261217). Since ACCT_SWITCH_20261030 a stra
 ## Live exit orders are never abandoned (2026-10-26)
 
 Every live exit order is driven to a confirmed outcome with `app/execution/exit_order_driver.drive_exit_order`: re-peg, cancel on timeout, confirm. A leg that cannot be closed is retried, never booked at a model price. Hedges are sold only after the short is confirmed flat.
+
+## Who may change something through the API (2026-12-24)
+
+The API has no login. `backend/app/utils/local_api_guard.py` (LOCAL_API_GUARD_20261224, DEF-252) refuses every POST/PUT/PATCH/DELETE that comes from another web page, or from an address that is neither this computer nor Tailscale (Wi-Fi devices only when the user allowed it in Connections). So: a GET never changes anything and never returns a secret; one that must goes under `GUARDED_READS`. A POST that only reads and that a page sends by itself goes in `READ_POSTS`. The app has no inbound WebSocket; one added later needs the same check (TC-APIGRD-0030 fails until then).

@@ -73,7 +73,7 @@ export default function KillSwitch({ strategyId }) {
       const res = await killStrategy(strategyId);
       setReport(res ?? { ok: false, error: "NO_RESPONSE" });
     } catch (e) {
-      setReport({ ok: false, error: String(e) });
+      setReport({ ok: false, refused: !!e?.controlRefused, error: e?.controlRefused ? e.message : String(e) });   // ── LOCAL_API_GUARD_20261224 ──
     }
     setBusy(false);
     poll();   // success → mode PAPER → bar hides on next render
@@ -140,7 +140,8 @@ export default function KillSwitch({ strategyId }) {
           color: C.red, background: `${C.red}14`, border: `1px solid ${C.red}55`,
         }}>
           <strong>
-            {report.error === "IN_FLIGHT" ? "A kill is already running."
+            {report.refused ? "KILL NOT SENT — nothing was closed."   /* ── LOCAL_API_GUARD_20261224 ── this device may only look */
+              : report.error === "IN_FLIGHT" ? "A kill is already running."
               : report.error === "NOT_LIVE" ? `Not killable — mode is ${report.mode}.`
               : `KILL INCOMPLETE — mode NOT flipped.`}
           </strong>

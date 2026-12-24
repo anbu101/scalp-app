@@ -406,6 +406,8 @@ http://YOUR_TAILSCALE_IP:47321
 
 > **What Funnel exposes:** exactly one path, `https://<your-machine>.ts.net/zerodha/callback`, which only accepts a Zerodha login redirect. Every other part of the app returns 404 to Funnel traffic, enforced both in the Tailscale config and inside the backend. Your phone keeps using the raw Tailscale IP (e.g. `100.x.y.z:47321`), which stays private to your tailnet. (Versions before this change exposed the whole app on port `47321`; launching the updated app removes that automatically.)
 
+> **Other devices on your Wi-Fi:** a device that opens the app at the computer's ordinary network address (e.g. `192.168.x.y:47321`) can look at every page but cannot change anything. Tailscale devices and the computer itself always can. To allow it, open **Connections** on the computer that runs Scalp and turn on **Allow control from other devices on my Wi-Fi** (off by default).
+
 ### Add to Home Screen (iOS)
 
 To make it feel like a native app:

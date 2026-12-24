@@ -197,7 +197,7 @@ def login_url(request: Request):
 
 @router.post("/configure")
 def configure(payload: dict):
-    print("🔥 CONFIGURE CALLED", payload)
+    print("[ZERODHA] API credentials received")   # ── LOCAL_API_GUARD_20261224 ── (DEF-252) never the payload: it holds the secret
     api_key    = payload.get("api_key")
     api_secret = payload.get("api_secret")
 
