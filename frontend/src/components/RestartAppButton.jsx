@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { colors, alpha } from "../tokens";
 import { getApiBase } from "../api/base";
+import { MARKET_START_MIN, FNO_END_MIN } from "../marketSession";   // ── MARKET_CLOCK_20261224 ──
 
 const POLL_MS = 2000;
 const GIVE_UP_MS = 120000;
@@ -21,12 +22,13 @@ function nativeRelaunch() {
   }
 }
 
-// Mon–Fri 09:15–15:30 IST (UTC+5:30 fixed, no DST).
+// Mon–Fri 09:15–15:45 IST (UTC+5:30 fixed, no DST).
+// ── MARKET_CLOCK_20261224 ── (DEF-251) to the options close (was 15:30).
 function marketOpenIST(now = new Date()) {
   const ist = new Date(now.getTime() + (now.getTimezoneOffset() + 330) * 60000);
   const d = ist.getDay();
   const m = ist.getHours() * 60 + ist.getMinutes();
-  return d >= 1 && d <= 5 && m >= 9 * 60 + 15 && m < 15 * 60 + 30;
+  return d >= 1 && d <= 5 && m >= MARKET_START_MIN && m < FNO_END_MIN;
 }
 
 async function fetchJson(path, options = {}) {

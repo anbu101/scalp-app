@@ -91,7 +91,7 @@ def is_market_open() -> bool:
     past the close).
 
     TRADING_DAY_GATE_20260816: NOW holiday-aware — weekday gate routes
-    through is_nse_holiday() (bundled 2026 NSE list, optionally extended by
+    through is_nse_holiday() (bundled NSE list, optionally extended by
     ~/.scalp-app/state/nse_holidays.json — no rebuild needed for updates).
     """
     now = _now_ist()
@@ -153,7 +153,9 @@ def is_in_cas_window() -> bool:
 #   {"holidays": ["YYYY-MM-DD", ...]}
 # EXTENDS it (union) — so a new year's list, or an ad-hoc exchange closure,
 # can be dropped in without a rebuild. Missing/malformed file → constant
-# only. Everything here is engineered to NEVER raise: for EXIT paths a
+# only; one badly written date is skipped and logged, the others count
+# (MARKET_CLOCK_20261224).
+# Everything here is engineered to NEVER raise: for EXIT paths a
 # broken calendar must never block a real square-off (fail open), while
 # ENTRY paths add their own fail-closed handling on top.
 #
@@ -168,6 +170,10 @@ from typing import Optional as _tdg_Optional
 
 # Official NSE equity/derivatives trading holidays 2026 (weekday closures).
 # Source: NSE "Trading Holidays 2026" circular. Verify on yearly refresh.
+# ── MARKET_CLOCK_20261224 ── (DEF-244) 2027 added. Yearly refresh: ADD the new
+# year's dates and keep the old years (backtests and the trade history read
+# them). app/jobs/calendar_watch.py reminds the admin machines from 10 December,
+# and app/utils/test_market_clock.py fails from that day, until they are here.
 NSE_HOLIDAYS_DEFAULT = frozenset({
     "2026-01-15",  # Maharashtra municipal elections (Thu)
     "2026-01-26",  # Republic Day (Mon)
@@ -185,16 +191,45 @@ NSE_HOLIDAYS_DEFAULT = frozenset({
     "2026-11-10",  # Diwali - Balipratipada (Tue)
     "2026-11-24",  # Guru Nanak Jayanti (Tue)
     "2026-12-25",  # Christmas (Fri)
+    # ── MARKET_CLOCK_20261224 ── 2027: NSE circular NSE/FAOP/78112, 22 Dec 2026
+    "2027-01-26",  # Tue — Republic Day: that week's expiry is Mon 25 Jan
+    "2027-03-10",  # Wed
+    "2027-03-22",  # Mon
+    "2027-03-26",  # Fri
+    "2027-04-14",  # Wed
+    "2027-04-15",  # Thu
+    "2027-04-19",  # Mon
+    "2027-05-17",  # Mon
+    "2027-06-16",  # Wed
+    "2027-10-29",  # Fri — Diwali (the one-hour Muhurat session is not traded, see above)
 })
 
 _TDG_FILE = _tdg_Path.home() / ".scalp-app" / "state" / "nse_holidays.json"
 _tdg_cache = {"mtime": None, "dates": None}
 _tdg_lock = _tdg_threading.Lock()
+_tdg_said = {"mtime": None}      # ── MARKET_CLOCK_20261224 ── a file's problem is logged once per version of the file
+
+
+def _say_holiday_file(mtime, what: str) -> None:
+    """── MARKET_CLOCK_20261224 ── one audit line about nse_holidays.json. Never raises.
+    Written from an empty context: a backtest mutes the log for its own thread, and
+    when it was the first to read a changed file nobody was ever told."""
+    try:
+        if _tdg_said["mtime"] == mtime:
+            return
+        _tdg_said["mtime"] = mtime
+        from contextvars import Context
+        from app.event_bus.audit_logger import write_audit_log
+        Context().run(write_audit_log, f"[CALENDAR][WARN] nse_holidays.json: {what}")
+    except Exception:
+        pass
 
 
 def _load_holiday_dates() -> frozenset:
     """Constant list ∪ optional state-file list. mtime-cached (a mid-day
-    file edit takes effect on the next check). NEVER raises."""
+    file edit takes effect on the next check). NEVER raises.
+    MARKET_CLOCK_20261224: a badly written date is skipped and logged; it no
+    longer drops the good ones."""
     base = None
     try:
         base = frozenset(_tdg_date.fromisoformat(s)
@@ -205,19 +240,35 @@ def _load_holiday_dates() -> frozenset:
         st = _TDG_FILE.stat()
     except OSError:
         return base
+    skipped = []                             # ── MARKET_CLOCK_20261224 ──
     try:
         with _tdg_lock:
             if _tdg_cache["mtime"] == st.st_mtime and                     _tdg_cache["dates"] is not None:
                 return base | _tdg_cache["dates"]
-            raw = _tdg_json.loads(_TDG_FILE.read_text(encoding="utf-8"))
-            extra = frozenset(
-                _tdg_date.fromisoformat(str(s).strip())
-                for s in (raw.get("holidays") or []))
+            raw = _tdg_json.loads(_TDG_FILE.read_text(encoding="utf-8-sig"))   # -sig: Windows may put a BOM in front
+            good = set()
+            for s in (raw.get("holidays") or []):
+                try:
+                    good.add(_tdg_date.fromisoformat(str(s).strip()))
+                except ValueError:
+                    skipped.append(str(s)[:20])
+            extra = frozenset(good)
             _tdg_cache["mtime"] = st.st_mtime
             _tdg_cache["dates"] = extra
-            return base | extra
-    except Exception:
+    except Exception as e:
+        _say_holiday_file(st.st_mtime, f"cannot be read ({type(e).__name__}), so only the built-in holidays count. "
+                                       'It must look like {"holidays": ["2027-01-26"]}')
         return base
+    if skipped:
+        _say_holiday_file(st.st_mtime, f"{len(skipped)} date(s) skipped, not written as YYYY-MM-DD: "
+                                       f"{', '.join(skipped[:10])}. The other {len(extra)} count")
+    return base | extra
+
+
+def holiday_dates() -> frozenset:
+    """── MARKET_CLOCK_20261224 ── every NSE holiday the app goes by, as dates: the
+    built-in list and the ones added in nse_holidays.json. Never raises."""
+    return _load_holiday_dates()
 
 
 def is_nse_holiday(d) -> bool:

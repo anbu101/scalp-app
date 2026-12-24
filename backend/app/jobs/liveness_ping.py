@@ -11,7 +11,8 @@
 # THIS SIDE: POST a small liveness record to the license server every 60 s.
 # THE OTHER SIDE: license_server/liveness_watch.py sends the user's OWN
 # Telegram an alert if the pings stop for > 3 min on a trading day between
-# 09:15 and 15:35 IST, and a recovery note when they resume.
+# 09:15 and 15:50 IST (MARKET_CLOCK_20261224: the 15:45 close + 5 min; was
+# 15:35), and a recovery note when they resume.
 #
 # HARD RULES
 #   * NEVER fails the app. Every path is try/except; transport errors are
@@ -45,20 +46,14 @@ TIMEOUT_S = 5.0
 def _upcoming_holidays(days: int = 90) -> List[str]:
     """ISO dates of NSE holidays within the next `days` — from the app's
     single holiday source. Empty list on any problem (droplet then treats
-    every weekday as trading, which errs toward MORE alerts, never fewer)."""
+    every weekday as trading, which errs toward MORE alerts, never fewer).
+    ── MARKET_CLOCK_20261224 ── (DEF-244) the loaded list, so the dates added
+    in nse_holidays.json travel too (was the built-in constant only)."""
     try:
-        from app.utils.market_hours import NSE_HOLIDAYS_DEFAULT
+        from app.utils.market_hours import holiday_dates
         today = date.today()
         horizon = today + timedelta(days=days)
-        out = []
-        for s in NSE_HOLIDAYS_DEFAULT:
-            try:
-                d = date.fromisoformat(str(s))
-            except Exception:
-                continue
-            if today <= d <= horizon:
-                out.append(d.isoformat())
-        return sorted(out)
+        return sorted(d.isoformat() for d in holiday_dates() if today <= d <= horizon)
     except Exception:
         return []
 

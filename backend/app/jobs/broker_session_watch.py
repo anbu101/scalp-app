@@ -6,7 +6,9 @@
 # with no prices, and TMA/TMA2/VET were waiting silently for a session. With
 # LIVE strategies that is an unmanaged book.
 #
-# This job is the alarm. Trading days only, every 2 min, 08:45–15:30 IST:
+# This job is the alarm. Trading days only, every 2 min, 08:45–15:45 IST
+# (── MARKET_CLOCK_20261224 ── (DEF-251) to the options close; was 15:30, so a
+# session lost in the last 15 minutes of trading said nothing):
 #   * not logged in at/after 08:45 → WARNING  (bell + Telegram)
 #   * still not logged in at 09:10 → CRITICAL (bell + Telegram), naming the
 #     open positions and the LIVE strategies that depend on the session
@@ -46,18 +48,20 @@ except Exception:                                    # standalone tests
     def write_audit_log(msg: str) -> None:
         print(msg)
 
+from app.utils.market_hours import FNO_CLOSE   # ── MARKET_CLOCK_20261224 ──
+
 IST = timezone(timedelta(hours=5, minutes=30))
 WINDOW_START_MIN = 8 * 60 + 45
 NUDGE_MIN = 8 * 60 + 30                  # ── KITE_LOGIN_NUDGE_20261027 ──
 LOGIN_BUTTON_TEXT = "🔑 Log in to Kite"
 ESCALATE_MIN = 9 * 60 + 10
-WINDOW_END_MIN = 15 * 60 + 30
+WINDOW_END_MIN = FNO_CLOSE.hour * 60 + FNO_CLOSE.minute   # ── MARKET_CLOCK_20261224 ── 15:45 (was 15:30)
 
 _STATE: Dict = {}
 
 # ── KITE_STATUS_PORTAL_20261127 ── (TD-112) the latest Kite answer, for the Fleet Monitor card
 # (app/monitor/snapshot.py reads it). Updated every run of this job, so every
-# 2 min from 08:30 to 15:30 on a trading day; empty / stale outside that.
+# 2 min from 08:30 to 15:45 on a trading day; empty / stale outside that.
 LAST: Dict = {}
 
 
@@ -291,6 +295,10 @@ def broker_session_watch_job(manager=None) -> None:
         url = _login_url() if (alerts and not logged_in) else None
         for sev, msg in alerts:
             _emit(sev, msg, login_url=url)
+        # ── MARKET_CLOCK_20261224 ── (DEF-244) carried by this job (it runs on every trading day):
+        # the reminder that the holiday list has run out. Admin machines only; never raises.
+        from app.jobs import calendar_watch
+        calendar_watch.tick(now.date())
     except Exception as e:
         try:
             write_audit_log(f"[BROKER_WATCH][ERROR] {e!r}")

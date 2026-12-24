@@ -645,7 +645,7 @@ function ActionsTab({ d, m, ask }) {
                 onClick={() => run("rollback", `Roll ${m.label} back to the previous version`, "Roll back")}>Roll back to the previous version</button></div>
             <p style={{ ...small, marginBottom: 0 }}>The server downloads the release, checks its signature, installs it beside the running one, restarts
               and checks health; it goes back by itself if the new version does not come up. The version offered is Min App Ver (License
-              Admin). Refused in market hours (Mon–Fri 09:00–15:35 IST) or with a LIVE leg open unless ticked.
+              Admin). {/* ── MARKET_CLOCK_20261224 ── the 15:45 options close + 5 min (was 15:35) */}Refused in market hours (Mon–Fri 09:00–15:50 IST) or with a LIVE leg open unless ticked.
               {u.is_vps ? "" : " This app does not say whether it is a VPS: a desktop app refuses."}</p>
           </>
         )}

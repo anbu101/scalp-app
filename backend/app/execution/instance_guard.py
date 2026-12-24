@@ -199,12 +199,16 @@ def _maybe_page(now: float) -> None:
 
 
 def _in_session(now: float) -> bool:
+    """09:00 to 5 min after the options close, Mon–Fri. ── MARKET_CLOCK_20261224 ── (DEF-251) the close
+    is market_hours.FNO_CLOSE (15:45); was a fixed 15:35, from the 15:30 close."""
     from datetime import datetime, timedelta, timezone
+
+    from app.utils.market_hours import FNO_CLOSE
     t = datetime.fromtimestamp(now, timezone(timedelta(hours=5, minutes=30)))
     if t.weekday() >= 5:
         return False
     m = t.hour * 60 + t.minute
-    return 9 * 60 <= m <= 15 * 60 + 35
+    return 9 * 60 <= m <= FNO_CLOSE.hour * 60 + FNO_CLOSE.minute + 5
 
 
 def start_poll(read_orders) -> None:

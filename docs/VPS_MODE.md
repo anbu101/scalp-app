@@ -322,7 +322,7 @@ From the release after v12.0.78 a VPS is updated by an admin, not by its user:
   amber *Update available · v…* tag that opens its Support → Actions.
 - **Support → Actions → Update the app**: *Update to v… and restart* (only when behind) and *Roll back
   to the previous version*. The app checks again: VPS only, the version is Min App Ver, and it refuses
-  in market hours (Mon–Fri 09:00–15:35 IST) or with a LIVE leg open unless the box is ticked. It answers
+  in market hours (Mon–Fri 09:00–15:50 IST) or with a LIVE leg open unless the box is ticked. It answers
   first, then writes `update-request.json` (`{"action": "rollback"}` for a roll-back) for
   `scalp-updater`, which installs, restarts, checks health and goes back by itself on a failure.
 - **Telegram**: `/update vps`, `/rollback vps`, `/restart vps` (add `force` to override the guards).

@@ -36,7 +36,7 @@
 #             laptop). Refused while a LIVE leg is open unless "confirm": true.
 #   update    # ── REMOTE_UPDATE_20261216 ── (TD-255) VPS only: install the version
 #             the licence server offers (Min App Ver) and restart, through
-#             scalp-updater. Refused in market hours (Mon–Fri 09:00–15:35 IST)
+#             scalp-updater. Refused in market hours (Mon–Fri 09:00–15:50 IST)
 #             or with a LIVE leg open unless "confirm": true. A desktop app
 #             refuses: it updates from its own banner.
 #   rollback  VPS only: back to the version installed before; same guards.
@@ -62,6 +62,7 @@ from typing import Any, Dict, List, Optional
 
 from app.event_bus.audit_logger import write_audit_log
 from app.monitor import outbox
+from app.utils.market_hours import FNO_CLOSE   # ── MARKET_CLOCK_20261224 ──
 
 KINDS = ("logs", "settings", "health", "set", "restart", "kill",   # ── TG_COMMANDS_20261215 ── kill = /exitall
          "update", "rollback")                                  # ── REMOTE_UPDATE_20261216 ── VPS only
@@ -637,7 +638,8 @@ def do_restart(args: Dict[str, Any], by: str) -> Dict[str, Any]:
 
 # ── REMOTE_UPDATE_20261216 ── (TD-255) update / roll back a VPS from the portal or Telegram
 MARKET_OPEN_IST = (9, 0)
-MARKET_CLOSE_IST = (15, 35)
+# ── MARKET_CLOCK_20261224 ── (DEF-251) 5 min after the options close, 15:50 (was 15:35, from the 15:30 close)
+MARKET_CLOSE_IST = divmod(FNO_CLOSE.hour * 60 + FNO_CLOSE.minute + 5, 60)
 
 
 def _market_hours(now: Optional[float] = None) -> bool:
@@ -656,7 +658,8 @@ def _update_guard(args: Dict[str, Any], what: str) -> Optional[int]:
     confirm = args.get("confirm") is True
     n = _open_live_legs()
     if not confirm and _market_hours():
-        raise ValueError(f"refused: market hours (09:00–15:35 IST) — {what} restarts the app and its strategies; "
+        raise ValueError(f"refused: market hours (09:00–{MARKET_CLOSE_IST[0]:02d}:{MARKET_CLOSE_IST[1]:02d} IST) — "   # ── MARKET_CLOCK_20261224 ──
+                         f"{what} restarts the app and its strategies; "
                          "send confirm: true to do it anyway")
     if n and not confirm:
         raise ValueError(f"refused: {n} LIVE leg(s) open on this machine; send confirm: true to {what} anyway")

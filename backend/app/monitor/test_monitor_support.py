@@ -332,11 +332,11 @@ from app.api import vps_update_routes as VU   # noqa: E402
 from app.license import version_check   # noqa: E402
 IST = support._IST
 mh = [support._market_hours(_dt(2026, 12, 16, 10, 0, tzinfo=IST).timestamp()),
-      support._market_hours(_dt(2026, 12, 16, 15, 34, tzinfo=IST).timestamp()),
-      support._market_hours(_dt(2026, 12, 16, 15, 35, tzinfo=IST).timestamp()),
+      support._market_hours(_dt(2026, 12, 16, 15, 49, tzinfo=IST).timestamp()),   # ── MARKET_CLOCK_20261224 ── was 15:34 / 15:35
+      support._market_hours(_dt(2026, 12, 16, 15, 50, tzinfo=IST).timestamp()),
       support._market_hours(_dt(2026, 12, 16, 8, 59, tzinfo=IST).timestamp()),
       support._market_hours(_dt(2026, 12, 19, 10, 0, tzinfo=IST).timestamp())]
-check("TC-SUP-0029 market hours for a remote update = Mon–Fri 09:00–15:35 IST (Wed 10:00 and 15:34 yes; 15:35, 08:59, "
+check("TC-SUP-0029 market hours for a remote update = Mon–Fri 09:00–15:50 IST (Wed 10:00 and 15:49 yes; 15:50, 08:59, "
       "Saturday no)", mh == [True, True, False, False, False], mh)
 
 os.environ.pop("SCALP_SUPERVISED", None)

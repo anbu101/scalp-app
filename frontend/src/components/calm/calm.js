@@ -4,6 +4,7 @@
 // vocabulary: one big number, a quiet chart, a card per strategy. Every colour is a
 // theme variable, so all six themes work; type is the app's UI font with tabular
 // numbers. Kept separate from fleet/dash.js, which the Classic layout still uses.
+import { FNO_END_MIN } from "../../marketSession";   // ── MARKET_CLOCK_20261224 ──
 
 export const SP = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32, xxxl: 40 };
 
@@ -38,8 +39,9 @@ export const T = {
 export const RADIUS = { card: 16, inner: 12, pill: 999 };
 export const tone = (v) => (v > 0 ? C.up : v < 0 ? C.down : C.ink);
 
-/* weekday 09:00–15:35 IST: meters refresh fast, else slowly */
+/* weekday 09:00–15:50 IST: meters refresh fast, else slowly.
+   ── MARKET_CLOCK_20261224 ── (DEF-251) the 15:45 options close + 5 min (was 15:35, from the 15:30 close) */
 export const inSession = (nowMin) => {
   const d = new Date().getDay();
-  return d > 0 && d < 6 && nowMin >= 540 && nowMin <= 935;
+  return d > 0 && d < 6 && nowMin >= 540 && nowMin <= FNO_END_MIN + 5;
 };

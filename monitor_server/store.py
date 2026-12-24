@@ -116,6 +116,9 @@ CREATE TABLE IF NOT EXISTS index_points (
 """
 INDEX_NAMES = ("NIFTY", "BANKNIFTY")   # ── FLEET_WEB_HERO_20261218 ──
 INDEX_OPEN_MIN, INDEX_CLOSE_MIN = 555, 930   # 09:15 … 15:30 IST
+# ── MARKET_CLOCK_20261224 ── (DEF-251) the options market closes 15:45 IST since 7 Dec 2026; the index above stops at
+# 15:30. The droplet has no copy of the backend: this follows FNO_CLOSE in backend/app/utils/market_hours.py (TC-CLOCK-0021).
+NFO_CLOSE_MIN = 15 * 60 + 45
 
 
 def _index_point(v: Any) -> Optional[tuple]:

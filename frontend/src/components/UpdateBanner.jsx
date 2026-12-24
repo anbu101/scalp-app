@@ -12,7 +12,7 @@
 // Safety rules baked in:
 //   - NEVER window.confirm/alert (silently blocked in Tauri webview) —
 //     two-tap arm/confirm instead, auto-disarm after 6s.
-//   - Market-hours guard (Mon–Fri 09:00–15:30 IST, fixed +5:30 offset, no
+//   - Market-hours guard (Mon–Fri 09:00–15:45 IST, fixed +5:30 offset, no
 //     DST): update is soft-blocked — the confirm tap shows a loud warning
 //     but the user can still proceed deliberately. Relaunch never happens
 //     without two explicit taps.
@@ -22,6 +22,7 @@
 import { useEffect, useState, useRef } from "react";
 import { getSystemVersion, getVpsUpdate, installVpsUpdate } from "../api";
 import { colors } from "../tokens";
+import { FNO_END_MIN } from "../marketSession";   // ── MARKET_CLOCK_20261224 ──
 
 const FAST_RETRY_MS = 3000;
 const SLOW_POLL_MS = 30 * 60 * 1000;
@@ -109,7 +110,8 @@ async function stopBackendForUpdate() {
 }
 // >>> UPDATE_CONFIRM_FIX_20261116 END <<<
 
-// Mon–Fri 09:00–15:30 IST (UTC+5:30 fixed, no DST).
+// Mon–Fri 09:00–15:45 IST (UTC+5:30 fixed, no DST).
+// ── MARKET_CLOCK_20261224 ── (DEF-251) to the options close (was 15:30).
 function isMarketHoursIST() {
   const now = new Date();
   const istMs = now.getTime() + (330 + now.getTimezoneOffset()) * 60000;
@@ -117,7 +119,7 @@ function isMarketHoursIST() {
   const day = ist.getDay(); // 0 Sun .. 6 Sat
   if (day === 0 || day === 6) return false;
   const mins = ist.getHours() * 60 + ist.getMinutes();
-  return mins >= 9 * 60 && mins <= 15 * 60 + 30;
+  return mins >= 9 * 60 && mins <= FNO_END_MIN;
 }
 
 export default function UpdateBanner() {

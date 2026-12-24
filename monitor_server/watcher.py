@@ -23,8 +23,9 @@ so a non-admin install with no Telegram is covered (FLEET_SWITCH_LABEL_20261127)
 
 Trading day without a holiday list: today is a trading day once ANY machine
 (switched on or off) has sent a snapshot saying the market is open; that is
-the app's own NSE-calendar answer. Market hours = trading day and 09:15–15:30
-IST. If no machine is running at all, nothing is known and nothing is sent.
+the app's own NSE-calendar answer. Market hours = trading day and 09:15–15:45
+IST (── MARKET_CLOCK_20261224 ── (DEF-251) to the options close; was 15:30).
+If no machine is running at all, nothing is known and nothing is sent.
 
 Every notice is recorded in the `notices` table first, so a restart never sends
 it twice. Never raises; the thread logs and carries on.
@@ -46,7 +47,7 @@ TICK_S = 30
 OFFLINE_S = 180
 BACK_S = 120
 MARKET_FROM = 9 * 60 + 15
-MARKET_TO = 15 * 60 + 30
+MARKET_TO = store.NFO_CLOSE_MIN   # ── MARKET_CLOCK_20261224 ── 15:45 (was 15:30)
 SUMMARY_AT = 15 * 60 + 50
 REMIND_AFTER_S = 600
 REMIND_MAX_AGE_S = 2 * 3600

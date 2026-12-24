@@ -8,7 +8,7 @@
 #
 #   for each record that carries a Telegram target:
 #     if IST now is a weekday, NOT in that record's own holiday list, and
-#        09:15 <= now <= 15:35, and last_seen is > 3 min old, and no alert
+#        09:15 <= now <= 15:50, and last_seen is > 3 min old, and no alert
 #        is outstanding                          → alert the USER's Telegram
 #     if an alert is outstanding and pings resumed → recovery note, clear
 #
@@ -43,7 +43,9 @@ from pathlib import Path
 
 IST = timezone(timedelta(hours=5, minutes=30))
 WINDOW_START = (9, 15)
-WINDOW_END = (15, 35)
+# ── MARKET_CLOCK_20261224 ── (DEF-251) 5 min after the options close, 15:45 since 7 Dec 2026 (was 15:35, from the 15:30
+# close). This server has no copy of the backend: it follows FNO_CLOSE in backend/app/utils/market_hours.py (TC-CLOCK-0021).
+WINDOW_END = (15, 50)
 SILENCE_S = 180
 SCAN_EVERY_S = 30
 

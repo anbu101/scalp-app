@@ -24,7 +24,7 @@ from html import escape
 from typing import Any, Dict, Iterable, List, Optional
 from urllib.parse import urlencode
 
-from store import IST
+from store import IST, NFO_CLOSE_MIN   # ── MARKET_CLOCK_20261224 ──
 import support_labels   # ── SUPPORT_UX2_20261215 ──
 import support_schema   # ── SUPPORT_MIRROR_20261215 ──
 import debug_link       # ── DEBUG_LINK_20261215 ──
@@ -149,7 +149,7 @@ def status(dev: Dict[str, Any], snap: Optional[Dict[str, Any]], now: float) -> t
 def _market_hours(now: float) -> bool:
     d = datetime.fromtimestamp(now, IST)
     m = d.hour * 60 + d.minute
-    return d.weekday() < 5 and 9 * 60 + 15 <= m <= 15 * 60 + 30
+    return d.weekday() < 5 and 9 * 60 + 15 <= m <= NFO_CLOSE_MIN   # ── MARKET_CLOCK_20261224 ── 15:45 (was 15:30)
 
 
 # ── look ─────────────────────────────────────────────────────────────
@@ -531,7 +531,7 @@ def update_tag(ver: Optional[str], minimum: Optional[str], key: str = "") -> str
 
 def kite_chip(b: Optional[Dict[str, Any]], now: float) -> str:
     """── KITE_STATUS_PORTAL_20261127 ── (TD-112) the machine's Kite session from its last snapshot.
-    None = no fresh answer (outside 08:30–15:30, or an app older than v12.0.26)."""
+    None = no fresh answer (outside 08:30–15:45, or an app older than v12.0.26)."""
     if not isinstance(b, dict):
         return ""
     when = f' title="checked {hms(b.get("checked_at"))} IST"'
@@ -1534,7 +1534,7 @@ def _update_box(d, csrf: str, act: str, min_version: Optional[str], is_vps) -> s
     return (f'<div class="box"><h4>UPDATE THE APP <span class="muted">VPS</span></h4><div class="pad"><p>{state}</p>{upd}{back}'
             '<p class="muted small">The server downloads the release, checks its signature, installs it beside the running '
             'one, restarts and checks health; it goes back by itself if the new version does not come up. The version offered '
-            'is Min App Ver (License Admin). Refused in market hours (Mon–Fri 09:00–15:35 IST) or with a LIVE leg open unless '
+            'is Min App Ver (License Admin). Refused in market hours (Mon–Fri 09:00–15:50 IST) or with a LIVE leg open unless '   # ── MARKET_CLOCK_20261224 ── the close + 5 min (was 15:35)
             'ticked.' + ("" if is_vps else " This app does not say whether it is a VPS: a desktop app refuses.")
             + '</p></div></div>')
 

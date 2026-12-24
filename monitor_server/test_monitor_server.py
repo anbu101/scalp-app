@@ -524,7 +524,7 @@ chips = [pages.kite_chip(None, now), pages.kite_chip({"logged_in": True, "trade_
 ingest("KEY-RAVI", "HW-RAVI", snapshot=dict(snap, broker={"logged_in": False, "trade_ready": False, "checked_at": now}))
 kc_page = ad.get("/").text
 check("TC-MONSRV-0058 Kite status on the card: ✓ / trading off / NOT logged in (red), with the check time; nothing "
-      "when the machine sent no fresh answer (older app, outside 08:30–15:30)",
+      "when the machine sent no fresh answer (older app, outside 08:30–15:45)",
       chips[0] == "" and "b-ok" in chips[1] and "Kite ✓" in chips[1] and "Kite: trading off" in chips[2]
       and "b-bad" in chips[3] and "NOT logged in" in chips[3] and "checked" in chips[1]
       and "Kite: NOT logged in" in kc_page, chips)
@@ -587,9 +587,9 @@ dev("WC", "Kumar", True, T(15, 44, day=26))
 no_td = watcher.trading_day(T(11, 0))
 snapw("WB", T(9, 16), True)           # only the switched-OFF machine says "open": still makes it a trading day
 check("TC-MONSRV-0049 trading day = any machine's snapshot said the market is open (holiday-aware, no list); "
-      "market hours 09:15–15:30 IST of such a day",
+      "market hours 09:15–15:45 IST of such a day",   # ── MARKET_CLOCK_20261224 ── to the options close (was 15:30)
       no_td is False and watcher.trading_day(T(11, 0)) and not watcher.market_hours(T(9, 10))
-      and watcher.market_hours(T(11, 0)) and not watcher.market_hours(T(15, 35)), no_td)
+      and watcher.market_hours(T(11, 0)) and watcher.market_hours(T(15, 35)) and not watcher.market_hours(T(15, 46)), no_td)
 dev("WA", "Ravi", True, T(10, 56))
 m1 = watcher.check_offline(T(11, 0))
 m2 = watcher.check_offline(T(11, 1))
@@ -603,8 +603,23 @@ b2 = watcher.check_offline(T(11, 6))
 check("TC-MONSRV-0051 back online: one '✅ BACK ONLINE' when it checks in again, then nothing",
       len(b1) == 1 and "BACK ONLINE</b> · Ravi" in b1[0] and b2 == [], (b1, b2))
 dev("WA", "Ravi", True, T(15, 40))
-check("TC-MONSRV-0052 no offline alerts outside market hours (after 15:30, before 09:15)",
+check("TC-MONSRV-0052 no offline alerts outside market hours (after 15:45, before 09:15)",
       watcher.check_offline(T(16, 0)) == [] and watcher.check_offline(T(9, 0)) == [])
+# ── MARKET_CLOCK_20261224 ── (DEF-251) options trade until 15:45: a machine that drops out after 15:30 is still reported
+dev("WA", "Ravi", True, T(15, 32))
+late22 = [x for x in watcher.check_offline(T(15, 40)) if "Ravi" in x]
+dev("WA", "Ravi", True, T(15, 43))
+back22 = [x for x in watcher.check_offline(T(15, 44)) if "Ravi" in x]
+dev("WA", "Ravi", True, T(15, 40))
+none22 = watcher.check_offline(T(15, 46))
+check("TC-CLOCK-0022 a machine silent since 15:32 is reported offline at 15:40 and back at 15:44; from 15:46, after the "
+      "options close, nothing",
+      len(late22) == 1 and "OFFLINE" in late22[0] and "last seen 15:32" in late22[0]
+      and len(back22) == 1 and "BACK ONLINE" in back22[0] and none22 == [], (late22, back22, none22))
+gone23 = {"enabled": 1, "last_seen": T(15, 0)}
+st23 = [pages.status(gone23, {"market_open": 0}, T(15, 40)), pages.status(gone23, {"market_open": 0}, T(15, 46))]
+check("TC-CLOCK-0023 the portal shows a machine that has gone quiet in red until 15:45, then in grey",
+      st23 == [("bad", "Offline"), ("idle", "Offline")], st23)
 snapw("WA", T(15, 45), False, {"net": 5796, "gross": 6240, "realised": -12542, "unrealised": 18782, "charges": 443.6,
                                 "closed_trades": 5, "open_legs": 8},
       [{"id": "IC_V2", "codename": "Icarus", "state": "OPEN", "realised": -2779, "closed_trades": 1, "open_legs": 4, "net": 5367},

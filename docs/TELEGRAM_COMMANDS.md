@@ -49,7 +49,7 @@ asked. The bot posts the machine's answer. After an exit-all it also posts when 
 reports 0 open legs, or warns after 3 minutes if it still has some.
 
 `/update`, `/rollback` and `/restart` ask the same way. `/update` and `/rollback` are refused in market
-hours (Mon–Fri 09:00–15:35 IST) or with a LIVE leg open, and `/restart` with a LIVE leg open; add
+hours (Mon–Fri 09:00–15:50 IST) or with a LIVE leg open, and `/restart` with a LIVE leg open; add
 `force` (`/update vps force`) to do it anyway. A desktop app refuses `/update` and `/rollback`: it
 updates from its own banner. After `/update` the bot waits up to 20 minutes for the machine to report
 the new version. They need the app release after v12.0.78 on the machine.
