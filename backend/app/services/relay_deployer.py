@@ -65,6 +65,9 @@ RELAY_SERVICE_SOURCE = """
 
 import http.server
 import socketserver
+import socket
+import io
+import collections
 import json
 import hmac
 import os
@@ -110,6 +113,71 @@ logging.basicConfig(
 )
 log = logging.getLogger("relay")
 
+# ── RELAY_SLOTS_20261224 ── (DEF-253) An order slot is for a complete request
+# with the right secret, and it is taken right before the broker is called.
+#   * a request must be complete within _READ_S and _MAX_BODY;
+#   * connections that have not shown the secret are counted apart: over
+#     _MAX_WAITING the oldest of them is dropped, a new one always gets in;
+#   * no order slot free within _SLOT_WAIT_S: 429.
+# All of this happens BEFORE anything is sent to the broker, and is answered
+# with a 4xx, which the app reads as "not sent, use the next relay". Once the
+# broker is called nothing here cuts the request: a lost answer stays "unclear"
+# to the app, which then looks the order up before it sends it again.
+RELAY_VERSION   = 2           # in /health; a relay that does not send it is older
+_READ_S         = 5.0         # the whole request, from connect to last byte
+_WRITE_S        = 10.0
+_MAX_BODY       = 64 * 1024   # a real order is under 5 KB
+_MAX_WAITING    = 100
+_MAX_CONCURRENT = 20          # broker calls at the same time
+_SLOT_WAIT_S    = 1.0
+
+_sema = _threading.BoundedSemaphore(_MAX_CONCURRENT)
+_waiting = collections.OrderedDict()     # connections that have not shown the secret, oldest first
+_waiting_lock = _threading.Lock()
+
+
+def _enter(sock):
+    with _waiting_lock:
+        if len(_waiting) >= _MAX_WAITING:
+            oldest, _ = _waiting.popitem(last=False)
+            try:
+                # stops the reading only: its thread sees the end of the request,
+                # answers if there was one, and closes
+                oldest.shutdown(socket.SHUT_RD)
+            except OSError:
+                pass
+        _waiting[sock] = True
+
+
+def _leave(sock):
+    # shown the secret, or closed: it can no longer be dropped to make room
+    with _waiting_lock:
+        _waiting.pop(sock, None)
+
+
+class _RequestReader(io.RawIOBase):
+    # Reads the request with one deadline for all of it, not one per byte.
+    def __init__(self, sock):
+        self._sock = sock
+        self._end  = time.monotonic() + _READ_S
+        self._left = 2 * _MAX_BODY                   # request line and headers + body
+
+    def readable(self):
+        return True
+
+    def readinto(self, buf):
+        wait = self._end - time.monotonic()
+        if wait <= 0 or self._left <= 0:
+            raise socket.timeout("request not complete in time")
+        self._sock.settimeout(wait)
+        n = self._sock.recv_into(memoryview(buf)[:self._left])
+        self._left -= n
+        return n
+
+
+class _TooBig(ValueError):
+    pass
+
 
 def _verify(headers):
     auth = headers.get("Authorization", "")
@@ -126,10 +194,16 @@ def _kite(api_key, access_token):
 
 class Handler(http.server.BaseHTTPRequestHandler):
 
+    def setup(self):                                 # ── RELAY_SLOTS_20261224 ──
+        super().setup()
+        self.rfile.close()
+        self.rfile = io.BufferedReader(_RequestReader(self.connection))
+
     def log_message(self, fmt, *args):
         pass
 
     def _json(self, code, data):
+        self.connection.settimeout(_WRITE_S)         # ── RELAY_SLOTS_20261224 ──
         body = json.dumps(data).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
@@ -137,8 +211,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    # ── RELAY_SLOTS_20261224 BEGIN ──
+    def _refuse(self, code, data):
+        # Answer, then let the rest of the request run out: closing on unread
+        # bytes resets the connection, and the app could lose this answer.
+        self._json(code, data)
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            while self.rfile.read1(4096):
+                pass
+        except Exception:
+            pass
+
+    def _authenticated(self):
+        if not _verify(self.headers):
+            self._refuse(403, {"error": "forbidden"})
+            return False
+        _leave(self.connection)
+        return True
+
+    def _take_slot(self):
+        if _sema.acquire(timeout=_SLOT_WAIT_S):
+            return True
+        log.warning("[BUSY] %s refused, nothing was sent", self.path.split("?", 1)[0])
+        self._json(429, {"error": "server_busy"})
+        return False
+    # ── RELAY_SLOTS_20261224 END ──
+
     def _body(self):
         n = int(self.headers.get("Content-Length", 0))
+        if n > _MAX_BODY:                            # ── RELAY_SLOTS_20261224 ──
+            raise _TooBig("body too large")
         return json.loads(self.rfile.read(n)) if n else {}
 
     def do_GET(self):
@@ -147,18 +250,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "status": "ok",
                 "relay": "scalp-terminal",
                 "ts": int(time.time()),
+                "version": RELAY_VERSION,            # ── RELAY_SLOTS_20261224 ──
             })
         else:
             self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        if not _verify(self.headers):
-            self._json(403, {"error": "forbidden"})
+        if not self._authenticated():                # ── RELAY_SLOTS_20261224 ──
             return
         try:
             body = self._body()
         except Exception as e:
-            self._json(400, {"error": f"bad request: {e}"})
+            code = 408 if isinstance(e, socket.timeout) else 413 if isinstance(e, _TooBig) else 400
+            self._refuse(code, {"error": f"bad request: {e}"})
             return
 
         api_key      = body.get("api_key", "")
@@ -167,6 +271,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json(400, {"error": "missing credentials"})
             return
 
+        if not self._take_slot():                    # ── RELAY_SLOTS_20261224 ──
+            return
+        try:
+            self._forward(api_key, access_token, body)
+        finally:
+            _sema.release()
+
+    def _forward(self, api_key, access_token, body):
         k    = _kite(api_key, access_token)
         path = self.path
 
@@ -281,11 +393,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json(500, {"error": str(e)})
 
     def do_DELETE(self):
-        if not _verify(self.headers):
-            self._json(403, {"error": "forbidden"})
+        if not self._authenticated():                # ── RELAY_SLOTS_20261224 ──
             return
         if not self.path.startswith("/relay/gtt/"):
             self._json(404, {"error": "not found"})
+            return
+        if not self._take_slot():                    # ── RELAY_SLOTS_20261224 ──
             return
         try:
             raw = self.path.split("?", 1)
@@ -302,39 +415,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json(422, {"error": str(e), "kite_exception": name})
             else:
                 self._json(500, {"error": str(e)})
-
-
-from threading import BoundedSemaphore
-
-_MAX_CONCURRENT = 10
-_sema = BoundedSemaphore(_MAX_CONCURRENT)
+        finally:
+            _sema.release()                          # ── RELAY_SLOTS_20261224 ──
 
 
 class ThreadingRelay(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads      = True
     allow_reuse_address = True
+    request_queue_size  = 128        # ── RELAY_SLOTS_20261224 ── was 5: room for a burst of orders
 
-    def process_request_thread(self, request, client_address):
-        acquired = _sema.acquire(blocking=False)
-        if not acquired:
-            try:
-                response = (
-                    b"HTTP/1.1 503 Service Unavailable\\r\\n"
-                    b"Content-Type: application/json\\r\\n"
-                    b"Content-Length: 23\\r\\n"
-                    b"Connection: close\\r\\n"
-                    b"\\r\\n"
-                    b"{\\"error\\":\\"server_busy\\"}"
-                )
-                request.sendall(response)
-            except Exception:
-                pass
-            request.close()
-            return
-        try:
-            super().process_request_thread(request, client_address)
-        finally:
-            _sema.release()
+    # ── RELAY_SLOTS_20261224 ── every connection starts on the waiting list and
+    # leaves it when it shows the secret or closes
+    def process_request(self, request, client_address):
+        _enter(request)
+        super().process_request(request, client_address)
+
+    def shutdown_request(self, request):
+        _leave(request)
+        super().shutdown_request(request)
 
 
 def _keepwarm():
