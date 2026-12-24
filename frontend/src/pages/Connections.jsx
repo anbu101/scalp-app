@@ -18,6 +18,7 @@ import { useEntitlements } from "../hooks/useEntitlements";
 import { stratName } from "../strategies/displayNames";   // ── UI_MASK ──
 import { getApiBase } from "../api/base";
 import AngelAccountCard from "../components/AngelAccountCard"; // ACC2
+import BackupCard from "../components/BackupCard";   // ── BACKUPS_20261224 ── (TD-344)
 import RestartAppButton from "../components/RestartAppButton";   // ── APP_RESTART_20261028 ──
 import RemoteSupportSwitch from "../components/RemoteSupportSwitch";   // ── SUPPORT_DOOR_20261214 ──
 import WifiControlSwitch from "../components/WifiControlSwitch";       // ── LOCAL_API_GUARD_20261224 ──
@@ -1134,6 +1135,8 @@ export default function Connections() {
 
             {/* RELAY SECTION */}
             <RelayPanel />
+
+            <BackupCard />   {/* ── BACKUPS_20261224 ── (TD-344) every user; nothing on a VPS */}
 
             {/* DHAN — data-only, backfill. Admin-gated like the rest of this page. */}
             {isAdminUi && (

@@ -311,6 +311,7 @@ const ALERT_TITLE = {
   DISK_LOW:      "Storage running low",
   DISK_CRITICAL: "Storage critically low",
   DISK_OK:       "Storage recovered",
+  BACKUP_PROBLEM: "Backup needs a look",   // ── BACKUPS_20261224 ── (data_backup.py)
 };
 function alertTitle(code) { return ALERT_TITLE[code] || "Alert"; }
 

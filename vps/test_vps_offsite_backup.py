@@ -65,6 +65,15 @@ FILES = {
     "telegram_chat_history.json": "[]", "logs/2026-12-08.log": "log", "tma2_capture/c.json": "{}",
     "vet_capture/v.json": "{}", "patch_backups/p.tar": "p", "vps/update.log": "u",
     "newthing/secret.json": "{}", "backtest/recorder/NIFTY.db": None,
+    # ── BACKUPS_20261224 ── (DEF-255) login files that sit INSIDE an allowed folder
+    "state/dhan_creds.json": '{"client_id": "1", "access_token": "DHAN-TOKEN"}',
+    "state/fleet_view_session.json": '{"token": "PORTAL-TOKEN"}', "state/ai_settings.json": '{"base_url": "x"}',
+    "state/old/zerodha/credentials.json": '{"api_secret": "SECRET"}', "config/telegram_config.json": '{"bot_token": "T"}',
+    "exports/relay_config copy.json": '{"ssh_key": "SECRET"}', "state/tmpab12.tmp": '{"access_token": "DHAN-TOKEN"}',
+    # strategy state whose names only look like a login: these must go along
+    "state/TSG_V2_session.json": "{}", "state/futures_token_registry.json": "{}",
+    # a desktop's own backups, when its folder was moved to this server
+    "backups/scalp-backup-2026-12-23.tar.gz": "x" * 10, "server_backups/server-1/licenses.db": "x",
 }
 for name, body in FILES.items():
     p = APP / name
@@ -140,7 +149,8 @@ def status():
 rc = B.main(["run"])
 names = stored_names()
 want = {".scalp-app/" + n for n in ("data/app.db", "strategies/VET_V1.json", "state/PE_1.json",
-                                    "state/monitor_outbox.db", "config/tvx_v1.json", "recon/recon.db",
+                                    "state/monitor_outbox.db", "recon/recon.db",
+                                    "state/TSG_V2_session.json", "state/futures_token_registry.json",   # BACKUPS_20261224
                                     "slippage/slippage.db", "license/license_key.txt", "license/token.jwt",
                                     "trade_intents/i.json", "exports/e.csv", "app_settings.json",
                                     "global_config.json", "strategy_config.json", "VERSION", "scalp.db")}
@@ -156,6 +166,23 @@ check("TC-VPS-0036 the droplet copy holds only the allow-list (trades database, 
       "an unknown new folder",
       rc == 0 and set(names) == want and b"SECRET" not in blob and b"TOKEN" not in blob
       and b'"bot_token"' not in blob, sorted(set(names) ^ want))
+
+# ── BACKUPS_20261224 ── (DEF-255) TC-BKUP-0001 / 0002 ────────────────
+nested = [n for n in FILES if n.startswith(("state/dhan", "state/fleet", "state/ai_", "state/old/", "config/tele",
+                                            "config/tvx", "exports/relay", "state/tmpab12"))]
+check("TC-BKUP-0001 a login file inside an allowed folder (Dhan token, Fleet Monitor session, AI settings, the old TV "
+      "Alerts token, a copied Kite, relay or Telegram file, a half-written temp file) stays on the VPS; the strategies' "
+      "own session files and the token list still go along",
+      len(nested) == 8 and not [n for n in nested if ".scalp-app/" + n in names]
+      and {".scalp-app/state/TSG_V2_session.json", ".scalp-app/state/futures_token_registry.json"} <= set(names),
+      [n for n in nested if ".scalp-app/" + n in names])
+with tarfile.open(B.archives()[0]) as t:
+    local = {m.name for m in t if m.isfile()}
+check("TC-BKUP-0002 the VPS's own local backup still holds everything needed on that server (Kite login, Dhan login), "
+      "but not a desktop's backup folders that came along when its data was moved there",
+      {".scalp-app/zerodha/credentials.json", ".scalp-app/state/dhan_creds.json"} <= local
+      and not [n for n in local if "/backups/" in n or "/server_backups/" in n],
+      [n for n in local if "/backups/" in n or "/server_backups/" in n])
 
 # ── 0037 who it says it is ───────────────────────────────────────────
 hdr = CALLS[-1][1] if CALLS else {}

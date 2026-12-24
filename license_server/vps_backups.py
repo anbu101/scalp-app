@@ -11,6 +11,11 @@
 # credentials (Zerodha / Angel One keys and tokens, relay config, Telegram bot
 # config): the VPS leaves them out, and this side refuses an archive that has them.
 #
+# ── BACKUPS_20261224 ── (DEF-255) login files INSIDE an allowed folder (state/dhan_creds.json,
+# state/fleet_view_session.json, ...; SECRET-LIST below, any depth). A VPS on a version from before this fix still
+# sends one when it has it. Refusing the archive would stop that machine's backups, so the login files are taken
+# out before anything is stored, the rest is kept, and the admin gets one Telegram message with the file names.
+#
 # Kept per licence: latest.tar.gz (the newest) and weekly.tar.gz (a copy of the
 # latest taken when the weekly one is 7 days old, so it is 7–14 days old; a hard
 # link, so it costs no space until the next upload). About 10 users × 2 copies
@@ -26,6 +31,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import re
@@ -45,6 +51,28 @@ OVERDUE_S = 36 * 3600
 SCAN_EVERY_S = 600
 # broker credentials and similar: never stored here (top-level names under .scalp-app/)
 FORBIDDEN = {"zerodha", "angelone", "relay_config.json", "telegram_config.json"}
+# ── BACKUPS_20261224 ── (DEF-255) the one list is backend/app/utils/secret_files.py; the droplet has no copy of the
+# app, so this file carries one (held to it by app/utils/test_secret_files.py).
+# >>> SECRET-LIST
+SECRET_DIRS = ("zerodha", "angelone")
+SECRET_STEMS = ("relay_config", "telegram_config", "dhan_creds", "ai_settings", "fleet_view_session", "tvx_v1",
+                "zerodha_token", "zerodha_auth", "credentials", "access_token")
+SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+
+
+def secret_part(name: str) -> str:
+    """The part of a path that makes it a secret file ('' when none does). Any depth, any upper / lower case;
+    a copy of the file counts too (relay_config.json.bak-1, "telegram_config copy.json", .dhan_creds.json.x1)."""
+    parts = [p for p in str(name).replace("\\", "/").split("/") if p not in ("", ".")]
+    for p in parts:
+        if any(p.lower() == d or p.lower().startswith(d + ".") for d in SECRET_DIRS):
+            return p
+    leaf = parts[-1].lower().lstrip(".") if parts else ""
+    if leaf.startswith(SECRET_STEMS) or leaf.endswith(SECRET_SUFFIXES):
+        return parts[-1]
+    return ""
+# <<< SECRET-LIST
+# ── BACKUPS_20261224 END ──
 SLOT_RE = re.compile(r"^[0-9a-f]{16}$")
 
 _lock = threading.Lock()
@@ -103,9 +131,10 @@ def incoming_file():
     return Path(tmp), os.fdopen(fd, "wb")
 
 
-def validate_archive(path: Path) -> int:
+def validate_archive(path: Path, logins: list | None = None) -> int:
     """A gzip tar of .scalp-app/ only: plain files and folders, no links, no
-    paths outside, none of the credential files. Returns the file count."""
+    paths outside, none of the credential files. Returns the file count.
+    ── BACKUPS_20261224 ── login files inside allowed folders are added to `logins` (paths under .scalp-app/)."""
     n = 0
     try:
         with tarfile.open(path, "r:gz") as t:
@@ -117,6 +146,8 @@ def validate_archive(path: Path) -> int:
                     raise Refused(400, f"links or devices are not allowed: {m.name[:120]}")
                 if len(parts) > 1 and parts[1] in FORBIDDEN:
                     raise Refused(400, f"broker credentials are not accepted here: {parts[1]}")
+                if logins is not None and m.isfile() and secret_part(m.name):   # ── BACKUPS_20261224 ── (DEF-255)
+                    logins.append("/".join(parts[1:]))
                 n += m.isfile()
     except Refused:
         raise
@@ -127,13 +158,39 @@ def validate_archive(path: Path) -> int:
     return n
 
 
+# ── BACKUPS_20261224 ── (DEF-255)
+def without_login_files(path: Path) -> int:
+    """Rewrite an uploaded archive without its login files. Returns the file count that is left."""
+    d = path.parent
+    fd, tmp = tempfile.mkstemp(prefix="up-", suffix=".tar.gz", dir=str(d))
+    n = 0
+    try:
+        with os.fdopen(fd, "wb") as o, tarfile.open(path, "r:gz") as src, tarfile.open(
+                fileobj=o, mode="w:gz", compresslevel=6) as dst:   # 6: five times faster than the default 9, 2% bigger;
+            for m in src:                                          # the VPS waits at most 10 minutes for the answer
+                if secret_part(m.name):
+                    continue
+                dst.addfile(m, src.extractfile(m) if m.isfile() else None)
+                n += m.isfile()
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+    return n
+# ── BACKUPS_20261224 END ──
+
+
 def store(key: str, machine_id: str, label: str, upload: Path, now: float | None = None,
           send=None) -> dict:
     """Validate `upload` and keep it as the licence's latest (and weekly when
     due). Removes `upload` on refusal. Returns the summary for the VPS."""
     now = time.time() if now is None else now
     try:
-        files = validate_archive(upload)
+        removed: list = []                                # ── BACKUPS_20261224 ── (DEF-255)
+        files = validate_archive(upload, removed)
+        if removed:
+            files = without_login_files(upload)
+            if files == 0:
+                raise Refused(400, "the backup held only login files, which are not accepted here")
     except Refused:
         upload.unlink(missing_ok=True)
         raise
@@ -157,10 +214,20 @@ def store(key: str, machine_id: str, label: str, upload: Path, now: float | None
             os.replace(tmp, weekly)
             meta.update(weekly_at=now, weekly_size=size)
         was_alerted = meta.pop("alerted_at", None)
+        tell = bool(removed) and not meta.get("removed")   # ── BACKUPS_20261224 ── once, until a clean backup comes in
+        meta["removed"] = removed
         _write_meta(slot, meta)
     if was_alerted and send:
         send(f"✅ <b>VPS backup resumed</b>\n{meta['label'] or slot}: received {size >> 20} MB")
-    return {"ok": True, "stored": size, "files": files, "weekly_at": meta["weekly_at"]}
+    if tell and send:                                      # ── BACKUPS_20261224 ── (DEF-255)
+        send(f"⚠️ <b>Login file in a VPS backup</b>\n{meta['label'] or slot}: tonight's backup came with "
+             f"{html.escape(', '.join(removed[:6]))[:400]}{' and more' if len(removed) > 6 else ''}. "
+             f"It was taken out before the backup was stored; the rest is kept as usual.\n"
+             f"Update that server: newer versions do not send it.")
+    out = {"ok": True, "stored": size, "files": files, "weekly_at": meta["weekly_at"]}
+    if removed:
+        out["removed"] = removed
+    return out
 
 
 def snapshot(now: float | None = None) -> dict:
@@ -177,7 +244,8 @@ def snapshot(now: float | None = None) -> dict:
             rows.append({"id": d.name, "label": m.get("label", ""), "machine": (m.get("machine_id") or "")[:10],
                          "latest_at": m.get("latest_at"), "latest_size": m.get("latest_size"),
                          "weekly_at": m.get("weekly_at"), "weekly_size": m.get("weekly_size"),
-                         "hours_since": round(age / 3600, 1), "overdue": age > OVERDUE_S})
+                         "hours_since": round(age / 3600, 1), "overdue": age > OVERDUE_S,
+                         "removed": m.get("removed") or []})   # ── BACKUPS_20261224 ── login files taken out
     used = sum(f.stat().st_size for f in STORE.rglob("*.tar.gz")) if STORE.is_dir() else 0
     return {"backups": rows, "used_bytes": used, "free_bytes": free_bytes()}
 

@@ -104,6 +104,12 @@ def members(body: bytes) -> list:
         return sorted(m.name for m in t if m.isfile())
 
 
+# ── BACKUPS_20261224 ── (DEF-255) TC-BKUP-0007
+check("TC-BKUP-0007 the read-only mirror never carries a login file either, also from a backup stored before the fix "
+      "(a copied Kite or relay file under data/ or exports/); ordinary files still pass",
+      not VM.allowed(".scalp-app/data/zerodha/credentials.json") and not VM.allowed(".scalp-app/exports/relay_config.json.bak-1")
+      and VM.allowed(".scalp-app/data/app.db") and VM.allowed(".scalp-app/exports/trust_config.json"))
+
 # ── 0053 consent is off by default ────────────────────────────────────
 r = c.get("/mirror/list", headers=me())
 p = c.get("/mirror/latest", params={"id": SLOT}, headers=me())

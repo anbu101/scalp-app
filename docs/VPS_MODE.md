@@ -407,7 +407,11 @@ From the release after v12.0.78 a VPS is updated by an admin, not by its user:
   `slippage/`, `license/`, `trade_intents/`, `exports/`, `app_settings.json`, `global_config.json`,
   `strategy_config.json`, `VERSION`, top-level `*.db`. **Never broker credentials** (`zerodha/`,
   `angelone/`, `relay_config.json`, `telegram_config.json`); the droplet also refuses an archive
-  that has them. No logs, captures or `.bak` copies. After a restore from the droplet the user
+  that has them. **Login files inside an allowed folder** (`state/dhan_creds.json`,
+  `state/fleet_view_session.json`, `config/tvx_v1.json`, any copied Kite, relay or Telegram file, at any depth) are
+  left out too since BACKUPS_20261224 (DEF-255); the list is `backend/app/utils/secret_files.py`, and both sides carry
+  the same copy. When a VPS on an older version still sends one, the droplet takes the file out, keeps the rest of the
+  backup and sends the admin one Telegram message naming the files. No logs, captures or `.bak` copies. After a restore from the droplet the user
   enters their Kite API key and secret again and logs in.
 - **Size:** the pilot 2.5 MB; a desktop with 7 weeks of history about 140 MB; plan on up to
   250 MB per copy within a year.
@@ -434,8 +438,8 @@ From the release after v12.0.78 a VPS is updated by an admin, not by its user:
 - **Deploy order:** licence server (`deploy-license-server.command`) and the Caddyfile
   (`monitor_server/deploy-monitor.command`) before a VPS runs a release that uploads; until then
   the upload fails (recorded) and the local backups carry on.
-- Tests `license_server/test_vps_backups.py` (TC-VBK-0001…0010), `vps/test_vps_offsite_backup.py`
-  (TC-VPS-0036…0041).
+- Tests `license_server/test_vps_backups.py` (TC-VBK-0001…0010, TC-BKUP-0003…0006), `vps/test_vps_offsite_backup.py`
+  (TC-VPS-0036…0041, TC-BKUP-0001…0002), `backend/app/utils/test_secret_files.py` (TC-BKUP-0010…0014).
 
 ### 10e. Read-only mirror for backtest trust (TRUST_MIRROR_20261217, TD-276)
 

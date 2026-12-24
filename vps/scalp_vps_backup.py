@@ -2,6 +2,7 @@
 # vps/scalp_vps_backup.py — ── VPS_PIN_BACKUP_20261208 ── (TD-174)
 #                           ── VPS_OFFSITE_BACKUP_20261208 ── (TD-175) slim copy uploaded to the licence droplet
 #                           ── VPS_LOG_UPLOAD_20261215 ── (TD-234) day logs sent to the licence droplet
+#                           ── BACKUPS_20261224 ── (DEF-255) the slim copy leaves login files out at any depth
 """
 Nightly backup of the app's data on a VPS (scalp-backup.timer, 16:30 IST, after
 the market closes; a missed run catches up at boot).
@@ -18,8 +19,9 @@ Off-server copy (VPS_OFFSITE_BACKUP_20261208): after each run a SLIM copy goes
 to the licence droplet (POST /backup/upload, HTTPS, the licence key and this
 machine's id). Slim = an allow-list (OFFSITE_DIRS / OFFSITE_FILES): trades,
 positions, strategy and app settings, the licence. Never broker credentials
-(zerodha/, angelone/, relay_config.json, telegram_config.json), logs, captures
-or instrument history. The droplet keeps the latest and a weekly copy per
+(zerodha/, angelone/, relay_config.json, telegram_config.json, and the login
+files inside allowed folders: SECRET-LIST below), logs, captures or instrument
+history. The droplet keeps the latest and a weekly copy per
 licence. An upload that fails leaves the local backup in place and is recorded
 in backup-status.json ("offsite"); the droplet alerts the admin after 36 h
 without one. SCALP_BACKUP_OFFSITE=0 turns it off.
@@ -61,7 +63,8 @@ from pathlib import Path
 
 FENCE = "VPS_PIN_BACKUP_20261208"
 KEEP = int(os.environ.get("SCALP_BACKUP_KEEP", "14"))
-EXCLUDE_TOP = {"backtest"}                       # recordings; rebuilt from the market
+# recordings; rebuilt from the market. ── BACKUPS_20261224 ── and a desktop's own backups, when its folder was moved here
+EXCLUDE_TOP = {"backtest", "backups", "server_backups"}
 SKIP_SUFFIXES = ("-wal", "-shm", "-journal")     # covered by SQLite's backup
 SQLITE_MAGIC = b"SQLite format 3\x00"
 PREFIX = "scalp-data-"
@@ -71,6 +74,28 @@ OFFSITE_URL = os.environ.get("SCALP_BACKUP_SERVER", "https://139-59-8-202.sslip.
 OFFSITE_DIRS = {"data", "state", "strategies", "config", "recon", "slippage", "license", "trade_intents", "exports"}
 OFFSITE_FILES = {"app_settings.json", "global_config.json", "strategy_config.json", "VERSION"}
 NEVER_OFFSITE = {"zerodha", "angelone", "relay_config.json", "telegram_config.json"}
+# ── BACKUPS_20261224 ── (DEF-255) login files at any depth. The one list is backend/app/utils/secret_files.py; this
+# script runs without the app, so it carries a copy (held to it by app/utils/test_secret_files.py).
+# >>> SECRET-LIST
+SECRET_DIRS = ("zerodha", "angelone")
+SECRET_STEMS = ("relay_config", "telegram_config", "dhan_creds", "ai_settings", "fleet_view_session", "tvx_v1",
+                "zerodha_token", "zerodha_auth", "credentials", "access_token")
+SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+
+
+def secret_part(name: str) -> str:
+    """The part of a path that makes it a secret file ('' when none does). Any depth, any upper / lower case;
+    a copy of the file counts too (relay_config.json.bak-1, "telegram_config copy.json", .dhan_creds.json.x1)."""
+    parts = [p for p in str(name).replace("\\", "/").split("/") if p not in ("", ".")]
+    for p in parts:
+        if any(p.lower() == d or p.lower().startswith(d + ".") for d in SECRET_DIRS):
+            return p
+    leaf = parts[-1].lower().lstrip(".") if parts else ""
+    if leaf.startswith(SECRET_STEMS) or leaf.endswith(SECRET_SUFFIXES):
+        return parts[-1]
+    return ""
+# <<< SECRET-LIST
+# ── BACKUPS_20261224 END ──
 OFFSITE_TRIES = 3
 OFFSITE_RETRY_S = float(os.environ.get("SCALP_BACKUP_RETRY_S", "60"))
 
@@ -243,6 +268,8 @@ def keep_offsite(name: str) -> bool:
         return True
     top, leaf = parts[1], parts[-1]
     if top in NEVER_OFFSITE:
+        return False
+    if secret_part("/".join(parts[1:])) or leaf.endswith(".tmp"):   # ── BACKUPS_20261224 ── (DEF-255) .tmp: half-written
         return False
     if ".bak" in leaf or leaf.endswith(".backup"):
         return False

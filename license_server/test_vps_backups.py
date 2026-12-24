@@ -5,7 +5,7 @@
 # refuses broker credentials, and alerts the admin after 36 h without one.
 # Hermetic: temp DB and data dir, a real uvicorn on 127.0.0.1, Telegram stubbed.
 #   python3 license_server/test_vps_backups.py      (from the repo root)
-import io, json, os, socket, sqlite3, sys, tarfile, tempfile, threading, time
+import io, json, os, shutil, socket, sqlite3, sys, tarfile, tempfile, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -132,6 +132,56 @@ check("TC-VBK-0004 an archive holding broker credentials (zerodha/, angelone/, r
       "telegram_config.json) is refused (400) and not kept, not even half-written",
       creds == [400] * 4 and (d / "latest.tar.gz").read_bytes() == GOOD
       and not list((VB.STORE / ".incoming").glob("up-*")), creds)
+
+# ── BACKUPS_20261224 ── (DEF-255) TC-BKUP-0003…0006: a login file INSIDE an allowed folder. A VPS on an older
+# version still sends one when it has it; refusing the archive would stop its backups, so the file is taken out,
+# the rest is kept, and the admin is told.
+KO = licence("5" * 64, "Old VPS")
+do = slot_dir(KO)
+
+
+def members(path):
+    with tarfile.open(path) as t:
+        return {m.name: t.extractfile(m).read() for m in t if m.isfile()}
+
+
+SENT.clear()
+clean = archive({"data/app.db": "db", "state/TSG_V2_session.json": "{}", "state/futures_token_registry.json": "{}",
+                 "license/license_key.txt": "K", "license/token.jwt": "j", "exports/picks/2026-12-23.jsonl": "{}"})
+r = up(KO, "5" * 64, clean)
+check("TC-BKUP-0003 an older VPS whose backup holds no login file is stored exactly as sent (the licence and the "
+      "strategies' session files included), with no alert",
+      r.status_code == 200 and (do / "latest.tar.gz").read_bytes() == clean and not SENT and "removed" not in r.json(),
+      (r.status_code, r.text, SENT))
+DIRTY = {"data/app.db": "db-of-tonight", "state/PE_1.json": "{}", "state/fleet_view_session.json": "PORTAL-TOKEN",
+         "state/dhan_creds.json": "DHAN-TOKEN", "config/tvx_v1.json": "READ-TOKEN", "config/telegram_config.json": "BOT",
+         "state/x/Zerodha/credentials.json": "KITE", "exports/relay_config.json.bak-1": "SSH"}
+r = up(KO, "5" * 64, archive(DIRTY))
+kept = members(do / "latest.tar.gz")
+left = [p for p in do.rglob("*") if p.is_file() and p.name not in ("latest.tar.gz", "weekly.tar.gz", "meta.json")]
+check("TC-BKUP-0004 an older VPS whose backup does hold login files inside allowed folders: its backup is kept "
+      "(200, tonight's trades), every login file is taken out first, at any depth and in any case",
+      r.status_code == 200 and set(kept) == {".scalp-app/data/app.db", ".scalp-app/state/PE_1.json"}
+      and kept[".scalp-app/data/app.db"] == b"db-of-tonight" and r.json().get("files") == 2 and not left
+      and oct((do / "latest.tar.gz").stat().st_mode & 0o777) == "0o600"
+      and not list((VB.STORE / ".incoming").glob("up-*")), (r.status_code, r.text, sorted(kept), left))
+n1 = len(SENT)
+up(KO, "5" * 64, archive(DIRTY))
+n2 = len(SENT)
+lst_removed = [b for b in VB.snapshot()["backups"] if b["id"] == VB.slot_of(KO)][0].get("removed")
+up(KO, "5" * 64, clean)
+after_clean = [b for b in VB.snapshot()["backups"] if b["id"] == VB.slot_of(KO)][0].get("removed")
+up(KO, "5" * 64, archive(DIRTY))
+check("TC-BKUP-0005 the admin gets one Telegram message naming the machine and the files (never their content), not "
+      "one every night; the admin list shows it until a clean backup arrives, after which it can alert again",
+      n1 == 1 and n2 == 1 and "Old VPS" in SENT[0] and "state/fleet_view_session.json" in SENT[0]
+      and "TOKEN" not in SENT[0] and lst_removed and "state/dhan_creds.json" in lst_removed and not after_clean
+      and len(SENT) == 2, (n1, n2, SENT, lst_removed, after_clean))
+only = up(KO, "5" * 64, archive({"state/dhan_creds.json": "x"})).status_code
+check("TC-BKUP-0006 a backup made only of login files is refused (400) and the last good copy stays",
+      only == 400 and ".scalp-app/data/app.db" in members(do / "latest.tar.gz"), only)
+SENT.clear()
+shutil.rmtree(do)                                          # out of the way of the overdue scan below
 
 link = tarfile.TarInfo(".scalp-app/data/evil"); link.type = tarfile.SYMTYPE; link.linkname = "/etc/passwd"
 bad = [up(K, VPS_ID, archive({"x/outside.txt": "1"})).status_code,

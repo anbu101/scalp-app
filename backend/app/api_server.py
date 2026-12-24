@@ -345,6 +345,8 @@ from app.api.local_access_routes import router as local_access_router   # ──
 app.include_router(local_access_router)     # ── LOCAL_API_GUARD_20261224 ── /api/local-access/* (the Wi-Fi control switch)
 from app.api.setup_routes import router as setup_router   # ── SETUP_SCREEN_20261215 ── (TD-232)
 app.include_router(setup_router)            # ── SETUP_SCREEN_20261215 ── /api/setup/* (the first-run Setup screen)
+from app.api.backup_routes import router as backup_router   # ── BACKUPS_20261224 ── (TD-344)
+app.include_router(backup_router)           # ── BACKUPS_20261224 ── /api/backup/* (this computer's own daily backup)
 from app.api.fleet_view_routes import router as fleet_view_router   # ── FLEET_IN_APP_20261216 ── (TD-260)
 app.include_router(fleet_view_router, dependencies=[Depends(_require_admin_ui)])   # ── FLEET_IN_APP_20261216 ── /api/fleet-view/* (admin licences)
 app.include_router(brk_state_router)
@@ -1179,6 +1181,16 @@ async def _run_heavy_startup():
                               timezone="Asia/Kolkata", max_instances=1, coalesce=True)
         except Exception as _trust_fri_err:
             write_audit_log(f"[SYSTEM] backtest-trust Friday line NOT scheduled: {_trust_fri_err!r}")
+        # ── BACKUPS_20261224 ── (TD-344) this computer's own daily backup: a look every 10 minutes (the first one 2
+        # minutes after the start). The look decides only: once a day, never 09:00–16:00 on a trading day, never on a
+        # VPS; the work has its own thread. Lazy import, own id.
+        try:
+            from app.services.data_backup import backup_job as _backup_job, CHECK_EVERY_MIN as _BACKUP_MIN, FIRST_LOOK_S as _BACKUP_FIRST
+            from datetime import datetime as _bdt, timedelta as _btd, timezone as _btz
+            scheduler.add_job(_backup_job, trigger="interval", minutes=_BACKUP_MIN, id="data_backup", replace_existing=True,
+                              next_run_time=_bdt.now(_btz.utc) + _btd(seconds=_BACKUP_FIRST), max_instances=1, coalesce=True)
+        except Exception as _backup_err:
+            write_audit_log(f"[SYSTEM] daily backup NOT scheduled: {_backup_err!r}")
         attach_scheduler_observability(scheduler)
         scheduler.start()
         log_scheduled_jobs(scheduler)

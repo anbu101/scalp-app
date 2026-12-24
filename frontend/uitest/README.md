@@ -42,3 +42,7 @@ save a mode or lots calls `useLiveConfirm()` (src/components/LiveConfirm.jsx) be
 ## Car display, about 280 x 240 points (CAR_SCREEN_20261223)
 
     PYTHONPATH=../backend python3 uitest/test_ui_car.py         # 35 checks; its own port, so it may run while Scalp is open
+
+## The Backup card on Connections (BACKUPS_20261224)
+
+    PYTHONPATH=../backend python3 uitest/test_ui_backup.py      # 10 checks, real backup routes on made-up trades; its own port, so it may run while Scalp is open

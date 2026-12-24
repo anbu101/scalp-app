@@ -55,6 +55,8 @@ def allowed(name: str) -> bool:
     parts = Path(name).parts
     if len(parts) < 2 or parts[0] != ".scalp-app" or name.startswith("/") or ".." in parts:
         return False
+    if VB.secret_part(name):                       # ── BACKUPS_20261224 ── (DEF-255) also in copies stored before the fix
+        return False
     return parts[1] in ALLOW_DIRS or (len(parts) == 2 and parts[1] in ALLOW_FILES)
 
 
