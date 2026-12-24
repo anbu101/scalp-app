@@ -31,6 +31,14 @@ that page.
 
     PYTHONPATH=../backend python3 uitest/test_ui_debug_menu.py  # 6 checks: no pill on any Dashboard layout; admin Settings has it; user Settings does not
 
+## The question before LIVE or more lots (LIVE_CONFIRM_20261224)
+
+    PYTHONPATH=../backend python3 uitest/test_ui_live_confirm.py [--shots FOLDER]   # 16 checks; its own port, so it may run while Scalp is open
+
+It saves through the real settings routes (config_routes, setup_routes) into a throw-away HOME. A page that gains a way to
+save a mode or lots calls `useLiveConfirm()` (src/components/LiveConfirm.jsx) before its save; `scripts/test_live_confirm.mjs`
+(TC-LCONF-0016) fails when a file saves them without it.
+
 ## Car display, about 280 x 240 points (CAR_SCREEN_20261223)
 
     PYTHONPATH=../backend python3 uitest/test_ui_car.py         # 35 checks; its own port, so it may run while Scalp is open

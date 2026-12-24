@@ -12,6 +12,8 @@ import {
 } from "../api";
 import { stepsFor, firstOpenStep, missingRequired, parseLoginAddress, checkLots, loginLine } from "../setup/setupLogic";
 import { stratName, stratSub } from "../strategies/displayNames";
+import { useLiveConfirm } from "../components/LiveConfirm";   // ── LIVE_CONFIRM_20261224 ── (TD-340)
+import { withLots } from "../components/liveConfirmRules";
 import { colors, spacing, typography } from "../tokens";
 
 const box = {
@@ -240,10 +242,12 @@ function StrategyRow({ row, isAdmin, cap, liveAllowed, onSaved }) {
   const [lots, setLots] = useState(row.lots == null ? "" : String(row.lots));
   const [confirm, setConfirm] = useState(false);
   const [res, setRes] = useState(null);
+  const { askSave, dialog: confirmDialog } = useLiveConfirm();   // ── LIVE_CONFIRM_20261224 ── (TD-340)
   const dirty = mode !== row.mode || lots !== (row.lots == null ? "" : String(row.lots));
   const save = async () => {
     const l = checkLots(lots, cap);
     if (l.error) { setRes({ ok: false, error: l.error }); return; }
+    if (!(await askSave(row.id, withLots(row.id, mode, l.lots)))) return;   // ── LIVE_CONFIRM_20261224 ── LIVE or more lots asks first
     setRes({ busy: true });
     try {
       const r = await setupStrategy(row.id, mode, l.lots, mode === "LIVE" ? confirm : false);
@@ -281,6 +285,7 @@ function StrategyRow({ row, isAdmin, cap, liveAllowed, onSaved }) {
         </button>
       </div>}
       {res && !res.busy && (res.ok ? <div style={note("ok")}>✓ Saved</div> : <div style={note("err")}>{res.error}</div>)}
+      {confirmDialog}
     </div>
   );
 }

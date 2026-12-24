@@ -24,6 +24,8 @@ import { colors, spacing, typography, alpha } from "../tokens";
 import { hms, dt, ago, api, useFleetData, box, small, mono, linkBtn, tag, h4, field, fieldLabel, primaryBtn, warnBox, Table,
   Frame, Waiting } from "./fleetKit";
 import { useBadge, Stale } from "./FleetViews";
+import { useLiveConfirm } from "../components/LiveConfirm";   // ── LIVE_CONFIRM_20261224 ── (TD-340)
+import { turnsLive } from "../components/liveConfirmRules";
 
 const BUSY_MS = 4000;     // a request waits for the machine (it calls in every 5–30 s)
 const IDLE_MS = 15000;
@@ -282,7 +284,8 @@ function walkCtls(groups, fn) {
 
 const rawOf = (values) => Object.fromEntries(Object.entries(values || {}).map(([p, v]) => [p, v[0]]));
 
-function StrategyForm({ s, modeText, onSave, oneCol, isMobile }) {
+function StrategyForm({ s, machine, modeText, onSave, oneCol, isMobile }) {
+  const { ask, dialog: confirmDialog } = useLiveConfirm();   // ── LIVE_CONFIRM_20261224 ── (TD-340)
   const st = s.strategy;
   const start = st.values || {};
   const fk = `${st.sid}|${s.result_at}`;
@@ -431,10 +434,14 @@ function StrategyForm({ s, modeText, onSave, oneCol, isMobile }) {
     </div>
   );
 
-  const save = () => {
+  const save = async () => {
     if (!changed.length) { setMsg("Nothing changed."); return; }
+    // ── LIVE_CONFIRM_20261224 ── LIVE or more lots asks first, before the code; a yes to LIVE there is the confirm box's yes
+    const saved = Object.fromEntries(Object.keys(start).map((p) => [p, start[p][0]]));
+    const next = { ...saved, ...Object.fromEntries(changed.map((p) => [p, f.vals[p]])) };
+    if (!(await ask({ id: st.sid, saved, next, where: ` on ${machine}`, tradeOn: s.trade_on }))) return;
     onSave({
-      strategy: st.sid, name: st.name, confirm: f.confirm,
+      strategy: st.sid, name: st.name, confirm: f.confirm || turnsLive(saved, next),
       fields: Object.fromEntries(changed.map((p) => [p, [f.vals[p], start[p][1]]])),
       lines: changed.map((p) => `${p}: ${start[p][0] === "" ? "—" : start[p][0]} → ${f.vals[p]}`),
       done: () => setF((x) => ({ ...x, base: x.vals, confirm: false })),
@@ -469,6 +476,7 @@ function StrategyForm({ s, modeText, onSave, oneCol, isMobile }) {
           </div>
         )))}
       </div>
+      {confirmDialog}
     </div>
   );
 }
@@ -583,7 +591,7 @@ function SettingsTab({ d, m, ask, save, onPick, narrow, oneCol, isMobile }) {
       {s.rail.length > 0 && (
         <div style={{ display: "grid", gap: 14, alignItems: "start", gridTemplateColumns: narrow ? "minmax(0, 1fr)" : "236px minmax(0, 1fr)" }}>
           {narrow ? <RailSelect s={s} onPick={onPick} /> : <Rail s={s} onPick={onPick} />}
-          {s.strategy && <StrategyForm key={s.strategy.sid} s={s} modeText={s.mode_text || {}} onSave={save} oneCol={oneCol} isMobile={isMobile} />}
+          {s.strategy && <StrategyForm key={s.strategy.sid} s={s} machine={m.label} modeText={s.mode_text || {}} onSave={save} oneCol={oneCol} isMobile={isMobile} />}
         </div>
       )}
       {(s.hidden || []).length > 0 && (

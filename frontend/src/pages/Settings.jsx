@@ -10,6 +10,7 @@ import AccountSelector from "../components/AccountSelector"; // ACC2
 import PaperLotsSection, { adminPaperRows, isPaperLive } from "../components/PaperLotsSection";   // ── PAPER_LOTS_20261030 ──
 // ── UI_MASK ── non-admin licenses get the lots-only settings surface
 import LotsOnlySettings from "./LotsOnlySettings";
+import { useLiveConfirm } from "../components/LiveConfirm";   // ── LIVE_CONFIRM_20261224 ── (TD-340)
 // ── UI_ROLES_20261215 ── the Debug button (components/DebugPanel) is no longer shown — unused
 // ── CAS_2026 ── single source of truth for session boundaries
 import { MARKET_START_HM, FNO_END_HM } from "../marketSession";
@@ -1001,6 +1002,7 @@ export default function Settings() {
 function AdminSettings() {
   const isMobile = useIsMobile();
   const { allowsStrategy } = useEntitlements();
+  const { askSave, dialog: confirmDialog } = useLiveConfirm();   // ── LIVE_CONFIRM_20261224 ── (TD-340)
   const [primaryId, setPrimaryId] = useState("SCALP_V1");
 
   // ── SCALP_V1 ──────────────────────────────
@@ -3973,6 +3975,7 @@ function AdminSettings() {
             meta={activeMeta.sub || ""}
             mode={activeProps.mode}
             onSave={activeProps.onSave && (async () => {   /* ── SETTINGS_OTHERS_20261117 ── regroup right after a save */
+              if (!(await askSave(primaryId, paperCfg))) return;   // ── LIVE_CONFIRM_20261224 ── LIVE or more lots asks first
               try { await activeProps.onSave(); } finally { refreshStrategyVisibility(); }
             })}
             saving={activeProps.saving}
@@ -3986,6 +3989,7 @@ function AdminSettings() {
       </div>
 
       {/* ── UI_ROLES_20261215 ── the Debug button was removed (unused) */}
+      {confirmDialog}
     </div>
   );
 }

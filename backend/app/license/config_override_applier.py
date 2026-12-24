@@ -214,6 +214,7 @@ def apply_config_overrides():
                 for p in _owned_lots_paths(strategy_id)
             }
 
+            was = deepcopy(cfg)   # ── LIVE_CONFIRM_20261224 ── (TD-340) for the old → new line below
             before = json.dumps(cfg, sort_keys=True)
             deep_update(cfg, patch)
 
@@ -231,6 +232,8 @@ def apply_config_overrides():
 
             save_strategy_config(strategy_id, cfg)  # atomic
             applied.append(strategy_id)
+            from app.config.live_change import log_live_change   # ── LIVE_CONFIRM_20261224 ──
+            log_live_change(strategy_id, was, cfg, "the licence")
             write_audit_log(
                 f"[CFG_OVERRIDE] {strategy_id}: applied override keys "
                 f"{sorted(patch.keys())} (friend-owned lots preserved)")

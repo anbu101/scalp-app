@@ -1,6 +1,6 @@
 # app/routes/config_routes.py
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 from typing import Any, Dict
 
@@ -58,6 +58,7 @@ _MODE_VALUES = {"OFF", "PAPER", "LIVE", "PAPER_LIVE"}   # ── FLEET_MODES_202
 # importing this router's FastAPI/broker stack. Same name, same contents.
 from app.config.lots_whitelist import LOTS_PATHS as _LOTS_PATHS
 from app.config.lots_whitelist import friend_paths as _friend_paths   # ── PAPER_LOTS_20261030 ──
+from app.config.live_change import log_live_change, lots_problem, zero_ok   # ── LIVE_CONFIRM_20261224 ── (TD-340)
 
 
 def _ui_masked() -> bool:
@@ -140,6 +141,8 @@ def _whitelist_merge(strategy_id: str, current: dict, incoming: dict) -> dict:
     merged = deepcopy(current) if isinstance(current, dict) else {}
     for p in _friend_paths(strategy_id):   # ── PAPER_LOTS_20261030 ── same licence clamp
         v = _clamp_lots(_path_get(incoming, p))
+        if v == 0 and p in _LOTS_PATHS.get(strategy_id, []) and not zero_ok(p):
+            v = None   # ── LIVE_CONFIRM_20261224 ── an engine reads 0 lots as its own default size: keep the saved number
         if v is not None:
             _path_set(merged, p, v)
 
@@ -231,10 +234,10 @@ def get_config(strategy_id: str = Query(...)):
 
 
 @router.post("/save_config")
-def save_config(req: SaveConfigRequest):
+def save_config(req: SaveConfigRequest, request: Request = None):
     """
-    Overwrite strategy config (ADMIN ui_level — pre-existing behavior,
-    byte-identical).
+    Overwrite strategy config (ADMIN ui_level — saved as sent; LIVE_CONFIRM_20261224:
+    lots it changes must be a whole number in range, and a mode or lots change is logged).
 
     UI_MASK: non-admin saves are whitelist-merged onto the stored config —
     only lots paths and trade_execution_mode can change. The response's
@@ -246,6 +249,7 @@ def save_config(req: SaveConfigRequest):
             current = load_strategy_config(req.strategy_id) or {}
             merged = _whitelist_merge(req.strategy_id, current, req.config or {})
             save_strategy_config(req.strategy_id, merged)
+            log_live_change(req.strategy_id, current, merged, "Settings (standard user)", request)   # ── LIVE_CONFIRM_20261224 ──
             return {
                 "status": "ok",
                 "strategy_id": req.strategy_id,
@@ -253,7 +257,16 @@ def save_config(req: SaveConfigRequest):
             }
         # ── UI_MASK END ──
 
+        # ── LIVE_CONFIRM_20261224 ── (TD-340) a settings file damaged on disk must not stop the save that repairs it
+        try:
+            current = load_strategy_config(req.strategy_id) or {}
+        except Exception:
+            current = {}
+        problem = lots_problem(req.strategy_id, current, req.config)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
         save_strategy_config(req.strategy_id, req.config)
+        log_live_change(req.strategy_id, current, req.config, "Settings (admin)", request)
 
         return {
             "status": "ok",
@@ -261,6 +274,8 @@ def save_config(req: SaveConfigRequest):
             "saved": req.config,
         }
 
+    except HTTPException:   # ── LIVE_CONFIRM_20261224 ── the lots refusal above
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

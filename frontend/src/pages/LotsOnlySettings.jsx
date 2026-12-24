@@ -27,6 +27,7 @@ import { useIsMobile } from "../hooks/useIsMobile";
 import { stratName, stratSub } from "../strategies/displayNames";
 import AccountSelector from "../components/AccountSelector"; // ACC2
 import PaperLotsSection, { paperKey, isPaperLive } from "../components/PaperLotsSection";   // ── PAPER_LOTS_20261030 ──
+import { useLiveConfirm } from "../components/LiveConfirm";   // ── LIVE_CONFIRM_20261224 ── (TD-340)
 import { AppearanceSection } from "../components/AppSettingsSection";   // ── THEME_NONADMIN_20260908 ── theme picker for non-admin
 import { colors, spacing, typography, alpha } from "../tokens";   // ── THEME_PHASE1_20260831 ── alpha()
 
@@ -357,7 +358,7 @@ function NumberInput({ value, onChange, max }) {
    Per-strategy detail pane (data logic unchanged)
 ───────────────────────────────────────────── */
 
-function StrategyDetail({ id, onDirtyChange, maxLots }) {   // ── MAX_LOTS ──
+function StrategyDetail({ id, onDirtyChange, maxLots, canLive }) {   // ── MAX_LOTS ── canLive: LIVE_CONFIRM_20261224
   const fields = LOTS_FIELDS[id] || [];
   const [values, setValues] = useState({});
   const [mode, setMode] = useState(null);
@@ -365,6 +366,7 @@ function StrategyDetail({ id, onDirtyChange, maxLots }) {   // ── MAX_LOTS �
   const [status, setStatus] = useState("");
   const [dirty, setDirty] = useState(false);
   const [paperLots, setPaperLots] = useState({});   // ── PAPER_LOTS_20261030 ──
+  const { askSave, dialog: confirmDialog } = useLiveConfirm();   // ── LIVE_CONFIRM_20261224 ── (TD-340)
 
   const markDirty = (d) => { setDirty(d); onDirtyChange?.(id, d); };
 
@@ -387,7 +389,6 @@ function StrategyDetail({ id, onDirtyChange, maxLots }) {   // ── MAX_LOTS �
   useEffect(() => () => onDirtyChange?.(id, false), [id, onDirtyChange]);
 
   async function save() {
-    setSaving(true); setStatus("");
     try {
       const payload = {};
       for (const f of fields) {
@@ -407,6 +408,9 @@ function StrategyDetail({ id, onDirtyChange, maxLots }) {   // ── MAX_LOTS �
         }
       }
       if (mode != null) payload.trade_execution_mode = mode;
+      // ── LIVE_CONFIRM_20261224 ── LIVE or more lots asks first; without live trading on the licence the server saves PAPER
+      if (!(await askSave(id, canLive || mode == null ? payload : { ...payload, trade_execution_mode: "PAPER" }))) return;
+      setSaving(true); setStatus("");
       await saveStrategyConfig(id, payload);
       setStatus("success"); markDirty(false);
       // Reload so the pane reflects what the backend ACTUALLY persisted
@@ -489,6 +493,7 @@ function StrategyDetail({ id, onDirtyChange, maxLots }) {   // ── MAX_LOTS �
           All other behavior for this strategy is managed for you.
         </div>
       </div>
+      {confirmDialog}
     </div>
   );
 }
@@ -593,7 +598,8 @@ export default function LotsOnlySettings() {
       <div style={{ flex: 1, minWidth: 0 }}>
         {active === "APPEARANCE"
           ? <AppearanceSection />   /* ── THEME_NONADMIN_20260908 ── */
-          : <StrategyDetail key={active} id={active} onDirtyChange={onDirtyChange} maxLots={maxLots} />}
+          : <StrategyDetail key={active} id={active} onDirtyChange={onDirtyChange} maxLots={maxLots}
+              canLive={license?.entitlements?.live_trading !== false} />}
       </div>
     </div>
   );

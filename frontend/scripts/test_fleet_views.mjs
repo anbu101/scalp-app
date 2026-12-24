@@ -645,7 +645,7 @@ await tc("TC-FLEETAPP-0037", "Logs: the quick buttons ask with the website's fie
 
 await tc("TC-FLEETAPP-0038", "Settings: waiting for the read says so; the global switch, the rail (shown, then Others), every "
   + "strategy's controls start at the portal's values; the website's rules show, hide and disable fields live; Save with nothing "
-  + "changed sends nothing; a change asks for a code, a wrong code keeps the prompt with the portal's words, the right one sends only "
+  + "changed sends nothing; LIVE asks first (Cancel sends nothing); a change asks for a code, a wrong code keeps the prompt with the portal's words, the right one sends only "
   + "the changed fields with their types and the LIVE tick; the trading switch asks for a code too; a narrow window picks the "
   + "strategy from one drop-down", async () => {
   ROUTES = supRoutes();
@@ -715,9 +715,20 @@ await tc("TC-FLEETAPP-0038", "Settings: waiting for the read says so; the global
   ok(ASKED.length === 0 && !p.el.querySelector('[data-testid="sup-code"]'), "nothing sent");
   typeInto(form.querySelector('[aria-label="quantity.lots"]'), "4");
   click(byText(form, "[role=radio]", "🟢 Live"));
-  click(form.querySelector('[data-testid="sup-confirm-live"]'));
   await until(() => form.querySelector('[data-testid="sup-changed"]')?.textContent === "2 changed", "two changed");
+  // ── LIVE_CONFIRM_20261224 ── (TD-340) LIVE asks first: Cancel sends nothing and keeps the form, Confirm goes on to the code
+  const asks = () => p.el.querySelector('[data-testid="live-confirm"]');
   click(form.querySelector('[data-testid="sup-save"]'));
+  const q = norm((await until(asks, "the LIVE question")).textContent);
+  ok(q.includes("Turn LIVE on for Velvet on Ravi <b>?") && q.includes("PAPER → LIVE") && q.includes("2 → 4 lots (130 → 260 quantity)")
+    && q.includes("Trading switch is on."), `question ${q}`);
+  click(p.el.querySelector('[data-testid="live-confirm-cancel"]'));
+  await until(() => !asks(), "the question closes");
+  ok(!p.el.querySelector('[data-testid="sup-code"]') && form.querySelector('[aria-label="quantity.lots"]').value === "4"
+    && form.querySelector('[data-testid="sup-changed"]').textContent === "2 changed", "Cancel keeps the form as typed and sends nothing");
+  click(form.querySelector('[data-testid="sup-save"]'));
+  await until(asks, "the question again");
+  click(p.el.querySelector('[data-testid="live-confirm-ok"]'));
   await until(() => p.el.querySelector('[data-testid="sup-code"]'), "the code prompt");
   const pr = norm(p.el.querySelector('[data-testid="sup-code"]').textContent);
   ok(pr.includes("Save 2 changes to") && pr.includes("on Ravi <b>") && pr.includes("trade_execution_mode: PAPER → LIVE")
