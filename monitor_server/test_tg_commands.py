@@ -1,5 +1,6 @@
 # monitor_server/test_tg_commands.py — ── TG_COMMANDS_20261215 ── (TD-236) TC-TGCMD-0001..0014
 # ── REMOTE_UPDATE_20261216 ── (TD-255) TC-TGCMD-0015..0018 /update, /rollback, /restart
+# ── PAUSE_EXITS_20261224 ── (DEF-243) TC-PAUSE-0030 what the Trading switch does, said the same everywhere
 # Telegram commands in the admins' group: /link, /status, /pause, /resume, /exitall with a confirm button, sent to
 # the machine through the support door. ── TG_CHANNEL_20261215 ── (DEF-178) also a CHANNEL (posts without a sender)
 # and a private chat; /link only in a private chat; the '/' menu. Fake Telegram (no network), throw-away databases.
@@ -158,7 +159,7 @@ other = T.handle_update(press(btns[0]["callback_data"], frm=STRANGER), CFG, spaw
 SPAWNED.clear()
 yes = T.handle_update(press(btns[0]["callback_data"]), CFG, spawn=spawn)
 reqs = support.listing("SCLP-RAVI-AAAA-BBBB", None, limit=5)
-ok = ("pause new entries on <b>Ravi VPS</b>" in ask_p["text"] and "keep their stops" in ask_p["text"]
+ok = ("pause new trades on <b>Ravi VPS</b>" in ask_p["text"] and "Open trades keep their stops and still exit" in ask_p["text"]   # ── PAUSE_EXITS_20261224 ──
       and other == "refused: not the asker" and yes == "sent pause" and len(reqs) == 1
       and reqs[0]["kind"] == "set" and reqs[0]["args"] == {"path": "global.trade_on", "value": False}
       and reqs[0]["via"] == "telegram" and reqs[0]["by"] == "anbu" and len(SPAWNED) == 1)
@@ -172,7 +173,7 @@ support.store_results("SCLP-RAVI-AAAA-BBBB", [{"id": rid, "ok": True, "kind": "s
                                                 "data": {"setting": "global.trade_on", "before": True, "after": False}}])
 CALLS.clear()
 f(*a, sleep=lambda s: None)
-ok = said() and "Trading on True → False" in said()[-1] and "open positions keep their exits" in said()[-1]
+ok = said() and "Trading on True → False" in said()[-1] and "Open trades keep their stops and still exit" in said()[-1]
 check("TC-TGCMD-0005", ok, "the machine's answer is posted back under the command: 'Trading on True → False'", said())
 
 # ── TC-TGCMD-0006 Cancel and expiry
@@ -410,6 +411,20 @@ ok = (len(back) == 2 and "updating" in back[0] and "is back on <b>v12.0.79</b>" 
       and len(stuck) == 2 and "still reports v12.0.79" in stuck[1] and "wanted v12.0.80" in stuck[1])
 check("TC-TGCMD-0018", ok, "after /update the bot watches the machine's reports: 'is back on v12.0.79' when it reports the "
       "new version, else 'still reports vX after 20 min' with where to look", (back, stuck))
+
+# ── PAUSE_EXITS_20261224 ── (DEF-243) every place that describes the Trading switch says the same thing
+REPO = HERE.parent
+WORDS = "keep their stops and still exit"
+places = {"Telegram /help": T.HELP, "portal: Telegram box": (HERE / "pages.py").read_text(encoding="utf-8").split("def _tg_box")[1].split("def ")[0],
+          "portal: Settings tab": (HERE / "pages.py").read_text(encoding="utf-8").split("Trading switch: <b")[1][:400],
+          "docs/TELEGRAM_COMMANDS.md": (REPO / "docs/TELEGRAM_COMMANDS.md").read_text(encoding="utf-8"),
+          "app: Connections page": (REPO / "frontend/src/pages/Connections.jsx").read_text(encoding="utf-8"),
+          "app: Fleet Support": (REPO / "frontend/src/pages/FleetSupport.jsx").read_text(encoding="utf-8")}
+missing = [k for k, v in places.items() if WORDS not in v]
+old = [k for k, v in places.items() if "strategy from entering" in v or "on the machine from entering" in v]
+check("TC-PAUSE-0030", not missing and not old, "the Trading switch is described the same everywhere (Telegram help, portal, "
+      "docs, Connections page, Fleet Support): it stops new trades; open trades keep their stops and still exit",
+      {"without the words": missing, "old words": old})
 
 
 n_ok = sum(RESULTS)

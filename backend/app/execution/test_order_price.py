@@ -10,7 +10,8 @@
 #                 LTP × 0.99 exactly as before
 #   TC-EXEC-0326  a price that is not a number above zero (0, −5, NaN, ∞, text, one
 #                 that rounds to 0) is refused before anything is sent; the
-#                 Trading switch and the lot check still apply with a price
+#                 lot check still applies with a price, and the Trading switch to the
+#                 buy only (PAUSE_EXITS_20261224, DEF-243: OFF stops new trades, never exits)
 #   TC-EXEC-0327  ExecutionRouter: no price → the exact call as before (an executor
 #                 or fake without price= keeps working); a price reaches Zerodha; an
 #                 executor without price= (Angel) still gets the order, the price
@@ -151,6 +152,7 @@ def t_bad_price():
                     bad.append((name, p, str(e), k.book))
     check("TC-EXEC-0326 a price of 0, −5, NaN, ∞, text or one that rounds to 0 is refused "
           "(INVALID_PRICE…) and nothing is sent", not bad, bad)
+    # ── PAUSE_EXITS_20261224 ── (DEF-243) OFF used to refuse the exit as well
     ex, k = executor(on=False)
     refused = []
     for call in (lambda: ex.place_buy(S, 0, 65, price=90), lambda: ex.place_market_sell(S, 65, price=80)):
@@ -158,8 +160,9 @@ def t_bad_price():
             call()
         except ZE.TradingDisabledError:
             refused.append(True)
-    check("TC-EXEC-0326b …the Trading switch still applies with a price: OFF → refused, nothing sent",
-          len(refused) == 2 and not k.book, (refused, k.book))
+    check("TC-EXEC-0326b …the Trading switch OFF, with a price: the buy is refused, the exit sell is sent",
+          len(refused) == 1 and [(o["transaction_type"], o["price"]) for o in k.book] == [("SELL", 80.0)],
+          (refused, k.book))
     ex, k = executor()
     msgs = []
     for call in (lambda: ex.place_buy(S, 0, 60, price=90), lambda: ex.place_market_sell(S, 60, price=80)):

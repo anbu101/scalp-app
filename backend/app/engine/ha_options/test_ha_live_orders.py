@@ -27,8 +27,8 @@
 #               inside the cooldown, resent after it; 5 in a row → halted, alert and
 #               page, no more sells
 #   TC-HA-0009  a buy the broker refuses → no position, BUY_FAIL + DEAD_ENTRY alert
-#   TC-HA-0010  Trading switch OFF → nothing is sent: the entry is refused; the exit
-#               counts one failed attempt, is not resent while OFF, goes once ON
+#   TC-HA-0010  Trading switch OFF → the entry is refused, nothing sent; the exit still
+#               goes, and so does a retry (PAUSE_EXITS_20261224, DEF-243)
 #   TC-HA-0011  no executor → refused before any order (NO_EXECUTOR), as before
 #   TC-HA-0012  ha_trade_manager.py reaches no private executor name and no
 #               broker_manager
@@ -456,20 +456,29 @@ def t_trading_switch():
     r = Rig(on=True)
     seed(r)
     n0 = r.k.attempts
+    # ── PAUSE_EXITS_20261224 ── (DEF-243) OFF used to refuse the exit and hold back
+    # its retry until the switch was ON again.
     trading(False)
     r.m._exit_live("CE", "EOD_SQUARE_OFF")
-    check("TC-HA-0010b …an exit while OFF sends nothing and counts one failed attempt",
-          r.k.attempts == n0 and r.m._exit_fail_count.get("CE") == 1 and "CE" in r.m._live,
+    check("TC-HA-0010b …an exit while OFF is sent and closes the position",
+          r.k.attempts == n0 + 1 and len(r.sells()) == 1 and "CE" not in r.m._live,
           f"asked={r.k.attempts - n0} fails={r.m._exit_fail_count}")
+    r = Rig(on=True)
+    seed(r)
+    n0 = r.k.attempts
+    trading(False)
+    r.k.refuse = "InputException: Markets are closed right now"
+    r.m._exit_live("CE", "EOD_SQUARE_OFF")
+    held = "CE" in r.m._live and r.m._exit_fail_count.get("CE") == 1
+    r.k.refuse = None
+    r.m._exit_live("CE", "EOD_SQUARE_OFF")
+    early = r.k.attempts - n0
     r.m._exit_fail_at["CE"] -= HTM._EXIT_RETRY_COOLDOWN_S + 1
     r.m._exit_live("CE", "EOD_SQUARE_OFF")
-    check("TC-HA-0010c …not resent while OFF (not counted either)",
-          r.k.attempts == n0 and r.m._exit_fail_count.get("CE") == 1
-          and audit("EXIT_RETRY_SUPPRESSED_DISABLED"), r.m._exit_fail_count)
+    check("TC-HA-0010c …a sell the broker refused while OFF is tried again after the cooldown, still "
+          "OFF, and closes the position", held and early == 1 and r.k.attempts - n0 == 2
+          and "CE" not in r.m._live, f"held={held} early={early} asked={r.k.attempts - n0}")
     trading(True)
-    r.m._exit_live("CE", "EOD_SQUARE_OFF")
-    check("TC-HA-0010d …and sold once the switch is ON again", len(r.sells()) == 1
-          and "CE" not in r.m._live, r.sells())
 
 
 # ── TC-HA-0011 ────────────────────────────────────────────────────────────────

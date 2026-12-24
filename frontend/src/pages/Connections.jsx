@@ -1118,6 +1118,10 @@ export default function Connections() {
                         <RestartAppButton />
                       </div>
                     </div>
+                    {/* ── PAUSE_EXITS_20261224 ── (DEF-243) */}
+                    <div style={{ fontSize: 11, color: colors.text.muted, marginTop: spacing.sm }} data-testid="trading-switch-note">
+                      Disable stops new trades. Open trades keep their stops and still exit.
+                    </div>
                     <RemoteSupportSwitch />   {/* ── SUPPORT_DOOR_20261214 ── */}
                     <WifiControlSwitch />     {/* ── LOCAL_API_GUARD_20261224 ── */}
                   </div>

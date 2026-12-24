@@ -416,6 +416,10 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         try:
             out = self._relay_call_slip(relay_fn, direct_fn, op_name, symbol, tag, find)
             ok = True
+            if op_name.startswith("GTT"):
+                # ── PAUSE_EXITS_20261224 ── ids already returned to a caller (see
+                # _find_gtts_like). Must not raise: the GTT is at the broker by now.
+                self.__dict__.setdefault("_gtts_given", set()).add(str(out))
             return out
         finally:
             t0 = getattr(_TL, "t0", None)
@@ -498,7 +502,12 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
             return []
 
     def _find_gtts_like(self, gtt_params: dict) -> List[str]:
-        """Ids of ACTIVE GTTs with the same contract, trigger(s) and quantity."""
+        """Ids of ACTIVE GTTs with the same contract, trigger(s) and quantity.
+        A two-sided GTT matches on both triggers (sent low, high) and both
+        quantities. ── PAUSE_EXITS_20261224 ── One that was already handed to a
+        caller is not the lost one: a leg above the freeze quantity has several
+        equal GTTs, and the second slice was given the first one's id (no stop
+        of its own), or the first was cancelled as a late double."""
         try:
             want_q = [int(o.get("quantity") or 0) for o in gtt_params.get("orders") or []]
             want_t = [round(float(t), 2) for t in gtt_params.get("trigger_values") or []]
@@ -512,6 +521,8 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                 if [round(float(t), 2) for t in cond.get("trigger_values") or []] != want_t:
                     continue
                 if [int(o.get("quantity") or 0) for o in g.get("orders") or []] != want_q:
+                    continue
+                if str(g.get("id")) in getattr(self, "_gtts_given", ()):   # ── PAUSE_EXITS_20261224 ──
                     continue
                 out.append(str(g.get("id")))
             return out
@@ -743,7 +754,12 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
             return None
         return self.broker_manager.get_trade_kite()
 
+    # ── PAUSE_EXITS_20261224 ── (DEF-243) called ONLY where a position is OPENED:
+    # place_buy, place_wing_buy, place_sell_entry. It used to guard the exits and
+    # the GTTs too: a paused machine could not exit, could not place or move a
+    # stop, and KILL closed nothing. Open trades keep their stops and still exit.
     def _ensure_trading_enabled(self):
+        """The Trading switch (global trade_on, /pause): stops NEW positions."""
         from app.config.global_loader import load_global_config
         if not load_global_config().get("trade_on", False):
             raise TradingDisabledError("TRADING_DISABLED (executor gate)")
@@ -1271,7 +1287,8 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         Buy back a short option position to close it.
         REST LTP primary, LTPStore fallback.
         """
-        self._ensure_trading_enabled()
+        # ── PAUSE_EXITS_20261224 ── (DEF-243) no Trading-switch check: it closes
+        # an open short. The switch stops new positions only.
 
         if qty <= 0:
             raise RuntimeError(f"INVALID_QTY_FOR_BUY_EXIT SYMBOL={symbol} QTY={qty}")
@@ -1420,7 +1437,8 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
           orders = BUY at tp_limit + BUY at sl_limit
           (buy back the shorted premium)
         """
-        self._ensure_trading_enabled()
+        # ── PAUSE_EXITS_20261224 ── (DEF-210, DEF-243) no Trading-switch check in the
+        # four GTT placers: a GTT here always closes a leg already held.
 
         if qty <= 0:
             raise RuntimeError(f"INVALID_QTY_FOR_GTT SYMBOL={symbol} QTY={qty}")
@@ -1569,6 +1587,9 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
             relay_fn=_relay_gtt,
             direct_fn=_direct_gtt,
             op_name="GTT", symbol=symbol,
+            # ── PAUSE_EXITS_20261224 ── (DEF-246) the two-sided GTT was the one order
+            # sent again without looking: two GTTs armed for one leg.
+            find=lambda: self._find_gtts_like(gtt_params),
         )
 
         write_audit_log(
@@ -1606,7 +1627,7 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         Returns the GTT id (str). Raises on invalid band / broker-not-ready so
         the caller can alert and fall back to app-side monitoring.
         """
-        self._ensure_trading_enabled()
+        # ── PAUSE_EXITS_20261224 ── no Trading-switch check (see place_gtt_oco)
 
         if qty <= 0:
             raise RuntimeError(f"INVALID_QTY_FOR_TP_GTT SYMBOL={symbol} QTY={qty}")
@@ -1708,7 +1729,7 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         Returns the GTT id (str). Raises on invalid band / broker-not-ready
         so the caller can fall back (IC: market-out per locked decision D5).
         """
-        self._ensure_trading_enabled()
+        # ── PAUSE_EXITS_20261224 ── no Trading-switch check (see place_gtt_oco)
 
         if qty <= 0:
             raise RuntimeError(f"INVALID_QTY_FOR_SL_GTT SYMBOL={symbol} QTY={qty}")
@@ -1814,7 +1835,7 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         Returns the GTT id (str). Raises on invalid band / broker-not-ready
         so the caller can fall back (IC: tick-monitor-only + alert).
         """
-        self._ensure_trading_enabled()
+        # ── PAUSE_EXITS_20261224 ── no Trading-switch check (see place_gtt_oco)
 
         if qty <= 0:
             raise RuntimeError(f"INVALID_QTY_FOR_SL_GTT_LONG SYMBOL={symbol} QTY={qty}")
@@ -2186,7 +2207,8 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         """EOD square-off for LONG positions (BB/HA). Uses REST LTP primary.
         price (HA_LIVE_ORDERS_20261217): the caller's own LIMIT, sent as is on
         the tick (HA_V1: its LTP × 0.97); None = LTP × 0.99 as before."""
-        self._ensure_trading_enabled()
+        # ── PAUSE_EXITS_20261224 ── (DEF-243) no Trading-switch check: it closes
+        # an open long. The switch stops new positions only.
 
         if qty <= 0:
             raise RuntimeError(f"INVALID_QTY_FOR_SELL SYMBOL={symbol} QTY={qty}")

@@ -20,7 +20,8 @@
 #   TC-EXEC-0375  the [ZERODHA][LAT] line: lot / price / send / total in ms, FAILED on an error
 #   TC-EXEC-0376  relay answers: broker rejection text (empty error, Learn-more link), broker text kept whole
 #   TC-EXEC-0377  the relay wire: base URL without its trailing slash, Authorization: Bearer <secret>
-#   TC-EXEC-0378  the trading gate: no trade_on in the config = trading OFF, with its message
+#   TC-EXEC-0378  the trading gate: no trade_on in the config = trading OFF: a buy is refused with
+#                 its message; a GTT on a held leg is still placed (PAUSE_EXITS_20261224, DEF-243)
 #   TC-EXEC-0379  an unclear GTT failure is logged with the relay and the error type; a watch that cannot start is logged
 #   TC-EXEC-0380  with the slippage module unavailable an order still goes out and is still looked up by its tag
 #   TC-EXEC-0381  every GTT builder accepts qty 1 when the lot is 1
@@ -511,14 +512,17 @@ def t_trading_gate():
     try:
         GL.load_global_config = lambda: {}
         ex = setup(gate=True, lot=65)
-        e = raises(lambda: ex.place_gtt_tp_only_long(S, 65, 120.0))
-        check("config without trade_on: trading is OFF — refused with its message, nothing sent",
+        # ── PAUSE_EXITS_20261224 ── (DEF-243) a buy; the GTT used to be refused too
+        e = raises(lambda: ex.place_buy(S, 0, 65, price=100.0))
+        check("config without trade_on: trading is OFF — a buy is refused with its message, nothing sent",
               isinstance(e, ZE.TradingDisabledError) and str(e) == "TRADING_DISABLED (executor gate)"
-              and not K.gtt_sent, repr(e))
+              and not K.sent, repr(e))
+        gid = ex.place_gtt_tp_only_long(S, 65, 120.0)
+        check("…a GTT on a leg already held is still placed", gid == "901" and len(K.gtt_sent) == 1, repr(gid))
         GL.load_global_config = lambda: {"trade_on": True}
         ex = setup(gate=True, lot=65)
-        gid = ex.place_gtt_tp_only_long(S, 65, 120.0)
-        check("…trade_on true: placed", gid == "901" and len(K.gtt_sent) == 1, repr(gid))
+        out = ex.place_buy(S, 0, 65, price=100.0)
+        check("…trade_on true: the buy is sent", len(K.sent) == 1, repr(out))
     finally:
         GL.load_global_config = real
 

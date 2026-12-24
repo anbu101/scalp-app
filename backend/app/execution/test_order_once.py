@@ -45,7 +45,7 @@ class NetworkException(Exception):
 class Kite:
     VARIETY_REGULAR, EXCHANGE_NFO, ORDER_TYPE_LIMIT = "regular", "NFO", "LIMIT"
     TRANSACTION_TYPE_BUY, TRANSACTION_TYPE_SELL, PRODUCT_NRML = "BUY", "SELL", "NRML"
-    GTT_TYPE_SINGLE = "single"
+    GTT_TYPE_SINGLE, GTT_TYPE_OCO = "single", "two-leg"   # ── PAUSE_EXITS_20261224 ── (DEF-246)
     api_key, access_token = "k", "t"
 
     def __init__(self):
@@ -265,6 +265,95 @@ def t_gtt():
           f"GTTs armed={len(K.get_gtts())} returned={gid} (2 = two stops armed for one short)")
 
 
+# ── PAUSE_EXITS_20261224 ── (DEF-246) the two-sided GTT (stop + target) was the one
+# order that was not looked up at the broker when its answer was lost.
+def oco(ex, direction="LONG", sl=80.0, tp=140.0, qty=130):
+    if direction == "SHORT":
+        sl, tp = tp, sl
+    try:
+        return ex.place_gtt_oco(S, qty, sl, tp, last_price=100.0, direction=direction), None
+    except Exception as e:
+        return None, e
+
+
+def t_gtt_oco_answer_lost():
+    bad = []
+    for d in ("LONG", "SHORT"):
+        ex = setup(("A", "B"), A="timeout_after_send")
+        gid, err = oco(ex, d)
+        g = K.gtts[0] if K.gtts else {}
+        if not (len(K.get_gtts()) == 1 and str(gid) == str(g["id"]) and len(g["orders"]) == 2
+                and g["condition"]["trigger_values"] == [80.0, 140.0]):
+            bad.append(f"{d}: armed={len(K.get_gtts())} returned={gid} err={err!r}")
+    check("TC-PAUSE-0024 two-sided GTT (bought and sold leg), first relay's answer lost: ONE GTT at the "
+          "broker, and its id is returned", not bad, "; ".join(bad))
+    bad = []
+    for relays in (("A",), ()):
+        ex = setup(relays, A="timeout_after_send")
+        if not relays:
+            real = K.place_gtt
+
+            def lost(**kw):
+                real(**kw)
+                raise NetworkException("Read timed out")
+            K.place_gtt = lost
+        gid, err = oco(ex)
+        if not (len(K.get_gtts()) == 1 and str(gid) == str(K.gtts[0]["id"])):
+            bad.append(f"relays={relays}: armed={len(K.get_gtts())} returned={gid} err={err!r}")
+    check("TC-PAUSE-0025 …one relay, or straight to Kite: the GTT that IS there is returned, not an error",
+          not bad, "; ".join(bad))
+    ex = setup(("A", "B"), A="lost")
+    gid, err = oco(ex)
+    check("TC-PAUSE-0026 …it never reached the broker: looked up ~2 s, then sent ONCE via the next relay, no page",
+          len(K.get_gtts()) == 1 and str(gid) == str(K.gtts[0]["id"]) and Clock.t >= 1.9 and not PAGES,
+          f"armed={len(K.get_gtts())} returned={gid} waited={Clock.t} pages={len(PAGES)} err={err!r}")
+
+
+def t_gtt_equal_slices():
+    """A big leg has several GTTs with the same contract, triggers and quantity."""
+    stop = lambda ex: (ex.place_gtt_sl_only_short(S, 130, 140.0, last_price=100.0), None)   # noqa: E731
+    bad = []
+    for name, place in (("two-sided", oco), ("stop only", stop)):
+        ex = setup(("A", "B"))
+        first, _ = place(ex)
+        MODE["http://A"] = "lost"                          # the second slice's request never arrives
+        second, err = place(ex)
+        if not (len(K.get_gtts()) == 2 and second and str(second) != str(first)):
+            bad.append(f"{name}: first={first} second={second} armed={len(K.get_gtts())} err={err!r}")
+    check("TC-PAUSE-0027 second of two equal slices, its request never arrives: it gets its OWN GTT, never the "
+          "first one's id", not bad, "; ".join(bad))
+    bad = []
+    for name, place in (("two-sided", oco), ("stop only", stop)):
+        ex = setup()
+        first, _ = place(ex)
+        MODE["http://A"] = "lost"                          # and there is no other relay
+        try:
+            second, err = place(ex)
+        except Exception as e:
+            second, err = None, e
+        if not (second is None and err is not None and [str(g["id"]) for g in K.get_gtts()] == [str(first)]
+                and not PAGES):
+            bad.append(f"{name}: second={second} err={err!r} armed={[g['id'] for g in K.get_gtts()]} pages={len(PAGES)}")
+    check("TC-PAUSE-0028 …with no other relay: the second one is reported as failed (the app retries), and the "
+          "first slice's GTT is left armed, not cancelled as a late double", not bad, "; ".join(bad))
+
+
+def t_gtt_oco_lookup_is_exact():
+    ex = setup()
+    want = dict(tradingsymbol=S, trigger_values=[80.0, 140.0], orders=[{"quantity": 130}, {"quantity": 130}])
+
+    def there(trig, qtys, sym=S, status="active"):
+        K.gtts = [{"id": 900, "status": status, "condition": {"tradingsymbol": sym, "trigger_values": trig},
+                   "orders": [{"quantity": q} for q in qtys]}]
+        return ex._find_gtts_like(want)
+    got = {"the same": there([80, 140.0], [130, 130]), "other target": there([80.0, 150.0], [130, 130]),
+           "other stop": there([75.0, 140.0], [130, 130]), "other quantity": there([80.0, 140.0], [65, 65]),
+           "stop only": there([80.0], [130]), "other contract": there([80.0, 140.0], [130, 130], "X"),
+           "already fired": there([80.0, 140.0], [130, 130], status="triggered")}
+    check("TC-PAUSE-0029 the lookup knows a two-sided GTT by both triggers and both quantities; any other GTT is "
+          "not taken for it", got.pop("the same") == ["900"] and not any(got.values()), str(got))
+
+
 def t_direct_mode():
     ex = setup(relays=())
     K.direct_fail_after_send = True
@@ -286,7 +375,8 @@ def t_callers_tag():
 
 if __name__ == "__main__":
     for t in (t_normal_order_costs_nothing, t_answer_lost_single_relay, t_answer_lost_two_relays,
-              t_clear_failures_unchanged, t_really_lost, t_late_arrival, t_gtt, t_direct_mode, t_callers_tag):
+              t_clear_failures_unchanged, t_really_lost, t_late_arrival, t_gtt, t_gtt_oco_answer_lost,
+              t_gtt_equal_slices, t_gtt_oco_lookup_is_exact, t_direct_mode, t_callers_tag):
         try:
             t()
         except Exception as e:

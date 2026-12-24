@@ -9,7 +9,7 @@ when the user has switched remote support off.
 |---|---|
 | `/status` | Every machine on one line: last seen, open legs, net today, LIVE strategies |
 | `/status vps` | One machine: its strategies, mode, state, open legs, net; Kite logged in or not |
-| `/pause vps` | No new entries on that machine (the app's global "Trading on" off). Open positions keep their stops and exits |
+| `/pause vps` | No new trades on that machine (the app's global "Trading on" off). Open trades keep their stops and still exit |
 | `/resume vps` | "Trading on" back on |
 | `/exitall vps` | The app's KILL on every LIVE strategy of that machine: close every live position in the strategy's own safe order, cancel its GTTs, check flat, then switch it to PAPER |
 | `/update vps` | A VPS installs the version Min App Ver names (License Admin) and restarts; the bot says when it reports the new version (REMOTE_UPDATE_20261216, TD-255) |
@@ -53,6 +53,9 @@ hours (Mon–Fri 09:00–15:35 IST) or with a LIVE leg open, and `/restart` with
 `force` (`/update vps force`) to do it anyway. A desktop app refuses `/update` and `/rollback`: it
 updates from its own banner. After `/update` the bot waits up to 20 minutes for the machine to report
 the new version. They need the app release after v12.0.78 on the machine.
+
+`/pause` works as described from the app release after v12.0.116 (PAUSE_EXITS_20261224, DEF-243). On an
+older app a paused machine also refuses its exits and stops: use `/resume` before you exit there.
 
 `/exitall` needs the app release after v12.0.72 on the machine. An older app answers that it is too
 old, and nothing happens there.

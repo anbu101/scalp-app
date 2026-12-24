@@ -1869,7 +1869,7 @@ def _settings_view(key: str, csrf: str, act: str, sreq: Optional[Dict[str, Any]]
     href = base + "?tab=settings"
     out += (f'<div class="box"><h4>GLOBAL <span class="muted">{asof}</span></h4><div class="pad srow">'
             f'<div>Trading switch: <b class="{"up" if trade_on else "bad"}">{"ON" if trade_on else "OFF"}</b>'
-            f' <span class="muted small">(global trade_on — OFF stops every strategy from entering)</span></div>'
+            f' <span class="muted small">(global trade_on — OFF stops new trades; open trades keep their stops and still exit)</span></div>'
             f'<form class="inline" method="post" action="{act}">{csrf}<input type="hidden" name="kind" value="set">'
             f'<input type="hidden" name="path" value="global.trade_on"><input type="hidden" name="value" value="{flip}">'
             f'<button class="{"danger" if trade_on else "btn"}">Turn {flip}</button></form>'
@@ -1945,8 +1945,8 @@ def _tg_box(key, csrf, links) -> str:
     return ('<div class="box mt"><h4>TELEGRAM COMMANDS <span class="muted">in the alerts channel or a private chat with '
             + e(tg_commands.bot_name()) + '</span></h4><div class="pad">'   # ── TG_CHANNEL_20261215 ──
             '<table class="small"><tr><td><code>/status</code></td><td>every machine · <code>/status vps</code> one machine</td></tr>'
-            '<tr><td><code>/pause vps</code></td><td>no new entries (open positions keep their stops and exits)</td></tr>'
-            '<tr><td><code>/resume vps</code></td><td>new entries again</td></tr>'
+            '<tr><td><code>/pause vps</code></td><td>no new trades (open trades keep their stops and still exit)</td></tr>'
+            '<tr><td><code>/resume vps</code></td><td>new trades again</td></tr>'
             '<tr><td><code>/exitall vps</code></td><td>KILL every LIVE strategy: close all, check flat, switch to PAPER</td></tr>'
             '<tr><td><code>/help</code></td><td>this list, in Telegram</td></tr></table>'
 

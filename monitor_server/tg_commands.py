@@ -5,8 +5,8 @@ to (monitor.json telegram_targets: a group or a CHANNEL) and in a private chat w
 
   /status [machine]     every machine in one line each, or one machine's strategies (from its latest report;
                         nothing is asked of the machine)
-  /pause <machine>      no new entries on that machine (the app's global "Trading on" switch off); open
-                        positions keep their stops and exits
+  /pause <machine>      no new trades on that machine (the app's global "Trading on" switch off); open
+                        trades keep their stops and still exit (── PAUSE_EXITS_20261224 ──, DEF-243)
   /resume <machine>     "Trading on" back on
   /exitall <machine>    the app's KILL on every LIVE strategy of that machine: close every live position in
                         the strategy's own safe order, cancel its GTTs, verify flat, then switch it to PAPER
@@ -52,14 +52,14 @@ WATCH_S = 150                # how long to wait for the machine's answer
 FLAT_WATCH_S = 180           # after an exit-all: how long to watch the machine's report for flat
 CODE_TTL_S = 600
 KILL_AGE_S = 120             # an exit-all request expires after 2 minutes
-ACTIONS = {"pause": "pause new entries on", "resume": "resume new entries on", "exitall": "EXIT ALL live positions on",
+ACTIONS = {"pause": "pause new trades on", "resume": "resume new trades on", "exitall": "EXIT ALL live positions on",
            "update": "update", "rollback": "roll back", "restart": "restart"}   # ── REMOTE_UPDATE_20261216 ──
 UPDATE_WATCH_S = 20 * 60     # ── REMOTE_UPDATE_20261216 ── how long to wait for the machine to report the new version
 FORCE_WORDS = ("force", "now")
 HELP = ("<b>Fleet commands</b>\n"
         "/status — every machine\n/status <i>machine</i> — its strategies\n"
-        "/pause <i>machine</i> — no new entries (open positions keep their exits)\n"
-        "/resume <i>machine</i> — new entries again\n"
+        "/pause <i>machine</i> — no new trades (open trades keep their stops and still exit)\n"
+        "/resume <i>machine</i> — new trades again\n"
         "/exitall <i>machine</i> — KILL every LIVE strategy: close all, verify flat, switch to PAPER\n"
         "/update <i>machine</i> — a VPS installs Min App Ver and restarts (add <i>force</i> in market hours / with LIVE legs)\n"
         "/rollback <i>machine</i> — a VPS goes back to the version before\n"
@@ -70,8 +70,8 @@ HELP = ("<b>Fleet commands</b>\n"
         "Tip: in a private chat with me, type / to pick a command from the menu.")
 # ── TG_CHANNEL_20261215 ── Telegram's "/" menu (private chats and groups)
 COMMANDS = [{"command": "status", "description": "every machine, or /status <machine>"},
-            {"command": "pause", "description": "/pause <machine> - no new entries"},
-            {"command": "resume", "description": "/resume <machine> - new entries again"},
+            {"command": "pause", "description": "/pause <machine> - no new trades; open ones still exit"},
+            {"command": "resume", "description": "/resume <machine> - new trades again"},
             {"command": "exitall", "description": "/exitall <machine> - KILL every LIVE strategy"},
             {"command": "update", "description": "/update <machine> - VPS: install Min App Ver"},   # ── REMOTE_UPDATE_20261216 ──
             {"command": "rollback", "description": "/rollback <machine> - VPS: previous version"},
@@ -336,7 +336,7 @@ def handle_update(u: Dict[str, Any], cfg: Dict[str, Any], now: Optional[float] =
                                "force": force, "from_version": d.get("app_version")}   # ── REMOTE_UPDATE_20261216 ──
         warn = ("\nEvery LIVE strategy on it is KILLed: all its positions closed at market, GTTs cancelled, "
                 "checked flat, then switched to PAPER." if cmd == "exitall" else
-                "\nOpen positions keep their stops and exits." if cmd == "pause" else "")
+                "\nOpen trades keep their stops and still exit." if cmd == "pause" else "")
         if cmd in ("update", "rollback", "restart"):   # ── REMOTE_UPDATE_20261216 ──
             warn = (f"\nIt runs v{_esc(d.get('app_version') or '?')}. "
                     + ("It installs the version License Admin's Min App Ver names, then restarts (a few minutes). "
@@ -430,8 +430,8 @@ def result_text(p: Dict[str, Any], r: Optional[Dict[str, Any]]) -> str:
         return f"🔁 <b>{lab}</b>: restarting ({int(d.get('open_live_legs') or 0)} LIVE legs open)."
     if p["cmd"] in ("pause", "resume"):
         return (f"{'⏸' if p['cmd'] == 'pause' else '▶️'} <b>{lab}</b>: Trading on {_esc(d.get('before'))} → "
-                f"{_esc(d.get('after'))}. " + ("No new entries; open positions keep their exits." if p["cmd"] == "pause"
-                                                 else "New entries allowed again."))
+                f"{_esc(d.get('after'))}. " + ("No new trades. Open trades keep their stops and still exit." if p["cmd"] == "pause"
+                                                 else "New trades allowed again."))
     started = d.get("started") or []
     if not started:
         return f"✓ <b>{lab}</b>: nothing LIVE to exit" + (f" ({_esc(d.get('note'))})" if d.get("note") else "") + "."

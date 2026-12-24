@@ -566,13 +566,14 @@ function SettingsTab({ d, m, ask, save, onPick, narrow, oneCol, isMobile }) {
       {changes}
       <div style={box} data-testid="sup-global">
         <div style={h4}><span>Global</span><span style={{ ...small, textTransform: "none", letterSpacing: 0 }}>{asof}</span></div>
+        {/* ── PAUSE_EXITS_20261224 ── (DEF-243) what OFF does, as the app does it */}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
           <div style={{ fontSize: 13 }}>Trading switch: <b style={{ color: s.trade_on ? colors.success : colors.danger }}>{s.trade_on ? "ON" : "OFF"}</b>{" "}
-            <span style={small}>(global trade_on — OFF stops every strategy from entering)</span></div>
+            <span style={small}>(global trade_on — OFF stops new trades; open trades keep their stops and still exit)</span></div>
           <button type="button" style={s.trade_on ? dangerBtn : pillBtn} data-testid="sup-trade-switch"
             onClick={() => ask({ kind: "set", path: "global.trade_on", value: flip },
               { title: `Turn trading ${flip} on ${m.label}`, danger: s.trade_on, button: `Turn ${flip}`,
-                lines: [s.trade_on ? "OFF stops every strategy on the machine from entering" : "every strategy may enter again"] })}>
+                lines: [s.trade_on ? "OFF stops new trades on the machine. Open trades keep their stops and still exit." : "new trades are allowed again"] })}>
             Turn {flip}</button>
           {readBtn("Read again")}
         </div>

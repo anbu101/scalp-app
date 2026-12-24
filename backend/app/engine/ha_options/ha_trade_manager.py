@@ -84,7 +84,6 @@ from app.config.strategy_loader import (
     load_strategy_config,
     load_strategy_config_ex,
 )
-from app.config.global_loader import load_global_config
 from app.db.trades_repo import insert_trade, close_trade, update_gtt
 from app.trading.paper_trade_recorder import PaperTradeRecorder
 from app.db.paper_trades_repo import (
@@ -1471,24 +1470,9 @@ class HATradeManager:
             # Within cooldown window → skip this attempt silently.
             if _now - self._exit_fail_at.get(side, 0.0) < _EXIT_RETRY_COOLDOWN_S:
                 return
-            # A retry (attempt > 0) is only allowed while trading is enabled; a
-            # user hitting Trading-Disable must be able to stop a failing resell.
-            # The FIRST attempt (_fails == 0) is never gated — you must always be
-            # able to flatten a genuinely open live position.
-            # ── HA_LIVE_ORDERS_20261217 ── not gated HERE; the sell now goes through
-            # the executor, whose Trading switch check refuses every strategy's
-            # orders while OFF (exits too): counted once, sent again once ON.
-            try:
-                if not load_global_config().get("trade_on", False):
-                    write_audit_log(
-                        f"[HA][LIVE][EXIT_RETRY_SUPPRESSED_DISABLED] {symbol} "
-                        f"side={side} — trade_on=FALSE; not resending exit sell"
-                    )
-                    return
-            except Exception:
-                # Config unreadable → be conservative, allow the retry (flatten
-                # bias) but it remains bounded by _EXIT_MAX_ATTEMPTS below.
-                pass
+            # ── PAUSE_EXITS_20261224 ── (DEF-243) a retry used to be held back while
+            # the Trading switch was off. The switch stops new trades only: the
+            # retry goes, bounded by the cooldown above and _EXIT_MAX_ATTEMPTS.
         # ── EXIT_SELL_BACKOFF (pre-sell gate) END ─────────────────
 
         # ── FLAT_GUARD BEGIN ──────────────────────────────────────

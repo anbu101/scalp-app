@@ -27,6 +27,7 @@ import time
 
 from app.event_bus.audit_logger import write_audit_log
 from app.event_bus.inapp_events import record_alert
+from app.execution import broker_truth
 from app.risk.strategy_max_loss_guard import reset_strategy_risk_alerts
 from app.trading.trade_state_manager import TradeStateManager
 from app.db.trades_repo import close_trade
@@ -154,12 +155,9 @@ def _squareoff_live_trades() -> int:
     Returns the number of slots closed.
     """
     from app.execution.executor_factory import get_executor_for_strategy
-    from app.config.global_loader import load_global_config
 
-    if not load_global_config().get("trade_on", False):
-        write_audit_log("[EOD][SCALP][LIVE] trade_on=FALSE — skipping live squareoff")
-        return 0
-
+    # ── PAUSE_EXITS_20261224 ── (DEF-243) the Trading switch no longer skips this:
+    # it stops new trades only, and this is also what KILL runs for SCALP_V1.
     strategy_slots = TradeStateManager._REGISTRY.get(STRATEGY_ID, {})
 
     if not strategy_slots:
@@ -188,9 +186,29 @@ def _squareoff_live_trades() -> int:
 
         exit_order_id = None
         exit_price    = None
+        confirmed     = False                        # the trade is closed at the broker
+
+        # ── PAUSE_EXITS_20261224 ── (DEF-243) closed already? Its GTT may have fired, or
+        # a person closed it, since the last 10-second broker check: an order now would
+        # open the opposite position. Left out only on proof: the broker shows the
+        # contract flat, no other strategy is on it, and a completed exit on it that
+        # this app did not place. Anything less, or an unreadable broker → the exit goes.
+        try:
+            if broker_truth.own_net_qty(executor, symbol, STRATEGY_ID, log=write_audit_log) == 0:
+                got, exit_price = broker_truth.foreign_exit_fill(
+                    executor, symbol, direction == "SHORT", want_qty=qty,
+                    not_before_ts=getattr(trade, "entry_time", None))
+                confirmed = got > 0
+        except Exception as e:
+            write_audit_log(f"[EOD][SCALP][LIVE][FLAT_CHECK_ERR] {symbol} ERR={repr(e)}")
 
         try:
-            if direction == "SHORT":
+            if confirmed:
+                write_audit_log(
+                    f"[EOD][SCALP][LIVE] {symbol} was already closed at the broker "
+                    f"@ {exit_price} — no order sent"
+                )
+            elif direction == "SHORT":
                 # Sold entry → Buy back to close
                 exit_order_id = executor.place_buy_exit(
                     symbol=symbol,
@@ -204,10 +222,11 @@ def _squareoff_live_trades() -> int:
                     qty=qty,
                 )
 
-            write_audit_log(
-                f"[EOD][SCALP][LIVE] Exit order placed "
-                f"order_id={exit_order_id} slot={slot_name}"
-            )
+            if exit_order_id:
+                write_audit_log(
+                    f"[EOD][SCALP][LIVE] Exit order placed "
+                    f"order_id={exit_order_id} slot={slot_name}"
+                )
 
         except Exception as e:
             write_audit_log(
@@ -218,13 +237,52 @@ def _squareoff_live_trades() -> int:
             # Mark as BROKER_EXIT so reconciliation handles it.
             exit_order_id = None
 
-        # Best-effort fill price
-        if exit_order_id:
-            time.sleep(1.5)
+        # Fill price. ── PAUSE_EXITS_20261224 ── read until the order is COMPLETE, up to
+        # 7.5 s as in TradeStateManager._force_exit (was one read after 1.5 s): the GTT
+        # below may go only once the exit is filled.
+        for _ in range(15 if exit_order_id else 0):
+            time.sleep(0.5)
             try:
-                exit_price = executor.get_last_avg_price(exit_order_id)
+                fill = executor.get_order_fill(exit_order_id) or {}
+                status = str(fill.get("status") or "").upper()
+                exit_price = float(fill.get("avg_price") or 0) or exit_price
             except Exception:
-                pass
+                continue
+            confirmed = status == "COMPLETE"
+            if status in ("REJECTED", "CANCELLED", "LAPSED") or (confirmed and exit_price):
+                break
+
+        # ── PAUSE_EXITS_20261224 ── (DEF-243) the trade's stop-and-target GTT goes as soon
+        # as the trade is closed: the slot is cleared below, so a GTT left armed has no
+        # owner and can open a position later. Not before: if the exit does not go through,
+        # that GTT is the only stop the position has. Anything left at the broker → alert.
+        gtt_id = getattr(trade, "gtt_id", None)
+        left = ""
+        if not confirmed:
+            left = (f"Scala: the exit of {symbol} is not confirmed, so the position may still be open. "
+                    f"Check the broker now, and close it there if it is open. "
+                    + (f"Then delete its GTT {gtt_id}, which was left in place as its stop."
+                       if gtt_id else "It has no stop GTT."))
+        elif gtt_id:
+            gone = fired = False
+            try:
+                gone = executor.cancel_gtt_verified(gtt_id)
+                fired = bool(exit_order_id) and executor.gtt_last_state(gtt_id) == "triggered"
+            except Exception as e:
+                write_audit_log(f"[EOD][SCALP][LIVE][GTT_CANCEL_WARN] gtt={gtt_id} ERR={repr(e)}")
+            if not gone:
+                left = (f"Scala: {symbol} is closed, but its GTT {gtt_id} could not be cancelled and may still "
+                        f"be armed. Delete this GTT at the broker yourself, or it can place an order later.")
+            elif fired:
+                left = (f"Scala: {symbol} is closed, but its GTT {gtt_id} fired as well. Check the broker now for "
+                        f"an extra position or a waiting order on it.")
+        if left:
+            write_audit_log(f"[EOD][SCALP][LIVE][LEFT_AT_BROKER] {left}")
+            try:
+                from app.api.telegram_api import notify_critical
+                notify_critical({"message": left, "severity": "error"})
+            except Exception as e:
+                write_audit_log(f"[EOD][SCALP][LIVE][ALERT_ERR] {repr(e)}")
 
         if not exit_price or exit_price <= 0:
             exit_price = LTPStore.get(symbol)
