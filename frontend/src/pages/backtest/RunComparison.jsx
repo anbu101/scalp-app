@@ -27,6 +27,7 @@ import AiPanel from "./AiPanel";   // ── AI_PANEL ──
 import ReportView, { buildReportHtml } from "./ReportView";   // ── REPORT_VIEW ──
 import { tsgBankText } from "./tsgBankPerLot";   // ── TSG2_BANK_PER_LOT_20261219 ──
 import { lotCompOf, lotCompChip, scaleLots, lotSizeOf, perBaseLotOf } from "./lotCompounding";   // ── LOT_COMP_20260924 ── ── LOT_COMP_EQ_20260924 ──
+import { fibParamSummary, isFibConfig } from "./fibConfig";   // ── FIB_V1_20261224 ──
 import { fmtIcSl, brkParamSummary, orvParamSummary, orbParamSummary, stfcParamSummary, emcParamSummary } from "./paramFormat";   // ── STRAT_PRUNE_20261216 ── cbo/fvg formatters gone   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── IC_IV_SL ── ── CBO_PARAMS_EXPORT_20260830 ──
 
 // Persisted column (metric) selection — survives navigation + app restart.
@@ -513,7 +514,7 @@ function makeKpiDefs(fmtInr, marginOf = () => null) {
   return [...base, ...exitDefs];
 }
 
-const STRAT_LABEL = { SCALP_V1: "V1", SCALP_V3: "V3", SCALP_V5: "V5", HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V4: "IC4", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", TMA_V1: "TMA", TMA_V2: "TMA2", TSG_V1: "TSG", TSG_V2: "TSG2" /* ── TSG_V2_20261216 ── */, VAP_V1: "VAP", VET_V1: "VET", BRK_V1: "BRK", ORV_V1: "ORV", ORB_V1: "ORB", STFC_V1: "STFC", EMC_V1: "EMC" };   /* ── COMPARE_EMC_CHIP_20261012 ── */   // ── BRK_V1_UI_20260830 ── ── ORB_PCT_20260903 ──
+const STRAT_LABEL = { SCALP_V1: "V1", SCALP_V3: "V3", SCALP_V5: "V5", HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V4: "IC4", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", TMA_V1: "TMA", TMA_V2: "TMA2", TSG_V1: "TSG", TSG_V2: "TSG2" /* ── TSG_V2_20261216 ── */, VAP_V1: "VAP", VET_V1: "VET", BRK_V1: "BRK", ORV_V1: "ORV", ORB_V1: "ORB", STFC_V1: "STFC", EMC_V1: "EMC", FIB_V1: "FIB" /* ── FIB_V1_20261224 ── */ };   /* ── COMPARE_EMC_CHIP_20261012 ── */   // ── BRK_V1_UI_20260830 ── ── ORB_PCT_20260903 ──
 const STATUS_COLOR = (c, status) =>
   status === "done" ? c.profit : status === "error" ? c.loss : status === "cancelled" ? c.warning : c.text.muted;
 
@@ -558,6 +559,7 @@ function paramSummaryBase(run) {
   // ── ORB_V1_UI_20260903 ── MUST run before the CBO check: ORB configs also
   // carry both_side_policy + breakout_buffer_pts. Key: orb_minutes +
   // both_side_policy (ORV lacks the policy, CBO lacks orb_minutes).
+  if (isFibConfig(cfg)) return fibParamSummary(cfg);   // ── FIB_V1_20261224 ──
   if (cfg.sel_prem_min != null && cfg.ema_slow != null) {   // ── EMC_V1_20261011 ── key: sel_prem_min + ema_slow
     return emcParamSummary(cfg);
   }
@@ -1030,7 +1032,7 @@ export default function RunComparison({
           {/* ── WICK_PST_V1_REMOVAL ── retired strategies dropped from the
               filter chips. Archived WICK_V1 / PST_V1 runs are NOT hidden —
               they still appear under "ALL", just without a dedicated chip. */}
-          {["ALL", "SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V3", "IC_V4", "TMA_V1", "TMA_V2", "TSG_V1", "TSG_V2" /* ── TSG_V2_20261216 ── */, "VET_V1", "BRK_V1", "ORB_V1", "STFC_V1", "EMC_V1" /* ── STRAT_PRUNE_20261216 ── GC/CBO/FVG chips gone */ /* ── COMPARE_EMC_CHIP_20261012 ── */ /* ── IC3_BACKTEST_20261205 ── */ ].map((sId) /* ── ORB_UICLEAN_20260903 ── ORV chip retired; historical ORV runs list under ALL */ => ( /* ── RUN_FAVOURITES_20260830 ── CBO/BRK chips */ /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 filter chip removed; historical VAP runs still list under ALL */
+          {["ALL", "SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V3", "IC_V4", "TMA_V1", "TMA_V2", "TSG_V1", "TSG_V2" /* ── TSG_V2_20261216 ── */, "VET_V1", "BRK_V1", "ORB_V1", "STFC_V1", "EMC_V1", "FIB_V1" /* ── FIB_V1_20261224 ── */ /* ── STRAT_PRUNE_20261216 ── GC/CBO/FVG chips gone */ /* ── COMPARE_EMC_CHIP_20261012 ── */ /* ── IC3_BACKTEST_20261205 ── */ ].map((sId) /* ── ORB_UICLEAN_20260903 ── ORV chip retired; historical ORV runs list under ALL */ => ( /* ── RUN_FAVOURITES_20260830 ── CBO/BRK chips */ /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 filter chip removed; historical VAP runs still list under ALL */
             <button key={sId}
               style={chip(sId === "ALL" ? fStrategy.size === 0 : fStrategy.has(sId))}
               title={sId === "ALL" ? "Clear strategy filter" : "Click to toggle — combine several strategies"}

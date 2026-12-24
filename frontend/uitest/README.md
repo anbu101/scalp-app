@@ -57,3 +57,7 @@ save a mode or lots calls `useLiveConfirm()` (src/components/LiveConfirm.jsx) be
                                                                 # --shots FOLDER saves the card's pictures
 
 Answers come from `payoff_fixture.py`: made-up positions put through the real maths (`backend/app/risk/payoff.py`).
+
+## The Fibonacci breakout on the Backtest page (FIB_V1_20261224)
+
+    PYTHONPATH=../backend python3 uitest/test_ui_fib.py         # 17 checks; its own port, so it may run while Scalp is open

@@ -29,6 +29,7 @@ import {   // ── VET_FG_SWEEP_20261207 ── flip-guard window axes (TD-164
   parseFgWindow, parseFgTime, applyFgWindow, applyFgStart, applyFgEnd,
   fmtFgWindow, fmtFgStart, fmtFgEnd, dropBadFgCombos,
 } from "./vetFlipGuardSweep";
+import { FIB_AXES } from "./fibConfig";   // ── FIB_V1_20261224 ──
 
 const OAT_MAX = 12;
 const GRID_MAX = 30;
@@ -66,7 +67,7 @@ const _conds = (tok) => {
 };
 // ── LOT_COMP_20260924 ── calendar-stepped lot compounding, every strategy
 // this launcher knows. Either axis at 0 clears BOTH keys (= OFF).
-const LOT_COMP_STRATS = [V1, V3, V5, HA, IC, TMA, TMA2, TSG, TSG2, VAP, VET, BRK, ORB, STFC, EMC];   // ── EMC_V1_20261011 ──
+const LOT_COMP_STRATS = [V1, V3, V5, HA, IC, TMA, TMA2, TSG, TSG2, VAP, VET, BRK, ORB, STFC, EMC, "FIB_V1" /* ── FIB_V1_20261224 ── */];   // ── EMC_V1_20261011 ──
 const _lotCompApply = (key, other) => (c, v) => {
   if (v > 0) c[key] = Math.floor(v);
   else { delete c[key]; delete c[other]; }
@@ -916,6 +917,7 @@ const AXES = [
   { key: "emc_dir", label: "EMC direction", strategies: [EMC],
     hint: "BOTH, CE, PE", parse: (tok) => { const v = tok.trim().toUpperCase(); return ["BOTH", "CE", "PE"].includes(v) ? { v } : { err: `"${tok}" must be BOTH, CE or PE` }; },
     apply: (c, v) => { c.direction = v; }, fmt: (v) => v },
+  ...FIB_AXES,   // ── FIB_V1_20261224 ── every setting of the form
 ];
 /* ── SWEEP_AXES END ── */
 

@@ -68,6 +68,7 @@ const ACCENT = {
   VET_V1: "#f97316",   // ── VET_V1 ── orange-500 (distinct from every accent above)
   ORB_V1: "#f59e0b",   // ── ORB_V1 ──
   EMC_V1: "#e11d48",   // ── EMC_V1_20261011 ──
+  FIB_V1: "#84cc16",   // ── FIB_V1_20261224 ──
 };
 const STRAT_LABEL = {
   SCALP_V1: "V1", SCALP_V3: "V3", SCALP_V5: "V5",
@@ -79,6 +80,7 @@ const STRAT_LABEL = {
   VET_V1: "VET",   // ── VET_V1 ──
   ORB_V1: "ORB",   // ── ORB_V1 ──
   EMC_V1: "EMC",   // ── EMC_V1_20261011 ──
+  FIB_V1: "FIB",   // ── FIB_V1_20261224 ──
   BRK_V1: "BRK",   // ── PF_FAVOURITES_20260830 ──   ── STRAT_PRUNE_20261216 ── CBO_V1 gone
 };
 // Strategies the launch panel can stage (SCALP page scope — buildConfig
@@ -87,7 +89,7 @@ const STRAT_LABEL = {
 // runners are gone). The colour + short-label maps above deliberately keep
 // their entries so archived runs still plot and label correctly.
 const LAUNCHABLE = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V4", "IC_V3", "TMA_V1", "TMA_V2", "TSG_V1", "TSG_V2",
-  "VET_V1", "EMC_V1", "ORB_V1", "BRK_V1"];   // ── PF_LOTS_DIAL_20261219 ── + Ionic, Velvet, Ember, Outrider, Breaker (the form builds all of them)   // ── PST_REMOVAL_20260909 ── PST launch chips removed
+  "VET_V1", "EMC_V1", "ORB_V1", "BRK_V1", "FIB_V1"];   // ── PF_LOTS_DIAL_20261219 ── + Ionic, Velvet, Ember, Outrider, Breaker (the form builds all of them)   // ── PST_REMOVAL_20260909 ── PST launch chips removed
 
 // Lot sizes for the premium-notional exposure estimate (qty = lots × lot size).
 const LOT_SIZE = { NIFTY: 65, BANKNIFTY: 30 };

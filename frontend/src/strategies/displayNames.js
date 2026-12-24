@@ -59,6 +59,7 @@ export const STRATEGY_DISPLAY = {
   ORB_V1:    { real: "ORB V1",        code: "Outrider",   sub: "15m ORB breakout" },   // ── ORB_V1 ──
   STFC_V1:   { real: "STFC V1",       code: "Sabre",      sub: "SuperTrend flip-confirm" },   // ── STFC_OPT_20260913 ──
   EMC_V1:    { real: "EMC V1",        code: "Ember",      sub: "EMA 9/21 spot→option" },   // ── EMC_V1_20261011 ──
+  FIB_V1:    { real: "FIB V1",        code: "Firebird",   sub: "Fibonacci breakout" },   // ── FIB_V1_20261224 ── backtest only
   // ── STRAT_PRUNE_20261216 ── GC_V1 "Glacier", FVG_V1 "Fissure", LVB_V1 "Tripwire" removed from the app
   BRK_V1:    { real: "BRK V1",        code: "Breaker",    sub: "09:25 \u20B9180 breakout" },   // ── BRK_V1 ──
 };

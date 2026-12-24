@@ -227,6 +227,9 @@ def _merge_block_results(results: list) -> dict:
             summ["max_drawdown"] = round(-mdd if any(x < 0 for x in dds) else mdd, 2)
         if summ.get("total_trades"):
             summ["win_rate"] = round(100.0 * (summ.get("wins") or 0) / summ["total_trades"], 2)
+        if all((r.get("summary") or {}).get("diag_fib") for r in results):   # ── FIB_V1_20261224 ──
+            from app.backtest.fib.backtest_fib_runner import merge_diag
+            summ["diag_fib"] = merge_diag([r["summary"]["diag_fib"] for r in results])
     base["summary"] = summ
     return base
 
@@ -666,6 +669,14 @@ def _dispatch_run_impl(*, strategy_id, underlying, df, dt, config, progress_cb, 
                 "strategy_id": strategy_id,
                 # ── ABORT_REASON_PASSTHROUGH ── same contract as the IC arm
                 "aborted": brk.get("aborted"), "reason": brk.get("reason")}
+
+    if strategy_id == "FIB_V1":
+        # ── FIB_V1_20261224 ── "Firebird", opening-candle Fibonacci breakout, backtest only.
+        # Same arm in backtest_routes.
+        from app.backtest.fib.backtest_fib_runner import run_fib_backtest
+        return run_fib_backtest(db_path=str(db), strategy_id=strategy_id, underlying=underlying,
+                                date_from=df, date_to=dt, config_override=(config or {}),
+                                progress_cb=progress_cb, cancel_cb=cancel_cb)
 
     if strategy_id == "STFC_V1":
         # ── STFC_OPT_20260913 ── SuperTrend flip-confirm on index SPOT with

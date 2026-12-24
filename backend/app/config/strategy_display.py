@@ -55,6 +55,7 @@ STRATEGY_DISPLAY = {
     "ORB_V1":    ("ORB V1",         "Outrider"),   # ── ORB_V1 2026-09-03 ──
     "BRK_V1":    ("BRK V1",         "Breaker"),   # ── BRK_V1_LIVE_20260902 ──
     "EMC_V1":    ("EMC V1",         "Ember"),     # ── EMC_V1_20261011 ──
+    "FIB_V1":    ("FIB V1",         "Firebird"),  # ── FIB_V1_20261224 ── backtest only; mirror of displayNames.js
     # ── STRAT_PRUNE_20261216 ── GC_V1 "Glacier", FVG_V1 "Fissure", LVB_V1 "Tripwire" removed from the app
     "STFC_V1":   ("STFC V1",        "Sabre"),     # ── PF_PDF_CODENAME_20261015 ── mirror of displayNames.js
 }

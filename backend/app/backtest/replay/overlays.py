@@ -877,7 +877,53 @@ def _emc(ctx) -> dict:
     return out
 
 
+# ════════════════════════════════════════════════════════
+# FIB_V1 — ── FIB_V1_20261224 ── opening range + Fibonacci levels of the trade's own day
+# ════════════════════════════════════════════════════════
+def _fib(ctx) -> dict:
+    from app.backtest.fib.backtest_fib_runner import merge_cfg, rules_of
+    from app.backtest.fib.fib_v1_engine import day_matrix, day_setup, level, signals
+    cfg = merge_cfg(ctx.cfg)[0]
+    tf, prim, ovs, notes = cfg["trigger_minutes"], ctx.primary(), [], []
+    at = lambda ds, m: ds + (SESSION_OPEN_MIN + m) * 60   # noqa: E731
+    for d in ctx.days:
+        ds = day_start(d)
+        x = day_matrix([(int(r["ts"]), r["open"], r["high"], r["low"], r["close"]) for r in ctx.corpus.spot_1m(d)], ds)
+        su = day_setup(x, cfg["range_minutes"], cfg["range_rule"]) if x else None
+        if su is None:
+            continue
+        hi, lo, frm, end = su.hi, su.lo, su.end, at(ds, 374)
+        if cfg["range_mode"] == "rolling" and ist_date(int(prim["entry_ts"])) == d:
+            m = (int(prim["entry_ts"]) - ds) // 60 - SESSION_OPEN_MIN
+            sig = next((s for s in signals(x, su, rules_of(cfg)) if s.minute == m), None)
+            if sig is None:
+                notes.append("the trade's trigger is not in today's price data (corrected since the run?)")
+            else:
+                hi, lo, frm = sig.hi, sig.lo, m - tf
+        ovs.append({"type": "box", "label": f"range {hi:.1f} / {lo:.1f}", "color": "primary",
+                    "from_ts": ds + SESSION_OPEN_MIN * 60, "to_ts": at(ds, su.end), "top": hi, "bottom": lo, "fill": True})
+        ent, seen = cfg["entry_level"], set()
+        for frac, side, tone in [(ent, 1, "profit"), (ent, -1, "loss")] + (
+                [(cfg["stop_level"], 1, "muted"), (cfg["stop_level"], -1, "muted")]
+                if cfg["stop_mode"] in ("level", "tighter", "wider") else []):
+            v, f = level(hi, lo, frac, side), round(frac if side > 0 else 1 - frac, 3)
+            if f in seen:
+                continue
+            seen.add(f)
+            ovs.append({"type": "level", "label": f"{f:g} · {v:.1f}", "value": round(v, 2), "color": tone,
+                        "from_ts": at(ds, frm), "to_ts": end})
+    return {"spot_tf": tf, "spot_overlays": ovs, "notes": notes, "sl_basis": "spot", "tp_basis": "spot",
+            "config_brief": f"{cfg['range_minutes']}m opening candle · {tf}m closes past {ent_text(cfg)}",
+            "parity": {"tier": "exact", "detail": "day_setup + level (engine); SL / TP are the stored Nifty levels"}}
+
+
+def ent_text(cfg) -> str:
+    e = cfg["entry_level"]
+    return f"{e:g} (CE side) / {round(1 - e, 3):g} (PE side)"
+
+
 REGISTRY = {
+    "FIB_V1": _fib,   # ── FIB_V1_20261224 ──
     "TMA_V1": lambda c: _tma(c, False),
     "TMA_V2": lambda c: _tma(c, True),
     "VET_V1": _vet,

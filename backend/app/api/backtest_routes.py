@@ -197,8 +197,8 @@ def run_start(req: RunRequest):
     # pst_v1_engine signal stack is gone (pst_indicators stays: TMA/VET use it).
     # ── HA_SELL_REMOVAL_20260922 ── HA_SELL retired (never used); backtest_ha_sell_runner.py deleted.
     # ── STRAT_PRUNE_20261216 ── GC_V1, CBO_V1 and FVG_V1 removed from the app (runners deleted).
-    if req.strategy_id not in ("SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V3", "IC_V4", "TSG_V1", "TSG_V2", "TMA_V1", "TMA_V2", "VAP_V1", "VET_V1", "BB_V1", "BB_V2", "BRK_V1", "ORV_V1", "ORB_V1", "STFC_V1", "EMC_V1"):   # ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──   # ── IC3_BACKTEST_20261205 ──
-        raise HTTPException(400, "Supported: SCALP_V1, SCALP_V3, SCALP_V5, HA_V1, IC_V1, IC_V2, IC_V3, IC_V4, TSG_V1, TSG_V2, TMA_V1, TMA_V2, VAP_V1, VET_V1, BB_V1, BB_V2, BRK_V1, ORV_V1, ORB_V1, STFC_V1, EMC_V1")
+    if req.strategy_id not in ("SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "IC_V3", "FIB_V1", "IC_V4", "TSG_V1", "TSG_V2", "TMA_V1", "TMA_V2", "VAP_V1", "VET_V1", "BB_V1", "BB_V2", "BRK_V1", "ORV_V1", "ORB_V1", "STFC_V1", "EMC_V1"):   # ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──   # ── IC3_BACKTEST_20261205 ──
+        raise HTTPException(400, "Supported: SCALP_V1, SCALP_V3, SCALP_V5, HA_V1, IC_V1, IC_V2, IC_V3, FIB_V1, IC_V4, TSG_V1, TSG_V2, TMA_V1, TMA_V2, VAP_V1, VET_V1, BB_V1, BB_V2, BRK_V1, ORV_V1, ORB_V1, STFC_V1, EMC_V1")
     try:
         df = datetime.strptime(req.date_from, "%Y-%m-%d").date()
         dt = datetime.strptime(req.date_to, "%Y-%m-%d").date()
@@ -424,6 +424,17 @@ def run_start(req: RunRequest):
                         "aborted": brk.get("aborted"), "reason": brk.get("reason"),
                     }
                     # ── BRK_V1_20260830 END ──
+                elif req.strategy_id == "FIB_V1":
+                    # ── FIB_V1_20261224 ── "Firebird", opening-candle Fibonacci breakout, backtest only.
+                    # Same arm in queue_worker._dispatch_run_impl.
+                    from app.utils.app_paths import APP_HOME
+                    from app.backtest.fib.backtest_fib_runner import run_fib_backtest
+                    result = run_fib_backtest(
+                        db_path=str(APP_HOME / "backtest" / "backtest.db"), strategy_id=req.strategy_id,
+                        underlying=req.underlying, date_from=df, date_to=dt,
+                        config_override=(req.config_override or {}), progress_cb=_cb,
+                        cancel_cb=lambda: _JOBS.run.get("cancel", False),
+                    )
                 elif req.strategy_id == "STFC_V1":
                     # ── STFC_OPT_20260913 BEGIN ── SuperTrend flip-confirm on
                     # index SPOT (tf bars), ATM±offset weekly option BUY at the

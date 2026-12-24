@@ -39,6 +39,7 @@ CODENAMES = {
     "BRK_V1": "Breaker",
     "EMC_V1": "Ember",
     "STFC_V1": "Sabre",
+    "FIB_V1": "Firebird",   # ── FIB_V1_20261224 ── backtest only
 }
 
 _ID = re.compile(r"\b(" + "|".join(sorted(map(re.escape, CODENAMES), key=len, reverse=True)) + r")\b")
