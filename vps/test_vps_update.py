@@ -4,6 +4,7 @@
 # ── KITE_IPV4_20261215 ── (DEF-174) TC-VPS-0020…0022 installer IPv4-preference block
 # ── VPS_ONBOARD_FLAGS_20261215 ── (TD-230) TC-VPS-0023…0032 installer --ts-authkey / --hostname / --license-key
 # ── REMOTE_UPDATE_20261216 ── (TD-255) TC-VPS-0033 a roll-back request (serve-request)
+# ── AUDIT_FIXES_20261224 ── (DEF-250) TC-AFIX-0011…0023 a version whose parts fail at boot is not healthy
 # The VPS updater (vps/scalp_vps_update.py): signature check, install beside the
 # running version, venv reuse, switch, restart, health check, roll-back, pruning.
 # Hermetic: a temp ROOT, releases signed with a throw-away key, restart and health
@@ -295,6 +296,153 @@ check("TC-VPS-0033 serve-request with {\"action\": \"rollback\"} goes back to th
       "removes the request and reports done",
       rc1 == 0 and there == ("1.0.6", False, "done") and rc2 == 0 and U.current_version() == "1.0.2"
       and U.read_json(U.state_path(), {}).get("previous") == "1.0.6", (rc1, there, rc2, U.current_version()))
+
+# ── AUDIT_FIXES_20261224 BEGIN ── (DEF-250) the real health check, against a fake app on a port of its own ──
+import http.server   # noqa: E402
+import threading     # noqa: E402
+
+APP = {}        # release name -> what that version's app answers
+GETS = []
+
+
+class FakeApp(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        GETS.append(self.path)
+        a = APP.get(U.current_version(), {})
+        body = {"/health": {"status": "ok", "db": "ok"},
+                "/system/version": {"current_version": U.current_version()},
+                "/boot-status": a.get("boot")}.get(self.path)
+        if a.get("down") or body is None:
+            self.send_error(404)
+            return
+        if callable(body):
+            body = body()
+        raw = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, *a):
+        pass
+
+
+web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeApp)
+threading.Thread(target=web.serve_forever, daemon=True).start()
+real_port, real_check = U.PORT, os.environ.pop("SCALP_VPS_HEALTH_CMD")
+U.PORT, U.BOOT_SETTLE_S = web.server_address[1], 0.6
+
+
+def boot(*failures, complete=True):
+    return {"startup_complete": complete, "startup_phase": "complete", "degraded": bool(failures),
+            "failures": [{"phase": p, "error": e} for p, e in failures]}
+
+
+def update(n, old_app, new_app):
+    """v3.<n>.0 is running with old_app, v3.<n>.1 is installed and answers new_app → (healthy, version now, status)"""
+    a, b = f"3.{n}.0", f"3.{n}.1"
+    APP[a], APP[b] = {"boot": None}, new_app
+    inst(a, *make_release(a), restart=False)
+    APP[a] = old_app
+    try:
+        inst(b, *make_release(b))
+        ok = True
+    except U.UpdateError:
+        ok = False
+    return ok, U.current_version() == (b if ok else a), st().get("state")
+
+
+NAME_ERR = ("launch VET_V1", "NameError: name 'x' is not defined")
+r = update(1, {"boot": boot()}, {"boot": boot(NAME_ERR)})
+check("TC-AFIX-0011 a new version in which a strategy fails to start (it started before) is rolled back, "
+      "although /health says ok", r == (False, True, "rolled_back"), r)
+r = update(2, {"boot": boot(("launch VET_V1", "KeyError: 'y'"))}, {"boot": boot(NAME_ERR)})
+check("TC-AFIX-0012 the same part already failed under the old version: the update stays", r == (True, True, "done"), r)
+r = update(3, {"boot": boot()}, {"boot": boot()})
+check("TC-AFIX-0013 no failures (broker not logged in, strategies OFF or not licensed list none): the update stays",
+      r == (True, True, "done"), r)
+outside = (("instruments_and_index_state", "ReadTimeout: HTTPSConnectionPool(host='x', port=443): Read timed out."),
+           ("recover_trades", "TokenException: Incorrect `api_key` or `access_token`."),
+           ("db_housekeeping", "OperationalError: database is locked"),
+           ("log_housekeeping", "OSError: [Errno 28] No space left on device"))
+r = update(4, {"boot": boot()}, {"boot": boot(*outside)})
+check("TC-AFIX-0014 new failures caused by the broker, the network, a busy database or a full disk never roll back",
+      r == (True, True, "done"), r)
+r = update(5, {"boot": boot()}, {"boot": boot(("db_housekeeping", "OperationalError: no such column: z"))})
+check("TC-AFIX-0015 a database error that is the version's own (a missing column) does roll back",
+      r == (False, True, "rolled_back"), r)
+t0 = []
+r = update(6, {"boot": boot()}, {"boot": lambda: (t0.append(time.time()) or
+           boot(*([("vet_selection_loop (crashed after launch)", "AttributeError: 'X' has no attribute 'y'")]
+                  if time.time() - t0[0] > 0.3 else [])))})
+check("TC-AFIX-0016 a strategy that starts and crashes a moment later is seen too: the check watches for a few seconds",
+      r == (False, True, "rolled_back"), r)
+t1 = []
+r = update(20, {"boot": boot()}, {"boot": lambda: (t1.append(time.time()) or (boot() if len(t1) == 1 else None if time.time() - t1[0] < 1.1
+           else boot(("vet_selection_loop (crashed after launch)", "AttributeError: 'X' has no attribute 'y'"))))})
+check("TC-AFIX-0023 the app gives its list, is then too busy to answer and lists a crash after that: the updater asks again "
+      "instead of taking the silence for a good start", r == (False, True, "rolled_back"), r)
+r = update(7, {"boot": boot()}, {"boot": None})
+check("TC-AFIX-0017 an app without /boot-status is judged by /health and the version, as before", r == (True, True, "done"), r)
+r1 = update(8, {"boot": None}, {"boot": boot(NAME_ERR)})
+r2 = update(9, {"boot": boot(complete=False)}, {"boot": boot(NAME_ERR)})
+r3 = update(10, {"down": True}, {"boot": boot(NAME_ERR)})
+check("TC-AFIX-0018 nothing to compare with (the old version has no list, was still starting or was down): judged as before, "
+      "never rolled back to it", r1 == r2 == r3 == (True, True, "done"), (r1, r2, r3))
+r = update(11, {"boot": boot()}, {"boot": boot(complete=False)})
+check("TC-AFIX-0019 a version still starting when the time is up, with no failure so far, stays (as before)",
+      r == (True, True, "done"), r)
+APP["3.11.1"] = {"boot": boot(NAME_ERR)}
+rc = U.main(["wait-healthy", "--version", "3.11.1"])
+n_boot = GETS.count("/boot-status")
+U.main(["rollback"])
+back = (U.current_version(), st().get("state"))
+os.environ["SCALP_VPS_HEALTH_CMD"] = "true"
+inst("3.12.0", *make_release("3.12.0"))
+check("TC-AFIX-0020 `wait-healthy` (the installer) and a roll-back judge by /health only, and a test hook keeps the updater off "
+      "the app's port", rc == 0 and back == ("3.11.0", "done") and GETS.count("/boot-status") == n_boot, (rc, back))
+# the app's own code, not a copy of its answer: api_server's boot_status() and _boot_guard(), run on a stub app
+import ast            # noqa: E402
+import contextlib     # noqa: E402
+import traceback      # noqa: E402
+import types          # noqa: E402
+tree = ast.parse((REPO / "backend/app/api_server.py").read_text())
+fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ("boot_status", "_boot_guard")]
+for n in fns:
+    n.decorator_list = [d for d in n.decorator_list if isinstance(d, ast.Name)]        # keep @contextmanager, drop @app.get
+stub = types.SimpleNamespace(state=types.SimpleNamespace(startup_failures=[], startup_complete=True))
+ns = {"app": stub, "contextmanager": contextlib.contextmanager, "traceback": traceback,
+      "write_audit_log": lambda *a: None, "_boot_alert": lambda *a: None}
+exec(compile(ast.Module(body=fns, type_ignores=[]), "api_server", "exec"), ns)
+clean = json.loads(json.dumps(ns["boot_status"]()))
+for part, err in (("launch VET_V1", NameError("name 'x' is not defined")), ("recover_trades", ConnectionResetError(54, "reset"))):
+    with ns["_boot_guard"](part):
+        raise err
+real = ns["boot_status"]()
+check("TC-AFIX-0021 the updater reads what the app really answers: a guarded boot step that raised is a fault, "
+      "a lost connection is not, a clean start has none",
+      len(fns) == 2 and U.boot_failed(clean) == {} and clean.get("startup_complete") is True
+      and sorted(U.boot_failed(real)) == ["launch VET_V1", "recover_trades"]
+      and list(U.boot_faults(real, set())) == ["launch VET_V1"] and U.boot_faults(real, {"launch VET_V1"}) == {}, real)
+# every way the network or the broker can end a request, by the names requests, urllib3, http.client, the broker and the
+# websocket clients give it; and the errors only a version itself can cause
+net = ("ConnectionError", "ConnectTimeout", "ConnectionResetError", "RemoteDisconnected", "ServerDisconnectedError", "ReadTimeout", "TimeoutError",
+       "MaxRetryError", "NewConnectionError", "NameResolutionError", "gaierror", "herror", "ProxyError", "SSLError", "SSLCertVerificationError",
+       "ProtocolError", "ChunkedEncodingError", "IncompleteRead", "BadStatusLine", "HTTPError", "HTTPStatusError", "URLError", "RequestException",
+       "RequestError", "ReadError", "WriteError", "BrokenPipeError", "JSONDecodeError", "NetworkException", "TokenException", "DataException",
+       "GeneralException", "PermissionException", "OrderException", "KiteException", "WebSocketException", "WebSocketConnectionClosedException",
+       "OSError", "PermissionError")
+own = ("NameError", "UnboundLocalError", "AttributeError", "TypeError", "KeyError", "IndexError", "ValueError", "ImportError", "ModuleNotFoundError",
+       "SyntaxError", "IndentationError", "AssertionError", "RuntimeError", "ZeroDivisionError", "FileNotFoundError", "RecursionError",
+       "UnicodeDecodeError", "InvalidOperation", "IntegrityError", "OperationalError")
+def counted(names):
+    return [n for n in names if U.boot_faults(boot(("x", f"{n}: some text")), set())]
+check("TC-AFIX-0022 a request that ended for any network or broker reason is never held against a version; "
+      "every error in the code itself is", counted(net) == [] and counted(own) == list(own),
+      ("wrongly counted", counted(net), "wrongly excused", [n for n in own if n not in counted(own)]))
+web.shutdown()
+U.PORT, os.environ["SCALP_VPS_HEALTH_CMD"] = real_port, real_check
+# ── AUDIT_FIXES_20261224 END ──
 
 # ── 0015: manifest pointing outside the releases repo ───────────────
 class FakeResp(io.BytesIO):

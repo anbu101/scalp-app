@@ -6,6 +6,7 @@ from typing import Any, Dict
 
 from app.config.strategy_loader import (
     load_strategy_config,
+    load_strategy_config_ex,   # ── AUDIT_FIXES_20261224 ── (DEF-256)
     save_strategy_config,
 )
 
@@ -59,6 +60,20 @@ _MODE_VALUES = {"OFF", "PAPER", "LIVE", "PAPER_LIVE"}   # ── FLEET_MODES_202
 from app.config.lots_whitelist import LOTS_PATHS as _LOTS_PATHS
 from app.config.lots_whitelist import friend_paths as _friend_paths   # ── PAPER_LOTS_20261030 ──
 from app.config.live_change import log_live_change, lots_problem, zero_ok   # ── LIVE_CONFIRM_20261224 ── (TD-340)
+
+
+# ── AUDIT_FIXES_20261224 BEGIN ── (DEF-256) a settings file that is there but cannot be read comes back
+# from the loader as the defaults. Reading them is fine; saving them over the file is not.
+UNREADABLE = "Settings could not be loaded. Nothing has been changed."
+
+
+def stored_config(strategy_id: str) -> dict:
+    """The stored settings, for a save that changes only a part of them."""
+    cfg, unreadable = load_strategy_config_ex(strategy_id)
+    if unreadable:
+        raise HTTPException(status_code=503, detail=UNREADABLE)
+    return cfg or {}
+# ── AUDIT_FIXES_20261224 END ──
 
 
 def _ui_masked() -> bool:
@@ -222,15 +237,19 @@ def get_config(strategy_id: str = Query(...)):
 
     UI_MASK: non-admin licenses receive only the lots whitelist + mode.
     """
-    cfg = load_strategy_config(strategy_id)
+    cfg, unreadable = load_strategy_config_ex(strategy_id)   # ── AUDIT_FIXES_20261224 ── (DEF-256)
     # ── UI_MASK BEGIN ──
     if _ui_masked():
         cfg = _mask_config_response(strategy_id, cfg or {})
     # ── UI_MASK END ──
-    return {
+    out = {
         "strategy_id": strategy_id,
         "config": cfg,
     }
+    # ── AUDIT_FIXES_20261224 ── (DEF-256) these are the defaults, not what is stored: the Settings page must not save them
+    if unreadable:
+        out["unreadable"] = True
+    return out
 
 
 @router.post("/save_config")
@@ -246,7 +265,7 @@ def save_config(req: SaveConfigRequest, request: Request = None):
     try:
         # ── UI_MASK BEGIN ──
         if _ui_masked():
-            current = load_strategy_config(req.strategy_id) or {}
+            current = stored_config(req.strategy_id)   # ── AUDIT_FIXES_20261224 ── (DEF-256)
             merged = _whitelist_merge(req.strategy_id, current, req.config or {})
             save_strategy_config(req.strategy_id, merged)
             log_live_change(req.strategy_id, current, merged, "Settings (standard user)", request)   # ── LIVE_CONFIRM_20261224 ──
@@ -274,7 +293,7 @@ def save_config(req: SaveConfigRequest, request: Request = None):
             "saved": req.config,
         }
 
-    except HTTPException:   # ── LIVE_CONFIRM_20261224 ── the lots refusal above
+    except HTTPException:   # ── LIVE_CONFIRM_20261224 ── the lots refusal; ── AUDIT_FIXES_20261224 ── (DEF-256) stored_config's own words
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -305,7 +324,7 @@ def set_trade_side_mode(req: TradeSideModeRequest):
             detail="Invalid trade_side_mode. Use CE / PE / BOTH",
         )
 
-    cfg = load_strategy_config(req.strategy_id)
+    cfg = stored_config(req.strategy_id)   # ── AUDIT_FIXES_20261224 ── (DEF-256)
     cfg["trade_side_mode"] = req.mode
     save_strategy_config(req.strategy_id, cfg)
 

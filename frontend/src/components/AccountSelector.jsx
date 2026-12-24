@@ -18,8 +18,9 @@
 //     produce PAPER degrades the user didn't expect.
 // ============================================================
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "../api/base";
+import SettingsLoadFailed from "./SettingsLoadFailed";   // ── AUDIT_FIXES_20261224 ── (DEF-256)
 import { colors } from "../tokens";   // ── THEME_PHASE2B_20260831 ──
 
 const rowStyle = {
@@ -52,22 +53,27 @@ export default function AccountSelector({ strategyId }) {
   const [conflicts, setConflicts] = useState([]);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);     // ── AUDIT_FIXES_20261224 ── (DEF-256)
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const b = await fetch(`${getApiBase()}/api/acc2/bindings`)
-          .then((r) => r.json());
-        setBindings(b.bindings || {});
-        setBindable(Array.isArray(b.bindable) ? b.bindable : null); // ── ACC2_W3 ──
-        const cur = (b.bindings || {})[strategyId] || "ZERODHA";
-        setValue(cur); setSaved(cur);
-        const s = await fetch(`${getApiBase()}/api/acc2/status`)
-          .then((r) => r.json());
-        setAcc2Ready(!!s.configured);
-      } catch { /* backend not up */ }
-    })();
+  // ── AUDIT_FIXES_20261224 BEGIN ── (DEF-256) accounts that could not be read are not "Account 1": the row says so
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch(`${getApiBase()}/api/acc2/bindings`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const b = await r.json();
+      setBindings(b.bindings || {});
+      setBindable(Array.isArray(b.bindable) ? b.bindable : null); // ── ACC2_W3 ──
+      const cur = (b.bindings || {})[strategyId] || "ZERODHA";
+      setValue(cur); setSaved(cur); setFailed(false);
+    } catch { setFailed(true); return; }
+    try {
+      const s = await fetch(`${getApiBase()}/api/acc2/status`)
+        .then((r) => r.json());
+      setAcc2Ready(!!s.configured);
+    } catch { /* Account 2 stays greyed out */ }
   }, [strategyId]);
+  useEffect(() => { load(); }, [load]);
+  // ── AUDIT_FIXES_20261224 END ──
 
   async function post(confirm) {
     setBusy(true); setMsg("");
@@ -100,6 +106,15 @@ export default function AccountSelector({ strategyId }) {
       setMsg(`Save failed: ${e}`);
       setArmed(false);
     } finally { setBusy(false); }
+  }
+
+  if (failed) {   // ── AUDIT_FIXES_20261224 ── (DEF-256)
+    return (
+      <div style={rowStyle}>
+        <span style={{ fontSize: 12, opacity: 0.75 }}>Execution Account</span>
+        <SettingsLoadFailed onRetry={load} />
+      </div>
+    );
   }
 
   const dirty = value !== saved;

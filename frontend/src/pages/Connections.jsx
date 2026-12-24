@@ -22,6 +22,7 @@ import BackupCard from "../components/BackupCard";   // ── BACKUPS_20261224 
 import RestartAppButton from "../components/RestartAppButton";   // ── APP_RESTART_20261028 ──
 import RemoteSupportSwitch from "../components/RemoteSupportSwitch";   // ── SUPPORT_DOOR_20261214 ──
 import WifiControlSwitch from "../components/WifiControlSwitch";       // ── LOCAL_API_GUARD_20261224 ──
+import SettingsLoadFailed from "../components/SettingsLoadFailed";   // ── AUDIT_FIXES_20261224 ── (DEF-256)
 
 /* ─────────────────────────────────────────────
    Tokens (matching Settings page)
@@ -762,6 +763,8 @@ export default function Connections() {
   const [botToken, setBotToken] = useState("");
   const [telegramConfigured, setTelegramConfigured] = useState(false);
   const [telegramNote, setTelegramNote] = useState("");   // ── LOCAL_API_GUARD_20261224 ── why this device does not get them (they hold the bot token)
+  // ── AUDIT_FIXES_20261224 ── (DEF-256) a save sends the token AND both channels, so none before they were read
+  const [telegramLoad, setTelegramLoad] = useState("loading");   // loading | ok | failed | refused
   const [editingToken, setEditingToken] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testChatId, setTestChatId] = useState("");
@@ -855,7 +858,10 @@ export default function Connections() {
         setTelegramConfigured(!!config.bot_token);
         setChannels(normalizeChannels(config.channels));
       }
+      setTelegramLoad("ok");   // ── AUDIT_FIXES_20261224 ── (DEF-256)
     } catch (e) {
+      // ── AUDIT_FIXES_20261224 ── (DEF-256) refused: a device that is not shown the token gets the app's own sentence, not a Retry
+      setTelegramLoad(e?.controlRefused ? "refused" : "failed");
       console.error("Failed to load Telegram config:", e);
       if (e?.controlRefused) setTelegramNote(e.message);   // ── LOCAL_API_GUARD_20261224 ── else it would read "Not Configured"
     }
@@ -1196,6 +1202,9 @@ export default function Connections() {
                 <span>Telegram Bot</span>
               </div>
 
+              {/* ── AUDIT_FIXES_20261224 BEGIN ── (DEF-256) */}
+              {telegramLoad === "failed" ? <SettingsLoadFailed onRetry={loadTelegramConfig} /> : (<>
+              {/* ── AUDIT_FIXES_20261224 END ── */}
               <div style={{ marginBottom: spacing.lg }}>
                 <div style={{ ...label, fontSize: 9, marginBottom: spacing.sm }}>Status</div>
                 <StatusBadge
@@ -1245,7 +1254,7 @@ export default function Connections() {
                     <Button onClick={testConnection} variant="secondary" disabled={testing || !botToken || !testChatId}>
                       {testing ? "Testing..." : "🧪 Test"}
                     </Button>
-                    <Button onClick={saveBotToken} disabled={!botToken}>Save Bot Token</Button>
+                    <Button onClick={saveBotToken} disabled={!botToken || telegramLoad !== "ok"}>Save Bot Token</Button>
                     {telegramConfigured && (
                       <Button onClick={() => setEditingToken(false)} variant="secondary">Cancel</Button>
                     )}
@@ -1256,6 +1265,7 @@ export default function Connections() {
                   Edit Bot Token
                 </Button>
               )}
+              </>)}   {/* ── AUDIT_FIXES_20261224 ── (DEF-256) */}
             </div>
             )}
           </Panel>
@@ -1274,7 +1284,8 @@ export default function Connections() {
           >
             {telegramNote ? (   /* ── LOCAL_API_GUARD_20261224 ── */
               <div style={{ padding: spacing.lg, background: colors.bg.input, borderRadius: 6, fontSize: 13, color: colors.text.secondary }}>{telegramNote}</div>
-            ) : !telegramConfigured ? (
+            ) : telegramLoad === "failed" ? <SettingsLoadFailed onRetry={loadTelegramConfig} />   /* ── AUDIT_FIXES_20261224 ── (DEF-256) */
+              : !telegramConfigured ? (
               <div style={{ padding: spacing.lg, background: colors.bg.input, borderRadius: 6, textAlign: "center" }}>
                 <div style={{ fontSize: 13, color: colors.text.muted, marginBottom: spacing.md }}>
                   Set the shared bot token in Service Credentials first, then configure channels here.

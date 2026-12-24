@@ -402,10 +402,14 @@ async def setup_strategy(request: Request):
     if lots is not None:
         if isinstance(lots, bool) or not isinstance(lots, int) or not 1 <= lots <= cap:
             return {"ok": False, "error": f"Lots must be a whole number from 1 to {cap}."}
-    from app.config.strategy_loader import load_strategy_config, save_strategy_config
-    from app.routes.config_routes import _whitelist_merge
+    from app.config.strategy_loader import load_strategy_config_ex, save_strategy_config
+    from app.routes.config_routes import UNREADABLE, _whitelist_merge
     from app.config.live_change import log_live_change   # ── LIVE_CONFIRM_20261224 ── (TD-340)
-    current = load_strategy_config(sid) or {}
+    # ── AUDIT_FIXES_20261224 ── (DEF-256) never store the defaults over a file that cannot be read
+    current, unreadable = load_strategy_config_ex(sid)
+    if unreadable:
+        return {"ok": False, "error": UNREADABLE}
+    current = current or {}
     # Same merge as the lots-only Settings page: lots paths + mode only, licence clamp, BB_V1 leg split.
     # Lists in the stored config (IC legs) are written in place by index.
     merged = _whitelist_merge(sid, current, _with_lots(current, sid, lots, mode))

@@ -61,6 +61,8 @@ PUBKEY_B64 = ("dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgzRUUxQURDR
 SERVICE = "scalp"
 PORT = int(os.environ.get("SCALP_PORT", "47321"))
 HEALTH_TIMEOUT_S = float(os.environ.get("SCALP_VPS_HEALTH_TIMEOUT", "240"))
+# ── AUDIT_FIXES_20261224 ── (DEF-250) after the boot steps, watch this long for a strategy that crashes at once
+BOOT_SETTLE_S = float(os.environ.get("SCALP_VPS_BOOT_SETTLE", "15"))
 KEEP_RELEASES = 2                        # current + previous
 MAX_DOWNLOAD = 600 * 1024 * 1024
 # ── VPS_PIN_BACKUP_20261208 ── where Min App Ver is read (as the app: HTTPS, then the plain port)
@@ -423,19 +425,78 @@ def app_health(version: str) -> bool:
     return h.get("status") == "ok" and (v.get("current_version") or "").lstrip("v") == version
 
 
-def wait_healthy(version: str, timeout=None) -> bool:
+# ── AUDIT_FIXES_20261224 BEGIN ── (DEF-250) /health says "ok" as soon as the app answers, also when a
+# strategy or the scheduler did not start. The app lists those parts in /boot-status. A part that is OFF, not
+# licensed or waiting for the broker login is not in that list, so on a healthy server it is empty.
+# A failure counts against a new version only if the old one did not have it just before the update, and only
+# if it is not the broker, the network, the disk or a busy database speaking.
+OUTSIDE_RE = re.compile(r"^\w*(Connect|Disconnect|BrokenPipe|Timeout|TimedOut|Network|Token|SSL|Proxy|Protocol|MaxRetry|HTTPError|HTTPStatus"
+                        r"|URLError|RequestE|NameResolution|gaierror|herror|IncompleteRead|ChunkedEncoding|BadStatusLine|WebSocket|JSONDecode)"
+                        r"|^(Data|General|Permission|Order|Kite)Exception|^(Read|Write|OS|Permission|BlockingIO)Error\b"
+                        r"|^(Operational|Database)Error: .*(locked|disk|unable to open)", re.S)
+
+
+def boot_status():
+    """The app's /boot-status, or None: an app without that page, or no answer."""
+    if os.environ.get("SCALP_VPS_HEALTH_CMD"):           # tests: never ask the app's port
+        return None
+    try:
+        b = _get_json(f"http://127.0.0.1:{PORT}/boot-status")
+        return b if isinstance(b.get("failures"), list) else None
+    except Exception:
+        return None
+
+
+def boot_failed(b) -> dict:
+    """{part: error} from a /boot-status answer."""
+    return {str(f.get("phase")): str(f.get("error")) for f in b["failures"] if isinstance(f, dict)}
+
+
+def boot_baseline():
+    """The parts that failed under the version running now, or None when that is not known (no list,
+    still starting, not answering): then the new version is judged by /health alone, as before."""
+    b = boot_status()
+    return set(boot_failed(b)) if b and b.get("startup_complete") else None
+
+
+def boot_faults(b, known) -> dict:
+    """The failures that speak against the new version."""
+    return {p: e for p, e in boot_failed(b).items() if p not in known and not OUTSIDE_RE.search(e)}
+# ── AUDIT_FIXES_20261224 END ──
+
+
+def wait_healthy(version: str, timeout=None, known=None) -> bool:
     check = os.environ.get("SCALP_VPS_HEALTH_CMD")      # tests
     timeout = HEALTH_TIMEOUT_S if timeout is None else timeout
     deadline = time.time() + timeout
+    up, since, b = False, None, None                     # ── AUDIT_FIXES_20261224 ──
     time.sleep(min(3.0, timeout / 4))                    # the old process is still stopping
     while time.time() < deadline:
         if check:
             if subprocess.run(check, shell=True).returncode == 0:
                 return True
         elif app_health(version):
-            return True
+            # ── AUDIT_FIXES_20261224 BEGIN ── (DEF-250) `known` = boot_baseline() of the old version
+            if known is None:
+                return True
+            up, now = True, boot_status()
+            since = None if now and not b else since     # the first list starts the watch
+            b = now or b                                 # no answer this time: the last list stands and is asked for again
+            faults = boot_faults(b, known) if b else {}
+            if faults:
+                log(f"v{version} answers, but did not start fully: "
+                    + "; ".join(f"{p} ({e[:160]})" for p, e in faults.items()))
+                return False
+            if b is None or b.get("startup_complete"):
+                since = since or time.time()
+                if time.time() - since >= BOOT_SETTLE_S and (now or not b):
+                    break
+            # ── AUDIT_FIXES_20261224 END ──
         time.sleep(min(3.0, max(0.2, timeout / 10)))
-    return False
+    if up and b and b["failures"]:                       # ── AUDIT_FIXES_20261224 ──
+        log(f"not counted against v{version} (the old version had it too, or the cause is outside the app): "
+            + "; ".join(f"{p} ({e[:160]})" for p, e in boot_failed(b).items()))
+    return up
 
 
 # ── state (previous version) and pruning ─────────────────────────────
@@ -553,6 +614,8 @@ def install(version=None, tarball=None, sig=None, pubkey=None, restart=True, for
         if before and before != new:
             st["previous"] = before
         st["current"] = new
+        # ── AUDIT_FIXES_20261224 ── (DEF-250) what already fails on the running version, asked before it stops
+        known = boot_baseline() if restart and before and before != new else None
         status("switching", f"Switching to v{new}…")
         switch_to(new)
         write_json_atomic(state_path(), st)
@@ -562,7 +625,7 @@ def install(version=None, tarball=None, sig=None, pubkey=None, restart=True, for
             return new
         status("restarting", f"Restarting the app on v{new}…")
         restart_app()
-        if wait_healthy(new):
+        if wait_healthy(new, known=known):               # ── AUDIT_FIXES_20261224 ── known
             status("done", f"Now running v{new}.")
             prune()
             return new

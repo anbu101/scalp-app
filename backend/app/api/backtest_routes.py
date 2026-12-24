@@ -630,6 +630,17 @@ def run_start(req: RunRequest):
                         config_override=req.config_override, progress_cb=_cb,
                     )
             # ── AUDIT_MUTE END ──
+            # ── AUDIT_FIXES_20261224 BEGIN ── (DEF-248) a stopped run. The runners
+            # leave their loop on the cancel flag and hand back the days they did, so
+            # without this check half a run was stored as "done". Same as the queue
+            # (queue_worker._run_one): the run is stored as cancelled, without results.
+            if _JOBS.run.get("cancel"):
+                from app.backtest.repo.backtest_repo import mark_run_error
+                mark_run_error(result.get("run_id") or str(uuid.uuid4()), "cancelled", meta)
+                write_audit_log(f"[BACKTEST_API][RUN_CANCELLED] {req.strategy_id}")
+                _JOBS.run["error"] = "cancelled"
+                return
+            # ── AUDIT_FIXES_20261224 END ──
             # ── ABORTED_RUN_GUARD BEGIN ── runners return {run_id: None,
             # aborted: True, reason: ...} when the corpus has no data for the
             # range. Persisting that shape mints a backtest_runs row with a

@@ -1384,7 +1384,9 @@ function RunsTable({
                 </td>
                 <td style={{ padding: "8px 10px", fontWeight: 700 }}>{STRAT_LABEL[r.strategy_id] || r.strategy_id}</td>
                 <td style={{ padding: "8px 10px", ...typography.mono, fontSize: 11, color: c.text.tertiary, whiteSpace: "nowrap" }}>{tsLabel(r.created_at)}</td>
-                <td style={{ padding: "8px 10px", ...typography.mono, fontSize: 11, color: c.text.tertiary, whiteSpace: "nowrap" }}>{r.date_from} → {r.date_to}</td>
+                <td style={{ padding: "8px 10px", ...typography.mono, fontSize: 11, color: c.text.tertiary, whiteSpace: "nowrap" }}>{r.date_from} → {r.date_to}
+                  {/* ── AUDIT_FIXES_20261224 ── (DEF-248) the run may have been stopped half-way */}
+                  {r.ends_early && <div style={{ fontSize: 10, fontWeight: 600, color: c.warning, marginTop: 2 }}>last trade {r.ends_early}</div>}</td>
                 <td style={{ padding: "8px 10px", fontSize: 11, color: c.text.secondary, maxWidth: 320 }}>
                   {keyParams || "—"}
                   {/* ── RUN_FAVOURITES_20260830 ── inline note editor */}

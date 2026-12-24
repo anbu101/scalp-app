@@ -100,7 +100,8 @@ export default function LiveSizer() {
           Lots for each strategy from one shared account · worked out every trading morning at 09:05 · never changes a setting
         </span>
         <div style={{ flex: 1 }} />
-        {!edit && <button onClick={startEdit} style={btn} data-testid="ls-edit">Edit plan</button>}
+        {/* ── AUDIT_FIXES_20261224 ── (DEF-256) no plan loaded, no editor: a blank plan would replace the saved one */}
+        {!edit && d.config && <button onClick={startEdit} style={btn} data-testid="ls-edit">Edit plan</button>}
         <button onClick={checkFunds} style={btn} title="Kite's view of the account, for comparison only">Check broker funds</button>
       </div>
       {msg && <div style={{ fontSize: 12, color: colors.text.secondary, marginTop: 6 }}>{msg}</div>}

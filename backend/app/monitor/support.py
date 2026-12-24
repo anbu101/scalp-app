@@ -505,8 +505,10 @@ def do_set(args: Dict[str, Any], by: str) -> Dict[str, Any]:
         return {"setting": "global.trade_on", "before": before, "after": value, "backup": bak}
     if not re.match(r"^[A-Z0-9_]{2,20}$", strategy):
         raise ValueError("strategy is required (e.g. VET_V1)")
-    from app.config.strategy_loader import _get_strategy_path, load_strategy_config, save_strategy_config
-    cfg = load_strategy_config(strategy)
+    from app.config.strategy_loader import _get_strategy_path, load_strategy_config_ex, save_strategy_config
+    cfg, unreadable = load_strategy_config_ex(strategy)
+    if unreadable:   # ── AUDIT_FIXES_20261224 ── (DEF-256) these are the defaults: never store them over the file
+        raise ValueError(f"the settings of {strategy} could not be loaded. Nothing has been changed.")
     if not isinstance(cfg, dict) or not cfg:
         raise ValueError(f"no config for {strategy}")
     clamped = False

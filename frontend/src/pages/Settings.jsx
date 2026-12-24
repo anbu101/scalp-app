@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";   // ── SETTINGS_OTHERS_20261117 ── useRef
-import { getStrategyConfig, saveStrategyConfig } from "../api";
+import { loadStrategySettings, saveStrategyConfig } from "../api";   // ── AUDIT_FIXES_20261224 ── loadStrategySettings
 import { useStrategyVisibility, refreshStrategyVisibility, splitOthers } from "../hooks/useStrategyVisibility";   // ── LVB_SETTINGS_20261117 ── ── SETTINGS_OTHERS_20261117 ── splitOthers
 import { DotCluster, Chevron, Collapse } from "../components/OthersGroup";   // ── SETTINGS_OTHERS_20261117 ──
 import { colors, spacing, typography, alpha } from "../tokens";   // ── THEME_PHASE1_20260831 ── alpha()
@@ -7,6 +7,7 @@ import { useIsMobile } from "../hooks/useIsMobile";
 import AppSettingsSection from "../components/AppSettingsSection";
 import { useEntitlements } from "../hooks/useEntitlements";
 import AccountSelector from "../components/AccountSelector"; // ACC2
+import SettingsLoadFailed from "../components/SettingsLoadFailed";   // ── AUDIT_FIXES_20261224 ── (DEF-256)
 import PaperLotsSection, { adminPaperRows, isPaperLive } from "../components/PaperLotsSection";   // ── PAPER_LOTS_20261030 ──
 // ── UI_MASK ── non-admin licenses get the lots-only settings surface
 import LotsOnlySettings from "./LotsOnlySettings";
@@ -671,7 +672,8 @@ function SideToggle({ value, onChange }) {
   );
 }
 
-function SaveButton({ onClick, saving, status }) {
+function SaveButton({ onClick, saving, status, disabled }) {   // ── AUDIT_FIXES_20261224 ── disabled
+  const off = saving || disabled;
   return (
     <div style={{ display: "flex", alignItems: "center", gap: spacing.sm }}>
       {status && (
@@ -684,16 +686,16 @@ function SaveButton({ onClick, saving, status }) {
           {status === "success" ? "✓ Saved" : "✗ Failed"}
         </span>
       )}
-      <button onClick={onClick} disabled={saving}
+      <button onClick={onClick} disabled={off}
         style={{
           padding: "6px 18px", borderRadius: 5, border: "none",
-          background: saving ? colors.bg.tertiary : colors.primary,
-          color: "#fff", fontSize: 12, fontWeight: 600,
-          cursor: saving ? "not-allowed" : "pointer",
+          background: off ? colors.bg.tertiary : colors.primary,
+          color: disabled ? colors.text.muted : "#fff", fontSize: 12, fontWeight: 600,
+          cursor: off ? "not-allowed" : "pointer",
           transition: "background 0.15s",
         }}
-        onMouseEnter={(e) => !saving && (e.target.style.background = colors.primaryHover)}
-        onMouseLeave={(e) => !saving && (e.target.style.background = colors.primary)}
+        onMouseEnter={(e) => !off && (e.target.style.background = colors.primaryHover)}
+        onMouseLeave={(e) => !off && (e.target.style.background = colors.primary)}
       >
         {saving ? "Saving…" : "Save"}
       </button>
@@ -895,7 +897,7 @@ function StrategyRailItem({ id, name, mode, accent, active, dirty, onClick }) {
    Detail pane
 ───────────────────────────────────────────── */
 
-function DetailPane({ id, name, meta, mode, onSave, saving, status, children, extra }) {   // ── PAPER_LOTS_20261030 ── extra
+function DetailPane({ id, name, meta, mode, onSave, saving, status, children, extra, failed }) {   // ── PAPER_LOTS_20261030 ── extra   ── AUDIT_FIXES_20261224 ── failed
   return (
     <div style={{
       background:   colors.bg.secondary,
@@ -903,6 +905,7 @@ function DetailPane({ id, name, meta, mode, onSave, saving, status, children, ex
       borderRadius: 12,
       overflow:     "hidden",
       height:       "100%",
+      width:        failed ? "100%" : undefined,   // ── AUDIT_FIXES_20261224 ── the form is what makes the pane wide
       display:      "flex",
       flexDirection: "column",
     }}>
@@ -936,8 +939,8 @@ function DetailPane({ id, name, meta, mode, onSave, saving, status, children, ex
           </span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: spacing.sm, flexShrink: 0 }}>
-          <ModeChip mode={mode} />
-          <SaveButton onClick={onSave} saving={saving} status={status} />
+          {failed ? null : <ModeChip mode={mode} />}
+          <SaveButton onClick={onSave} saving={saving} status={status} disabled={failed} />
         </div>
       </div>
 
@@ -966,9 +969,11 @@ function DetailPane({ id, name, meta, mode, onSave, saving, status, children, ex
             Mounted ONCE here so every strategy pane gets it; a
             registry-absent strategy simply shows the default and saves are
             filtered server-side by STRATEGY_SIDE membership. */}
+        {failed ? null : (   /* ── AUDIT_FIXES_20261224 ── (DEF-256) one message for the section, then everything again after Retry */
         <div style={{ maxWidth: 1180, margin: "0 auto", marginBottom: spacing.md }}>
           <AccountSelector strategyId={id} />
         </div>
+        )}
         {/* ── PAPER_LOTS_20261030 ── paper-twin size, shown only in PAPER+LIVE */}
         {extra ? (
           <div style={{ maxWidth: 1180, margin: "0 auto", marginBottom: spacing.md }}>{extra}</div>
@@ -1085,12 +1090,32 @@ function AdminSettings() {
   const [tsg2Config, setTsg2Config] = useState(null);   // ── TSG_V2_20261216 ──
   const [tsg2Status, setTsg2Status] = useState("");
   const [tsg2Saving, setTsg2Saving] = useState(false);
+  // ── AUDIT_FIXES_20261224 BEGIN ── (DEF-256) strategies whose settings could not be read: {id: {unreadable}}.
+  // Their form and their Save stay away until a load succeeds. The loaders still fill in the defaults
+  // (the first-paint gate below needs a value), but nobody sees them or can save them.
+  const [loadFailed, setLoadFailed] = useState({});
+  async function fetchSettings(sid) {
+    try {
+      const cfg = await loadStrategySettings(sid);
+      setLoadFailed((p) => (p[sid] ? { ...p, [sid]: null } : p));
+      return cfg;
+    } catch (e) {
+      setLoadFailed((p) => ({ ...p, [sid]: { unreadable: !!e.unreadable } }));
+      throw e;
+    }
+  }
+  function retryFailed() {
+    const load = { SCALP_V1: loadScalp, SCALP_V3: loadScalpV3, SCALP_V5: loadScalpV5, BB_V1: loadBB, BB_V2: loadBBV2, HA_V1: loadHA,
+      TMA_V1: loadTMA, TMA_V2: loadTMA2, VET_V1: loadVET, ORB_V1: loadORB, EMC_V1: loadEMC, BRK_V1: loadBRK, TSG_V1: loadTSG, TSG_V2: loadTSG2 };
+    return Promise.all(Object.keys(loadFailed).filter((sid) => loadFailed[sid]).map((sid) => (load[sid] || (() => loadIC(sid)))()));
+  }
+  // ── AUDIT_FIXES_20261224 END ──
   useEffect(() => { loadScalp(); loadBB(); loadBBV2(); loadHA(); loadScalpV3(); loadScalpV5(); IC_SIDS.forEach(loadIC); loadTMA(); loadTMA2(); loadTSG(); loadTSG2(); loadVET(); loadBRK(); loadORB(); loadEMC(); }, []);   // ── EMC_V1_LIVE_20261011 ── loadEMC   // ← TSG_V1, TMA_V2, VET_V1, BRK_V1 added
 
   // ── SCALP_V1 load / update / save ──────────
   async function loadScalp() {
     try {
-      const d = await getStrategyConfig("SCALP_V1");
+      const d = await fetchSettings("SCALP_V1");
       setScalpConfig({
         ...DEFAULT_SCALP_CONFIG, ...d,
         trade_execution_mode: d?.trade_execution_mode || "PAPER",
@@ -1124,7 +1149,7 @@ function AdminSettings() {
   // ── BB_V1 load / update / save ─────────────
   async function loadBB() {
     try {
-      const d = await getStrategyConfig("BB_V1");
+      const d = await fetchSettings("BB_V1");
       const migratedLots = d?.lots ?? d?.ce_lots ?? d?.pe_lots ?? DEFAULT_BB_CONFIG.lots;
       setBBConfig({
         ...DEFAULT_BB_CONFIG,
@@ -1159,7 +1184,7 @@ function AdminSettings() {
   // ── BB_V2 load / update / save ─────────────
   async function loadBBV2() {
     try {
-      const d = await getStrategyConfig("BB_V2");
+      const d = await fetchSettings("BB_V2");
       setBBV2Config({ ...DEFAULT_BB_V2_CONFIG, ...d });
     } catch {
       setBBV2Config({ ...DEFAULT_BB_V2_CONFIG });
@@ -1207,7 +1232,7 @@ function AdminSettings() {
   // ── HA_V1 load / update / save ─────────────
   async function loadHA() {
     try {
-      const d = await getStrategyConfig("HA_V1");
+      const d = await fetchSettings("HA_V1");
       setHAConfig({
         ...DEFAULT_HA_CONFIG, ...d,
         target_override: { ...DEFAULT_HA_CONFIG.target_override, ...d?.target_override },
@@ -1241,7 +1266,7 @@ function AdminSettings() {
   // ── SCALP_V3 load / update / save ──────────
   async function loadScalpV3() {
     try {
-      const d = await getStrategyConfig("SCALP_V3");
+      const d = await fetchSettings("SCALP_V3");
       setScalpV3Config({
         ...DEFAULT_SCALP_V3_CONFIG, ...d,
         option_premium: { ...DEFAULT_SCALP_V3_CONFIG.option_premium, ...d?.option_premium },
@@ -1275,7 +1300,7 @@ function AdminSettings() {
   // defensively so a partial saved config never renders undefined inputs)
   async function loadTMA() {
     try {
-      const d = await getStrategyConfig("TMA_V1");
+      const d = await fetchSettings("TMA_V1");
       setTmaConfig({
         ...DEFAULT_TMA_CONFIG, ...d,
         quantity: { ...DEFAULT_TMA_CONFIG.quantity, ...(d?.quantity || {}) },
@@ -1309,7 +1334,7 @@ function AdminSettings() {
   // dropped — the UI must not be able to unset a locked study param.
   async function loadTMA2() {
     try {
-      const d = await getStrategyConfig("TMA_V2");
+      const d = await fetchSettings("TMA_V2");
       setTma2Config({
         ...DEFAULT_TMA2_CONFIG, ...d,
         quantity: { ...DEFAULT_TMA2_CONFIG.quantity, ...(d?.quantity || {}) },
@@ -1345,7 +1370,7 @@ function AdminSettings() {
   // defaults and merges through unharmed.
   async function loadORB() {
     try {
-      const d = await getStrategyConfig("ORB_V1");
+      const d = await fetchSettings("ORB_V1");
       setOrbConfig({ ...DEFAULT_ORB_CONFIG, ...d });
     } catch { setOrbConfig({ ...DEFAULT_ORB_CONFIG }); }
   }
@@ -1366,7 +1391,7 @@ function AdminSettings() {
   // ── EMC_V1_LIVE_20261011 BEGIN ── load / update / save (sealed: mode, lots, DTE × lots).
   async function loadEMC() {
     try {
-      const d = await getStrategyConfig("EMC_V1");
+      const d = await fetchSettings("EMC_V1");
       setEmcConfig({ ...DEFAULT_EMC_CONFIG, ...d });
     } catch { setEmcConfig({ ...DEFAULT_EMC_CONFIG }); }
   }
@@ -1386,7 +1411,7 @@ function AdminSettings() {
   // warmup_sessions, wing_mode) survive every save untouched.
   async function loadVET() {
     try {
-      const d = await getStrategyConfig("VET_V1");
+      const d = await fetchSettings("VET_V1");
       setVetConfig({
         ...DEFAULT_VET_CONFIG, ...d,
         quantity: { ...DEFAULT_VET_CONFIG.quantity, ...(d?.quantity || {}) },
@@ -1424,7 +1449,7 @@ function AdminSettings() {
   // every save untouched.
   async function loadBRK() {
     try {
-      const d = await getStrategyConfig("BRK_V1");
+      const d = await fetchSettings("BRK_V1");
       setBrkConfig({
         ...DEFAULT_BRK_CONFIG, ...d,
         quantity: { ...DEFAULT_BRK_CONFIG.quantity, ...(d?.quantity || {}) },
@@ -1451,7 +1476,7 @@ function AdminSettings() {
   // partial saved config never renders undefined leg inputs)
   async function loadTSG() {
     try {
-      const d = await getStrategyConfig("TSG_V1");
+      const d = await fetchSettings("TSG_V1");
       const legs = DEFAULT_TSG_CONFIG.legs.map((dl, i) => ({
         ...dl, ...((d?.legs || [])[i] || {}),
       }));
@@ -1479,7 +1504,7 @@ function AdminSettings() {
   // ── TSG_V2_20261216 BEGIN ── same pattern, own config id
   async function loadTSG2() {
     try {
-      const d = await getStrategyConfig("TSG_V2");
+      const d = await fetchSettings("TSG_V2");
       const legs = DEFAULT_TSG2_CONFIG.legs.map((dl, i) => ({
         ...dl, ...((d?.legs || [])[i] || {}),
       }));
@@ -1508,7 +1533,7 @@ function AdminSettings() {
   // ── SCALP_V5 load / update / save ──────────
   async function loadScalpV5() {
     try {
-      const d = await getStrategyConfig("SCALP_V5");
+      const d = await fetchSettings("SCALP_V5");
       setScalpV5Config({
         ...DEFAULT_SCALP_V5_CONFIG, ...d,
         option_premium: { ...DEFAULT_SCALP_V5_CONFIG.option_premium, ...d?.option_premium },
@@ -1563,7 +1588,7 @@ function AdminSettings() {
   async function loadIC(sid) {
     const DEF = IC_DEFAULTS[sid];
     try {
-      const d = await getStrategyConfig(sid);
+      const d = await fetchSettings(sid);
       const legs = Array.isArray(d?.legs) && d.legs.length === 4
         ? DEF.legs.map((dl, i) => ({ ...dl, ...d.legs[i] }))
         : DEF.legs.map((dl) => ({ ...dl }));
@@ -1643,7 +1668,8 @@ function AdminSettings() {
     { id: "BB_V2",    mode: bbV2Config.trade_execution_mode },
     { id: "HA_V1",    mode: haConfig.trade_execution_mode },
     { id: "APP",      mode: null },
-  ].filter((s) => s.id === "APP" || allowsStrategy(s.id));
+  ].filter((s) => s.id === "APP" || allowsStrategy(s.id))
+    .map((s) => (loadFailed[s.id] ? { ...s, mode: null } : s));   // ── AUDIT_FIXES_20261224 ── (DEF-256) a mode we did not read is not shown
 
   // ── SETTINGS_OTHERS_20261117 BEGIN ── switched-off strategies (OFF + flat + no trade today, saved
   // state — never the unsaved toggle, so a row does not jump while you edit) fold into ONE "Others"
@@ -3774,6 +3800,7 @@ function AdminSettings() {
 
   const activeMeta  = STRATEGY_META[primaryId] || {};
   const activeProps = detailProps[primaryId] || {};
+  const activeFailed = loadFailed[primaryId];   // ── AUDIT_FIXES_20261224 ── (DEF-256)
 
   // ── PAPER_LOTS_20261030 ── one paper value per lots field; saved with the
   // strategy's own Save button (paper_lots rides inside the config).
@@ -3980,9 +4007,11 @@ function AdminSettings() {
             })}
             saving={activeProps.saving}
             status={activeProps.status}
-            extra={paperExtra}
+            /* ── AUDIT_FIXES_20261224 ── (DEF-256) */
+            failed={!!activeFailed}
+            extra={activeFailed ? <SettingsLoadFailed onRetry={retryFailed} unreadable={activeFailed.unreadable} /> : paperExtra}
           >
-            {renderDetailBody(primaryId)}
+            {activeFailed ? null : renderDetailBody(primaryId)}
           </DetailPane>
         )}
 

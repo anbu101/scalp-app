@@ -14,6 +14,7 @@ import io
 import json
 import sqlite3
 import time
+from datetime import date   # ── AUDIT_FIXES_20261224 ──
 from pathlib import Path
 from typing import List, Optional
 
@@ -373,6 +374,26 @@ def mark_run_error(run_id: str, error_text: str, meta: dict) -> None:
 # ----------------------------------------------------------------------
 # READ
 # ----------------------------------------------------------------------
+# ── AUDIT_FIXES_20261224 BEGIN ── (DEF-248) a run stopped with the Stop button used to be
+# stored as "done" with only the days it reached, and nothing in its row says so. The one
+# sign left is a last trade long before the end date: Compare Runs and Portfolio print that
+# date beside the period. Nothing is changed, hidden or blocked.
+ENDS_EARLY_DAYS = 60
+
+
+def _ends_early(date_to, last_exit_ts) -> Optional[str]:
+    """The day of the last trade when it is more than ENDS_EARLY_DAYS before the run's end date, else None."""
+    try:
+        if int(last_exit_ts) <= 0:
+            return None
+        last = time.strftime("%Y-%m-%d", time.gmtime(int(last_exit_ts)))
+        gap = date.fromisoformat(str(date_to)[:10]) - date.fromisoformat(last)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    return last if gap.days > ENDS_EARLY_DAYS else None
+# ── AUDIT_FIXES_20261224 END ──
+
+
 def list_runs(limit: int = 50) -> List[dict]:
     with _connect() as c:
         rows = c.execute(
@@ -380,7 +401,10 @@ def list_runs(limit: int = 50) -> List[dict]:
             SELECT run_id, strategy_id, underlying, date_from, date_to,
                    fill_model, status, created_at, finished_at,
                    summary_json, config_json, error_text,
-                   favourite, note   -- ── RUN_FAVOURITES_20260830 ──
+                   favourite, note,   -- ── RUN_FAVOURITES_20260830 ──
+                   -- ── AUDIT_FIXES_20261224 ── newest stored trade (idx_bttrades_run: one step per run)
+                   (SELECT t.exit_ts FROM backtest_trades t WHERE t.run_id = backtest_runs.run_id
+                    ORDER BY t.id DESC LIMIT 1) AS last_exit_ts
             FROM backtest_runs
             ORDER BY created_at DESC
             LIMIT ?
@@ -394,6 +418,7 @@ def list_runs(limit: int = 50) -> List[dict]:
         d["config"] = json.loads(r["config_json"]) if r["config_json"] else None
         d.pop("summary_json", None)
         d.pop("config_json", None)
+        d["ends_early"] = _ends_early(r["date_to"], d.pop("last_exit_ts", None))   # ── AUDIT_FIXES_20261224 ──
         out.append(d)
     return out
 
@@ -469,6 +494,7 @@ def get_run(run_id: str) -> Optional[dict]:
             (run_id,),
         ).fetchall()
     d["trades"] = [dict(t) for t in trades]
+    d["ends_early"] = _ends_early(r["date_to"], max((t["exit_ts"] or 0 for t in trades), default=None))   # ── AUDIT_FIXES_20261224 ──
     return d
 
 

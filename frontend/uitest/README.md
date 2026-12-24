@@ -46,3 +46,7 @@ save a mode or lots calls `useLiveConfirm()` (src/components/LiveConfirm.jsx) be
 ## The Backup card on Connections (BACKUPS_20261224)
 
     PYTHONPATH=../backend python3 uitest/test_ui_backup.py      # 10 checks, real backup routes on made-up trades; its own port, so it may run while Scalp is open
+
+## Settings that could not be loaded (AUDIT_FIXES_20261224)
+
+    PYTHONPATH=../backend python3 uitest/test_ui_settings_load.py  # 16 checks; its own port, so it may run while Scalp is open

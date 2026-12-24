@@ -351,7 +351,11 @@ From the release after v12.0.78 a VPS is updated by an admin, not by its user:
   checks the signature (refuses anything unsigned, tampered or from outside `scalp-releases`),
   unpacks safely beside the running version, builds or reuses the venv, switches `current`,
   restarts, waits for `/health` and the new version (4 min), and **switches back** if it does not
-  come up. Keeps the current and previous versions.
+  come up. Keeps the current and previous versions. AUDIT_FIXES_20261224 (DEF-250): it also reads
+  `/boot-status` and switches back when a part (a strategy, the scheduler) did not start that did
+  start under the old version. Not counted: a part that already failed before the update, and errors
+  of the broker, the network, the disk or a busy database (all are in `update.log`). The updater
+  that runs is the one of the version being replaced, so a change here works from the update after.
 - **From the UI.** The banner calls `GET /api/vps/update`; **Update & Restart** (two taps, the
   market-hours warning) posts `/api/vps/update/install`, which only writes
   `~/.scalp-app/vps/update-request.json`. systemd's `scalp-updater.path` starts the updater as

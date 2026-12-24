@@ -21,11 +21,12 @@
  */
 
 import { useEffect, useState, useCallback } from "react";
-import { getStrategyConfig, saveStrategyConfig } from "../api";
+import { loadStrategySettings, saveStrategyConfig } from "../api";   // ── AUDIT_FIXES_20261224 ── loadStrategySettings
 import { useEntitlements } from "../hooks/useEntitlements";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { stratName, stratSub } from "../strategies/displayNames";
 import AccountSelector from "../components/AccountSelector"; // ACC2
+import SettingsLoadFailed from "../components/SettingsLoadFailed";   // ── AUDIT_FIXES_20261224 ── (DEF-256)
 import PaperLotsSection, { paperKey, isPaperLive } from "../components/PaperLotsSection";   // ── PAPER_LOTS_20261030 ──
 import { useLiveConfirm } from "../components/LiveConfirm";   // ── LIVE_CONFIRM_20261224 ── (TD-340)
 import { AppearanceSection } from "../components/AppSettingsSection";   // ── THEME_NONADMIN_20260908 ── theme picker for non-admin
@@ -358,7 +359,7 @@ function NumberInput({ value, onChange, max }) {
    Per-strategy detail pane (data logic unchanged)
 ───────────────────────────────────────────── */
 
-function StrategyDetail({ id, onDirtyChange, maxLots, canLive }) {   // ── MAX_LOTS ── canLive: LIVE_CONFIRM_20261224
+function StrategyDetail({ id, onDirtyChange, maxLots, canLive, onRecovered }) {   // ── MAX_LOTS ── canLive: LIVE_CONFIRM_20261224
   const fields = LOTS_FIELDS[id] || [];
   const [values, setValues] = useState({});
   const [mode, setMode] = useState(null);
@@ -367,12 +368,15 @@ function StrategyDetail({ id, onDirtyChange, maxLots, canLive }) {   // ── M
   const [dirty, setDirty] = useState(false);
   const [paperLots, setPaperLots] = useState({});   // ── PAPER_LOTS_20261030 ──
   const { askSave, dialog: confirmDialog } = useLiveConfirm();   // ── LIVE_CONFIRM_20261224 ── (TD-340)
+  // ── AUDIT_FIXES_20261224 ── (DEF-256) nothing can be saved before the stored lots and mode were read once
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(null);
 
   const markDirty = (d) => { setDirty(d); onDirtyChange?.(id, d); };
 
   const load = useCallback(async () => {
     try {
-      const cfg = (await getStrategyConfig(id)) || {};
+      const cfg = await loadStrategySettings(id);   // ── AUDIT_FIXES_20261224 ── (DEF-256)
       // Derive fields from id INSIDE the callback — [id] deps are then
       // legitimately complete, no eslint suppression needed.
       const flds = LOTS_FIELDS[id] || [];
@@ -382,8 +386,11 @@ function StrategyDetail({ id, onDirtyChange, maxLots, canLive }) {   // ── M
       setPaperLots(cfg.paper_lots && typeof cfg.paper_lots === "object" ? cfg.paper_lots : {});   // ── PAPER_LOTS_20261030 ──
       setMode(cfg.trade_execution_mode ?? "PAPER");
       setDirty(false);
-    } catch { /* keep last state */ }
+      setLoaded(true); setFailed(null);   // ── AUDIT_FIXES_20261224 ── (DEF-256)
+      return true;
+    } catch (e) { setFailed({ unreadable: !!e.unreadable }); return false; }   /* keep last state */
   }, [id]);
+  const retry = async () => { if (await load()) onRecovered?.(); };   // ── AUDIT_FIXES_20261224 ── (DEF-256)
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => () => onDirtyChange?.(id, false), [id, onDirtyChange]);
@@ -457,12 +464,17 @@ function StrategyDetail({ id, onDirtyChange, maxLots, canLive }) {   // ── M
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: spacing.sm, flexShrink: 0 }}>
           <ModeChip mode={mode} />
-          <SaveButton onClick={save} saving={saving} status={status} disabled={!dirty} />
+          <SaveButton onClick={save} saving={saving} status={status} disabled={!dirty || !loaded} />
         </div>
       </div>
 
       {/* Body */}
       <div style={{ flex: 1, overflowY: "auto", padding: `0 ${spacing.xl}px ${spacing.xl}px` }}>
+        {/* ── AUDIT_FIXES_20261224 BEGIN ── (DEF-256) never loaded: no form, nothing to save */}
+        {failed && !loaded ? (
+          <div style={{ marginTop: spacing.lg }}><SettingsLoadFailed onRetry={retry} unreadable={failed.unreadable} /></div>
+        ) : (<>
+        {/* ── AUDIT_FIXES_20261224 END ── */}
         <SectionTitle>Execution</SectionTitle>
         <Field label="Mode" helper="LIVE = real orders · PAPER = simulated · PAPER+LIVE = real orders plus a paper twin · OFF = no new entries · changes apply from the next trade">
           <ModeToggle value={mode} modes={MODES_FOR(id)}
@@ -492,6 +504,7 @@ function StrategyDetail({ id, onDirtyChange, maxLots, canLive }) {   // ── M
         <div style={{ fontSize: 11, color: colors.text.muted, marginTop: spacing.lg, lineHeight: 1.5 }}>
           All other behavior for this strategy is managed for you.
         </div>
+        </>)}   {/* ── AUDIT_FIXES_20261224 ── (DEF-256) */}
       </div>
       {confirmDialog}
     </div>
@@ -509,6 +522,7 @@ export default function LotsOnlySettings() {
   const isMobile = useIsMobile();
   const [primaryId, setPrimaryId] = useState(null);
   const [modes, setModes] = useState({});
+  const [modesTick, setModesTick] = useState(0);   // ── AUDIT_FIXES_20261224 ── (DEF-256) read the rail's modes again after a Retry worked
   const [dirtyMap, setDirtyMap] = useState({});
 
   const onDirtyChange = useCallback((id, d) => {
@@ -524,7 +538,7 @@ export default function LotsOnlySettings() {
       const next = {};
       for (const id of ids) {
         try {
-          const cfg = (await getStrategyConfig(id)) || {};
+          const cfg = await loadStrategySettings(id);   // ── AUDIT_FIXES_20261224 ── (DEF-256)
           next[id] = cfg.trade_execution_mode ?? "PAPER";
         } catch { next[id] = null; }
       }
@@ -532,7 +546,7 @@ export default function LotsOnlySettings() {
     })();
     return () => { alive = false; };
     // deps: ids derives from loaded + entitlements; join() keeps it stable
-  }, [loaded, ids.join(",")]);
+  }, [loaded, ids.join(","), modesTick]);
 
   // Fail CLOSED — never flash an unfiltered surface pre-license.
   if (!loaded) return null;
@@ -599,7 +613,8 @@ export default function LotsOnlySettings() {
         {active === "APPEARANCE"
           ? <AppearanceSection />   /* ── THEME_NONADMIN_20260908 ── */
           : <StrategyDetail key={active} id={active} onDirtyChange={onDirtyChange} maxLots={maxLots}
-              canLive={license?.entitlements?.live_trading !== false} />}
+              canLive={license?.entitlements?.live_trading !== false}
+              onRecovered={() => setModesTick((n) => n + 1)} />}
       </div>
     </div>
   );

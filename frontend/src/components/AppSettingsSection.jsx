@@ -14,6 +14,7 @@
 
 import { useAppSettings } from "../context/NotificationProvider";
 import { colors, spacing, alpha } from "../tokens";   // ── SETTINGS_OTHERS_20261117 ── alpha
+import SettingsLoadFailed from "./SettingsLoadFailed";   // ── AUDIT_FIXES_20261224 ── (DEF-256)
 import { THEMES, normalizeTheme } from "../theme";   // ── THEME_PHASE1_20260831 ──
 import { DASHBOARD_LAYOUTS, normalizeLayout } from "./fleet/dashboardLayout";   // ── DASH_MODERN_20260925 ──
 import { useEntitlements } from "../hooks/useEntitlements";   // ── PAGE_VISIBILITY_20261117 ──
@@ -213,7 +214,9 @@ function PagesRows({ settings, saveSettings, loading }) {
 // UI_MASK). Same persistence path as the admin row: saveSettings -> backend ->
 // applyTheme inside NotificationProvider.saveSettings.
 export function AppearanceSection() {
-  const { settings, loading, saveSettings } = useAppSettings();
+  // ── AUDIT_FIXES_20261224 ── (DEF-256) not loaded yet, or the load failed: every switch stays off
+  const { settings, loading: busy, saveSettings, refresh, loadFailed } = useAppSettings();
+  const loading = busy || loadFailed;
   return (
     <div style={{
       background: colors.bg.secondary,
@@ -231,6 +234,7 @@ export function AppearanceSection() {
         <span style={{ fontSize: 16, fontWeight: 700, color: colors.text.primary }}>App Settings</span>
         <span style={{ fontSize: 11, color: colors.text.muted }}>Appearance</span>
       </div>
+      {loadFailed ? <div style={{ padding: `${spacing.lg}px ${spacing.xl}px 0` }}><SettingsLoadFailed onRetry={refresh} /></div> : null}   {/* ── AUDIT_FIXES_20261224 ── */}
       <div style={{ padding: `0 ${spacing.xl}px` }}>
         <ThemeRow
           value={normalizeTheme(settings.theme)}
@@ -249,7 +253,9 @@ export function AppearanceSection() {
 }
 
 export default function AppSettingsSection() {
-  const { settings, loading, saveSettings } = useAppSettings();
+  // ── AUDIT_FIXES_20261224 ── (DEF-256) not loaded yet, or the load failed: every switch stays off
+  const { settings, loading: busy, saveSettings, refresh, loadFailed } = useAppSettings();
+  const loading = busy || loadFailed;
 
   const audioMaster = settings.notify_audio;
   const rules = settings.audio_rules || {};
@@ -321,6 +327,7 @@ export default function AppSettingsSection() {
         </p>
       </div>
 
+      {loadFailed ? <div style={{ marginBottom: spacing.lg }}><SettingsLoadFailed onRetry={refresh} /></div> : null}   {/* ── AUDIT_FIXES_20261224 ── (DEF-256) */}
       {/* Global toggles */}
       <div style={{
         background: colors.bg?.secondary ?? "#111827",

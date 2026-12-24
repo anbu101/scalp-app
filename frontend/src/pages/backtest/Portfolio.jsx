@@ -1260,6 +1260,7 @@ export default function Portfolio({
                 <StratChip sid={r.strategy_id} c={c} />
                 <span style={{ fontSize: 10, ...typography.mono, color: c.text.muted }}>
                   {r.date_from} → {r.date_to}
+                  {r.ends_early && <b style={{ color: c.warning }}> · last trade {r.ends_early}</b>}{/* ── AUDIT_FIXES_20261224 ── (DEF-248) */}
                 </span>
               </span>
             ))}
@@ -1315,6 +1316,8 @@ export default function Portfolio({
                   <td style={{ padding: "8px 10px" }}><StratChip sid={r.strategy_id} c={c} /></td>
                   <td style={{ padding: "8px 10px", ...typography.mono, fontSize: 11, color: c.text.tertiary, whiteSpace: "nowrap" }}>
                     {r.date_from} → {r.date_to}
+                    {/* ── AUDIT_FIXES_20261224 ── (DEF-248) the run may have been stopped half-way */}
+                    {r.ends_early && <div style={{ fontSize: 10, fontWeight: 600, color: c.warning, marginTop: 2 }}>last trade {r.ends_early}</div>}
                   </td>
                   <td style={{ padding: "8px 10px", fontSize: 11, color: c.text.secondary, maxWidth: 380,
                     overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.note ? `${params}\n\nNote: ${r.note}` : params}>

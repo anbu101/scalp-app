@@ -336,6 +336,8 @@ export function NotificationProvider({ children, health }) {
     theme: "dark",   // ── THEME_PHASE1_20260831 ──
   });
   const [loading, setLoading] = useState(true);
+  // ── AUDIT_FIXES_20261224 ── (DEF-256) true once read; false = the settings above are the built-in defaults, so the page must not save them
+  const [loadedOnce, setLoadedOnce] = useState(false);
   const [items, setItems] = useState([]);
 
   const settingsRef = useRef(settings);
@@ -436,6 +438,7 @@ export function NotificationProvider({ children, health }) {
           // Backend is the source of truth (D4): re-apply on every load so a
           // theme changed on another machine sharing the settings file wins.
           applyTheme(data.theme);   // ── THEME_PHASE1_20260831 ── idempotent
+          setLoadedOnce(true);   // ── AUDIT_FIXES_20261224 ──
         }
       }
     } catch { /* keep current */ }
@@ -594,7 +597,7 @@ export function NotificationProvider({ children, health }) {
 
   const unreadCount = items.reduce((n, it) => (it.read ? n : n + 1), 0);
 
-  const settingsValue = { settings, loading, saveSettings, refresh };
+  const settingsValue = { settings, loading, saveSettings, refresh, loadFailed: !loading && !loadedOnce };   // ── AUDIT_FIXES_20261224 ── loadFailed
   const notificationsValue = { items, unreadCount, markAllRead, markRead, clearAll };
 
   return (

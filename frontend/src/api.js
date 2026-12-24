@@ -136,6 +136,16 @@ export const getStrategyConfig = async (strategyId) => {
   return res?.config;
 };
 
+// ── AUDIT_FIXES_20261224 ── (DEF-256) for a page that can SAVE these settings: throws unless they are the
+// stored ones (or the defaults of a strategy never saved). `unreadable` = the stored file is there but damaged.
+export const loadStrategySettings = async (strategyId) => {
+  const res = await api(`/api/config?strategy_id=${strategyId}`);
+  if (res?.unreadable || !res?.config || typeof res.config !== "object") {
+    throw Object.assign(new Error("Settings could not be loaded"), { unreadable: !!res?.unreadable });
+  }
+  return res.config;
+};
+
 // ── ORB_V1 BEGIN ── panel state + square-off. Same api() helper as every
 // other route; catch gives the offline fallback the dashboard needs while
 // the backend boots (40–45 s).

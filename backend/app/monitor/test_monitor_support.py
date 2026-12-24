@@ -295,6 +295,19 @@ f2 = json.loads((APP / "strategies" / "VET_V1.json").read_text())
 check("TC-SUP-0026 set: Velvet's wing price keeps the wing flag in step, as the app's page does (0 → wing off, 4.5 → on)",
       h1["ok"] and f1["hedge_enabled"] is False and h2["ok"] and f2["hedge_max_premium"] == 4.5 and f2["hedge_enabled"] is True, (h1, h2))
 
+# ── AUDIT_FIXES_20261224 ── (DEF-256) a damaged file: its settings read as the defaults, which a change must not store
+_vp = APP / "strategies" / "VET_V1.json"
+_whole = _vp.read_text()
+_vp.write_text(_whole[:-9])
+u1 = ask("set", {"strategy": "VET_V1", "path": "quantity.lots", "value": 1})
+_after = _vp.read_text()
+_vp.write_text(_whole)
+u2 = ask("set", {"strategy": "VET_V1", "path": "quantity.lots", "value": 1})
+check("TC-AFIX-0039 set: refused while the strategy's settings file cannot be read (it used to store the defaults plus the "
+      "change), the file is left alone; the same change works once the file can be read",
+      u1["ok"] is False and "Nothing has been changed" in u1["error"] and _after == _whole[:-9]
+      and u2["ok"] and json.loads(_vp.read_text())["entry_cutoff"] == "15:00", (u1, u2, _after[:80]))
+
 # ── TG_COMMANDS_20261215 ── kill: /exitall from the admins' Telegram group runs the app's KILL
 from app.execution import kill_switch as KS   # noqa: E402
 _kc = []
