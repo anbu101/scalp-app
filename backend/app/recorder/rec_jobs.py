@@ -277,7 +277,14 @@ def expiry_today(conn, d: date) -> bool:
         return False
 
 
-def backup(conn, d: date) -> Optional[dict]:
+def _finished_since(conn, last: dict) -> bool:
+    """── OUTAGE_CATCHUP_20261224 ── (DEF-263) a day was completed after the last
+    backup, which therefore holds it incomplete."""
+    return bool(last.get("at")) and conn.execute(
+        "SELECT 1 FROM day_status WHERE final_at > ? LIMIT 1", (int(last["at"]),)).fetchone() is not None
+
+
+def backup(conn, d: date, at: Optional[int] = None) -> Optional[dict]:
     folder, off = backup_dir()
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -299,7 +306,7 @@ def backup(conn, d: date) -> Optional[dict]:
             except Exception:
                 pass
         rec = {"day": d.isoformat(), "path": str(dst_path), "off_machine": off,
-               "bytes": dst_path.stat().st_size}
+               "bytes": dst_path.stat().st_size, "at": int(at or RP.now_ts())}   # ── OUTAGE_CATCHUP_20261224 ──
         RD.set_meta(conn, "last_backup", json.dumps(rec))
         _audit(f"backup → {dst_path} ({rec['bytes'] // 1_000_000} MB){'' if off else ' — on this Mac; set backup_dir'}")
         return rec
@@ -345,6 +352,7 @@ def run_pass(now: Optional[int] = None, *, kite_factory=None, force_day: Optiona
     done: dict = {"at": now, "steps": []}
     conn = RD.connect()
     kite = None
+    offline = False                                  # ── OUTAGE_CATCHUP_20261224 ── (DEF-263)
 
     def _k():
         nonlocal kite
@@ -381,27 +389,37 @@ def run_pass(now: Optional[int] = None, *, kite_factory=None, force_day: Optiona
         if in_session and mod >= INCR_FROM and (not st.get("last_pull_at") or now - int(st["last_pull_at"]) >= INCR_EVERY_S):
             done["steps"].append(("incremental", RP.pull_day(conn, _k(), today, final=False, reason="open", now=now)))
             st = RP.day_status(conn, today)
-        if trading and not st.get("final_at"):
+            offline = bool(done["steps"][-1][1].get("offline"))   # ── OUTAGE_CATCHUP_20261224 ──
+        if trading and not st.get("final_at") and not offline:
             fmin = FINAL_MIN_EXPIRY if expiry_today(conn, today) else FINAL_MIN
             if mod >= fmin:
                 done["steps"].append(("final", RP.pull_day(conn, _k(), today, final=True, reason="open", now=now)))
                 st = RP.day_status(conn, today)
+                offline = bool(done["steps"][-1][1].get("offline"))   # ── OUTAGE_CATCHUP_20261224 ──
         outside = (not trading) or mod < AWAKE_FROM or mod >= AWAKE_UNTIL
         if outside:
             for d in catchup_days(conn, today)[:CATCHUP_PER_PASS]:
+                if offline:                          # ── OUTAGE_CATCHUP_20261224 ──
+                    break
                 done["steps"].append(("catchup", d.isoformat(),
                                       RP.pull_day(conn, _k(), d, final=True, reason="catchup", now=now)))
-            for d in special_days(conn, today, now)[:CATCHUP_PER_PASS]:   # ── VET_FEED_PARITY_20261109 ──
+                offline = bool(done["steps"][-1][2].get("offline"))
+            for d in ([] if offline else special_days(conn, today, now)[:CATCHUP_PER_PASS]):   # ── VET_FEED_PARITY_20261109 ──
                 r_ = RP.pull_special_spot(conn, _k(), d, now=now)
                 done["steps"].append(("special", d.isoformat(), r_))
                 if r_.get("special"):
                     _audit(f"special session {d.isoformat()}: {r_['special']} NIFTY spot minutes recorded")
             last = json.loads(RD.get_meta(conn, "last_backup") or "{}")
             day_closed = (not trading) or bool(st.get("final_at")) or mod >= AWAKE_UNTIL + 60
-            if day_closed and last.get("day") != today.isoformat() and conn.execute(
+            if day_closed and (last.get("day") != today.isoformat()
+                               or (_finished_since(conn, last) and not catchup_days(conn, today))) and conn.execute(
                     "SELECT 1 FROM day_status LIMIT 1").fetchone():
-                done["steps"].append(("backup", backup(conn, today)))
+                done["steps"].append(("backup", backup(conn, today, at=now)))
         STATE.last_error = None
+        if offline:                                  # ── OUTAGE_CATCHUP_20261224 ──
+            STATE.last_error = "Kite could not be reached; the day stays open and is pulled again"
+            STATE.kite_backoff_until = now + KITE_BACKOFF_S
+            _audit(f"{STATE.last_error} (retry in {KITE_BACKOFF_S // 60} min)")
     except Exception as e:
         STATE.last_error = f"{type(e).__name__}: {e}"[:300]
         STATE.kite_backoff_until = now + KITE_BACKOFF_S

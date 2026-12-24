@@ -278,6 +278,10 @@ class TMA2TradeManager:
         # ── TMA_LTP_BACKSTOP ── sold-leg candle-stream health
         self._sold_gap_streak = 0
         self._gap_alerted = False
+        # ── OUTAGE_CATCHUP_20261224 ── (DEF-264) PAPER: minutes missed by a price gap
+        self._gap_fn = None            # fn(leg, from_ts, to_ts) -> [1m candles] from Kite
+        self._watch = None             # (group_id, last minute this position was checked)
+        self._gap = None               # {"gid", "from", "tries"} while missed minutes are owed
         # ── TMA2_WEEKEND_KICKER_20261214 ── the kicker's long (own row, own life)
         self.kick: Optional[Dict] = None
         self.kick_pending: Optional[dict] = None
@@ -1189,6 +1193,7 @@ class TMA2TradeManager:
         # breached stop open. Level-fill convention; candle path stays the
         # primary, untouched, whenever candles flow.
         if oc is None:
+            self._watch_gap_start(g, ts)         # ── OUTAGE_CATCHUP_20261224 ──
             self._sold_gap_streak += 1
             self.diag["sold_candle_gaps"] += 1
             self.diag["sold_gap_streak"] = self._sold_gap_streak
@@ -1231,12 +1236,9 @@ class TMA2TradeManager:
         self.diag["sold_gap_streak"] = 0
         self.diag["last_sold_candle_ts"] = ts
         # ── TMA_LTP_BACKSTOP END ──
-        after = g["sig_ts"] if ist_day_start(g["sig_ts"]) == dk \
-            else dk + (9 * 60 + 15) * 60        # carried day: session0 (runner)
-        if int(g.get("xh_after") or 0) > after:   # ── TMA2_TREND_RULES_20261211 ── XH
-            after = int(g["xh_after"])
-        xts = xover_fn(g["trend_side"], after) if xover_fn else None
-        res = step_candle(g["pos"], oc, xts)
+        if self._gap_owed(g, ts):                # ── OUTAGE_CATCHUP_20261224 ── the missed minutes come
+            return                               # first: gap_catch_up(), later in this same minute
+        res = step_candle(g["pos"], oc, self._xover_ts(g, dk, xover_fn))
         if res is None:
             return
         if res["exit_reason"] == "XOVER" and self._xover_hold(g, res):
@@ -1245,6 +1247,103 @@ class TMA2TradeManager:
             self._live_sl_detected(res)
             return
         self._exit_group(res, forced=(res["exit_reason"] == "MTM_CUT"))
+
+    @staticmethod
+    def _xover_ts(g: Dict, dk: int, xover_fn) -> Optional[int]:
+        after = g["sig_ts"] if ist_day_start(g["sig_ts"]) == dk \
+            else dk + (9 * 60 + 15) * 60        # carried day: session0 (runner)
+        if int(g.get("xh_after") or 0) > after:   # ── TMA2_TREND_RULES_20261211 ── XH
+            after = int(g["xh_after"])
+        return xover_fn(g["trend_side"], after) if xover_fn else None
+
+    # ── OUTAGE_CATCHUP_20261224 BEGIN ── (DEF-264)
+    # 2026-12-24: no candles 11:09–11:48. The paper stop was crossed at 11:27,
+    # the price was back below it at 11:48, and the trade ran on until 13:24.
+    # When the sold leg's candles return, a PAPER position first walks the
+    # missed minutes (Kite's 1m candles, in order, the same step_candle) and
+    # only then the current one. LIVE is untouched: its stop rests at the
+    # broker, and an order can not be placed in the past.
+    GAP_TRIES = 5                   # one a minute; then the current candle decides alone
+
+    def _watch_gap_start(self, g: Dict, ts: int) -> None:
+        w = self._watch
+        if w is None or w[0] != g["group_id"] or ist_day_start(w[1]) != ist_day_start(ts):
+            self._watch = (g["group_id"], ts - 60)
+
+    def _gap_owed(self, g: Dict, ts: int) -> bool:
+        """A sold-leg candle is here. True = minutes before it were missed and
+        are not looked at yet (the caller leaves this candle to gap_catch_up)."""
+        gid, w = g["group_id"], self._watch
+        if self._gap is not None and self._gap["gid"] != gid:
+            self._gap = None
+        if g["mode"] == "LIVE" or self._gap_fn is None:
+            return False
+        if self._gap is not None:
+            return True
+        if w is None or w[0] != gid or ts - w[1] <= 60 or ist_day_start(w[1]) != ist_day_start(ts):
+            self._watch = (gid, ts)
+            return False
+        self._gap = {"gid": gid, "from": w[1] + 60, "tries": 0}
+        return True
+
+    def gap_catch_up(self, ts: int, chain, xover_fn=None, *, ready: bool = True) -> None:
+        """Called by the coordinator once a minute, after the indicators were
+        rebuilt (`ready`) and before this minute's signals."""
+        gap, g = self._gap, self.group
+        if gap is None:
+            return
+        if not g or g["group_id"] != gap["gid"] or self._exiting:
+            self._gap = None
+            return
+        gap["tries"] += 1
+        last_try = gap["tries"] >= self.GAP_TRIES
+        if not ready and not last_try:
+            return
+        lo, why, rows, upto = int(gap["from"]), "no candles from Kite", {}, 0
+        try:                                     # one minute more than missed: a minute nobody traded in
+            got = self._gap_fn(g["sell"], lo - 60, ts) or []      # is empty, and that is an answer too
+            upto = max((int(c["ts"]) for c in got), default=0)
+            rows = {int(c["ts"]): c for c in got if lo <= int(c["ts"]) < ts}
+        except Exception as e:
+            why = repr(e)
+        if upto < ts - 180 and not last_try:
+            return                               # Kite not back, or a few minutes behind: next minute
+        span = f"{(lo + 19800) % 86400 // 3600:02d}:{(lo + 19800) % 3600 // 60:02d}–" \
+               f"{(ts + 19800) % 86400 // 3600:02d}:{(ts + 19800) % 3600 // 60:02d}"
+        self._gap, self._watch = None, (g["group_id"], ts)
+        if not upto:
+            write_audit_log(f"[{self._sid}][GAP][CATCHUP] {span}: {why} — the missed minutes are NOT checked")
+            record_alert("TMA_GAP_UNCHECKED",
+                         f"{self._sid}: the prices of {span} could not be fetched, so a stop or target the "
+                         f"PAPER trade {g['sell']['symbol']} passed in that time is not booked.",
+                         severity="warning", strategy_id=self._sid, symbol=g["sell"]["symbol"])
+        dk, n = ist_day_start(ts), 0
+        for t in range(lo, int(ts) + 60, 60):
+            c = rows.get(t) or chain.candle(g["sell"]["symbol"], t)
+            if not c:
+                continue
+            n += 1
+            res = step_candle(g["pos"], c, self._xover_ts(g, dk, xover_fn))
+            if res is None or (res["exit_reason"] == "XOVER" and self._xover_hold(g, res)):
+                continue
+            if t < ts:
+                self._gap_hedge_candles(g, lo, ts, chain)
+                write_audit_log(f"[{self._sid}][GAP][CATCHUP] {span}: {res['exit_reason']} was reached inside "
+                                f"the gap — booked at its own minute, {(ts - t) // 60} min ago")
+            self._exit_group(res, forced=(res["exit_reason"] == "MTM_CUT"))
+            return
+        write_audit_log(f"[{self._sid}][GAP][CATCHUP] {span}: {n} minutes checked, no exit was due")
+
+    def _gap_hedge_candles(self, g: Dict, lo: int, ts: int, chain) -> None:
+        """The hedge's missed candles go into the chain store, so its exit is
+        priced at the exit minute and not at the last price before the gap."""
+        try:
+            for c in self._gap_fn(g["hedge"], lo, ts) or []:
+                if lo <= int(c["ts"]) < ts:
+                    chain.put_candle(g["hedge"]["symbol"], c)
+        except Exception as e:
+            write_audit_log(f"[{self._sid}][GAP][CATCHUP] hedge candles: {e!r} — last known price used")
+    # ── OUTAGE_CATCHUP_20261224 END ───────────────────────────────────
 
     # ── TMA2_TREND_RULES_20261211 ── XH: hold through a crossover while the
     # short is >= xover_hold_pct % in profit at the candle close.

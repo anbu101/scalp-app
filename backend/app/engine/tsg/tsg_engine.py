@@ -28,6 +28,7 @@ from app.event_bus.inapp_events import record_alert
 from app.config.strategy_loader import load_strategy_config
 from app.risk.strategy_max_loss_guard import resolve_execution_mode
 
+from app.db import paper_price_repair as PPR   # ── OUTAGE_CATCHUP_20261224 ── (DEF-262)
 from app.engine.tsg.tsg_manager import TsgManager, STRATEGY_ID
 from app.execution import broker_truth as _BT   # ── TSG_CRASH_20261224 ──
 
@@ -191,7 +192,23 @@ class TsgEngine:
             except Exception as e:
                 write_audit_log(f"[{self.tag}][ENGINE][STEP_ERR] {e!r}")
                 sleep_s = IDLE_POLL_S
+            self._repair_paper()                      # ── OUTAGE_CATCHUP_20261224 ──
             time.sleep(max(0.5, sleep_s))
+
+    # ── OUTAGE_CATCHUP_20261224 ── (DEF-262) any hour, any day: closes still owed a real price
+    _repair_at = 0.0
+
+    def _repair_paper(self) -> None:
+        if time.time() - self._repair_at < 60:
+            return
+        self._repair_at = time.time()
+        try:
+            if PPR.pending(self.sid):
+                kite = self.broker.get_data_kite()
+                if kite is not None:
+                    self.gm.repair_paper_closes(kite)
+        except Exception as e:
+            write_audit_log(f"[{self.tag}][PAPER_REPAIR] {e!r}")
 
     def _step(self, now: datetime) -> float:
         # ── TRADING_DAY_GATE_20260816 BEGIN ── (2026-08-15 incident #1:

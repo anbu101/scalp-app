@@ -60,6 +60,7 @@ from app.config.strategy_loader import load_strategy_config
 from app.risk.risk_mtm_guard import is_day_blocked
 from app.risk.strategy_max_loss_guard import check_strategy_max_loss
 from app.db.paper_trades_repo import insert_paper_trade, close_paper_trade
+from app.db import paper_price_repair as PPR   # ── OUTAGE_CATCHUP_20261224 ── (DEF-262)
 # ── TSG_LIVE_BOOK ── live legs were never written to any table (see
 # _book_live_row); IC's D9 doctrine is paper->paper_trades, live->trades.
 from app.db.trades_repo import insert_trade, close_trade
@@ -177,6 +178,7 @@ class TsgManager:
         self._exit_settled: set = set()            # exit order ids whose fills are counted
         self._run_id = uuid.uuid4().hex[:8]         # notes of THIS run are never "recovered"
         self._sleep, self._clock = time.sleep, time.time   # test-injectable
+        self._px_seen: Dict[str, float] = {}        # ── OUTAGE_CATCHUP_20261224 ── symbol → time of its last quote
         # ── TSG_CRASH_20261224 ── (DEF-245) the entry on its way: the order that may be at
         # the broker without being in our own state yet (None = none). In the session file
         # only while it is set; see _note_entry / _recover_entry.
@@ -1441,8 +1443,11 @@ class TsgManager:
         try:
             if self._quote_fn is None or not symbols:
                 return {}
-            return {s: float(v) for s, v in
-                    (self._quote_fn(symbols) or {}).items() if v}
+            out = {s: float(v) for s, v in
+                   (self._quote_fn(symbols) or {}).items() if v}
+            if out and hasattr(self, "_px_seen"):     # ── OUTAGE_CATCHUP_20261224 ── when each price was seen
+                self._px_seen.update(dict.fromkeys(out, self._clock()))
+            return out
         except Exception as e:
             write_audit_log(f"[{_tg(self)}][QUOTES_FAIL] {e!r}")
             return {}
@@ -1458,6 +1463,7 @@ class TsgManager:
         asked = [lid for lid in ids
                  if (self._core.legs.get(lid) is not None
                      and self._core.legs[lid].state == L_OPEN)]
+        old = self._refresh_old_marks(asked) if self._paper else []   # ── OUTAGE_CATCHUP_20261224 ──
         for n, lid in enumerate(ids):
             leg = self._core.legs[lid]
             r = reason
@@ -1466,12 +1472,57 @@ class TsgManager:
             if self._paper:
                 px = leg.last_mark if leg.last_mark else leg.entry_price
                 self._book_exit(leg, px, r)
+                if lid in old and self._paper_row_ids.get(lid):   # ── OUTAGE_CATCHUP_20261224 ──
+                    PPR.queue(_sid(self), self._paper_row_ids[lid], lid, float(px), int(leg.exit_ts or _ts()))
             elif leg.state == L_OPEN:
                 self._pending_exits.setdefault(lid, r)   # ── TSG_EXIT_CONFIRM_20261026 ──
         if not self._paper:
             self._drain_exits()
         self._persist()
         self._notify_group_exit(asked, reason)
+
+    # ── OUTAGE_CATCHUP_20261224 BEGIN ── (DEF-262)
+    # 2026-12-24: the internet was gone from 14:59, and the PAPER day was closed
+    # at 15:15 / 15:29 with the 14:59 prices, silently and for good.
+    def _refresh_old_marks(self, ids: List[str]) -> List[str]:
+        """The legs whose last price is over a minute old even after one more
+        try. They are closed at that price, said so, and put right later."""
+        legs = {i: self._core.legs[i] for i in ids}
+
+        def old():
+            now = self._clock()
+            return [i for i, l in legs.items() if now - self._px_seen.get(l.symbol, 0) > PPR.OLD_S]
+        late = old()
+        if late:
+            px = self._quotes([legs[i].symbol for i in late])
+            for i in late:
+                if px.get(legs[i].symbol):
+                    legs[i].last_mark = px[legs[i].symbol]
+            late = old()
+        if late:
+            self._alert("TSG_OLD_PRICE", f"{_sid(self)}: no fresh prices, so {len(late)} PAPER leg(s) are closed "
+                        "at the last price seen. The app corrects them from the broker's 1-minute candles when "
+                        "the connection is back.", severity="warning", mode="paper")
+        return late
+
+    def repair_paper_closes(self, kite) -> int:
+        """Engine loop, about once a minute while something is queued."""
+        done = PPR.run(_sid(self), kite)
+        with self._lock:
+            for d in done:                        # the panel's own copy of the day
+                l = self._core.legs.get(d["leg_id"]) if self._core else None
+                if l is not None and l.state == L_CLOSED and l.exit_ts == d["exit_ts"] and l.exit_price == d["old"]:
+                    before = l.pnl() or 0.0
+                    l.exit_price = d["new"]
+                    self._core.realized += (l.pnl() or 0.0) - before
+            if done:
+                self._persist()
+        if done:
+            self._notify(f"{_sid(self)} PAPER close corrected after the outage: "
+                         + ", ".join(f"{d['symbol']} {d['old']:g} → {d['new']:g}" for d in done)
+                         + f" (net {sum(d['net_change'] for d in done):+,.0f})")
+        return len(done)
+    # ── OUTAGE_CATCHUP_20261224 END ───────────────────────────────────
 
     def _book_exit(self, leg: TsgLeg, px: float, reason: str,
                    exit_order_id: Optional[str] = None) -> None:

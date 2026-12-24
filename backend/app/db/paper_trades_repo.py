@@ -274,6 +274,37 @@ def get_paper_trade_by_id(paper_trade_id: str):
 #   already half-modified by something outside this function).
 # ==================================================
 
+# ── OUTAGE_CATCHUP_20261224 ── (DEF-262)
+def reprice_closed_paper_trade(paper_trade_id: str, expected_price: float, new_price: float):
+    """Put a real exit price on a CLOSED PAPER row that was closed at an old
+    one. Only while the row still holds `expected_price` (a row corrected
+    meanwhile is left alone). Exit time and reason stay. Returns the change of
+    the net P&L, or None when nothing was written."""
+    conn = get_conn()
+    r = conn.execute(
+        "SELECT entry_price, qty, COALESCE(trade_direction, 'LONG'), exit_price, net_pnl FROM paper_trades "
+        "WHERE paper_trade_id = ? AND state = 'CLOSED' AND trade_mode = 'PAPER'", (paper_trade_id,)).fetchone()
+    if not r or r[3] is None or abs(float(r[3]) - float(expected_price)) > 1e-6:
+        return None
+    entry, qty, new = float(r[0]), int(r[1]), float(new_price)
+    short = str(r[2]).upper() == "SHORT"
+    gross = ((entry - new) if short else (new - entry)) * qty
+    ch = calculate_option_charges(entry_price=entry, exit_price=new, qty=qty, direction="SHORT" if short else "LONG")
+    net = gross - ch.total_charges
+    cur = conn.execute(
+        "UPDATE paper_trades SET exit_price=?, pnl_points=?, pnl_value=?, brokerage=?, stt=?, exchange_charges=?, "
+        "sebi_charges=?, stamp_duty=?, gst=?, total_charges=?, net_pnl=? "
+        "WHERE paper_trade_id=? AND state='CLOSED' AND trade_mode='PAPER' AND exit_price=?",
+        (new, gross / qty if qty else 0, gross, ch.brokerage, ch.stt, ch.exchange_charges, ch.sebi_charges,
+         ch.stamp_duty, ch.gst, ch.total_charges, net, paper_trade_id, r[3]))
+    conn.commit()
+    if cur.rowcount != 1:
+        return None
+    write_audit_log(f"[DB][PAPER] REPRICED trade_id={paper_trade_id} exit {float(r[3]):g} -> {new:g} "
+                    f"net {float(r[4] or 0):.2f} -> {net:.2f} (closed on an old price)")
+    return net - float(r[4] or 0)
+
+
 def close_paper_trade(
     *,
     paper_trade_id: str,

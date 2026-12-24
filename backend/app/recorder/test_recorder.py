@@ -70,9 +70,12 @@ class FakeKite:
     def __init__(self):
         self.calls = []
         self.fail = set()                                   # tokens that raise
+        self.offline = None                                 # OUTAGE_CATCHUP_20261224: every call raises this
 
     def historical_data(self, instrument_token, from_date, to_date, interval, oi=False):
         self.calls.append((int(instrument_token), from_date, to_date))
+        if self.offline:
+            raise self.offline
         if int(instrument_token) in self.fail:
             raise RuntimeError("Kite says no")
         tok = 1 if int(instrument_token) == RD.SPOT_TOKEN else int(instrument_token)
@@ -414,6 +417,59 @@ r = pas(date(2025, 2, 20), 10, 25)
 check("…and Kite is not asked again for 10 minutes", "backoff" in steps(r) and KF[0] == 0, r)
 r = pas(date(2025, 2, 20), 10, 31)
 check("…then it resumes", "incremental" in steps(r), r)
+
+print("── 9b. OUTAGE_CATCHUP_20261224: no internet is not an answer about the day (DEF-263)")
+O = date(2025, 2, 10)                                       # Monday; front expiry Thu 13 Feb
+RJ.STATE.kite_backoff_until = 0
+RD.CUTOVER = O
+_w = RD.connect()                                           # the days of the sections above lie later in the calendar
+_w.execute("UPDATE day_status SET final_at=1 WHERE final_at IS NOT NULL")
+_w.commit()
+pas(O, 14, 45)
+bars0 = RP.day_status(rec(), O).get("bars")
+KITE.offline, KITE.calls = ConnectionError("Max retries exceeded"), []
+r = pas(O, 15, 40, 10)
+st = RP.day_status(rec(), O)
+check("offline at 15:40: the day stays open and no attempt is used up", "final" in steps(r) and not st.get("final_at")
+      and st.get("attempts") == 0 and st.get("quality") == "partial", st)
+check("…it stops asking after 5 contracts in a row", len({c_[0] for c_ in KITE.calls}) == 5, len({c_[0] for c_ in KITE.calls}))
+KITE.calls = []
+r = pas(O, 15, 45)
+check("…waits 10 minutes, and says why", "backoff" in steps(r) and not KITE.calls and "could not be reached" in (RJ.STATE.last_error or ""),
+      (r, RJ.STATE.last_error))
+for h_, m_ in ((15, 51), (16, 2), (16, 13), (16, 50)):
+    r = pas(O, h_, m_)
+st = RP.day_status(rec(), O)
+check("offline for an hour: still open after 5 final pulls (was: finished after 3)", not st.get("final_at") and st.get("bars") == bars0, st)
+check("…16:50: the day's backup is made even so", "backup" in steps(r), r)
+KITE.offline = type("TokenException", (Exception,), {})("Incorrect api_key or access_token.")
+pas(O, 17, 5)
+check("an expired login does not finish the day either", not RP.day_status(rec(), O).get("final_at"))
+KITE.offline = None
+r = pas(O, 19, 45)
+st = RP.day_status(rec(), O)
+check("back at 19:45: the day is completed by itself, clean", "final" in steps(r) and st.get("final_at") and st.get("quality") == "clean"
+      and st.get("bars") > bars0, (r, st))
+check("…and the backup is taken again, once", "backup" in steps(r) and "backup" not in steps(pas(O, 19, 47)),
+      (steps(r), RD.get_meta(rec(), "last_backup"), RJ.catchup_days(rec(), O), RJ.STATE.last_pass))
+# offline until the contracts have left Kite: partial, never 'clean'
+RD.CUTOVER = date(2025, 2, 11)
+pas(date(2025, 2, 11), 14, 45)
+KITE.offline = ConnectionError("Max retries exceeded")
+pas(date(2025, 2, 11), 15, 41)
+conn_ = _w                                                  # 24 Dec: every contract's last pull had failed
+for t_, s_ in conn_.execute("SELECT instrument_token, tradingsymbol FROM band WHERE day='2025-02-11' AND expiry='2025-02-13'").fetchall():
+    conn_.execute("INSERT INTO pull_log (day, instrument_token, tradingsymbol, pulled_at, status) VALUES ('2025-02-11',?,?,1,'error')", (t_, s_))
+conn_.commit()
+KITE.offline = None
+RJ.STATE.kite_backoff_until = 0
+pas(date(2025, 2, 15), 11, 0)
+pas(date(2025, 2, 15), 11, 1)                               # three past days per pass, newest first
+st = RP.day_status(rec(), date(2025, 2, 11))
+check("back only after the expiry: finished as partial, not clean", st.get("final_at") and st.get("quality") == "partial"
+      and st.get("lost_n") > 0, st)
+RD.CUTOVER = date(2026, 9, 1)
+RJ.STATE.kite_backoff_until = 0
 
 print("── 10. gates")
 RJ.is_admin = lambda: False

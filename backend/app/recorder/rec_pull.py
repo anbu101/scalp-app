@@ -46,6 +46,17 @@ CLOSE_MIN = 15 * 60 + 30            # last bar starts 15:29
 EXPECTED_BARS = CLOSE_MIN - OPEN_MIN  # 375
 CLOSE_GRACE_S = 90                  # a minute is written once it closed this long ago
 FINAL_RETRIES = 3
+# ── OUTAGE_CATCHUP_20261224 ── (DEF-263) 24 Dec 2026: no internet from 14:59; three final pulls of 279
+# failures each marked the day finished at 77 %, and nothing tried again. "Could not reach or log in to
+# Kite" is not an answer about the day: it uses up no attempt and never finishes one.
+OFFLINE_ERRORS = ("ConnectionError", "ConnectTimeout", "ReadTimeout", "Timeout", "SSLError", "ProxyError",
+                  "ChunkedEncodingError", "ConnectionResetError", "gaierror", "OSError",
+                  "NetworkException", "TokenException")
+OFFLINE_STREAK = 5                  # this many in a row: stop asking for the rest
+
+
+def _offline(err: Optional[str]) -> bool:
+    return bool(err) and err.split(":", 1)[0] in OFFLINE_ERRORS
 _MONTHLY_RE = re.compile(r"^NIFTY\d{2}[A-Z]{3}\d")
 
 
@@ -323,6 +334,7 @@ def pull_day(conn, kite, d: date, *, final: bool, reason: str, now: Optional[int
     end -= end % 60
     notes: List[str] = []
     errors = 0
+    offline = streak = 0                               # ── OUTAGE_CATCHUP_20261224 ──
     if end < first:
         return {"day": d.isoformat(), "skipped": "no closed minute yet"}
 
@@ -337,11 +349,12 @@ def pull_day(conn, kite, d: date, *, final: bool, reason: str, now: Optional[int
         _log(conn, d, spot, lo, end, n, "error" if err and not rows else ("ok" if n else "empty"), err)
         if err and not rows:
             errors += 1
+            offline = streak = int(_offline(err))      # ── OUTAGE_CATCHUP_20261224 ──
     rng = _spot_range(conn, d)
     if not rng:
         _save_status(conn, d, final=final, notes=notes + ["no NIFTY spot bars from Kite for this day"],
-                     errors=errors + 1, now=now)
-        return {"day": d.isoformat(), "error": "no spot bars"}
+                     errors=errors + 1, now=now, offline=bool(offline))
+        return {"day": d.isoformat(), "error": "no spot bars", "offline": bool(offline)}
 
     # 2) band (grows only)
     insts, inotes = instruments_for_day(d)
@@ -380,6 +393,11 @@ def pull_day(conn, kite, d: date, *, final: bool, reason: str, now: Optional[int
         if inst["expiry"] < today.isoformat():
             if inst["token"] not in logged_expired and _last_ts(conn, inst["token"], d) is None:
                 _log(conn, d, inst, None, None, 0, "expired", "contract expired before it was recorded")
+            elif inst["token"] not in logged_expired:      # ── OUTAGE_CATCHUP_20261224 ── its last pull failed
+                _l = conn.execute("SELECT status FROM pull_log WHERE day=? AND instrument_token=? ORDER BY id DESC "
+                                  "LIMIT 1", (d.isoformat(), inst["token"])).fetchone()
+                if _l and _l[0] == "error":
+                    _log(conn, d, inst, None, None, 0, "expired", "contract expired before its day was complete")
             continue
         last = _last_ts(conn, inst["token"], d)
         lo = max(first, (last + 60) if last else first)
@@ -390,8 +408,14 @@ def pull_day(conn, kite, d: date, *, final: bool, reason: str, now: Optional[int
         _log(conn, d, inst, lo, end, n, "error" if err and not rows else ("ok" if n else "empty"), err)
         if err and not rows:
             errors += 1
-    st = _save_status(conn, d, final=final, notes=notes, errors=errors, now=now)
-    return st
+            streak = streak + 1 if _offline(err) else 0    # ── OUTAGE_CATCHUP_20261224 ──
+            offline += int(_offline(err))
+            if streak >= OFFLINE_STREAK:
+                break
+        else:
+            streak = 0
+    st = _save_status(conn, d, final=final, notes=notes, errors=errors, now=now, offline=bool(offline))
+    return dict(st, offline=bool(offline))
 
 
 # ── VET_FEED_PARITY_20261109 BEGIN ── special sessions (Muhurat and the like)
@@ -525,7 +549,8 @@ def regrade_chain_once(conn) -> List[str]:
 # ── CHAIN_GAP_20261126 END ──
 
 
-def _save_status(conn, d: date, *, final: bool, notes: List[str], errors: int, now: int) -> dict:
+def _save_status(conn, d: date, *, final: bool, notes: List[str], errors: int, now: int,
+                 offline: bool = False) -> dict:
     ds = day_start(d)
     key = d.isoformat()
     band_n = conn.execute("SELECT COUNT(*) FROM band WHERE day=?", (key,)).fetchone()[0]
@@ -539,7 +564,7 @@ def _save_status(conn, d: date, *, final: bool, notes: List[str], errors: int, n
     spot_bars = int(per.get(RD.SPOT_TOKEN, 0))
     completeness = round(bars / (band_n * EXPECTED_BARS), 4) if (final and band_n) else None
     prev = _status(conn, d)
-    attempts = int(prev.get("attempts") or 0) + (1 if final else 0)
+    attempts = int(prev.get("attempts") or 0) + (1 if final and not offline else 0)   # ── OUTAGE_CATCHUP_20261224 ──
     if not final:
         quality = "recording"
     elif pulled == 0:
@@ -553,7 +578,7 @@ def _save_status(conn, d: date, *, final: bool, notes: List[str], errors: int, n
         if _cn:
             quality = "partial"
             notes = list(notes) + [_cn]
-    done = final and (errors == 0 or attempts >= FINAL_RETRIES)
+    done = final and not offline and (errors == 0 or attempts >= FINAL_RETRIES)   # ── OUTAGE_CATCHUP_20261224 ──
     conn.execute("INSERT INTO day_status (day, band_n, pulled_n, lost_n, error_n, bars, spot_bars, completeness, "
                  "quality, last_pull_at, final_at, attempts, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
                  "ON CONFLICT(day) DO UPDATE SET band_n=excluded.band_n, pulled_n=excluded.pulled_n, "

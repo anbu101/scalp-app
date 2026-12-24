@@ -74,6 +74,16 @@ class TMA2MinuteCoordinator:
         self._eod_done_day: Optional[int] = None
         self._warned_quiet = False
 
+    # ── OUTAGE_CATCHUP_20261224 ── (DEF-264) a PAPER position's missed minutes
+    def _gap_catch_up(self, ts: int, chain, ready: bool) -> None:
+        fn = getattr(self.manager, "gap_catch_up", None)
+        if fn is None:
+            return
+        try:
+            fn(ts, chain, self.sig_engine.xover_ts_for, ready=ready)
+        except Exception as e:
+            write_audit_log(f"[TMA2][GAP][CATCHUP] failed: {e!r}")
+
     def on_minute(self, ts: int, spot_candle: Optional[dict], chain) -> None:
         # chain reference for hedge exit pricing (before any close can run)
         self.manager.note_chain(chain)
@@ -105,11 +115,14 @@ class TMA2MinuteCoordinator:
                     _suppress = self.recovery.before_candle(int(spot_candle["ts"]))
                 except Exception as _e:
                     write_audit_log(f"[TMA2][RECOVER] check failed: {_e!r}")
+            self._gap_catch_up(ts, chain, not _suppress)   # ── OUTAGE_CATCHUP_20261224 ──
             for sig in self.sig_engine.on_spot_candle(spot_candle):
                 if _suppress:
                     sig["stale"] = True
                 # 3) entries
                 self.manager.on_signal(sig, chain)
+        else:
+            self._gap_catch_up(ts, chain, False)           # ── OUTAGE_CATCHUP_20261224 ──
         # EOD belt-and-braces (manager.force_eod is trade_mode-aware:
         # positional non-expiry carry is a deliberate no-op)
         day = ist_day_start(ts)
@@ -381,6 +394,9 @@ async def _tma2_selection_loop_inner(zerodha_manager):
             return kite
     _recovery = FeedRecovery(tag="TMA2", engine=sig_engine, notify=notify,
                              fetch_fn=lambda: fetch_today_spot(_kite_now(), instruments_df=instruments_df))
+    # ── OUTAGE_CATCHUP_20261224 ── (DEF-264)
+    from app.marketdata.kite_minutes import minute_candles
+    manager._gap_fn = lambda leg, lo, hi: minute_candles(_kite_now(), leg.get("token"), lo, hi)
     coord = TMA2MinuteCoordinator(sig_engine, manager, exit_min, notify=notify, recovery=_recovery)
 
     # ── universe + websocket ──

@@ -93,6 +93,7 @@ def pull(req: PullReq):
             raise HTTPException(400, "day must be YYYY-MM-DD")
         if d > RP.ist_date(RP.now_ts()):
             raise HTTPException(400, "day is in the future")
+    RJ.STATE.kite_backoff_until = 0          # ── OUTAGE_CATCHUP_20261224 ── asked by hand: do not wait
     started = RJ._spawn(RJ.run_pass, force_day=d)
     if not started:
         raise HTTPException(409, "the recorder is already running a pass")
