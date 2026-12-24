@@ -444,6 +444,7 @@ def day_range(user: Dict[str, Any], devs, sums, counts, d_from: str, d_to: str, 
         keys = list(picked) or [d["key"] for d in devs]
         out["source"] = {"ledger": [labels.get(k, k) for k in keys if k in cov],
                          "other": [labels.get(k, k) for k in keys if k not in cov]}
+        out["ledger_by"] = "exit"   # ── STATEMENT_20261224 ── (DEF-247) the app says "closed"; an older portal sends nothing: "entered"
         out["analytics"] = analytics(view, a_s, a_l, d_from, d_to)
         return _finite(out)
     fleet_r = sum(m["r"] for m in per_dev.values())

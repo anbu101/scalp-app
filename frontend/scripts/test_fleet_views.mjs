@@ -404,7 +404,7 @@ await tc("TC-FLEETAPP-0030", "A period's Day summary in the app: totals and one 
 });
 
 await tc("TC-FLEETAPP-0031", "The seven analytics tabs in the app read as on the website (percentages, ratios, hold times, drawdown, the "
-  + "equity curve's end), name the machines read from their ledger, and a quiet period says so", async () => {
+  + "equity curve's end), name the machines read from their ledger and the day it counts by, and a quiet period says so", async () => {
   ROUTES = { "view/day*": dayRoute };
   const want = {
     kpis: [`Win days${FX.want.win_days}`, `Profit factor (days)${FX.want.pf_days}`, `Avg hold${FX.want.avg_hold}median ${FX.want.median_hold}`,
@@ -426,6 +426,15 @@ await tc("TC-FLEETAPP-0031", "The seven analytics tabs in the app read as on the
     p.unmount();
   }
   ok(miss.length === 0, `missing: ${miss.slice(0, 5).join(" | ")}`);
+  // ── STATEMENT_20261224 ── (DEF-247) the note names the day the portal counts by; a portal not updated yet (no ledger_by) still says entered
+  for (const [by, text] of [["exit", "counted on the day it closed; net"], [undefined, "counted on the day it was entered; net"]]) {
+    ok(by === undefined || FX.exits.ledger_by === by, `the portal sends ledger_by ${FX.exits.ledger_by}`);
+    ROUTES = { "view/day*": () => wrap({ ...FX.exits, ledger_by: by }) };
+    const p = fresh("/fleet?v=day&from=2026-12-01&to=2026-12-16&view=exits");
+    await until(() => txt(p.el).includes("Machines: Anbu."), "the ledger note");
+    ok(txt(p.el).includes(text), `the note for ledger_by ${by}`);
+    p.unmount();
+  }
   ROUTES = { "view/day*": () => wrap(FX.empty) };
   const q = fresh("/fleet?v=day&from=2020-01-01&to=2020-01-31&view=kpis");
   await until(() => q.el.querySelector('[data-testid="fleet-day-empty"]'), "the empty note");

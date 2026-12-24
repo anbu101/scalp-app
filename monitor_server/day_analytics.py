@@ -7,7 +7,8 @@ Two sources, each named on the page:
             one strategy on one machine entered in the same second are one trade.
 Tabs: Advanced KPIs · Equity curve · Strategies · Exit reasons · Time of day · Weekly · Monthly.
 ── FLEET_LEDGER_20261215 ── (TD-244) A machine that sends its trade ledger (every closed LIVE leg, as its Analytics page reads
-it) is read from the ledger instead, counted on the day each trade was ENTERED, as on the app: merge().
+it) is read from the ledger instead, counted on the day each trade CLOSED, as on the app: merge(). ── STATEMENT_20261224 ──
+(DEF-247) it was the day entered, while the app's Dashboard, the Summary tab and the fleet totals use the day closed.
 Pure functions; pages.py draws the page around them. SVG uses presentation attributes only (the CSP allows no
 inline style).
 """
@@ -76,14 +77,14 @@ def trades(legs: Iterable[Dict[str, Any]], d_from: str, d_to: str) -> List[Dict[
 
 
 def from_ledger(rows: Iterable[Dict[str, Any]]) -> tuple:
-    """── FLEET_LEDGER_20261215 ── ledger rows → (day sums, legs) in the shapes above, each on the day the trade was ENTERED:
+    """── FLEET_LEDGER_20261215 ── ledger rows → (day sums, legs) in the shapes above, each on the day the trade CLOSED:
     booked = gross, charges as the machine has them (booked, else the Zerodha model), one closed per leg."""
     by: Dict[tuple, Dict[str, Any]] = {}
     legs = []
     for r in rows:
         x = r.get("data") or {}
         dev, sid = r["device_key"], str(r.get("strategy_id") or "")
-        day = r.get("entry_day") or ist_day(x.get("entry_ts")) or ""
+        day = r.get("exit_day") or ist_day(x.get("exit_ts") or x.get("entry_ts")) or ""   # ── STATEMENT_20261224 ── (DEF-247)
         s = by.setdefault((dev, day), {"device_key": dev, "day": day,
                                        "totals": {"realised": 0.0, "charges": 0.0, "closed_trades": 0}, "st": {}})
         gross, ch = _f(x.get("gross")), _f(x.get("charges"))
@@ -354,7 +355,7 @@ def render(view: str, sums: List[Dict[str, Any]], legs: List[Dict[str, Any]], d_
     if not ledger_names:
         return _render(view, sums, legs, d_from, d_to, None)
     note = ('<p class="foot">Read from each machine\'s own trade database, as its Analytics page reads it: every '
-            'closed LIVE leg, counted on the day it was <b>entered</b>; net = gross − charges (booked, else the Zerodha '
+            'closed LIVE leg, counted on the day it <b>closed</b>; net = gross − charges (booked, else the Zerodha '
             f'model). Legs of one group are one trade. Machines: {e(", ".join(ledger_names))}.'
             + (f' {e(", ".join(other_names))}: no ledger yet (older app), so its Daily Summary and trade legs, '
                'counted on the day trades closed.' if other_names else "") + '</p>')

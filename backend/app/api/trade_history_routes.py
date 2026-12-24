@@ -570,8 +570,33 @@ def get_trade_history(
     from_ts:     Optional[int] = Query(None, description="Unix timestamp start (inclusive)"),
     to_ts:       Optional[int] = Query(None, description="Unix timestamp end (exclusive)"),
     strategy_id: Optional[str] = Query(None, description="BB_V1 | BB_V2 | HA_V1 | SCALP_V3 | SCALP_V5 | omit for all"),
+    day_by:      str = "entry",   # ── STATEMENT_20261224 ── (DEF-247) "exit" = closed legs by the day they closed (Analytics)
 ):
+    if day_by == "exit":   # ── STATEMENT_20261224 ──
+        return _with_charges(_query_trades_by_exit(from_ts, to_ts, strategy_id))
     return _with_charges(_query_trades(from_ts, to_ts, strategy_id))
+
+
+# ── STATEMENT_20261224 ── (DEF-247) the range is read on the day a leg CLOSED, as the Dashboard, the Trades page and the
+# fleet totals count it; an open leg (and a closed row with no exit time) stays on its entry day. A position is never cut
+# in two: when one of its legs is in the range, its other legs come with it, marked in_range=False, so the page can show
+# the whole position and still count each leg on its own day. The whole history is read (some hundred rows, as the Fleet
+# ledger does every 5 minutes), so the readers above stay as they are for everyone else who calls them.
+# Tigris holds nothing overnight but keeps its group id for days while the app keeps running, so its entry day (IST) counts too.
+def _query_trades_by_exit(from_ts, to_ts, strategy_id):
+    from app.api.closed_recent_routes import BASKET_STRATEGIES as TIGRIS
+
+    def position(r):
+        return (r.get("strategy_id"), r.get("group_id"),
+                ((r.get("entry_time") or 0) + 19800) // 86400 if r.get("strategy_id") in TIGRIS else None)
+    rows = _query_trades(None, None, strategy_id)
+    whole = set()
+    for r in rows:
+        ts = r.get("exit_time") or r.get("entry_time") or 0
+        r["in_range"] = (from_ts is None or ts >= from_ts) and (to_ts is None or ts < to_ts)
+        if r["in_range"] and r.get("group_id"):
+            whole.add(position(r))
+    return [r for r in rows if r["in_range"] or position(r) in whole]
 
 
 # ── ANALYTICS_GROSS_PNL_20261209 ── (DEF-145) every closed row carries

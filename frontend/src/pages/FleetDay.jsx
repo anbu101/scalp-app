@@ -272,10 +272,10 @@ function Period({ d, ctx, go, isMobile }) {
 /* day_analytics.render, one tab */
 function Analytics({ d, isMobile }) {
   const a = d.analytics || {};
-  const src = d.source || { ledger: [], other: [] };
+  const src = d.source || { ledger: [], other: [] };   /* ── STATEMENT_20261224 ── ledger_by "exit" = by the day closed (DEF-247); a portal not updated yet still counts by the day entered */
   const ledgerNote = src.ledger.length > 0 && (
     <Foot>Read from each machine's own trade database, as its Analytics page reads it: every closed LIVE leg, counted on
-      the day it was <b>entered</b>; net = gross − charges (booked, else the Zerodha model). Legs of one group are one
+      the day it {d.ledger_by === "exit" ? <b>closed</b> : <>was <b>entered</b></>}; net = gross − charges (booked, else the Zerodha model). Legs of one group are one
       trade. Machines: {src.ledger.join(", ")}.
       {src.other.length > 0 && ` ${src.other.join(", ")}: no ledger yet (older app), so its Daily Summary and trade legs, counted on the day trades closed.`}</Foot>
   );

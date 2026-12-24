@@ -2013,12 +2013,12 @@ r139d = ingest2("KEY-LEDG", "HW-LEDG")                            # no ledger: n
 got = store.ledger_between("2026-10-05", "2026-10-08", ["KEY-LEDG"])
 check("TC-MONSRV-0139 the ingest keeps each machine's trade ledger by trade id: a resend replaces the row, a malformed "
       "row is skipped but counted (ledger_acked = rows read, so the machine stops sending it), a machine not in the "
-      "fleet keeps nothing and gets no ledger_acked; rows are found by the day they were entered (TD-244)",
+      "fleet keeps nothing and gets no ledger_acked; rows are found by the day they CLOSED (TD-244; STATEMENT_20261224, DEF-247)",
       r139a.status_code == 200 and "ledger_acked" not in r139a.json() and n139a == 0
       and r139b.json().get("ledger_acked") == 6 and r139c.json().get("ledger_acked") == 1
       and "ledger_acked" not in r139d.json()
-      and sorted(g["trade_id"] for g in got) == ["tma2_trades:3", "vet_trades:1", "vet_trades:2"]
-      and [g["data"]["net"] for g in got if g["trade_id"] == "tma2_trades:3"] == [-530.0]
+      and sorted(g["trade_id"] for g in got) == ["ic4:9", "vet_trades:1", "vet_trades:2"]   # ── STATEMENT_20261224 ── by exit day
+      and [g["data"]["net"] for g in store.ledger_between("2026-10-12", "2026-10-12", ["KEY-LEDG"])] == [-530.0]
       and len(store.ledger_between("2026-10-01", "2026-10-31", ["KEY-LEDG"])) == 4
       and "KEY-LEDG" in store.ledger_devices() and "RGA" not in store.ledger_devices(),
       (r139a.json(), r139b.json(), r139c.json(), r139d.json(), got))
@@ -2031,15 +2031,16 @@ mix = admin.get("/day?from=2026-10-05&to=2026-10-08&device=KEY-LEDG&device=RGA&v
 sum140 = admin.get("/day?from=2026-10-05&to=2026-10-08&device=KEY-LEDG").text
 rga140 = admin.get("/day?from=2026-10-05&to=2026-10-08&device=RGA&view=kpis").text
 check("TC-MONSRV-0140 the analytics tabs read a machine's trade ledger when it sends one, as the app's Analytics: "
-      "trades counted on the day they were entered (one entered the day before the period is out, one closed after "
-      "it is in), net = gross − charges, a group's legs are one trade, its Daily Summary is not used there; the note "
+      "trades counted on the day they CLOSED (one entered the day before the period is in, one closed after "
+      "it is out; STATEMENT_20261224, DEF-247), net = gross − charges, a group's legs are one trade, its Daily Summary is not used there; the note "
       "names the machines on the ledger and those on an older app; the Summary tab and a machine with no ledger are "
       "as before (TD-244)",
-      "−₹260" in k140 and "−₹200" in k140 and "own trade database" in k140 and "Ledger Mac" in k140
+      "+₹1,220" in k140 and "+₹1,300" in k140 and "own trade database" in k140 and "Ledger Mac" in k140
+      and "on the day it <b>closed</b>" in k140
       and "99,999" not in k140 and ">2<" in k140.split("BY TRADE")[1][:400]
-      and "<b>Velvet</b>" in s140 and "<b>Timberwolf</b>" in s140 and "Icefield" not in s140
-      and "own trade database" in s140 and "<b>SL</b>" in x140 and "<b>SC</b>" not in x140
-      and "Range A: no ledger yet" in mix and "+₹470" in mix
+      and "<b>Velvet</b>" in s140 and "<b>Icefield</b>" in s140 and "Timberwolf" not in s140
+      and "own trade database" in s140 and "<b>SC</b>" in x140 and "<b>SL</b>" not in x140
+      and "Range A: no ledger yet" in mix and "+₹1,950" in mix
       and "99,999" in sum140 and "own trade database" not in sum140
       and "+₹730" in rga140 and "own trade database" not in rga140,
       (k140[-1500:], mix[-800:]))

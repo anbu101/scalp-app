@@ -705,9 +705,9 @@ def store_ledger(device_key: str, rows: Any, now: float) -> int:
 
 
 def ledger_between(day_from: str, day_to: str, device_keys: Any = ()) -> List[Dict[str, Any]]:
-    """In-fleet machines' ledger rows ENTERED from day_from to day_to (both included), as the app's Analytics
-    counts them; device_keys = only those machines (empty = all)."""
-    sql = f"SELECT * FROM ledger WHERE entry_day>=? AND entry_day<=? AND {IN_FLEET}"
+    """In-fleet machines' ledger rows CLOSED from day_from to day_to (both included), as the app's Analytics
+    counts them (── STATEMENT_20261224 ── DEF-247: was the day entered); device_keys = only those machines (empty = all)."""
+    sql = f"SELECT * FROM ledger WHERE exit_day>=? AND exit_day<=? AND {IN_FLEET}"
     args: list = [day_from, day_to]
     keys = [str(k) for k in (device_keys or []) if k][:50]
     if keys:

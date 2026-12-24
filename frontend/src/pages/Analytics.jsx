@@ -38,6 +38,7 @@ import { useEffect, useState, useRef, useCallback, useMemo, createContext, useCo
 import SlippagePanel from "../components/analytics/SlippagePanel";   // ── SLIP_VIEW_20261031 ──
 import TrustPanel from "../components/analytics/TrustPanel";         // ── TRUST_VIEW_20261217 ──
 import GapRiskPanel from "../components/analytics/GapRiskPanel";     // ── GAP_RISK_20261218 ──
+import StatementPanel from "../components/analytics/StatementPanel"; // ── STATEMENT_20261224 ──
 import { getApiBase } from "../api/base";
 import { useMarketData } from "../context/MarketDataContext"; // ── INDEX_BADGES_20260827 ──
 import MarketBadge from "../components/MarketBadge";            // ── INDEX_BADGES_20260827 ──
@@ -45,6 +46,7 @@ import { EmptyState }  from "../components/LoadingStates";
 import { useToast }    from "../components/ToastNotifications";
 import { exportToCSV, generateFilename } from "../utils/export";
 import { useEntitlements } from "../hooks/useEntitlements";
+import { useIsMobile } from "../hooks/useIsMobile";   // ── STATEMENT_20261224 ──
 import { stratName } from "../strategies/displayNames";   // ── UI_MASK ──
 import { colors as T, alpha } from "../tokens";   // ── THEME_PHASE2B_20260831 ──
 import TradeReplay from "../components/replay/TradeReplay";   // ── TRADE_REPLAY_LIVE_20261017 ──
@@ -326,6 +328,7 @@ function buildCondors(icRows, ltpMap) {
     const closedLegs = sortedLegs.filter((t) => !legIsOpen(t));
 
     const realized = closedLegs.reduce((a, t) => a + computePnl(t), 0);
+    const other = closedLegs.filter((t) => t.in_range === false);   // ── STATEMENT_20261224 ── closed on a day outside the chosen range
     let unrealised = 0;
     let unrealisedKnown = true;
     openLegs.forEach((t) => {
@@ -349,6 +352,7 @@ function buildCondors(icRows, ltpMap) {
       closedLegs,
       isFullyClosed: openLegs.length === 0,
       realized,
+      elsewhere: other.length ? other.reduce((a, t) => a + computePnl(t), 0) : null,   // ── STATEMENT_20261224 ──
       unrealised: unrealisedKnown ? unrealised : null,
       net: realized + (unrealisedKnown ? unrealised : 0),
       entryTime: isFinite(entryTime) ? entryTime : null,
@@ -361,27 +365,22 @@ function buildCondors(icRows, ltpMap) {
   return condors;
 }
 
-function getPresetRange(preset) {
-  const now       = new Date();
-  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+/* ── STATEMENT_20261224 ── (DEF-247) the page counts by IST day, whatever time zone the computer is in.
+   istDate(ts): read it with the getUTC…() methods. */
+const IST_S = 19800;
+const istDate = (ts) => new Date((ts + IST_S) * 1000);
+const istMidnight = (ymd) => Math.floor(Date.parse(`${ymd}T00:00:00+05:30`) / 1000);
+
+/* { from, to } in epoch seconds, `to` not included; null = no limit */
+function getPresetRange(preset, nowS = Date.now() / 1000) {
+  const today = Math.floor((nowS + IST_S) / 86400) * 86400 - IST_S;
+  const d = istDate(today);
   switch (preset) {
-    case "today":     return { from: todayMidnight, to: null };
-    case "yesterday": {
-      const y = new Date(todayMidnight); y.setDate(y.getDate() - 1);
-      return { from: y, to: todayMidnight };
-    }
-    case "week": {
-      const dow = todayMidnight.getDay();
-      const mon = new Date(todayMidnight);
-      mon.setDate(todayMidnight.getDate() - (dow === 0 ? 6 : dow - 1));
-      return { from: mon, to: null };
-    }
-    case "month":
-      return { from: new Date(now.getFullYear(), now.getMonth(), 1), to: null };
-    case "all":
-      return { from: null, to: null };
-    default:
-      return { from: todayMidnight, to: null };
+    case "yesterday": return { from: today - 86400, to: today };
+    case "week":      return { from: today - ((d.getUTCDay() + 6) % 7) * 86400, to: null };
+    case "month":     return { from: today - (d.getUTCDate() - 1) * 86400, to: null };
+    case "all":       return { from: null, to: null };
+    default:          return { from: today, to: null };
   }
 }
 
@@ -395,12 +394,17 @@ function getPresetRange(preset) {
    separately in the Trades tab. This keeps the KPI math unchanged for every
    existing strategy.
 ───────────────────────────────────────────────────────────── */
+// ── STATEMENT_20261224 ── (DEF-247) every figure counts a closed trade on the day it CLOSED (IST), as the Dashboard, the
+// Trades page and the fleet totals do; it was the day entered. in_range === false marks a leg that closed on a day outside
+// the chosen range and is here only so its position shows whole: never counted.
+const closedTs = (t) => t.exit_time || t.entry_time;
 function computeMetrics(allTrades) {
-  const closed = allTrades.filter(t => t.state === "CLOSED" && t.exit_price != null);
+  const closed = allTrades.filter(t => t.in_range !== false && t.state === "CLOSED" && t.exit_price != null);
   const open   = allTrades.filter(t => t.state !== "CLOSED");
   if (!closed.length) return null;
 
-  const pnls    = closed.map(t => computePnl(t));
+  const byClose = [...closed].sort((a, b) => (closedTs(a) || 0) - (closedTs(b) || 0));   // ── STATEMENT_20261224 ── streaks and the curve run in closing order
+  const pnls    = byClose.map(t => computePnl(t));
   const winPnls = pnls.filter(p => p > 0);
   const lossPnls= pnls.filter(p => p < 0);
 
@@ -436,10 +440,10 @@ function computeMetrics(allTrades) {
   let equity = 0, peak = 0, maxDD = 0;
   let inDD = false, ddStartTs = null, maxDDDays = 0;
 
-  const equityCurve = closed.map((t) => {
+  const equityCurve = byClose.map((t) => {
     const p = computePnl(t);
     equity += p;
-    const ts = t.entry_time;
+    const ts = closedTs(t);
     if (equity > peak) {
       if (inDD && ddStartTs && ts) {
         const days = Math.round((ts - ddStartTs) / 86400);
@@ -467,15 +471,14 @@ function computeMetrics(allTrades) {
     return Object.values(map).sort((a, b) => b.trades - a.trades);
   }
 
-  const dayBreakdown   = makeBreakdowns(t => t.entry_time ? DAY_NAMES[new Date(t.entry_time * 1000).getDay()] : "Unknown");
+  const dayBreakdown   = makeBreakdowns(t => closedTs(t) ? DAY_NAMES[istDate(closedTs(t)).getUTCDay()] : "Unknown");
   const instrBreakdown = makeBreakdowns(t => extractInstrument(t.symbol || t.tradingsymbol));
   const sideBreakdown  = makeBreakdowns(t => extractSide(t.symbol || t.tradingsymbol, t.slot));
 
   const monthMap = {};
   closed.forEach(t => {
-    if (!t.entry_time) return;
-    const d = new Date(t.entry_time * 1000);
-    const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    if (!closedTs(t)) return;
+    const k = istDate(closedTs(t)).toISOString().slice(0, 7);
     if (!monthMap[k]) monthMap[k] = { month: k, pnl: 0, trades: 0, wins: 0 };
     const pnl = computePnl(t);
     monthMap[k].pnl    += pnl;
@@ -521,18 +524,19 @@ function KpiCard({ label, value, sub, color }) {
 }
 
 function SplitKpi({ label, left, right }) {
+  const isMobile = useIsMobile();   // ── STATEMENT_20261224 ── half a phone's width: the two figures go one under the other
   return (
     <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 8, padding: "14px 16px" }}>
       <div style={{ fontSize: 9, fontWeight: 700, color: C.textMuted, textTransform: "uppercase", letterSpacing: "0.8px", marginBottom: 10 }}>
         {label}
       </div>
-      <div style={{ display: "flex", alignItems: "flex-end", gap: 0 }}>
+      <div style={isMobile ? { display: "grid", gap: 8 } : { display: "flex", alignItems: "flex-end", gap: 0 }}>
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: 10, color: C.textMuted, marginBottom: 3 }}>{left.label}</div>
           <div style={{ fontSize: 17, fontWeight: 700, fontFamily: MONO, color: left.color || C.green }}>{left.value}</div>
         </div>
-        <div style={{ width: 1, height: 36, background: C.borderDim, margin: "0 14px" }} />
-        <div style={{ flex: 1, textAlign: "right" }}>
+        {!isMobile && <div style={{ width: 1, height: 36, background: C.borderDim, margin: "0 14px" }} />}
+        <div style={{ flex: 1, textAlign: isMobile ? "left" : "right" }}>
           <div style={{ fontSize: 10, color: C.textMuted, marginBottom: 3 }}>{right.label}</div>
           <div style={{ fontSize: 17, fontWeight: 700, fontFamily: MONO, color: right.color || C.red }}>{right.value}</div>
         </div>
@@ -971,6 +975,11 @@ function CondorCard({ condor, ltpMap, defaultExpanded = false }) {
           <span style={{ color: condor.realized >= 0 ? C.green : C.red, fontWeight: 700 }}>
             {condor.realized >= 0 ? "+" : ""}{fmtInr(condor.realized)}
           </span>
+          {condor.elsewhere != null && (   /* ── STATEMENT_20261224 ── (DEF-247) so the card and the totals above can be read together */
+            <div style={{ color: C.textMuted, marginTop: 2 }}>
+              {condor.elsewhere >= 0 ? "+" : ""}{fmtInr(condor.elsewhere)} of this closed on a day outside the chosen dates, not counted above
+            </div>
+          )}
         </div>
         <div style={{ flex: 1, textAlign: "right" }}>
           <span style={{ color: C.textMuted }}>Unrealised (open legs): </span>
@@ -1519,6 +1528,7 @@ export default function Analytics() {
   const toast = useToast();
   const { indices } = useMarketData(); // ── INDEX_BADGES_20260827 ── NIFTY/BANKNIFTY header chips
 
+  const isMobile = useIsMobile();   // ── STATEMENT_20261224 ──
   const { allowsStrategy, loaded: entLoaded, isAdminUi } = useEntitlements();
   // ── UI_MASK ── codenames + recipe-free descs for non-admin (fail-open)
   const showParams = !entLoaded || isAdminUi;
@@ -1535,6 +1545,7 @@ export default function Analytics() {
   const [customTo,         setCustomTo]         = useState("");
   const [selectedStrategies, setSelectedStrategies] = useState([]); // empty = all
   const [activeTab,        setActiveTab]        = useState("trades");
+  const [statementPick,    setStatementPick]    = useState({ month: "", book: "LIVE" });   // ── STATEMENT_20261224 ── kept here: the tab goes away while a new range loads
   const [ltpMap,           setLtpMap]           = useState({});
   // ── TRADE_REPLAY_LIVE_20261017 ── admin-only replay (fail-closed until the licence read)
   const canReplay = entLoaded && isAdminUi;
@@ -1605,12 +1616,12 @@ export default function Analytics() {
       let fromTs, toTs;
 
       if (preset === "custom") {
-        fromTs = customFrom ? Math.floor(new Date(customFrom + "T00:00:00").getTime() / 1000) : null;
-        toTs   = customTo   ? Math.floor(new Date(customTo   + "T23:59:59").getTime() / 1000) : null;
+        fromTs = customFrom ? istMidnight(customFrom) : null;           // ── STATEMENT_20261224 ── IST days, the last one whole
+        toTs   = customTo   ? istMidnight(customTo) + 86400 : null;
       } else {
         const r = getPresetRange(preset);
-        fromTs  = r.from ? Math.floor(r.from.getTime() / 1000) : null;
-        toTs    = r.to   ? Math.floor(r.to.getTime()   / 1000) : null;
+        fromTs  = r.from;
+        toTs    = r.to;
       }
 
       let allTrades = [];
@@ -1623,6 +1634,7 @@ export default function Analytics() {
         if (toTs)   p.set("to_ts",      String(toTs));
         if (sid)    p.set("strategy_id", sid);
         p.set("include_open", "true");
+        p.set("day_by", "exit");   // ── STATEMENT_20261224 ── (DEF-247) closed trades by the day they closed
 
         const res = await fetch(`${getApiBase()}/trades/history?${p}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1660,11 +1672,11 @@ export default function Analytics() {
      Non-IC keeps the exact original open/closed split. */
 
   const nonIcOpen = useMemo(
-    () => trades.filter(t => !isICRow(t) && t.state !== "CLOSED" && t.exit_time == null),
+    () => trades.filter(t => t.in_range !== false && !isICRow(t) && t.state !== "CLOSED" && t.exit_time == null),
     [trades]
   );
   const nonIcClosed = useMemo(
-    () => trades.filter(t => !isICRow(t) && t.state === "CLOSED" && t.exit_price != null),
+    () => trades.filter(t => t.in_range !== false && !isICRow(t) && t.state === "CLOSED" && t.exit_price != null),
     [trades]
   );
 
@@ -1844,6 +1856,10 @@ export default function Analytics() {
             </button>
           )}
         </div>
+        {/* ── STATEMENT_20261224 ── (DEF-247) which day a trade is on */}
+        <div style={{ fontSize: 11, color: C.textMuted }}>
+          A closed trade counts on the day it closed, as on the Dashboard. An open trade shows on the day it was entered.
+        </div>
       </div>
 
       {/* ── Content ─────────────────────────────────────────── */}
@@ -1865,7 +1881,7 @@ export default function Analytics() {
         <>
           {/* ── KPI Grid — only when there are closed trades ─── */}
           {metrics ? (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 10, marginBottom: 20 }}>
+            <div style={{ display: "grid", gridTemplateColumns: isMobile ? "repeat(2, minmax(0, 1fr))" : "repeat(4,1fr)", gap: 10, marginBottom: 20 }}>   {/* ── STATEMENT_20261224 ── four columns pushed the page past a phone's edge */}
               <KpiCard
                 label="Winning Probability"
                 value={fmtPct(metrics.winRate)}
@@ -1933,6 +1949,7 @@ export default function Analytics() {
               ["overview",  "📈 Equity Curve"],
               ["breakdown", "📊 Breakdown"],
               ["monthly",   "📅 Monthly"],
+              ["statement", "🧾 Statement"],   // ── STATEMENT_20261224 ── (TD-345) every licence: its own trades, codenames only
               ...(entLoaded && isAdminUi ? [["slippage",  "💸 Slippage"]] : []),   // ── SLIP_VIEW_20261031 ── ── SLIP_SOURCE_20261217 ── admin only
               ...(entLoaded && isAdminUi ? [["trust", "🔎 Trust"]] : []),   // ── TRUST_VIEW_20261217 ── admin only, fail-closed
               ...(entLoaded && isAdminUi ? [["gaprisk", "🌙 Gap risk"]] : []),   // ── GAP_RISK_20261218 ── admin only, fail-closed
@@ -1948,6 +1965,9 @@ export default function Analytics() {
           {activeTab === "trust" && entLoaded && isAdminUi && <TrustPanel />}
           {/* ── GAP_RISK_20261218 ── what the open positions lose on an overnight gap (admin only) */}
           {activeTab === "gaprisk" && entLoaded && isAdminUi && <GapRiskPanel />}
+
+          {/* ── STATEMENT_20261224 ── (TD-345) one month's result, the return on capital, CSV and print */}
+          {activeTab === "statement" && <StatementPanel pick={statementPick} setPick={setStatementPick} />}
 
           {activeTab === "overview" && (
             metrics ? (

@@ -343,6 +343,8 @@ from app.api.support_routes import router as support_router   # ── SUPPORT_D
 app.include_router(support_router)          # ── SUPPORT_DOOR_20261214 ── /api/support/* (the user's switch, the banner)
 from app.api.local_access_routes import router as local_access_router   # ── LOCAL_API_GUARD_20261224 ── (DEF-252)
 app.include_router(local_access_router)     # ── LOCAL_API_GUARD_20261224 ── /api/local-access/* (the Wi-Fi control switch)
+from app.api.statement_routes import router as statement_router   # ── STATEMENT_20261224 ── (TD-345)
+app.include_router(statement_router)        # ── STATEMENT_20261224 ── /api/statement/* (Analytics → Statement; codenames only, so every licence)
 from app.api.setup_routes import router as setup_router   # ── SETUP_SCREEN_20261215 ── (TD-232)
 app.include_router(setup_router)            # ── SETUP_SCREEN_20261215 ── /api/setup/* (the first-run Setup screen)
 from app.api.backup_routes import router as backup_router   # ── BACKUPS_20261224 ── (TD-344)

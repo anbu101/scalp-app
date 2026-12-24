@@ -405,7 +405,7 @@ with store.conn() as c:         # six earlier days for Ravi and Anbu (Daily Summ
                      "net": net, "reason": reason}
                 c.execute("INSERT OR REPLACE INTO legs VALUES (?,?,?,?,?,?,?,?,?)",
                           ("KEY-RAVI", x["id"], "IC_V2", dday, int(ets), int(x["exit_ts"]), 0, _json.dumps(x), now))
-store.store_ledger("KEY-ANBU", [   # Anbu sends its ledger: its analytics read it (counted on the day ENTERED)
+store.store_ledger("KEY-ANBU", [   # Anbu sends its ledger: its analytics read it (counted on the day CLOSED: STATEMENT_20261224)
     {"trade_id": "L1", "strategy_id": "VET_V1", "symbol": "NIFTY23800PE", "direction": "BUY", "qty": 130, "entry_price": 80,
      "exit_price": 92.5, "gross": 1625, "charges": 61.5, "reason": "Target", "group_id": "G1",
      "entry_ts": _ts(_ago(2), 10, 5), "exit_ts": _ts(_ago(1), 9, 40)},
@@ -523,13 +523,13 @@ d5 = api.get("/api/v1/app/day", params={"from": d_from, "to": d_to, "view": "exi
 d5r = api.get("/api/v1/app/day", params=[("from", d_from), ("to", d_to), ("view", "kpis"), ("device", "KEY-RAVI")],
               headers=HA).json()
 k5 = (api.get("/api/v1/app/day", params=[("from", _ago(2)), ("to", _ago(2)), ("view", "kpis")], headers=HA).json())
-k6 = api.get("/api/v1/app/day", params=[("from", _ago(3)), ("to", _ago(2)), ("view", "kpis"), ("device", "KEY-ANBU")],
-             headers=HA).json()
+k6 = api.get("/api/v1/app/day", params=[("from", _ago(1)), ("to", today), ("view", "kpis"), ("device", "KEY-ANBU")],
+             headers=HA).json()   # ── STATEMENT_20261224 ── (DEF-247) L1, entered the day before the period, closed in it
 check("TC-MONSRV-0165 a machine that sends its ledger is read from it (named in `source`; the others keep their Daily "
-      "Summary), its trades counted on the day ENTERED, as on the website; ticking only other machines names no ledger",
+      "Summary), its trades counted on the day CLOSED, as on the website (`ledger_by` says so to the app); ticking only other machines names no ledger",
       d5["source"] == {"ledger": ["Anbu main"], "other": ["Dhivakar VPS", "Ravi <b>"]}
       and {"Target", "SL"} <= {x["reason"] for x in d5["analytics"]["exits"]}
-      and d5r["source"] == {"ledger": [], "other": ["Ravi <b>"]} and k5["mode"] == "day"
+      and d5r["source"] == {"ledger": [], "other": ["Ravi <b>"]} and k5["mode"] == "day" and d5.get("ledger_by") == "exit"
       and k6["analytics"]["kpis"]["trades"] == 1 and k6["analytics"]["kpis"]["t_net"] == 1625 - 61.5,
       (d5.get("source"), d5r.get("source"), (k6.get("analytics") or {}).get("kpis", {}).get("trades")))
 
