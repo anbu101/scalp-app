@@ -229,16 +229,24 @@ def _v_pos(module: str) -> Callable[[], int]:
     return lambda: 0 if getattr(_runtime_mgr(module), "pos", None) is None else 1
 
 
-def _v_tsg() -> int:
-    m = _runtime_mgr("app.engine.tsg.tsg_runtime")
+def _v_tsg_mgr(m, sid: str) -> int:
+    # ── TSG_CRASH_20261224 ── (DEF-245) WAS: the manager's memory alone, so after a restart
+    # that lost the entry a KILL settled as flat with the legs still at the broker. Now the
+    # manager also asks the trade book and the broker (open_exposure); without a manager the
+    # open LIVE rows speak.
+    if hasattr(m, "open_exposure"):
+        return m.open_exposure()[0]
     core = getattr(m, "_core", None)
-    return len(core.open_ids()) if core is not None else 0
+    rows = _open_trades_rows(sid)
+    return -1 if rows < 0 else max(rows, len(core.open_ids()) if core is not None else 0)
+
+
+def _v_tsg() -> int:
+    return _v_tsg_mgr(_runtime_mgr("app.engine.tsg.tsg_runtime"), "TSG_V1")
 
 
 def _v_tsg2() -> int:   # ── TSG_V2_20261216 ──
-    m = _runtime_mgr("app.engine.tsg.tsg_runtime", "_MANAGER2")
-    core = getattr(m, "_core", None)
-    return len(core.open_ids()) if core is not None else 0
+    return _v_tsg_mgr(_runtime_mgr("app.engine.tsg.tsg_runtime", "_MANAGER2"), "TSG_V2")
 
 
 # Each returns the strategy's still-open live exposure from its OWN source of

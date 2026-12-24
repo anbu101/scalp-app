@@ -153,6 +153,7 @@ class TsgV2Manager(TsgManager):
     # ── PER-MINUTE ─────────────────────────────────────────────────────
     def on_minute(self, now: datetime) -> None:
         with self._lock:
+            self._recover_entry()          # ── TSG_CRASH_20261224 ── (DEF-245)
             core = self._core
             if self._pending_exits and core is not None:
                 self._drain_exits()
@@ -227,6 +228,13 @@ class TsgV2Manager(TsgManager):
         reqs = core.take_landings(now_hm, exit_hm, only=only)   # ── TSG_V2_ED2_20261217 ──
         if not reqs:
             return
+        if self._wip_leg() is not None:    # ── TSG_CRASH_20261224 ── an order from before the restart is not
+            for r in reqs:                 # explained yet: open nothing more
+                core.landing_failed(r)
+            self._alert("TSG_LANDING_SKIP", f"{self.STRATEGY_ID}: {len(reqs)} order(s) of this minute not placed — "
+                        "an order from before the restart is not checked yet", severity="warning")
+            self._persist()
+            return
         types = {r["opt_type"] for r in reqs}
         syms = [s for s, m in self._token_by_sym.items()
                 if (m or {}).get("instrument_type") in types]
@@ -237,7 +245,7 @@ class TsgV2Manager(TsgManager):
             if it in ladder and p and p > 0:
                 ladder[it].append((s, float(p)))
         landed_bank = False
-        for r in reqs:
+        for n, r in enumerate(reqs, 1):
             what = (f"{'SELL' if r['action'] == 'SELL' else 'BUY'} {r['opt_type']} ≤ ₹{r['cap']:g}"
                     f" ({'bank re-entry' if r['kind'] == 'BANK' else ('noon buy, index ' + format(r.get('move', 0), '+.2f') + '%') if r['kind'] == 'NOON' else 'adjustment after ' + r['kind']})")   # ── TSG_V2_ED2_20261217 ──
             pick, _og_why = self._og_pick(core, r, ladder)   # ── OPEN_GUARD_20261217 ──
@@ -266,7 +274,7 @@ class TsgV2Manager(TsgManager):
                 self._paper_row(leg, p)
                 ok = True
             else:
-                ok = self._land_live(leg, r, what)
+                ok = self._land_live(leg, r, what, reqs[n:])
             if ok:
                 landed_bank = landed_bank or r["kind"] == "BANK"
                 self._notify(f"{self.STRATEGY_ID} {leg.leg_id} {leg.action} {leg.symbol} "
@@ -316,7 +324,7 @@ class TsgV2Manager(TsgManager):
                              live=not self._paper, log=write_audit_log,
                              tag=f"[{self.STRATEGY_ID}][{r.get('kind')}]")
 
-    def _land_live(self, leg, r: dict, what: str) -> bool:
+    def _land_live(self, leg, r: dict, what: str, rest=()) -> bool:
         core = self._core
         if self.executor is None:
             core.landing_failed(r, leg.leg_id)
@@ -325,6 +333,10 @@ class TsgV2Manager(TsgManager):
                         severity="error", mode="live")
             return False
         self._reserve_entry([leg])
+        # ── TSG_CRASH_20261224 ── written before the order; "rest" = this minute's orders not started yet,
+        # "open" = the basket is open as it goes out
+        self._entry_wip = {"kind": "LAND", "req": dict(r), "rest": [dict(x) for x in rest],
+                           "open": core.state in (D_OPEN, D_PARTIAL) and not core.post_sl}
         try:
             res = self._place_and_confirm(leg)
         finally:
@@ -339,15 +351,73 @@ class TsgV2Manager(TsgManager):
             except Exception:
                 pass
             self._book_live_row(leg)
+            self._entry_wip = None         # ── TSG_CRASH_20261224 ── settled; the next save says so
             return True
         if res.get("filled_qty", 0) > 0:
             self._flatten_entry_residual(leg, res["filled_qty"])
         core.landing_failed(r, leg.leg_id)
+        self._entry_wip = None             # ── TSG_CRASH_20261224 ──
         self._alert("TSG_LANDING_FAIL",
                     f"{self.STRATEGY_ID} LIVE {what} failed ({leg.symbol} x{leg.qty}) — "
                     f"{res.get('reason') or 'no broker reason'}; nothing else changed",
                     severity="error", mode="live")
         return False
+
+    # ── TSG_CRASH_20261224 BEGIN ── (DEF-245) what a restart finds: see tsg_manager._recover_entry
+    def _settle_entry(self, w: dict, leg, res: dict) -> None:
+        """An order of the day (bank re-entry, adjustment buy, noon buy) is settled on its own:
+        filled → the leg is kept, as if the app had never stopped; filled in part, or the day
+        stopped or the basket closed meanwhile (a short would stand without its hedge) → closed
+        again; not filled → dead for the day. The basket stays."""
+        if w.get("kind") != "LAND":
+            return super()._settle_entry(w, leg, res)
+        core, r = self._core, dict(w.get("req") or {})
+        full = res["filled"] >= int(leg.qty)
+        gone = core.stopped or (bool(w.get("open")) and (core.post_sl or core.state not in (D_OPEN, D_PARTIAL)))
+        if res["filled"] > 0:
+            leg.qty = int(res["filled"])
+            core.landing_filled(leg.leg_id, res["avg"], res["oid"])
+            if full:
+                self._book_recovered(leg)
+                core.landings_done(r.get("kind") == "BANK")
+            else:
+                core.landing_failed(r)
+            if not full or gone:
+                self._pending_exits.setdefault(leg.leg_id, "UNWIND")
+        else:
+            core.landing_failed(r, leg.leg_id)
+        rest = [dict(x) for x in w.get("rest") or []]      # the other orders of that minute: due again,
+        if gone or self._clock() - float(w.get("ts") or 0) > 300:   # but never long after it
+            for x in rest:
+                core.landing_failed(x)
+        else:
+            core.pending = rest + core.pending
+        self._entry_wip = None
+        self._persist()
+        self._drain_exits()
+        self._alert("TSG_ENTRY_RECOVERED",
+                    f"{self.STRATEGY_ID}: the app restarted while {leg.action} {leg.symbol} x{leg.qty} was on its "
+                    f"way: the order {res['what']}. "
+                    + ("The leg is open and managed as normal." if leg.state == L_OPEN and leg.leg_id not in
+                       self._pending_exits else "It is being closed again." if leg.state == L_OPEN else
+                       "It was closed again." if res["filled"] > 0 else
+                       "Nothing of it is open; the other legs are managed as normal."),
+                    severity="warning" if full and not gone else "error", mode="live")
+
+    def _finish_entry(self, w: dict) -> None:
+        core = self._core
+        if core.noon_on and not core.spot_ref:       # the entry's own spot, from the quotes it was made on
+            s = self._parity_spot(w.get("ltp") or {})
+            if s:
+                core.spot_ref, core.spot_src = float(s), "parity"
+            else:
+                core.noon_done = "no spot at entry"
+        super()._finish_entry(w)
+
+    def _undo_entry(self, what: str) -> None:
+        self._core.stop_new()
+        super()._undo_entry(what)
+    # ── TSG_CRASH_20261224 END ──
 
     def _paper_row(self, leg, px: float) -> None:
         try:

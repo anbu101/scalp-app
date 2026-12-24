@@ -70,6 +70,7 @@ from app.engine.tsg.tsg_live_core import (
     resolve_mtm_sl,   # ── TSG_SL_PER_LOT_20261015 ──
     D_IDLE, D_OPEN, D_PARTIAL, D_CLOSED, D_ABORTED, D_SKIPPED,
     L_OPEN,
+    D_ENTERING, L_PENDING, L_CLOSED, L_DEAD,   # ── TSG_CRASH_20261224 ──
 )
 
 IST = timezone(timedelta(minutes=330))
@@ -176,6 +177,11 @@ class TsgManager:
         self._exit_settled: set = set()            # exit order ids whose fills are counted
         self._run_id = uuid.uuid4().hex[:8]         # notes of THIS run are never "recovered"
         self._sleep, self._clock = time.sleep, time.time   # test-injectable
+        # ── TSG_CRASH_20261224 ── (DEF-245) the entry on its way: the order that may be at
+        # the broker without being in our own state yet (None = none). In the session file
+        # only while it is set; see _note_entry / _recover_entry.
+        self._entry_wip: Optional[dict] = None
+        self._wip_alerted_at = 0.0
         # ── BROKER_TRUTH_20261114 ── tell the other strategies what we hold
         try:
             _BT.LEDGER.register(_sid(self), self._ledger_view)
@@ -183,6 +189,7 @@ class TsgManager:
             pass
         self._restore_session()
         self._sweep_stale_live_rows()   # ── TSG_STALE_SWEEP ──
+        self._check_after_restart()     # ── TSG_CRASH_20261224 ── (DEF-245)
 
     # ── wiring ──────────────────────────────────────────────────────────
     def attach_executor(self, executor):
@@ -407,8 +414,16 @@ class TsgManager:
         self._paper = (mode != "LIVE")
         entry_px = {l.leg_id: dict(ladder[l.opt_type]).get(l.symbol)
                     for l in planned}
+        # ── TSG_CRASH_20261224 ── (DEF-245) what a restart needs to finish this entry: the
+        # planned prices and the quotes the entry IVs are solved from. LIVE: written before
+        # every order (_note_entry); PAPER: once, before the first row.
+        _ks = {l.strike for l in planned if l.is_short}
+        self._entry_wip = {"kind": "PAPER" if self._paper else "ENTRY", "px": entry_px,
+                           "ltp": {s: ltp.get(s) for s, m in meta.items()
+                                   if float(m.get("strike") or 0) in _ks}}
         # ── BROKER_TRUTH_20261114 ── live: reserve the contracts first
         if self._paper:
+            self._persist()                    # ── TSG_CRASH_20261224 ──
             ok = self._enter_paper(planned, entry_px)
         else:
             self._reserve_entry(planned)
@@ -420,6 +435,7 @@ class TsgManager:
                     _BT.LEDGER.unclaim(_sid(self))     # ── OPEN_GUARD_20261217 ── own state shows the legs now
                 except Exception:
                     pass
+        self._entry_wip = None                 # ── TSG_CRASH_20261224 ── every leg is booked, or unwound
         if ok:
             self._anchor_entry_ivs(ltp)
             self._persist()
@@ -437,10 +453,14 @@ class TsgManager:
             self._notify_group_entry(lots, is_expiry)
         return ok
 
-    def _enter_paper(self, planned: List[TsgLeg], entry_px: Dict) -> bool:
+    def _enter_paper(self, planned: List[TsgLeg], entry_px: Dict,
+                     have: Optional[Dict[str, str]] = None) -> bool:
         for l in planned:
             px = entry_px.get(l.leg_id)
             self._core.leg_filled(l.leg_id, px, order_id="PAPER")
+            if have and l.leg_id in have:      # ── TSG_CRASH_20261224 ── its row was written before the restart
+                self._paper_row_ids[l.leg_id] = have[l.leg_id]
+                continue
             try:
                 pid = str(uuid.uuid4())
                 tok = int((self._token_by_sym.get(l.symbol) or {})
@@ -474,6 +494,11 @@ class TsgManager:
             q = int(leg.qty or 0)
             if q:
                 out[leg.symbol] = out.get(leg.symbol, 0) + (-q if leg.is_short else q)
+        # ── TSG_CRASH_20261224 ── (DEF-245) an entry order that may have filled counts as held
+        # until it is looked up (during a normal entry the reservation says the same)
+        leg = self._wip_leg()
+        if leg is not None and leg.symbol and leg.symbol not in out:
+            out[leg.symbol] = -int(leg.qty) if leg.is_short else int(leg.qty)
         return out
 
     def _og_plan(self, core, ladder, legs_cfg, lot_size, lots, meta, wing_fallback, live):
@@ -563,6 +588,7 @@ class TsgManager:
                 unwound = list(self._core.leg_entry_dead(lid))
                 for open_id in unwound:              # ── TSG_EXIT_CONFIRM_20261026 ──
                     self._pending_exits.setdefault(open_id, "UNWIND")
+                self._entry_wip = None               # ── TSG_CRASH_20261224 ── this leg is settled
                 self._drain_exits()
                 self._persist()
                 # ── FLEET_EOD_ALERT_FIX_20260908 ── say WHICH order died
@@ -612,12 +638,13 @@ class TsgManager:
         try:
             tok = (self._token_by_sym.get(leg.symbol) or {}).get(
                 "instrument_token")
-            if leg.is_short:
-                oid, limit_px, _ = self.executor.place_sell_entry(
-                    symbol=leg.symbol, token=tok, qty=leg.qty)
-            else:
-                # ── WING_FAST_FILL_20261111 ── ask + max(₹1, 20%) (was LTP + 1%)
-                oid, limit_px = place_wing(self.executor, leg.symbol, tok, leg.qty)
+            with _IG.order_tag(self._note_entry(leg)):   # ── TSG_CRASH_20261224 ── (DEF-245) on disk first
+                if leg.is_short:
+                    oid, limit_px, _ = self.executor.place_sell_entry(
+                        symbol=leg.symbol, token=tok, qty=leg.qty)
+                else:
+                    # ── WING_FAST_FILL_20261111 ── ask + max(₹1, 20%) (was LTP + 1%)
+                    oid, limit_px = place_wing(self.executor, leg.symbol, tok, leg.qty)
             res = self._confirm_entry_with_repeg(leg, oid, limit_px)
             if res["ok"]:
                 leg.entry_order_id = oid
@@ -820,12 +847,17 @@ class TsgManager:
             write_audit_log(
                 f"[{_tg(self)}][ENTRY_PARTIAL] leg={leg.leg_id} {leg.symbol} "
                 f"residual={filled_qty} — flattening before unwind")
-            if leg.is_short:
-                oid = self.executor.place_buy_exit(
-                    leg.symbol, filled_qty, "ENTRY_PARTIAL_UNWIND")
-            else:
-                oid = self.executor.place_market_sell(leg.symbol,
-                                                      filled_qty)
+            # ── TSG_CRASH_20261224 ── (DEF-245) noted like every other exit, so a restart
+            # finds this order instead of sending a second one
+            with _IG.order_tag(_BT.exit_intent_note(
+                    _sid(self), leg.leg_id, leg.symbol, "BUY" if leg.is_short else "SELL",
+                    filled_qty, "UNWIND", now=self._clock(), run=self._run_id)):
+                if leg.is_short:
+                    oid = self.executor.place_buy_exit(
+                        leg.symbol, filled_qty, "ENTRY_PARTIAL_UNWIND")
+                else:
+                    oid = self.executor.place_market_sell(leg.symbol,
+                                                          filled_qty)
             # ── TSG_EXIT_CONFIRM_20261026 ── driven (re-peg, cancel, confirm)
             r = self._drive(oid, leg)
             avg = r.avg_price if (r.filled and r.avg_price > 0) else None
@@ -909,6 +941,321 @@ class TsgManager:
 
         threading.Thread(target=_watch, daemon=True,
                          name="tsg-post-abort-reconcile").start()
+
+    # ── TSG_CRASH_20261224 BEGIN ── (DEF-245) the app dies during the entry ──────────────
+    # WAS: the four legs went out one after another and the session file was written only
+    # after the last one. Died in between → the restarted app knew no leg, could enter the
+    # day a second time (the short doubled), and KILL called the empty memory "flat".
+    # NOW: before each order the file holds the day's latch, all planned legs, every leg
+    # booked so far and a NOTE of the one order about to go out, with the tag it will carry.
+    # The restarted app looks that order up at the broker (_recover_entry, once a minute
+    # and first thing in KILL): all legs there → the day goes on; anything less → what a leg
+    # failing in a normal entry does: close the open legs, no entry today, page the owner.
+    # Broker unreadable → the known legs stay under the day's stop loss, page, ask again.
+    def _note_entry(self, leg: TsgLeg) -> Optional[str]:
+        """Write down that the order for `leg` is about to go out; returns the tag to send
+        it under. An order that cannot be written down is not sent."""
+        tag = _IG.new_order_tag()
+        self._entry_wip = dict(self._entry_wip or {"kind": "ENTRY"},
+                               leg=leg.leg_id, tag=tag, ts=self._clock())
+        for wait in (0.05, 0.1, 0.2, 0.4, 0.8, 0):   # a virus scanner can hold the file for a moment
+            if self._persist() is not False:
+                return tag
+            time.sleep(wait)
+        raise RuntimeError("the entry could not be written to disk, so the order was not sent")
+
+    def _wip_leg(self) -> Optional[TsgLeg]:
+        """The LIVE leg whose entry order is noted and not settled yet."""
+        w, core = self._entry_wip, self._core
+        if not w or core is None or self._paper:
+            return None
+        leg = core.legs.get(str(w.get("leg") or ""))
+        return leg if leg is not None and leg.state == L_PENDING else None
+
+    def unfinished(self) -> bool:
+        """Work that on_minute() must go on with although no day is open: an entry a restart
+        interrupted, or a LIVE exit that is not confirmed yet."""
+        with self._lock:
+            return self._core is not None and (
+                bool(self._entry_wip) or (bool(self._pending_exits) and not self._paper))
+
+    def _recover_entry(self) -> None:
+        """Settle the noted entry, if there is one. Never raises."""
+        if not self._entry_wip or self._core is None:
+            return
+        try:
+            if self._paper:
+                self._recover_paper(self._entry_wip)
+            else:
+                self._recover_live(self._entry_wip)
+        except Exception as e:
+            write_audit_log(f"[{_tg(self)}][ENTRY_RECOVER_FAIL] {e!r}")
+
+    def _recover_live(self, w: dict) -> None:
+        core, leg = self._core, self._wip_leg()
+        if leg is None:                        # settled before the app stopped
+            if w.get("leg") and core.state == D_ENTERING:
+                return self._end_entry(w, "")
+            self._entry_wip = None
+            self._persist()
+            return
+        res, why = self._look_up_entry(leg, w)
+        if res is None:
+            if core.state == D_ENTERING and core.open_ids():
+                core.state = D_PARTIAL         # the day's stop loss and the EOD exit watch the known legs
+                self._persist()
+            if why and self._clock() - self._wip_alerted_at >= _EXIT_REALERT_S:
+                self._wip_alerted_at = self._clock()
+                known = ", ".join(core.legs[i].symbol for i in core.open_ids())
+                self._alert("TSG_ENTRY_UNKNOWN",
+                            f"{_sid(self)}: the app restarted while an order was on its way, and {why}. "
+                            f"It is not known whether {leg.action} {leg.symbol} x{leg.qty} went through. "
+                            + (f"Known open legs, watched with the day's stop loss: {known}. " if known else
+                               "No other leg is known to be open. ")
+                            + "No new entry today. The app checks again every minute; please look at "
+                              "the orders and positions in Kite.", severity="error", mode="live")
+            return
+        write_audit_log(f"[{_tg(self)}][ENTRY_RECOVER] {leg.leg_id} {leg.symbol}: {res}")
+        self._settle_entry(w, leg, res)
+
+    def _look_up_entry(self, leg: TsgLeg, w: dict):
+        """What became of the noted order: ({"filled", "avg", "oid", "what"}, "") or
+        (None, why) = cannot tell yet (why "" = too early to say). A working order is
+        cancelled first, as a normal entry does when a leg does not fill."""
+        try:
+            # positions first: the order book reads empty, not failed, before the login
+            pos = _BT.read_positions(self.executor) if self.executor is not None else None
+            if pos is None:
+                return None, "the broker cannot be read"
+            o, readable = _BT.find_tagged(self.executor, w.get("tag"))
+            if not readable:
+                return None, "the broker's order book cannot be read"
+            if o is None:
+                if self._clock() - float(w.get("ts") or 0) < 60:       # the order book can lag
+                    return None, ""
+                others = _BT.LEDGER.others(leg.symbol, _sid(self))
+                extra = int(pos.get(leg.symbol, 0)) - int(others or 0) - sum(
+                    -l.qty if l.is_short else l.qty for l in self._core.legs.values()
+                    if l.state == L_OPEN and l.symbol == leg.symbol)
+                if others is None or extra * (-1 if leg.is_short else 1) > 0:
+                    return None, f"the broker shows {leg.symbol} {extra:+d} without an order of that entry"
+                return {"filled": 0, "avg": 0.0, "oid": None, "what": "never reached the broker"}, ""
+            oid, done = str(o.get("order_id")), ("COMPLETE", "REJECTED", "CANCELLED", "LAPSED")
+            _BT.claim_orders([oid])
+            st = self.executor.get_order_fill(oid) or {}
+            if (st.get("status") or "").upper() not in done:
+                try:
+                    self.executor.cancel_order(oid, symbol=leg.symbol)
+                except Exception as e:
+                    write_audit_log(f"[{_tg(self)}][ENTRY_RECOVER][CANCEL_FAIL] {oid}: {e!r}")
+                for _ in range(10):
+                    st = self.executor.get_order_fill(oid) or {}
+                    if (st.get("status") or "").upper() in done:
+                        break
+                    self._sleep(0.5)
+            status = (st.get("status") or "").upper()
+            if status not in done:
+                return None, f"its order {oid} is still working and could not be cancelled"
+            filled = min(int(leg.qty), int(st.get("filled_qty") or 0) or
+                         (int(leg.qty) if status == "COMPLETE" else 0))
+            avg = float(st.get("avg_price") or o.get("average_price") or o.get("price")
+                        or (w.get("px") or {}).get(leg.leg_id) or 0.0)
+            return {"filled": filled, "avg": avg, "oid": oid, "what":
+                    "filled" if filled >= int(leg.qty) else f"filled {filled} of {leg.qty}" if filled
+                    else "did not fill (" + _reason_text(status, st.get("status_message")) + ")"}, ""
+        except Exception as e:
+            write_audit_log(f"[{_tg(self)}][ENTRY_RECOVER][READ_FAIL] {e!r}")
+            return None, "the broker cannot be read"
+
+    def _settle_entry(self, w: dict, leg: TsgLeg, res: dict) -> None:
+        """The noted order's outcome is known: book it, then finish or undo the entry."""
+        full = res["filled"] >= int(leg.qty)
+        if res["filled"] > 0:
+            leg.qty = int(res["filled"])
+            self._core.leg_filled(leg.leg_id, res["avg"])
+            if full:
+                self._book_recovered(leg)
+        else:
+            self._core.leg_entry_dead(leg.leg_id)
+        self._end_entry(w, f"{leg.action} {leg.symbol}: {res['what']}. ", part=not full)
+
+    def _book_recovered(self, leg: TsgLeg) -> None:
+        """The leg's trade row: the one written just before the app stopped, else a new one."""
+        for r in self._unknown_rows(noted=True) or []:
+            if r["trade_class"] == leg.leg_id and r["symbol"] == leg.symbol:
+                self._live_row_ids[leg.leg_id] = r["trade_id"]
+                return
+        self._book_live_row(leg)
+
+    def _end_entry(self, w: dict, what: str, part: bool = False) -> None:
+        core = self._core
+        if not part and not self._pending_exits and all(l.state == L_OPEN for l in core.legs.values()):
+            self._finish_entry(w)
+        else:
+            self._undo_entry(what)
+
+    def _finish_entry(self, w: dict) -> None:
+        """Every planned leg is open: the rest of a normal entry (IV anchors, save, tell)."""
+        core = self._core
+        core.state = D_OPEN
+        self._anchor_entry_ivs(w.get("ltp") or {})
+        self._entry_wip = None
+        self._persist()
+        msg = (f"{_sid(self)}: the app restarted in the middle of today's entry. All "
+               f"{len(core.legs)} legs are open, so the day goes on as normal.")
+        if self._paper:
+            self._notify(msg)
+        else:
+            self._alert("TSG_ENTRY_RECOVERED", msg, severity="warning", mode="live")
+        self._lot_size = int(self._cfg().get("lot_size", 65) or 65)
+        self._notify_group_entry(max(l.qty for l in core.legs.values()) // max(1, self._lot_size),
+                                 self._expiry_iso == self._entry_date)
+
+    def _undo_entry(self, what: str) -> None:
+        """Not every leg is there: the same as a leg failing in a normal entry."""
+        core = self._core
+        for l in list(core.legs.values()):
+            if l.state == L_PENDING:
+                core.leg_entry_dead(l.leg_id)
+        core.state = D_ABORTED
+        found = core.open_ids()
+        for i in found:
+            self._pending_exits.setdefault(i, "UNWIND")
+        self._entry_wip = None
+        self._persist()
+        self._drain_exits()
+        left = [core.legs[i].symbol for i in core.open_ids()]
+        self._alert("TSG_ENTRY_UNWIND",
+                    f"{_sid(self)}: the app restarted in the middle of today's entry. {what}"
+                    + ("Found open and closed again: " + ", ".join(
+                        core.legs[i].symbol for i in found if core.legs[i].symbol not in left) + ". "
+                       if len(found) > len(left) else "" if found else "No leg was open. ")
+                    + (f"NOT closed yet: {', '.join(left)}. The app tries again every minute. " if left else "")
+                    + "No new entry today.", severity="error", mode="live")
+        self._start_post_abort_reconcile()
+
+    def _recover_paper(self, w: dict) -> None:
+        """PAPER: every leg fills at its planned price, so the entry is simply finished;
+        rows written before the app stopped are kept, not written twice."""
+        from app.db.paper_trades_repo import get_all_open_paper_trades
+        midnight, core = self._midnight(), self._core
+        have = {r["trade_class"]: r["paper_trade_id"] for r in get_all_open_paper_trades(_sid(self))
+                if int(r.get("entry_time") or 0) >= midnight
+                and r.get("trade_class") in core.legs and core.legs[r["trade_class"]].symbol == r["symbol"]}
+        self._enter_paper([l for l in core.legs.values() if l.state == L_PENDING], w.get("px") or {}, have)
+        self._finish_entry(w)
+
+    # ── what may be open although our own memory does not show it ──
+    @staticmethod
+    def _midnight() -> int:
+        return int(_now_ist().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+
+    def _unknown_rows(self, noted: bool = False) -> Optional[List[dict]]:
+        """Today's open LIVE trade rows of this strategy that no leg of ours belongs to
+        (the noted order's own row only with noted=True). None = cannot be read."""
+        cols = ("trade_id", "trade_class", "symbol", "qty", "trade_direction", "entry_price")
+        try:
+            from app.db.sqlite import get_conn
+            rows = [dict(zip(cols, r)) for r in get_conn().execute(
+                f"SELECT {', '.join(cols)} FROM trades WHERE strategy_id = ? "
+                "AND exit_time IS NULL AND entry_time >= ? ORDER BY entry_time",
+                (_sid(self), self._midnight())).fetchall()]
+        except Exception as e:
+            if "no such table" in str(e):
+                return []
+            write_audit_log(f"[{_tg(self)}][ROWS_UNREADABLE] {e!r}")
+            return None
+        known, wip = set(self._live_row_ids.values()), self._wip_leg()
+        return [r for r in rows if r["trade_id"] not in known
+                and (noted or wip is None or r["trade_class"] != wip.leg_id)]
+
+    def _check_after_restart(self) -> None:
+        """At start-up: open LIVE rows of today that nothing manages used to be passed over
+        in silence, and the day could be entered on top of them. Now: page, and no entry."""
+        try:
+            rows = self._unknown_rows()
+            if rows:
+                self._entry_date = _now_ist().date().isoformat()
+                self._alert("TSG_UNKNOWN_ROWS",
+                            f"{_sid(self)}: the trade book shows {len(rows)} open LIVE leg(s) of today that the "
+                            f"app does not know after the restart: "
+                            + ", ".join(f"{r['trade_direction']} {r['symbol']} x{r['qty']}" for r in rows)
+                            + ". Nothing is watching them. Check the positions in Kite; KILL closes the ones "
+                              "that are still there. No new entry today.", severity="error", mode="live")
+            if self._wip_leg() is not None and not _BT.session_open():
+                self._alert("TSG_ENTRY_UNKNOWN",
+                            f"{_sid(self)}: the app restarted in the middle of today's entry and the market is "
+                            "closed now. Check the positions in Kite.", severity="error", mode="live")
+        except Exception as e:
+            write_audit_log(f"[{_tg(self)}][RESTART_CHECK_FAIL] {e!r}")
+
+    def open_exposure(self):
+        """(how many, [what]) may still be open for this strategy: our own open legs, an entry
+        order not looked up yet, open LIVE rows no leg belongs to and — when none of that
+        shows anything — the day's contracts at the broker beyond what other strategies
+        hold. -1 = cannot tell. Reads only and takes no lock: KILL asks while exits run."""
+        core, wip = self._core, self._wip_leg()
+        legs = list(core.legs.values()) if core is not None else []
+        out = [f"{l.leg_id} {l.symbol} is still open" for l in legs if l.state == L_OPEN]
+        if wip is not None:
+            out.append(f"{wip.leg_id} {wip.symbol}: its entry order was on its way when the app "
+                       f"restarted and is not checked yet")
+        rows = self._unknown_rows()
+        if rows is None and not out:
+            return -1, ["the trade book cannot be read"]
+        out += [f"{r['symbol']} x{r['qty']} is open in the trade book but unknown to the app — "
+                f"check it in Kite" for r in rows or []]
+        if out or core is None or self._paper or self.executor is None:
+            return len(out), out
+        pos = _BT.read_positions(self.executor)
+        if pos is None:
+            # every leg closed on a confirmed fill: flat, as before. A leg given up as "not filled" has no
+            # such proof, so only a readable broker can say it is flat (Angel has no strict read: as before).
+            dead = sorted({l.symbol for l in legs if l.state == L_DEAD})
+            if dead and _BT._strict_capable(self.executor, "get_open_positions_or_none"):
+                return -1, [f"the broker cannot be read, so it is not known whether {', '.join(dead)} is open — "
+                            f"check it in Kite"]
+            return 0, []
+        for sym, side in sorted({(l.symbol, -1 if l.is_short else 1) for l in legs
+                                 if l.state in (L_CLOSED, L_DEAD)}):
+            others = _BT.LEDGER.others(sym, _sid(self))
+            own = None if others is None else int(pos.get(sym, 0)) - int(others)
+            if own and own * side > 0:         # on the other side it cannot be this strategy's leg
+                out.append(f"{sym} {own:+d} is still at the broker although the app has it closed — "
+                           f"check it in Kite")
+        return len(out), out
+
+    def _adopt_unknown_rows(self) -> List[str]:
+        """KILL: take over open rows no leg belongs to, so they are closed like any leg — only
+        when the contract is this strategy's alone, or its quantity is at the broker on top
+        of what the others hold. Anything else is left alone and named."""
+        rows, pos = self._unknown_rows(), None
+        if rows and self.executor is not None and not (self._core is not None and self._paper):
+            pos = _BT.read_positions(self.executor)
+        if pos is None:
+            return []
+        ids = []
+        for r in rows:
+            sym, short, qty = r["symbol"], r["trade_direction"] == "SHORT", int(r["qty"] or 0)
+            others = _BT.LEDGER.others(sym, _sid(self))
+            if others is None:
+                continue
+            own = (int(pos.get(sym, 0)) - int(others)) * (-1 if short else 1)
+            if _BT.LEDGER.shared(sym, _sid(self)) and own < qty:
+                continue
+            if self._core is None:
+                self._core, self._paper = self.CORE_CLS(entry_date=self._entry_date or ""), False
+                self._core.state = D_ABORTED
+            lid = str(r["trade_class"] or sym)
+            while lid in self._core.legs:
+                lid += "+"
+            leg = TsgLeg(leg_id=lid, action="SELL" if short else "BUY", opt_type=sym[-2:], symbol=sym,
+                         qty=qty, state=L_OPEN, entry_price=float(r["entry_price"] or 0))
+            self._core.legs.update(self.CORE_CLS.from_state({"legs": {lid: leg.to_state()}}).legs)
+            self._live_row_ids[lid] = r["trade_id"]
+            ids.append(lid)
+        return ids
+    # ── TSG_CRASH_20261224 END ──────────────────────────────────────────
 
     def _confirm_fill(self, oid, timeout_s: int = 20) -> Optional[float]:   # ── ENTRY_FAST_CONFIRM_20261109 ── polls every _ENTRY_POLL_S
         """Synchronous fill confirm — the PST_FILL_TIMEOUT lesson: poll the
@@ -1003,6 +1350,7 @@ class TsgManager:
     # ── PER-MINUTE EVALUATION (LD2/LD4) ─────────────────────────────────
     def on_minute(self, now: datetime) -> None:
         with self._lock:
+            self._recover_entry()              # ── TSG_CRASH_20261224 ── (DEF-245)
             # ── TSG_EXIT_CONFIRM_20261026 ── unconfirmed exits are re-driven
             # every minute, in ANY state. Before this, begin_close() set
             # D_CLOSING and the early return below meant a stuck leg was
@@ -1392,14 +1740,23 @@ class TsgManager:
         """LD7 adapter for app.execution.kill_switch. Flatten everything,
         report; the kill framework owns verified-flat + mode flip."""
         with self._lock:
-            if self._core is None or not self._core.open_ids():
-                return {"ok": True, "flat": True, "closed": []}
-            ids = list(self._core.open_ids())
-            self._execute_exits(ids, "KILL")
-            flat = not self._core.open_ids()
-            return {"ok": flat, "flat": flat,
-                    "closed": [i for i in ids
-                               if self._core.legs[i].state != L_OPEN]}
+            # ── TSG_CRASH_20261224 ── (DEF-245) WAS: no leg in memory → "flat". Now an entry a
+            # restart interrupted is settled first, open rows nobody manages are taken over
+            # when they are provably ours, and "flat" needs the trade book and the broker to
+            # agree; what may be open is named in "detail".
+            gone = {i for i, l in (self._core.legs if self._core else {}).items() if l.state == L_CLOSED}
+            self._recover_entry()
+            for take in (lambda: self._core.open_ids() if self._core else [], self._adopt_unknown_rows):
+                ids = list(take())
+                if ids:
+                    self._execute_exits(ids, "KILL")
+            left, names = self.open_exposure()
+            out = {"ok": left == 0, "flat": left == 0,
+                   "closed": [i for i, l in (self._core.legs if self._core else {}).items()
+                              if l.state == L_CLOSED and i not in gone]}
+            if left:
+                out["detail"] = names
+            return out
 
     # ── TSG_LIVE_BOOK BEGIN ────────────────────────────────────────────
     def _book_live_row(self, leg: TsgLeg) -> None:
@@ -1445,7 +1802,7 @@ class TsgManager:
     # ── TSG_LIVE_BOOK END ──────────────────────────────────────────────
 
     # ── persistence (LD6, ic_carry_store pattern) ───────────────────────
-    def _persist(self) -> None:
+    def _persist(self) -> bool:                # ── TSG_CRASH_20261224 ── False = nothing was written
         try:
             STATE_DIR.mkdir(parents=True, exist_ok=True)
             payload = {"version": 1, "entry_date": self._entry_date,
@@ -1469,14 +1826,18 @@ class TsgManager:
                                         m.get("instrument_token")}
                                 for s, m in self._token_by_sym.items()},
                        "core": self._core.to_state() if self._core else None}
+            if self._entry_wip:                # ── TSG_CRASH_20261224 ── only while an entry is on its way
+                payload["entry_wip"] = self._entry_wip
             fd, tmp = tempfile.mkstemp(dir=str(STATE_DIR))
             with os.fdopen(fd, "w") as f:
                 json.dump(payload, f)
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, self._session_path())
+            return True
         except Exception as e:
             write_audit_log(f"[{_tg(self)}][PERSIST_FAIL] {e!r}")
+            return False
 
     def _restore_session(self) -> None:
         try:
@@ -1508,6 +1869,8 @@ class TsgManager:
             self._exit_fills = {k: [tuple(x) for x in v] for k, v in
                                 (payload.get("exit_fills") or {}).items()}
             self._exit_settled = set(payload.get("exit_settled") or [])   # ── EXIT_INTENT_20261115 ──
+            _w = payload.get("entry_wip")          # ── TSG_CRASH_20261224 ── absent in every older file
+            self._entry_wip = _w if isinstance(_w, dict) else None
             try:                                   # ── EXIT_INTENT_20261115 ──
                 for _lid, _rec in _BT.exit_intents(_sid(self)).items():
                     _lg = self._core.legs.get(_lid) if self._core else None
@@ -1537,10 +1900,10 @@ class TsgManager:
             entry_time < today's IST midnight ONLY. TSG holds nothing
             overnight, so any open TSG row from a previous day is
             definitionally stale bookkeeping, never a live position.
-          * SAME-DAY orphans are left alone: after a same-day restart
+          * SAME-DAY orphans are left alone here: after a same-day restart
             the broker position may still be live, and closing the row
-            would misrepresent it. Broker reconciliation is a separate
-            deferred item (same class as IC's).
+            would misrepresent it. _check_after_restart() pages about
+            them (── TSG_CRASH_20261224 ──, DEF-245).
 
         Rows are closed via close_trade() (audit trail + double-close
         trigger semantics) with exit_price=None and reason STALE_SWEEP —

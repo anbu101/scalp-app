@@ -29,6 +29,7 @@ from app.config.strategy_loader import load_strategy_config
 from app.risk.strategy_max_loss_guard import resolve_execution_mode
 
 from app.engine.tsg.tsg_manager import TsgManager, STRATEGY_ID
+from app.execution import broker_truth as _BT   # ── TSG_CRASH_20261224 ──
 
 IST = timezone(timedelta(minutes=330))
 
@@ -226,6 +227,14 @@ class TsgEngine:
             if n:
                 write_audit_log(f"[{self.tag}][EOD] squared off {n} leg(s)")
             return OPEN_POLL_S
+
+        # ── TSG_CRASH_20261224 ── (DEF-245) no open day, but work left: an entry a restart
+        # interrupted, or a LIVE exit not confirmed yet (its alert says "App retries every
+        # minute"; with the day CLOSING or ABORTED nothing called on_minute for it)
+        if (self.gm.unfinished() and not self.gm.has_open_day() and now.second >= 2
+                and now.strftime("%Y-%m-%d %H:%M") != self._last_eval_minute and _BT.session_open()):
+            self._last_eval_minute = now.strftime("%Y-%m-%d %H:%M")
+            self.gm.on_minute(now)
 
         # 1. entry window
         if not self.gm.latched_today() and not self.gm.has_open_day():
