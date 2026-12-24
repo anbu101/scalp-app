@@ -571,6 +571,7 @@ def run_once(now: Optional[int] = None, *, kite=None, force: bool = False) -> di
             conn.commit()
             return {"ran": True, "ok": False, "error": "no Kite session"}
         pos = k.positions() or {}                       # ── RECON_VALUE_20261102 ── read once
+        _STATE["pos"] = (now, pos)                       # ── STOP_AUDIT_20261224 ── (TD-342) the stop check uses this read again
         broker = broker_book(k, pos)
         skip = settling(k, now)
         ign = ignores(conn)

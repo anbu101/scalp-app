@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.recon import recon_core as RC
+from app.recon import stop_audit as SA               # ── STOP_AUDIT_20261224 ── (TD-342)
 
 router = APIRouter(prefix="/api/recon", tags=["recon"])
 
@@ -34,6 +35,7 @@ def status():
             "recent_resolved": _rows(conn, "SELECT * FROM recon_issues WHERE resolved_at IS NOT NULL "
                                            "ORDER BY resolved_at DESC LIMIT 20"),
             "ignores": _rows(conn, "SELECT * FROM recon_ignores WHERE removed_at IS NULL ORDER BY added_at"),
+            "stop_check": SA.view(),          # ── STOP_AUDIT_20261224 ── (TD-342) stops that exist at Zerodha
         }
     finally:
         conn.close()
@@ -77,4 +79,6 @@ def remove_ignore(ignore_id: int):
 @router.post("/run")
 def run_now():
     """One poll now, ignoring the time window (still read-only)."""
-    return RC.run_once(force=True)
+    out = RC.run_once(force=True)
+    SA.stop_audit_job()                                  # ── STOP_AUDIT_20261224 ── (TD-342) and one stop check; never raises
+    return out

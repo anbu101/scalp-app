@@ -312,6 +312,11 @@ const ALERT_TITLE = {
   DISK_CRITICAL: "Storage critically low",
   DISK_OK:       "Storage recovered",
   BACKUP_PROBLEM: "Backup needs a look",   // ── BACKUPS_20261224 ── (data_backup.py)
+  // ── STOP_AUDIT_20261224 ── (TD-342) the stop check at Zerodha
+  STOP_MISSING:  "Check a stop at Zerodha",
+  STOP_FIXED:    "Stop fixed",
+  GTT_LOOSE:     "Stop order without a position",
+  GTT_NOT_OURS:  "GTT without a position",
 };
 function alertTitle(code) { return ALERT_TITLE[code] || "Alert"; }
 

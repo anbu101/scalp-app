@@ -1094,6 +1094,17 @@ async def _run_heavy_startup():
                 id="broker_recon_poll", replace_existing=True, max_instances=1)
         except Exception as _recon_job_err:
             write_audit_log(f"[SYSTEM] broker reconciliation NOT scheduled: {_recon_job_err!r}")
+        # ── STOP_AUDIT_20261224 ── (TD-342) every sold option has its stop at Zerodha, and no stop order is
+        # left without a position: every 4 minutes, alert only, on EVERY licence (the job above is admin only).
+        # Window, holidays and "nothing LIVE" are checked inside the job. Lazy import, unique id.
+        try:
+            from app.recon.stop_audit import stop_audit_job, EVERY_MIN as _STOP_AUDIT_MIN
+            scheduler.add_job(
+                stop_audit_job, trigger="cron", hour="9-15", minute=f"*/{_STOP_AUDIT_MIN}", second=35,
+                id="broker_stop_audit", replace_existing=True, max_instances=1, coalesce=True,
+                misfire_grace_time=60, timezone="Asia/Kolkata")
+        except Exception as _stop_job_err:
+            write_audit_log(f"[SYSTEM] stop check NOT scheduled: {_stop_job_err!r}")
         # ── SLIP_CAPTURE_20261029 ── fills of today's stamped orders (Kite only
         # returns TODAY's orders): 15:36 and 15:50, Mon–Fri. Lazy import, own ids.
         try:

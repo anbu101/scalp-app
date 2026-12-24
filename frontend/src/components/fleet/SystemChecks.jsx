@@ -19,7 +19,11 @@
    ── RECON_VALUE_20261102 ── value_issues (PRICE / FILLS): today's booked
    prices or fills differ from Kite even though quantities match. Counted in
    the badge (red for PRICE — the app's P&L is wrong) and listed with the
-   side, both averages and the rupee effect. */
+   side, both averages and the rupee effect.
+   ── STOP_AUDIT_20261224 ── (TD-342) stop_check: a sold option without its stop
+   at Zerodha, one its stop covers only in part, a stop order nobody holds the
+   contract of. One row each, counted in the badge (red), and one line with the
+   last stop check. */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { colors, spacing } from "../../tokens";
@@ -33,6 +37,7 @@ const KIND_TEXT = {
   PRICE: "Booked price differs from Kite's fill",
   FILLS: "Today's fills differ from Kite",
 };
+const STOP_TAG = { NO_STOP: "NO STOP", PART_STOP: "STOP TOO SMALL", LOOSE_GTT: "LOOSE STOP" };   // ── STOP_AUDIT_20261224 ──
 const inr = (v) => `₹${Math.abs(Number(v) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 const hhmmss = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString("en-IN", { hour12: false, timeZone: "Asia/Kolkata" }) : "—");
@@ -66,8 +71,13 @@ export function useBrokerCheck(isAdminUi) {
 
 function summary(status) {
   const issues = [...(status?.open_issues || []), ...(status?.value_issues || [])];
+  const stops = status?.stop_check?.issues || [];                    // ── STOP_AUDIT_20261224 ── (TD-342)
   const last = status?.last_run;
   if (!status) return { color: colors.text.muted, label: "Broker check…", title: "Loading" };
+  if (stops.length) {                                                // ── STOP_AUDIT_20261224 ── money at risk: always red
+    return { color: colors.loss, label: `${issues.length ? "Broker" : "Stops"}: ${issues.length + stops.length} to check`,
+             title: "A stop at Zerodha is missing, too small or without a position — click for details", alert: true };
+  }
   if (issues.length) {
     const ghost = issues.some((i) => i.kind === "GHOST" || i.kind === "PRICE");
     return { color: ghost ? colors.loss : colors.warning, label: `Broker: ${issues.length} mismatch${issues.length > 1 ? "es" : ""}`,
@@ -166,13 +176,50 @@ function ValueRow({ iss, isAdminUi, meta }) {
   );
 }
 
+/* ── STOP_AUDIT_20261224 ── (TD-342) */
+function StopRow({ iss, isAdminUi, meta }) {
+  const names = Object.keys(iss.who || {}).map((sid) => stratName(sid, isAdminUi, meta?.[sid]?.name)).join(", ");
+  const by = names ? ` (${names})` : "";
+  let text;
+  if (iss.kind === "PART_STOP") text = <>Sold <b>{iss.need}</b>{by}, but the stops at Zerodha cover only <b>{iss.covered}</b>. Cover the rest in Kite or close it.</>;
+  else if (iss.kind === "NO_STOP") {
+    text = iss.fired
+      ? <>Sold <b>{iss.need}</b>{by}. Its stop fired at {hhmmss(iss.fired)}, but the position is still open. Close it in Kite.</>
+      : <>Sold <b>{iss.need}</b>{by}, no active stop at Zerodha. Place one in Kite or close the position.</>;
+  } else {
+    text = <>{iss.app_open ? `The app still counts it as open${by}, Zerodha shows no position` : "Nobody holds this contract"}. If its stop
+      order (GTT) fires, it opens a new position. Delete it in Kite if it is not needed.</>;
+  }
+  return (
+    <div data-testid="stop-issue" style={{ display: "flex", alignItems: "center", gap: spacing.md, flexWrap: "wrap", padding: `${spacing.sm}px 0`,
+                  borderTop: `1px solid ${colors.border.light}` }}>
+      <span style={{ fontSize: 11, fontWeight: 700, color: colors.loss, border: `1px solid ${colors.loss}`, borderRadius: 4, padding: "1px 6px" }}>{STOP_TAG[iss.kind]}</span>
+      <span style={{ fontFamily: "var(--c-font-mono, monospace)", fontSize: 13, fontWeight: 600 }}>{iss.symbol}</span>
+      <span style={{ fontSize: 12.5, color: colors.text.secondary, flex: "1 1 260px", minWidth: 0 }}>
+        {text} Since {hhmmss(iss.at)}.{iss.clear ? <b> Looks fixed; the next check confirms it.</b> : null}
+      </span>
+    </div>
+  );
+}
+
+function stopLine(check) {
+  const last = check?.last;
+  if (!last || istDay(last.ts) !== istDay(Date.now() / 1000)) return null;
+  if (!last.ok) return `Stops could not be checked at ${hhmmss(last.ts)}: ${last.error || "error"}`;
+  return last.contracts
+    ? `Stops at Zerodha: ${last.covered} of ${last.contracts} sold contract${last.contracts > 1 ? "s" : ""} covered · checked ${hhmmss(last.ts)}`
+    : `Stops at Zerodha: none needed now · checked ${hhmmss(last.ts)}`;
+}
+
 export function BrokerIssues({ status, expanded, setExpanded, reload, isAdminUi, meta, compact }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
   if (!isAdminUi || !status) return null;
   const qtyIssues = status.open_issues || [];
   const valueIssues = status.value_issues || [];
-  const issues = [...qtyIssues, ...valueIssues];
+  const stopIssues = status.stop_check?.issues || [];                // ── STOP_AUDIT_20261224 ── (TD-342)
+  const stopsAt = stopLine(status.stop_check);
+  const issues = [...qtyIssues, ...valueIssues, ...stopIssues];
   if (!issues.length && !expanded) return null;
   const marks = status.ignores || [];
   const s = summary(status);
@@ -199,13 +246,16 @@ export function BrokerIssues({ status, expanded, setExpanded, reload, isAdminUi,
       <div style={{ display: "flex", alignItems: "center", gap: spacing.sm, flexWrap: "wrap", minWidth: 0 }}>
         <span role="status" style={{ fontSize: 13, fontWeight: issues.length ? 700 : 500, color: issues.length ? s.color : colors.text.primary,
                                      flex: "1 1 220px", minWidth: 0 }}>
-          {issues.length ? `${issues.length} ${issues.length > 1 ? "items differ" : "item differs"} from Zerodha` : s.title}
+          {stopIssues.length ? `${issues.length} ${issues.length > 1 ? "items" : "item"} to check at Zerodha`
+            : issues.length ? `${issues.length} ${issues.length > 1 ? "items differ" : "item differs"} from Zerodha` : s.title}
         </span>
         <SmallBtn onClick={checkNow} disabled={busy}>{busy ? "Checking…" : "Check now"}</SmallBtn>
         {!issues.length && <SmallBtn onClick={() => setExpanded(false)}>Close</SmallBtn>}
       </div>
+      {stopIssues.map((iss) => <StopRow key={`${iss.kind}${iss.symbol}`} iss={iss} isAdminUi={isAdminUi} meta={meta} />)}
       {qtyIssues.map((iss) => <IssueRow key={iss.id} iss={iss} isAdminUi={isAdminUi} meta={meta} onMark={mark} busy={busy} />)}
       {valueIssues.map((iss) => <ValueRow key={`v${iss.id}`} iss={iss} isAdminUi={isAdminUi} meta={meta} />)}
+      {stopsAt ? <div data-testid="stop-line" style={{ fontSize: 11.5, color: colors.text.muted, paddingTop: spacing.xs }}>{stopsAt}</div> : null}
       {marks.length > 0 && (
         <div style={{ fontSize: 11.5, color: colors.text.muted, paddingTop: spacing.xs }}>Marked as manual (cleared automatically when the broker is flat)</div>
       )}
