@@ -26,7 +26,7 @@ import { useEffect, useState, useMemo } from "react";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { getScalpV3State, getStrategyConfig } from "../../api";
 import { EmptyState } from "../../components/LoadingStates";
-import { colors, spacing } from "../../tokens";
+import { colors, spacing, alpha } from "../../tokens";   // ── UI_SAY_IT_20261225 ── (TD-356, DEF-283) alpha(): two hex digits after a theme variable are no colour, the browser drops them
 import { useEntitlements } from "../../hooks/useEntitlements";   // ── UI_MASK ──
 import { stratName } from "../displayNames";                      // ── UI_MASK ──
 import BrokerChip from "../../components/BrokerChip"; // ACC2_W3
@@ -92,7 +92,7 @@ function ModeBadge({ mode }) {
       padding: "2px 8px", borderRadius: 4,
       background: isLive ? C.redDim : C.greenDim,
       color:      isLive ? C.red    : C.green,
-      border:     `1px solid ${isLive ? C.red : C.green}30`,
+      border:     `1px solid ${alpha(isLive ? C.red : C.green, 19)}`,
       textTransform: "uppercase",
     }}>
       {isLive ? "⚡ LIVE" : "✎ PAPER"}
@@ -107,7 +107,7 @@ function SideBadge({ side }) {
       fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 4,
       background: isCE ? C.greenDim : C.redDim,
       color:      isCE ? C.green    : C.red,
-      border:     `1px solid ${isCE ? C.green : C.red}30`,
+      border:     `1px solid ${alpha(isCE ? C.green : C.red, 19)}`,
     }}>
       {side}
     </span>
@@ -202,7 +202,7 @@ function HeroTradeCard({ trade, ltpMap, showParams = true }) {   // ── UI_MA
 
   const pnl    = hedgePnl(hedge, hedgeLtp);
   const pnlCol = pnl == null ? C.textMuted : pnl > 0 ? C.green : pnl < 0 ? C.red : C.text;
-  const hasGtt = !!hedge?.gtt_id;
+  const hasGtt = !!(hedge?.gtt_id || hedge?.guarded);   // ── UI_SAY_IT_20261225 ── (TD-356) a standard licence gets yes / no, not the id
 
   return (
     <div style={{
@@ -215,11 +215,15 @@ function HeroTradeCard({ trade, ltpMap, showParams = true }) {   // ── UI_MA
       {/* Header */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
         <span style={{ fontSize: 11, fontWeight: 800, color: C.v3, letterSpacing: "0.5px", textTransform: "uppercase" }}>
-          ● Active Hedge Trade
+          {showParams ? "● Active Hedge Trade" : "● In a trade"}
         </span>
+        {showParams ? (
         <span style={{ fontSize: 10, fontWeight: 700, color: hasGtt ? C.green : C.amber }}>
           {hasGtt ? `✓ GTT ${String(hedge.gtt_id).slice(-4)}` : "⚠ No GTT (paper/pending)"}
         </span>
+        ) : !trade.paper && !hasGtt && (
+        <span style={{ fontSize: 10, fontWeight: 700, color: C.amber }}>⚠ No order at the broker guards this position, only the app</span>
+        )}
       </div>
 
       {/* Two-leg layout */}
@@ -291,7 +295,7 @@ function HeroTradeCard({ trade, ltpMap, showParams = true }) {   // ── UI_MA
 }
 
 /* ─── Compact view (rail) ─── */
-function CompactView({ mode, inTrade, livePnl, onBecomePrimary }) {
+function CompactView({ name, mode, inTrade, livePnl, onBecomePrimary }) {
   return (
     <div onClick={onBecomePrimary} style={{
       height: "100%", display: "flex", flexDirection: "column",
@@ -301,7 +305,7 @@ function CompactView({ mode, inTrade, livePnl, onBecomePrimary }) {
     }}>
       <div style={{ writingMode: "vertical-rl", textOrientation: "mixed", transform: "rotate(180deg)",
         fontSize: 11, fontWeight: 800, color: C.v3, letterSpacing: "1.5px", textTransform: "uppercase" }}>
-        SCALP V3
+        {name}
       </div>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
         <span style={{ width: 10, height: 10, borderRadius: "50%",
@@ -329,9 +333,8 @@ function CompactView({ mode, inTrade, livePnl, onBecomePrimary }) {
 
 /* ─── Main component ─── */
 export default function ScalpV3Panel({ ltpMap, isPrimary, onBecomePrimary }) {
-  // ── UI_MASK ── fail-OPEN until first license read (Phase 3 convention)
-  const { loaded: licenseLoaded, isAdminUi } = useEntitlements();
-  const showParams = !licenseLoaded || isAdminUi;
+  // ── UI_MASK ── UI_SAY_IT_20261225 (TD-356): the plain view until the licence is read, so no rule flashes up
+  const { isAdminUi: showParams } = useEntitlements();
   const isMobile = useIsMobile();
 
   const [state, setState]                 = useState(null);
@@ -374,7 +377,7 @@ export default function ScalpV3Panel({ ltpMap, isPrimary, onBecomePrimary }) {
 
   /* ── Compact (rail) ── */
   if (!isPrimary) {
-    return <CompactView mode={mode} inTrade={inTrade} livePnl={livePnl} onBecomePrimary={onBecomePrimary} />;
+    return <CompactView name={showParams ? "SCALP V3" : stratName(STRATEGY_ID, false)} mode={mode} inTrade={inTrade} livePnl={livePnl} onBecomePrimary={onBecomePrimary} />;
   }
 
   /* ── Primary ── */
@@ -459,10 +462,10 @@ export default function ScalpV3Panel({ ltpMap, isPrimary, onBecomePrimary }) {
       <div style={{ borderTop: `1px solid ${C.borderDim}`, padding: "6px 14px", background: C.bgCard, flexShrink: 0,
         display: "flex", gap: spacing.lg, alignItems: "center" }}>
         <span style={{ fontSize: 9, color: C.textMuted }}>
-          signal = tracked · hedge = Buy Long
+          {showParams ? "signal = tracked · hedge = Buy Long" : ""}
         </span>
         <div style={{ flex: 1 }} />
-        <span style={{ fontSize: 9, color: C.textMuted }}>1 trade at a time · {mode}</span>
+        <span style={{ fontSize: 9, color: C.textMuted }}>{showParams ? "1 trade at a time · " : ""}{mode}</span>
       </div>
     </div>
   );

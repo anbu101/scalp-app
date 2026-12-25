@@ -31,7 +31,7 @@ const LABELS = {
 
 export default function ClosedRecentFor({ strategyId }) {
   const own = !strategyId || SELF_RENDERING.has(strategyId);
-  const { loaded: licenseLoaded, isAdminUi } = useEntitlements();
+  const { isAdminUi } = useEntitlements();   // ── UI_SAY_IT_20261225 ── (TD-356) the plain list until the licence is read
   // hooks run unconditionally; a null url makes the poller a no-op
   const data = useClosedGroups(own ? null : `${getApiBase()}/api/closed/${strategyId}`);
   if (own) return null;
@@ -40,10 +40,10 @@ export default function ClosedRecentFor({ strategyId }) {
     <ClosedRecent
       groups={data.groups}
       todayNet={data.today_net}
-      showParams={!licenseLoaded || isAdminUi}
+      showParams={isAdminUi}
       entryLabel={l.entryLabel}
       exitLabel={l.exitLabel}
-      emptyText={data.loaded ? (l.emptyText || "No closed positions yet.") : "Loading closed positions…"}
+      emptyText={data.loaded ? ((isAdminUi && l.emptyText) || "No closed positions yet.") : "Loading closed positions…"}
       style={{ marginTop: spacing.md }}
       strategyId={strategyId}   /* ── TRADE_REPLAY_STREAM_20261017 ── replay lookup */
     />

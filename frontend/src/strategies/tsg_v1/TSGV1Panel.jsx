@@ -49,15 +49,12 @@ const inr = (v, sign = true) =>
 
 const px2 = (v) => (v == null ? "—" : Number(v).toFixed(2));
 
-function ivCell(l, showParams = true) {   // ── UI_MASK ──
+function ivCell(l) {   // ── UI_MASK ── drawn for an admin only
   if (l.iv_threshold == null) return <span style={{ color: C.muted }}>—</span>;
   const thr = l.iv_threshold * 100;
   if (l.last_iv == null)
-    return <span style={{ color: C.muted }}>{showParams ? `— / ${thr.toFixed(1)}%` : "—"}</span>;
+    return <span style={{ color: C.muted }}>{`— / ${thr.toFixed(1)}%`}</span>;
   const iv = l.last_iv * 100;
-  // Non-admin: live IV only — no threshold, no proximity coloring
-  // (the coloring itself would reveal how close the breaker sits).
-  if (!showParams) return <b style={{ color: C.textSec }}>{iv.toFixed(1)}%</b>;
   const col = iv >= thr ? C.red : iv >= thr - 2 ? C.amber : C.green;
   return (
     <span>
@@ -73,9 +70,8 @@ function ivCell(l, showParams = true) {   // ── UI_MASK ──
 export default function TSGV1Panel({ sid = "TSG_V1", fetchState = getTSGV1State,
   doSquareOff: squareOffCall = squareOffTSGV1, title = "TSG V1 · Time Strangle",
   accent = ACCENT, extra = null } = {}) {
-  // ── UI_MASK ── fail-OPEN until first license read (Phase 3 convention)
-  const { loaded: licenseLoaded, isAdminUi } = useEntitlements();
-  const showParams = !licenseLoaded || isAdminUi;
+  // ── UI_MASK ── UI_SAY_IT_20261225 (TD-356): the plain view until the licence is read, so no rule flashes up
+  const { isAdminUi: showParams } = useEntitlements();
   const [st, setSt] = useState(null);
   const [armed, setArmed] = useState(false);
   const [banner, setBanner] = useState("");
@@ -109,7 +105,7 @@ export default function TSGV1Panel({ sid = "TSG_V1", fetchState = getTSGV1State,
     setTimeout(() => setBanner(""), 6000);
   };
 
-  if (!st) return <div style={{ color: C.muted, padding: 16 }}>{sid} loading…</div>;
+  if (!st) return <div style={{ color: C.muted, padding: 16 }}>{stratName(sid, showParams)} loading…</div>;
 
   const day = st.day;
   const legs = day?.legs || [];
@@ -144,7 +140,7 @@ export default function TSGV1Panel({ sid = "TSG_V1", fetchState = getTSGV1State,
       {!day && (
         <div style={{ color: C.muted, fontSize: 12, padding: "10px 0" }}>
           {st.latched_today ? "No position today (skipped or done)."
-            : showParams ? `Waiting for the ${st.entry_time} entry window.` : "Waiting for the next entry window."}
+            : showParams ? `Waiting for the ${st.entry_time} entry window.` : "Waiting for the next entry."}
         </div>
       )}
       {day?.skip_reason && (
@@ -173,7 +169,7 @@ export default function TSGV1Panel({ sid = "TSG_V1", fetchState = getTSGV1State,
 
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
             <thead><tr>
-              {["LEG", "SYMBOL", "QTY", "ENTRY", "LTP", showParams ? "IV / THR" : "IV", "P&L", "STATE"].map((h, i) => (   /* ── UI_MASK ── */
+              {["LEG", "SYMBOL", "QTY", "ENTRY", "LTP", showParams && "IV / THR", "P&L", "STATE"].filter(Boolean).map((h, i) => (   /* ── UI_MASK ── */
                 <th key={h} style={{ textAlign: i < 2 ? "left" : "right", color: C.muted, fontSize: 10, letterSpacing: 0.5, padding: "4px 6px", borderBottom: `1px solid ${C.border}` }}>{h}</th>
               ))}
             </tr></thead>
@@ -195,7 +191,7 @@ export default function TSGV1Panel({ sid = "TSG_V1", fetchState = getTSGV1State,
                         ? <span style={{ color: C.muted }}>{px2(l.exit_price)}</span>
                         : px2(l.last_mark)}
                     </td>
-                    <td style={{ padding: "6px 6px", textAlign: "right", fontFamily: MONO }}>{closed ? <span style={{ color: C.muted }}>—</span> : ivCell(l, showParams)}</td>   {/* ── UI_MASK ── */}
+                    {showParams && <td style={{ padding: "6px 6px", textAlign: "right", fontFamily: MONO }}>{closed ? <span style={{ color: C.muted }}>—</span> : ivCell(l)}</td>}   {/* ── UI_MASK ── */}
                     <td style={{ padding: "6px 6px", textAlign: "right", fontFamily: MONO, color: (l.pnl ?? 0) >= 0 ? C.green : C.red }}>{inr(l.pnl)}</td>
                     <td style={{ padding: "6px 6px", textAlign: "right" }}>
                       {closed

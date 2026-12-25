@@ -2,18 +2,21 @@
 //
 // The one Stop button of the Dashboard (all three layouts mount it next to the broker status), its
 // dialog, and the plain line that says what is on: "No new trades today, set at 11:42 by the loss limit".
-//   choose   two choices: no new trades today / close everything now
+//   choose   three choices: no new trades today / pause until I turn it on / close everything now
 //   confirm  what will be closed: strategy, legs, P&L. Nothing is sent before the second press.
 //   result   strategy by strategy, live while it runs; the backend keeps it for the rest of the day
 //   allow    lifting "no new trades today"
+// ── UI_ONE_LOOK_20261225 ── (TD-360, finding 20) the second choice is the Trading switch (it was a button of its own on
+// Connections, and neither place spoke of the other); Connections shows this same button (place="row").
 // LIVE only; the rules live in backend app/risk/account_guard.py. The dialog can be closed at any
 // time: the backend finishes on its own, and the line on the Dashboard opens the result again.
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { allowNewTrades, closeEverything, getGuardOpen, getGuardStatus, guardError, stopNewTrades } from "../api";
 import { stratName } from "../strategies/displayNames";
 import { colors, alpha } from "../tokens";
 import { fmtInr } from "./fleet/fleetFormat";
+import { useTradingSwitch } from "../hooks/useTradingSwitch";   // ── UI_ONE_LOOK_20261225 ──
 
 const IDLE_MS = 5000;
 const BUSY_MS = 1000;
@@ -74,14 +77,16 @@ const NOT_LIVE = "Not in LIVE mode, so this does not close it. Set it to LIVE fi
 
 const pnlColor = (v) => (v == null || v === 0 ? colors.text.secondary : v > 0 ? colors.profit : colors.loss);
 
-export default function StopTrading({ isAdminUi, short = false }) {   // short: a phone's first header line has room for "Stop" only
-  const [st, setSt] = useGuardStatus();
+export default function StopTrading({ isAdminUi, short = false, place = "header", big = false, before = null }) {   // short: a phone's first header line has room for "Stop" only
+  const { on: tradingOn, setOn } = useTradingSwitch();   // ── UI_ONE_LOOK_20261225 ──
+  const [read, setSt] = useGuardStatus();
   const [stage, setStage] = useState(null);         // null | choose | confirm | result | allow
   const [list, setList] = useState(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
 
-  if (!st) return null;                             // an older or starting backend: nothing to press
+  if (!read && place !== "row") return null;        // an older or starting backend: nothing to press (Connections still pauses)
+  const st = read || {};
   const job = st.job;
   const nameOf = (id) => stratName(id, isAdminUi);
   const open = (next) => { setError(""); setStage(next); };
@@ -94,6 +99,12 @@ export default function StopTrading({ isAdminUi, short = false }) {   // short: 
     } catch (e) {
       setError((call === closeEverything && e?.controlRefused ? "Nothing was closed. " : "") + guardError(e));
     }
+    setSending(false);
+  };
+  const turn = async (v) => {   // ── UI_ONE_LOOK_20261225 ── the Trading switch: stays as it is set until someone changes it
+    setSending(true);
+    setError("");
+    try { await setOn(v); setStage(null); } catch (e) { setError(`${v ? "Trading was not turned on" : "Trading was not paused"}. ${guardError(e)}`); }
     setSending(false);
   };
   const toConfirm = async () => {
@@ -122,13 +133,18 @@ export default function StopTrading({ isAdminUi, short = false }) {   // short: 
     : cut ? `${run}. Its strategies are closed by now`
     : `Everything was closed at ${job.at}`;
 
+  const Row1 = place === "row" ? "span" : Fragment;   // ── UI_ONE_LOOK_20261225 ── Connections: one group of buttons at the right of its row
   return (
     <>
+      <Row1 {...(place === "row" ? { style: { display: "flex", flexWrap: "wrap", gap: 8, marginLeft: "auto" } } : null)}>
+      {before}
       <button type="button" data-testid="stop-trading" aria-label="Stop trading" aria-haspopup="dialog" onClick={() => open(st.closing ? "result" : "choose")}
         style={{ font: "inherit", fontSize: 12, fontWeight: 600, lineHeight: "16px", padding: short ? "4px 10px" : "4px 12px", margin: "-5px 0", borderRadius: 999, cursor: "pointer",
-          color: colors.loss, background: "transparent", border: `1px solid ${colors.loss}` }}>
+          color: colors.loss, background: "transparent", border: `1px solid ${colors.loss}`,
+          ...(place === "row" ? { fontSize: 13, lineHeight: "18px", padding: "0 14px", minHeight: big ? 44 : 34, margin: 0, borderRadius: 8 } : null) }}>
         {short ? "Stop" : "Stop trading"}
       </button>
+      </Row1>
       {st.stopped || jobLine ? (
         <div data-testid="stop-state" role="status" style={{ flex: "1 1 100%", order: 9 /* under the header line, whatever stands in it */, display: "flex", flexWrap: "wrap", gap: "2px 16px", fontSize: 13, lineHeight: "20px", color: colors.text.primary }}>
           {st.stopped ? <span>{st.text}. <button type="button" style={link} onClick={() => open("allow")}>Allow again</button></span> : null}
@@ -150,14 +166,19 @@ export default function StopTrading({ isAdminUi, short = false }) {   // short: 
 
             {stage === "choose" ? (
               <>
-                <p style={line}>For LIVE trades only. PAPER trading goes on.</p>
-                <Choice title="No new trades today" text="Open trades keep their stops and exits. Ends by itself at the start of the next trading day.">
+                <Choice title="No new trades today" text="No new LIVE trades. Open trades keep their stops and exits. Ends by itself at the start of the next trading day. PAPER trading goes on.">
                   {st.stopped
                     ? <span style={{ fontSize: 13, color: colors.text.muted }}>Already on: {st.text.replace("No new trades today, ", "")}.</span>
-                    : <button type="button" autoFocus disabled={sending} style={quietBtn} onClick={() => send(stopNewTrades, null)}>No new trades today</button>}
+                    : <button type="button" autoFocus disabled={sending || !read} style={quietBtn} onClick={() => send(stopNewTrades, null)}>No new trades today</button>}
+                </Choice>
+                {/* ── UI_ONE_LOOK_20261225 ── (finding 20) */}
+                <Choice title="Pause until I turn it on" text="No new LIVE trades, today or later, until you turn trading on again. Open trades keep their stops and exits. Some strategies pause their PAPER trades too.">
+                  {tradingOn === false
+                    ? <span style={{ fontSize: 13, color: colors.text.muted }}>Trading is paused. <button type="button" disabled={sending} style={link} onClick={() => turn(true)}>Turn it on</button></span>
+                    : <button type="button" disabled={sending || tradingOn === null} style={quietBtn} onClick={() => turn(false)}>Pause trading</button>}
                 </Choice>
                 <Choice title="Close everything now" text="Exits every open LIVE position and takes no new trades today. Each strategy is switched to PAPER once it is flat.">
-                  <button type="button" disabled={sending} style={redLine} onClick={toConfirm}>Close everything…</button>
+                  <button type="button" disabled={sending || !read} style={redLine} onClick={toConfirm}>Close everything…</button>
                 </Choice>
               </>
             ) : null}

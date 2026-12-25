@@ -36,6 +36,8 @@ import FleetChart from "../components/fleet/FleetChart";
 import FleetBlotter from "../components/fleet/FleetBlotter";
 import TodayStrip from "../components/fleet/TodayStrip";   // ── FLEET_TODAY_STRIP_20261015 ──
 import { useBrokerCheck, BrokerBadge, BrokerIssues } from "../components/fleet/SystemChecks";   // ── SYSTEM_CHECKS_UI_20261029 ── ── CHECKS_LAYOUT_20261029 ── badge + on-demand card
+import OffNotices from "../components/OffNotices";   // ── UI_SAY_IT_20261225 ── (TD-356)
+import { fmtTime } from "../components/kit/format";   // ── UI_SAY_IT_20261225 ──
 import StopTrading from "../components/StopTrading";   // ── ACCOUNT_GUARD_20261224 ── (TD-339)
 import { useFleetToday } from "../components/fleet/useFleetToday";
 import { useStrategyVisibility } from "../hooks/useStrategyVisibility";
@@ -43,7 +45,7 @@ import { SPACE, COLOR, TYPE, CARD, CARD_COMPACT } from "../components/fleet/dash
 import { nowMinIst, bookLabel } from "../components/fleet/fleetFormat";
 import { stratName } from "../strategies/displayNames";
 import { colors, spacing, typography } from "../tokens";
-import { MARKET_START_MIN, CAS_START_MIN, FNO_END_MIN } from "../marketSession";
+import { MARKET_START_MIN, CAS_START_MIN, FNO_END_MIN, isHoliday } from "../marketSession";
 
 const FOCUS_STORAGE_KEY = "scalp.strategyHost.focusId";   // shared with StrategyHost (PERSIST_FOCUS)
 const CHART_OPEN_KEY = "scalp.dashboard.fleetChartOpen";   // ── FLEET_CHART_COLLAPSE_20260925 ── "0" = collapsed; absent = open
@@ -53,6 +55,7 @@ const MON_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep"
 function sessionLabel(nowMin) {
   const dow = new Date().getDay();
   if (dow === 0 || dow === 6) return { label: "Weekend", color: colors.text.muted };
+  if (isHoliday()) return { label: "Market holiday", color: colors.text.muted };   // ── UI_SAY_IT_20261225 ──
   if (nowMin < MARKET_START_MIN) return { label: "Pre-market", color: colors.warning };
   if (nowMin < CAS_START_MIN) return { label: "Market open", color: colors.success };
   if (nowMin < FNO_END_MIN) return { label: "Closing auction", color: colors.warning };
@@ -155,7 +158,7 @@ export default function ModernDashboard() {
             <BrokerBadge {...broker} />   {/* ── CHECKS_LAYOUT_20261029 ── */}
             <StopTrading isAdminUi={isAdminUi} />   {/* ── ACCOUNT_GUARD_20261224 ── */}
             <span title={error ? String(error) : "fleet feed"} style={{ marginLeft: "auto", ...TYPE.meta, color: feedStale || trouble ? COLOR.down : COLOR.muted }}>
-              {!loaded ? "loading" : feedStale ? (error ? "error" : `stale ${feedAge}s`) : trouble || "live"}
+              {!loaded ? "loading" : feedStale ? (!data ? "" : error ? `not updated since ${fmtTime(ts)}` : `stale ${feedAge}s`) : trouble || "live"}
             </span>
           </div>
           <div className="md-idx" style={{ display: "flex", gap: spacing.sm, overflowX: "auto", paddingBottom: 2 }}>
@@ -175,14 +178,15 @@ export default function ModernDashboard() {
           <MarketBadge name="NIFTY" data={indices?.NIFTY} />
           <MarketBadge name="BANKNIFTY" data={indices?.BANKNIFTY} />
           <span title={error ? String(error) : "fleet feed"} style={{ ...TYPE.meta, color: feedStale || trouble ? COLOR.down : COLOR.muted }}>
-            {!loaded ? "loading feed" : feedStale ? (error ? "feed error, showing last good data" : `feed stale ${feedAge}s`) : trouble || "books live"}
+            {!loaded ? "loading feed" : feedStale ? (!data ? "" : error ? `not updated since ${fmtTime(ts)}` : `feed stale ${feedAge}s`) : trouble || "books live"}
           </span>
         </div>
       </div>)}
 
+      <OffNotices fleet={data} compact={isMobile} />   {/* ── UI_SAY_IT_20261225 ── (TD-356) trading paused, a broker signed out */}
       {error && !data && (
         <div style={{ padding: SPACE.lg, borderRadius: 8, border: `1px solid ${COLOR.down}`, color: COLOR.down, ...TYPE.body }}>
-          Fleet feed unavailable ({String(error)}). The backend may still be starting; Settings → App Settings → Dashboard layout switches to Legacy.
+          Today's trades cannot be read right now. Scalp tries again every five seconds.
         </div>
       )}
 
@@ -205,7 +209,7 @@ export default function ModernDashboard() {
       <div ref={hostRef} style={{ scrollMarginTop: 12, minWidth: 0, overflowX: isMobile ? "auto" : undefined }}>
         {/* ── FLEET_TODAY_STRIP_20261015 ── the row's own numbers + what the panel below measures */}
         <TodayStrip rows={rows.filter((r) => r.id === shownFocus)} name={stratName(shownFocus, isAdminUi, META[shownFocus]?.name)} compact={isMobile} />
-        <StrategyHost ltpMap={ltpMap} focus={shownFocus} onFocus={pick} rail={false} recent="collapsed" />
+        <StrategyHost ltpMap={ltpMap} focus={shownFocus} onFocus={pick} rail={false} recent="collapsed" rows={data?.strategies ?? null} />
       </div>
 
       {/* ── DASH_TIDY_20261126 ── the Debug tools live on Settings (admin) now */}

@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   getZerodhaStatus,
-  getZerodhaLoginUrl,
   saveZerodhaCredentials,
-  getGlobalConfig,
-  setGlobalTradeSwitch,
+  guardError,
   getTelegramConfig,
   saveTelegramConfig,
   testTelegramConnection,
@@ -15,7 +13,7 @@ import {
 import RelayPanel from "../components/RelayPanel";
 import { colors, alpha } from "../tokens";   // ── THEME_PHASE2A_20260831 ── replaces the local palette
 import { useEntitlements } from "../hooks/useEntitlements";
-import { stratName } from "../strategies/displayNames";   // ── UI_MASK ──
+import { stratColor, stratName } from "../strategies/displayNames";   // ── UI_MASK ──
 import { getApiBase } from "../api/base";
 import AngelAccountCard from "../components/AngelAccountCard"; // ACC2
 import BackupCard from "../components/BackupCard";   // ── BACKUPS_20261224 ── (TD-344)
@@ -23,6 +21,16 @@ import RestartAppButton from "../components/RestartAppButton";   // ── APP_R
 import RemoteSupportSwitch from "../components/RemoteSupportSwitch";   // ── SUPPORT_DOOR_20261214 ──
 import WifiControlSwitch from "../components/WifiControlSwitch";       // ── LOCAL_API_GUARD_20261224 ──
 import SettingsLoadFailed from "../components/SettingsLoadFailed";   // ── AUDIT_FIXES_20261224 ── (DEF-256)
+// ── UI_SAY_IT_20261225 ── (TD-356) the answers of this page were browser pop-ups, which the Mac app never shows: "saved" and "failed" were both silence
+import { useToast } from "../components/ToastNotifications";
+import { useTradingSwitch } from "../hooks/useTradingSwitch";
+import { openZerodhaLogin, prepareZerodhaLogin } from "../components/kit/brokerLogin";
+import { fmtWhen } from "../components/kit/format";
+// ── UI_ONE_LOOK_20261225 ── (TD-360, findings 20 and 23) one row per connection: name, state, one button; stopping goes through the Dashboard's one dialog
+import { Button } from "../components/kit/ui";
+import ConnRow, { ConnButtons, ConnField, ConnGroup, ConnHint } from "../components/ConnRow";
+import StopTrading from "../components/StopTrading";
+import { useIsMobile } from "../hooks/useIsMobile";
 
 /* ─────────────────────────────────────────────
    Tokens (matching Settings page)
@@ -37,48 +45,12 @@ const label = {
   textTransform: "uppercase", color: colors.text.muted,
 };
 
-/* Per-strategy accent colors (consistent with the rest of the app). */
-const STRATEGY_ACCENT = {
-  SCALP_V1: "#f59e0b",
-  SCALP_V3: "#ec4899",
-  SCALP_V5: "#06b6d4",
-  IC_V1:    "#14b8a6",   // ── IC_SPLIT ──
-  IC_V2:    "#6366f1",   // ── IC_SPLIT ── was "IC_V1"
-  IC_V4:    "#0ea5e9",   // ── IC4_ICEFIELD_20261211 ──
-  BB_V1:    "#3b82f6",
-  BB_V2:    "#3b82f6",
-  HA_V1:    "#14b8a6",
-  TMA_V1:    "#8b5cf6",   // ── TMA_V1 ──
-  TMA_V2:    "#c084fc",   // ── TMA_V2 ──
-  VET_V1:    "#34d399",   // ── VET_V1 ──
-  ORB_V1:    "#f59e0b",   // ── ORB_V1 ──
-  EMC_V1:    "#e11d48",   // ── EMC_V1_LIVE_20261011 ──
-  BRK_V1:    "#f59e0b",   // ── BRK_V1 ──
-  TSG_V1:    "#d946ef",   // ── TSG_V1 ──
-  TSG_V2:    "#a855f7",   // ── TSG_V2_20261216 ──
-};
-
 /* Strategy options for the MULTI-SELECT filter (exact strategy-id values).
    Fixed app order: SCALP_V1..V5, BB_V1, BB_V2, HA_V1. */
-const STRATEGY_OPTIONS = [
-  { value: "SCALP_V1", title: "Scalp V1" },
-  { value: "SCALP_V3", title: "Scalp V3" },
-  { value: "SCALP_V5", title: "Scalp V5" },
-  { value: "IC_V1",    title: "IC V1" },
-  { value: "IC_V2",    title: "IC V2" },
-  { value: "IC_V4",    title: "IC V4" },   // ── IC4_ICEFIELD_20261211 ──
-  { value: "BB_V1",    title: "BB V1" },
-  { value: "BB_V2",    title: "BB V2" },
-  { value: "HA_V1",    title: "Heikin Ashi" },
-  { value: "TMA_V1",    title: "TMA V1" },   // ── TMA_V1 ──
-  { value: "TMA_V2",    title: "TMA V2" },   // ── TMA_V2 ──
-  { value: "VET_V1",    title: "VET V1" },   // ── VET_V1 ──
-  { value: "ORB_V1",    title: "ORB V1" },   // ── ORB_V1 ──
-  { value: "EMC_V1",    title: "EMC V1" },   // ── EMC_V1_LIVE_20261011 ──
-  { value: "BRK_V1",    title: "BRK V1" },   // ── BRK_V1 ──
-  { value: "TSG_V1",    title: "TSG V1" },   // ── TSG_V1 ──
-  { value: "TSG_V2",    title: "TSG V2" },   // ── TSG_V2_20261216 ──
-];
+const STRATEGY_OPTIONS = [   // ── UI_ONE_LOOK_20261225 ── the names come from displayNames.js
+  "SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "BB_V1", "BB_V2", "HA_V1",
+  "TMA_V1", "TMA_V2", "VET_V1", "ORB_V1", "EMC_V1", "BRK_V1", "TSG_V1", "TSG_V2",
+].map((value) => ({ value, title: stratName(value, true) }));
 
 /* The FOUR collapsed notification types. */
 const NOTIFICATION_TYPES = [
@@ -119,31 +91,6 @@ function emptyChannel(idx) {
 }
 
 /* ─────────────────────────────────────────────
-   Layout helpers
-───────────────────────────────────────────── */
-
-function getPanelStyle(isPrimary, isMobile) {
-  if (isMobile) {
-    return {
-      overflow:   "hidden",
-      transition: "flex 0.28s ease, opacity 0.2s ease",
-      width:      "100%",
-      flex:       isPrimary ? "1 1 auto" : "0 0 auto",
-      cursor:     isPrimary ? "default" : "pointer",
-      opacity:    isPrimary ? 1 : 0.9,
-    };
-  }
-  return {
-    overflow:   "hidden",
-    transition: "flex 0.28s ease, opacity 0.22s ease",
-    minWidth:   0,
-    flex:       isPrimary ? "1 1 65%" : "0 0 180px",
-    cursor:     isPrimary ? "default" : "pointer",
-    opacity:    isPrimary ? 1 : 0.85,
-  };
-}
-
-/* ─────────────────────────────────────────────
    Components
 ───────────────────────────────────────────── */
 
@@ -166,66 +113,11 @@ function Input({ type = "text", value, onChange, placeholder, disabled, style })
   );
 }
 
-function Button({ onClick, children, variant = "primary", disabled, style }) {
-  const variants = {
-    primary:   { bg: colors.primary, hover: colors.primaryHover, color: colors.text.primary },
-    success:   { bg: colors.success, hover: "#059669", color: colors.text.primary },
-    danger:    { bg: colors.danger, hover: "#dc2626", color: colors.text.primary },
-    secondary: { bg: colors.bg.tertiary, hover: colors.border.light, color: colors.text.secondary }
-  };
-  const v = variants[variant] || variants.primary;
-  return (
-    <button
-      onClick={onClick} disabled={disabled}
-      style={{
-        padding: "8px 16px", borderRadius: 6, border: "none",
-        background: disabled ? colors.bg.tertiary : v.bg,
-        color: disabled ? colors.text.muted : v.color,
-        fontSize: 13, fontWeight: 600, cursor: disabled ? "not-allowed" : "pointer",
-        transition: "all 0.2s ease",
-        ...style,
-      }}
-      onMouseEnter={(e) => !disabled && (e.target.style.background = v.hover)}
-      onMouseLeave={(e) => !disabled && (e.target.style.background = v.bg)}
-    >
-      {children}
-    </button>
-  );
-}
-
 function Checkbox({ checked, onChange, label: labelText, description }) {
   return (
     <label style={{ display: "flex", alignItems: "flex-start", gap: spacing.sm, cursor: "pointer", userSelect: "none" }}>
       <input
         type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)}
-        style={{ marginTop: 2, width: 16, height: 16, cursor: "pointer", accentColor: colors.primary }}
-      />
-      <div style={{ flex: 1 }}>
-        <div style={{ fontSize: 13, color: colors.text.secondary, fontWeight: checked ? 600 : 400 }}>
-          {labelText}
-        </div>
-        {description && (
-          <div style={{ fontSize: 11, color: colors.text.muted, marginTop: 2 }}>
-            {description}
-          </div>
-        )}
-      </div>
-    </label>
-  );
-}
-
-function RadioButton({ checked, onChange, label: labelText, description }) {
-  return (
-    <label style={{
-      display: "flex", alignItems: "flex-start", gap: spacing.sm,
-      cursor: "pointer", userSelect: "none",
-      padding: spacing.sm, borderRadius: 6,
-      background: checked ? colors.bg.tertiary : "transparent",
-      border: `1px solid ${checked ? alpha(colors.primary, 25) : "transparent"}`,
-      transition: "all 0.2s ease"
-    }}>
-      <input
-        type="radio" checked={checked} onChange={() => onChange()}
         style={{ marginTop: 2, width: 16, height: 16, cursor: "pointer", accentColor: colors.primary }}
       />
       <div style={{ flex: 1 }}>
@@ -251,11 +143,11 @@ function StrategyChip({ value, title, accent, selected, onToggle }) {
       style={{
         display: "inline-flex", alignItems: "center", gap: 7,
         padding: "7px 12px", borderRadius: 8,
-        borderTop: `1px solid ${selected ? `${accent}66` : colors.border.medium}`,
-        borderRight: `1px solid ${selected ? `${accent}66` : colors.border.medium}`,
-        borderBottom: `1px solid ${selected ? `${accent}66` : colors.border.medium}`,
+        borderTop: `1px solid ${selected ? `${alpha(accent, 40)}` : colors.border.medium}`,
+        borderRight: `1px solid ${selected ? `${alpha(accent, 40)}` : colors.border.medium}`,
+        borderBottom: `1px solid ${selected ? `${alpha(accent, 40)}` : colors.border.medium}`,
         borderLeft: `3px solid ${accent}`,
-        background: selected ? `${accent}1f` : colors.bg.input,
+        background: selected ? `${alpha(accent, 12)}` : colors.bg.input,
         color: selected ? colors.text.primary : colors.text.muted,
         fontSize: 12, fontWeight: 600, cursor: "pointer",
         transition: "background 0.15s, border-color 0.15s, color 0.15s",
@@ -273,27 +165,6 @@ function StrategyChip({ value, title, accent, selected, onToggle }) {
       </span>
       {title}
     </button>
-  );
-}
-
-function StatusBadge({ type, text, icon }) {
-  const styles = {
-    success: { bg: colors.successBg, color: colors.success },
-    warning: { bg: colors.warningBg, color: colors.warning },
-    danger:  { bg: colors.dangerBg, color: colors.danger }
-  };
-  const style = styles[type] || styles.success;
-  return (
-    <div style={{
-      display: "inline-flex", alignItems: "center", gap: spacing.sm,
-      padding: "6px 12px", borderRadius: 6,
-      background: style.bg, color: style.color,
-      border: `1px solid ${style.color}40`,
-      fontSize: 13, fontWeight: 600
-    }}>
-      {icon && <span style={{ fontSize: 14 }}>{icon}</span>}
-      {text}
-    </div>
   );
 }
 
@@ -315,78 +186,6 @@ function Toggle({ checked, onChange, accent }) {
         transition: "left 0.18s",
       }} />
     </button>
-  );
-}
-
-/* ─────────────────────────────────────────────
-   Panel Component (credentials side — unchanged)
-───────────────────────────────────────────── */
-
-function Panel({ name, isPrimary, onBecomePrimary, children, isMobile }) {
-  return (
-    <div
-      onClick={!isPrimary ? onBecomePrimary : undefined}
-      style={{
-        background:   colors.bg.secondary,
-        border:       `1px solid ${isPrimary ? colors.border.light : colors.border.medium}`,
-        borderRadius: 10,
-        overflow:     "hidden",
-        boxShadow:    isPrimary ? "0 4px 12px var(--c-shadow)" : "0 2px 6px var(--c-shadow)",
-        height:       "100%",
-        display:      "flex",
-        flexDirection: "column",
-        transition:   "border-color 0.25s ease, box-shadow 0.25s ease",
-        cursor:       isPrimary ? "default" : "pointer",
-      }}
-    >
-      <div style={{
-        padding:        `${spacing.md}px ${spacing.lg}px`,
-        background:     colors.bg.tertiary,
-        borderBottom:   `1px solid ${colors.border.medium}`,
-        display:        "flex", alignItems: "center", justifyContent: "space-between",
-        flexShrink:     0, gap: spacing.md, userSelect: "none",
-      }}>
-        <div style={{ display: "flex", alignItems: "center", gap: spacing.md, minWidth: 0, overflow: "hidden" }}>
-          {!isPrimary && <span style={{ fontSize: 10, color: colors.text.muted, flexShrink: 0 }}>↗</span>}
-          {/* ── THEME_PHASE2B_20260831 ── collapsed: ellipsise instead of clipping mid-word
-              ("Notification Cl"); the vertical label below carries the name. */}
-          <span title={name} style={{ fontSize: 15, fontWeight: 600, color: colors.text.primary,
-            flexShrink: isPrimary ? 0 : 1, minWidth: 0, overflow: "hidden",
-            textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{name}</span>
-        </div>
-      </div>
-
-      <div onClick={(e) => isPrimary && e.stopPropagation()} style={{ flex: 1, overflow: "auto" }}>
-        {isPrimary ? (
-          <div style={{ padding: spacing.lg }}>{children}</div>
-        ) : (
-          isMobile ? (
-            <div style={{
-              display: "flex", alignItems: "center", justifyContent: "center", gap: spacing.sm,
-              padding: `${spacing.sm}px ${spacing.lg}px`, fontSize: 12, fontWeight: 500,
-              color: colors.text.muted, letterSpacing: "0.5px", textTransform: "uppercase",
-            }}>
-              <span style={{ fontSize: 10 }}>↕</span>
-              {name}
-              <span style={{ fontSize: 10, marginLeft: 4, color: colors.primary }}>tap to expand</span>
-            </div>
-          ) : (
-            <div style={{
-              /* ── THEME_PHASE2B_20260831 ── anchored to the TOP: the panel is often taller
-                 than the viewport, so a centred label sat below the fold and
-                 showed up half-cut above the status bar. */
-              writingMode: "vertical-rl", textAlign: "left", display: "flex",
-              alignItems: "center", justifyContent: "flex-start",
-              fontSize: 12, fontWeight: 500, color: colors.text.muted,
-              letterSpacing: "1px", textTransform: "uppercase",
-              padding: `${spacing.xl}px ${spacing.md}px`,
-            }}>
-              {name}
-            </div>
-          )
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -622,7 +421,7 @@ function ChannelCard({ channel, index, allowedStrategies, onChange }) {
               key={o.value}
               value={o.value}
               title={stratName(o.value, chipAdmin, o.title)}   /* ── UI_MASK ── */
-              accent={STRATEGY_ACCENT[o.value] || colors.primary}
+              accent={stratColor(o.value)}
               selected={!allSelected && (channel.strategy_filter || []).includes(o.value)}
               onToggle={() => channel.enabled && toggleStrategy(o.value)}
             />
@@ -741,13 +540,15 @@ function ChannelCard({ channel, index, allowedStrategies, onChange }) {
 
 export default function Connections() {
   const { allowsStrategy, isAdminUi } = useEntitlements();
+  const toast = useToast();   // ── UI_SAY_IT_20261225 ──
+  const failed = (what, e) => { if (!e?.controlRefused) toast.error(what, guardError(e), { duration: 0 }); };   // stays until it is closed; a device that may only look gets its own pop-up (utils/controlRefused.js)
+  const { on: tradingOn, setOn } = useTradingSwitch();   // ── UI_SAY_IT_20261225 ── the same reading as the header and the Dashboard
 
   const [loading, setLoading] = useState(true);
-  const [primaryPanel, setPrimaryPanel] = useState("services");
+  const [open, setOpen] = useState(null);   // ── UI_ONE_LOOK_20261225 ── which row is open: "dhan" | "channels" (the keys rows have their own state)
 
   // Zerodha state
   const [status, setStatus] = useState(null);
-  const [globalConfig, setGlobalConfig] = useState(null);
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
   const [editingZerodha, setEditingZerodha] = useState(false);
@@ -772,19 +573,7 @@ export default function Connections() {
   const [botInfo, setBotInfo] = useState(null);   // ── TG_CHAT_NAMES_20261111 ──
   const [saving, setSaving] = useState(false);
 
-  // Mobile detection
-  const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
-  useEffect(() => {
-    const handler = () => setIsMobile(window.innerWidth < 768);
-    window.addEventListener("resize", handler);
-    return () => window.removeEventListener("resize", handler);
-  }, []);
-
-  useEffect(() => {
-    if (!isAdminUi && primaryPanel === "notifications") {
-      setPrimaryPanel("services");
-    }
-  }, [isAdminUi, primaryPanel]);
+  const isMobile = useIsMobile();
 
   useEffect(() => {
     // ── ACC2_FIX_FOCUS_WIPE ── window-focus refresh must be SILENT.
@@ -808,9 +597,7 @@ export default function Connections() {
     // survives. Initial load keeps the spinner exactly as before.
     if (!silent) setLoading(true);
     try {
-      const [st, global] = await Promise.all([getZerodhaStatus(), getGlobalConfig()]);
-      setStatus(st);
-      setGlobalConfig(global);
+      setStatus(await getZerodhaStatus());
       // Dhan status (backtest-scoped, admin-gated). Non-fatal if unavailable.
       try {
         const ds = await fetch(`${getApiBase()}/api/backtest/dhan/status`).then(r => r.ok ? r.json() : null);
@@ -869,11 +656,12 @@ export default function Connections() {
 
   async function handleSaveZerodhaCredentials() {
     if (!apiKey || !apiSecret) {
-      alert("API Key and API Secret are required");
+      toast.warning("Not saved yet", "Fill in both the API key and the API secret.");
       return;
     }
-    await saveZerodhaCredentials(apiKey, apiSecret);
-    alert("Credentials saved. Please login to Zerodha.");
+    try { await saveZerodhaCredentials(apiKey, apiSecret); }
+    catch (e) { failed("The Zerodha keys were not saved", e); return; }
+    toast.success("Zerodha keys saved", "Now log in to Zerodha.");
     setApiSecret("");
     setEditingZerodha(false);
     setStatus(null);
@@ -882,7 +670,7 @@ export default function Connections() {
 
   async function handleSaveDhanCreds() {
     if (!dhanClientId || !dhanToken) {
-      alert("Dhan Client ID and Access Token are required");
+      toast.warning("Not saved yet", "Fill in both the Dhan client ID and the access token.");
       return;
     }
     setDhanSaving(true);
@@ -896,9 +684,9 @@ export default function Connections() {
       setDhanCredsSet(true);
       setDhanSavedClientId(dhanClientId.trim());
       setDhanToken("");   // don't keep the token in component state
-      alert("✅ Dhan credentials saved (data backfill only).");
+      toast.success("Dhan keys saved", "They are used only to fetch past prices.");
     } catch (e) {
-      alert("❌ Failed to save Dhan credentials: " + (e.message || e));
+      failed("The Dhan keys were not saved", e);
     } finally {
       setDhanSaving(false);
     }
@@ -910,42 +698,43 @@ export default function Connections() {
 
   async function saveBotToken() {
     if (!botToken) {
-      alert("Bot Token is required");
+      toast.warning("Not saved yet", "Fill in the bot token.");
       return;
     }
     try {
       await saveTelegramConfig(buildConfigPayload());
       setTelegramConfigured(true);
       setEditingToken(false);
-      alert("✅ Telegram bot token saved!");
+      toast.success("Telegram bot saved");
     } catch (e) {
-      alert("❌ Failed to save: " + e.message);
+      failed("The Telegram bot was not saved", e);
     }
   }
 
+  const askLogin = !!status && status.configured !== false && !status.connected;
+  useEffect(() => { if (askLogin) prepareZerodhaLogin(); }, [askLogin]);   // a phone's browser opens the page only inside the tap itself
   async function login() {
-    const res = await getZerodhaLoginUrl();
-    const login_url = res?.login_url;
-    if (!login_url) { alert("Login URL not received from backend"); return; }
-    if (window.__TAURI__?.shell?.open) await window.__TAURI__.shell.open(login_url);
-    else window.open(login_url, "_blank");
+    const wrong = await openZerodhaLogin();
+    if (wrong) toast.error("Zerodha login", wrong, { duration: 0 });
   }
 
-  async function enable()  { await setGlobalTradeSwitch(true);  await refresh(); }
-  async function disable() { await setGlobalTradeSwitch(false); await refresh(); }
+  async function switchTrading(v) {
+    try { await setOn(v); }
+    catch (e) { failed(v ? "Trading was not turned on" : "Trading was not paused", e); }
+  }
 
   async function testConnection() {
     if (!botToken || !testChatId) {
-      alert("Enter the Bot Token and a Chat ID to test");
+      toast.warning("Nothing sent yet", "Fill in the bot token and a chat ID.");
       return;
     }
     setTesting(true);
     try {
       const result = await testTelegramConnection(botToken, testChatId);
-      if (result.success) alert("✅ Test message sent! Check that Telegram chat.");
-      else alert("❌ Failed to send test message. Check the token and chat ID.");
+      if (result.success) toast.success("Test message sent", "Look in that Telegram chat.");
+      else toast.error("The test message was not sent", "Check the token and the chat ID.", { duration: 0 });
     } catch (e) {
-      alert("❌ Connection failed: " + e.message);
+      failed("The test message was not sent", e);
     } finally {
       setTesting(false);
     }
@@ -955,9 +744,9 @@ export default function Connections() {
     setSaving(true);
     try {
       await saveTelegramConfig(buildConfigPayload());
-      alert("✅ Channel settings saved!");
+      toast.success("Channels saved");
     } catch (e) {
-      alert("❌ Failed to save: " + e.message);
+      failed("The channels were not saved", e);
     } finally {
       setSaving(false);
     }
@@ -979,353 +768,110 @@ export default function Connections() {
     setChannels((prev) => prev.map((c, i) => (i === idx ? next : c)));
   }
 
-  if (loading) {
-    return (
-      <div style={{ padding: spacing.xxl, background: colors.bg.page, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", color: colors.text.primary }}>   {/* ── THEME_KOLAM_P2_20260906 ── */}
-        Loading...
-      </div>
-    );
-  }
-
   const zerodhaConfigured = status?.configured || false;
   const zerodhaConnected = status?.connected || false;
   const loginAt = status?.login_at;
-  const sessionExpired = status?.session_expired || false;
-  const tradingEnabled = globalConfig?.trade_on === true;
-
-  const servicesIsPrimary = isAdminUi ? primaryPanel === "services" : true;
+  const zerodha = !status ? ["off", loading ? "Reading…" : "Not known yet"] : !zerodhaConfigured ? ["you", "Not set up"] : zerodhaConnected ? ["on", "Signed in"] : ["you", "Signed out"];
+  const zerodhaForm = !!status && (!zerodhaConfigured || editingZerodha);
+  const telegramForm = !telegramNote && telegramLoad === "ok" && (editingToken || open === "telegram");
+  const activeChannels = channels.filter((c) => c.enabled).length;
 
   return (
-    <div style={{ padding: isMobile ? spacing.md : spacing.xxl, background: colors.bg.page, color: colors.text.primary, minHeight: "100vh" }}>   {/* ── THEME_KOLAM_P2_20260906 ── */}
-      <div style={{ marginBottom: spacing.xl }}>
-        <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, lineHeight: 1.2 }}>Connections</h1>
-        <p style={{ margin: 0, marginTop: spacing.xs, fontSize: 13, color: colors.text.secondary }}>
-          Manage external service integrations
-          {" · "}<a href="#/setup" style={{ color: colors.primary }}>Setup guide</a>   {/* ── SETUP_SCREEN_20261215 ── */}
-        </p>
-      </div>
-
-      <div style={{
-        display: "flex", flexDirection: isMobile ? "column" : "row",
-        gap: spacing.lg, minHeight: isMobile ? "auto" : "500px",
-      }}>
-
-        {/* ═══════════════════════════════════════════════════════════
-            PANEL 1: SERVICE CREDENTIALS
-        ═══════════════════════════════════════════════════════════ */}
-        <div style={getPanelStyle(servicesIsPrimary, isMobile)}>
-          <Panel
-            name="🔗 Service Credentials"
-            isPrimary={servicesIsPrimary}
-            onBecomePrimary={() => setPrimaryPanel("services")}
-            isMobile={isMobile}
-          >
-            {/* ZERODHA SECTION */}
-            <div style={{
-              marginBottom: spacing.xxl, padding: spacing.lg, background: colors.bg.input,
-              border: `1px solid ${colors.border.medium}`, borderRadius: 8
-            }}>
-              <div style={{
-                ...label, marginBottom: spacing.md, paddingBottom: spacing.sm,
-                borderBottom: `1px solid ${colors.border.medium}`,
-                display: "flex", alignItems: "center", gap: spacing.sm
-              }}>
-                <span style={{ fontSize: 14 }}>🔗</span>
-                <span>Zerodha Integration</span>
-              </div>
-
-              <div style={{ marginBottom: spacing.lg }}>
-                <div style={{ ...label, fontSize: 9, marginBottom: spacing.sm }}>Status</div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: spacing.sm, marginBottom: spacing.md }}>
-                  {!zerodhaConfigured && <StatusBadge type="warning" text="Not Configured" icon="⚙️" />}
-                  {zerodhaConfigured && !zerodhaConnected && (
-                    <>
-                      {sessionExpired
-                        ? <StatusBadge type="danger" text="Session Expired" icon="⏰" />
-                        : <StatusBadge type="warning" text="Not Connected" icon="🔌" />}
-                    </>
-                  )}
-                  {zerodhaConfigured && zerodhaConnected && (
-                    <>
-                      <StatusBadge type="success" text="Connected" icon="✓" />
-                      <StatusBadge type={tradingEnabled ? "success" : "warning"} text={tradingEnabled ? "Trading Enabled" : "Trading Disabled"} icon={tradingEnabled ? "▶" : "⏸"} />
-                    </>
-                  )}
-                </div>
-                {zerodhaConnected && loginAt && (
-                  <div style={{ padding: spacing.sm, background: colors.bg.input, borderRadius: 6, fontSize: 11, color: colors.text.muted }}>
-                    Last login: {new Date(loginAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'medium' })}
-                  </div>
-                )}
-              </div>
-
-              {!zerodhaConfigured && !editingZerodha && (
-                <div style={{ display: "flex", flexDirection: "column", gap: spacing.md }}>
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 500, color: colors.text.secondary, marginBottom: spacing.xs }}>API Key</div>
-                    <Input placeholder="Enter your Zerodha API Key" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 500, color: colors.text.secondary, marginBottom: spacing.xs }}>API Secret</div>
-                    <Input type="password" placeholder="Enter your Zerodha API Secret" value={apiSecret} onChange={(e) => setApiSecret(e.target.value)} />
-                  </div>
-                  <div style={{ padding: spacing.sm, background: colors.bg.input, borderRadius: 6, fontSize: 11, color: colors.text.muted }}>
-                    ℹ️ Get credentials from Zerodha Kite Connect developer console
-                  </div>
-                  <Button onClick={handleSaveZerodhaCredentials}>Save Credentials</Button>
-                </div>
-              )}
-
-              {zerodhaConfigured && !zerodhaConnected && !editingZerodha && (
-                <div style={{ display: "flex", flexDirection: "column", gap: spacing.md }}>
-                  <p style={{ fontSize: 13, color: colors.text.secondary, margin: 0 }}>
-                    {sessionExpired ? "Session expired. Please login again." : "Login to Zerodha to start trading."}
-                  </p>
-                  <div style={{ display: "flex", gap: spacing.sm }}>
-                    <Button onClick={login} style={{ flex: 1 }}>🔐 Login to Zerodha</Button>
-                    <Button onClick={() => setEditingZerodha(true)} variant="secondary" style={{ flex: 1 }}>Edit Credentials</Button>
-                  </div>
-                  <RestartAppButton block />   {/* ── APP_RESTART_20261028 ── */}
-                  <RemoteSupportSwitch />   {/* ── SUPPORT_DOOR_20261214 ── */}
-                  <WifiControlSwitch />     {/* ── LOCAL_API_GUARD_20261224 ── */}
-                </div>
-              )}
-
-              {editingZerodha && (
-                <div style={{ display: "flex", flexDirection: "column", gap: spacing.md }}>
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 500, color: colors.text.secondary, marginBottom: spacing.xs }}>API Key</div>
-                    <Input placeholder="Enter your Zerodha API Key" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 500, color: colors.text.secondary, marginBottom: spacing.xs }}>API Secret</div>
-                    <Input type="password" placeholder="Enter your Zerodha API Secret" value={apiSecret} onChange={(e) => setApiSecret(e.target.value)} />
-                  </div>
-                  <div style={{ display: "flex", gap: spacing.sm }}>
-                    <Button onClick={handleSaveZerodhaCredentials}>Save Changes</Button>
-                    <Button onClick={() => setEditingZerodha(false)} variant="secondary">Cancel</Button>
-                  </div>
-                </div>
-              )}
-
-              {zerodhaConfigured && zerodhaConnected && !editingZerodha && (
-                <div style={{ display: "flex", flexDirection: "column", gap: spacing.md }}>
-                  <div style={{ padding: spacing.lg, background: colors.bg.input, borderRadius: 6 }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                      <div>
-                        <div style={{ fontSize: 11, color: colors.text.muted, marginBottom: 2 }}>Trading Status</div>
-                        <div style={{ fontSize: 16, fontWeight: 600, color: tradingEnabled ? colors.success : colors.warning }}>
-                          {tradingEnabled ? "ENABLED" : "DISABLED"}
-                        </div>
-                      </div>
-                      <div style={{ display: "flex", gap: spacing.sm, flexWrap: "wrap", justifyContent: "flex-end" }}>   {/* ── APP_RESTART_20261028 ── */}
-                        {tradingEnabled
-                          ? <Button onClick={disable} variant="danger">⏸ Disable</Button>
-                          : <Button onClick={enable} variant="success">▶ Enable</Button>}
-                        <RestartAppButton />
-                      </div>
-                    </div>
-                    {/* ── PAUSE_EXITS_20261224 ── (DEF-243) */}
-                    <div style={{ fontSize: 11, color: colors.text.muted, marginTop: spacing.sm }} data-testid="trading-switch-note">
-                      Disable stops new trades. Open trades keep their stops and still exit.
-                    </div>
-                    <RemoteSupportSwitch />   {/* ── SUPPORT_DOOR_20261214 ── */}
-                    <WifiControlSwitch />     {/* ── LOCAL_API_GUARD_20261224 ── */}
-                  </div>
-                  <Button onClick={() => setEditingZerodha(true)} variant="secondary" style={{ width: "100%" }}>Edit Credentials</Button>
-                </div>
-              )}
-            </div>
-
-            <AngelAccountCard /> {/* ACC2 */}
-
-            {/* RELAY SECTION */}
-            <RelayPanel />
-
-            <BackupCard />   {/* ── BACKUPS_20261224 ── (TD-344) every user; nothing on a VPS */}
-
-            {/* DHAN — data-only, backfill. Admin-gated like the rest of this page. */}
-            {isAdminUi && (
-            <div style={{
-              marginTop: spacing.xxl, marginBottom: spacing.xxl, padding: spacing.lg, background: colors.bg.input,
-              border: `1px solid ${colors.border.medium}`, borderRadius: 8
-            }}>
-              <div style={{
-                ...label, marginBottom: spacing.md, paddingBottom: spacing.sm,
-                borderBottom: `1px solid ${colors.border.medium}`,
-                display: "flex", alignItems: "center", gap: spacing.sm
-              }}>
-                <span style={{ fontSize: 14 }}>📈</span>
-                <span>Dhan (data backfill only)</span>
-              </div>
-
-              <div style={{ marginBottom: spacing.lg }}>
-                <div style={{ ...label, fontSize: 9, marginBottom: spacing.sm }}>Status</div>
-                <StatusBadge
-                  type={dhanCredsSet ? "success" : "warning"}
-                  text={dhanCredsSet ? `Set · Client ${dhanSavedClientId}` : "Not Configured"}
-                  icon={dhanCredsSet ? "✓" : "⚙️"}
-                />
-              </div>
-
-              <div style={{ display: "flex", flexDirection: "column", gap: spacing.md }}>
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 500, color: colors.text.secondary, marginBottom: spacing.xs }}>Client ID</div>
-                  <Input placeholder="Dhan numeric Client ID" value={dhanClientId} onChange={(e) => setDhanClientId(e.target.value)} />
-                </div>
-                <div>
-                  <div style={{ fontSize: 12, fontWeight: 500, color: colors.text.secondary, marginBottom: spacing.xs }}>Access Token (24h)</div>
-                  <Input type="password" placeholder="Paste today's Dhan access token" value={dhanToken} onChange={(e) => setDhanToken(e.target.value)} />
-                </div>
-                <div style={{ padding: spacing.sm, background: colors.bg.input, borderRadius: 6, fontSize: 11, color: colors.text.muted }}>
-                  ℹ️ Used ONLY to backfill historical option candles into the backtest corpus — never for live orders. Dhan tokens expire every 24h; re-paste when needed. Requires the Dhan Data API subscription.
-                </div>
-                <Button onClick={handleSaveDhanCreds} disabled={dhanSaving || !dhanClientId || !dhanToken}>
-                  {dhanSaving ? "Saving…" : "Save Dhan Credentials"}
-                </Button>
-              </div>
-            </div>
-            )}
-
-            {/* TELEGRAM BOT TOKEN — admin-only, shared across both channels */}
-            {isAdminUi && (
-            <div style={{
-              padding: spacing.lg, background: colors.bg.input,
-              border: `1px solid ${colors.border.medium}`, borderRadius: 8
-            }}>
-              <div style={{
-                ...label, marginBottom: spacing.md, paddingBottom: spacing.sm,
-                borderBottom: `1px solid ${colors.border.medium}`,
-                display: "flex", alignItems: "center", gap: spacing.sm
-              }}>
-                <span style={{ fontSize: 14 }}>📱</span>
-                <span>Telegram Bot</span>
-              </div>
-
-              {/* ── AUDIT_FIXES_20261224 BEGIN ── (DEF-256) */}
-              {telegramLoad === "failed" ? <SettingsLoadFailed onRetry={loadTelegramConfig} /> : (<>
-              {/* ── AUDIT_FIXES_20261224 END ── */}
-              <div style={{ marginBottom: spacing.lg }}>
-                <div style={{ ...label, fontSize: 9, marginBottom: spacing.sm }}>Status</div>
-                <StatusBadge
-                  type={telegramConfigured ? "success" : "warning"}
-                  text={telegramNote ? "Not shown on this device" : telegramConfigured ? "Bot Token Set" : "Not Configured"}
-                  icon={telegramConfigured ? "✓" : "⚙️"}
-                />
-                {/* ── TG_CHAT_NAMES_20261111 ── which bot this token belongs to */}
-                {telegramConfigured && botInfo && (
-                  <div style={{ fontSize: 12, marginTop: spacing.sm,
-                                color: botInfo.ok ? colors.text.secondary : colors.warning }}>
-                    {botInfo.ok
-                      ? <>Bot: <b style={{ color: colors.text.primary }}>{botInfo.name}</b>{botInfo.username ? ` (@${botInfo.username})` : ""}</>
-                      : `⚠ ${botInfo.error}`}
-                  </div>
-                )}
-              </div>
-
-              {telegramNote ? (   /* ── LOCAL_API_GUARD_20261224 ── */
-                <div style={{ fontSize: 12, color: colors.text.secondary }}>{telegramNote}</div>
-              ) : (!telegramConfigured || editingToken) ? (
-                <div style={{ display: "flex", flexDirection: "column", gap: spacing.md }}>
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.xs }}>
-                      <div style={{ fontSize: 12, fontWeight: 500, color: colors.text.secondary }}>Bot Token (shared)</div>
-                      <button onClick={openBotFatherGuide} style={{ background: "none", border: "none", color: colors.primary, fontSize: 11, cursor: "pointer", textDecoration: "underline" }}>
-                        How to get?
-                      </button>
-                    </div>
-                    <Input type="password" placeholder="Enter Bot Token" value={botToken} onChange={(e) => setBotToken(e.target.value)} />
-                  </div>
-
-                  <div>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.xs }}>
-                      <div style={{ fontSize: 12, fontWeight: 500, color: colors.text.secondary }}>Test Chat ID</div>
-                      <button onClick={openChatIdGuide} style={{ background: "none", border: "none", color: colors.primary, fontSize: 11, cursor: "pointer", textDecoration: "underline" }}>
-                        Get a Chat ID
-                      </button>
-                    </div>
-                    <Input placeholder="Chat ID to send a test message to" value={testChatId} onChange={(e) => setTestChatId(e.target.value)} />
-                  </div>
-
-                  <div style={{ padding: spacing.sm, background: colors.bg.input, borderRadius: 6, fontSize: 11, color: colors.text.muted }}>
-                    ℹ️ One bot, two destinations. Set the shared token here, then point each channel below at its own chat or group.
-                  </div>
-                  <div style={{ display: "flex", gap: spacing.sm }}>
-                    <Button onClick={testConnection} variant="secondary" disabled={testing || !botToken || !testChatId}>
-                      {testing ? "Testing..." : "🧪 Test"}
-                    </Button>
-                    <Button onClick={saveBotToken} disabled={!botToken || telegramLoad !== "ok"}>Save Bot Token</Button>
-                    {telegramConfigured && (
-                      <Button onClick={() => setEditingToken(false)} variant="secondary">Cancel</Button>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <Button onClick={() => setEditingToken(true)} variant="secondary" style={{ width: "100%" }}>
-                  Edit Bot Token
-                </Button>
-              )}
-              </>)}   {/* ── AUDIT_FIXES_20261224 ── (DEF-256) */}
-            </div>
-            )}
-          </Panel>
+    <div style={{ padding: isMobile ? spacing.md : spacing.xxl, background: colors.bg.page, color: colors.text.primary, minHeight: "100vh", fontFamily: "var(--c-font-ui)" }}>   {/* ── THEME_KOLAM_P2_20260906 ── */}
+      <div style={{ maxWidth: 1040 }}>
+        <div style={{ marginBottom: spacing.xl }}>
+          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, lineHeight: 1.2 }}>Connections</h1>
+          <p style={{ margin: 0, marginTop: spacing.xs, fontSize: 14, color: colors.text.secondary }}>
+            What Scalp works with, and this app itself. <a href="#/setup" style={{ color: colors.primary }}>Setup guide</a>   {/* ── SETUP_SCREEN_20261215 ── */}
+          </p>
         </div>
 
-        {/* ═══════════════════════════════════════════════════════════
-            PANEL 2: TELEGRAM CHANNELS — admin-only
-        ═══════════════════════════════════════════════════════════ */}
-        {isAdminUi && (
-        <div style={getPanelStyle(primaryPanel === "notifications", isMobile)}>
-          <Panel
-            name="📣 Notification Channels"
-            isPrimary={primaryPanel === "notifications"}
-            onBecomePrimary={() => setPrimaryPanel("notifications")}
-            isMobile={isMobile}
-          >
-            {telegramNote ? (   /* ── LOCAL_API_GUARD_20261224 ── */
-              <div style={{ padding: spacing.lg, background: colors.bg.input, borderRadius: 6, fontSize: 13, color: colors.text.secondary }}>{telegramNote}</div>
-            ) : telegramLoad === "failed" ? <SettingsLoadFailed onRetry={loadTelegramConfig} />   /* ── AUDIT_FIXES_20261224 ── (DEF-256) */
-              : !telegramConfigured ? (
-              <div style={{ padding: spacing.lg, background: colors.bg.input, borderRadius: 6, textAlign: "center" }}>
-                <div style={{ fontSize: 13, color: colors.text.muted, marginBottom: spacing.md }}>
-                  Set the shared bot token in Service Credentials first, then configure channels here.
-                </div>
-                <Button onClick={() => setPrimaryPanel("services")} variant="secondary">
-                  → Go to Service Credentials
-                </Button>
-              </div>
-            ) : (
+        <ConnGroup>
+          {/* ── PAUSE_EXITS_20261224 ── (DEF-243) the words of the switch; pausing itself is a choice of the Stop dialog */}
+          <ConnRow name="Trading" tone={tradingOn === null ? "off" : tradingOn ? "on" : "you"} state={<span data-testid="trading-switch">{tradingOn === null ? "…" : tradingOn ? "On" : "Paused"}</span>}
+            what={<span data-testid="trading-switch-note">{tradingOn === false ? "No new live trades until you turn it on again. Open trades keep their stops and still exit. Some strategies pause their paper trades too." : "Strategies in LIVE mode may open trades. Stop trading asks how: no new trades today, pause, or close everything."}</span>}
+            action={<StopTrading isAdminUi={isAdminUi} place="row" big={isMobile} before={tradingOn === false ? <Button kind="primary" big={isMobile} onClick={() => switchTrading(true)}>Turn on</Button> : null} />} />
+        </ConnGroup>
+
+        <ConnGroup title="Brokers">
+          <ConnRow name="Zerodha" what="Prices, and live orders on your main account. The login ends every night." tone={zerodha[0]} state={zerodha[1]} detail={zerodhaConnected && loginAt ? `since ${fmtWhen(loginAt)}` : null}
+            action={!zerodhaForm && status && !zerodhaConnected ? "Log in to Zerodha" : null} kind="primary" onAction={login} more={status && zerodhaConfigured && !zerodhaForm ? "Change the keys" : null} onMore={() => setEditingZerodha(true)} open={zerodhaForm}>
+            {zerodhaForm ? (
               <>
-                <div style={{ ...label, marginBottom: spacing.md }}>
-                  Two channels · independent settings
-                </div>
-                <div style={{ fontSize: 12, color: colors.text.secondary, marginBottom: spacing.lg }}>
-                  Each channel sends to its own chat with its own strategies, mode, alert types, and schedule.
-                </div>
-
-                {channels.map((ch, i) => (
-                  <ChannelCard
-                    key={ch.id || i}
-                    channel={ch}
-                    index={i + 1}
-                    allowedStrategies={allowsStrategy}
-                    onChange={(next) => updateChannel(i, next)}
-                  />
-                ))}
-
-                <Button onClick={saveNotificationSettings} disabled={saving} style={{ width: "100%" }}>
-                  {saving ? "Saving..." : "💾 Save Channel Settings"}
-                </Button>
-
-                <div style={{ marginTop: spacing.lg, padding: spacing.sm, background: colors.bg.input, borderRadius: 6, fontSize: 11, color: colors.text.muted }}>
-                  ℹ️ Notifications are free and unlimited. A disabled channel sends nothing.
-                </div>
+                <ConnHint>The two keys of your Kite app at developers.kite.trade. The Setup guide shows how to make one.</ConnHint>
+                <ConnField label="API key" value={apiKey} onChange={setApiKey} placeholder="Enter your Zerodha API key" />
+                <ConnField label="API secret" type="password" value={apiSecret} onChange={setApiSecret} placeholder="Enter your Zerodha API secret" />
+                <ConnButtons>
+                  <Button kind="primary" onClick={handleSaveZerodhaCredentials}>Save the keys</Button>
+                  {editingZerodha ? <Button onClick={() => setEditingZerodha(false)}>Cancel</Button> : null}
+                </ConnButtons>
               </>
-            )}
-          </Panel>
-        </div>
+            ) : null}
+          </ConnRow>
+          <AngelAccountCard /> {/* ACC2 */}
+          <RelayPanel />
+          {/* DHAN — data-only, backfill. Admin-gated like the rest of this page. */}
+          {isAdminUi && (
+            <ConnRow name="Dhan" what="Past option prices for backtests, nothing else: never orders. Needs Dhan's Data API." tone={dhanCredsSet ? "on" : "off"} state={dhanCredsSet ? "Set" : "Not used"}
+              detail={dhanCredsSet ? `Client ${dhanSavedClientId}. The token lasts 24 hours.` : null} action={open === "dhan" ? null : dhanCredsSet ? "New token" : "Set up"} onAction={() => setOpen("dhan")} open={open === "dhan"}>
+              {open === "dhan" ? (
+                <>
+                  <ConnField label="Client ID" value={dhanClientId} onChange={setDhanClientId} placeholder="The number of your Dhan account" />
+                  <ConnField label="Access token" type="password" value={dhanToken} onChange={setDhanToken} placeholder="Paste today's token" hint="Dhan's tokens end after 24 hours. Paste a new one when you fetch prices again." />
+                  <ConnButtons>
+                    <Button kind="primary" onClick={handleSaveDhanCreds} busy={dhanSaving} disabled={!dhanClientId || !dhanToken}>{dhanSaving ? "Saving…" : "Save"}</Button>
+                    <Button onClick={() => setOpen(null)}>Cancel</Button>
+                  </ConnButtons>
+                </>
+              ) : null}
+            </ConnRow>
+          )}
+        </ConnGroup>
+
+        {/* TELEGRAM — admin-only: one bot, two channels */}
+        {isAdminUi && (
+          <ConnGroup title="Telegram">
+            <ConnRow name="Bot" what="Sends the alerts and the end-of-day card." tone={telegramLoad === "failed" ? "you" : telegramConfigured ? "on" : "off"}
+              state={telegramNote ? "Not shown on this device" : telegramLoad === "loading" ? "Reading…" : telegramLoad === "failed" ? "Not known" : telegramConfigured ? "Bot token set" : "Not used"}
+              detail={telegramConfigured && botInfo ? (botInfo.ok ? `${botInfo.name}${botInfo.username ? ` (@${botInfo.username})` : ""}` : <span style={{ color: colors.warning }}>{botInfo.error}</span>) : null}   /* ── TG_CHAT_NAMES_20261111 ── which bot this token belongs to */
+              action={telegramNote || telegramLoad !== "ok" || telegramForm ? null : telegramConfigured ? "Edit bot token" : "Set up"} onAction={() => (telegramConfigured ? setEditingToken(true) : setOpen("telegram"))}
+              open={!!telegramNote || telegramLoad === "failed" || telegramForm}>
+              {telegramNote ? <ConnHint style={{ margin: 0 }}>{telegramNote}</ConnHint>   /* ── LOCAL_API_GUARD_20261224 ── */
+                : telegramLoad === "failed" ? <SettingsLoadFailed onRetry={loadTelegramConfig} />   /* ── AUDIT_FIXES_20261224 ── (DEF-256) */
+                : telegramForm ? (
+                  <>
+                    <ConnHint>One bot sends to both channels below. <a href="https://core.telegram.org/bots#6-botfather" onClick={(e) => { e.preventDefault(); openBotFatherGuide(); }} style={{ color: colors.primary }}>How to get a bot token</a></ConnHint>
+                    <ConnField label="Bot token" type="password" value={botToken} onChange={setBotToken} placeholder="Enter bot token" />
+                    <ConnField label="Chat ID for a test message" value={testChatId} onChange={setTestChatId} placeholder="For example -1001234567890" />
+                    <ConnHint style={{ marginTop: -4 }}><a href="https://t.me/userinfobot" onClick={(e) => { e.preventDefault(); openChatIdGuide(); }} style={{ color: colors.primary }}>How to find a chat ID</a></ConnHint>
+                    <ConnButtons>
+                      <Button kind="primary" onClick={saveBotToken} disabled={!botToken || telegramLoad !== "ok"}>Save bot token</Button>
+                      <Button onClick={testConnection} busy={testing} disabled={!botToken || !testChatId}>{testing ? "Sending…" : "Send a test message"}</Button>
+                      <Button onClick={() => { setEditingToken(false); setOpen(null); }}>Cancel</Button>
+                    </ConnButtons>
+                  </>
+                ) : null}
+            </ConnRow>
+            {!telegramNote && telegramLoad === "ok" && telegramConfigured ? (
+              <ConnRow name="Channels" what="Each of the two sends to its own chat, with its own strategies, mode, kinds of alert and hours." tone={activeChannels ? "on" : "off"} state={activeChannels ? `${activeChannels} of 2 on` : "Both off"}
+                action={open === "channels" ? "Done" : "Edit channels"} onAction={() => setOpen(open === "channels" ? null : "channels")} open={open === "channels"}>
+                {open === "channels" ? (
+                  <>
+                    {channels.map((ch, i) => <ChannelCard key={ch.id || i} channel={ch} index={i + 1} allowedStrategies={allowsStrategy} onChange={(next) => updateChannel(i, next)} />)}
+                    <Button kind="primary" big={isMobile} onClick={saveNotificationSettings} busy={saving}>{saving ? "Saving…" : "Save channel settings"}</Button>
+                  </>
+                ) : null}
+              </ConnRow>
+            ) : null}
+          </ConnGroup>
         )}
 
+        <ConnGroup title="This app">
+          <BackupCard />            {/* ── BACKUPS_20261224 ── (TD-344) every user; nothing on a VPS */}
+          <RemoteSupportSwitch />   {/* ── SUPPORT_DOOR_20261214 ── */}
+          <WifiControlSwitch />     {/* ── LOCAL_API_GUARD_20261224 ── */}
+          <ConnRow name="Restart" what="Closes Scalp and starts it again, in about half a minute. Nothing is closed at the broker." tone="off" state="" action={<RestartAppButton big={isMobile} style={{ marginLeft: "auto" }} />} />   {/* ── APP_RESTART_20261028 ── */}
+        </ConnGroup>
       </div>
     </div>
   );

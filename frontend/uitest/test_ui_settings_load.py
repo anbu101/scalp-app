@@ -38,7 +38,7 @@ APP_SET = U.app_settings_api.SETTINGS_FILE
 APP_SET.parent.mkdir(parents=True, exist_ok=True)
 MSG = "Settings could not be loaded. Nothing has been changed."
 FAILED = "[data-testid=settings-load-failed]"
-SAVE = "button:text-is('Save')"
+SAVE = "[data-testid=form-save]"   # ── UI_SAY_IT_20261225 ── (TD-356) the form's own button; "Save" is the bar's button now
 PAPER = "button:text-matches('^\\\\W*paper$', 'i')"
 fails, N = [], [0]
 DOWN, POSTS = set(), []         # what fails now: strategy ids or route names; every save the page sent
@@ -116,8 +116,9 @@ def pick(pg, name):
 
 
 def state(pg):
-    return pg.evaluate("""([sel, msg]) => { const e = document.querySelector(sel); const s = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Save');
-      return { said: !!e && e.innerText.includes(msg), said_n: document.querySelectorAll(sel).length, save: !!s && !s.disabled, modes: [...document.querySelectorAll('button')].filter(b => /^\\W*(off|paper|live|paper\\+live)$/i.test(b.textContent.trim())).length,
+    # ── UI_SAY_IT_20261225 ── (TD-356) save = the form's own button can be pressed; it reads "Saved" / "Save changes" now (was: a button named "Save")
+    return pg.evaluate("""([sel, msg]) => { const e = document.querySelector(sel); const s = document.querySelector('[data-testid=form-save]');
+      return { said: !!e && e.innerText.includes(msg), said_n: document.querySelectorAll(sel).length, save: !!s && !s.disabled, modes: [...document.querySelectorAll('button')].filter(b => /^\\W*(off|paper|live|paper \\+ live)$/i.test(b.textContent.trim())).length,
                over: document.documentElement.scrollWidth - document.documentElement.clientWidth }; }""", [FAILED, MSG])
 
 
@@ -126,7 +127,7 @@ def saves():
 
 
 RAIL = ["Scalp V1", "Scalp V3", "Scalp V5", "Iron Condor V1", "Iron Condor V2", "Iron Condor V4", "TMA V1", "TMA V2", "VET V1",
-        "ORB V1", "EMC V1", "BRK V1", "TSG V1", "TSG V2", "BB V1", "BB V2", "Heikin Ashi"]
+        "ORB V1", "EMC V1", "BRK V1", "Time Strangle", "Time Strangle V2", "BB V1", "BB V2", "Heikin Ashi"]
 tma, vet = store("TMA_V2", trade_execution_mode="LIVE"), store("VET_V1", trade_execution_mode="LIVE")
 raw = json.loads(tma.read_text())
 raw["s1"]["main"]["lots"] = raw["s1"]["hedge"]["lots"] = 7
@@ -172,16 +173,16 @@ with sync_playwright() as p:
     DOWN.add("VET_V1")
     pg = open_page(b)
     pick(pg, "ORB V1")
-    orb_mode = pg.locator("select:has(option[value=PAPER])").first
-    before = orb_mode.input_value()
-    orb_mode.select_option("OFF")
+    orb_mode = lambda: pg.get_attribute("[data-testid=mode] [aria-pressed=true]", "data-value")   # ── UI_ONE_LOOK_20261225 ── (TD-360, finding 22) was a list; every form has the four buttons now
+    before = orb_mode()
+    pg.click("[data-testid=mode] [data-value=OFF]")
     pick(pg, "VET V1")
     one = state(pg)
     DOWN.clear()
     pg.click(f"{FAILED} button")
     pg.wait_for_selector(FAILED, state="detached", timeout=8000)
     pick(pg, "ORB V1")
-    after = orb_mode.input_value()
+    after = orb_mode()
     orb = SL._get_strategy_path("ORB_V1")
     pg.locator(SAVE).click()
     pg.wait_for_selector("text=✓ Saved", timeout=8000)
@@ -189,7 +190,7 @@ with sync_playwright() as p:
           "one strategy fails, the others work: Retry does not touch an unsaved change in another one, and a strategy never saved before shows its defaults and can be saved", (one, before, after))
     pg.context.close()
 
-    acc = "div:has(> span:text-is('Execution Account'))"
+    acc = "[data-setting=Account]"   # ── UI_ONE_LOOK_20261225 ── (TD-360, finding 22) was the row that begins with "Execution Account"
     for w, h, theme in ((1440, 900, "light"), (390, 844, "dark")):
         DOWN.add("accounts")
         pg = open_page(b, w=w, h=h, theme=theme)

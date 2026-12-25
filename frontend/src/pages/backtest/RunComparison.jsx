@@ -28,6 +28,9 @@ import ReportView, { buildReportHtml } from "./ReportView";   // ── REPORT_V
 import { tsgBankText } from "./tsgBankPerLot";   // ── TSG2_BANK_PER_LOT_20261219 ──
 import { lotCompOf, lotCompChip, scaleLots, lotSizeOf, perBaseLotOf } from "./lotCompounding";   // ── LOT_COMP_20260924 ── ── LOT_COMP_EQ_20260924 ──
 import { fibParamSummary, isFibConfig } from "./fibConfig";   // ── FIB_V1_20261224 ──
+import { Button } from "../../components/kit/ui";   // ── UI_SAY_IT_20261225 ──
+import { fmtDay, fmtMoney, fmtStamp } from "../../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
+import { differing, flatten, keyWords, partsOfLine, partsText, runDiffs, valueWords } from "./runDiff";   // ── UI_ONE_LOOK_20261225 ── what tells the runs of one strategy apart
 import { fmtIcSl, brkParamSummary, orvParamSummary, orbParamSummary, stfcParamSummary, emcParamSummary } from "./paramFormat";   // ── STRAT_PRUNE_20261216 ── cbo/fvg formatters gone   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── IC_IV_SL ── ── CBO_PARAMS_EXPORT_20260830 ──
 
 // Persisted column (metric) selection — survives navigation + app restart.
@@ -155,7 +158,7 @@ const PARAM_DEFS = [
   { key: "vet_roll",     label: "VET rollover",   get: (r) => (r.config?.trend_len != null && r.config?.range_len != null) ? (r.config.rollover_enabled ? `@${r.config.roll_time}` : "OFF") : null },
   { key: "vet_dte",      label: "VET min DTE",    get: (r) => (r.config?.trend_len != null && r.config?.range_len != null && Number(r.config?.min_entry_dte) > 0) ? r.config.min_entry_dte : null },
   { key: "vet_sltp",     label: "VET SL / TP %",  get: (r) => { const c = r.config || {}; if (c.trend_len == null || c.range_len == null) return null; const sl = Number(c.sl_pct) > 0 ? `SL${c.sl_pct}%` : null; const tp = Number(c.tp_pct) > 0 ? `TP${c.tp_pct}%` : null; return (sl || tp) ? [sl, tp].filter(Boolean).join(" / ") : "none"; } },
-  { key: "vet_atm_pct",  label: "VET offset (% spot)", get: (r) => (r.config?.trend_len != null && r.config?.range_len != null && Number(r.config?.atm_offset_pct) !== 0) ? `${r.config.atm_offset_pct}%` : null },
+  { key: "vet_atm_pct",  label: "VET offset (% spot)", get: (r) => (r.config?.trend_len != null && r.config?.range_len != null && Number(r.config?.atm_offset_pct || 0) !== 0) ? `${r.config.atm_offset_pct}%` : null },
   { key: "vet_prem_pct", label: "VET premium band %", get: (r) => { const c = r.config || {}; if (c.trend_len == null || c.range_len == null) return null; const lo = Number(c.premium_pct_min) > 0 ? `≥${c.premium_pct_min}%` : null; const hi = Number(c.premium_pct_max) > 0 ? `≤${c.premium_pct_max}%` : null; return (lo || hi) ? [lo, hi].filter(Boolean).join(" ") : null; } },
   { key: "vet_max_dte",  label: "VET max DTE", get: (r) => (r.config?.trend_len != null && r.config?.range_len != null && Number(r.config?.max_entry_dte) > 0) ? r.config.max_entry_dte : null },
   { key: "vet_minvol",   label: "VET min volume", get: (r) => (r.config?.trend_len != null && r.config?.range_len != null && Number(r.config?.min_entry_volume) > 0) ? r.config.min_entry_volume : null },
@@ -434,7 +437,7 @@ function parseColFilter(txt) {
 }
 
 function makeKpiDefs(fmtInr, marginOf = () => null) {
-  const money = (v) => (v == null ? "—" : `${v >= 0 ? "" : "-"}${fmtInr(Math.abs(v))}`);
+  const money = (v) => fmtMoney(v, { sign: false });   // ── UI_ONE_LOOK_20261225 ── one way to write money
   const num2 = (v) => (v == null ? "—" : v === Infinity ? "∞" : Number(v).toFixed(2));
   const pct = (v) => (v == null ? "—" : `${Number(v).toFixed(1)}%`);
   const int = (v) => (v == null ? "—" : String(v));
@@ -549,8 +552,8 @@ function paramSummary(run) {
   const chip = lotCompChip(run?.config, run?.date_from, run?.date_to);
   return chip ? `Compound ${chip} · ${base}` : base;
 }
-function paramSummaryBase(run) {
-  const cfg = run.config || {};
+// ── UI_ONE_LOOK_20261225 ── (TD-360, finding 27) the strategies that write their settings in one line themselves; null = the parameter list below
+function ownLine(cfg) {
   // ── CBO_PARAMS_EXPORT_20260830 ── CBO configs use their own field names;
   // walking the generic PARAM_DEFS against them interpolated other
   // strategies' keys ("below ≥0", "9/undefinedb ≥undefined") and every run
@@ -577,6 +580,12 @@ function paramSummaryBase(run) {
   if (cfg.orb_minutes != null && cfg.atr_pct != null) {
     return orvParamSummary(cfg);
   }
+  return null;
+}
+function paramSummaryBase(run) {
+  const cfg = run.config || {};
+  const own = ownLine(cfg);
+  if (own != null) return own;
   const parts = [];
   // premium range as one token
   if (cfg.option_premium) parts.push(`prem ${cfg.option_premium.min}-${cfg.option_premium.max}`);
@@ -593,6 +602,43 @@ function paramSummaryBase(run) {
   if (cfg.quantity?.lots != null) parts.push(`${cfg.quantity.lots}L`);
   return parts.join(" · ");
 }
+// ── UI_ONE_LOOK_20261225 BEGIN ── (TD-360, finding 27) the same settings with the names of the side-by-side view, one part each
+const partName = (label) => { const s = label.replace(/^(VET|IC|TMA2?|VAP|PST) /, ""); return s[0].toUpperCase() + s.slice(1); };   // the strategy's name stands beside it
+const legText = (l) => `${l.action === "SELL" ? "sell" : "buy"} ${l.opt_type} <${l.premium_max}${l.sl_val ? ` ${fmtIcSl(l.sl_val, l.sl_mode)}` : ""}${Number(l.tp_val) ? ` TP${l.tp_val}${l.tp_mode === "pts" ? "p" : "%"}` : ""}${l.mtc_other_on_sl ? " MTC" : ""}`;
+function paramParts(run) {
+  const cfg = run?.config || {};
+  const chip = lotCompChip(run?.config, run?.date_from, run?.date_to);
+  const out = chip ? [{ name: "Compound", value: chip }] : [];
+  const own = ownLine(cfg);
+  if (own != null) return [...out, ...partsOfLine(own)];
+  if (cfg.option_premium) out.push({ name: "Premium", value: `${cfg.option_premium.min}–${cfg.option_premium.max}` });
+  const told = new Set();                                                  // "Max trades/day 2" and "Trades/day 2", "Timeframe (m) 5" and "Timeframe 5m" are one setting
+  for (const p of PARAM_DEFS) {
+    if (p.key === "eod_squareoff" && (cfg.exit_time || cfg.expiry_exit_time)) continue;      // these end their day themselves, and say when
+    if (SUMMARY_SKIP.has(p.key) || ["premium_min", "premium_max", "sess_start", "sess_end", "lots"].includes(p.key)) continue;
+    if (p.key === "side" && cfg.trade_side_mode === "BOTH") continue;
+    const v = p.get(run);
+    if (v == null || v === "" || v === 0) continue;
+    if (p.key === "ic_legs") { cfg.legs.filter((l) => Number(l.lots) > 0).forEach((l) => out.push({ name: `Leg ${l.id}`, value: legText(l) })); continue; }
+    const name = partName(p.label), same = `${name.toLowerCase().replace(/^max | \(m\)$/g, "")}|${String(v).replace(/m$/, "")}`;
+    if (told.has(same)) continue;
+    told.add(same);
+    out.push({ name, value: String(v) });
+  }
+  if (cfg.session?.primary) out.push({ name: "Session", value: `${cfg.session.primary.start}–${cfg.session.primary.end}` });
+  if (cfg.quantity?.lots != null) out.push({ name: "Lots", value: String(cfg.quantity.lots) });
+  return out;
+}
+const forDiff = (runs) => runs.map((r) => ({ id: r.run_id, group: r.strategy_id, config: r.config }));
+const diffsOf = (runs) => runDiffs(forDiff(runs));
+/** One run's line; name = how the page calls its strategy. The only run of its strategy has nothing to be held against: all its settings. */
+function diffWords(d, run, name) {
+  if (d?.state === "same") return `Same settings as the other ${name} runs here`;
+  return partsText(d?.state === "differs" ? d.parts : paramParts(run)) || "—";
+}
+/** What the settings filter looks through: the old short form, the names, and every setting in the words of the list and the report. */
+const settingsHay = (r) => `${paramSummary(r)} · ${partsText(paramParts(r))} · ${partsText(Object.entries(flatten(r.config || {})).map(([k, v]) => ({ name: keyWords(k), value: valueWords(k, v) })))}`.toLowerCase();
+// ── UI_ONE_LOOK_20261225 END ──
 
 function cmp(a, b) {
   if (a == null && b == null) return 0;
@@ -606,7 +652,7 @@ export default function RunComparison({
   // shared design + helpers injected from Backtest.jsx (single source of truth)
   colors, spacing, typography, pnlStyle,
   Card, KpiTile,
-  apiCall, fmtInr, fmtTs, computeMetrics, EquityCurve,
+  apiCall, fmtInr, computeMetrics, EquityCurve,
   onOpenRun,                 // (run_id) => void : jump to the main results view
   onDownloadRuns,            // ── RUN_CSV_DOWNLOAD_20261016 ── (run_ids, onProgress) => {ok, fail}
 }) {
@@ -876,6 +922,9 @@ export default function RunComparison({
     }
   }, [apiCall, selected]);
 
+  // ── UI_ONE_LOOK_20261225 ── made once per run, when the filter first asks for it
+  const hayOf = useMemo(() => { const made = new Map(); return (r) => { if (!made.has(r.run_id)) made.set(r.run_id, settingsHay(r)); return made.get(r.run_id); }; }, [runs]);
+
   // ── derived: filtered + sorted rows ──
   const filtered = useMemo(() => {
     let rows = runs.slice();
@@ -900,8 +949,7 @@ export default function RunComparison({
         const terms = String(txt || "").toLowerCase().split("&")
           .map((t) => t.trim()).filter(Boolean);
         if (terms.length) rows = rows.filter((r) => {
-          const hay = paramSummary(r).toLowerCase();
-          return terms.every((t) => hay.includes(t));
+          return terms.every((t) => hayOf(r).includes(t));   // ── UI_ONE_LOOK_20261225 ──
         });
         continue;
       }
@@ -940,7 +988,7 @@ export default function RunComparison({
       return sortDir === "asc" ? r : -r;
     });
     return rows;
-  }, [runs, fStrategy, fStatus, fProfitableOnly, fFavOnly, fSearch, sortKey, sortDir, colFilters, marginFor]);   // ── RUN_FAVOURITES_20260830 ──
+  }, [runs, fStrategy, fStatus, fProfitableOnly, fFavOnly, fSearch, sortKey, sortDir, colFilters, marginFor, hayOf]);   // ── RUN_FAVOURITES_20260830 ──
 
   const setSort = (key) => {
     if (sortKey === key) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -971,6 +1019,7 @@ export default function RunComparison({
     () => runs.filter((r) => selected.has(r.run_id)),
     [runs, selected]
   );
+  const side = mode === "compare" && selectedRuns.length >= 2;   // ── UI_SAY_IT_20261225 ── with fewer there is nothing to put side by side
 
   // ── styles ──
   const c = colors;
@@ -1013,7 +1062,7 @@ export default function RunComparison({
   const smallBtn = (variant) => ({
     padding: "6px 12px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 12, fontWeight: 600,
     background: variant === "primary" ? c.primary : variant === "danger" ? c.loss : c.bg.tertiary,
-    color: variant === "primary" || variant === "danger" ? "#fff" : c.text.primary,
+    color: variant === "primary" ? c.onPrimary : variant === "danger" ? "#fff" : c.text.primary,
   });
 
   /* ── TOOLBAR ── */
@@ -1075,6 +1124,11 @@ export default function RunComparison({
             {filtered.length} run{filtered.length === 1 ? "" : "s"}
             {selected.size ? ` · ${selected.size} selected` : ""}
           </span>
+          {/* ── UI_SAY_IT_20261225 ── (TD-356, DEF-280) the way into the side-by-side view, lost when "Report" took this button's place in v9.3.9 */}
+          {!side
+            ? <Button data-testid="side-by-side" kind={selected.size < 2 ? "quiet" : "primary"} disabled={selected.size < 2} title="Tick two runs or more"
+                onClick={() => setMode("compare")}>Compare side by side{selected.size ? ` (${selected.size})` : ""}</Button>
+            : <Button data-testid="all-runs" onClick={() => setMode("table")}>← All runs</Button>}
           {/* ── REPORT_ENGINE ── */}
           <button style={smallBtn("default")} disabled={selected.size < 2 || reportBusy}
             onClick={generateReport}
@@ -1097,7 +1151,7 @@ export default function RunComparison({
               {dlBusy ? "Downloading…" : `⬇ CSV (${selected.size})`}
             </button>
           )}
-          {selected.size > 0 && (
+          {selected.size > 0 && !side && (
             <button style={smallBtn("danger")} onClick={delSelected}>Delete selected</button>
           )}
           <button style={smallBtn("default")} onClick={reload}>↻ Refresh</button>
@@ -1154,7 +1208,7 @@ export default function RunComparison({
                       </button>
                     </td>
                     <td style={{ padding: "8px 10px", textAlign: "right", ...typography.mono, fontSize: 11, color: c.text.tertiary, whiteSpace: "nowrap" }}>
-                      {new Date(r.modified * 1000).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}
+                      {fmtStamp(r.modified)}
                     </td>
                     <td style={{ padding: "8px 10px", textAlign: "right", ...typography.mono, fontSize: 11, color: c.text.muted }}>
                       {(r.size / 1024).toFixed(1)} KB
@@ -1221,7 +1275,7 @@ export default function RunComparison({
         </Card>
       )}
       {/* ── REPORT_ENGINE END ── */}
-      {mode === "table" ? (
+      {!side ? (
         <RunsTable
           rows={filtered} c={c} spacing={spacing} typography={typography} pnlStyle={pnlStyle}
           Card={Card} fmtInr={fmtInr} th={th}
@@ -1245,7 +1299,7 @@ export default function RunComparison({
   );
 }
 
-/* ── RUN_FAVOURITES_20260830 ── one-line note under Key params. Click the text (or ✎) to
+/* ── RUN_FAVOURITES_20260830 ── one-line note beside the settings. Click the text (or ✎) to
    edit; Enter / blur saves, Esc cancels. No window.prompt — Tauri's webview
    blocks it. */
 function RunNote({ value, c, onSave }) {
@@ -1271,8 +1325,8 @@ function RunNote({ value, c, onSave }) {
   }
   return (
     <div onClick={() => setEditing(true)} title={value ? `${value}\n(click to edit)` : "Add a note"}
-      style={{ marginTop: 3, fontSize: 11, fontStyle: value ? "italic" : "normal", cursor: "text",
-        color: value ? "#f59e0b" : c.text.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+      style={{ fontSize: 12, fontStyle: value ? "italic" : "normal", cursor: "text",   /* ── UI_ONE_LOOK_20261225 ── beside the settings, not under them */
+        color: value ? c.warning : c.text.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
       {value ? `✎ ${value}` : "✎ add note"}
     </div>
   );
@@ -1289,31 +1343,56 @@ function RunsTable({
   onMeta,                                 // ── RUN_FAVOURITES_20260830 ── (rid, {favourite?, note?})
   onDownload, dlBusy,                     // ── RUN_CSV_DOWNLOAD_20261016 ──
 }) {
+  // ── UI_ONE_LOOK_20261225 ── (TD-360, finding 27) two lines per run: the figures, and under them its settings over the whole width.
+  // One line of settings shows what differs from the other runs of the same strategy in this list; a press shows all of them.
+  const diffs = useMemo(() => diffsOf(rows), [rows]);
+  const [openRows, setOpenRows] = useState(() => new Set());
+  const [allOpen, setAllOpen] = useState(false);
+  const flip = (rid) => setOpenRows((prev) => { const n = new Set(prev); if (!n.delete(rid)) n.add(rid); return n; });
+  // the tax column stands only where a run has tax to show
+  const withTax = !!colFilters.netAfterTax || rows.some((r) => netAfterTaxOf(r.summary) != null);
+  const cols = 13 + (withTax ? 1 : 0);
+  const cell = { padding: "8px 8px 2px", whiteSpace: "nowrap" };                 // nowrap: an amount never breaks after its minus
+  const num = { ...cell, textAlign: "right", fontVariantNumeric: "tabular-nums" };
+  const line = `2px solid ${c.border.light}`;
   // ── HEADER_FILTERS ── one small input per filterable column
-  const filterCell = (key, ph, align = "right") => (
-    <th style={{ padding: "2px 6px 6px", borderBottom: `2px solid ${c.border.light}` }}>
+  const filterCell = (key, ph, align = "right", span = 1) => (
+    <th colSpan={span} style={{ padding: "2px 6px 6px", borderBottom: line }}>
       <input type="text" value={colFilters[key] || ""} placeholder={ph}
         onChange={(e) => setColFilters((f) => ({ ...f, [key]: e.target.value }))}
         style={{ width: "100%", minWidth: 54, boxSizing: "border-box", background: c.bg.primary,
           border: `1px solid ${c.border.dark}`, borderRadius: 4, color: c.text.secondary,
-          fontSize: 10, padding: "2px 5px", textAlign: align }} />
+          fontSize: 11, padding: "2px 5px", textAlign: align }} />
     </th>
   );
-  const tsLabel = (epoch) => {
-    if (!epoch) return "—";
-    const d = new Date(epoch * 1000);
-    return d.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  const none = (key) => <th key={key} style={{ borderBottom: line }} />;
+  const small = { fontSize: 11, color: c.text.muted };
+  const lakh = (x) => `₹${(x / 100000).toFixed(2)}L`;
+  const plan = (x) => `plan ₹${(x * 1.25 / 100000).toFixed(1)}–${(x * 1.4 / 100000).toFixed(1)}L`;
+  /* ── MARGIN_COLUMNS ── snapshot + funding band (snapshot × 1.25–1.4: adverse drift, SPAN refiles 5×/day, MTM drag;
+     heuristic, NOT an API figure — sort/filter use the snapshot) */
+  const marginCell = (r) => {
+    const mv = marginFor?.(r);
+    if (mv == null) return "—";
+    // ── LOT_COMP_20260924 ── compounded run: base → peak (peak carries the plan band)
+    const lcRow = lotCompOf(r?.config, r?.date_from, r?.date_to, r?.summary);
+    const pv = lcRow?.mult > 1 ? marginFor?.(r, "peak") : null;
+    if (pv && !mv.error) {
+      if (pv.error) return (<>{lakh(mv.amount)}<div style={small}>peak: no quote yet</div></>);
+      return (<>{lakh(mv.amount)}<span style={small}> → </span>{lakh(pv.amount)}
+        <div style={small}>{lcRow.base} → {lcRow.peak} lots{pv.kind === "buy" ? ", buys only" : `, ${plan(pv.amount)}`}</div></>);
+    }
+    if (mv.error) return <span title={`${mv.error} — retried on next page load / Refresh`} style={{ color: c.text.muted }}>—!</span>;
+    return (<>{lakh(mv.amount)}<div style={small}>{mv.kind === "buy" ? "buys only" : plan(mv.amount)}</div></>);
   };
-  const money = (v, signed = true) =>
-    v == null ? "—" : `${signed && v >= 0 ? "+" : v < 0 ? "-" : ""}${fmtInr(Math.abs(v))}`;
 
   return (
     <Card style={{ overflowX: "auto" }}>
-      <table style={{ width: "100%", borderCollapse: "collapse", ...typography.bodyMedium }}>
+      <table data-testid="runs-table" style={{ width: "100%", borderCollapse: "collapse", ...typography.bodyMedium }}>
         <thead style={{ background: c.bg.tertiary }}>
           <tr>
             {/* ── SELECT_ALL ── header checkbox: toggles every visible row */}
-            <th style={{ padding: "9px 10px", width: 32, borderBottom: `2px solid ${c.border.light}`, textAlign: "center" }}>
+            <th style={{ padding: "9px 10px", width: 32, borderBottom: line, textAlign: "center" }}>
               <input type="checkbox" checked={!!allSelected} onChange={toggleSelectAll}
                 title={allSelected ? "Clear all visible" : "Select all visible"} />
             </th>
@@ -1321,7 +1400,6 @@ function RunsTable({
             {th("strategy_id", "Strat")}
             {th("created_at", "When")}
             {th("date_from", "Period")}
-            <th style={{ padding: "9px 10px", textAlign: "left", ...typography.label, color: c.text.muted, borderBottom: `2px solid ${c.border.light}`, whiteSpace: "nowrap" }}>Key params</th>
             {/* ── GROSS_CHARGES ── gross + charges alongside net so a run's cost
                 drag is visible in the list (option-buying at high trade counts
                 is charge-heavy; net alone hides edge-vs-cost). */}
@@ -1330,114 +1408,81 @@ function RunsTable({
             {th("gross", "Gross", "right")}
             {th("charges", "Charges", "right")}
             {th("net", "Net", "right")}
-            {th("netAfterTax", "Net after tax", "right")}   {/* ── COMPARE_NET_AFTER_TAX_20260924 ── */}
+            {withTax && th("netAfterTax", "Net after tax", "right")}   {/* ── COMPARE_NET_AFTER_TAX_20260924 ── */}
             {th("winRate", "Win%", "right")}
             {th("trades", "Trades", "right")}
             {th("maxDD", "Max DD", "right")}
-            <th style={{ padding: "9px 10px", textAlign: "right", ...typography.label, color: c.text.muted, borderBottom: `2px solid ${c.border.light}` }}>Status</th>
-            <th style={{ padding: "9px 10px", width: 90, borderBottom: `2px solid ${c.border.light}` }} />
+            <th style={{ padding: "4px 9px", borderBottom: line, textAlign: "right", whiteSpace: "nowrap" }}>
+              <button type="button" data-testid="settings-all" onClick={() => { setAllOpen((v) => !v); setOpenRows(new Set()); }}
+                style={{ border: "none", background: "transparent", cursor: "pointer", color: c.primary, fontSize: 12, fontWeight: 600, padding: 0 }}>
+                {allOpen ? "Only what differs" : "Show the main settings"}
+              </button>
+            </th>
           </tr>
           {/* ── HEADER_FILTERS ── threshold row: ">30", "<4L", ">=30L", "=37";
               plain number means >=; L/Cr suffixes supported */}
           <tr>
-            <th style={{ borderBottom: `2px solid ${c.border.light}` }} />
-            <th style={{ borderBottom: `2px solid ${c.border.light}` }} />   {/* ── RUN_FAVOURITES_20260830 ── ★ column */}
-            <th style={{ borderBottom: `2px solid ${c.border.light}` }} />
-            <th style={{ borderBottom: `2px solid ${c.border.light}` }} />
-            <th style={{ borderBottom: `2px solid ${c.border.light}` }} />
-            {filterCell("params", "a & b…", "left")}
+            {none("tick")}{none("star")}   {/* ── RUN_FAVOURITES_20260830 ── ★ column */}
+            {filterCell("params", "settings, e.g. sl % 30 & lots 10", "left", 3)}
             {filterCell("margin", "e.g. <10L")}
             {filterCell("gross", "e.g. >30L")}
             {filterCell("charges", "e.g. <6L")}
             {filterCell("net", "e.g. >30L")}
-            {filterCell("netAfterTax", "e.g. >25L")}
-            {filterCell("winRate", "e.g. >30")}
-            {filterCell("trades", "e.g. >1000")}
+            {withTax && filterCell("netAfterTax", "e.g. >25L")}
+            {filterCell("winRate", ">30")}
+            {filterCell("trades", ">1000")}
             {filterCell("maxDD", "e.g. <4L")}
-            <th style={{ borderBottom: `2px solid ${c.border.light}` }} />
-            <th style={{ borderBottom: `2px solid ${c.border.light}` }} />
+            {none("actions")}
           </tr>
         </thead>
         <tbody>
           {rows.map((r, i) => {
             const s = r.summary || {};
             const isSel = selected.has(r.run_id);
-            // ── PARAMS_FULL ── the Key params column now uses the SAME
-            // paramSummary as the compare header/legend/CSV, so every set knob
-            // (entry conds, caps, fixed target, TP hold, timeframe, wick, …)
-            // is visible in the list — not just the old V1/V5 subset.
-            const keyParams = paramSummary(r);
+            const bg = isSel ? c.primaryBg : i % 2 ? c.bg.secondary : c.bg.primary;
+            const name = STRAT_LABEL[r.strategy_id] || r.strategy_id;
+            const open = allOpen !== openRows.has(r.run_id);
+            const d = diffs.get(r.run_id);
+            const tax = withTax ? netAfterTaxOf(s) : null;
 
             return (
-              <tr key={r.run_id}
-                style={{ background: isSel ? c.primaryBg : i % 2 ? c.bg.secondary : c.bg.primary,
-                  borderTop: `1px solid ${c.border.dark}` }}>
-                <td style={{ padding: "8px 10px", textAlign: "center" }}>
+              <React.Fragment key={r.run_id}>
+              <tr data-run={r.run_id} style={{ background: bg, borderTop: `1px solid ${c.border.dark}` }}>
+                <td style={{ ...cell, textAlign: "center" }}>
                   <input type="checkbox" checked={isSel} onChange={() => toggleSelect(r.run_id)} />
                 </td>
                 {/* ── RUN_FAVOURITES_20260830 ── star toggle */}
-                <td style={{ padding: "8px 4px", textAlign: "center" }}>
+                <td style={{ ...cell, padding: "8px 4px 2px", textAlign: "center" }}>
                   <button title={r.favourite ? "Unmark favourite" : "Mark favourite"}
                     onClick={() => onMeta?.(r.run_id, { favourite: !r.favourite })}
                     style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: 15, lineHeight: 1,
-                      color: r.favourite ? "#f59e0b" : c.text.muted }}>
+                      color: r.favourite ? c.warning : c.text.muted }}>
                     {r.favourite ? "★" : "☆"}
                   </button>
                 </td>
-                <td style={{ padding: "8px 10px", fontWeight: 700 }}>{STRAT_LABEL[r.strategy_id] || r.strategy_id}</td>
-                <td style={{ padding: "8px 10px", ...typography.mono, fontSize: 11, color: c.text.tertiary, whiteSpace: "nowrap" }}>{tsLabel(r.created_at)}</td>
-                <td style={{ padding: "8px 10px", ...typography.mono, fontSize: 11, color: c.text.tertiary, whiteSpace: "nowrap" }}>{r.date_from} → {r.date_to}
+                <td style={{ ...cell, fontWeight: 700 }}>{name}</td>
+                <td style={{ ...cell, fontSize: 12, color: c.text.tertiary }}>{fmtStamp(r.created_at)}
+                  {r.status && r.status !== "done" && <span style={{ fontWeight: 700, color: STATUS_COLOR(c, r.status) }}> {r.status}</span>}</td>
+                <td style={{ ...cell, fontSize: 12, color: c.text.tertiary }}>{fmtDay(r.date_from, { weekday: false })} → {fmtDay(r.date_to, { weekday: false })}
                   {/* ── AUDIT_FIXES_20261224 ── (DEF-248) the run may have been stopped half-way */}
-                  {r.ends_early && <div style={{ fontSize: 10, fontWeight: 600, color: c.warning, marginTop: 2 }}>last trade {r.ends_early}</div>}</td>
-                <td style={{ padding: "8px 10px", fontSize: 11, color: c.text.secondary, maxWidth: 320 }}>
-                  {keyParams || "—"}
-                  {/* ── RUN_FAVOURITES_20260830 ── inline note editor */}
-                  <RunNote value={r.note} c={c} onSave={(note) => onMeta?.(r.run_id, { note })} />
-                </td>
-                {/* ── MARGIN_COLUMNS ── snapshot + funding band (snapshot
-                    × 1.25–1.4: adverse drift, SPAN refiles 5×/day, MTM drag;
-                    heuristic, NOT an API figure — sort/filter use the snapshot) */}
-                <td style={{ padding: "8px 10px", textAlign: "right", ...typography.mono, color: c.text.secondary, whiteSpace: "nowrap" }}
+                  {r.ends_early && <div style={{ fontSize: 11, fontWeight: 600, color: c.warning, marginTop: 2 }}>last trade {r.ends_early}</div>}</td>
+                <td style={{ ...num, color: c.text.secondary }}
                   title="Today's Zerodha basket margin for this run's caps × lots (identical configs share one quote). 'plan' = snapshot × 1.25–1.4 — the intraday funding band to hold against adverse drift, SPAN refiles and MTM drag; a stated heuristic, not an exchange figure.">
-                  {(() => {
-                    const mv = marginFor?.(r);
-                    if (mv == null) return "—";
-                    // ── LOT_COMP_20260924 ── compounded run: base → peak (peak carries the plan band)
-                    const lcRow = lotCompOf(r?.config, r?.date_from, r?.date_to, r?.summary);
-                    const pv = lcRow?.mult > 1 ? marginFor?.(r, "peak") : null;
-                    if (pv && !mv.error) {
-                      const L0 = (x) => `₹${(x / 100000).toFixed(2)}L`;
-                      if (pv.error) return (<>{L0(mv.amount)}<span style={{ fontSize: 10, color: c.text.muted }}> → peak —!</span></>);
-                      return (<>
-                        {L0(mv.amount)}<span style={{ fontSize: 10, color: c.text.muted }}> → </span>{L0(pv.amount)}
-                        <span style={{ fontSize: 10, color: c.text.muted }}> {lcRow.base}→{lcRow.peak}L{pv.kind === "buy" ? " buy" : ` · plan ₹${(pv.amount * 1.25 / 100000).toFixed(1)}–${(pv.amount * 1.4 / 100000).toFixed(1)}L`}</span>
-                      </>);
-                    }
-                    if (mv.error) return <span title={`${mv.error} — retried on next page load / Refresh`} style={{ color: c.text.muted }}>—!</span>;
-                    const L = (x) => `₹${(x / 100000).toFixed(2)}L`;
-                    if (mv.kind === "buy") return (<>{L(mv.amount)}<span style={{ fontSize: 10, color: c.text.muted }}> buy</span></>);
-                    return (<>
-                      {L(mv.amount)}
-                      <span style={{ fontSize: 10, color: c.text.muted }}> plan ₹{(mv.amount * 1.25 / 100000).toFixed(1)}–{(mv.amount * 1.4 / 100000).toFixed(1)}L</span>
-                    </>);
-                  })()}
+                  {marginCell(r)}
                 </td>
                 {/* ── GROSS_CHARGES ── gross (signed) + charges (always debit) + net */}
-                <td style={{ padding: "8px 10px", textAlign: "right", ...typography.mono, ...pnlStyle(s.gross_pnl) }}>{money(s.gross_pnl)}</td>
-                <td style={{ padding: "8px 10px", textAlign: "right", ...typography.mono, color: c.loss }}>{s.total_charges != null ? `−${fmtInr(Math.abs(s.total_charges))}` : "—"}</td>
-                <td style={{ padding: "8px 10px", textAlign: "right", ...typography.mono, fontWeight: 700, ...pnlStyle(s.net_pnl) }}>{money(s.net_pnl)}</td>
+                <td style={{ ...num, ...pnlStyle(s.gross_pnl) }}>{fmtMoney(s.gross_pnl)}</td>
+                <td style={{ ...num, color: c.loss }}>{s.total_charges != null ? fmtMoney(-Math.abs(s.total_charges)) : "—"}</td>
+                <td style={{ ...num, fontWeight: 700, ...pnlStyle(s.net_pnl) }}>{fmtMoney(s.net_pnl)}</td>
                 {/* ── COMPARE_NET_AFTER_TAX_20260924 ── net − FY tax withdrawn − tax due; — when the run had no tax */}
-                {(() => {
-                  const v = netAfterTaxOf(s);
-                  if (v == null) return <td style={{ padding: "8px 10px", textAlign: "right", ...typography.mono, color: c.text.muted }}>—</td>;
-                  return (<td style={{ padding: "8px 10px", textAlign: "right", ...typography.mono, fontWeight: 600, ...pnlStyle(v) }}
-                    title={`tax withdrawn ${fmtInr(Number(s.lot_comp_tax_paid) || 0)}${Number(s.lot_comp_tax_accrued) > 0 ? ` · due ${fmtInr(Number(s.lot_comp_tax_accrued))}` : ""}`}>{money(v)}</td>);
-                })()}
-                <td style={{ padding: "8px 10px", textAlign: "right", ...typography.mono, color: (s.win_rate ?? 0) >= 50 ? c.profit : c.loss }}>{s.win_rate != null ? `${s.win_rate.toFixed(0)}%` : "—"}</td>
-                <td style={{ padding: "8px 10px", textAlign: "right", ...typography.mono }}>{s.total_trades ?? "—"}</td>
-                <td style={{ padding: "8px 10px", textAlign: "right", ...typography.mono, color: c.loss }}>{s.max_drawdown != null ? fmtInr(s.max_drawdown) : "—"}</td>
-                <td style={{ padding: "8px 10px", textAlign: "right", fontSize: 11, fontWeight: 700, color: STATUS_COLOR(c, r.status) }}>{r.status || "—"}</td>
-                <td style={{ padding: "8px 10px", textAlign: "right", whiteSpace: "nowrap" }}>
+                {withTax && (tax == null
+                  ? <td style={{ ...num, color: c.text.muted }}>—</td>
+                  : <td style={{ ...num, fontWeight: 600, ...pnlStyle(tax) }}
+                      title={`tax withdrawn ${fmtInr(Number(s.lot_comp_tax_paid) || 0)}${Number(s.lot_comp_tax_accrued) > 0 ? ` · due ${fmtInr(Number(s.lot_comp_tax_accrued))}` : ""}`}>{fmtMoney(tax)}</td>)}
+                <td style={{ ...num, color: c.text.secondary }}>{s.win_rate != null ? `${s.win_rate.toFixed(0)}%` : "—"}</td>
+                <td style={num}>{s.total_trades ?? "—"}</td>
+                <td style={{ ...num, color: c.loss }}>{s.max_drawdown != null ? fmtInr(s.max_drawdown) : "—"}</td>
+                <td style={{ ...cell, textAlign: "right" }}>
                   {onDownload && (   /* ── RUN_CSV_DOWNLOAD_20261016 ── */
                     <button title="Download this run's CSV" disabled={dlBusy}
                       onClick={() => onDownload(r.run_id)}
@@ -1457,6 +1502,25 @@ function RunsTable({
                   </button>
                 </td>
               </tr>
+              {/* maxWidth 0: a long line is cut at the table's width and never makes the table wider */}
+              <tr data-testid="run-settings" style={{ background: bg }}>
+                <td colSpan={2} />
+                <td colSpan={cols - 2} style={{ padding: "0 9px 8px", maxWidth: 0 }}>
+                  <div style={{ display: "flex", gap: 16, alignItems: "baseline" }}>
+                    <button type="button" title={open ? "Show only what differs" : "Show the main settings of this run"} onClick={() => flip(r.run_id)}
+                      style={{ flex: "0 1 auto", minWidth: 0, padding: 0, border: "none", background: "transparent", cursor: "pointer", textAlign: "left", font: "inherit",
+                        fontSize: 12, lineHeight: 1.55, color: c.text.secondary, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: open ? "normal" : "nowrap" }}>
+                      <span style={{ color: c.text.muted }}>{open ? "▾ " : "▸ "}</span>
+                      {open ? partsText(paramParts(r)) || "—" : diffWords(d, r, name)}
+                    </button>
+                    {/* ── RUN_FAVOURITES_20260830 ── inline note editor */}
+                    <div style={{ flex: "1 0 auto", maxWidth: "45%", minWidth: 0 }}>
+                      <RunNote value={r.note} c={c} onSave={(note) => onMeta?.(r.run_id, { note })} />
+                    </div>
+                  </div>
+                </td>
+              </tr>
+              </React.Fragment>
             );
           })}
         </tbody>
@@ -1474,6 +1538,7 @@ function CompareView({
   Card, fmtInr, EquityCurve, KPI_DEFS, PARAM_DEFS, STRAT_LABEL, onOpenRun,
 }) {
   const [baselineIdx, setBaselineIdx] = useState(0);
+  const [allParams, setAllParams] = useState(false);   // ── UI_ONE_LOOK_20261225 ── (TD-360, finding 27) settings that are the same in every column stay folded
   const wrapRef = useRef(null);
   const [w, setW] = useState(760);
   useEffect(() => {
@@ -1483,6 +1548,10 @@ function CompareView({
     setW(Math.max(320, wrapRef.current.offsetWidth - 32));
     return () => ro.disconnect();
   }, []);
+  // ── Column (metric) picker state — persisted in localStorage ──   ── UI_ONE_LOOK_20261225 ── above the early return: below it, the page broke when the second run was ticked
+  const [selectedKeys, setSelectedKeys] = useState(() => loadSelectedKeys(KPI_DEFS));
+  const [pickerOpen, setPickerOpen] = useState(false);
+  useEffect(() => { saveSelectedKeys(selectedKeys); }, [selectedKeys]);
 
   if (runs.length < 2) {
     return <Card elevated style={{ padding: 32, textAlign: "center", color: c.text.muted, fontSize: 13 }}>Select at least two runs to compare.</Card>;
@@ -1493,6 +1562,14 @@ function CompareView({
     d: detail[r.run_id],
     loading: detailLoading[r.run_id],
   }));
+
+  // ── UI_ONE_LOOK_20261225 ── what differs between these runs, in the heads, the legend and the list of settings
+  const diffs = diffsOf(runs);
+  // the names and the rule of the list and the report: a setting counts when it differs between runs of one strategy
+  const { keys, flat } = differing(forDiff(runs));
+  const rowOf = (k) => ({ key: k, label: keyWords(k), vals: cols.map(({ run: r }) => (k in flat.get(r.run_id) || keys.get(r.strategy_id).includes(k) ? valueWords(k, flat.get(r.run_id)[k]) : null)) });
+  const differ = [...new Set([...keys.values()].flat())].map(rowOf);
+  const shownParams = allParams ? [...new Set([...flat.values()].flatMap((f) => Object.keys(f)))].sort().map(rowOf) : differ;
 
   // Per-KPI: compute each run's raw value, find best (by dir), format + delta.
   const valueFor = (def, col) => def.get(col.d?.metrics, col.run.summary, col.run);   // ── MARGIN_COLUMNS ── run passed for config-derived defs
@@ -1505,17 +1582,21 @@ function CompareView({
         borderBottom: `2px solid ${c.border.light}`, background: isBase ? c.primaryBg : "transparent" }}>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4 }}>
           <span style={{ fontSize: 13, fontWeight: 700, color: c.text.primary }}>{STRAT_LABEL[r.strategy_id] || r.strategy_id}</span>
-          <span style={{ fontSize: 10, ...typography.mono, color: c.text.muted }}>{r.run_id.slice(0, 8)}</span>
-          <span style={{ fontSize: 10, color: c.text.tertiary }}>{r.date_from} → {r.date_to}</span>
-          <span style={{ fontSize: 9, color: c.text.muted, fontFamily: "monospace", maxWidth: 150, textAlign: "right", lineHeight: 1.3 }}>{paramSummary(r) || "—"}</span>
+          <span style={{ fontSize: 11, ...typography.mono, color: c.text.muted }}>{r.run_id.slice(0, 8)}</span>
+          <span style={{ fontSize: 11, fontWeight: 500, color: c.text.tertiary, whiteSpace: "nowrap" }}>{fmtDay(r.date_from, { weekday: false })} → {fmtDay(r.date_to, { weekday: false })}</span>
+          {/* ── UI_ONE_LOOK_20261225 ── at most three lines; the settings stand in the list below */}
+          {diffs.get(r.run_id)?.state !== "only" && (
+            <span title={partsText(paramParts(r))} style={{ fontSize: 11, fontWeight: 500, color: c.text.muted, maxWidth: 220, textAlign: "right", lineHeight: 1.35,
+              display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 3, overflow: "hidden" }}>{diffWords(diffs.get(r.run_id), r, STRAT_LABEL[r.strategy_id] || r.strategy_id)}</span>
+          )}
           <div style={{ display: "flex", gap: 6, marginTop: 2 }}>
             <button onClick={() => setBaselineIdx(idx)}
               style={{ border: "none", background: "transparent", cursor: "pointer",
-                fontSize: 10, fontWeight: 700, color: isBase ? c.primary : c.text.muted }}>
+                fontSize: 11, fontWeight: 700, color: isBase ? c.primary : c.text.muted }}>
               {isBase ? "● baseline" : "set baseline"}
             </button>
             <button onClick={() => onOpenRun?.(r.run_id)}
-              style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: 10, fontWeight: 700, color: c.primary }}>open</button>
+              style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: 11, fontWeight: 700, color: c.primary }}>open</button>
           </div>
         </div>
       </th>
@@ -1523,11 +1604,6 @@ function CompareView({
   };
 
   const anyLoading = cols.some((col) => col.loading || !col.d);
-
-  // ── Column (metric) picker state — persisted in localStorage ──
-  const [selectedKeys, setSelectedKeys] = useState(() => loadSelectedKeys(KPI_DEFS));
-  const [pickerOpen, setPickerOpen] = useState(false);
-  useEffect(() => { saveSelectedKeys(selectedKeys); }, [selectedKeys]);
 
   const toggleKey = (key) =>
     setSelectedKeys((prev) => {
@@ -1622,7 +1698,7 @@ function CompareView({
           </span>
           <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
             <button onClick={downloadComparisonCsv} title="Download the comparison matrix as CSV"
-              style={{ padding: "5px 10px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 11, fontWeight: 600, background: c.primary, color: "#fff" }}>↓ CSV</button>
+              style={{ padding: "5px 10px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 11, fontWeight: 600, background: c.primary, color: c.onPrimary }}>↓ CSV</button>
             <button onClick={resetDefaults} style={{ padding: "5px 10px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 11, fontWeight: 600, background: c.bg.tertiary, color: c.text.primary }}>Defaults</button>
             <button onClick={() => setAll(true)} style={{ padding: "5px 10px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 11, fontWeight: 600, background: c.bg.tertiary, color: c.text.primary }}>All</button>
             <button onClick={() => setAll(false)} style={{ padding: "5px 10px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 11, fontWeight: 600, background: c.bg.tertiary, color: c.text.primary }}>None</button>
@@ -1662,7 +1738,7 @@ function CompareView({
         {anyLoading ? (
           <div style={{ padding: "48px 0", textAlign: "center", color: c.text.muted, fontSize: 13 }}>Loading run trades…</div>
         ) : (
-          <EquityOverlay cols={cols} width={w} height={260} c={c} fmtInr={fmtInr} STRAT_LABEL={STRAT_LABEL} />
+          <EquityOverlay cols={cols} width={w} height={260} c={c} fmtInr={fmtInr} STRAT_LABEL={STRAT_LABEL} diffs={diffs} />
         )}
       </Card>
 
@@ -1677,13 +1753,18 @@ function CompareView({
           </thead>
           <tbody>
             {/* PARAMS section */}
-            <SectionRow label="Parameters" span={cols.length + 1} c={c} />
-            {PARAM_DEFS.map((p) => {
-              const vals = cols.map((col) => p.get(col.run));
-              if (vals.every((v) => v == null || v === "")) return null;  // hide params none of them set
+            {/* ── UI_ONE_LOOK_20261225 ── only what differs; the rest on demand */}
+            <SectionRow span={cols.length + 1} c={c} label={allParams ? "All settings" : differ.length ? `Settings that differ: ${differ.length}` : keys.size > 1 ? "Settings: every strategy has its own" : "Settings: nothing differs"}
+              more={(
+                <button type="button" data-testid="params-all" onClick={() => setAllParams((v) => !v)}
+                  style={{ border: "none", background: "transparent", cursor: "pointer", color: c.primary, fontSize: 12, fontWeight: 600, padding: 0, marginLeft: 12, textTransform: "none", letterSpacing: 0 }}>
+                  {allParams ? "Only what differs" : "Show all settings"}
+                </button>
+              )} />
+            {shownParams.map(({ key, label, vals }) => {
               return (
-                <tr key={p.key} style={{ borderTop: `1px solid ${c.border.dark}` }}>
-                  <td style={{ padding: "7px 12px", color: c.text.secondary, fontWeight: 600 }}>{p.label}</td>
+                <tr key={key} style={{ borderTop: `1px solid ${c.border.dark}` }}>
+                  <td style={{ padding: "7px 12px", color: c.text.secondary, fontWeight: 600 }}>{label}</td>
                   {vals.map((v, idx) => {
                     const base = vals[baselineIdx];
                     const diff = idx !== baselineIdx && v !== base;
@@ -1717,12 +1798,12 @@ function CompareView({
                         const isBest = def.dir !== 0 && v != null && v === bestVal && nums.length > 1;
                         const delta = idx !== baselineIdx ? fmtDelta(def, v, base) : null;
                         return (
-                          <td key={idx} style={{ padding: "7px 12px", textAlign: "right", ...typography.mono,
+                          <td key={idx} style={{ padding: "7px 12px", textAlign: "right", whiteSpace: "nowrap", ...typography.mono,
                             background: idx === baselineIdx ? c.primaryBg : isBest ? c.successBg : "transparent" }}>
                             <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
                               <span style={{ fontWeight: isBest ? 800 : 600,
                                 color: isBest ? c.profit : c.text.primary }}>{def.fmt(v)}</span>
-                              {delta && <span style={{ fontSize: 9, color: delta.color }}>{delta.text}</span>}
+                              {delta && <span style={{ fontSize: 11, color: delta.color }}>{delta.text}</span>}
                             </div>
                           </td>
                         );
@@ -1748,12 +1829,12 @@ function CompareView({
   );
 }
 
-function SectionRow({ label, span, c }) {
+function SectionRow({ label, span, c, more = null }) {
   return (
     <tr>
       <td colSpan={span} style={{ padding: "8px 12px", background: c.bg.secondary,
         fontSize: 11, fontWeight: 800, letterSpacing: 0.5, textTransform: "uppercase", color: c.text.muted,
-        borderTop: `2px solid ${c.border.light}` }}>{label}</td>
+        borderTop: `2px solid ${c.border.light}` }}>{label}{more}</td>
     </tr>
   );
 }
@@ -1778,10 +1859,8 @@ function ExitReasonRows({ cols, c, typography, fmtInr, baselineIdx }) {
                 background: idx === baselineIdx ? c.primaryBg : "transparent" }}>
                 {er ? (
                   <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
-                    <span style={{ color: er.pnl >= 0 ? c.profit : c.loss, fontWeight: 700 }}>
-                      {er.pnl >= 0 ? "+" : "-"}{fmtInr(Math.abs(er.pnl))}
-                    </span>
-                    <span style={{ fontSize: 9, color: c.text.muted }}>
+                    <span style={{ color: er.pnl >= 0 ? c.profit : c.loss, fontWeight: 700, whiteSpace: "nowrap" }}>{fmtMoney(er.pnl)}</span>
+                    <span style={{ fontSize: 11, color: c.text.muted, whiteSpace: "nowrap" }}>
                       {er.trades}t · {er.trades ? Math.round((er.wins / er.trades) * 100) : 0}%
                     </span>
                   </div>
@@ -1817,10 +1896,8 @@ function EntryConditionRows({ cols, c, typography, fmtInr, baselineIdx }) {
                 background: idx === baselineIdx ? c.primaryBg : "transparent" }}>
                 {ec ? (
                   <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
-                    <span style={{ color: ec.pnl >= 0 ? c.profit : c.loss, fontWeight: 700 }}>
-                      {ec.pnl >= 0 ? "+" : "-"}{fmtInr(Math.abs(ec.pnl))}
-                    </span>
-                    <span style={{ fontSize: 9, color: c.text.muted }}>
+                    <span style={{ color: ec.pnl >= 0 ? c.profit : c.loss, fontWeight: 700, whiteSpace: "nowrap" }}>{fmtMoney(ec.pnl)}</span>
+                    <span style={{ fontSize: 11, color: c.text.muted, whiteSpace: "nowrap" }}>
                       {ec.trades}t · {ec.trades ? Math.round((ec.wins / ec.trades) * 100) : 0}%
                     </span>
                   </div>
@@ -1836,7 +1913,7 @@ function EntryConditionRows({ cols, c, typography, fmtInr, baselineIdx }) {
 /* ── COND_MATRIX END ── */
 
 /* ── overlaid equity curves (multi-series, net cumulative) ── */
-function EquityOverlay({ cols, width, height, c, fmtInr, STRAT_LABEL }) {
+function EquityOverlay({ cols, width, height, c, fmtInr, STRAT_LABEL, diffs }) {
   const series = cols
     .map((col, i) => {
       const eq = col.d?.metrics?.equityCurve;
@@ -1849,7 +1926,7 @@ function EquityOverlay({ cols, width, height, c, fmtInr, STRAT_LABEL }) {
     return <div style={{ padding: "40px 0", textAlign: "center", color: c.text.muted, fontSize: 13 }}>No closed trades to chart</div>;
   }
 
-  const PAL = [c.primary, c.profit, c.warning, c.loss, "#a855f7", "#14b8a6", "#f97316"];
+  const PAL = [c.primary, "#f97316", "#a855f7", "#14b8a6", "#ec4899", "#b59b1f", "#64748b"];   // ── UI_ONE_LOOK_20261225 ── no curve in the green or red of a profit or loss
   const P = { top: 16, right: 16, bottom: 24, left: 76 };
   const W = width - P.left - P.right;
   const H = height - P.top - P.bottom;
@@ -1869,7 +1946,7 @@ function EquityOverlay({ cols, width, height, c, fmtInr, STRAT_LABEL }) {
           <g key={i}>
             <line x1={P.left} y1={py(t)} x2={P.left + W} y2={py(t)} stroke={c.border.dark} strokeWidth={0.5} />
             <text x={P.left - 6} y={py(t) + 4} textAnchor="end" fontSize={9} fill={c.text.muted} fontFamily="monospace">
-              {t < 0 ? "-" : ""}{fmtInr(Math.abs(t))}
+              {fmtMoney(t, { sign: false })}
             </text>
           </g>
         ))}
@@ -1887,18 +1964,18 @@ function EquityOverlay({ cols, width, height, c, fmtInr, STRAT_LABEL }) {
         {series.map((s) => {
           const color = PAL[s.idx % PAL.length];
           const end = s.points[s.points.length - 1];
-          const summary = paramSummary(s.run);
+          const summary = diffWords(diffs.get(s.run.run_id), s.run, STRAT_LABEL[s.run.strategy_id] || s.run.strategy_id);   // ── UI_ONE_LOOK_20261225 ──
           return (
             <div key={s.run.run_id} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11 }}>
               <span style={{ width: 14, height: 3, background: color, borderRadius: 2, flexShrink: 0 }} />
               <span style={{ color: c.text.secondary, fontWeight: 700, whiteSpace: "nowrap" }}>
                 {STRAT_LABEL[s.run.strategy_id] || s.run.strategy_id} {s.run.run_id.slice(0, 6)}
               </span>
-              <span style={{ color: c.text.muted, fontFamily: "monospace", fontSize: 10, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <span style={{ color: c.text.muted, fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {summary || "—"}
               </span>
               <span style={{ fontFamily: "monospace", color: end >= 0 ? c.profit : c.loss, marginLeft: "auto", flexShrink: 0, fontWeight: 700 }}>
-                {end >= 0 ? "+" : "-"}{fmtInr(Math.abs(end))}
+                {fmtMoney(end)}
               </span>
             </div>
           );

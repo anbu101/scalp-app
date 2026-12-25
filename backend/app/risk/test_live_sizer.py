@@ -18,6 +18,10 @@ TMP = Path(tempfile.mkdtemp(prefix="live_sizer_"))
 os.environ.setdefault("SCALP_APP_HOME", str(TMP / "home"))
 
 import app.risk.live_sizer as LS                       # noqa: E402
+from app.license import license_state                  # noqa: E402
+
+LEVEL = ["admin"]                                      # ── UI_SAY_IT_20261225 ── the sentences below are the admin's; section 9 is everybody else's
+license_state.ui_level = lambda: LEVEL[0]
 
 FAILS, OK = [], [0]
 
@@ -227,6 +231,58 @@ try:
         check("DELETE missing → 404", e.status_code == 404)
 except ImportError as e:
     print(f"  note: routes skipped ({e}) — fastapi not importable here")
+
+print("\n── 9. what a licence that is not the admin's reads (UI_SAY_IT_20261225, TC-UIRUL-0022, 0023) ──")
+import re                                              # noqa: E402
+
+LS.add_adjustment("2026-10-27", "DEPOSIT", 700000)                               # Icarus and Timberwolf go up a lot
+CFGS["VET_V1"] = dict(VET_CFG, trade_execution_mode="PAPER")
+admin = LS.compute()
+
+
+def partly(sid, warns):                                                          # the reader of the Dashboard's legs says it its own way
+    if sid == "TMA_V2":
+        warns.append(f"{sid} live mapper: OperationalError('no such column: sl_price')")
+    if sid == "IC_V2":
+        raise RuntimeError("reader down")
+    return list(LEGS.get(sid, []))
+
+
+def said(d):
+    return " | ".join(d["warnings"] + [p["field"] for r in d["rows"] for p in r["preview"]])
+
+
+def refused(member):
+    try:
+        LS.save_config(dict(PLAN, members=member))
+    except ValueError as e:
+        return str(e)
+
+
+LS._legs_reader = partly
+own_cfg = LS._config_reader
+LS._config_reader = lambda sid: (_ for _ in ()).throw(OSError("vet_v1.json: s1.main")) if sid == "VET_V1" else own_cfg(sid)
+bad_admin, bad = LS.compute(), {}
+LEVEL[0] = "standard"
+bad = LS.compute()
+LS._legs_reader, LS._config_reader = (lambda sid, warns: list(LEGS.get(sid, []))), own_cfg
+std = LS.compute()
+RAW = re.compile(r"[A-Z]{2,5}_V\d|Iron Condor|TMA V|VET V|Error|\w\.\w+\.lots|adjust|legs\.")
+check("TC-UIRUL-0022 the admin still reads ids, fields and the exception", all(x in said(bad_admin) for x in (
+      "IC_V2: legs read failed (RuntimeError('reader down'))", "TMA_V2 live mapper", "VET_V1: config read failed (OSError(", "legs.L1.lots", "s1.main.lots")), said(bad_admin))
+check("TC-UIRUL-0022 everybody else reads code names and plain words", not RAW.search(said(std) + said(bad)), said(std) + " || " + said(bad))
+check("TC-UIRUL-0022 … and is still told what is wrong", all(x in said(bad) for x in (
+      "Icarus: its trades could not all be read", "Timberwolf: its trades could not all be read", "Velvet: its settings could not be read"))
+      and "Velvet is in PAPER mode" in said(std), said(bad))
+check("TC-UIRUL-0022 the lots to set are one field, as on their Settings page",
+      [r["preview"] for r in std["rows"][:2]] == [[{"field": "Number of Lots", "now": 3, "to": 4}]] * 2, [r["preview"] for r in std["rows"]])
+same = lambda d: {k: v for k, v in d.items() if k not in ("warnings", "rows")} | {"rows": [{k: v for k, v in r.items() if k != "preview"} for r in d["rows"]]}
+check("TC-UIRUL-0022 not one figure differs", same(std) == same(admin))
+no = [refused({"TMA_V2": {"start": 3, "max": 2}}), refused({"VET_V1": {"start": 0}}), refused({"IC_V2": {"start": "x"}})]
+check("TC-UIRUL-0023 a refused plan names the strategy by its code name", no == [
+      "Timberwolf: max lots (2) is below its start lots (3)", "Velvet: start lots must be at least 1", "Icarus: start and max lots must be whole numbers"], no)
+license_state.ui_level = lambda: 1 / 0
+check("TC-UIRUL-0023 a licence that cannot be read counts as not admin", "Velvet is in PAPER mode" in said(LS.compute()) and not RAW.search(said(LS.compute())))
 
 print(f"\n{OK[0]} passed, {len(FAILS)} failed")
 sys.exit(1 if FAILS else 0)

@@ -8,6 +8,7 @@
 from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter
+from app.api.standard_view import close_for_licence, for_licence   # ── UI_SAY_IT_20261225 ── (TD-356) rules stay out for a standard licence
 
 router = APIRouter(prefix="/api/emc_v1", tags=["EMC_V1"])
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -22,6 +23,7 @@ def _hm(m):
 
 
 @router.get("/state")
+@for_licence
 def emc_state():
     try:
         from app.engine.emc.emc_runtime import get_emc_manager, get_emc_engine
@@ -39,8 +41,10 @@ def emc_state():
                                                     "arm_hyst_pct", "rearm_after_tp", "blackout_no_entry",
                                                     "expiry_sl_pts", "expiry_entry_cutoff")},
                     "day": dict(mgr.day_stats or {})})
+        out["ready"] = False               # ── UI_ONE_LOOK_20261225 ── (TD-360) for everybody: while it boots it has not looked yet whether it holds a trade
         if eng is not None:
             out["phase"] = eng.phase()
+            out["ready"] = bool(getattr(eng, "ready", True))
             out["expiry_rules"] = bool(getattr(eng, "expiry_rules", False))   # ── EMC_E_SEAL_20261212 ──
             out["refused"] = eng.refused
             sp = eng.spot
@@ -88,6 +92,7 @@ def emc_state():
 
 
 @router.post("/square_off")
+@close_for_licence
 def emc_square_off():
     try:
         from app.engine.emc.emc_runtime import get_emc_manager

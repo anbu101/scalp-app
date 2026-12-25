@@ -418,6 +418,30 @@ o = feed()
 check("TC-BEAT-0152 a broken watcher never breaks the feed", o["ok"] and o.get("trouble") is None and "error" not in o, o.get("error"))
 SW.problems, SW._problems = _real_p, []
 
+# ── UI_SAY_IT_20261225 ── (TD-356) TC-UIRUL-0040: what the page of a standard licence gets
+print("the page's answer by licence")
+_stop = F._stop_for
+F._stop_for = lambda sid, book: -35000.0
+F.CACHE.clear()
+adm = F.fleet_today_answer()
+license_state.ui_level = lambda: "standard"
+F.CACHE.clear()
+std, own = F.fleet_today_answer(), F.get_fleet_today()
+_open = [r for r in own["strategies"] if r["open_legs"]]
+check("TC-UIRUL-0040 the admin's page still gets the stops", any(r["stop"] == -35000.0 for r in adm["strategies"]) and "risk_to_stops" in adm["totals"]["PAPER"])
+check("TC-UIRUL-0040 a standard licence gets no stop, not even the sum it can be worked out from",
+      bool(std["strategies"]) and all(r["stop"] is None for r in std["strategies"]) and not any("risk_to_stops" in t or "stops_known" in t for t in std["totals"].values())
+      and "35000" not in str(std))
+check("TC-UIRUL-0040 its own figures are the same", [(r["key"], r["gross"], r["net"], r["open_legs"]) for r in std["strategies"]] == [(r["key"], r["gross"], r["net"], r["open_legs"]) for r in adm["strategies"]])
+check("TC-UIRUL-0040 the Fleet Monitor's reader keeps the stop whatever the licence", bool(_open) and all(r["stop"] == -35000.0 for r in _open))
+_legs = F._legs_for
+F._legs_for = lambda sid, w: (_ for _ in ()).throw(RuntimeError("tma2_trades is locked"))
+F.CACHE.clear()
+check("TC-UIRUL-0040 a strategy that cannot be read: no engine text for a standard licence", "tma2_trades" not in str(F.fleet_today_answer()) and "tma2_trades" in str(F.get_fleet_today()))
+F._legs_for, F._stop_for = _legs, _stop
+license_state.ui_level = lambda: "admin"
+F.CACHE.clear()
+
 print()
 if FAILS:
     print(f"FAILED {len(FAILS)}:")

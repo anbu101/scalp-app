@@ -25,7 +25,7 @@ import { IndexChips, INDEX_COLOR } from "../components/calm/CalmHero";
 import { useIndexPaths } from "../components/calm/useIndexPaths";
 import { nowMinIst } from "../components/fleet/fleetFormat";
 import { colors } from "../tokens";
-import { inr, hm, mono, box } from "./fleetKit";
+import { inr, hm, mono, box, oldSince, fleetScope, OldLine, StopsHit } from "./fleetKit";   // ── UI_FLEET_20261225 ── the last four
 
 const OVERLAY_KEY = "scalp.fleet.indexOverlay";     // which index is drawn (the Dashboard keeps its own choice)
 const MACHINES_KEY = "scalp.fleet.chartMachines";   // which machines' lines are drawn
@@ -103,7 +103,8 @@ function MachineChips({ machines, picked, toggle, compact }) {
               background: sel ? C.surface : "transparent", border: `1px solid ${C.line}` }}>
             <span aria-hidden="true" style={{ width: 14, flexShrink: 0, borderTop: `2px solid ${sel ? m.color : C.muted}` }} />
             <b style={{ fontWeight: 600, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.label}</b>
-            {m.has_numbers && <span style={{ ...T.num, fontWeight: 600, color: tone(m.mtm), whiteSpace: "nowrap" }}>{inr(m.mtm)}</span>}
+            {m.has_numbers && <span style={{ ...T.num, fontWeight: 600, color: oldSince(m) ? C.muted : tone(m.mtm),   /* ── UI_FLEET_20261225 ── */
+              whiteSpace: "nowrap" }}>{inr(m.mtm)}</span>}
           </button>
         );
       })}
@@ -121,7 +122,8 @@ function Stat({ label, value, sub, valueColor, onClick, first, compact }) {
       <div style={{ fontSize: 11, fontWeight: 500, lineHeight: 1.3, letterSpacing: "0.5px", textTransform: "uppercase", color: C.muted }}>{label}</div>
       <div style={{ display: "flex", flexWrap: compact ? "wrap" : "nowrap", alignItems: "baseline", columnGap: SP.sm, minWidth: 0 }}>
         <span style={{ ...mono, fontSize: 17, fontWeight: 700, whiteSpace: "nowrap", color: valueColor || C.ink }}>{value}</span>
-        {sub && <span style={{ ...T.meta, color: C.muted, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sub}</span>}
+        {sub && <span style={{ ...T.meta, color: C.muted, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
+          whiteSpace: typeof sub === "string" ? "nowrap" : "normal" }}>{sub}</span>}{/* ── UI_FLEET_20261225 ── the stops line may take two lines: its money is never cut */}
       </div>
     </Tag>
   );
@@ -150,20 +152,21 @@ export default function FleetHero({ d, isMobile, go, onlineSub }) {
   const overlays = on.filter((k) => market?.[k]?.prev && (market[k].path || []).length > 1)
     .map((k) => ({ key: k, label: k, color: INDEX_COLOR[k], prev: market[k].prev, path: market[k].path }));
   const bigStyle = compact ? T.heroSm : { ...T.hero, fontSize: 40, lineHeight: "44px" };
-  const n = t.machines ?? machines.length;
+  const scope = fleetScope(d);   // ── UI_FLEET_20261225 ── (TD-358, finding 11) "5 of 6 machines reporting" and whose old figures are in the total
 
   return (
     <div data-testid="fleet-hero" style={{ ...box, padding: `${SP.md}px ${SP.lg}px`, display: "flex", flexDirection: "column", gap: SP.sm }}>
       <section aria-label="Fleet today" style={{ display: "flex", flexDirection: "column", gap: SP.sm, minWidth: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: SP.sm, ...T.meta, color: C.muted }}>
           <span style={{ ...T.meta, fontWeight: 600, letterSpacing: "0.06em", color: C.ink, border: `1px solid ${C.ink}`, borderRadius: 4, padding: `0 ${SP.xs}px` }}>LIVE</span>
-          <span title="realised + open, before charges">Fleet MTM today · {n === 1 ? "1 machine" : `all ${n} machines`}</span>
+          <span title="realised + open, before charges">Fleet MTM today · {scope.text}</span>
         </div>
         <div data-testid="fleet-hero-row" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: SP.md, rowGap: SP.sm, minWidth: 0 }}>
-          <div data-testid="fleet-hero-figure" style={{ ...bigStyle, color: tone(mtm ?? 0), whiteSpace: "nowrap" }}>{inr(t.mtm)}</div>
+          <div data-testid="fleet-hero-figure" style={{ ...bigStyle, color: scope.allOld ? C.muted : tone(mtm ?? 0), whiteSpace: "nowrap" }}>{inr(t.mtm)}</div>
           <Split realised={t.realised} unrealised={t.unrealised} mtm={t.mtm} peak={fleetPeak(series, t.mtm)} compact />
           <div style={{ marginLeft: compact ? 0 : "auto", minWidth: 0 }}><IndexChips market={market} on={on} toggle={toggleIndex} compact dense={!compact} /></div>
         </div>
+        <OldLine text={scope.includes} testId="fleet-hero-old" />
         {canPick && <MachineChips machines={machines} picked={picked} toggle={toggleMachine} compact={compact} />}
         <CalmChart lines={lines} overlays={overlays} nowMin={nowMin} height={compact ? 120 : 170} compact={compact} note={false} />
       </section>
@@ -171,10 +174,10 @@ export default function FleetHero({ d, isMobile, go, onlineSub }) {
         <div data-testid="fleet-hero-strip" style={{ display: "flex", flexWrap: "wrap", rowGap: SP.sm, paddingTop: SP.sm, marginLeft: -(SP.lg + 1) }}>
           <Stat first compact={compact} label="Booked after charges" value={inr(t.booked)} valueColor={tone(numOrNull(t.booked) ?? 0)} sub="closed trades" />
           <Stat compact={compact} label="Open legs" value={String(t.open_legs ?? 0)}
-            sub={t.risk_to_stops !== null && t.risk_to_stops !== undefined ? `risk to stops ${inr(t.risk_to_stops)}` : "across the fleet"} />
+            sub={t.risk_to_stops !== null && t.risk_to_stops !== undefined ? <StopsHit v={t.risk_to_stops} old={scope.allOld} /> : "across the fleet"} />
           <Stat compact={compact} label="Machines online" value={`${t.online ?? 0} / ${t.machines ?? 0}`} sub={onlineSub}
             valueColor={t.online < t.machines ? colors.warning : undefined} />
-          <Stat compact={compact} label="Alerts to acknowledge" value={String(t.unacked ?? 0)} valueColor={t.unacked ? colors.danger : undefined}
+          <Stat compact={compact} label="Alerts waiting" value={String(t.unacked ?? 0)} valueColor={t.unacked ? colors.danger : undefined}
             sub={t.oldest_unacked ? `oldest ${hm(t.oldest_unacked)}` : "none"} onClick={() => go("alerts", { unacked: "1", days: "7" })} />
         </div>
       </div>

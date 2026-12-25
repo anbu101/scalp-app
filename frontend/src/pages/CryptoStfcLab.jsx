@@ -21,6 +21,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getApiBase } from "../api/base";
 import { colors, spacing, typography } from "../tokens";
+import { fmtStamp } from "../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
 
 const LS_KEY = "crypto_stfc_params_v2";
 
@@ -103,7 +104,7 @@ function StatCard({ label, value, sub, tone }) {
 }
 function usd(v, d = 2) {
   if (v === null || v === undefined) return "—";
-  const s = v < 0 ? "-" : "";
+  const s = v < 0 ? "−" : "";
   return `${s}$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: d })}`;
 }
 const pnlCol = (v) => (v > 0 ? colors.success : v < 0 ? colors.danger : colors.text.primary);
@@ -555,7 +556,7 @@ export default function CryptoStfcLab() {
                   </tr></thead>
                   <tbody>{run.trades.slice(-200).reverse().map((t) => (
                     <tr key={t.ts} style={{ borderBottom: `1px solid ${colors.border.light}` }}>
-                      <td style={{ padding: "3px 6px", textAlign: "right", whiteSpace: "nowrap" }}>{new Date(t.ts * 1000).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: false })}</td>
+                      <td style={{ padding: "3px 6px", textAlign: "right", whiteSpace: "nowrap" }}>{fmtStamp(t.ts)}</td>
                       <td style={{ padding: "3px 6px", textAlign: "right", color: t.dir === 1 ? colors.success : colors.danger, fontWeight: 600 }}>{t.dir === 1 ? "L" : "S"}</td>
                       <td style={{ padding: "3px 6px", textAlign: "right" }}>{t.entry.toFixed(1)}</td>
                       <td style={{ padding: "3px 6px", textAlign: "right" }}>{t.exit.toFixed(1)}</td>
@@ -590,7 +591,7 @@ export default function CryptoStfcLab() {
                 <div key={r.run_id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12,
                   padding: "6px 10px", borderRadius: 6, background: run?.run_id === r.run_id ? colors.primaryBg : colors.bg.tertiary }}>
                   <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-                    <span style={{ color: colors.text.tertiary }}>{new Date(r.created_at * 1000).toLocaleString("en-IN", { hour12: false })}</span>
+                    <span style={{ color: colors.text.tertiary }}>{fmtStamp(r.created_at)}</span>
                     <span>{r.params.cells > 1 ? `grid ${r.params.cells} cells` : cellLabel(p.cell)}</span>
                     <span style={{ color: colors.text.tertiary }}>{r.params.date_from || "…"} → {r.params.date_to || "…"}</span>
                     <span style={{ fontWeight: 700, color: pnlCol(p.net) }}>{usd(p.net, 0)}</span>

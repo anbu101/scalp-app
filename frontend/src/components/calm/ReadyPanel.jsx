@@ -3,13 +3,17 @@
 // place when the market opens — Zerodha login (time, or a Log in button), Angel login
 // (only when Angel is set up), market feed, engine (+ how many strategies are armed),
 // and the stops kept at the broker for LIVE carried legs (only when there are any).
+// ── UI_SAY_IT_20261225 ── (TD-356) The first row is the Trading switch: with it off, every other row could be green and nothing would trade.
 // Reads /zerodha/status, /api/acc2/status and /api/fleet/ready every 15 s while shown.
 import { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "../../api/base";
-import { MARKET_START_MIN } from "../../marketSession";
+import { MARKET_START_MIN, isHoliday } from "../../marketSession";
 import { stratName } from "../../strategies/displayNames";
 import { stopsSummary } from "./readyStops";   // ── READY_HEDGE_STOPS_20261130 (DEF-122) ──
 import { C, T, SP, RADIUS } from "./calm";
+import { useTradingSwitch } from "../../hooks/useTradingSwitch";   // ── UI_SAY_IT_20261225 ──
+import { guardError } from "../../api";
+import { loginAngel, openZerodhaLogin, prepareZerodhaLogin } from "../kit/brokerLogin";   // ── UI_SAY_IT_20261225 ──
 
 const DOT = { ok: C.up, warn: C.warn, bad: C.down, idle: C.muted };
 
@@ -51,12 +55,12 @@ export function useReady(enabled) {
   return { ...s, reload };
 }
 
-function LoginButton({ label = "Log in", busy, onClick, title }) {
+function LoginButton({ label = "Log in", busyLabel = "Opening…", busy, onClick, title }) {
   return (
     <button type="button" onClick={onClick} disabled={busy} title={title} data-testid="ready-login"
       style={{ font: "inherit", ...T.body, fontWeight: 600, cursor: busy ? "default" : "pointer", minHeight: 32,
         padding: `${SP.xs}px ${SP.md + 2}px`, borderRadius: RADIUS.inner - 4, border: 0,
-        background: C.accent, color: "var(--c-bg-primary)", opacity: busy ? 0.6 : 1 }}>   {/* ── READY_LOGIN_LABEL_20261118 (DEF-062) ── was --c-bg-page: transparent on Arcade / Kolam, so the label vanished */}{busy ? "Opening…" : label}</button>
+        background: C.accent, color: "var(--c-bg-primary)", opacity: busy ? 0.6 : 1 }}>   {/* ── READY_LOGIN_LABEL_20261118 (DEF-062) ── was --c-bg-page: transparent on Arcade / Kolam, so the label vanished */}{busy ? busyLabel : label}</button>
   );
 }
 
@@ -74,10 +78,13 @@ function Row({ id, state, label, children }) {
 }
 
 export default function ReadyPanel({ nowMin, armed, isAdminUi = false, compact = false, day }) {
-  const show = isPreOpen(nowMin, day);
+  const show = isPreOpen(nowMin, day) && !isHoliday();   // ── UI_SAY_IT_20261225 ── holiday
   const s = useReady(show);
   const [busy, setBusy] = useState(null);
   const [note, setNote] = useState(null);
+  const { on: tradingOn, setOn } = useTradingSwitch();   // ── UI_SAY_IT_20261225 ──
+  const askZerodha = show && s.loaded && s.zerodha?.configured !== false && !(s.zerodha?.connected && !s.zerodha.session_expired);
+  useEffect(() => { if (askZerodha) prepareZerodhaLogin(); }, [askZerodha]);
   if (!show || !s.loaded) return null;
 
   const z = s.zerodha;
@@ -89,22 +96,18 @@ export default function ReadyPanel({ nowMin, armed, isAdminUi = false, compact =
 
   const zLogin = async () => {
     setBusy("zerodha"); setNote(null);
-    try {
-      const res = await getJson("/zerodha/login-url");
-      const url = res?.login_url;
-      if (!url) throw new Error("no login URL");
-      if (window.__TAURI__?.shell?.open) await window.__TAURI__.shell.open(url);
-      else window.open(url, "_blank");
-    } catch (e) { setNote(`Zerodha: ${e.message}`); }
+    setNote(await openZerodhaLogin());
     setTimeout(() => setBusy(null), 4000);
   };
   const aLogin = async () => {
     setBusy("angel"); setNote(null);
-    try {
-      const res = await getJson("/api/acc2/force-login", { method: "POST" });
-      if (!res?.connected) setNote(`Angel: ${res?.last_error || "login failed"}`);
-    } catch (e) { setNote(`Angel: ${e.message}`); }
+    setNote(await loginAngel());
     await s.reload();
+    setBusy(null);
+  };
+  const turnOn = async () => {
+    setBusy("trading"); setNote(null);
+    try { await setOn(true); } catch (e) { setNote(`Trading was not turned on. ${guardError(e)}`); }
     setBusy(null);
   };
 
@@ -116,7 +119,7 @@ export default function ReadyPanel({ nowMin, armed, isAdminUi = false, compact =
     : ["idle", "—"];
 
   // ── READY_HEDGE_STOPS_20261130 (DEF-122) ── hedge wings with no stop are not counted as missing stops
-  const stopsRow = stopsSummary(stops, { takenDown: nowMin >= MARKET_START_MIN - 1, zOk });
+  const stopsRow = stopsSummary(stops, { takenDown: nowMin >= MARKET_START_MIN - 1, zOk, plain: !isAdminUi });
   if (stopsRow) stopsRow.push(stops.map((c) => stratName(c.id, isAdminUi)).join(", "));
 
   return (
@@ -125,6 +128,12 @@ export default function ReadyPanel({ nowMin, armed, isAdminUi = false, compact =
         background: C.surface, borderRadius: RADIUS.card, padding: compact ? SP.lg : `${SP.xl}px ${SP.xl + 4}px`,
         display: "flex", flexDirection: "column", gap: SP.sm }}>
       <h2 style={{ margin: `0 0 ${SP.xs}px`, ...T.title, fontSize: 17 }}>Ready for the open</h2>
+      <Row id="trading" state={tradingOn === false ? "warn" : tradingOn ? "ok" : "idle"} label="Trading">   {/* ── UI_SAY_IT_20261225 ── */}
+        {tradingOn === false
+          ? <span style={{ display: "inline-flex", alignItems: "center", gap: SP.md }}><b style={{ color: C.warn, fontWeight: 600 }}>paused</b>
+              <LoginButton label="Turn on" busyLabel="Turning on…" busy={busy === "trading"} onClick={turnOn} title="New live trades may open again" /></span>
+          : tradingOn ? "on" : "…"}
+      </Row>
       <Row id="zerodha" state={zOk ? "ok" : z && z.configured === false ? "idle" : "warn"} label="Zerodha login">
         {zOk ? (hhmm(z.login_at) || "logged in")
           : z && z.configured === false ? "not set up (Connections)"

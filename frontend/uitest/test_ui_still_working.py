@@ -101,7 +101,7 @@ with sync_playwright() as p:
             pg.screenshot(path=os.path.join(SHOTS, f"still-working-{layout}-{w}.png"))
         if w == 1440 and layout == "modern":
             pg.route("**/api/fleet/today", lambda r: r.fulfill(json={"ok": False, "error": "db"}))
-            pg.wait_for_function("document.body.innerText.includes('feed error, showing last good data')", timeout=15000)
+            pg.wait_for_function("document.body.innerText.includes('not updated since ')", timeout=15000)
             check("TC-BEAT-0163", SENTENCE not in pg.evaluate("document.body.innerText"), "the feed itself fails: that is what the line says, not an old sentence")
         pg.context.close()
     pg = open_page(b, "modern", 1440, 900, dict(FLEET, trouble=SENTENCE), admin=False)
@@ -111,3 +111,4 @@ with sync_playwright() as p:
 
 print(f"\n{N[0] - len(fails)}/{N[0]} checks passed")
 sys.exit(1 if fails else 0)
+# ── UI_SAY_IT_20261225 ── (TD-356) the expected words follow the app's new ones

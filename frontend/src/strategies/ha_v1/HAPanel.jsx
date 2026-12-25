@@ -25,7 +25,7 @@ import { getApiBase } from "../../api/base";
 import { getStrategyConfig } from "../../api";
 import { useEntitlements } from "../../hooks/useEntitlements";   // ── UI_MASK ──
 import { stratName } from "../displayNames";                      // ── UI_MASK ──
-import { colors, spacing, typography } from "../../tokens";
+import { colors, spacing, typography, alpha } from "../../tokens";   // ── UI_SAY_IT_20261225 ── (TD-356, DEF-283) alpha(): two hex digits after a theme variable are no colour, the browser drops them
 // ── CAS_2026 ── single source of truth for session boundaries
 import { isMarketOpen } from "../../marketSession";
 import BrokerChip from "../../components/BrokerChip"; // ACC2_W3
@@ -146,7 +146,7 @@ function ModeBadge({ mode }) {
       padding: "2px 8px", borderRadius: 4,
       background: isLive ? C.redDim   : C.greenDim,
       color:      isLive ? C.red      : C.green,
-      border:     `1px solid ${isLive ? C.red : C.green}30`,
+      border:     `1px solid ${alpha(isLive ? C.red : C.green, 19)}`,
       textTransform: "uppercase",
     }}>
       {isLive ? "⚡ LIVE" : "✎ PAPER"}
@@ -162,7 +162,7 @@ function SideBadge({ side }) {
       padding: "2px 9px", borderRadius: 4,
       background: isCE ? C.greenDim : C.redDim,
       color:      isCE ? C.green    : C.red,
-      border:     `1px solid ${isCE ? C.green : C.red}30`,
+      border:     `1px solid ${alpha(isCE ? C.green : C.red, 19)}`,
     }}>
       {side}
     </span>
@@ -210,7 +210,7 @@ function HAColorDot({ isGreen }) {
       <span style={{
         width: 6, height: 6, borderRadius: "50%",
         background: isGreen ? C.green : C.red,
-        boxShadow: `0 0 5px ${isGreen ? C.green : C.red}80`,
+        boxShadow: `0 0 5px ${alpha(isGreen ? C.green : C.red, 50)}`,
       }} />
       {isGreen ? "GREEN" : "RED"}
     </span>
@@ -366,7 +366,7 @@ function SlotCard({ side, trade, ltp, lastCandle, config, showParams = true }) {
           {/* ── HA_GTT_BADGE BEGIN ── LIVE rows only: is the broker-side
             * TP GTT (the sole TP executor) actually armed? sl_order_id
             * is the linked GTT id (rides along after the F1 fix). */}
-          {trade._live && (
+          {trade._live && showParams && (
             <div style={{
               fontSize: 10, fontWeight: 700, fontFamily: MONO,
               color: trade.sl_order_id ? C.green : C.amber,
@@ -404,7 +404,7 @@ function SlotCard({ side, trade, ltp, lastCandle, config, showParams = true }) {
             color={C.textSec}
           />
 
-          {lastCandle && (
+          {showParams && lastCandle && (
             <div style={{
               marginTop: 4, padding: "6px 8px",
               background: C.bgSurf, borderRadius: 5,
@@ -456,7 +456,7 @@ function CompactDot({ side, inTrade }) {
 }
 
 /* ─── Compact panel (not primary) ───────────────────────────────*/
-function CompactView({ mode, ceTrade, peTrade, onBecomePrimary }) {
+function CompactView({ name, mode, ceTrade, peTrade, onBecomePrimary }) {
   // OFF → neutral slate label; LIVE red / PAPER green unchanged.
   const modeColor = mode === "OFF" ? C.slate : mode === "LIVE" ? C.red : C.green;
   const modeText  = mode === "OFF" ? "OFF"   : mode === "LIVE" ? "LIVE" : "PAPER";
@@ -477,7 +477,7 @@ function CompactView({ mode, ceTrade, peTrade, onBecomePrimary }) {
         fontSize: 11, fontWeight: 700, color: C.ha,
         letterSpacing: "1.5px", textTransform: "uppercase",
       }}>
-        HA
+        {name}
       </div>
 
       {/* Slot dots */}
@@ -504,10 +504,9 @@ function CompactView({ mode, ceTrade, peTrade, onBecomePrimary }) {
 /* ─── Main component ─────────────────────────────────────────── */
 export default function HAPanel({ ltpMap, isPrimary, onBecomePrimary }) {
 
-  // ── UI_MASK ── fail-OPEN until the first license read (Phase 3 convention);
-  // the backend config masking is the wall — this only stops the chrome leak.
-  const { loaded: licenseLoaded, isAdminUi } = useEntitlements();
-  const showParams = !licenseLoaded || isAdminUi;
+  // ── UI_MASK ── UI_SAY_IT_20261225 (TD-356): the plain view until the licence is read, so no rule flashes up;
+  // the backend masking is the wall — this only stops the chrome leak.
+  const { isAdminUi: showParams } = useEntitlements();
 
   const [config,     setConfig]     = useState(null);
   const [openTrades, setOpenTrades] = useState([]);
@@ -670,6 +669,7 @@ export default function HAPanel({ ltpMap, isPrimary, onBecomePrimary }) {
     return (
       <>
         <CompactView
+          name={showParams ? "HA" : stratName("HA_V1", false)}
           mode={mode}
           ceTrade={ceTrade}
           peTrade={peTrade}
@@ -724,7 +724,8 @@ export default function HAPanel({ ltpMap, isPrimary, onBecomePrimary }) {
             boxShadow: inSession ? `0 0 6px ${C.green}` : "none",
           }} />
           <span style={{ fontSize: 10, color: inSession ? C.green : C.textMuted, fontWeight: 600 }}>
-            {sessionStart} – {sessionEnd}
+            {/* ── UI_SAY_IT_20261225 ── (TD-356) the session times are a rule */}
+            {showParams ? `${sessionStart} – ${sessionEnd}` : inSession ? "Market open" : "Market closed"}
           </span>
         </div>
 
@@ -747,7 +748,7 @@ export default function HAPanel({ ltpMap, isPrimary, onBecomePrimary }) {
         }}>
           <span style={{ fontSize: 12 }}>⏸</span>
           <span style={{ fontSize: 10, color: C.slate, fontWeight: 600 }}>
-            OFF — collecting candles &amp; indicators, no new entries. Open trades still exit normally.
+            {showParams ? "OFF — collecting candles & indicators, no new entries." : "OFF: no new entries."} Open trades still exit normally.
           </span>
         </div>
       )}

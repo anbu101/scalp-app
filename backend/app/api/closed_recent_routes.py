@@ -45,6 +45,7 @@ from typing import Dict, List, Optional
 
 from fastapi import APIRouter
 
+from app.api.standard_view import for_licence   # ── UI_SAY_IT_20261225 ── (TD-356) rules stay out for a standard licence
 from app.event_bus.audit_logger import write_audit_log
 
 router = APIRouter(tags=["closed-recent"])
@@ -238,6 +239,7 @@ def _group(legs: List[dict], day0: int, basket: bool) -> Optional[dict]:
 
 
 @router.get("/api/closed/{strategy_id}")
+@for_licence
 def get_closed_recent(strategy_id: str, limit: int = 12):
     sid = str(strategy_id or "").upper()
     now = int(time.time())

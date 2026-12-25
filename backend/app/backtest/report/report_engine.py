@@ -26,10 +26,11 @@
 #     configs whose recent year contradicts their history (the 2021-hero /
 #     2026-casualty pattern).
 #
-# Sections: header · leaderboard · parameter sensitivity (config-diff based,
-# label-independent) · year-by-year matrix · robust ranking · portfolio
+# Sections: what is compared (the settings that differ, by name) · leaderboard ·
+# effect of each setting · year-by-year matrix · robust ranking · portfolio
 # (auto when the selection is one run per strategy over one period) ·
-# observations placeholder (Phase 3) · definitions appendix.
+# observations placeholder (Phase 3) · appendix: settings that are the same,
+# definitions.                                          ── UI_ONE_LOOK_20261225 ──
 
 from __future__ import annotations
 
@@ -58,35 +59,43 @@ STRAT_SHORT = {
 
     "IC_V1": "IC", "PST_V1": "PST", "PST_SELL": "PSTS", "PST_HEDGE": "PSTH",
     "BB_V1": "BB1", "BB_V2": "BB2",
+    "IC_V2": "IC2", "IC_V3": "IC3", "IC_V4": "IC4", "TMA_V1": "TMA", "STFC_V1": "STFC", "EMC_V1": "EMC",   # ── UI_ONE_LOOK_20261225 ── the names of the page
 }
 
-# short display names for flattened config keys (fallback: the raw key)
+# ── UI_ONE_LOOK_20261225 ── (TD-360, finding 27) the names of the side-by-side view (PARAM_DEFS in RunComparison.jsx) for the
+# keys it names; every other key is put into words by _axis_label, so a new strategy needs no entry here.
 AXIS_LABEL = {
-    "risk_reward_ratio": "RR",
-    "min_sl_points": "minSL",
-    "max_sl_points": "maxSL",
-    "risk_max_sl_points": "rMaxSL",
-    "hedge_sl_points": "hSL",
-    "sl_points": "SL",
-    "tp_points": "TP",
-    "tp_hold_extra_candles": "hold",
-    "max_trades_per_side": "cap",
-    "timeframe_minutes": "tf",
-    "top_wick_min": "wick",
-    "option_premium.min": "prem.min",
-    "option_premium.max": "prem.max",
-    "target_override.enabled": "tgt.on",
-    "target_override.points": "tgt.pts",
-    "entry_conditions": "conds",
-    "session.primary.start": "sess.start",
-    "session.primary.end": "sess.end",
-    "trade_side_mode": "side",
-    "quantity.lots": "lots",
-    "max_loss": "maxLoss",
-    "max_profit": "maxProfit",
-    "dual_side_mode": "dualSide",
+    "risk_reward_ratio": "R:R",
+    "min_sl_points": "Min SL",
+    "max_sl_points": "Max SL cap",
+    "risk_max_sl_points": "Risk max SL",
+    "hedge_sl_points": "Hedge SL",
+    "sl_points": "SL points",
+    "tp_points": "TP points",
+    "tp_hold_extra_candles": "TP hold candles",
+    "max_trades_per_side": "Max trades per side",
+    "timeframe_minutes": "Timeframe (minutes)",
+    "top_wick_min": "Top wick min",
+    "option_premium.min": "Premium min",
+    "option_premium.max": "Premium max",
+    "target_override.enabled": "Fixed target",
+    "target_override.points": "Fixed target points",
+    "entry_conditions": "Entry conditions",
+    "session.primary.start": "Session start",
+    "session.primary.end": "Session end",
+    "trade_side_mode": "Side",
+    "quantity.lots": "Lots",
+    "max_loss": "Max loss ₹",
+    "max_profit": "Max profit ₹",
+    "dual_side_mode": "1 CE + 1 PE",
 }
-
+_WORDS = {"sl": "SL", "tp": "TP", "ce": "CE", "pe": "PE", "pct": "%", "pts": "points", "rsi": "RSI", "ema": "EMA", "sma": "SMA",
+          "atr": "ATR", "mtm": "MTM", "mtc": "MTC", "iv": "IV", "eod": "EOD", "vwap": "VWAP", "dte": "days to expiry",
+          "tf": "timeframe", "prem": "premium", "val": "value", "be": "break-even", "legs": "leg", "opt": "option",
+          "comp": "compounding"}
+# how a run is computed, not what it trades; the quantity follows from the lots (runDiff.js has the same three lists)
+_NOT_A_SETTING = ("parallel_workers", "quantity")
+_DAY_TABLES = ("dte_lot_mult.", "atm_offset_by_dte.")   # here a missing day trades as usual and 0 is a rule of its own
 
 # ──────────────────────────────────────────────────────────────────────
 # small pure helpers
@@ -226,50 +235,118 @@ def _flatten(v: Any, key: str = "") -> Dict[str, Any]:
             out.update(_flatten(v[k], f"{key}.{k}" if key else str(k)))
         return out
     if isinstance(v, list):
+        # ── UI_ONE_LOOK_20261225 ── legs and rules one by one: the report then names the one setting of the one leg that differs
+        ids = [x.get("id") for x in v] if v and all(isinstance(x, dict) for x in v) else []
+        if ids and all(ids) and len(set(ids)) == len(ids):
+            out = {}
+            for x in v:
+                out.update(_flatten({k: y for k, y in x.items() if k != "id"}, f"{key}.{x['id']}" if key else str(x["id"])))
+            return out
         return {key: json.dumps(v)}
     return {key: v}
 
 
+# ── UI_ONE_LOOK_20261225 BEGIN ── (TD-360, finding 27)
 def _axis_label(key: str) -> str:
-    return AXIS_LABEL.get(key, key)
+    """legs.L1.sl_val → "Leg L1: SL value", mtm_sl_per_lot → "MTM SL per lot"."""
+    if key in AXIS_LABEL:
+        return AXIS_LABEL[key]
+    *head, last = [" ".join(_WORDS.get(w, w) for w in part.split("_") if w) for part in key.split(".")]
+    text = f"{' '.join(head)}: {last}" if head else last
+    return text[:1].upper() + text[1:]
 
 
 def _fmt_axis_value(key: str, v: Any) -> str:
     if v is None:
         return "—"
-    if key == "entry_conditions" and isinstance(v, str):
+    if isinstance(v, bool):
+        return "on" if v else "off"
+    if isinstance(v, str) and v[:1] in ("[", "{"):
         try:
-            return "+".join(str(c).replace("COND", "C") for c in json.loads(v))
-        except Exception:
-            return str(v)
-    return str(v)
+            v = json.loads(v)
+        except ValueError:
+            pass
+    if isinstance(v, list):
+        if key == "entry_conditions":
+            return "+".join(str(c).replace("COND", "C") for c in v)
+        text = ", ".join(_fmt_axis_value("", x) for x in v) or "none"
+    elif isinstance(v, dict):
+        text = ", ".join(f"{k} {_fmt_axis_value('', x)}" for k, x in v.items()) or "none"
+    elif isinstance(v, float) and v == v and abs(v) < 1e15 and v == int(v):
+        text = str(int(v))
+    else:
+        text = str(v)
+    return text.replace("|", "/").replace("\n", " ")          # a bar would split the table's cell
+
+
+def _is_off(key: str, v: Any) -> bool:
+    """Switched off, empty or not there: a run saved before a setting existed and a run with it switched off are the same."""
+    if v is not None and v == 0 and key.startswith(_DAY_TABLES):
+        return False
+    return v is None or v == 0 or (isinstance(v, str) and v.strip().lower() in ("", "off", "none", "[]", "{}"))
+
+
+def _kind(key: str, v: Any) -> str:
+    return "" if _is_off(key, v) else json.dumps(v, sort_keys=True)
+
+
+def _settings(run: dict) -> Dict[str, Any]:
+    return {k: v for k, v in _flatten(run.get("config") or {}).items() if k not in _NOT_A_SETTING}
+
+
+def varied_by_strategy(runs: List[dict], varied: Dict[str, List[Any]]) -> Dict[str, List[str]]:
+    """strategy → the keys that differ between ITS runs, the one with the most values first (a sweep's own settings lead)."""
+    where: Dict[str, List[int]] = {}
+    for i, r in enumerate(runs):
+        where.setdefault(r.get("strategy_id") or "?", []).append(i)
+    out: Dict[str, List[str]] = {}
+    for sid, idx in sorted(where.items()):
+        n = {k: len({_kind(k, vals[i]) for i in idx}) for k, vals in varied.items()}
+        out[sid] = sorted((k for k in varied if n[k] > 1), key=lambda k: (-n[k], _axis_label(k)))
+    return out
 
 
 def config_axes(runs: List[dict]) -> Tuple[Dict[str, Any], Dict[str, List[Any]]]:
-    """Returns (shared, varied). shared: flat key → common value.
-    varied: flat key → per-run value list (aligned with `runs` order)."""
-    flats = [_flatten(r.get("config") or {}) for r in runs]
+    """Returns (shared, varied). shared: flat key → the value every run has.
+    varied: flat key → per-run value list (aligned with `runs` order), only for keys that differ between runs of ONE strategy.
+    A setting another strategy does not have, or has with another value, says nothing about the setting: it is in neither."""
+    flats = [_settings(r) for r in runs]
+    sids = [r.get("strategy_id") for r in runs]
     keys = sorted({k for f in flats for k in f})
     shared: Dict[str, Any] = {}
     varied: Dict[str, List[Any]] = {}
     for k in keys:
         vals = [f.get(k) for f in flats]
-        if len({json.dumps(v, sort_keys=True) for v in vals}) == 1:
-            shared[k] = vals[0]
-        else:
+        kinds = [_kind(k, v) for v in vals]
+        if any(len({x for x, s in zip(kinds, sids) if s == sid}) > 1 for sid in set(sids)):
             varied[k] = vals
+        elif len(set(kinds)) == 1:
+            shared[k] = next((v for v in vals if v is not None), None)
     return shared, varied
+# ── UI_ONE_LOOK_20261225 END ──
 
 
 # ──────────────────────────────────────────────────────────────────────
 # Per-run assembly + robust ranking
 # ──────────────────────────────────────────────────────────────────────
-def _run_label(run: dict, varied: Dict[str, List[Any]], idx: int) -> str:
-    strat = STRAT_SHORT.get(run.get("strategy_id"), run.get("strategy_id") or "?")
-    rid = (run.get("run_id") or "")[:8]
-    parts = [f"{_axis_label(k)}={_fmt_axis_value(k, vals[idx])}"
-             for k, vals in varied.items()]
-    return f"{strat} {rid}" + (f" [{', '.join(parts)}]" if parts else "")
+SIDE_BY_SIDE = 6     # ── UI_ONE_LOOK_20261225 ── up to so many runs stand side by side in section 1
+LABEL_SETTINGS = 4   # ── UI_ONE_LOOK_20261225 ── a label stays readable; section 1 has them all
+
+
+def _run_name(run: dict) -> str:
+    return f"{STRAT_SHORT.get(run.get('strategy_id'), run.get('strategy_id') or '?')} {(run.get('run_id') or '')[:8]}"
+
+
+def _value(key: str, v: Any) -> str:
+    """The value of a setting that differs: "not set" where a run has none."""
+    return "not set" if v is None else _fmt_axis_value(key, v)
+
+
+def _run_label(run: dict, varied: Dict[str, List[Any]], idx: int, keys: List[str]) -> str:
+    """keys: what differs between the runs of this strategy, the most telling first."""
+    parts = [f"{_axis_label(k)} {_value(k, varied[k][idx])}" for k in keys[:LABEL_SETTINGS]]
+    more = len(keys) - LABEL_SETTINGS
+    return _run_name(run) + (f" [{', '.join(parts)}{f', {more} more' if more > 0 else ''}]" if parts else "")
 
 
 def robust_stats(years: Dict[int, dict]) -> dict:
@@ -322,13 +399,15 @@ def _try_num(v: Any):
 
 def sensitivity(varied: Dict[str, List[Any]], per_run: List[dict]) -> Dict[str, List[dict]]:
     """axis key → sorted groups [{value, runs, mean_net, best_net, mean_dd,
-    mean_rdd}]. Grouped over ALL selected runs, so in a 2-axis grid each
-    group is the MARGINAL over the other axis."""
+    mean_rdd}]. Grouped over ALL the runs given, so in a 2-axis grid each
+    group is the MARGINAL over the other axis. (── UI_ONE_LOOK_20261225 ──
+    the caller gives the runs of one strategy: means over two strategies
+    would say nothing about the setting.)"""
     out: Dict[str, List[dict]] = {}
     for key, vals in varied.items():
         groups: Dict[str, dict] = {}
         for i, v in enumerate(vals):
-            gk = json.dumps(v, sort_keys=True)
+            gk = _kind(key, v)
             g = groups.setdefault(gk, {"value": v, "nets": [], "dds": [], "rdds": []})
             k = per_run[i]["kpis"]
             g["nets"].append(k["net"])
@@ -436,6 +515,7 @@ def generate_report(runs: List[dict], title: str = "backtest-report",
     now = generated_at_epoch if generated_at_epoch is not None else int(
         (datetime.utcnow() - datetime(1970, 1, 1)).total_seconds())
     shared, varied = config_axes(runs)
+    differs = varied_by_strategy(runs, varied)                 # ── UI_ONE_LOOK_20261225 ── strategy → what differs between its runs
 
     per_run: List[dict] = []
     for i, r in enumerate(runs):
@@ -444,7 +524,7 @@ def generate_report(runs: List[dict], title: str = "backtest-report",
         per_run.append({
             "run_id": r.get("run_id"), "strategy_id": r.get("strategy_id"),
             "date_from": r.get("date_from"), "date_to": r.get("date_to"),
-            "label": _run_label(r, varied, i),
+            "label": _run_label(r, varied, i, differs[r.get("strategy_id") or "?"]),
             "kpis": k, "years": {str(y): v for y, v in yrs.items()},
             "robust": robust_stats(yrs),
         })
@@ -454,8 +534,16 @@ def generate_report(runs: List[dict], title: str = "backtest-report",
     naive_rank = {i: n + 1 for n, i in enumerate(naive)}
     robust_rank = {i: n + 1 for n, i in enumerate(robust)}
 
-    sens = sensitivity(varied, per_run)
-    grid = grid_matrix(varied, per_run)
+    # ── UI_ONE_LOOK_20261225 ── one strategy at a time: [(strategy, {key: groups})]
+    sens_by: List[Tuple[str, Dict[str, List[dict]]]] = []
+    for sid, keys in differs.items():
+        idx = [i for i, r in enumerate(runs) if (r.get("strategy_id") or "?") == sid]
+        if keys:
+            sens_by.append((sid, sensitivity({k: [varied[k][i] for i in idx] for k in keys}, [per_run[i] for i in idx])))
+    several = len(differs) > 1
+    sens = {(f"{STRAT_SHORT.get(sid, sid)}: {_axis_label(k)}" if several else _axis_label(k)): [{**g, "value": _value(k, g["value"])} for g in rows]
+            for sid, by_key in sens_by for k, rows in by_key.items()}
+    grid = grid_matrix(varied, per_run) if not several else None
     pf = portfolio_section(runs)
 
     # ── markdown ────────────────────────────────────────────────────
@@ -464,20 +552,29 @@ def generate_report(runs: List[dict], title: str = "backtest-report",
     periods = sorted({f"{r.get('date_from')} → {r.get('date_to')}" for r in runs})
     md.append(f"# Backtest Report — {title}")
     md.append(f"Generated {_ist_dt(now).strftime('%Y-%m-%d %H:%M IST')} · "
-              f"{len(runs)} runs · {', '.join(strategies)} · {'; '.join(periods)}")
+              f"{len(runs)} runs · {', '.join(STRAT_SHORT.get(s, s) for s in strategies)} · {'; '.join(periods)}")
     md.append("")
 
-    md.append("## 1. Scope & Baseline")
-    if varied:
-        md.append("**Varied axes:** " + ", ".join(_axis_label(k) for k in sorted(varied)))
+    # ── UI_ONE_LOOK_20261225 BEGIN ── (TD-360, finding 27) only what differs; what is the same stands at the end, in running text
+    md.append("## 1. What is compared")
+    order = [k for keys in differs.values() for k in keys]
+    order = sorted(set(order), key=order.index)
+    if not order:
+        md.append("No setting differs between runs of the same strategy." +
+                  (" Each strategy runs with its own settings, listed at the end." if several else ""))
     else:
-        md.append("**Varied axes:** none — all selected runs share one config.")
-    if shared:
+        have = {sid: {k for i, r in enumerate(runs) if (r.get("strategy_id") or "?") == sid for k in varied if varied[k][i] is not None} for sid in differs}
+        if len(runs) <= SIDE_BY_SIDE:
+            md.append(_md_table(["Setting"] + [_run_name(r) for r in runs],
+                                [[_axis_label(k)] + [_value(k, varied[k][i]) if k in have[r.get("strategy_id") or "?"] else "—" for i, r in enumerate(runs)] for k in order]))
+        else:
+            tried = []
+            for k in order:
+                vals = {_kind(k, v): v for v, r in zip(varied[k], runs) if k in have[r.get("strategy_id") or "?"]}
+                tried.append([_axis_label(k), ", ".join(_value(k, v) for v in sorted(vals.values(), key=_try_num))])
+            md.append(_md_table(["Setting", "Value"], tried))
         md.append("")
-        md.append("Shared baseline (identical across every run):")
-        md.append(_md_table(["Param", "Value"],
-                            [[_axis_label(k), _fmt_axis_value(k, v)]
-                             for k, v in sorted(shared.items())]))
+        md.append(f"{len(order)} setting{'s' if len(order) != 1 else ''} differ{'s' if len(order) == 1 else ''}. All others are the same in every run of a strategy; they are listed at the end.")
     md.append("")
 
     md.append("## 2. Leaderboard")
@@ -491,17 +588,23 @@ def generate_report(runs: List[dict], title: str = "backtest-report",
          for p in (per_run[i] for i in naive)]))
     md.append("")
 
-    md.append("## 3. Parameter Sensitivity")
-    if not sens:
-        md.append("Single config — nothing varied.")
-    for key, rows in sens.items():
-        md.append(f"### {_axis_label(key)}")
-        md.append(_md_table(
-            ["Value", "Runs", "Mean net", "Best net", "Mean DD", "Mean R÷DD"],
-            [[_fmt_axis_value(key, r["value"]), r["runs"], _inr(r["mean_net"]),
-              _inr(r["best_net"]), _inr(r["mean_dd"]), _rdd_str(r["mean_rdd"])]
-             for r in rows]))
+    md.append("## 3. Effect of each setting")
+    if not sens_by:
+        md.append("Nothing was varied within one strategy, so there is no effect to show.")
+    for sid, by_key in sens_by:
+        if several:
+            md.append(f"### {STRAT_SHORT.get(sid, sid)}")
+        rows = []
+        for k, groups in by_key.items():
+            for j, g in enumerate(groups):
+                rows.append([_axis_label(k) if j == 0 else "", _value(k, g["value"]), g["runs"], _inr(g["mean_net"]),
+                             _inr(g["best_net"]), _inr(g["mean_dd"]), _rdd_str(g["mean_rdd"])])
+        md.append(_md_table(["Setting", "Value", "Runs", "Mean net", "Best net", "Mean DD", "Mean R÷DD"], rows))
         md.append("")
+        if len(by_key) > 1 and all(g["runs"] == 1 for groups in by_key.values() for g in groups):
+            md.append("Several settings changed at once between these runs: the table shows what came out, not which setting caused it.")
+            md.append("")
+    # ── UI_ONE_LOOK_20261225 END ──
     if grid:
         md.append(f"### Grid — net P&L: {_axis_label(grid['axis_rows'])} (rows) × "
                   f"{_axis_label(grid['axis_cols'])} (cols)")
@@ -585,9 +688,19 @@ def generate_report(runs: List[dict], title: str = "backtest-report",
         md.append("")
 
     md.append("## 7. Observations")
-    md.append("_(narrative layer — Phase 3; every number above is computed, "
-              "none is generated)_")
+    md.append("_(Not written yet: \"Narrative\" has the local model write this part. Every number above is computed.)_")   # ── UI_ONE_LOOK_20261225 ──
     md.append("")
+    # ── UI_ONE_LOOK_20261225 ── what every run of a strategy has in common, as running text
+    md.append("## Appendix — Settings that are the same")
+    for sid in differs:
+        own = [r for r in runs if (r.get("strategy_id") or "?") == sid]
+        flat = _settings(own[0])
+        same = {k: v for k, v in flat.items() if k not in differs[sid]}
+        on = sorted((_axis_label(k), _fmt_axis_value(k, v)) for k, v in same.items() if not _is_off(k, v))
+        off = len(same) - len(on)
+        md.append(f"**{STRAT_SHORT.get(sid, sid)}, {len(own)} run{'s' if len(own) != 1 else ''}:** " + " · ".join(f"{n} {v}" for n, v in on) +
+                  (f" · {off} more switched off or empty" if off else ""))
+        md.append("")
     md.append("## Appendix — Definitions")
     md.append("Net = per-trade net of charges. Max DD = peak-to-trough of the "
               "entry-ordered net equity (matches the UI Advanced tab). Year "
@@ -601,11 +714,10 @@ def generate_report(runs: List[dict], title: str = "backtest-report",
         "generated_at": now,
         "strategies": strategies,
         "periods": periods,
-        "shared_baseline": {k: _fmt_axis_value(k, v) for k, v in shared.items()},
-        "varied_axes": sorted(varied.keys()),
+        "shared_baseline": {_axis_label(k): _fmt_axis_value(k, v) for k, v in shared.items()},
+        "varied_axes": list(dict.fromkeys(_axis_label(k) for keys in differs.values() for k in keys)),
         "runs": per_run,
-        "sensitivity": {k: [{**r, "value": _fmt_axis_value(k, r["value"])}
-                            for r in rows] for k, rows in sens.items()},
+        "sensitivity": sens,
         "grid": grid,
         "ranking": {
             "robust_order": [per_run[i]["run_id"] for i in robust],

@@ -596,7 +596,8 @@ def cl25(ctx):
 
 # ── CL-26 the portal's Settings tables follow the app's Settings page ── SUPPORT_TABLES_GUARD_20261216 ── (DEF-186)
 SUPPORT_GENERATORS = ("scripts/gen_support_labels.py", "scripts/gen_support_schema.py")
-SUPPORT_TRIGGERS = ("frontend/src/pages/Settings.jsx", "monitor_server/support_labels.py",
+# ── UI_ONE_LOOK_20261225 ── (TD-360) the names in these tables come from displayNames.js
+SUPPORT_TRIGGERS = ("frontend/src/pages/Settings.jsx", "frontend/src/strategies/displayNames.js", "monitor_server/support_labels.py",
                     "monitor_server/support_schema.py") + SUPPORT_GENERATORS
 
 

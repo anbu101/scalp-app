@@ -32,6 +32,7 @@ import tg_commands      # ── TG_CHANNEL_20261215 ──
 import day_analytics    # ── FLEET_DAY_ANALYTICS_20261215 ──
 import known_causes     # ── DEBUG_LINK_20261215 ──
 import sounds           # ── FLEET_SOUNDS_20261217 ── (TD-265) the header's ♪: alert sounds
+import strategies       # ── UI_FLEET_20261225 ── (TD-358, finding 25) code names
 
 ONLINE_S = 150          # market open: the app checks in every 5 s (v12.0.30+) / 60 s (older); 150 s of slack
 ONLINE_CLOSED_S = 420   # ── FLEET_RELAY_PER_MACHINE_20261127 ── (TD-116) market closed: every 300 s (+ slack)
@@ -137,9 +138,7 @@ def status(dev: Dict[str, Any], snap: Optional[Dict[str, Any]], now: float) -> t
         return "paused", "Paused"
     age = now - float(dev.get("last_seen") or 0)
     market = bool(snap and snap.get("market_open"))
-    # ── FLEET_RELAY_PER_MACHINE_20261127 ── (TD-116) the window follows the machine's own cadence: its last
-    # snapshot said the market was closed → it checks in every 5 min, not every minute
-    if age <= (ONLINE_S if market else ONLINE_CLOSED_S):
+    if in_time(dev, snap, now):   # ── UI_FLEET_20261225 ── the same test, moved out: a paused machine needs it too
         return "ok", "Online"
     if age <= LATE_S:
         return "warn", "Late"
@@ -150,6 +149,77 @@ def _market_hours(now: float) -> bool:
     d = datetime.fromtimestamp(now, IST)
     m = d.hour * 60 + d.minute
     return d.weekday() < 5 and 9 * 60 + 15 <= m <= NFO_CLOSE_MIN   # ── MARKET_CLOCK_20261224 ── 15:45 (was 15:30)
+
+
+# ── UI_FLEET_20261225 ── (TD-358, finding 11) A MACHINE THAT WENT QUIET. It keeps its last figures, and the totals keep
+# them too, but they are drawn grey and the time they are from is said: one rule for the website, the app's Fleet page
+# (app_fleet) and the widget. Display only: no figure, alert or status changes.
+def in_time(dev: Dict[str, Any], snap: Optional[Dict[str, Any]], now: float) -> bool:
+    """The machine checked in within its own window. ── FLEET_RELAY_PER_MACHINE_20261127 ── (TD-116) the window follows
+    its cadence: its last snapshot said the market was closed → it checks in every 5 min, not every minute."""
+    return now - float(dev.get("last_seen") or 0) <= (ONLINE_S if bool(snap and snap.get("market_open")) else ONLINE_CLOSED_S)
+
+
+def _day_complete(snap: Dict[str, Any]) -> bool:
+    """The report was made after the market closed, or on a day without trading: nothing in it can change any more, so a
+    laptop shut in the evening is not old. `trading_day` is the app's NSE calendar; an older app: Monday to Friday."""
+    if snap.get("market_open"):
+        return False
+    d = datetime.fromtimestamp(float(snap.get("ts") or 0), IST)
+    td = (snap.get("data") or {}).get("trading_day")
+    return not (d.weekday() < 5 if td is None else td) or d.hour * 60 + d.minute >= NFO_CLOSE_MIN
+
+
+def old_since(dev: Dict[str, Any], snap: Optional[Dict[str, Any]], now: float) -> Optional[float]:
+    """The time a machine's figures of today are from, when they are old: it is past its window and its day is not
+    complete. None = they are current, complete, or there are none of today."""
+    s = snap or {}
+    if in_time(dev, s, now) or s.get("day") != now_ist_day(now) or not (s.get("data") or {}).get("totals") or _day_complete(s):
+        return None
+    return float(s.get("ts") or 0) or None
+
+
+def includes_text(old: List[tuple]) -> str:
+    """old = [(machine, time of its figures, amount or None)] → "Includes Dev laptop as it was at 12:22 (−₹3,281). It is
+    not reporting." Three are named, the rest counted. "" when there is none."""
+    if not old:
+        return ""
+    names = [f"{label} as it was at {hm(ts)}" + (f" ({inr(v)})" if v is not None else "") for label, ts, v in old[:3]]
+    if len(old) > 3:
+        names.append(f"{len(old) - 3} more")
+    return ("Includes " + (", ".join(names[:-1]) + " and " if len(names) > 1 else "") + names[-1]
+            + (". It is not reporting." if len(old) == 1 else ". They are not reporting."))
+
+
+def fleet_scope(devs, snaps, now: float) -> Dict[str, Any]:
+    """What the fleet's total is made of: `old` {machine key: the time its figures are from}, `reporting` = machines in
+    time, `text` = the words beside "Fleet MTM today", `includes` = the line under it, `all_old` = no current figure in it."""
+    old: Dict[str, float] = {}
+    named: List[tuple] = []
+    rep = done = with_figures = 0
+    for d in devs:
+        s = snaps.get(d["key"]) or {}
+        ok, ts = in_time(d, s, now), old_since(d, s, now)
+        tot = ((s.get("data") or {}).get("totals") or {}) if s.get("day") == now_ist_day(now) else {}
+        rep += ok
+        with_figures += bool(tot)
+        done += bool(ok or (tot and ts is None))   # its figures of today are current or complete
+        if ts is not None:
+            old[d["key"]] = ts
+            named.append((d["label"], ts, tot.get("gross")))
+    n, t = len(devs), datetime.fromtimestamp(float(now), IST)
+    if t.weekday() < 5 and t.hour * 60 + t.minute >= NFO_CLOSE_MIN:   # the day is over: a machine that stopped after the close has it whole
+        text = f"all {n} machines" if done == n else f"{done} of {n} machines reported to the close"
+    else:
+        text = f"all {n} machines" if rep == n else f"{rep} of {n} machines reporting"
+    if n < 2:
+        text = "no machine yet" if not n else "1 machine" if rep or done else "1 machine, not reporting"
+    return {"old": old, "reporting": rep, "text": text, "includes": includes_text(named), "all_old": bool(old) and len(old) == with_figures}
+
+
+def money_of(v: Any, old: Any = None) -> str:
+    """money(), or the same figure in grey when it is old."""
+    return f'<span class="muted">{inr(v)}</span>' if old else money(v)
 
 
 # ── look ─────────────────────────────────────────────────────────────
@@ -284,7 +354,7 @@ form.inline{display:flex;gap:6px;margin:0}form.inline input{width:150px}
 @media (min-width:1800px){html{zoom:1.1}}@media (min-width:2200px){html{zoom:1.25}}@media (min-width:2800px){html{zoom:1.5}}@media (min-width:3400px){html{zoom:1.8}}
 @media (max-width:1100px){.hero{grid-template-columns:1fr 1fr 1fr}.hero .k.big{grid-column:1/-1}.side,.grid2{grid-template-columns:1fr}
 .kgrid{grid-template-columns:repeat(2,1fr)}}
-@media (max-width:700px){.top{padding:9px 14px;gap:10px}.top .nav,.top .who{display:none}main{padding:12px 12px 90px}
+@media (max-width:700px){.top{padding:9px 14px;gap:10px}.top .nav{display:none}main{padding:12px 12px 90px}
 .hero{grid-template-columns:1fr 1fr;gap:8px}.k{padding:10px 12px}.k .v{font-size:20px}.k.big .v{font-size:27px}
 .att .row{flex-wrap:wrap}.att .row .t{flex:1 1 70%}
 .mx{display:none}.mx+.legend{display:none}.mlist{display:block}
@@ -322,7 +392,7 @@ var m=document.querySelector('main[data-live]');var lv=document.getElementById('
 var last=Date.now(),fails=0,busy=false;
 function tick(){if(!lv)return;var s=Math.max(0,Math.round((Date.now()-last)/1000));
 lv.classList.toggle('bad',fails>1);lv.lastChild.textContent=fails>1?'Reconnecting\\u2026':'Live \\u00b7 updated '+s+' s ago';}
-function typing(){var a=document.activeElement;if(a&&m.contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return true;
+var auto=null;function typing(){if(auto)return true;var a=document.activeElement;if(a&&m.contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return true;
 var n=m.querySelectorAll('input[name=note],.keep input:not([type=hidden]):not([type=checkbox]),.keep textarea');for(var i=0;i<n.length;i++){if(n[i].value!==n[i].defaultValue)return true;}
 var k=m.querySelectorAll('.keep input[type=checkbox],.keep input[type=radio]');for(var j=0;j<k.length;j++){if(k[j].checked!==k[j].defaultChecked)return true;}
 var s=m.querySelectorAll('.keep select');for(var q=0;q<s.length;q++){var dd=0;for(var o=0;o<s[q].options.length;o++){if(s[q].options[o].defaultSelected){dd=o;break;}}if(s[q].selectedIndex!==dd)return true;}/* SUPPORT_UX2_20261215: a drop-down away from its default is typing too */return false;}/* SUPPORT_REFRESH_FIX_20261215: a default value (Lines 400) is not typing */
@@ -350,11 +420,16 @@ var all=document.querySelectorAll('.nb');for(var i=0;i<all.length;i++){all[i].te
 function poll(){if(!m||busy||document.hidden||typing())return;busy=true;
 fetch(purl(),{headers:{'X-Partial':'1'},credentials:'same-origin',cache:'no-store'}).then(function(r){
 if(r.redirected||r.url.indexOf('/login')>=0){location.href='/login';return null;}if(!r.ok)throw new Error(r.status);return r.text();
-}).then(function(t){if(t===null)return;if(t!==m.getAttribute('data-h')){var op=opened(),ks=kept();m.innerHTML=t;m.setAttribute('data-h',t);reopen(op);rekeep(ks);badge();tails();conds();}
+}).then(function(t){if(t===null||auto)return;/* UI_FLEET_20261225: a filter was changed meanwhile, its own page comes next */if(t!==m.getAttribute('data-h')){var op=opened(),ks=kept();m.innerHTML=t;m.setAttribute('data-h',t);reopen(op);rekeep(ks);badge();tails();conds();}
 last=Date.now();fails=0;}).catch(function(){fails++;}).then(function(){busy=false;tick();if(again){again=false;poll();}});}
 var again=false;document.addEventListener('click',function(ev){var a=ev.target&&ev.target.closest?ev.target.closest('a[data-live-nav]'):null;
 if(!a||!m||!m.contains(a)||ev.defaultPrevented||ev.button||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey||!window.history||!history.replaceState)return;
 ev.preventDefault();history.replaceState(null,'',a.getAttribute('href'));if(busy)again=true;else poll();});/* FLEET_STRAT_DETAIL_20261221: open / close a strategy box without leaving the place on the page */
+document.addEventListener('change',function(ev){var el=ev.target,f=el&&el.form;if(!f||!f.hasAttribute('data-auto'))return;
+clearTimeout(auto);auto=null;var d=f.querySelectorAll('input[type=date]');for(var i=0;i<d.length;i++)if(!/^20\\d\\d-/.test(d[i].value))return;
+if(d.length>1&&d[0].value>d[1].value){if(el===d[0])d[1].value=d[0].value;else d[0].value=d[1].value;}/* From after To: the other one goes along */
+f.classList.add('wait');auto=setTimeout(function(){f.submit();},el.tagName==='SELECT'?0:700);});
+window.addEventListener('pageshow',function(){auto=null;var w=document.querySelector('.filters.wait');if(w)w.classList.remove('wait');});/* UI_FLEET_20261225 (finding 26): a filter applies as it is changed; a tick or a date waits a moment for the next one, a half-typed year is not sent */
 if(m){var pu=purl();if(pu!==location.pathname+location.search)history.replaceState(null,'',pu);tails();conds();document.addEventListener('input',conds);document.addEventListener('change',conds);setInterval(poll,%d);setInterval(tick,1000);document.addEventListener('visibilitychange',function(){if(!document.hidden)poll();});}
 })();""" % LIVE_POLL_MS
 
@@ -439,6 +514,41 @@ background:var(--panel2);color:var(--fg);font-size:12.5px;white-space:nowrap}
 .mrow .xd .xt td.na{display:none}
 .mrow .xd .xt td[data-l]::before{content:attr(data-l) " ";color:var(--dim);font-size:11px}
 @media (max-width:1100px){.side.fl{grid-template-columns:1fr}.side.fl>.box>.feed{contain:none;max-height:480px}}
+"""
+# ── UI_FLEET_20261225 ── (TD-358, finding 11) grey = a figure from before the machine stopped reporting; the amber line says from when
+CSS += """
+.h-old{background:rgba(143,127,194,.14);color:var(--dim)}.mx td.h-old small,.cells .h-old small,.mrow .cells a.cx.h-old{color:var(--dim)}
+.old .pos,.old .neg,.xd.old .xt td.pos,.xd.old .xt td.neg,.xd.old .xh .f b{color:var(--dim)}
+.oldline{color:var(--amb);font-size:13px;margin:0}.wh-row .oldline{flex:1 0 100%}.kgrid+.oldline{margin-top:10px}
+@media (max-width:700px){.wh-row .wh-ticks{order:2}}
+"""
+# ── UI_FLEET_20261225 ── (TD-358, finding 24) on the phone what needs you comes first, one button a line, thumb-sized; Log out is in the
+# top bar at every width (a narrow bar drops the words "Live · updated …" and the user's name first, the dot stays)
+CSS += """
+.att-ok{margin:0;color:var(--dim);font-size:13px}.pos,.neg,.nw{white-space:nowrap}
+@media (max-width:1180px){.top .who span,.top .live span{display:none}.top .live{margin-right:4px}}
+@media (max-width:1000px){.top{gap:10px;padding:10px 14px}.top .nav a{padding:6px 7px;font-size:13px}.top .who,.top .sndw{margin-left:4px}}
+@media (min-width:701px) and (max-width:900px),(max-width:359px){.top .logo{font-size:0;gap:0}}
+@media (max-width:700px){.side-l .att,.side-l .att-ok{order:-1}.att .row{flex-wrap:nowrap;align-items:flex-start}
+.att .row .t{flex:1 1 0;overflow-wrap:anywhere}.att .row time{order:-1;min-width:36px;padding-top:2px}.att .row .ic{display:none}
+.att .row button,.att .row .btn{min-height:44px;display:inline-flex;align-items:center}.top .who button,.top .snd{min-height:44px}.top .snd{min-width:44px}
+.top{padding:6px 12px}}
+.filters.wait~*{opacity:.5}
+.gotall{margin:0 0 12px}.gotall>summary{list-style:none;cursor:pointer}.gotall>summary::-webkit-details-marker{display:none}
+.gotall form{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-top:8px;color:var(--mut);font-size:13.5px}
+@media (max-width:700px){.filters .chk{min-height:32px;padding-bottom:0}.filters .chk input{width:auto}.gotall>summary,.gotall button,.tbl form.inline button{min-height:44px;display:inline-flex;align-items:center}}
+"""
+# ── UI_FLEET_20261225 ── (TD-358, finding 25) positions and trades: on the phone a card for each leg, its contract and result first, a small
+# word before each figure (data-l); a health check's points
+CSS += """
+.tbl .c{white-space:nowrap}.tbl td small{color:var(--dim)}
+.hps{list-style:none;margin:8px 0 4px;padding:0;display:grid;gap:7px}.hp{display:flex;gap:10px;font-size:14px;line-height:20px;color:var(--mut)}
+.hp b{flex:none;width:14px;text-align:center}.hp span{min-width:0;overflow-wrap:anywhere}.hp.ok b{color:var(--up)}.hp.bad b{color:var(--dn)}.hp.bad{color:var(--fg)}
+.rbox .kv span{min-width:0;overflow-wrap:anywhere}
+@media (max-width:700px){.tbl.legs table,.tbl.legs tbody{display:block}.tbl.legs tr:first-child{display:none}
+.tbl.legs tr{display:flex;flex-wrap:wrap;gap:3px 14px;padding:10px 12px;border-bottom:1px solid var(--line)}.tbl.legs tr:last-child{border-bottom:0}
+.tbl.legs td{border:0;padding:0}.tbl.legs td:empty{display:none}.tbl.legs .c{order:-2;flex:1 1 60%;font-weight:650}.tbl.legs .pl{order:-1;margin-left:auto}
+.tbl.legs td[data-l]::before{content:attr(data-l) " ";color:var(--dim);font-size:12px}}
 """
 CSS += sounds.WEB_CSS       # ── FLEET_SOUNDS_20261217 ── (TD-265) the ♪ button, its panel and what it played
 APP_JS += sounds.web_js()   # ── FLEET_SOUNDS_20261217 ── the player (added after APP_JS's %-formatting)
@@ -611,7 +721,7 @@ def _ev_icon(r: Dict[str, Any]) -> str:
 
 def _feed(rows, labels, title_link: str = '<a href="/timeline">Timeline →</a>', head: str = "LIVE FEED") -> str:
     items = "".join(f'<div class="ev"><time>{hm(r["ts"])}</time><span class="i">{_ev_icon(r)}</span>'
-                    f'<span class="t"><b>{e(labels.get(r["device_key"], r["device_key"][:8]))}</b> {e(r.get("summary"))}</span></div>'
+                    f'<span class="t"><b>{e(labels.get(r["device_key"], r["device_key"][:8]))}</b> {e(strategies.say(r.get("summary")))}</span></div>'   # ── UI_FLEET_20261225 ── code names
                     for r in rows)
     return (f'<div class="box"><h4>{head} {title_link}</h4><div class="feed" data-keep-scroll="feed">'
             + (items or '<p class="muted small">Nothing yet today.</p>') + '</div></div>')
@@ -793,7 +903,8 @@ def hero_chart(lines, overlays, now_min: int, w: int = 1000, h: int = 240, compa
 
 
 def hero_html(devs, series, indices, picks, now: float, mtm: float, real: Optional[float], unreal: Optional[float],
-              mach_mtm: Dict[str, Any], strip: str) -> str:
+              mach_mtm: Dict[str, Any], strip: str,
+              scope: Optional[Dict[str, Any]] = None) -> str:   # ── UI_FLEET_20261225 ── fleet_scope(): who reports, whose figures are old
     """The Fleet page's top (see HERO_OPEN): the figures and tickers in one row, the machine chips, the chart across,
     the strip under it. `real` / `unreal` = the fleet's closed and open P&L, None when they do not add up to `mtm`."""
     picks = picks or {"m": [], "ix": ["NIFTY"]}
@@ -813,8 +924,8 @@ def hero_html(devs, series, indices, picks, now: float, mtm: float, real: Option
     ovs = [{"key": n, "label": n, "color": INDEX_COLOR[n], "prev": indices[n].get("prev_close"), "path": indices[n].get("path") or []}
            for n in picks["ix"] if n in indices]
 
-    n = len(devs)
-    label = "Fleet MTM today · " + ("no machine yet" if not n else "1 machine" if n == 1 else f"all {n} machines")
+    scope = scope or fleet_scope(devs, {}, now)   # ── UI_FLEET_20261225 ── (TD-358, finding 11) was "all N machines" whoever reported
+    label = f'Fleet MTM today · {scope["text"]}'
     parts = []
     if real is not None and round(real):
         parts.append(("closed", "Closed", "pos" if real > 0 else "neg", "▲" if real > 0 else "▼", inr(abs(real), False),
@@ -849,7 +960,7 @@ def hero_html(devs, series, indices, picks, now: float, mtm: float, real: Option
         cs = []
         for d in machines:
             k = d["key"]
-            fig = f'<span class="n">{money(mach_mtm[k])}</span>' if mach_mtm.get(k) is not None else ""
+            fig = f'<span class="n">{money_of(mach_mtm[k], scope["old"].get(k))}</span>' if mach_mtm.get(k) is not None else ""
             if len(series.get(k) or []) > 1:
                 on = k in picks["m"]
                 cs.append(f'<a class="wh-m{" on" if on else ""}" data-machine="{e(k)}" aria-pressed="{"true" if on else "false"}" '
@@ -866,10 +977,42 @@ def hero_html(devs, series, indices, picks, now: float, mtm: float, real: Option
         '<div class="wh-empty">The day\'s line starts at the first order.</div>'
     return ('<section class="wh" data-testid="fleet-hero">'
             f'<div class="wh-lab"><span class="wh-live">LIVE</span>{label}</div>'
-            f'<div class="wh-row"><div class="wh-big" data-testid="fleet-hero-figure">{money(mtm)}</div>{split}'
+            f'<div class="wh-row"><div class="wh-big" data-testid="fleet-hero-figure">{money_of(mtm, scope["all_old"])}</div>{split}'
             + (f'<div class="wh-ticks">{"".join(ticks)}</div>' if ticks else "")
+            + _oldline(scope["includes"])   # ── UI_FLEET_20261225 ──
             + f'</div>{chips}{chart}'
             f'<div class="wh-strip"><div data-testid="fleet-hero-strip">{strip}</div></div></section>')
+
+
+def _got_it(user: Dict[str, Any], event_id: Any, back: str, note: bool = False) -> str:
+    """── UI_FLEET_20261225 ── (TD-358, findings 24 and 26) the one button for an alert, the same words on every page: a form of its
+    own with the CSRF token, so it works without the page's script. `back`: the page's own address (the portal sends no referrer,
+    so the browser never told where the press came from). `note`: with the optional note (the Alerts page)."""
+    return (f'<form class="inline" method="post" action="/alerts/{int(event_id)}/ack"><input type="hidden" name="csrf" value="{e(user["csrf"])}">'
+            f'<input type="hidden" name="back" value="{e(back)}">'
+            + ('<input name="note" placeholder="note (optional)" maxlength="300">' if note else '<input type="hidden" name="note" value="">')
+            + '<button>Got it</button></form>')
+
+
+def _got_all(user: Dict[str, Any], rows, back: str) -> str:
+    """── UI_FLEET_20261225 ── (TD-358, finding 26) "Got it, all": opens a question first. It carries the numbers of the alerts on this
+    page, so one that arrives in the meantime is not marked as seen unseen. Nothing for a single alert: its own button is there."""
+    ids = [int(r["id"]) for r in rows if not r.get("ack_user") and r["kind"] != "SYSTEM_ALERT"]
+    if len(ids) < 2:
+        return ""
+    return (f'<details class="gotall" data-k="gotall"><summary class="btn">Got it, all</summary><form method="post" action="/alerts/ack-all">'
+            f'<input type="hidden" name="csrf" value="{e(user["csrf"])}"><input type="hidden" name="ids" value="{",".join(map(str, ids))}">'
+            f'<input type="hidden" name="back" value="{e(back)}"><span>Mark all {len(ids)} alerts below that still wait as seen?</span>'
+            f'<button>Yes, all {len(ids)}</button></form></details>')
+
+
+SHOW = '<noscript><button class="p">Show</button></noscript>'   # ── UI_FLEET_20261225 ── (finding 26) app.js sends a form[data-auto] as soon as a filter changes
+
+
+def is_error(r: Dict[str, Any]) -> bool:
+    """── UI_FLEET_20261225 ── (TD-358, finding 26) something went wrong, by the rule of the alert sounds: a critical alert or a rejected
+    order, or a system alert the app marked as an error. A note ("the feed reconnected", the parity report) is not one."""
+    return sounds.classify(r.get("kind"), r.get("strategy_id"), r.get("severity"), {}) == "critical"
 
 
 def _ws(label: str, value: str, sub: str = "", href: str = "") -> str:
@@ -906,6 +1049,34 @@ def leg_name(symbol: Any) -> tuple:
     if m:
         return f"{m.group(1)} {m.group(4)} {m.group(5)}", m.group(3).title()
     return str(symbol or "?"), ""
+
+
+def contract(symbol: Any, short: Any) -> str:
+    """── UI_FLEET_20261225 ── (TD-358, finding 25) a position in words: "Sold 25,450 CE 24 Nov". NIFTY goes without saying, another
+    index keeps its name; a text that is no option contract stays as it is."""
+    name, exp = leg_name(symbol)
+    if exp:
+        idx, strike, opt = name.split(" ")
+        whole, dot, part = strike.partition(".")
+        name = ("" if idx == "NIFTY" else idx + " ") + f"{int(whole):,}{dot}{part} {opt} {exp}"
+    return ("Sold " if short else "Bought ") + name
+
+
+def leg_now(x: Dict[str, Any], marks: Any) -> tuple:
+    """── UI_FLEET_20261225 ── (finding 25) (price now, is that price old, P&L) of an open leg, from the machine's own marks {leg id:
+    [price, old]}; None where it is not known."""
+    mk = marks.get(str(x.get("id") or "")) if isinstance(marks, dict) else None
+    ltp, entry = _fnum(mk[0]) if isinstance(mk, (list, tuple)) and mk else None, _fnum(x.get("entry"))
+    if ltp is None:
+        return None, False, None
+    pnl = None if entry is None else round((entry - ltp if x.get("short") else ltp - entry) * (_fnum(x.get("qty")) or 0), 2)
+    return ltp, bool(len(mk) > 1 and mk[1]), pnl
+
+
+def stops_hit(risk: Any) -> str:
+    """── UI_FLEET_20261225 ── (finding 25) the app sends what the stops can cost from here as a plus figure (risk_to_stops); it is money you
+    would lose, so it is written as a loss."""
+    return f"every stop is hit {money(-(_fnum(risk) or 0.0))}"
 
 
 def _fnum(v: Any) -> Optional[float]:
@@ -1108,6 +1279,10 @@ def _px(v: Optional[float]) -> str:
     return f"{v:,.2f}" if v is not None else "—"
 
 
+def _quiet_note(old: Any) -> str:   # ── UI_FLEET_20261225 ── (TD-358, finding 11)
+    return f"Not reporting since {hm(old)}. These are its last figures."
+
+
 def _entered(v: Dict[str, Any]) -> str:
     """── FLEET_STRAT_ONE_20261221 ── (DEF-231) when a leg was entered: the time, with the date before it for an earlier day."""
     if not v.get("entry_ts"):
@@ -1115,7 +1290,7 @@ def _entered(v: Dict[str, Any]) -> str:
     return (f'{e(v["entry_day"])} ' if v.get("entry_day") else "") + hm(v["entry_ts"])
 
 
-def _detail_html(d: Dict[str, Any], close_href: str) -> str:
+def _detail_html(d: Dict[str, Any], close_href: str, old: Optional[float] = None) -> str:   # ── UI_FLEET_20261225 ── old = old_since()
     n_open, n_closed = len(d["open"]), len(d["closed"])
     counts = " · ".join(x for x in (f'{n_open} leg{"" if n_open == 1 else "s"} open' if n_open else "",
                                     f"{n_closed} closed today" if n_closed else "") if x) or "no legs today"
@@ -1175,7 +1350,9 @@ def _detail_html(d: Dict[str, Any], close_href: str) -> str:
     if n_open and d["prices"]:
         foot = f'<div class="xf">Prices as this machine reported them at {hms(d["asof"])} · sent every 5 s in market hours</div>'
     note = f'<div class="xw">{e(d["note"])}</div>' if d.get("note") else ""   # ── FLEET_STRAT_ONE_20261221 ── (DEF-230) above the legs, not under them
-    return f'<div class="xd" data-x="{e(d["key"])}|{e(d["id"])}">{head}{note}{whole}{body}{foot}</div>'
+    if old:   # ── UI_FLEET_20261225 ── (TD-358, finding 11)
+        note = f'<div class="xw">{_quiet_note(old)}</div>' + note
+    return f'<div class="xd{" old" if old else ""}" data-x="{e(d["key"])}|{e(d["id"])}">{head}{note}{whole}{body}{foot}</div>'
 
 
 def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram",   # ── FLEET_SWITCH_LABEL_20261127 ── channel
@@ -1196,6 +1373,8 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
     n_old = 0   # ── FLEET_OUTDATED_WIDE_20261130 ── machines on an old version
     strat_machines: Dict[str, int] = {}
     strat_tot: Dict[str, float] = {}
+    strat_live = set()   # ── UI_FLEET_20261225 ── the strategies with a figure of a machine that reports; the other sums are old
+    scope = fleet_scope(devs, snaps, now)   # ── UI_FLEET_20261225 ── (TD-358, finding 11) who reports, whose figures are old
     for d in devs:
         s = snaps.get(d["key"]) or {}
         data, is_today, tot, rows, broker = _machine_facts(d, s, today, now)
@@ -1218,11 +1397,13 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
             cells[name] = r
             strat_machines[name] = strat_machines.get(name, 0) + 1
             strat_tot[name] = strat_tot.get(name, 0.0) + float(r.get("gross") or 0)
+            if not old_since(d, s, now):
+                strat_live.add(name)
         n_un = int(unacked.get(d["key"], 0))
         kite_bad = isinstance(broker, dict) and not broker.get("trade_ready")
         problem = st_cls in ("bad", "warn", "paused") or n_un > 0 or kite_bad or bool(data.get("error"))
         mach.append(dict(d=d, s=s, tot=tot, cells=cells, st=(st_cls, st_txt), n_un=n_un, broker=broker, problem=problem,
-                         data=data, is_today=is_today))
+                         data=data, is_today=is_today, old=scope["old"].get(d["key"])))   # ── UI_FLEET_20261225 ──
         # Needs attention: machines
         if st_cls in ("bad", "warn"):
             legs_txt = f' · {int(tot.get("open_legs") or 0)} open legs not being reported' if tot.get("open_legs") else ""
@@ -1240,33 +1421,33 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
     un_total = sum(unacked.values())
     oldest = min((a["ts"] for a in attention), default=None)
     strip = (_ws("Booked after charges", money(total_booked), "closed trades")
-             + _ws("Open legs", str(total_open), f"risk to stops {inr(total_risk)}" if risk_known and total_open else "across the fleet")
+             + _ws("Open legs", str(total_open), "If " + stops_hit(total_risk) if risk_known and total_open else "across the fleet")   # ── UI_FLEET_20261225 ── was "risk to stops +₹…"
              + _ws("Machines online", f'{online} <span class="muted">/ {len(devs)}</span>',
                    " · ".join(x for x in (e(", ".join(offline_names[:3]) + (" not reporting" if offline_names else "")) or "all reporting",
                                           f"{n_old} out of date" if n_old else "") if x))   # ── FLEET_OUTDATED_WIDE_20261130 ──
-             + _ws("Alerts to acknowledge", f'<span class="{"neg" if un_total else ""}">{un_total}</span>',
+             + _ws("Alerts waiting", f'<span class="{"neg" if un_total else ""}">{un_total}</span>',
                    f"oldest {hm(oldest)}" if oldest else "none", "/alerts?unacked=1&amp;days=7"))
     split_ok = abs(total_real + total_unreal - total_mtm) < 0.01   # the parts make the whole, or they are left out
     hero = hero_html(devs, series, indices, picks, now, total_mtm, total_real if split_ok else None,
                      total_unreal if split_ok else None,
-                     {m["d"]["key"]: (m["tot"].get("gross") if m["tot"] else None) for m in mach}, strip)
+                     {m["d"]["key"]: (m["tot"].get("gross") if m["tot"] else None) for m in mach}, strip, scope)
 
     # ── needs attention
     rows_att = []
+    here = _picks_href(pk["m"], pk["ix"], xs)   # ── UI_FLEET_20261225 ── this page with its choices: "Got it" comes back to it
     for a in list(attention)[:5]:
         rows_att.append(
-            f'<div class="row"><span>{KIND_ICON.get(a["kind"], "🚨")}</span><span class="t"><b>{e(labels.get(a["device_key"], "?"))}'
-            f'{(" · " + e(a["codename"])) if a.get("codename") else ""}</b> — {e(a.get("summary"))}</span><time>{hm(a["ts"])}</time>'
-            f'<form method="post" action="/alerts/{int(a["id"])}/ack"><input type="hidden" name="csrf" value="{e(user["csrf"])}">'
-            f'<input type="hidden" name="note" value=""><button class="danger">Acknowledge</button></form></div>')
+            f'<div class="row"><span class="ic">{KIND_ICON.get(a["kind"], "🚨")}</span><span class="t"><b>{e(labels.get(a["device_key"], "?"))}'
+            f'{(" · " + e(a["codename"])) if a.get("codename") else ""}</b> — {e(strategies.say(a.get("summary")))}</span><time>{hm(a["ts"])}</time>'
+            f'{_got_it(user, a["id"], here)}</div>')   # ── UI_FLEET_20261225 ── was "Acknowledge"
     for icon, text, ts, key, _ in items:
-        rows_att.append(f'<div class="row"><span>{icon}</span><span class="t">{text}</span><time>{hm(ts) if ts else ""}</time>'
+        rows_att.append(f'<div class="row"><span class="ic">{icon}</span><span class="t">{text}</span><time>{hm(ts) if ts else ""}</time>'
                         f'<a class="btn" href="/machine/{e(key)}">Open</a></div>')
     more = un_total - min(len(attention), 5)
-    att = ""
+    att = '<p class="att-ok">Nothing needs you</p>' if devs else ""   # ── UI_FLEET_20261225 ── (finding 24)
     if rows_att:
         att = (f'<div class="att"><h4>NEEDS ATTENTION <span>{min(len(attention), 5) + len(items) + max(more, 0)}</span></h4>{"".join(rows_att)}'
-               + (f'<div class="more"><a href="/alerts?unacked=1&amp;days=7">+{more} more unacknowledged → Alerts</a></div>' if more > 0 else "")
+               + (f'<div class="more"><a href="/alerts?unacked=1&amp;days=7">+{more} more waiting → Alerts</a></div>' if more > 0 else "")
                + '</div>')
 
     # ── machines × strategies (desktop) and machine rows (phone)
@@ -1288,6 +1469,7 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
                + (" · Kite ✓" if k_ok else "")
                + ("" if d.get("relay", 1) else f" · not sent to {e(channel)}"))   # ── FLEET_SWITCH_LABEL_20261127 ──
         mtm = tot.get("gross")
+        old = m["old"]   # ── UI_FLEET_20261225 ── the time its figures are from, when they are old: grey, and no "in a trade now"
         line = _series(series.get(key, []))
         tds = []
         panels = []   # ── FLEET_STRAT_DETAIL_20261221 ── the opened boxes of this machine, in column order
@@ -1299,38 +1481,38 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
                 continue
             v = float(r.get("gross") or 0)
             ol = int(r.get("open_legs") or 0)
-            live = ' <span class="live-dot">●</span>' if ol or r.get("state") == "OPEN" else ""
+            live = ' <span class="live-dot">●</span>' if (ol or r.get("state") == "OPEN") and not old else ""
             xk = f'{key}|{r.get("id")}'
             is_open = xk in xs
             xhref[c] = _picks_href(pk["m"], pk["ix"], _x_toggled(xs, xk)) if _X_SID.match(str(r.get("id") or "")) else None
             if is_open:
                 xopen.add(c)
-                panels.append(_detail_html(strategy_detail(key, m["s"], r, (legs or {}).get(key) or [], d.get("app_version")), xhref[c]))
+                panels.append(_detail_html(strategy_detail(key, m["s"], r, (legs or {}).get(key) or [], d.get("app_version")), xhref[c], old))
             inner = (f'{inr(v)}{live}<small>{e(r.get("closed_trades") or 0)} tr'
                      f'{f" · {ol} legs open" if ol else ""}</small>')
-            tds.append(f'<td class="{_heat(v)}{" sel" if is_open else ""}">'
+            tds.append(f'<td class="{"h-old" if old else _heat(v)}{" sel" if is_open else ""}">'
                        + (f'<a class="cx" data-live-nav href="{e(xhref[c])}" title="{"Close" if is_open else "Show"} {e(c)}&#39;s legs">{inner}</a>'
                           if xhref[c] else inner) + '</td>')
         trs.append(f'<tr><td class="nm"><span class="dot d-{st_cls}"></span><a href="/machine/{e(key)}">{e(d["label"])}</a>{tags}{kite}'
                    f'<small>{sub}</small></td>{"".join(tds)}'
-                   f'<td class="tot">{money(mtm) if m["tot"] else "—"}</td>'
-                   f'<td class="tot" data-col="booked">{money(booked_net(tot)) if tot else "—"}</td></tr>')   # ── FLEET_DASH_LAYOUT_20261218 ── its own column; ── FLEET_FEED_SCROLL_20261218 ── no Today column
+                   f'<td class="tot">{money_of(mtm, old) if m["tot"] else "—"}</td>'
+                   f'<td class="tot" data-col="booked">{money_of(booked_net(tot), old) if tot else "—"}</td></tr>')   # ── FLEET_DASH_LAYOUT_20261218 ── its own column; ── FLEET_FEED_SCROLL_20261218 ── no Today column
         if panels:
             trs.append(f'<tr class="xp"><td colspan="{len(cols) + 3}">{"".join(panels)}</td></tr>')
         chips = "".join(
-            (f'<a class="cx {_heat(float(r.get("gross") or 0))}{" sel" if c in xopen else ""}" data-live-nav href="{e(xhref[c])}">'
-             if xhref.get(c) else f'<span class="{_heat(float(r.get("gross") or 0))}">')
+            (f'<a class="cx {"h-old" if old else _heat(float(r.get("gross") or 0))}{" sel" if c in xopen else ""}" data-live-nav href="{e(xhref[c])}">'
+             if xhref.get(c) else f'<span class="{"h-old" if old else _heat(float(r.get("gross") or 0))}">')
             + f'{e(c)} <b>{inr(r.get("gross") or 0)}</b>'
-            f'{" <span class=live-dot>●</span>" if int(r.get("open_legs") or 0) or r.get("state") == "OPEN" else ""}'
+            f'{" <span class=live-dot>●</span>" if (int(r.get("open_legs") or 0) or r.get("state") == "OPEN") and not old else ""}'
             f'<small>{e(r.get("closed_trades") or 0)} tr</small>' + ("</a>" if xhref.get(c) else "</span>")
             for c, r in m["cells"].items()) or '<span class="none">No live trades today</span>'
         mrows.append(f'<div class="mrow"><div class="h"><span class="dot d-{st_cls}"></span><a href="/machine/{e(key)}">{e(d["label"])}</a>'
-                     f'{tags}{kite}<span class="mt">{money(mtm) if m["tot"] else "—"}</span></div>'
-                     f'<div class="sub"><span>{sub} · booked {inr(booked_net(tot)) if tot else "—"}</span>'
-                     f'{spark(line, 70, 18, "neg" if (mtm or 0) < 0 else "pos", fill=False) if len(line) > 1 else ""}</div>'
+                     f'{tags}{kite}<span class="mt">{money_of(mtm, old) if m["tot"] else "—"}</span></div>'
+                     f'<div class="sub"><span>{sub} · booked <span class="nw">{inr(booked_net(tot)) if tot else "—"}</span></span>'
+                     f'{spark(line, 70, 18, "old" if old else "neg" if (mtm or 0) < 0 else "pos", fill=False) if len(line) > 1 else ""}</div>'
                      f'<div class="cells">{chips}</div>{"".join(panels)}</div>')
     if devs:
-        fleet_tds = "".join(f'<td class="{"pos" if strat_tot[c] > 0 else "neg" if strat_tot[c] < 0 else ""}"><b>{inr(strat_tot[c])}</b>'
+        fleet_tds = "".join(f'<td class="{"muted" if c not in strat_live else "pos" if strat_tot[c] > 0 else "neg" if strat_tot[c] < 0 else ""}"><b>{inr(strat_tot[c])}</b>'
                             f'<small>{strat_machines[c]} mach.</small></td>' for c in cols)
         trs.append(f'<tr class="fleet"><td class="nm">Fleet</td>{fleet_tds}<td class="tot">{money(total_mtm)}</td>'
                    f'<td class="tot" data-col="booked">{money(total_booked)}</td></tr>')
@@ -1339,9 +1521,10 @@ def fleet_page(user, devs, snaps, unacked, now, today, channel: str = "Telegram"
                 f'<div class="mx"><table><tr><th>Machine</th>{head}<th>MTM today</th><th class="bk" title="Closed trades after charges: the actual P&amp;L of the day so far">Booked after charges</th></tr>{"".join(trs)}</table></div>'
                 '<div class="legend"><span><i class="sw h-p3"></i>profit</span><span><i class="sw h-n3"></i>loss</span>'
                 '<span><b class="live-dot">●</b> in a trade now</span><span>· = not traded today</span>'
+                + ('<span><i class="sw h-old"></i>as it was when the machine stopped reporting</span>' if scope["old"] else "") +   # ── UI_FLEET_20261225 ──
                 '<span>Click a strategy box for its legs · a machine for its page</span></div>'
                 f'<div class="mlist">{"".join(mrows)}'
-                + (f'<div class="fleetrow">Fleet by strategy: ' + " · ".join(f'{e(c)} {money(strat_tot[c])}' for c in cols) + '</div>' if cols else "")
+                + (f'<div class="fleetrow">Fleet by strategy: ' + " · ".join(f'{e(c)} {money_of(strat_tot[c], c not in strat_live)}' for c in cols) + '</div>' if cols else "")
                 + '</div></div>')
     else:
         grid = '<div class="box"><p class="empty">No machine is in the fleet yet.</p></div>'
@@ -1357,27 +1540,29 @@ def machine_page(user, d, s, now, today, channel, alerts, open_legs, events, ser
     data, is_today, tot, rows, broker = _machine_facts(d, s, today, now)
     st_cls, st_txt = status(d, s, now)
     key = d["key"]
+    old = old_since(d, s, now)   # ── UI_FLEET_20261225 ── (TD-358, finding 11) its figures are from then: said, and drawn grey
     n_un = sum(1 for a in alerts if not a.get("ack_user") and a["kind"] in ("CRITICAL", "ORDER_REJECTED"))
     mtm = tot.get("gross")
     line = _series(series)
     head = (f'<div class="mhead"><div><a class="back" href="/">← Fleet</a><h1><span class="dot d-{st_cls}"></span>{e(d["label"])}'
             f'<span class="badge b-{st_cls}">{st_txt}</span>{kite_chip(broker, now)}{update_tag(d.get("app_version"), min_version, d["key"])}'
-            + (f'<a href="/alerts?{urlencode({"device": key, "unacked": "1", "days": "7"})}"><span class="tag t-bad">{n_un} unacknowledged</span></a>' if n_un else "")
+            + (f'<a href="/alerts?{urlencode({"device": key, "unacked": "1", "days": "7"})}"><span class="tag t-bad">{n_un} alert{"" if n_un == 1 else "s"} waiting</span></a>' if n_un else "")
             + f'</h1><div class="meta">seen {ago(d.get("last_seen"), now)} · v{e(d.get("app_version") or "?")} · {e(d.get("tier") or "")}'
             f' · {("sent to " if d.get("relay", 1) else "not sent to ") + e(channel)}'   # ── FLEET_SWITCH_LABEL_20261127 ──
             + (f' · numbers from {hms(s.get("ts"))} IST' if s else "")
             + f' · <a href="/machine/{e(key)}/support">Support →</a>' + '</div></div></div>')   # ── SUPPORT_DOOR_20261214 ──
     kp = ('<div class="hero">'
-          f'<div class="k big"><div><small>MTM today</small><div class="v">{money(mtm) if tot else "—"}</div>'
-          f'<div class="s">realised + open, before charges</div></div>{spark(line, 200, 50, "neg" if (mtm or 0) < 0 else "pos")}</div>'
-          + _kpi("Booked after charges", money(booked_net(tot)) if tot else "—", "realised − charges")   # ── FLEET_MTM_AND_SUMMARY_20261127 ──
-          + _kpi("Realised", money(tot.get("realised")) if tot else "—", "closed today")
-          + _kpi("Open P&L", money(tot.get("unrealised")) if tot else "—", f'{e(tot.get("open_legs", 0))} open legs')
-          + _kpi("Charges", money(-float(tot["charges"])) if tot.get("charges") else "—",
-                 f'{e(tot.get("closed_trades", 0))} closed trades · risk to stops '
-                 + (inr(tot.get("risk_to_stops")) if tot.get("stops_known") else "—"))
+          f'<div class="k big"><div><small>MTM today</small><div class="v">{money_of(mtm, old) if tot else "—"}</div>'
+          f'<div class="s">realised + open, before charges</div></div>{spark(line, 200, 50, "old" if old else "neg" if (mtm or 0) < 0 else "pos")}</div>'
+          + _kpi("Booked after charges", money_of(booked_net(tot), old) if tot else "—", "realised − charges")   # ── FLEET_MTM_AND_SUMMARY_20261127 ──
+          + _kpi("Realised", money_of(tot.get("realised"), old) if tot else "—", "closed today")
+          + _kpi("Open P&L", money_of(tot.get("unrealised"), old) if tot else "—", f'{e(tot.get("open_legs", 0))} open legs')
+          + _kpi("Charges", money_of(-float(tot["charges"]), old) if tot.get("charges") else "—",
+                 f'{e(tot.get("closed_trades", 0))} closed trades' + (" · if " + stops_hit(tot.get("risk_to_stops")) if tot.get("stops_known") else ""))   # ── UI_FLEET_20261225 ──
           + '</div>')
     notes = []
+    if old:   # ── UI_FLEET_20261225 ──
+        notes.append(_quiet_note(old))
     if data.get("error"):
         notes.append(f"The app could not build its numbers: {e(data['error'])}")
     if tot.get("approx") or tot.get("marks_stale"):
@@ -1386,19 +1571,28 @@ def machine_page(user, d, s, now, today, channel, alerts, open_legs, events, ser
         notes.append(f"{e(d['dropped'])} events were dropped on the machine (outbox full).")
     note_html = "".join(f'<div class="warnbox">{n}</div>' for n in notes)
     srows = "".join(
-        f'<tr><td><b>{e(r.get("codename") or r.get("id"))}</b></td><td><span class="chip {"k-TRADE_ENTRY" if r.get("state") == "OPEN" else ""}">{e(r.get("state"))}</span></td>'
+        f'<tr><td><b>{e(r.get("codename") or r.get("id"))}</b></td><td><span class="chip {"k-TRADE_ENTRY" if r.get("state") == "OPEN" and not old else ""}">{e(r.get("state"))}</span></td>'
         f'<td class="r">{e(r.get("open_legs") or 0)}</td><td class="r">{e(r.get("closed_trades") or 0)}</td>'
-        f'<td class="r">{money(r.get("realised"))}</td><td class="r">{money(r.get("unrealised")) if r.get("open_legs") else "—"}</td>'
-        f'<td class="r">{money(r.get("gross"))}</td></tr>' for r in rows)
+        f'<td class="r">{money_of(r.get("realised"), old)}</td><td class="r">{money_of(r.get("unrealised"), old) if r.get("open_legs") else "—"}</td>'
+        f'<td class="r">{money_of(r.get("gross"), old)}</td></tr>' for r in rows)
     strat = ('<div class="box"><h4>STRATEGIES TODAY</h4><div class="tbl"><table><tr><th>Strategy</th><th>State</th><th class="r">Open legs</th>'
              f'<th class="r">Closed</th><th class="r">Realised</th><th class="r">Open P&amp;L</th><th class="r">MTM</th></tr>{srows}</table></div></div>'
              if srows else '<div class="box"><h4>STRATEGIES TODAY</h4><p class="empty">No live trades today.</p></div>')
-    lrows = "".join(
-        f'<tr><td>{e(lg["data"].get("symbol"))}</td><td>{"SELL" if lg["data"].get("short") else "BUY"}</td>'
-        f'<td class="r">{e(lg["data"].get("qty"))}</td><td class="r">{num(lg["data"].get("entry"))}</td>'
-        f'<td>{e(lg.get("strategy_id"))}</td><td class="muted">{entry_when(lg["data"].get("entry_ts"), today)}</td></tr>' for lg in open_legs)
-    legs_box = ('<div class="box"><h4>OPEN POSITIONS</h4><div class="tbl"><table><tr><th>Symbol</th><th>Side</th><th class="r">Qty</th>'
-                f'<th class="r">Entry</th><th>Strategy</th><th>Since</th></tr>{lrows}</table></div></div>'
+    # ── UI_FLEET_20261225 ── (TD-358, finding 25) contracts in words, code names, and the price now and the P&L of each leg when this
+    # machine's app sends its prices (leg_now); else those two columns are left out and one line says why
+    marks = data.get("marks") if is_today and isinstance(data.get("marks"), dict) else None
+    lrows = ""
+    for lg in open_legs:
+        x = lg["data"]
+        ltp, stale, pnl = leg_now(x, marks)
+        now_td = (f'<td class="r" data-l="Now">{_px(ltp)}{" <small>old</small>" if stale else ""}</td>'
+                  f'<td class="r pl">{money_of(pnl, old) if pnl is not None else "—"}</td>') if marks is not None else ""
+        lrows += (f'<tr><td class="c" title="{e(x.get("symbol"))}">{e(contract(x.get("symbol"), x.get("short")))}</td><td class="r" data-l="Qty">{e(x.get("qty"))}</td>'
+                  f'<td class="r" data-l="Entry">{num(x.get("entry"))}</td>{now_td}<td>{e(strategies.codename(lg.get("strategy_id")) or lg.get("strategy_id"))}</td>'
+                  f'<td class="muted" data-l="Since">{entry_when(x.get("entry_ts"), today)}</td></tr>')
+    legs_box = ('<div class="box"><h4>OPEN POSITIONS</h4><div class="tbl legs"><table><tr><th>Contract</th><th class="r">Qty</th><th class="r">Entry</th>'
+                + ('<th class="r">Price now</th><th class="r">P&amp;L</th>' if marks is not None else "") + f'<th>Strategy</th><th>Since</th></tr>{lrows}</table></div>'
+                + (f'<p class="foot pad">{e(_no_prices_note(d.get("app_version")))}</p>' if marks is None and is_today else "") + '</div>'
                 if lrows else '<div class="box"><h4>OPEN POSITIONS</h4><p class="empty">No open positions.</p></div>')
     # ── FLEET_ADMIN_IN_LICENSE_20261130 ── (TD-136) no admin box: Pause / channel switch / Remove are on License Admin
     feed = _feed(events, {key: d["label"]}, "", "TODAY ON THIS MACHINE")
@@ -1466,6 +1660,76 @@ def refusal_hint(kind: Any, error: Any) -> str:
     return ""
 
 
+def health_points(d: Any, now: float) -> List[tuple]:
+    """── UI_FLEET_20261225 ── (TD-358, finding 25) a machine's health answer (backend/app/monitor/support.py do_health) as a short list of
+    (is it fine, one line of words), what is wrong first. What the machine does not say (an older app, a desktop without backups) is left
+    out; every value is a machine's, so any type may come and none may break the page."""
+    d = d if isinstance(d, dict) else {}
+    sub = lambda k: d[k] if isinstance(d.get(k), dict) else {}  # noqa: E731
+    out: List[tuple] = []
+    at = datetime.fromtimestamp(float(now), IST)
+
+    def day(v: Any, fmt: str = "%Y-%m-%d") -> Optional[datetime]:
+        try:
+            x = datetime.strptime(str(v), fmt)
+            return x.replace(tzinfo=IST) if x.tzinfo is None else x.astimezone(IST)
+        except ValueError:
+            return None
+
+    up = _fnum(d.get("uptime_s"))
+    if d.get("version") or up is not None:
+        run = "" if up is None else f", running for {int(up // 86400)} days" if up >= 172800 else f", running for {int(up // 3600)} h {int(up % 3600 // 60)} min"
+        out.append((True, "The app answered" + (f': v{d["version"]}' if d.get("version") else "") + run))
+    kite = sub("kite")
+    if kite.get("trade_ready"):
+        out.append((True, "Kite is logged in and can trade"))
+    elif kite and kite_attention_due(None, now):   # before 08:30 and at weekends it is normal that Kite has ended the session
+        out.append((False, "Kite is logged in, but trading is off" if kite.get("logged_in") else "Kite is not logged in: this machine cannot take trades"))
+    live = sub("live")
+    if live.get("error"):
+        out.append((False, f'The app could not build its numbers: {str(live["error"])[:200]}'))
+    elif _fnum(live.get("open_legs")) is not None:
+        n = int(_fnum(live["open_legs"]) or 0)
+        names = [str(strategies.codename(x.get("id")) or x.get("codename") or x.get("id")) for x in (live.get("strategies") or [])
+                 if isinstance(x, dict) and _fnum(x.get("open_legs"))] if isinstance(live.get("strategies"), list) else []
+        a, b = _fnum(live.get("realised")), _fnum(live.get("unrealised"))
+        out.append((True, (f'{n} open leg{"" if n == 1 else "s"}' if n else "No open legs") + (f' ({", ".join(names)})' if names else "")
+                    + (f", MTM today {inr(a + b)}" if a is not None and b is not None else "")))
+    lic = sub("license")
+    end, grace = day(lic.get("expires_at")), _fnum(lic.get("grace_days_left"))
+    left = (end.date() - at.date()).days if end else None
+    if end is not None and left is not None:
+        when = f"{end.day} {end:%b %Y}"
+        out.append((True, f"Licence valid until {when}") if left > 7 else
+                   (False, f"The licence ended on {when}" if left < 0 else f'The licence ends on {when}, {"today" if not left else "tomorrow" if left == 1 else f"in {left} days"}'))
+    if grace is not None and grace < 2 and (left is None or left - grace > 0.5):   # the licence's own end near: said above
+        out.append((False, f"The licence server was not reached for days: without it the app stops in {grace:g} days"))
+    disk = sub("disk")
+    free, total = _fnum(disk.get("free_gb")), _fnum(disk.get("total_gb"))
+    if free is not None:
+        size = (f"{free:.1f}" if free < 10 else f"{free:.0f}") + " GB free" + (f" of {total:.0f} GB" if total else "")
+        out.append((free >= 5, f"Disk: {size}" if free >= 5 else f"Disk almost full: {size}"))
+    bk = sub("last_backup")
+    made = day(bk.get("at"), "%Y-%m-%dT%H:%M:%S%z")
+    if bk.get("state") == "failed":
+        out.append((False, f'The last backup failed: {str(bk.get("message") or "no reason given")[:200]}'))
+    elif bk.get("state") == "ok" and made:
+        fresh, off = now - made.timestamp() < 2 * 86400, bk.get("offsite") if isinstance(bk.get("offsite"), dict) else {}
+        out.append((fresh, ("Last backup: " if fresh else "The last backup is old: ") + f"{made.day} {made:%b %H:%M}"))
+        if off.get("state") == "failed":
+            out.append((False, f'The copy of the backup on the backup server failed: {str(off.get("message") or "no reason given")[:200]}'))
+    upd = sub("vps_update")
+    if upd.get("state") in ("failed", "rolled_back"):
+        out.append((False, f'The last update did not go through: {str(upd.get("message") or "no reason given")[:200]}'))
+    wait = _fnum(d.get("outbox_unsent"))
+    if wait is not None and wait > 50:   # a few are always on their way
+        out.append((False, f"{int(wait)} reports wait to be sent to this portal"))
+    if isinstance(d.get("last_errors"), list):
+        n = len(d["last_errors"])
+        out.append((not n, f'{n}{" or more" if n >= 20 else ""} error{"" if n == 1 else "s"} in today\'s log' if n else "No errors in today's log"))   # it sends its last 20
+    return sorted(out, key=lambda x: x[0])
+
+
 def _support_result(r: Dict[str, Any], now: float) -> str:
     st = r.get("status")
     who = f'{e(r["by"])}{" via Claude / CLI" if r.get("via") == "cli" else ""}'
@@ -1496,9 +1760,13 @@ def _support_result(r: Dict[str, Any], now: float) -> str:
     if k == "health":
         kv = "".join(f'<b>{e(kk)}</b><span>{e(json.dumps(v, default=str) if isinstance(v, (dict, list)) else v)}</span>'
                      for kk, v in d.items() if kk not in ("last_errors",))
-        errs = d.get("last_errors") or []
-        return (f'<div class="rbox">{head}<div class="kv">{kv}</div>'
-                + (f'<div class="muted small">last error lines</div>{_pre(chr(10).join(errs))}' if errs else "") + "</div>")
+        # ── UI_FLEET_20261225 ── (TD-358, finding 25) the points first; the raw answer and the error lines are folded away beneath
+        errs = [str(x) for x in d["last_errors"]] if isinstance(d.get("last_errors"), list) else []
+        rid = e(str(r.get("id")))
+        points = "".join(f'<li class="hp {"ok" if ok else "bad"}"><b>{"✓" if ok else "✗"}</b><span>{e(t)}</span></li>' for ok, t in health_points(d, r.get("result_at") or now))
+        return (f'<div class="rbox">{head}' + (f'<ul class="hps">{points}</ul>' if points else "")
+                + (f'<details class="hist" data-k="err:{rid}"><summary>The error lines ({len(errs)})</summary>{_pre(strategies.say(chr(10).join(errs)))}</details>' if errs else "")
+                + f'<details class="hist" data-k="raw:{rid}"><summary>Everything the machine sent</summary><div class="kv">{strategies.say(kv)}</div></details></div>')
     if k == "set":
         return (f'<div class="rbox">{head}<div class="warnbox ok">✓ {e(d.get("setting"))}: {e(_val(d.get("before")))} → '
                 f'<b>{e(_val(d.get("after")))}</b>{" · clamped to the licence cap" if d.get("clamped") else ""}'
@@ -1923,7 +2191,7 @@ def support_home(user, devs, latest: Dict[str, Any], now: float, badge: int = 0,
     for d in devs:
         on = int(d.get("support_on", 1) if d.get("support_on") is not None else 1)
         r = latest.get(d["key"])
-        last = (f'{_state_mark(r)} {e(r["summary"])}<span class="muted"> · {hms(r.get("result_at") or r["created"])} IST · {e(r["by"])}</span>'
+        last = (f'{_state_mark(r)} {e(strategies.say(r["summary"]))}<span class="muted"> · {hms(r.get("result_at") or r["created"])} IST · {e(r["by"])}</span>'
                 if r else '<span class="muted">—</span>')
         trs += (f'<tr><td><a href="/machine/{e(d["key"])}/support"><b>{e(d["label"])}</b></a></td><td>v{e(d.get("app_version") or "?")}</td>'
                 f'<td class="muted">{ago(d.get("last_seen"), now)}</td><td><b class="{"up" if on else "bad"}">{"ON" if on else "OFF"}</b></td>'
@@ -2087,7 +2355,7 @@ def _alert_extra(user, labels, r) -> str:
         if dg:
             out += (f'<div class="muted small">💡 Likely cause: {e(dg["cause"])}</div>'
                     f'<div class="muted small">🔧 Fix: {e(dg["fix"])}</div>')
-        u = debug_link.url(labels.get(r["device_key"], "a machine"), r) if user.get("role") == "admin" else None
+        u = debug_link.url(labels.get(r["device_key"], "a machine"), r) if user.get("role") == "admin" and is_error(r) else None   # ── UI_FLEET_20261225 ── errors only
         if u:
             out += f'<div><a class="btn" href="{e(u)}" target="_blank" rel="noopener">🛠 Debug with Claude</a></div>'
         return out
@@ -2100,13 +2368,14 @@ def alerts_page(user, devs, rows, device, unacked_only, days, strategy: str = ""
     labels = {d["key"]: d["label"] for d in devs}
     day_opts = "".join(f'<option value="{n}"{" selected" if n == days else ""}>{n} day{"s" if n > 1 else ""}</option>'
                        for n in (1, 7, 30, 90))
-    filt = (f'<form class="filters" method="get">{_device_select(devs, device)}'
+    back = "/alerts?" + urlencode([(k, v) for k, v in (("device", device), ("unacked", "1" if unacked_only else ""), ("days", days), ("strategy", strategy)) if v])   # ── UI_FLEET_20261225 ──
+    filt = (f'<form class="filters" data-auto method="get">{_device_select(devs, device)}'
             f'<label>Period<select name="days">{day_opts}</select></label>'
             + '<label>Strategy<select name="strategy"><option value="">All strategies</option>'
             + "".join(f'<option value="{e(n)}"{" selected" if n == strategy else ""}>{e(n)}</option>' for n in names)
             + '</select></label>'
-            f'<label class="chk"><input type="checkbox" name="unacked" value="1"{" checked" if unacked_only else ""}> unacknowledged only</label>'
-            '<button class="p">Show</button></form>')
+            f'<label class="chk"><input type="checkbox" name="unacked" value="1"{" checked" if unacked_only else ""}> waiting only</label>'
+            f'{SHOW}</form>{_got_all(user, rows, back)}')   # ── UI_FLEET_20261225 ──
     trs = []
     for r in rows:
         if r.get("ack_user"):
@@ -2115,24 +2384,23 @@ def alerts_page(user, devs, rows, device, unacked_only, days, strategy: str = ""
         elif r["kind"] == "SYSTEM_ALERT":
             ack = '<span class="muted">—</span>'
         else:
-            ack = (f'<form class="inline" method="post" action="/alerts/{int(r["id"])}/ack">'
-                   f'<input type="hidden" name="csrf" value="{e(user["csrf"])}">'
-                   f'<input name="note" placeholder="note (optional)" maxlength="300"><button class="danger">Ack</button></form>')
+            ack = _got_it(user, r["id"], back, note=True)   # ── UI_FLEET_20261225 ── was "Ack"
         trs.append(f'<tr><td class="muted">{dt(r["ts"])}</td><td><b>{e(labels.get(r["device_key"], r["device_key"][:8]))}</b></td>'
                    f'<td><span class="chip k-{e(r["kind"])}">{e(r["kind"].replace("_", " "))}</span></td>'
-                   f'<td>{e(r.get("codename") or "")}</td><td>{e(r.get("summary"))}{_alert_extra(user, labels, r)}</td><td>{ack}</td></tr>')
+                   f'<td>{e(r.get("codename") or "")}</td><td>{e(strategies.say(r.get("summary")))}{_alert_extra(user, labels, r)}</td><td>{ack}</td></tr>')
     table = (f'<div class="box"><div class="tbl stack"><table><tr><th>Time (IST)</th><th>Machine</th><th>Kind</th><th>Strategy</th>'
-             f'<th>Message</th><th>Acknowledged</th></tr>{"".join(trs)}</table></div></div>' if trs
+             f'<th>Message</th><th>Seen by</th></tr>{"".join(trs)}</table></div></div>' if trs
              else '<div class="box"><p class="empty">No alerts in this period.</p></div>')
     return layout("Alerts", '<h1>Alerts</h1>' + filt + table, user, "/alerts", live=True, badge=badge, partial=partial)
 
 
-def trades_page(user, devs, legs, f, badge: int = 0) -> str:
+def trades_page(user, devs, legs, f, badge: int = 0, names=()) -> str:   # ── UI_FLEET_20261225 ── names: the strategies to pick from
     labels = {d["key"]: d["label"] for d in devs}
-    filt = (f'<form class="filters" method="get">{_device_ticks(devs, f["device"])}'   # ── FLEET_TRADES_MACHINES_20261215 ──
-            f'<label>Strategy<input name="strategy" value="{e(f["strategy"])}" placeholder="e.g. IC_V2"></label>'
+    opts = "".join(f'<option value="{e(s["id"])}"{" selected" if s["id"] == f["strategy"] else ""}>{e(s["name"])}</option>' for s in names)
+    filt = (f'<form class="filters" data-auto method="get">{_device_ticks(devs, f["device"])}'   # ── FLEET_TRADES_MACHINES_20261215 ──
+            f'<label>Strategy<select name="strategy"><option value="">All strategies</option>{opts}</select></label>'   # ── UI_FLEET_20261225 ── was a typed id
             f'<label>From<input type="date" name="from" value="{e(f["from"])}"></label>'
-            f'<label>To<input type="date" name="to" value="{e(f["to"])}"></label><button class="p">Show</button>'
+            f'<label>To<input type="date" name="to" value="{e(f["to"])}"></label>{SHOW}'
             f'<a href="/trades.csv?{urlencode(f, doseq=True)}">⬇ Download CSV</a></form>')   # ── FLEET_TRADES_MACHINES_20261215 ── every ticked machine
     trs, net, n_open = [], 0.0, 0
     for r in legs:
@@ -2140,16 +2408,18 @@ def trades_page(user, devs, legs, f, badge: int = 0) -> str:
         n_open += bool(x.get("open"))
         net += float(x.get("net") or 0) if not x.get("open") else 0
         trs.append(
-            f'<tr><td class="muted">{e(r.get("day"))}</td><td>{entry_when(x.get("entry_ts"), r.get("day"))}</td><td>{hms(x.get("exit_ts")) if x.get("exit_ts") else "open"}</td>'
-            f'<td><b>{e(labels.get(r["device_key"], r["device_key"][:8]))}</b></td><td>{e(r.get("strategy_id"))}</td>'
-            f'<td>{e(x.get("symbol"))}</td><td>{"SELL" if x.get("short") else "BUY"}</td><td class="r">{e(x.get("qty"))}</td>'
-            f'<td class="r">{num(x.get("entry"))}</td><td class="r">{num(x.get("exit")) if x.get("exit") is not None else "—"}</td>'
-            f'<td class="r">{money(x.get("net")) if not x.get("open") else "<span class=muted>open</span>"}</td>'
+            f'<tr><td class="muted">{e(r.get("day"))}</td><td data-l="In">{entry_when(x.get("entry_ts"), r.get("day"))}</td>'
+            f'<td data-l="Out">{hms(x.get("exit_ts")) if x.get("exit_ts") else "open"}</td>'
+            # ── UI_FLEET_20261225 ── (TD-358, finding 25) the code name and the contract in words; data-l / c / pl: the phone's cards
+            f'<td><b>{e(labels.get(r["device_key"], r["device_key"][:8]))}</b></td><td>{e(strategies.codename(r.get("strategy_id")) or r.get("strategy_id"))}</td>'
+            f'<td class="c" title="{e(x.get("symbol"))}">{e(contract(x.get("symbol"), x.get("short")))}</td><td class="r" data-l="Qty">{e(x.get("qty"))}</td>'
+            f'<td class="r" data-l="Entry">{num(x.get("entry"))}</td><td class="r" data-l="Exit">{num(x.get("exit")) if x.get("exit") is not None else "—"}</td>'
+            f'<td class="r pl">{money(x.get("net")) if not x.get("open") else "<span class=muted>open</span>"}</td>'
             f'<td class="muted">{e(x.get("reason") or "")}</td></tr>')
     head = (f'<div class="kgrid">{_kpi("Legs", str(len(legs)))}{_kpi("Open", str(n_open))}'
             f'{_kpi("Net of closed legs", money(net))}</div><div class="mt"></div>')
-    table = (f'<div class="box"><div class="tbl"><table><tr><th>Day</th><th>In</th><th>Out</th><th>Machine</th><th>Strategy</th>'
-             f'<th>Symbol</th><th>Side</th><th class="r">Qty</th><th class="r">Entry</th><th class="r">Exit</th>'
+    table = (f'<div class="box"><div class="tbl legs"><table><tr><th>Day</th><th>In</th><th>Out</th><th>Machine</th><th>Strategy</th>'
+             f'<th>Contract</th><th class="r">Qty</th><th class="r">Entry</th><th class="r">Exit</th>'
              f'<th class="r">Net</th><th>Reason</th></tr>{"".join(trs)}</table></div></div>' if trs
              else '<div class="box"><p class="empty">No live trades for these filters.</p></div>')
     note = ('<p class="foot">Read from each machine\'s trade tables (the same numbers as its Dashboard); '
@@ -2159,20 +2429,33 @@ def trades_page(user, devs, legs, f, badge: int = 0) -> str:
 
 def timeline_page(user, devs, rows, day, device, badge: int = 0, partial: bool = False, live: bool = False) -> str:
     labels = {d["key"]: d["label"] for d in devs}
-    filt = (f'<form class="filters" method="get">{_device_select(devs, device)}'
-            f'<label>Day<input type="date" name="day" value="{e(day)}"></label><button class="p">Show</button></form>')
+    filt = (f'<form class="filters" data-auto method="get">{_device_select(devs, device)}'
+            f'<label>Day<input type="date" name="day" value="{e(day)}"></label>{SHOW}</form>')
     trs = "".join(
         f'<tr><td>{hms(r["ts"])}</td><td class="muted">{hms(r["received_at"])}</td>'
         f'<td><b>{e(labels.get(r["device_key"], r["device_key"][:8]))}</b></td>'
         f'<td><span class="chip k-{e(r["kind"])}">{e(r["kind"].replace("_", " "))}</span></td>'
-        f'<td>{e(r.get("summary"))}</td></tr>' for r in rows)
+        f'<td>{e(strategies.say(r.get("summary")))}</td></tr>' for r in rows)   # ── UI_FLEET_20261225 ── code names
     table = (f'<div class="box"><div class="tbl stack"><table><tr><th>On machine</th><th>Received</th><th>Machine</th><th>Event</th>'
              f'<th>Detail</th></tr>{trs}</table></div></div>' if trs else '<div class="box"><p class="empty">No events on this day.</p></div>')
     return layout("Timeline", '<h1>Timeline</h1>' + filt + table, user, "/timeline", live=live, badge=badge, partial=partial)
 
 
+def _oldline(text: str) -> str:   # ── UI_FLEET_20261225 ──
+    return f'<p class="oldline">{re.sub(r"([+−]?₹[0-9,]+)", lambda x: f"<span class=nw>{x.group(1)}</span>", e(text))}</p>' if text else ""
+
+
+def _day_reporting(n: int, sums, devs, old: Optional[Dict[str, float]]) -> tuple:
+    """── UI_FLEET_20261225 ── (TD-358, finding 11) the "Machines reporting" figure ("5 of 6" when one of them went quiet
+    today) and the line that names the quiet ones. old = {machine: the time its figures of today are from}."""
+    labels = {d["key"]: d["label"] for d in devs}
+    named = sorted((labels.get(k, k[:8]), ts, None) for k, ts in (old or {}).items() if any(s["device_key"] == k for s in sums))
+    return f"{n - len(named)} of {n}" if named else str(n), includes_text(named)
+
+
 def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = False, live: bool = False,
-             picked=()) -> str:   # ── FLEET_DAY_MACHINES_20261215 ── picked: the machines ticked (none = all)
+             picked=(),   # ── FLEET_DAY_MACHINES_20261215 ── picked: the machines ticked (none = all)
+             old: Optional[Dict[str, float]] = None) -> str:   # ── UI_FLEET_20261225 ──
     """── FLEET_MTM_AND_SUMMARY_20261127 ── the app's Daily Summary: BOOKED (realised) P&L first, then charges and
     net after charges; open legs and their unrealised P&L shown apart, never as the day's result."""
     labels = {d["key"]: d["label"] for d in devs}
@@ -2188,7 +2471,7 @@ def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = Fals
                        f'<td class="r">{money(r.get("unrealised")) if r.get("open_legs") else "—"}</td></tr>'
                        for r in s["rows"] if r.get("state") != "IDLE")
         cards.append(
-            f'<div class="card"><h3>{e(labels.get(s["device_key"], s["device_key"][:8]))}</h3>'
+            f'<div class="card{" old" if (old or {}).get(s["device_key"]) else ""}"><h3>{e(labels.get(s["device_key"], s["device_key"][:8]))}</h3>'
             f'<div class="meta">last snapshot {hms(s["ts"])} IST · events streamed: '
             f'{c.get("TRADE_ENTRY", 0) + c.get("GROUP_ENTRY", 0)} entries, {c.get("TRADE_EXIT", 0) + c.get("GROUP_EXIT", 0)} exits, '
             f'{c.get("CRITICAL", 0) + c.get("ORDER_REJECTED", 0)} critical</div>'
@@ -2201,9 +2484,10 @@ def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = Fals
             + (f'<div class="tbl"><table><tr><th>Strategy</th><th class="r">Closed</th><th class="r">Booked</th>'
                f'<th class="r">Open legs</th><th class="r">Open P&amp;L</th></tr>{rows}</table></div>' if rows else
                '<p class="muted">No live trades.</p>') + '</div>')
+    reporting, includes = _day_reporting(len(sums), sums, devs, old)   # ── UI_FLEET_20261225 ──
     body = ('<h1>Day summary</h1>' + filt
             + f'<div class="kgrid">{_kpi("Fleet booked (LIVE)", money(fleet_r), "before charges")}{_kpi("After charges", money(fleet_n))}'
-            f'{_kpi("Machines reporting", str(len(sums)))}</div><div class="mt"></div>'
+            f'{_kpi("Machines reporting", reporting)}</div>{_oldline(includes)}<div class="mt"></div>'
             + (f'<div class="cards">{"".join(cards)}</div>' if cards else '<div class="box"><p class="empty">No snapshot for this day.</p></div>')
             + '<p class="foot">Booked = realised P&amp;L of trades closed that day, before '
               'charges (the app\'s Daily Summary). Open legs are not counted in it.</p>')
@@ -2211,7 +2495,7 @@ def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = Fals
 
 
 # ── FLEET_DAY_RANGE_20261215 ── (TD-239) the Day summary for a period
-def _day_filters(d_from: str, d_to: str, devs=(), picked=()) -> str:
+def _day_filters(d_from: str, d_to: str, devs=(), picked=(), view: str = "") -> str:   # ── UI_FLEET_20261225 ── view: the open tab stays open
     """From / To, a tick box per machine (none ticked = all; several may be) and quick picks (today, this week
     from Monday, this month, last 30 days) that keep the ticks. ── FLEET_DAY_MACHINES_20261215 ── (TD-240) machines"""
     from datetime import timedelta
@@ -2222,9 +2506,10 @@ def _day_filters(d_from: str, d_to: str, devs=(), picked=()) -> str:
     links = "".join(f'<a href="/day?{urlencode([("from", a.strftime("%Y-%m-%d")), ("to", b.strftime("%Y-%m-%d"))] + keep)}">{n}</a>'
                     for n, a, b in picks)
     boxes = _device_ticks(devs, picked)   # ── FLEET_TRADES_MACHINES_20261215 ──
-    return (f'<form class="filters" method="get"><label>From<input type="date" name="from" value="{e(d_from)}"></label>'
+    tab = f'<input type="hidden" name="view" value="{e(view)}">' if view not in ("", "summary") else ""
+    return (f'<form class="filters" data-auto method="get">{tab}<label>From<input type="date" name="from" value="{e(d_from)}"></label>'
             f'<label>To<input type="date" name="to" value="{e(d_to)}"></label>{boxes}'
-            f'<button class="p">Show</button>{links}</form>')
+            f'{SHOW}{links}</form>')
 
 
 def _f(v: Any) -> float:
@@ -2265,7 +2550,8 @@ def range_numbers(sums) -> tuple:
 
 def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, partial: bool = False,
                    live: bool = False, picked=(), legs=None,
-                   view: str = "summary", an=None) -> str:   # ── FLEET_DAY_MACHINES_20261215 ── ── FLEET_DAY_ANALYTICS_20261215 ── legs, view
+                   view: str = "summary", an=None,   # ── FLEET_DAY_MACHINES_20261215 ── ── FLEET_DAY_ANALYTICS_20261215 ── legs, view
+                   old: Optional[Dict[str, float]] = None) -> str:   # ── UI_FLEET_20261225 ── a period that ends today
     # ── FLEET_LEDGER_20261215 ── an = (sums, legs, machines with a ledger) for the analytics tabs
     """Booked (realised) P&L, charges and closed trades added up over the days from d_from to d_to, from each
     machine's last snapshot of each day (the app's Daily Summary): fleet totals, a card per machine with its
@@ -2303,7 +2589,7 @@ def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, parti
               f'<td class="r">{money(fleet_r)}</td><td class="r">{money(-fleet_ch)}</td>'
               f'<td class="r">{money(fleet_r - fleet_ch)}</td></tr></table></div></div>' if day_rows else "")
     view = day_analytics.view_of(view)
-    top = ('<h1>Day summary</h1>' + _day_filters(d_from, d_to, devs, picked)   # ── FLEET_DAY_MACHINES_20261215 ──
+    top = ('<h1>Day summary</h1>' + _day_filters(d_from, d_to, devs, picked, view)   # ── FLEET_DAY_MACHINES_20261215 ──
            + f'<p class="muted">{e(d_from)} to {e(d_to)} · {len(per_day)} day(s) with a summary</p>'
            + day_analytics.subtabs(view, d_from, d_to, picked))   # ── FLEET_DAY_ANALYTICS_20261215 ── (TD-242) the analytics tabs
     if view != "summary":
@@ -2316,7 +2602,7 @@ def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, parti
     body = (top
             + f'<div class="kgrid">{_kpi("Fleet booked (LIVE)", money(fleet_r), "before charges")}'
             f'{_kpi("After charges", money(fleet_r - fleet_ch))}{_kpi("Machines reporting", str(len(per_dev)))}</div>'
-            '<div class="mt"></div>'
+            f'{_oldline(_day_reporting(0, sums, devs, old)[1])}<div class="mt"></div>'   # ── UI_FLEET_20261225 ──
             + (f'<div class="cards">{"".join(cards)}</div>' if cards else
                '<div class="box"><p class="empty">No snapshot in this period.</p></div>')
             + by_day

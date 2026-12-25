@@ -52,14 +52,14 @@ def reply(body):
     return lambda route: route.fulfill(json=body)
 
 
-def open_page(b, w, h, path="/", touch=True):
+def open_page(b, w, h, path="/", touch=True, more=()):
     ctx = b.new_context(viewport={"width": w, "height": h}, timezone_id="Asia/Kolkata", device_scale_factor=2, has_touch=touch, is_mobile=touch)
     pg = ctx.new_page()
     pg.clock.set_fixed_time("2026-11-17T13:05:00+05:30")
     pg.add_init_script("localStorage.setItem('scalp.strategyHost.focusId','TMA_V2');")
-    for url, body in (("**/api/fleet/today", FLEET), ("**/api/fleet/indices", INDICES), ("**/market_indices", MARKET), ("**/positions/today*", POS),
+    for url, body in (("**/status", {"backend": "UP", "engine": "RUNNING", "market": "OPEN", "mode": "LIVE", "trading_day": True}), ("**/zerodha/status", {"configured": True, "connected": True}), ("**/api/fleet/today", FLEET), ("**/api/fleet/indices", INDICES), ("**/market_indices", MARKET), ("**/positions/today*", POS),
                       ("**/paper_trades", {"open": [], "closed": []}),   # an error here makes the page retry without a pause
-                      ("**/system/license", dict(U.LICENSE, status="VALID", valid=True))):
+                      ("**/system/license", dict(U.LICENSE, status="VALID", valid=True)), *more):
         pg.route(url, reply(body))
     pg.route("**/api/replay/meters*", meters)
     pg.route("**/api/replay/find*", lambda r: r.fulfill(status=404, json={"detail": "no trade"}))
@@ -112,6 +112,17 @@ with sync_playwright() as p:
               and all(tabs[i][1] <= tabs[i + 1][0] + 0.5 for i in range(5)) and tabs[-1][1] <= total[1] + 0.5 and total[2] <= w + 0.5,
               f"{w}x{h}: six tabs, 28 points wide or more, none over another or over the total")
         check("TC-CAR-0004", total[0].strip() == "+₹1,38,353", f"{w}x{h}: the bar shows today's total ({total[0].strip()})")
+        pg.context.close()
+
+    for word, url, body in (("Trading paused", "**/api/global_config", {"trade_on": False}), ("Zerodha signed out", "**/zerodha/status", {"configured": True, "connected": False, "session_expired": True})):
+        pg = open_page(b, 280, 240, more=((url, body),))                # ── UI_SAY_IT_20261225 ── (TD-356) one word here, no lines: they would push the number out of sight
+        said = pg.locator("[data-testid=car-state]")
+        said.wait_for(timeout=30000)
+        ready(pg)
+        bar, split = (pg.evaluate(BOX, s) for s in ("[data-testid=car-bar]", "[data-testid=calm-hero-split]"))
+        shot(pg, "off-" + word.split()[0].lower())
+        check("TC-CAR-0014", said.inner_text().lower() == word.lower() and pg.locator("[data-testid=off-notices]").count() == 0 and split[3] <= bar[1],
+              f"280x240, {word}: one word beside the time ({said.inner_text()}); the big number still shows without scrolling")
         pg.context.close()
 
     for x in PAGES:

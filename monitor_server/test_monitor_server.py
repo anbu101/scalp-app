@@ -650,7 +650,7 @@ r1 = watcher.reminders(T(11, 12))
 r2 = watcher.reminders(T(11, 20))
 check("TC-MONSRV-0055 reminder: a critical unacknowledged after 10 min is posted ONCE with the Alerts link; not when "
       "acknowledged, not for a switched-OFF machine, not for system alerts, not when older than 2 h",
-      len(r1) == 1 and "NOT ACKNOWLEDGED</b> for 12 min · Ravi" in r1[0] and "msg0" in r1[0]
+      len(r1) == 1 and "Still waiting</b> for 12 min · Ravi" in r1[0] and "msg0" in r1[0]
       and "/alerts?unacked=1" in r1[0] and r2 == [], (r1, r2))
 relay._reset_for_tests()
 drain()
@@ -744,7 +744,7 @@ check("TC-MONSRV-0078 at 15:50, once: the card (PNG) + caption 'booked · after 
       and "/day" in msg["caption"] and "FLEET SUMMARY" in msg["text"] and "Anbu" not in msg["text"]
       and sorted(m["name"] for m in cd["machines"]) == ["Kumar", "Ravi"]
       and next(m for m in cd["machines"] if m["name"] == "Ravi")["strategies"] == {"Icarus": (6100.0, 3), "Timberwolf": (2100.0, 1)}
-      and next(m for m in cd["machines"] if m["name"] == "Ravi")["open_legs"] == 2
+      and next(m for m in cd["machines"] if m["name"] == "Ravi")["open_legs"] == 2 and [m["as_of"] for m in cd["machines"]] == ["", ""]
       and cd["week"] == 48000 and cd["month"] == 135000 and cd["date"] == "Mon 30 Nov 2026", (msg and msg["caption"], cd))
 
 relay._reset_for_tests()
@@ -1081,7 +1081,7 @@ att_before = f'action="/alerts/{eid_live}/ack"' in fp
 ack_r = vw.post(f"/alerts/{eid_live}/ack", data={"csrf": vcs3, "note": ""}, headers={"referer": f"{BASE}/"})
 fp2 = vw.get("/").text
 empty = pages.fleet_page({"role": "viewer", "csrf": "x", "username": "u"}, [], {}, {}, t0, today)
-check("TC-MONSRV-0085 Needs attention: an unacknowledged critical with Acknowledge (CSRF form) — acking from the Fleet "
+check("TC-MONSRV-0085 Needs attention: an unacknowledged critical with Got it (CSRF form) — acking from the Fleet "
       "page returns to the Fleet page and the item goes; an offline machine and a Kite not logged in are listed with "
       "Open (its machine page); nothing to show → no strip",
       "NEEDS ATTENTION" in fp and att_before and "live boom" in fp and ack_r.status_code == 303 and ack_r.headers["location"] == "/"
@@ -1562,6 +1562,7 @@ check("TC-MONSRV-0113 a log answer opens scrolled to its newest lines (app.js sc
       "data-tail" in js113 and "scrollTop=p[i].scrollHeight" in js113, None)
 
 
+# ── UI_ONE_LOOK_20261225 ── (TD-360, finding 22) 0115, 0119, 0123: the page's own words changed (group titles, a help text, the line under a name); what is checked is the same
 # ── SUPPORT_UX2_20261215 (TD-222): licensed strategies only, the app's field names, sections that stay open, Day that stays ──
 s114 = admin.get("/machine/KEY-RAVI/support?tab=settings&s=VET_V1").text
 s115 = admin.get("/machine/KEY-RAVI/support?tab=settings&s=TMA_V2").text   # SUPPORT_RAIL_20261215
@@ -1570,10 +1571,10 @@ check("TC-MONSRV-0114 the Settings tab shows only the strategies the licence nam
       "VET_V1 · Velvet" in s114 and "TMA_V2 · Timberwolf" in s114 and "BB_V1 · Bobbin" not in s114
       and "1 other strategy file on the machine is not in this licence and is not shown: BB_V1." in s114, None)
 
-check("TC-MONSRV-0115 settings are named as in the app's Settings page (cut_neg_mtm_eod → 'At EOD, Daily', s1.main.lots → "
+check("TC-MONSRV-0115 settings are named as in the app's Settings page (cut_neg_mtm_eod → 'At end of day, daily', s1.main.lots → "
       "'Spread 1 · main leg · Lots'; SUPPORT_ONE2ONE_20261215: a key the app's page does not show is not drawn at all), and a "
       "yes/no shows as the app's words; the label table comes from scripts/gen_support_labels.py and is current",
-      "At EOD, Daily" in s115 and 'class="mtitle">Legs (sell = monitored · hedge = follows)<' in s115 and "Exits · Stop loss" not in s114
+      "At end of day, daily" in s115 and 'class="mtitle">Mode and size<' in s115 and "Exits · Stop loss" not in s114
       and 'name="f.cut_neg_mtm_eod"' in s115 and '<option value="false" selected>Carry all overnight</option>' in s115
       and _sp.run([sys.executable, os.path.join(HERE, "..", "scripts", "gen_support_labels.py"), "--check"],
                   capture_output=True, text=True).returncode == 0, None)
@@ -1627,12 +1628,12 @@ for q in [q for q in (ingest2("KEY-RAVI", "HW-RAVI").json().get("support") or []
     ingest2("KEY-RAVI", "HW-RAVI", support_results=[{"id": q["id"], "ok": True, "data": sdata2}])
 s119 = admin.get("/machine/KEY-RAVI/support?tab=settings&s=IC_V4").text
 ic119 = s119[s119.index('name="strategy" value="IC_V4"'):]   # the Ionic card and what follows it
-check("TC-MONSRV-0119 the Settings tab lays a strategy out as the app's Settings page does: the same groups in order (Execution, "
-      "Adjustment…, Legs…, Sizing & Ops), the same labels and helper texts, a legs table with sides, every value filled in; the "
+check("TC-MONSRV-0119 the Settings tab lays a strategy out as the app's Settings page does: the same groups in order (Mode and size, "
+      "Entry and exit, Adjustment after a stop, Sizes and orders), the same labels and helper texts, a legs table with sides, every value filled in; the "
       "schema is generated from Settings.jsx and is current",
-      ic119.index('class="mtitle">Execution<') < ic119.index('class="mtitle">Adjustment (on short stop exit)<') < ic119.index('class="mtitle">Legs (L1/L2 short')
-      < ic119.index('class="mtitle">Sizing &amp; Ops<')
-      and "<b>Entry Time</b>" in s119 and "Strikes picked + all 4 legs entered at this instant (IST). One entry/day." in s119
+      ic119.index('class="mtitle">Mode and size<') < ic119.index('class="mtitle">Entry and exit<') < ic119.index('class="mtitle">Adjustment after a stop<')
+      < ic119.index('class="mtitle">Sizes and orders<')
+      and "<b>Entry Time</b>" in s119 and "All four options are traded at this time, once a day." in s119
       and '<td class="sell">S·CE</td>' in s119 and 'name="f.legs.0.lots" value="10"' in s119 and "<th>Prem ≤ ₹</th>" in s119
       and 'name="f.entry_time" value="09:18"' in s119 and '<option value="NEXT_OPEN" selected>' in s119 and 'class="mir keep"' in s119
       and _sp.run([sys.executable, os.path.join(HERE, "..", "scripts", "gen_support_schema.py"), "--check"],
@@ -1682,7 +1683,7 @@ check("TC-MONSRV-0123 the Settings tab has the app's rail on the left (the licen
       and "IC_V4 · Icefield · PAPER" in rail123 and '<span class="dot paper"></span>' in rail123
       and 'name="strategy" value="IC_V4"' in s123 and 'name="strategy" value="VET_V1"' not in s123
       and 'name="strategy" value="VET_V1"' in s123v and 'name="strategy" value="IC_V4"' not in s123v
-      and '<span class="idchip">VET_V1</span><b class="nm">VET V1</b><span class="muted small">NIFTY 5m trend · buy or sell, intraday or carry · Velvet</span>' in s123v
+      and '<span class="idchip">VET_V1</span><b class="nm">VET V1</b><span class="muted small">NIFTY 5m trend · Velvet</span>' in s123v
       and '<span class="modechip paper">PAPER</span>' in s123v, (names123, rail123[:300]))
 server._ingest_hits.pop("KEY-RAVI", None)
 admin.post("/machine/KEY-RAVI/support/ask", data={"csrf": sup_csrf, "kind": "settings"})
@@ -1748,9 +1749,9 @@ check("TC-MONSRV-0127 the schema generator refuses to leave the portal short of 
       "portal would not mirror fails the build instead of passing silently); --check on the committed schema passes",
       "cannot bind the field 'Entry Time'" in _fails(_bad1) and "cannot read the condition" in _fails(_bad2) and _fails(_jsx) == "", (_fails(_bad1), _fails(_bad2)))
 
-_eod = re.findall(r'<div class="mfield[^"]*" data-when=\'[^\']*\'( hidden)?><div class="ml"><b>At EOD, Daily</b>', s126b)
+_eod = re.findall(r'<div class="mfield[^"]*" data-when=\'[^\']*\'( hidden)?><div class="ml"><b>At end of day, daily</b>', s126b)
 _multi = pages._ctl({"ctl": "multi", "path": "entry_conditions", "options": [["COND1", "COND1"], ["COND2", "COND2"]]}, {"entry_conditions": ["COND2"]})
-check("TC-MONSRV-0128 either/or fields follow the app: Timberwolf's 'At EOD, Daily' exists twice (Positional drop-down / Intraday "
+check("TC-MONSRV-0128 either/or fields follow the app: Timberwolf's 'At end of day, daily' exists twice (Positional drop-down / Intraday "
       "sentence) and exactly one is hidden for the file's trade_mode; the trend-rule boxes are disabled while Trend rules is off; "
       "a pick-many control (Entry Conditions) is one button per option behind a JSON field, and the server judges or / lt / eq "
       "rules as the page does",
@@ -1892,7 +1893,8 @@ check("TC-MONSRV-0134 Trades are listed in the order entered, oldest first (the 
       "a trade's legs together with its open legs last; a leg carried from the day before comes first; the page "
       "and the CSV follow the same order",
       od == ["D1", "A1", "C1", "B1", "B2"]
-      and tp.find(">D1<") < tp.find(">A1<") < tp.find(">C1<") < tp.find(">B1<") < tp.find(">B2<") and tp.find(">D1<") > 0
+      # ── UI_FLEET_20261225 ── (TD-358) the contract column reads "Bought D1" (was the symbol alone)
+      and tp.find(">Bought D1<") < tp.find(">Bought A1<") < tp.find(">Bought C1<") < tp.find(">Bought B1<") < tp.find(">Bought B2<") and tp.find(">Bought D1<") > 0
       and "In the order entered, oldest first" in tp, (od, tp[-1500:]))
 
 
@@ -1931,11 +1933,12 @@ c1 = admin.get(f"/trades.csv?device=ORD2&{q136}").text
 check("TC-MONSRV-0136 Trades machine filter: a tick box per machine; one ticked shows only its legs; two ticked show "
       "both, newest entry first; none ticked shows every machine; the ticks stay ticked and Download CSV carries "
       "every ticked machine; the CSV follows the same machines",
-      ">Z9<" in t1 and ">B2<" not in t1 and 'value="ORD2" checked' in t1 and 'value="ORD" checked' not in t1
+      ">Bought Z9<" in t1 and ">Bought B2<" not in t1 and 'value="ORD2" checked' in t1   # ── UI_FLEET_20261225 ── "Bought Z9" (was "Z9")
+       and 'value="ORD" checked' not in t1
       and 'type="checkbox" name="device" value="ORD"' in t1 and "<select name=\"device\">" not in t1
-      and t2.find(">B2<") < t2.find(">Z9<") and t2.find(">B2<") > 0 and ">D1<" in t2   # FLEET_DAY_ANALYTICS_20261215: oldest first
+      and t2.find(">Bought B2<") < t2.find(">Bought Z9<") and t2.find(">Bought B2<") > 0 and ">Bought D1<" in t2   # FLEET_DAY_ANALYTICS_20261215: oldest first
       and 'value="ORD" checked' in t2 and 'value="ORD2" checked' in t2 and "device=ORD&device=ORD2" in t2
-      and ">Z9<" in t3 and ">B2<" in t3 and 'checked' not in t3[t3.find('<form class="filters"'):t3.find(">Show<")]
+      and ">Bought Z9<" in t3 and ">Bought B2<" in t3 and 'checked' not in t3[t3.find('<form class="filters"'):t3.find(">Show<")]
       and ",Z9," in c2 and ",B2," in c2 and ",Z9," in c1 and ",B2," not in c1,
       (t2[-1500:], c2[:500]))
 
@@ -2221,7 +2224,7 @@ h_one = hp(devs=h_devs[1:2], snaps={"K-2": _hsnap(999, 999, 0)}, ser={"K-2": [(6
 h_none = hp(ser={}, ix={})
 check("TC-MONSRV-0184 the Fleet page's top is the app's hero for the fleet: the fleet MTM as the big number labelled with "
       "the number of machines, then Closed / Open / From high (the high from the fleet's line), rupees rounded as "
-      "elsewhere on the site; the four other figures sit in a strip under it (Alerts to acknowledge opens Alerts); "
+      "elsewhere on the site; the four other figures sit in a strip under it (Alerts waiting opens Alerts); "
       "the five boxes are gone; Closed / Open are left out when they do not add up to the MTM; with one machine at "
       "its high it reads 'At today's high'; with nothing yet the chart says the line starts at the first order",
       '<div class="wh-big" data-testid="fleet-hero-figure"><span class="neg">−₹4,792</span></div>' in h0
@@ -2232,7 +2235,7 @@ check("TC-MONSRV-0184 the Fleet page's top is the app's hero for the fleet: the 
       and re.sub(r"<[^>]+>", " ", _top(h0)[_top(h0).index('data-testid="fleet-hero-strip">') + 31:]).split()[:16]
       == ["Booked", "after", "charges", "+₹6,090", "closed", "trades", "Open", "legs", "0", "across", "the", "fleet",
           "Machines", "online", "3", "/"]
-      and '<a class="ws" href="/alerts?unacked=1&amp;days=7"><small>Alerts to acknowledge</small>' in h0
+      and '<a class="ws" href="/alerts?unacked=1&amp;days=7"><small>Alerts waiting</small>' in h0   # ── UI_FLEET_20261225 ── was "Alerts to acknowledge"
       and 'class="hero"' not in h0 and "k big" not in h0
       and _part(h_old, "closed") is None and _part(h_old, "open") is None and _part(h_old, "high") is not None
       and "Fleet MTM today · 1 machine<" in h_one and _part(h_one, "high") == "<small>At today's high</small>"

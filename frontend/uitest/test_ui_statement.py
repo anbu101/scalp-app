@@ -1,6 +1,6 @@
 """
 test_ui_statement.py — STATEMENT_20261224: Analytics counts trades by the day they closed (DEF-247), and its Statement tab
-(TD-345). Real browser, BUILT frontend, the REAL /trades/history and /api/statement routes on a throw-away database.
+(TD-345). ── UI_TRADES_20261225 ── (TD-359) The paper statement is a tab of Trades. Real browser, BUILT frontend, the REAL /trades/history and /api/statement routes on a throw-away database.
 Like test_ui_car.py it may run while Scalp is open: the page is served on a port of its own, and the browser is told to
 send :47321 there and every other host nowhere, so the running app is never reached.
 
@@ -103,7 +103,7 @@ def check(tc, cond, msg, detail=""):
         fails.append(tc)
 
 
-def open_page(b, w, h, theme):
+def open_page(b, w, h, theme, path="/analytics"):
     SET.write_text(json.dumps({"dashboard_layout": "modern", "theme": theme}))
     ctx = b.new_context(viewport={"width": w, "height": h}, timezone_id="Asia/Kolkata", device_scale_factor=2 if w < 700 else 1)
     pg = ctx.new_page()
@@ -112,7 +112,7 @@ def open_page(b, w, h, theme):
     pg.clock.set_fixed_time("2026-12-24T13:05:00+05:30")
     pg.add_init_script(f"localStorage.setItem('scalp.theme', '{theme}'); window.OPENED = []; window.open = (u) => {{ window.OPENED.push(u); return null; }};")
     pg.route("**/system/license", lambda r: r.fulfill(json=dict(U.LICENSE, status="VALID", valid=True)))
-    pg.goto(f"http://preview.test:{PORT}/#/analytics", wait_until="domcontentloaded")
+    pg.goto(f"http://preview.test:{PORT}/#{path}", wait_until="domcontentloaded")
     pg.get_by_role("button", name="Statement").wait_for(timeout=30000)
     return pg
 
@@ -129,6 +129,19 @@ def shot(pg, name):
 
 def tab(pg, name):
     pg.get_by_role("button", name=name).click()
+
+
+def figure(pg, label):
+    """the money and the small line of one of the four figures"""
+    return pg.locator(f"[data-figure='{label}']").inner_text().split("\n")[1:]
+
+
+def leg_rows(fr, to):
+    """what the real route answers for these days"""
+    return H.get_trade_history(from_ts=at(fr, "00:00"), to_ts=at(to, "00:00"), strategy_id=None, day_by="exit", open_now=True)
+
+
+money = S._rs                                                          # "+₹4,355", the server's own way of writing it
 
 
 OVER = """() => { const d = document.documentElement, p = document.querySelector('[data-testid=statement]'), w = d.clientWidth;
@@ -149,21 +162,30 @@ with sync_playwright() as p:
 
     print("Analytics by the day trades closed")
     pg = open_page(b, 1440, 900, "dark")
-    pg.wait_for_function("document.body.innerText.includes('closed · P&L before charges')", timeout=15000)
-    body = pg.inner_text("body")
+    pg.wait_for_function("(document.querySelector('[data-figure=\"Closed today\"]') || {}).innerText?.includes('charges')", timeout=15000)
+    pg.locator("[data-testid=more-open]").click()
+    more = lambda: pg.inner_text("[data-testid=more-figures]").replace("\n", " ")
+    rows = [r for r in leg_rows(TODAY, TODAY + timedelta(days=1)) if r["state"] == "CLOSED"]
+    here, away = [r for r in rows if r["in_range"]], [r for r in rows if not r["in_range"]]
+    net = lambda rs_: sum(r["pnl_value"] - r["total_charges"] for r in rs_)
     # today: PE short 27 × 195 = 5,265 · wings −8 and −9 × 195 = −3,315 · Velvet 37 × 65 = 2,405 → 4,355
-    check("TC-STMT-0040", "4 closed · P&L before charges: +₹4,355" in body,
-          "Today counts the legs that closed today, also of positions entered on earlier days", re.findall(r"\d+ closed · P&L[^\n]*", body))
-    check("TC-STMT-0041", "+₹15,990 of this closed on a day outside the chosen dates, not counted above" in body and "all closed" in body,
-          "a condor closed over two days shows whole, and says what closed on the other day")
+    # ── UI_SAY_IT_20261225 ── (TD-356) the count is whole trades now (the condor and Velvet's trade), as on the Statement; the money still every leg
+    # ── UI_TRADES_20261225 ── (TD-359) the figure at the top is after charges; before charges stands under "More figures"
+    check("TC-STMT-0040", figure(pg, "Closed today")[0] == money(net(here)) and figure(pg, "Won and lost")[0] == "2 won, 0 lost" and "Before charges +₹4,355" in more() and "Legs 2 up, 2 down" in more(),
+          "Today holds the money of the four legs that closed today, also of positions entered on earlier days: two trades ended today", (figure(pg, "Closed today"), money(net(here)), figure(pg, "Won and lost"), more()))
+    pg.locator("[data-trade]", has_text="Icarus").click()
+    body = pg.inner_text("body")
+    check("TC-STMT-0041", len(away) == 1 and f"{money(net(away))} of this closed on a day outside the chosen dates, not counted above" in body and "Closed today · 2" in body and body.count(" CE 29 Dec") == 2 and body.count(" PE 29 Dec") == 2,
+          "a condor closed over two days shows whole, and says what closed on the other day", (money(net(away)), re.findall(r"[^\n]*outside the chosen dates[^\n]*", body)))
     check("TC-STMT-0040", "A closed trade counts on the day it closed, as on the Dashboard." in body, "the page says which day a trade is on")
     shot(pg, "statement-analytics-today-1440-dark")
     pg.get_by_role("button", name="Yesterday", exact=True).click()
-    pg.wait_for_function("document.body.innerText.includes('+₹15,990 · after')", timeout=15000)
-    check("TC-STMT-0040", "1 closed · P&L before charges: +₹15,990" in pg.inner_text("body"), "Yesterday counts the one leg that closed yesterday")
+    pg.wait_for_function("(document.querySelector('[data-figure=\"Closed yesterday\"]') || {}).innerText?.includes('charges')", timeout=15000)
+    check("TC-STMT-0040", figure(pg, "Closed yesterday")[0] == money(net(away)) and "Before charges +₹15,990" in more() and figure(pg, "Won and lost")[0] == "0 won, 0 lost" and "Legs 1 up, 0 down" in more() and "Closed in part yesterday · 1" in pg.inner_text("body"),
+          "Yesterday holds the money of the one leg that closed yesterday, and no trade: the condor ended today", (figure(pg, "Closed yesterday"), figure(pg, "Won and lost"), more()))
 
     print("The Statement tab, standard licence")
-    pg.get_by_role("button", name="All Time").click()
+    pg.get_by_role("button", name="All", exact=True).click()
     tab(pg, "Statement")
     pg.wait_for_selector("[data-testid=statement-capital]", timeout=15000)
     st = pg.inner_text("[data-testid=statement]")
@@ -203,19 +225,19 @@ with sync_playwright() as p:
     opened = pg.evaluate("window.OPENED")
     check("TC-STMT-0045", [u.split("/api/")[-1] for u in opened] == ["statement/csv?month=2026-09&book=LIVE", "statement/print?month=2026-09&book=LIVE"],
           "CSV and print open the month and the trades on the screen, in the browser", opened)
-    pg.get_by_label("Trades", exact=True).select_option("PAPER")
-    pg.wait_for_function("document.querySelector('[data-testid=statement]').innerText.includes('September 2026 · Paper')", timeout=10000)
-    st, pap = pg.inner_text("[data-testid=statement]"), S.get_statement(month="2026-09", book="PAPER")
-    check("TC-STMT-0044", rs(pap["summary"]["net"]) in st and "Velvet" not in st, "Paper is its own statement: paper trades only")
-    for above in ("This Month", "Timberwolf", "All Time", "All"):          # the page's own dates and strategies, then another tab and back
-        pg.get_by_role("button", name=above, exact=True).click()
+    for above in ("This month", "Timberwolf", "All", "All strategies"):          # the page's own dates and strategies, then another tab and back
+        if above in ("Timberwolf", "All strategies"):
+            pg.locator("[data-testid=strat-open]").click()
+            pg.locator("[data-testid=strat-tabs]").get_by_role("button", name=above, exact=True).click()
+        else:
+            pg.get_by_role("button", name=above, exact=True).click()
         pg.wait_for_timeout(300)
         pg.wait_for_selector("[data-testid=statement]", timeout=15000)
     tab(pg, "Monthly")
     tab(pg, "Statement")
     pg.wait_for_selector("[data-testid=statement]", timeout=15000)
     st = pg.inner_text("[data-testid=statement]")
-    check("TC-STMT-0048", "September 2026 · Paper" in st, "changing the dates or strategies above, or the tab, keeps the month and the trades chosen here", st.split("\n")[0])
+    check("TC-STMT-0048", "September 2026 · LIVE" in st, "changing the dates or strategies above, or the tab, keeps the month chosen here", st.split("\n")[0])
     pg.route("**/api/statement?**", lambda r: r.fulfill(status=500, body="Internal Server Error"))
     pg.get_by_label("Month", exact=True).select_option("2026-10")
     pg.wait_for_function("document.querySelector('[data-testid=statement]').innerText.includes('could not be loaded')", timeout=10000)
@@ -223,13 +245,27 @@ with sync_playwright() as p:
           "while the month chosen has not loaded, the CSV and print buttons wait, so they never give another month")
     pg.unroute("**/api/statement?**")
     pg.get_by_role("button", name="Try again").click()
-    pg.wait_for_function("document.querySelector('[data-testid=statement]').innerText.includes('October 2026 · Paper')", timeout=10000)
+    pg.wait_for_function("document.querySelector('[data-testid=statement]').innerText.includes('October 2026 · LIVE')", timeout=10000)
     check("TC-STMT-0049", pg.get_by_role("button", name="Download CSV").is_enabled(), "and work again once it has")
     cap.get_by_role("button", name="Remove").first.click()
     pg.wait_for_function("document.querySelector('[data-testid=statement-capital]').innerText.includes('Removed: ₹30,00,000 from 1 Oct 2026.')", timeout=10000)
     check("TC-STMT-0043", [e["from"] for e in S._capital()[0]] == ["2026-04-01"], "a line can be removed, and the page says which")
     check("TC-STMT-0046", pg.evaluate(OVER) == [] and pg.errors == [], "1440 px: nothing runs off the page, no script errors", (pg.evaluate(OVER), pg.errors))
     pg.context.close()
+
+    print("The paper statement, on Trades")
+    pap = S.get_statement(month="2026-09", book="PAPER")
+    for w, h in ((1440, 900), (390, 844)):
+        pg = open_page(b, w, h, "dark", "/paper-trades")
+        tab(pg, "Statement")
+        pg.wait_for_selector("[data-testid=statement-capital]", timeout=15000)
+        pg.get_by_label("Month", exact=True).select_option("2026-09")
+        pg.wait_for_function("document.querySelector('[data-testid=statement]').innerText.includes('September 2026 · Paper')", timeout=10000)
+        st = pg.inner_text("[data-testid=statement]")
+        check("TC-STMT-0044", rs(pap["summary"]["net"]) in st and "Velvet" not in st, f"{w} px: Paper is its own statement: paper trades only")
+        check("TC-STMT-0046", pg.evaluate(OVER) == [] and pg.errors == [], f"{w} px, Trades: nothing runs off the page, no script errors", (pg.evaluate(OVER), pg.errors))
+        shot(pg, f"statement-paper-{w}")
+        pg.context.close()
 
     for w, h, theme in ((1440, 900, "light"), (390, 844, "dark"), (390, 844, "light")):
         pg = open_page(b, w, h, theme)
@@ -244,8 +280,8 @@ with sync_playwright() as p:
             wk = [d for d in (date(2026, 12, 1) + timedelta(days=i) for i in range(31)) if d.weekday() < 5]
             full["days"] = [dict(want["days"][i % 13], day=d.isoformat(), label=f"{d:%a} {d.day} Dec", net=want["days"][i % 13]["net"] * 9) for i, d in enumerate(wk)]
             pg.route("**/api/statement?**", lambda r: r.fulfill(json=full))
-            pg.get_by_label("Trades", exact=True).select_option("PAPER")
-            pg.get_by_label("Trades", exact=True).select_option("LIVE")
+            pg.get_by_label("Month", exact=True).select_option("2026-11")     # read it again
+            pg.get_by_label("Month", exact=True).select_option("2026-12")
             pg.wait_for_function("document.querySelector('[data-testid=statement]').innerText.includes('Thu 31 Dec')", timeout=10000)
             clash = pg.evaluate(CLASH)
             check("TC-STMT-0046", clash == [], f"{w} px, {theme}: a full month's day numbers under the bars are whole and apart", clash)

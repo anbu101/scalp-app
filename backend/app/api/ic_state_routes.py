@@ -39,6 +39,7 @@ from fastapi import APIRouter, HTTPException
 
 from app.event_bus.audit_logger import write_audit_log
 from app.config.strategy_loader import load_strategy_config
+from app.api.standard_view import close_for_licence, for_licence   # ── UI_SAY_IT_20261225 ── (TD-356) rules stay out for a standard licence
 
 router = APIRouter(tags=["ic"])
 
@@ -88,6 +89,7 @@ def _cfg(sid: str) -> dict:
 
 
 @router.get("/api/ic/{sid}/state")
+@for_licence
 def get_ic_state(sid: str):
     sid = _require_sid(sid)
     cfg = _cfg(sid)
@@ -196,6 +198,7 @@ def get_ic_state(sid: str):
 
 
 @router.post("/api/ic/{sid}/square_off")
+@close_for_licence
 def post_ic_square_off(sid: str):
     sid = _require_sid(sid)
     try:
@@ -420,6 +423,7 @@ def _ic_today_net(rows, day0: int) -> float:
 
 
 @router.get("/api/ic/{sid}/closed")
+@for_licence
 def get_ic_closed(sid: str, limit: int = 12):
     sid = _require_sid(sid)
     now = int(_time.time())

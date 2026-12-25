@@ -83,6 +83,7 @@ export const getStatus = async () => {
     market:  s.market,
     mode:    s.mode,
     version: s.version,
+    trading_day: s.trading_day,   // ── UI_SAY_IT_20261225 ── false on an NSE holiday and at the weekend
   };
 };
 

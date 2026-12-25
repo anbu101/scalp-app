@@ -13,9 +13,10 @@
 import { useEffect, useState } from "react";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { colors, spacing, typography } from "../tokens";
-import { inr, hms, dt, istParts, useFleetData, box, small, mono, linkBtn, h4, field, fieldLabel, primaryBtn, tag, Kpi,
-  Table, Frame, Waiting } from "./fleetKit";
-import { query, useBadge, Filters, Stale } from "./FleetViews";
+import { inr, hms, dt, istParts, useFleetData, box, small, mono, linkBtn, h4, field, fieldLabel, tag, Kpi,
+  Table, Frame, Waiting, OldLine } from "./fleetKit";   // ── UI_FLEET_20261225 ── OldLine
+import { fmtDay, count } from "../components/kit/format";   // ── UI_FLEET_20261225 ── a day in words
+import { query, useBadge, Filters, Stale, useKept, useFilterForm } from "./FleetViews";
 
 const LIVE_MS = 15000;     // a day or a period that reaches today
 
@@ -47,9 +48,10 @@ export function shortDay(day) {   // "16 Dec 26", the equity curve's dates
 }
 
 /* pages.money: the rupees, coloured by their rounded sign (a 0.3 is "₹0", not green) */
-function M({ v }) {
+function M({ v, old }) {   // ── UI_FLEET_20261225 ── old: grey
   const t = inr(v);
   if (t === "—") return <span style={{ color: colors.text.muted }}>—</span>;
+  if (old) return <b style={{ ...mono, color: colors.text.muted }}>{t}</b>;
   return <b style={{ ...mono, color: t.startsWith("+") ? colors.profit : t.startsWith("−") ? colors.loss : colors.text.secondary }}>{t}</b>;
 }
 const mcol = (v) => {
@@ -87,41 +89,39 @@ export function DayView({ ctx, sp }) {
   useBadge(ctx, view);
   const d = view?.data;
   useEffect(() => { if (d) setLive(!!d.live); }, [d]);
-  const [form, setForm] = useState(null);       // the filters being edited (null = as shown); applied with Show
-  useEffect(() => { setForm(null); }, [q]);
+  const machines = useKept(d?.machines), quick = useKept(d?.quick);   // ── UI_FLEET_20261225 ── they stay while the next answer is on its way
   const shown = d?.filters
     ? { from: d.filters.from, to: d.filters.to, device: [...d.filters.device] }
     : { from: sp.get("from") || sp.get("day") || "", to: sp.get("to") || "", device: sp.getAll("device") };
-  const f = form || shown;
+  // ── UI_FLEET_20261225 ── (TD-358, finding 26) every change applies at once (was: with Show) and keeps the open tab
+  const [f, change] = useFilterForm(shown, q, (n) => ctx.go("day", { from: n.from, to: n.to, device: n.device, view: sp.get("view") || "" }, true));
   const go = (patch) => ctx.go("day", { device: shown.device, ...patch });
-  const show = () => ctx.go("day", { from: f.from, to: f.to || f.from, device: f.device });
-  const tick = (key, on) => setForm({ ...f, device: on ? [...f.device, key] : f.device.filter((k) => k !== key) });
+  const tick = (key, on) => change({ device: on ? [...f.device, key] : f.device.filter((k) => k !== key) });
   const range = d && d.mode === "range";
   const tab = range ? d.view : "summary";
   return (
     <Frame ctx={ctx} tab="day" username={view?.username} fetchedAt={view?.fetched_at}
       every={d && !d.live ? "a past period" : "every 15 s"} webPath={`/day${q ? `?${q}` : ""}`} portal={view?.portal}
       isMobile={isMobile} testId="fleet-day">
-      <Filters onSubmit={show}>
+      <Filters>
         <label style={fieldLabel}>From
-          <input style={field} type="date" value={f.from} max={d?.today} onChange={(e) => setForm({ ...f, from: e.target.value })} />
+          <input style={field} type="date" value={f.from} max={d?.today} onChange={(e) => change({ from: e.target.value })} />
         </label>
         <label style={fieldLabel}>To
-          <input style={field} type="date" value={f.to} max={d?.today} onChange={(e) => setForm({ ...f, to: e.target.value })} />
+          <input style={field} type="date" value={f.to} max={d?.today} onChange={(e) => change({ to: e.target.value })} />
         </label>
-        <button type="submit" style={primaryBtn}>Show</button>
-        {(d?.quick || []).map((p) => (
+        {(quick || []).map((p) => (
           <button key={p.label} type="button" style={{ ...linkBtn, padding: "8px 12px" }}
             onClick={() => ctx.go("day", { from: p.from, to: p.to, device: f.device })}>{p.label}</button>
         ))}
-        <MachineTicks machines={d?.machines} picked={f.device} onTick={tick} />
+        <MachineTicks machines={machines} picked={f.device} onTick={tick} />
       </Filters>
       {!d ? <Waiting error={error} /> : (
         <>
           <Stale error={error} fetchedAt={view.fetched_at} />
           {range && (
             <>
-              <div style={{ ...small, marginBottom: spacing.sm }}>{d.from} to {d.to} · {d.days_with_summary} day(s) with a summary</div>
+              <div style={{ ...small, marginBottom: spacing.sm }}>{fmtDay(d.from, { now: d.now, weekday: false })} to {fmtDay(d.to, { now: d.now, weekday: false })} · {count(d.days_with_summary, "day")} with a summary</div>{/* ── UI_FLEET_20261225 ── days in words */}
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: spacing.md }} role="tablist" data-testid="fleet-day-tabs">
                 {(d.views || []).map((t) => {
                   const on = t.key === tab;
@@ -170,6 +170,9 @@ function Events({ e }) {
   return <>events streamed: {e.entries} entries, {e.exits} exits, {e.critical} critical</>;
 }
 
+/* ── UI_FLEET_20261225 ── (TD-358, finding 11) "5 of 6" when one of the day's machines went quiet (an older portal does not say it) */
+const reporting = (t) => (t.reporting !== undefined && t.reporting !== t.machines ? `${t.reporting} of ${t.machines}` : String(t.machines));
+
 /* pages.day_page */
 function OneDay({ d, ctx, isMobile }) {
   const t = d.totals;
@@ -179,8 +182,9 @@ function OneDay({ d, ctx, isMobile }) {
         marginBottom: spacing.md }}>
         <Kpi label="Fleet booked (LIVE)" value={inr(t.booked)} valueColor={mcol(t.booked)} sub="before charges" />
         <Kpi label="After charges" value={inr(t.net)} valueColor={mcol(t.net)} />
-        <Kpi label="Machines reporting" value={String(t.machines)} />
+        <Kpi label="Machines reporting" value={reporting(t)} />
       </div>
+      {t.includes && <div style={{ marginBottom: spacing.md }}><OldLine text={t.includes} /></div>}
       {d.cards.length === 0 ? <div style={{ ...box, ...small }}>No snapshot for this day.</div> : (
         <div style={{ display: "grid", gap: spacing.md, gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(420px, 1fr))" }}
           data-testid="fleet-day-cards">
@@ -189,17 +193,17 @@ function OneDay({ d, ctx, isMobile }) {
               <MachineName ctx={ctx} k={c.key} label={c.label} />
               <div style={{ ...small, marginTop: 2 }}>last snapshot {hms(c.ts)} IST · <Events e={c.events} /></div>
               <Nums isMobile={isMobile} items={[
-                ["Booked (realised)", <M key="k1" v={c.realised} />], ["Charges", <M key="k2" v={-c.charges} />],
-                ["Net after charges", <M key="k3" v={c.net} />], ["Closed trades", c.closed_trades ?? "—"],
-                ["Open legs", String(c.open_legs)], ["Open P&L (not booked)", c.open_legs ? <M key="k4" v={c.unrealised} /> : "—"]]} />
+                ["Booked (realised)", <M key="k1" v={c.realised} old={c.as_of} />], ["Charges", <M key="k2" v={-c.charges} old={c.as_of} />],
+                ["Net after charges", <M key="k3" v={c.net} old={c.as_of} />], ["Closed trades", c.closed_trades ?? "—"],
+                ["Open legs", String(c.open_legs)], ["Open P&L (not booked)", c.open_legs ? <M key="k4" v={c.unrealised} old={c.as_of} /> : "—"]]} />
               {c.strategies.length === 0 ? <div style={small}>No live trades.</div> : (
                 <Table isMobile={isMobile} rows={c.strategies} rowKey={(r, i) => `${r.name}-${i}`} empty=""
                   cols={[
                     { label: "Strategy", render: (r) => <b style={{ color: colors.text.primary }}>{r.name}</b> },
                     { label: "Closed", right: true, render: (r) => String(r.closed ?? "") },
-                    { label: "Booked", right: true, render: (r) => <M v={r.booked} /> },
+                    { label: "Booked", right: true, render: (r) => <M v={r.booked} old={c.as_of} /> },
                     { label: "Open legs", right: true, render: (r) => String(r.open_legs || 0) },
-                    { label: "Open P&L", right: true, render: (r) => (r.open_legs ? <M v={r.unrealised} /> : "—") },
+                    { label: "Open P&L", right: true, render: (r) => (r.open_legs ? <M v={r.unrealised} old={c.as_of} /> : "—") },
                   ]} />
               )}
             </div>
@@ -223,6 +227,7 @@ function Period({ d, ctx, go, isMobile }) {
         <Kpi label="After charges" value={inr(t.net)} valueColor={mcol(t.net)} />
         <Kpi label="Machines reporting" value={String(t.machines)} />
       </div>
+      {t.includes && <div style={{ marginBottom: spacing.md }}><OldLine text={t.includes} /></div>}   {/* ── UI_FLEET_20261225 ── */}
       {d.cards.length === 0 ? <div style={{ ...box, ...small }}>No snapshot in this period.</div> : (
         <div style={{ display: "grid", gap: spacing.md, gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(420px, 1fr))" }}
           data-testid="fleet-day-cards">
@@ -254,7 +259,7 @@ function Period({ d, ctx, go, isMobile }) {
             cols={[
               { label: "Day", render: (r) => (r.total ? <b>Total</b> : (
                 <button type="button" style={{ ...linkBtn, border: "none", padding: 0, fontSize: 13, color: colors.primary }}
-                  onClick={() => go({ day: r.day })}>{r.day}</button>)) },
+                  onClick={() => go({ day: r.day })}>{fmtDay(r.day, { now: d.now })}</button>)) },   // ── UI_FLEET_20261225 ── was 2026-11-17
               { label: "Machines", right: true, render: (r) => (r.total ? "" : String(r.machines)) },
               { label: "Closed", right: true, render: (r) => (r.total ? <b>{r.closed}</b> : String(r.closed)) },
               { label: "Booked", right: true, render: (r) => <M v={r.booked} /> },
@@ -305,10 +310,10 @@ function Analytics({ d, isMobile }) {
             {money("Avg per trading day", k.avg_day)}
             {money("Avg up day", k.avg_win_day)}
             {money("Avg down day", k.avg_loss_day)}
-            {money("Best day", k.best ? k.best.net : null, k.best ? k.best.day : "")}
-            {money("Worst day", k.worst ? k.worst.net : null, k.worst ? k.worst.day : "")}
+            {money("Best day", k.best ? k.best.net : null, k.best ? fmtDay(k.best.day, { now: d.now }) : "")}   {/* ── UI_FLEET_20261225 ── days in words */}
+            {money("Worst day", k.worst ? k.worst.net : null, k.worst ? fmtDay(k.worst.day, { now: d.now }) : "")}
             {plain("Profit factor (days)", ratio(k.pf_days))}
-            {k.dd ? money("Max drawdown", -k.dd, `${k.dd_peak_day || "start"} → ${k.dd_low_day}`) : plain("Max drawdown", "₹0")}
+            {k.dd ? money("Max drawdown", -k.dd, `${k.dd_peak_day ? fmtDay(k.dd_peak_day, { now: d.now }) : "start"} → ${fmtDay(k.dd_low_day, { now: d.now })}`) : plain("Max drawdown", "₹0")}
             {plain("Return ÷ Max DD", ratio(k.ret_dd))}
             {plain("Up / down streak (days)", `${k.win_streak} / ${k.loss_streak}`)}
           </div>
@@ -502,7 +507,7 @@ export function HealthView({ ctx }) {
             : d.reports.map((r) => (
               <div key={r.id} style={{ ...box, padding: spacing.md, marginBottom: spacing.md }} data-testid="fleet-health-report">
                 <div style={{ ...typography.label, color: colors.text.primary }}>
-                  {r.day} · {r.ok} ok, {r.attention} need attention{" "}
+                  {fmtDay(r.day, { now: d.now })} · {r.ok} ok, {r.attention} need attention{" "}
                   <span style={{ color: colors.text.muted, fontWeight: 400, textTransform: "none" }}>· by {r.author} at {dt(r.created)}</span>
                 </div>
                 <p style={{ fontSize: 13, color: colors.text.secondary, margin: `${spacing.sm}px 0` }}>{r.summary}</p>

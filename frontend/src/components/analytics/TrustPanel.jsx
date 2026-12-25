@@ -7,6 +7,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { colors, spacing } from "../../tokens";
+import { count, fmtDay, fmtMoney, fmtWhen, toneOf } from "../kit/format";   // ── UI_ONE_LOOK_20261225 ── (TD-360, findings 30, 31) the amounts, days and times of every other page
+import { stratName } from "../../strategies/displayNames";
 
 async function api(path, method = "GET", body) {
   const r = await fetch(`${getApiBase()}${path}`, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -14,14 +16,15 @@ async function api(path, method = "GET", body) {
   if (!r.ok) { const e = new Error(j.detail || `HTTP ${r.status}`); e.status = r.status; throw e; }
   return j;
 }
-const NAMES = { VET_V1: "Velvet", IC_V2: "Icarus", IC_V4: "Icefield", TMA_V2: "Timberwolf", TSG_V2: "Tigris 2" };   // ── TRUST_TSG2_20261218 ──
+const nameOf = (sid) => stratName(sid, true);   // admin page
+const MEASURED = ["VET_V1", "IC_V2", "IC_V4", "TMA_V2", "TSG_V2"];   // ── TRUST_TSG2_20261218 ──
 const VIEWS = [["CLEAN", "Clean sessions"], ["EXCL_KILL", "Without kill-button sessions"], ["ALL", "All sessions"]];
 const LINES = [["missed", "Missed"], ["extra", "Extra"], ["contract", "Other strike"], ["timing", "Timing"], ["human", "By hand"], ["ops", "Operations"],
   ["entry_px", "Entry price"], ["exit_px", "Exit price"], ["trigger_px", "Stop / target price"], ["path", "Other exit"], ["wing", "Wing"], ["charges", "Charges"]];
-const rs = (v, d = 0) => (v == null ? "—" : `${v < 0 ? "−" : ""}₹${Math.abs(Number(v)).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d })}`);
-const cost = (v) => (v == null ? colors.text.muted : v > 0 ? colors.loss : colors.success);       // slippage: + is a cost
-const gain = (v) => (v == null ? colors.text.muted : v < 0 ? colors.loss : colors.success);       // gap: − is LIVE behind
-const when = (t) => (t ? new Date(t * 1000).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
+const rs = (v, d = 0) => fmtMoney(v, { sign: false, dp: d });
+const cost = (v) => toneOf(v == null ? null : -v);       // slippage: + is a cost
+const gain = toneOf;                                     // gap: − is LIVE behind
+const day = (d) => fmtDay(d, { weekday: false });
 
 export default function TrustPanel({ card }) {
   const [data, setData] = useState(null);
@@ -94,7 +97,7 @@ export default function TrustPanel({ card }) {
       ) : (
         <>
           <div style={{ fontSize: 12, color: colors.text.muted, marginBottom: spacing.sm }}>
-            {cur.label || cur.source} · sessions {cur.d_from} to {cur.d_to} · worked out {when(cur.ran_at)}
+            {cur.label || cur.source} · sessions {day(cur.d_from)} to {day(cur.d_to)} · worked out {fmtWhen(cur.ran_at)}
           </div>
           <div style={{ overflowX: "auto" }}>
             <table style={{ borderCollapse: "collapse", width: "100%" }}>
@@ -111,7 +114,7 @@ export default function TrustPanel({ card }) {
                   const sp = (sum.S_split || {})[sid] || {};
                   return (
                     <tr key={sid}>
-                      <td style={{ ...td, textAlign: "left", fontWeight: 600 }}>{NAMES[sid] || sid}</td>
+                      <td style={{ ...td, textAlign: "left", fontWeight: 600 }}>{nameOf(sid)}</td>
                       <td style={{ ...td, color: cost(S.value), fontWeight: 600 }}>{rs(S.value, 2)}</td>
                       <td style={td}>{S.lo == null ? "—" : `${rs(S.lo, 2)} to ${rs(S.hi, 2)}`}</td>
                       <td style={td}>{S.n ?? "—"}</td>
@@ -140,7 +143,7 @@ export default function TrustPanel({ card }) {
                 {sids.filter((sid) => ((sum.G || {})[sid] || {})[view]).map((sid) => {
                   const G = sum.G[sid][view];
                   return (
-                    <tr key={sid}><td style={{ ...td, textAlign: "left", fontWeight: 600 }}>{NAMES[sid] || sid}</td>
+                    <tr key={sid}><td style={{ ...td, textAlign: "left", fontWeight: 600 }}>{nameOf(sid)}</td>
                       <td style={{ ...td, color: gain(G.live_net) }}>{rs(G.live_net)}</td><td style={{ ...td, color: gain(G.bt_net) }}>{rs(G.bt_net)}</td>
                       <td style={{ ...td, color: gain(G.G), fontWeight: 600 }}>{rs(G.G)}</td>
                       {LINES.map(([k]) => <td key={k} style={{ ...td, color: G[k] ? gain(G[k]) : colors.text.muted }}>{G[k] ? rs(G[k]) : "—"}</td>)}
@@ -163,7 +166,7 @@ export default function TrustPanel({ card }) {
                       const v = E.views[view];
                       const open = (E.open || {}).as_run || (E.open || {}).edition;
                       return (
-                        <tr key={sid}><td style={{ ...td, textAlign: "left", fontWeight: 600 }}>{NAMES[sid] || sid}</td>
+                        <tr key={sid}><td style={{ ...td, textAlign: "left", fontWeight: 600 }}>{nameOf(sid)}</td>
                           <td style={td}>{v.sessions}</td>
                           <td style={{ ...td, color: gain(v.as_run_per_session) }}>{rs(v.as_run_per_session)}</td>
                           <td style={{ ...td, color: gain(v.edition_per_session) }}>{rs(v.edition_per_session)}</td>
@@ -184,12 +187,12 @@ export default function TrustPanel({ card }) {
           <div style={{ fontSize: 12, color: colors.text.secondary }}>
             {sids.filter((sid) => (sum.checks || {})[sid]).map((sid) => {
               const c = sum.checks[sid];
-              return <div key={sid}>{NAMES[sid] || sid}: {c.sides} sides · {c.unlinked} without a broker fill · {c.booking_diff} booked at another price ({rs(c.booking_rs)}) · {c.odd_print} outside the minute's range · {c.no_ref} without price data</div>;
+              return <div key={sid}>{nameOf(sid)}: {c.sides} sides · {c.unlinked} without a broker fill · {c.booking_diff} booked at another price ({rs(c.booking_rs)}) · {c.odd_print} outside the minute's range · {c.no_ref} without price data</div>;
             })}
             {Object.keys(sum.uncovered || {}).length > 0 && (
-              <div style={{ color: colors.loss }}>Traded LIVE and not measured here yet: {Object.entries(sum.uncovered).map(([sid, n]) => `${sid} ${n} leg(s)`).join(", ")}. Their fills are on the Slippage tab.</div>
+              <div style={{ color: colors.loss }}>Traded LIVE and not measured here yet: {Object.entries(sum.uncovered).map(([sid, n]) => `${nameOf(sid)} ${count(n, "leg")}`).join(", ")}. Their fills are on the Slippage tab.</div>
             )}
-            {(sum.kill_days || []).length > 0 && <div>Kill-button or hand-close sessions: {sum.kill_days.join(", ")}</div>}
+            {(sum.kill_days || []).length > 0 && <div>Kill-button or hand-close sessions: {sum.kill_days.map(day).join(", ")}</div>}
             {(cur.notes || []).map((n, i) => <div key={i} style={{ color: colors.text.muted }}>{n}</div>)}
           </div>
         </>
@@ -198,7 +201,7 @@ export default function TrustPanel({ card }) {
       <div style={{ display: "flex", gap: spacing.sm, flexWrap: "wrap", alignItems: "center" }}>
         <input aria-label="Day" type="text" placeholder="YYYY-MM-DD" value={form.day} onChange={(e) => setForm({ ...form, day: e.target.value })} style={{ ...inp, width: 110 }} />
         <select aria-label="Strategy" value={form.strategy} onChange={(e) => setForm({ ...form, strategy: e.target.value })} style={inp}>
-          {Object.entries(NAMES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          {MEASURED.map((k) => <option key={k} value={k}>{nameOf(k)}</option>)}
         </select>
         <select aria-label="Clean" value={form.clean} onChange={(e) => setForm({ ...form, clean: e.target.value })} style={inp}>
           <option value="N">Not clean (a defect or a hand intervention)</option><option value="Y">Clean</option><option value="">Remove my mark</option>
@@ -208,7 +211,7 @@ export default function TrustPanel({ card }) {
       </div>
       {(notes.calendar || []).length > 0 && (
         <div style={{ fontSize: 12, color: colors.text.muted, marginTop: spacing.xs }}>
-          Your marks: {notes.calendar.map((r) => `${r.day} ${NAMES[r.strategy] || r.strategy} ${r.clean === "Y" ? "clean" : "not clean"}${r.note ? ` (${r.note})` : ""}`).join(" · ")}
+          Your marks: {notes.calendar.map((r) => `${day(r.day)} ${nameOf(r.strategy)} ${r.clean === "Y" ? "clean" : "not clean"}${r.note ? ` (${r.note})` : ""}`).join(" · ")}
         </div>
       )}
       {/* ── TRUST_WIDEN_20261217 ── another machine that traded LIVE: its rescue kit, unpacked on this computer */}

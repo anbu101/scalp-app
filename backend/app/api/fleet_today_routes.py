@@ -729,6 +729,21 @@ def _totals(rows: List[dict], paths: Dict[str, List[list]], day0: int = 0, book_
 
 
 @router.get("/api/fleet/today")
+def fleet_today_answer():
+    """── UI_SAY_IT_20261225 ── (TD-356) the page's answer. A licence that is not the admin's gets no stop (a strategy's rule) and
+    no error text of a strategy. The Fleet Monitor (monitor/snapshot.py) and /api/strategies/visibility call get_fleet_today()
+    itself and still see everything."""
+    out = get_fleet_today()
+    if _cr._is_admin():
+        return out
+    out = {k: v for k, v in out.items() if k != "warnings"}
+    out["strategies"] = [dict(r, stop=None) for r in out["strategies"]]
+    out["totals"] = {b: {k: v for k, v in t.items() if k not in ("risk_to_stops", "stops_known")} for b, t in out["totals"].items()}
+    if out.get("error"):
+        out["error"] = "The figures could not be read just now."
+    return out
+
+
 def get_fleet_today():
     now = int(time.time())
     out = {"ok": True, "server_ts": now, "day": _day_key(now),

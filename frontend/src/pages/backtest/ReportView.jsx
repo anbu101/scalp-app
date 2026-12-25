@@ -85,6 +85,16 @@ const cellTone = (c) =>
   /^[-−]₹/.test(c) ? "loss" : /^\+₹/.test(c) ? "profit"
     : c.includes("⚠") || /FLIP/.test(c) ? "warn" : null;
 
+// ── UI_ONE_LOOK_20261225 BEGIN ── (TD-360, finding 27) in the tables of settings a value is a word, not a figure: it stands left
+const isValueCell = (header, ci) => header[0] === "Setting" && (header[ci] === "Value" || !header.includes("Value"));
+const alignRight = (header, ci, cell) => ci !== 0 && isNumericCell(cell) && !isValueCell(header, ci);
+// the name of a setting stands once; the rows under it belong to it
+const goesOn = (header, row) => header[0] === "Setting" && !row[0];
+// an amount in running text never breaks after its minus
+const AMOUNT_RX = /([+\-−]?₹[\d,.]*\d(?:L|Cr)?)/;
+const withAmounts = (text) => String(text).split(AMOUNT_RX).map((t, i) => (i % 2 ? <span key={i} style={{ whiteSpace: "nowrap" }}>{t}</span> : t));
+// ── UI_ONE_LOOK_20261225 END ──
+
 /* ── React renderer ── */
 export default function ReportView({ markdown, colors, typography }) {
   const c = colors;
@@ -100,12 +110,12 @@ export default function ReportView({ markdown, colors, typography }) {
     // one level of nesting: the attribution line is _italic with `code` inside_
     if (s.k === "b") return <b key={key} style={{ color: c.text.primary }}>{depth < 1 ? inl(s.v, key, depth + 1) : s.v}</b>;
     if (s.k === "i") return <i key={key} style={{ color: c.text.tertiary }}>{depth < 1 ? inl(s.v, key, depth + 1) : s.v}</i>;
-    return <React.Fragment key={key}>{s.v}</React.Fragment>;
+    return <React.Fragment key={key}>{withAmounts(s.v)}</React.Fragment>;
   });
 
   let h2Idx = -1;
   return (
-    <div style={{ maxHeight: "65vh", overflow: "auto", paddingRight: 4 }}>
+    <div data-testid="report-view" style={{ maxHeight: "65vh", overflow: "auto", paddingRight: 4 }}>
       {/* section jump nav */}
       {sections.length > 1 && (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12,
@@ -149,17 +159,17 @@ export default function ReportView({ markdown, colors, typography }) {
               <thead>
                 <tr style={{ background: c.bg.tertiary }}>
                   {b.header.map((h, hi) => (
-                    <th key={hi} style={{ padding: "7px 10px", fontSize: 10, fontWeight: 800,
+                    <th key={hi} style={{ padding: "7px 10px", fontSize: 11, fontWeight: 700,
                       letterSpacing: 0.4, textTransform: "uppercase", color: c.text.muted,
-                      textAlign: hi === 0 ? "left" : "right", whiteSpace: "nowrap",
+                      textAlign: b.body.length && alignRight(b.header, hi, b.body[0][hi] || "") ? "right" : "left", whiteSpace: "nowrap",
                       borderBottom: `2px solid ${c.border.light}` }}>{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {b.body.map((row, ri) => (
-                  <tr key={ri} style={{ background: ri % 2 ? c.bg.secondary : "transparent",
-                    borderTop: `1px solid ${c.border.dark}` }}>
+                  <tr key={ri} style={{ background: b.header[0] !== "Setting" && ri % 2 ? c.bg.secondary : "transparent",
+                    borderTop: goesOn(b.header, row) ? "none" : `1px solid ${c.border.dark}` }}>
                     {row.map((cell, ci) => {
                       const tone = cellTone(cell);
                       const num = isNumericCell(cell);
@@ -167,7 +177,7 @@ export default function ReportView({ markdown, colors, typography }) {
                         <td key={ci} style={{ padding: "6px 10px", fontSize: 12, whiteSpace: "nowrap",
                           // content-based alignment: numbers right, text left —
                           // run labels in the ranking table must not right-align
-                          textAlign: ci === 0 || !num ? "left" : "right",
+                          textAlign: alignRight(b.header, ci, cell) ? "right" : "left",
                           fontFamily: num ? "'JetBrains Mono','Fira Code',monospace" : undefined,
                           fontWeight: ci === 0 ? 700 : tone ? 700 : 400,
                           color: tone === "loss" ? c.loss : tone === "profit" ? c.profit
@@ -175,7 +185,7 @@ export default function ReportView({ markdown, colors, typography }) {
                             : ci === 0 ? c.text.primary : c.text.secondary }}>
                           {tone === "warn" && cell
                             ? <span style={{ padding: "1px 7px", borderRadius: 4, background: c.warningBg, fontSize: 11 }}>{cell}</span>
-                            : (cell || "—")}
+                            : (cell || (ci === 0 && goesOn(b.header, row) ? "" : "—"))}
                         </td>);
                     })}
                   </tr>
@@ -217,15 +227,15 @@ export function buildReportHtml(markdown, title = "Backtest Report") {
       // body cell is numeric (headers follow their column's data)
       const colNum = (ci) => b.body.length ? isNumericCell(b.body[0][ci] || "") : ci !== 0;
       const th = b.header.map((h, i) =>
-        `<th class="${i !== 0 && colNum(i) ? "r" : "l"}">${_esc(h)}</th>`).join("");
-      const trs = b.body.map((row) => "<tr>" + row.map((cell, ci) => {
+        `<th class="${i !== 0 && colNum(i) && !isValueCell(b.header, i) ? "r" : "l"}">${_esc(h)}</th>`).join("");
+      const trs = b.body.map((row) => (goesOn(b.header, row) ? `<tr class="on">` : "<tr>") + row.map((cell, ci) => {
         const tone = cellTone(cell);
         const num = isNumericCell(cell);
-        const cls = [ci === 0 || !num ? "l" : "r", ci === 0 ? "first" : "",
+        const cls = [alignRight(b.header, ci, cell) ? "r" : "l", ci === 0 ? "first" : "",
                      num ? "mono" : "",
                      tone === "loss" ? "loss" : tone === "profit" ? "profit" : tone === "warn" ? "warn" : ""]
           .filter(Boolean).join(" ");
-        return `<td class="${cls}">${_esc(cell || "—")}</td>`;
+        return `<td class="${cls}">${_esc(cell || (ci === 0 && goesOn(b.header, row) ? "" : "—"))}</td>`;
       }).join("") + "</tr>").join("");
       parts.push(`<div class="tw"><table><thead><tr>${th}</tr></thead><tbody>${trs}</tbody></table></div>`);
     } else parts.push(`<p>${inlineHtml(b.text)}</p>`);
@@ -251,6 +261,7 @@ th{font-size:10px;letter-spacing:.4px;text-transform:uppercase;color:${P.muted};
   padding:7px 10px;border-bottom:2px solid ${P.border};white-space:nowrap}
 td{padding:6px 10px;font-size:12.5px;border-top:1px solid ${P.border};white-space:nowrap}
 tr:nth-child(even) td{background:${P.zebra}}
+tr.on td{border-top:none}
 .l{text-align:left}.r{text-align:right}
 .mono{font-family:ui-monospace,'JetBrains Mono',monospace}
 .first{color:${P.head};font-weight:700}

@@ -35,6 +35,7 @@ const LOTS = {
 
 export const isLiveMode = (m) => m === "LIVE" || m === "PAPER_LIVE";
 export const modeText = (m) => (m === "PAPER_LIVE" ? "PAPER+LIVE" : String(m || ""));
+export const lotsFields = (id) => LOTS[id] || [];   // ── UI_SAY_IT_20261225 ── (TD-356) [path, label]; with read and dteMap below for the "Not saved yet" bar (settings/unsavedRules.js)
 export const lotsPaths = (id) => (LOTS[id] || []).map(([p]) => p);
 
 /** Settings with one lots number on every lots field, as Setup saves them; lots null = left alone. */
@@ -42,7 +43,7 @@ export const withLots = (id, mode, lots) =>
   ({ [MODE]: mode, ...(lots == null ? {} : Object.fromEntries(lotsPaths(id).map((p) => [p, lots]))) });
 
 /** A nested settings object, or the Fleet Support form's flat {"quantity.lots": "4"}. */
-function read(obj, path) {
+export function read(obj, path) {
   if (obj == null) return undefined;
   if (path in obj) return obj[path];
   return path.split(".").reduce((cur, k) => (cur == null ? undefined : cur[k]), obj);
@@ -54,7 +55,7 @@ const after = (saved, next, path) => { const v = read(next, path); return v === 
 const num = (v) => (v == null || v === "" || Number.isNaN(Number(v)) ? null : Number(v));
 
 /** The days-to-expiry table: {"4": 1.5}, its JSON text, "0:0, 4:1.5" or [[4, 1.5]] → {4: 1.5}. */
-function dteMap(v) {
+export function dteMap(v) {
   let raw = v;
   if (typeof raw === "string") {
     try { raw = JSON.parse(raw); } catch { raw = raw.replace(/;/g, ",").split(",").map((p) => p.split(":")); }

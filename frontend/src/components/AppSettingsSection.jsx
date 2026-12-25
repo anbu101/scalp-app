@@ -12,8 +12,11 @@
  * Reads/writes via useAppSettings() (NotificationProvider) → /api/app/settings.
  */
 
+import { useState } from "react";
 import { useAppSettings } from "../context/NotificationProvider";
+import AppVersionLine from "./AppVersionLine";   // ── UI_FIT_20261225 ── (TD-357)
 import LossLimitSettings from "./LossLimitSettings";   // ── ACCOUNT_GUARD_20261224 ── (TD-338)
+import { stratColor, stratName } from "../strategies/displayNames";   // ── UI_ONE_LOOK_20261225 ──
 import { colors, spacing, alpha } from "../tokens";   // ── SETTINGS_OTHERS_20261117 ── alpha
 import SettingsLoadFailed from "./SettingsLoadFailed";   // ── AUDIT_FIXES_20261224 ── (DEF-256)
 import { THEMES, normalizeTheme } from "../theme";   // ── THEME_PHASE1_20260831 ──
@@ -22,26 +25,13 @@ import { useEntitlements } from "../hooks/useEntitlements";   // ── PAGE_VIS
 import { entitledPages, pageEnabled } from "../hooks/usePageVisibility";   // ── PAGE_VISIBILITY_20261117 ──
 import { useStrategyVisibility, splitOthers } from "../hooks/useStrategyVisibility";   // ── SETTINGS_OTHERS_20261117 ──
 import { DotCluster, Chevron, Collapse, useOthersOpen } from "./OthersGroup";   // ── SETTINGS_OTHERS_20261117 ──
+import { Segmented } from "./kit/ui";                        // ── UI_ONE_LOOK_20261225 ──
+import { choosePanel, panelChoice } from "./panel/choice";   // ── UI_ONE_LOOK_20261225 ──
 
-const STRATEGIES = [
-  { id: "BB_V1",    name: "BB V1", accent: "#3b82f6" },
-  { id: "BB_V2",    name: "BB V2", accent: "#3b82f6" },
-  { id: "HA_V1",    name: "Heikin Ashi",   accent: "#14b8a6" },
-  { id: "IC_V1",    name: "Iron Condor V1", accent: "#14b8a6" },   // ── IC_SPLIT ── legacy EOD condor
-  { id: "IC_V2",    name: "Iron Condor V2", accent: "#6366f1" },
-  { id: "IC_V4",    name: "Iron Condor V4", accent: "#0ea5e9" },   // ── IC4_ICEFIELD_20261211 ──   // ── IC_SPLIT ── was "IC_V1" (added 2026-08-03)
-  { id: "SCALP_V1", name: "Scalp V1",         accent: "#f59e0b" },
-  { id: "SCALP_V3", name: "Scalp V3",      accent: "#ec4899" },
-  { id: "SCALP_V5", name: "Scalp V5",      accent: "#06b6d4" },
-  { id: "TMA_V1",   name: "TMA V1",        accent: "#8b5cf6" },   // ── TMA_V1 ── (added 2026-08-03)
-  { id: "TMA_V2",   name: "TMA V2",        accent: "#c084fc" },   // ── TMA_V2 ── (added 2026-08-19)
-  { id: "VET_V1",   name: "VET V1",        accent: "#34d399" },   // ── VET_V1 ── (added 2026-08-29)
-  { id: "ORB_V1",   name: "ORB V1",        accent: "#f59e0b" },   // ── ORB_V1 ── (added 2026-09-03)
-  { id: "EMC_V1",   name: "EMC V1",        accent: "#e11d48" },   // ── EMC_V1_LIVE_20261011 ── (added 2026-10-11)
-  { id: "BRK_V1",   name: "BRK V1",        accent: "#f59e0b" },   // ── BRK_V1 ── (added 2026-09-02)
-  { id: "TSG_V1",   name: "TSG V1",        accent: "#d946ef" },   // ── TSG_V1 ──
-  { id: "TSG_V2",   name: "TSG V2",        accent: "#a855f7" },   // ── TSG_V2_20261216 ──
-];
+const STRATEGIES = [   // ── UI_ONE_LOOK_20261225 ── names and colours come from displayNames.js
+  "BB_V1", "BB_V2", "HA_V1", "IC_V1", "IC_V2", "IC_V4", "SCALP_V1", "SCALP_V3", "SCALP_V5",
+  "TMA_V1", "TMA_V2", "VET_V1", "ORB_V1", "EMC_V1", "BRK_V1", "TSG_V1", "TSG_V2",
+].map((id) => ({ id, name: stratName(id, true), accent: stratColor(id) }));
 
 function Toggle({ checked, onChange, disabled, size = "md", mixed = false, testid }) {   // ── SETTINGS_OTHERS_20261117 ── mixed: knob centred
   const w = size === "sm" ? 36 : 44;
@@ -79,7 +69,7 @@ function GlobalRow({ icon, title, desc, checked, onChange, loading }) {
       <span style={{ fontSize: 20, flexShrink: 0 }}>{icon}</span>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 14, fontWeight: 600, color: colors.text?.primary ?? "#f9fafb" }}>{title}</div>
-        <div style={{ fontSize: 12, color: colors.text?.muted ?? "#6b7280", marginTop: 2 }}>{desc}</div>
+        <div style={{ fontSize: 13, lineHeight: 1.45, color: colors.text.secondary, marginTop: 1 }}>{desc}</div>
       </div>
       <Toggle checked={checked} onChange={onChange} disabled={loading} />
     </div>
@@ -99,7 +89,7 @@ function ThemeRow({ value, onChange, loading }) {
       <span style={{ fontSize: 20, flexShrink: 0 }}>🎨</span>
       <div style={{ flex: 1, minWidth: 180 }}>
         <div style={{ fontSize: 14, fontWeight: 600, color: colors.text.primary }}>Appearance</div>
-        <div style={{ fontSize: 12, color: colors.text.muted, marginTop: 2 }}>
+        <div style={{ fontSize: 13, lineHeight: 1.45, color: colors.text.secondary, marginTop: 1 }}>
           Colour theme for the whole app. Applies instantly; saved for next launch.
         </div>
       </div>
@@ -146,7 +136,7 @@ function DashboardRow({ value, onChange, loading }) {
       <span style={{ fontSize: 20, flexShrink: 0 }}>📊</span>
       <div style={{ flex: 1, minWidth: 180 }}>
         <div style={{ fontSize: 14, fontWeight: 600, color: colors.text.primary }}>Dashboard layout</div>
-        <div style={{ fontSize: 12, color: colors.text.muted, marginTop: 2 }}>
+        <div style={{ fontSize: 13, lineHeight: 1.45, color: colors.text.secondary, marginTop: 1 }}>
           {(DASHBOARD_LAYOUTS.find((l) => l.id === value) || DASHBOARD_LAYOUTS[0]).desc}
         </div>
       </div>
@@ -191,8 +181,8 @@ function PagesRows({ settings, saveSettings, loading }) {
     pages: { ...((settings.pages && typeof settings.pages === "object") ? settings.pages : {}), [key]: v } });
   return (
     <div data-testid="pages-rows" style={{ borderTop: `1px solid ${colors.border?.dark ?? "#1f2937"}` }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: colors.text?.secondary ?? "#d1d5db",
-        textTransform: "uppercase", letterSpacing: "0.5px", padding: `${spacing.md}px 0 0` }}>
+      {/* ── UI_ONE_LOOK_20261225 ── (TD-360, finding 22) on this page: sentence case, help in 13 px, nothing below 12 px */}
+      <div style={{ fontSize: 15, fontWeight: 700, color: colors.text.primary, padding: `${spacing.md}px 0 0` }}>
         Pages
       </div>
       {list.map((pg) => (
@@ -214,6 +204,22 @@ function PagesRows({ settings, saveSettings, loading }) {
 // Deliberately excludes the notification/sound matrix (it lists strategies —
 // UI_MASK). Same persistence path as the admin row: saveSettings -> backend ->
 // applyTheme inside NotificationProvider.saveSettings.
+/* ── UI_ONE_LOOK_20261225 ── (TD-360, finding 29) the one strategy panel or the old ones, on this device only; it counts when the Dashboard is opened again */
+function PanelRow() {
+  const [value, setValue] = useState(panelChoice);
+  const pick = (v) => { choosePanel(v); setValue(v); };
+  return (
+    <div data-testid="panel-choice" style={{ display: "flex", alignItems: "center", gap: spacing.md, padding: `${spacing.md}px 0`, flexWrap: "wrap", borderTop: `1px solid ${colors.border.dark}` }}>
+      <span aria-hidden="true" style={{ width: 20, flexShrink: 0 }} />
+      <div style={{ flex: 1, minWidth: 180 }}>
+        <div style={{ fontSize: 14, fontWeight: 600, color: colors.text.primary }}>Strategy panel</div>
+        <div style={{ fontSize: 12, color: colors.text.muted, marginTop: 2 }}>One panel for every strategy, on this device. The old one stays for one more version.</div>
+      </div>
+      <Segmented label="Strategy panel" options={[["new", "New"], ["old", "Old"]]} value={value} onChange={pick} />
+    </div>
+  );
+}
+
 export function AppearanceSection() {
   // ── AUDIT_FIXES_20261224 ── (DEF-256) not loaded yet, or the load failed: every switch stays off
   const { settings, loading: busy, saveSettings, refresh, loadFailed } = useAppSettings();
@@ -233,7 +239,7 @@ export function AppearanceSection() {
       }}>
         <span style={{ width: 10, height: 10, borderRadius: 3, background: colors.primary, flexShrink: 0 }} />
         <span style={{ fontSize: 16, fontWeight: 700, color: colors.text.primary }}>App Settings</span>
-        <span style={{ fontSize: 11, color: colors.text.muted }}>Appearance</span>
+        <span style={{ fontSize: 12, color: colors.text.muted }}>Appearance</span>
       </div>
       {loadFailed ? <div style={{ padding: `${spacing.lg}px ${spacing.xl}px 0` }}><SettingsLoadFailed onRetry={refresh} /></div> : null}   {/* ── AUDIT_FIXES_20261224 ── */}
       <div style={{ padding: `0 ${spacing.xl}px` }}>
@@ -247,8 +253,10 @@ export function AppearanceSection() {
           onChange={(id) => saveSettings({ ...settings, dashboard_layout: id })}
           loading={loading}
         />
+        <PanelRow />   {/* ── UI_ONE_LOOK_20261225 ── */}
         <PagesRows settings={settings} saveSettings={saveSettings} loading={loading} />   {/* ── PAGE_VISIBILITY_20261117 ── */}
         <LossLimitSettings />   {/* ── ACCOUNT_GUARD_20261224 ── */}
+        <AppVersionLine style={{ padding: `${spacing.lg}px 0` }} />   {/* ── UI_FIT_20261225 ── */}
       </div>
     </div>
   );
@@ -306,7 +314,7 @@ export default function AppSettingsSection() {
                 <div style={{ fontSize: 13, fontWeight: 600, color: colors.text?.primary ?? "#f9fafb", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {s.name}
                 </div>
-                <div style={{ fontSize: 9, color: colors.text?.muted ?? "#6b7280", letterSpacing: "0.4px" }}>{s.id}</div>
+                <div style={{ fontSize: 12, color: colors.text.muted }}>{s.id}</div>
               </div>
             </div>
             <div style={{ display: "flex", justifyContent: "center" }}>
@@ -371,6 +379,7 @@ export default function AppSettingsSection() {
           onChange={(id) => saveSettings({ ...settings, dashboard_layout: id })}
           loading={loading}
         />
+        <PanelRow />   {/* ── UI_ONE_LOOK_20261225 ── */}
         <PagesRows settings={settings} saveSettings={saveSettings} loading={loading} />   {/* ── PAGE_VISIBILITY_20261117 ── */}
         <LossLimitSettings />   {/* ── ACCOUNT_GUARD_20261224 ── */}
       </div>
@@ -384,11 +393,11 @@ export default function AppSettingsSection() {
         transition: "opacity 0.2s ease",
       }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: spacing.md }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: colors.text?.secondary ?? "#d1d5db", textTransform: "uppercase", letterSpacing: "0.5px" }}>
-            Sound by strategy &amp; mode
+          <div style={{ fontSize: 15, fontWeight: 700, color: colors.text.primary }}>
+            Sound by strategy and mode
           </div>
           {!audioMaster && (
-            <span style={{ fontSize: 11, color: colors.warning ?? "#f59e0b" }}>
+            <span style={{ fontSize: 13, color: colors.warning }}>
               Master sound is off
             </span>
           )}
@@ -401,9 +410,9 @@ export default function AppSettingsSection() {
           paddingBottom: spacing.sm, marginBottom: spacing.xs,
           borderBottom: `1px solid ${colors.border?.dark ?? "#1f2937"}`,
         }}>
-          <span style={{ fontSize: 10, color: colors.text?.muted ?? "#6b7280", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600 }}>Strategy</span>
-          <span style={{ fontSize: 10, color: colors.text?.muted ?? "#6b7280", textAlign: "center", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600 }}>Paper</span>
-          <span style={{ fontSize: 10, color: colors.text?.muted ?? "#6b7280", textAlign: "center", textTransform: "uppercase", letterSpacing: "0.5px", fontWeight: 600 }}>Live</span>
+          <span style={{ fontSize: 12, color: colors.text.muted, fontWeight: 600 }}>Strategy</span>
+          <span style={{ fontSize: 12, color: colors.text.muted, textAlign: "center", fontWeight: 600 }}>Paper</span>
+          <span style={{ fontSize: 12, color: colors.text.muted, textAlign: "center", fontWeight: 600 }}>Live</span>
         </div>
 
         {/* Rows — ── SETTINGS_OTHERS_20261117 ── shown strategies, then the Others group */}
@@ -423,7 +432,7 @@ export default function AppSettingsSection() {
                 <DotCluster accents={otherStrats.map((x) => x.accent)} />
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: 13, fontWeight: 600, color: colors.text?.secondary ?? "#d1d5db" }}>Others</div>
-                  <div style={{ fontSize: 9, color: colors.text?.muted ?? "#6b7280", letterSpacing: "0.4px" }}>
+                  <div style={{ fontSize: 12, color: colors.text.muted }}>
                     {otherStrats.length} switched off · switches set all of them
                   </div>
                 </div>
@@ -446,11 +455,12 @@ export default function AppSettingsSection() {
         })()}
       </div>
 
-      <p style={{ marginTop: spacing.md, fontSize: 11, color: colors.text?.muted ?? "#6b7280" }}>
+      <p style={{ marginTop: spacing.md, fontSize: 13, lineHeight: 1.45, color: colors.text.secondary }}>
         A sound plays only when the master switch and the matching strategy/mode cell are both on.
         These are independent of Telegram notifications (configured under Connections). Sounds require a
         one-time click anywhere in the app so the browser allows audio.
       </p>
+      <AppVersionLine style={{ marginTop: spacing.lg }} />   {/* ── UI_FIT_20261225 ── */}
     </div>
   );
 }

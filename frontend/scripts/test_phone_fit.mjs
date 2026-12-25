@@ -19,10 +19,10 @@ tc("TC-PHONE-0001", "Settings leg grids keep every input readable and scroll sid
   ok(ic.length === 1, `IC leg grid: ${ic.length}`);
   ok(tm.length === 2, `TMA V1 + TMA V2 leg grids: ${tm.length}`);
 });
-const an = read("pages/Analytics.jsx");
+const an = read("components/trades/TradesView.jsx");   // ── UI_TRADES_20261225 ── (TD-359) the look of Analytics and of Trades
 tc("TC-PHONE-0002", "Analytics date-range and view tabs stay inside their card and scroll sideways", () => {
-  ok(/gap: 2, background: C\.bg, padding: 3, borderRadius: 7, border: `1px solid \$\{C\.borderDim\}`, maxWidth: "100%", overflowX: "auto"/.test(an), "date-range strip");
-  ok(/width: "fit-content", maxWidth: "100%", overflowX: "auto"/.test(an), "view tabs strip");
+  ok(/\{mob \? <>\{head\}[\s\S]{0,120}<Drop big wide data-testid="period-open"/.test(an), "on a phone the dates are a list under one button");
+  ok(/display: "flex", gap: mob \? 18 : 26, borderBottom: `1px solid \$\{colors\.border\.light\}`, overflowX: "auto"/.test(an), "view tabs strip");
 });
 const app = read("App.jsx");
 tc("TC-PHONE-0003", "The phone's bell sits at the top of the page and no longer covers cards while scrolling", () => {

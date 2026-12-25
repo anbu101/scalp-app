@@ -54,8 +54,11 @@ The frontend polls GET /api/app/events?after=<id> and fires audio/toast for
 each new event.
 
 CURSOR SEMANTICS (the bit that bit us):
-    after_id < 0   → GENUINE first poll. Return no backlog, just the current
-                     latest id so the client can seed its cursor.
+    after_id < 0   → GENUINE first poll. Nothing in `events` (so nothing pops
+                     up a second time), just the current latest id so the
+                     client can seed its cursor.
+                     ── UI_SAY_IT_20261225 ── (TD-356) and today's alerts in
+                     `earlier`: the bell shows them after a reload.
     after_id >= 0  → Return all events with id > after_id.
 
     The old code treated `after_id <= 0` as "first poll". But the buffer
@@ -69,9 +72,15 @@ import threading
 import time
 from typing import List, Dict, Optional, Set
 
-# Keep the buffer small — the frontend polls every few seconds and only needs
-# recent events. 50 is plenty to never miss one between polls.
-_MAX_EVENTS = 50
+# ── UI_SAY_IT_20261225 ── (TD-356) was 50. The bell shows the whole day again after a reload, and entries and exits must
+# not push the morning's alerts out. A page still gets at most the last 50 events as new ones.
+_MAX_EVENTS = 500
+_NEW_AT_ONCE = 50
+_EARLIER_MAX = 100          # what the bell keeps
+
+# One run of the app: its event ids begin at 1 again after a restart, and what was raised before is gone.
+STARTED_AT = time.time()
+START_ID = f"{int(STARTED_AT * 1000):x}"
 
 _lock = threading.Lock()
 _events: List[Dict] = []
@@ -323,25 +332,34 @@ def reset_alert_keys(prefix: Optional[str] = None) -> None:
         pass
 
 
+def _india_day(ts: float) -> int:
+    return int((ts + 19800) // 86400)
+
+
 def get_events_after(after_id: int = -1) -> Dict:
     """
-    Return all events with id > after_id, plus the latest id so the client can
-    advance its cursor.
+    What a page does not have yet. The raw texts are in it: app/event_bus/alert_words.py turns it into the answer.
 
-    after_id < 0  → genuine first poll: no backlog, just hand back the current
-                    cursor so the client seeds lastId and only acts on events
-                    newer than this from here on.
-    after_id >= 0 → normal cursor: return events strictly newer than after_id.
+    events     newer than after_id, at most the last 50: a page shows these as new. Empty on the first question (< 0).
+    earlier    alerts for the bell only: today's on the first question (India time), later those a page slept through
+    latest_id  the page's next after_id
+    start_id   this run of the app, started_at when it began, cut = alerts of today were dropped to keep this list short
     """
+    # ── UI_SAY_IT_20261225 ── (TD-356) copied under the lock and read after it: raising an alert never waits for a reader
     with _lock:
-        latest = _events[-1]["id"] if _events else 0
-
-        if after_id < 0:
-            # First poll — suppress backlog, seed the client's cursor.
-            return {"events": [], "latest_id": latest}
-
-        newer = [e for e in _events if e["id"] > after_id]
+        kept = list(_events)
+    first = after_id < 0
+    newer = kept if first else [e for e in kept if e["id"] > after_id]
+    today = _india_day(time.time())
+    earlier = [e for e in (newer if first else newer[:-_NEW_AT_ONCE])
+               if e["event_type"] == EVENT_ALERT and _india_day(e["ts"]) == today]
+    return {
+        "events": [] if first else newer[-_NEW_AT_ONCE:],
         # If the buffer is empty, keep the client's cursor where it is rather
         # than yanking it back to 0.
-        latest_out = latest if _events else after_id
-        return {"events": newer, "latest_id": latest_out}
+        "latest_id": kept[-1]["id"] if kept else max(after_id, 0),
+        "earlier": earlier[-_EARLIER_MAX:],
+        "start_id": START_ID,
+        "started_at": STARTED_AT,
+        "cut": len(earlier) > _EARLIER_MAX or bool(kept and kept[0]["id"] > 1 and _india_day(kept[0]["ts"]) == today),
+    }

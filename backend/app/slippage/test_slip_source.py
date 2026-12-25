@@ -192,7 +192,7 @@ an = repo / "frontend" / "src" / "pages" / "Analytics.jsx"
 if an.exists():
     t = an.read_text(encoding="utf-8")
     check("TC-TRUST-0101", "the Slippage tab is listed and drawn only once an admin licence is confirmed",
-          '...(entLoaded && isAdminUi ? [["slippage",  "💸 Slippage"]] : [])' in t
+          '...(entLoaded && isAdminUi ? [["slippage", "Slippage", true]] : [])' in t   # ── UI_TRADES_20261225 ── the label lost its emoji
           and 'activeTab === "slippage" && entLoaded && isAdminUi && <SlippagePanel />' in t)
     pn = (repo / "frontend" / "src" / "components" / "analytics" / "SlippagePanel.jsx").read_text(encoding="utf-8")
     check("TC-TRUST-0101", "the panel shows the median, the reference age and the leg",

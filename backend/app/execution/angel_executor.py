@@ -36,6 +36,7 @@ from app.brokers.angel_manager import AngelManager
 from app.config.trading_config import MAX_QTY_PER_ORDER
 from app.event_bus.audit_logger import write_audit_log
 from app.execution.base_executor import BaseOrderExecutor
+from app.execution.zerodha_executor import ZerodhaOrderExecutor   # ── UI_SAY_IT_20261225 ── the one Trading switch check
 from app.marketdata.angel_instrument_resolver import AngelInstrumentResolver
 from app.marketdata.angel_instrument_resolver import get_shared_resolver   # ── ANGEL_SCRIP_SYNC_20261030 ──
 from app.marketdata.ltp_store import LTPStore
@@ -482,6 +483,11 @@ class AngelOneExecutor(BaseOrderExecutor):
 
     # ---- entries / exits (contracts mirror ZerodhaOrderExecutor) ----
 
+    # ── UI_SAY_IT_20261225 ── (DEF-258) as on Zerodha, called ONLY where a position is OPENED (place_buy, which
+    # also buys the hedges, and place_sell_entry): paused, this account went on opening LIVE trades. Exits,
+    # stops, targets and cancels are never refused (DEF-243), so it must not move into _place, which they share.
+    _ensure_trading_enabled = ZerodhaOrderExecutor._ensure_trading_enabled
+
     # ── ACC2_PST ── LIMIT BUY at a caller-supplied price (PST resting TP).
     # Angel product mapping: MIS -> INTRADAY, NRML -> CARRYFORWARD.
     def place_limit_buy(self, symbol: str, qty: int, price: float,
@@ -506,11 +512,13 @@ class AngelOneExecutor(BaseOrderExecutor):
         return oid
 
     def place_buy(self, symbol: str, token: int, qty: int):
+        self._ensure_trading_enabled()   # ── UI_SAY_IT_20261225 ──
         ltp = self._order_ltp(symbol)
         return (self._place("BUY", symbol, qty, _tick(ltp * 1.05), "BUY"),
                 0.0, qty)
 
     def place_sell_entry(self, symbol: str, token: int, qty: int):
+        self._ensure_trading_enabled()   # ── UI_SAY_IT_20261225 ──
         ltp = self._order_ltp(symbol)
         return (self._place("SELL", symbol, qty, _tick(ltp * 0.95),
                             "SELL_ENTRY"), 0.0, qty)

@@ -87,14 +87,26 @@ function isWeekday(dow) {
   return dow !== 0 && dow !== 6;
 }
 
+/* ── UI_SAY_IT_20261225 ── (TD-356) The browser knows weekends only, the app knows the NSE holidays: App.jsx passes on what /status
+ * says every 5 s. Not heard yet = no holiday, as before. */
+let holiday = false;
+export const setTradingDay = (tradingDay) => { holiday = tradingDay === false && isWeekday(nowParts().dow); };
+export const isHoliday = () => holiday;
+
+/** A trading day, before 09:15. */
+export function isBeforeOpen() {
+  const { dow, min } = nowParts();
+  return isWeekday(dow) && !holiday && min < MARKET_START_MIN;
+}
+
 /**
  * True while the equity DERIVATIVES segment is open (09:15–15:40 IST,
- * weekdays). Correct gate for option-LTP-driven UI: open/closed badges,
+ * weekdays, not on an NSE holiday). Correct gate for option-LTP-driven UI: open/closed badges,
  * poll cadence, live P&L.
  */
 export function isMarketOpen() {
   const { dow, min } = nowParts();
-  return isWeekday(dow) && min >= MARKET_START_MIN && min < FNO_END_MIN;
+  return isWeekday(dow) && !holiday && min >= MARKET_START_MIN && min < FNO_END_MIN;   // ── UI_SAY_IT_20261225 ── holiday
 }
 
 /**
@@ -115,6 +127,7 @@ export function isInCasWindow() {
 /** 0–100 progress through the derivatives session, for the nav progress bar. */
 export function getMarketProgress() {
   const now  = new Date();
+  if (holiday || !isWeekday(now.getDay())) return 0;   // ── UI_FIT_20261225 ── (TD-357) the line ran through every weekend and holiday
   const mins = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
   if (mins < MARKET_START_MIN) return 0;
   if (mins >= FNO_END_MIN)     return 100;

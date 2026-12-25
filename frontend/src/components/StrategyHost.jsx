@@ -40,16 +40,21 @@
  * BB, whose files stay untouched. The bar self-hides unless the focused
  * strategy is actually killable (LIVE mode, or IC's live group riding
  * under a flipped config).
+ *
+ * ── UI_ONE_LOOK_20261225 ── (TD-360, findings 10 and 29) one panel for every strategy
+ * (components/panel/PanelHost) with its own buttons to close a trade, so neither the KILL
+ * bar nor the strategy's old panel is drawn. The old way stays for one more version:
+ * Settings, "Strategy panel: Old", per device (components/panel/choice.js).
  */
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import { getStrategyById } from "../strategies/registry";
-import { stratName, stratIdTag } from "../strategies/displayNames";   // ── UI_MASK ──
+import { stratColor, stratName, stratIdTag } from "../strategies/displayNames";   // ── UI_MASK ──
 import { getStrategyConfig } from "../api";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useEntitlements } from "../hooks/useEntitlements";
 import { useStrategyVisibility } from "../hooks/useStrategyVisibility";   // ── OFF_HIDDEN_20261117 ── (TD-009)
-import { colors, spacing } from "../tokens";
+import { colors, spacing, alpha } from "../tokens";   // ── UI_SAY_IT_20261225 ── (TD-356, DEF-283) alpha(): two hex digits after a theme variable are no colour, the browser drops them
 import ScalpV3Panel from "../strategies/scalp_v3/ScalpV3Panel.jsx";
 import ScalpV5Panel from "../strategies/scalpv5/ScalpV5Panel.jsx";
 import ICPanel      from "../strategies/ic/ICPanel.jsx";      // ── IC_SPLIT ── one panel, both instances
@@ -69,6 +74,11 @@ import ORBPanel     from "../strategies/orb/ORBPanel.jsx";     // ── ORB_V1 
 import EMCPanel     from "../strategies/emc/EMCPanel.jsx";     // ── EMC_V1_LIVE_20261011 ──
 import BRKPanel     from "../strategies/brk/BRKPanel.jsx";     // ── BRK_V1 ──
 import KillSwitch   from "./KillSwitch.jsx";   // ── KILL_SWITCH ──
+import PanelHost from "./panel/PanelHost";             // ── UI_ONE_LOOK_20261225 ──
+import { panelChoice } from "./panel/choice";          // ── UI_ONE_LOOK_20261225 ──
+import { hasModel } from "./panel/models";             // ── UI_ONE_LOOK_20261225 ──
+import { modeOf } from "./panel/parts";                // ── UI_ONE_LOOK_20261225 ──
+import { ModeTag } from "./kit/ui";                    // ── UI_ONE_LOOK_20261225 ──
 import { LiveChartCard, MeterCard } from "./replay/ReplayHost";   // ── PHONE_METER_20261117 ── MeterCard   // ── TRADE_REPLAY_STREAM_20261017 ── ── TRADE_REPLAY_WATCH_20261021 ── inline live chart
 import ClosedRecentFor, { SELF_RENDERING } from "./ClosedRecentFor.jsx";   // ── CLOSED_RECENT_FLEET_20260921 ── ── DASH_MODERN_20260925 ── SELF_RENDERING
 // Fixed display order — MUST match the Settings page rail order so the two
@@ -81,26 +91,14 @@ const FOCUS_STORAGE_KEY = "scalp.strategyHost.focusId";
 // PERSIST_FOCUS END
 
 
-export const META = {   // ── DASH_MODERN_20260925 ── exported for the fleet blotter/chart: ONE accent map, not two
-  SCALP_V1: { name: "Scalp V1",         accent: colors.warning ?? "#f59e0b" },
-  SCALP_V3: { name: "Scalp V3",      accent: "#ec4899" },
-  SCALP_V5: { name: "Scalp V5",      accent: "#06b6d4" },
-  IC_V1:    { name: "Iron Condor V1", accent: "#14b8a6" },   // ── IC_SPLIT ── legacy EOD condor
-  IC_V2:    { name: "Iron Condor V2", accent: "#6366f1" },
-  IC_V4:    { name: "Iron Condor V4", accent: "#0ea5e9" },   // ── IC4_ICEFIELD_20261211 ──   // ── IC_SPLIT ── carry + adjustments (was "IC_V1")
-  TSG_V1:   { name: "Time Strangle", accent: "#d946ef" },   // ── TSG_V1 ──
-  TSG_V2:   { name: "Time Strangle V2", accent: "#a855f7" },   // ── TSG_V2_20261216 ──
-  BB_V1:    { name: "BB V1", accent: colors.primary ?? "#3b82f6" },
-  BB_V2:    { name: "BB V2", accent: "#3b82f6" },
-  HA_V1:    { name: "Heikin Ashi",   accent: "#14b8a6" },
-
-  TMA_V1:    { name: "TMA V1",        accent: "#8b5cf6" },   // ── TMA_V1 ──
-  TMA_V2:    { name: "TMA V2",        accent: "#c084fc" },   // ── TMA_V2 ──
-  VET_V1:    { name: "VET V1",        accent: "#34d399" },   // ── VET_V1 ──
-  ORB_V1:    { name: "ORB V1",        accent: "#f59e0b" },   // ── ORB_V1 ──
-  BRK_V1:    { name: "BRK V1",        accent: "#f59e0b" },   // ── BRK_V1 ──
-  EMC_V1:    { name: "EMC V1",        accent: "#e11d48" },   // ── EMC_V1_LIVE_20261011 ──
-};
+// ── UI_ONE_LOOK_20261225 ── (TD-360, finding 30) the admin names; the colours are those of displayNames.js, one per strategy on every page
+export const META = Object.fromEntries(Object.entries({
+  SCALP_V1: "Scalp V1", SCALP_V3: "Scalp V3", SCALP_V5: "Scalp V5", IC_V1: "Iron Condor V1",
+  IC_V2: "Iron Condor V2", IC_V4: "Iron Condor V4", TSG_V1: "Time Strangle", TSG_V2: "Time Strangle V2",
+  BB_V1: "BB V1", BB_V2: "BB V2", HA_V1: "Heikin Ashi", TMA_V1: "TMA V1",
+  TMA_V2: "TMA V2", VET_V1: "VET V1", ORB_V1: "ORB V1", BRK_V1: "BRK V1",
+  EMC_V1: "EMC V1",
+}).map(([id, name]) => [id, { name, accent: stratColor(id) }]));
 
 const C = {
   bg:        colors.bg?.primary    ?? "#0a0f1e",
@@ -199,8 +197,10 @@ function renderPanel(strategyId, ltpMap) {
   }
 }
 
+// ── UI_ONE_LOOK_20261225 ── (TD-360, finding 30) LIVE solid, PAPER outlined, OFF grey; nothing while the mode is not known. "Paper" stood here for a strategy that is off.
+const RailMode = ({ mode }) => (mode === "OFF" ? <span data-mode="OFF" style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.06em", color: C.textMuted }}>OFF</span> : <ModeTag mode={mode} />);
+
 function RailCard({ id, name, idTag, accent, mode, active, onClick }) {
-  const isLive = mode === "LIVE";
   return (
     <button
       onClick={onClick}
@@ -212,12 +212,12 @@ function RailCard({ id, name, idTag, accent, mode, active, onClick }) {
         // faint accent-tinted surface. Active is simply a STRONGER tint + a
         // tinted outer border. This guarantees the colour code is always
         // visible on every card, focused or not.
-        background: active ? `${accent}26` : `${accent}0d`,
+        background: active ? `${alpha(accent, 15)}` : `${alpha(accent, 5)}`,
         borderTopWidth: 1, borderRightWidth: 1, borderBottomWidth: 1,
         borderTopStyle: "solid", borderRightStyle: "solid", borderBottomStyle: "solid",
-        borderTopColor:    active ? `${accent}66` : C.borderDim,
-        borderRightColor:  active ? `${accent}66` : C.borderDim,
-        borderBottomColor: active ? `${accent}66` : C.borderDim,
+        borderTopColor:    active ? `${alpha(accent, 40)}` : C.borderDim,
+        borderRightColor:  active ? `${alpha(accent, 40)}` : C.borderDim,
+        borderBottomColor: active ? `${alpha(accent, 40)}` : C.borderDim,
         borderLeftWidth: 4,
         borderLeftStyle: "solid",
         borderLeftColor: accent,
@@ -227,12 +227,12 @@ function RailCard({ id, name, idTag, accent, mode, active, onClick }) {
       }}
       onMouseEnter={(e) => {
         if (active) return;
-        e.currentTarget.style.background = `${accent}1a`;
+        e.currentTarget.style.background = `${alpha(accent, 10)}`;
         e.currentTarget.style.transform = "translateX(2px)";
       }}
       onMouseLeave={(e) => {
         if (active) return;
-        e.currentTarget.style.background = `${accent}0d`;
+        e.currentTarget.style.background = `${alpha(accent, 5)}`;
         e.currentTarget.style.transform = "translateX(0)";
       }}
     >
@@ -240,21 +240,18 @@ function RailCard({ id, name, idTag, accent, mode, active, onClick }) {
         <span style={{ fontSize: 12, fontWeight: 700, color: active ? C.text : C.textSec, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
           {name}
         </span>
-        <span style={{ width: 7, height: 7, borderRadius: "50%", flexShrink: 0,
-          background: isLive ? C.green : C.textMuted, boxShadow: isLive ? `0 0 6px ${C.green}88` : "none" }} />
       </div>
-      <div style={{ fontSize: 9, color: C.textMuted, textTransform: "uppercase", letterSpacing: "0.5px", marginTop: 3 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 7, minHeight: 19, fontSize: 11, color: C.textMuted, marginTop: 3 }}>   {/* ── UI_ONE_LOOK_20261225 ── */}
         {/* ── UI_MASK ── raw strategy id only for admin ui_level */}
-        {idTag ? `${idTag} · ` : ""}{isLive ? "Live" : "Paper"}
+        {idTag && <span>{idTag}</span>}<RailMode mode={mode} />
       </div>
     </button>
   );
 }
 
 /* Mobile master/detail chip — mirrors the Settings page horizontal rail so the
-   two screens pick strategies identically. Accent left-bar + live/paper dot. */
+   two screens pick strategies identically. Accent left-bar + mode (── UI_ONE_LOOK_20261225 ── WAS: a green or blue dot). */
 function RailChip({ id, name, accent, mode, active, onClick }) {
-  const isLive = mode === "LIVE";
   return (
     <button
       onClick={onClick}
@@ -265,21 +262,18 @@ function RailChip({ id, name, accent, mode, active, onClick }) {
         padding: "8px 14px", borderRadius: 8,
         borderTopWidth: 1, borderRightWidth: 1, borderBottomWidth: 1,
         borderTopStyle: "solid", borderRightStyle: "solid", borderBottomStyle: "solid",
-        borderTopColor:    active ? `${accent}66` : C.border,
-        borderRightColor:  active ? `${accent}66` : C.border,
-        borderBottomColor: active ? `${accent}66` : C.border,
+        borderTopColor:    active ? `${alpha(accent, 40)}` : C.border,
+        borderRightColor:  active ? `${alpha(accent, 40)}` : C.border,
+        borderBottomColor: active ? `${alpha(accent, 40)}` : C.border,
         borderLeftWidth: 3, borderLeftStyle: "solid", borderLeftColor: accent,
-        background: active ? `${accent}1f` : C.bgSurf,
+        background: active ? `${alpha(accent, 12)}` : C.bgSurf,
         color: active ? C.text : C.textMuted,
         fontSize: 12, fontWeight: 600, cursor: "pointer",
         whiteSpace: "nowrap",
       }}
     >
-      <span style={{
-        width: 7, height: 7, borderRadius: "50%",
-        background: mode == null ? "transparent" : isLive ? C.green : colors.primary ?? "#3b82f6",
-      }} />
       {name}
+      <RailMode mode={mode} />
     </button>
   );
 }
@@ -287,10 +281,11 @@ function RailChip({ id, name, accent, mode, active, onClick }) {
 // ── DASH_MODERN_20260925 ── focus/onFocus: controlled focus from the Modern
 // dashboard's blotter; rail=false hides the 14-card sidebar; recent="collapsed"
 // folds the closed-recent card. Defaults reproduce the legacy host exactly.
-export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rail = true, recent = "open", meter = true }) {   // ── DASH_CALM_20261117 ── meter=false: the page shows meters itself
+export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rail = true, recent = "open", meter = true, rows = null }) {   // ── DASH_CALM_20261117 ── meter=false: the page shows meters itself   // ── UI_ONE_LOOK_20261225 ── rows: today's rows of /api/fleet/today, null while the page has none
   const isMobile = useIsMobile();
   const { loaded: licenseLoaded, allowsStrategy, isAdminUi } = useEntitlements();   // ── UI_MASK ──
   const [modes, setModes] = useState({});
+  const [one] = useState(() => panelChoice() === "new");   // ── UI_ONE_LOOK_20261225 ── the one panel, or this device's choice of the old ones
   const { hidden: offHidden } = useStrategyVisibility();   // ── OFF_HIDDEN_20261117 ──
 
   // PERSIST_FOCUS BEGIN — initialise focus from localStorage so the last
@@ -316,14 +311,9 @@ export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rai
   );
 
   const loadModes = useCallback(async () => {
-    const out = {};
-    await Promise.all(active.map(async (id) => {
-      try {
-        const cfg = await getStrategyConfig(id);
-        out[id] = ["LIVE", "PAPER_LIVE"].includes(cfg?.trade_execution_mode) ? "LIVE" : "PAPER";   // ── FLEET_MODES_20260923 ──
-      } catch { out[id] = "PAPER"; }
-    }));
-    setModes(out);
+    // ── UI_ONE_LOOK_20261225 ── OFF is OFF (WAS: "PAPER"), PAPER_LIVE counts as LIVE (FLEET_MODES_20260923), and a failed read keeps the last answer (WAS: "PAPER")
+    const got = await Promise.all(active.map((id) => getStrategyConfig(id).then((cfg) => [id, modeOf(cfg?.trade_execution_mode)], () => [id, null])));
+    setModes((was) => Object.fromEntries(got.map(([id, mode]) => [id, mode ?? was[id] ?? null])));
   }, [active]);
 
   useEffect(() => {
@@ -350,6 +340,14 @@ export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rai
       // PERSIST_FOCUS END
     }
   }, [ordered, userPicked, focusId]);
+
+  // ── UI_SAY_IT_20261225 ── (TD-356) "Open …" in the bell: the same as a press on that strategy's card, on every Dashboard layout
+  const pickRef = useRef(null);
+  useEffect(() => {
+    const open = (e) => { if (pickRef.current) { e.preventDefault(); pickRef.current(e.detail); } };
+    window.addEventListener("scalp:open-strategy", open);
+    return () => window.removeEventListener("scalp:open-strategy", open);
+  }, []);
 
   // PHASE 3: wait for the first license read so panels don't flash in and
   // then vanish for non-admin users. (Resolves in well under a second.)
@@ -379,7 +377,15 @@ export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rai
     try { localStorage.setItem(FOCUS_STORAGE_KEY, id); } catch {}
     if (onFocus) onFocus(id);   // ── DASH_MODERN_20260925 ──
   };
+  pickRef.current = pick;   // ── UI_SAY_IT_20261225 ──
   // PERSIST_FOCUS END
+
+  // ── UI_ONE_LOOK_20261225 ── Bobbin and Baobab keep their chart, under the same head and buttons
+  const onePanel = (box) => (
+    <PanelHost strategyId={effectiveFocus} accent={META[effectiveFocus]?.accent} ltpMap={ltpMap} mode={modes[effectiveFocus] ?? null} rows={rows} onClosed={loadModes}>
+      {hasModel(effectiveFocus) ? null : box(renderPanel(effectiveFocus, ltpMap))}
+    </PanelHost>
+  );
 
   if (isMobile) {
     return (
@@ -411,10 +417,10 @@ export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rai
           style={{ width: "100%", animation: "hostFocusIn 0.32s cubic-bezier(0.22,1,0.36,1)" }}
         >
           {outsider ? (<>{meter && <MeterCard strategyId={outsider} />}{outsiderNote}<RecentSlot mode={recent} strategyId={outsider} /></>) : (<>   {/* ── TRADE_REPLAY_LVB_20261030 ── ── PHONE_METER_20261117 ── */}
-          <KillSwitch strategyId={effectiveFocus} />
+          {!one && <KillSwitch strategyId={effectiveFocus} />}
           {/* ── PHONE_METER_20261117 ── phones get the Entry/Exit meter alone (admin, Dashboard only; the Live chart stays desktop) */}
           {meter && <MeterCard strategyId={effectiveFocus} />}
-          {renderPanel(effectiveFocus, ltpMap)}
+          {one ? onePanel((chart) => chart) : renderPanel(effectiveFocus, ltpMap)}   {/* ── UI_ONE_LOOK_20261225 ── */}
           <RecentSlot mode={recent} strategyId={effectiveFocus} />   {/* ── CLOSED_RECENT_FLEET_20260921 ── ── DASH_MODERN_20260925 ── */}
           </>)}
         </div>
@@ -464,8 +470,10 @@ export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rai
           <RecentSlot mode={recent} strategyId={outsider} />   {/* ── RECENT_ABOVE_CHART_20261118 ── */}
           <LiveChartCard strategyId={outsider} />
         </>) : (<>
+        {one ? onePanel((chart) => <PanelBox id={effectiveFocus}>{chart}</PanelBox>) : (<>   {/* ── UI_ONE_LOOK_20261225 ── */}
         <KillSwitch strategyId={effectiveFocus} />
         <PanelBox id={effectiveFocus}>{renderPanel(effectiveFocus, ltpMap)}</PanelBox>   {/* ── HOST_PANEL_FIT_20260921 ── */}
+        </>)}
         {/* ── TRADE_REPLAY_WATCH_20261021 ── the focused strategy's live chart inline: its open position
             live, else spot + its indicators (watching for the next entry); "Full screen" opens the modal.
             Renders nothing for non-admin, on a phone, or outside a Dashboard ReplayHostProvider.

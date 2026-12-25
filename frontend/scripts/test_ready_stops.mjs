@@ -38,5 +38,10 @@ check("TC-RDY-0029 an older backend (no no_stop field) reads as before: '2 of 2 
 check("TC-RDY-0030 nothing carried, or an instance that errored (legs null) only → no row",
   [S([]), S(null), S([{ id: "IC_V1", legs: null, armed: null, error: true }])], [null, null, null]);
 
+// ── UI_SAY_IT_20261225 ── (TD-356)
+check("TC-UIRUL-0043 not the admin: how many stops are in place, no word on hedges and no time of an exit",
+  [S(IC(), { zOk: true, plain: true }), S(IC({ armed: 1 }), { zOk: true, plain: true }), S(IC(), { takenDown: true, plain: true }), S([{ id: "IC_V2", legs: 2, with_stop: 0, no_stop: 2, armed: 0 }], { plain: true })],
+  [["ok", "2 of 2 armed"], ["bad", "1 of 2 armed"], ["idle", "taken down before the open"], ["ok", "none needed"]]);
+
 console.log(`\n${fails ? "FAIL" : "OK"}: ${ok}/${ok + fails} checks`);
 process.exit(fails ? 1 : 0);

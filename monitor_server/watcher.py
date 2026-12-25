@@ -219,7 +219,9 @@ def card_data(now: float, devs: Dict[str, Any], rows: List[Dict[str, Any]]) -> D
         ms.append({"name": str(devs[r["device_key"]].get("label") or "machine"), "strategies": st,
                    "booked": float(t.get("realised") or 0), "charges": float(t.get("charges") or 0),
                    "trades": int(t.get("closed_trades") or 0), "open_legs": int(t.get("open_legs") or 0),
-                   "unrealised": float(t.get("unrealised") or 0)})
+                   "unrealised": float(t.get("unrealised") or 0),
+                   # ── UI_FLEET_20261225 ── (TD-358, finding 11) a report from before the close: the card draws it grey, with its time
+                   "as_of": "" if _minute(float(r["ts"])) >= store.NFO_CLOSE_MIN else _ist(float(r["ts"])).strftime("%H:%M")})
         if t.get("week_net") is not None:
             wk.append(float(t["week_net"]))
         if t.get("month_net") is not None:
@@ -260,9 +262,9 @@ def reminders(now: float) -> List[str]:
         if not d or not _on(d) or _has(f"remind:{r['id']}"):
             continue
         if _mark(f"remind:{r['id']}", now):
-            out.append(f"⏰ <b>NOT ACKNOWLEDGED</b> for {int((now - r['ts']) // 60)} min · "
+            out.append(f"⏰ <b>Still waiting</b> for {int((now - r['ts']) // 60)} min · "
                        f"{escape(str(d.get('label') or 'machine'))}\n{escape(str(r['summary'] or ''))[:600]}\n"
-                       f"Acknowledge: {PORTAL}/alerts?unacked=1")
+                       f"Got it: {PORTAL}/alerts?unacked=1")
     return out
 
 

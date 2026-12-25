@@ -41,35 +41,23 @@ import { SHARED_DEFAULTS, sharedSettingsOf, sharedSizingErrors, applySharedEquit
 import { lotsDialErrors, applyFixedLots, fixedLotsSizingBlockOf } from "./portfolioLots";   // ── PF_LOTS_DIAL_20261219 ── set lots without a new run
 import PortfolioLotsPanel from "./PortfolioLotsPanel";
 import { PeriodsTab, DrawdownsTab } from "./PortfolioInsights";
-import { STRATEGY_DISPLAY } from "../../strategies/displayNames";   // ── PF_PDF_CODENAME_20261015 ── non-admin codenames
+import { STRATEGY_DISPLAY, stratColor } from "../../strategies/displayNames";   // ── PF_PDF_CODENAME_20261015 ── non-admin codenames
 import { getApiBase } from "../../api/base";   // ── PF_SAVED_PDF_20261008 ── raw fetch for the PDF bytes
+import { fmtMoney } from "../../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
+import { alpha } from "../../tokens";   // ── UI_SAY_IT_20261225 ── (TD-356, DEF-283) two hex digits after a theme variable are no colour, the browser drops them
 
 // ── PF_MAX (2026-08-04) ── raised 3 → 5. Single source of truth for the
 // portfolio size cap: selection validation, auto-detected PF grouping, the
 // strategy staging picker and its labels all read this. Everything
 // downstream is data-driven (auto-fit grids, mapped NxN correlation matrix),
 // so the cap is the only thing that needed to move. Colours are safe at 5:
-// ACCENT is keyed by strategy_id, and PF_VALIDATE already enforces ONE run
-// per strategy — so 5 runs are always 5 distinct strategies, and ACCENT
-// defines 14. The correlation matrix grows 3x3 → 5x5 (10 distinct pairs
+// stratColor is keyed by strategy_id, and PF_VALIDATE already enforces ONE run
+// per strategy — so 5 runs are always 5 distinct strategies and colours.
+// The correlation matrix grows 3x3 → 5x5 (10 distinct pairs
 // instead of 3), which is the main visual change to sanity-check.
 const MAX_PF = 5;
 const PF_LABEL_PREFIX = "PF:";
 
-// Strategy accents — matches the app-wide accent map.
-const ACCENT = {
-  SCALP_V1: "#f59e0b", SCALP_V3: "#ec4899",
-  SCALP_V5: "#06b6d4", HA_V1: "#14b8a6", HA_SELL: "#2dd4bf",
-  WICK_V1: "#a3e635", IC_V1: "#6366f1", IC_V2: "#818cf8", IC_V4: "#0ea5e9", IC_V3: "#a5b4fc" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "#f43f5e", PST_SELL: "#fb7185", PST_HEDGE: "#be123c", BB_V1: "#3b82f6", BB_V2: "#60a5fa",
-  TMA_V1: "#8b5cf6",   // ── TMA_V1 ── violet-500 (distinct from every accent above)
-  TMA_V2: "#c084fc",   // ── TMA_V2 ── purple-400 (distinct from every accent above)
-  TSG_V1: "#d946ef",   // ── TSG_V1 ── fuchsia-500 (distinct from every accent above)
-  TSG_V2: "#a855f7",   // ── TSG_V2_20261216 ──
-  VET_V1: "#f97316",   // ── VET_V1 ── orange-500 (distinct from every accent above)
-  ORB_V1: "#f59e0b",   // ── ORB_V1 ──
-  EMC_V1: "#e11d48",   // ── EMC_V1_20261011 ──
-  FIB_V1: "#84cc16",   // ── FIB_V1_20261224 ──
-};
 const STRAT_LABEL = {
   SCALP_V1: "V1", SCALP_V3: "V3", SCALP_V5: "V5",
   HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V4: "IC4", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", BB_V1: "BB1", BB_V2: "BB2",
@@ -463,7 +451,7 @@ export function buildPortfolioReportPayload(pf, ctx = {}) {
     const wi = pf.worstIndividual[i];
     const dayRow = wi ? pf.days.find((d) => d.day === wi.k) : null;
     return {
-      label: lab(sid), color: ACCENT[sid] || "#6b6680",
+      label: lab(sid), color: stratColor(sid),
       sizing: pf.shared ? sharedSizingBlockOf(pf.shared, i)   // ── PF_SHARED_EQUITY_20261024 ──
         : pf.lotsDial ? fixedLotsSizingBlockOf(pf.lotsDial.rows.find((r) => r.runId === s.run.run_id))   // ── PF_LOTS_DIAL_20261219 ── the lots on the dial
           : reportSizingOf(s.run, s.closed),
@@ -509,7 +497,7 @@ export function buildPortfolioReportPayload(pf, ctx = {}) {
       stats: { per: pf.monthlyStats.per.map(stat), combined: stat(pf.monthlyStats.combined) },
     },
     equity: [
-      ...pf.perStrat.map((s) => ({ label: lab(s.run.strategy_id), color: ACCENT[s.run.strategy_id] || "#6b6680",
+      ...pf.perStrat.map((s) => ({ label: lab(s.run.strategy_id), color: stratColor(s.run.strategy_id),
         thick: false, ...down(s.curve) })),
       { label: "Portfolio", color: "#6d28d9", thick: true, ...down(pf.combined) },
     ].filter((s) => s.ts.length >= 2),
@@ -533,7 +521,7 @@ function PortfolioEquityChart({ pf, width, height = 300, c, fmtInr }) {
     ...pf.perStrat.map((s) => ({
       key: s.run.run_id,
       label: `${STRAT_LABEL[s.run.strategy_id] || s.run.strategy_id}`,
-      color: ACCENT[s.run.strategy_id] || c.text.secondary,
+      color: stratColor(s.run.strategy_id),
       points: s.curve, thick: false, end: s.net,
     })),
     { key: "__pf__", label: "Portfolio", color: c.primary, points: pf.combined, thick: true, end: pf.combinedNet },
@@ -575,7 +563,7 @@ function PortfolioEquityChart({ pf, width, height = 300, c, fmtInr }) {
           <g key={i}>
             <line x1={P.left} y1={py(t)} x2={P.left + W} y2={py(t)} stroke={c.border.dark} strokeWidth={0.5} />
             <text x={P.left - 6} y={py(t) + 4} textAnchor="end" fontSize={9} fill={c.text.muted} fontFamily="monospace">
-              {t < 0 ? "-" : ""}{fmtInr(Math.abs(t))}
+              {fmtMoney(t, { sign: false })}
             </text>
           </g>
         ))}
@@ -600,7 +588,7 @@ function PortfolioEquityChart({ pf, width, height = 300, c, fmtInr }) {
             <span style={{ width: 16, height: s.thick ? 4 : 3, background: s.color, borderRadius: 2 }} />
             <span style={{ color: c.text.secondary, fontWeight: s.thick ? 800 : 700 }}>{s.label}</span>
             <span style={{ fontFamily: "monospace", fontWeight: 700, color: s.end >= 0 ? c.profit : c.loss }}>
-              {s.end >= 0 ? "+" : "-"}{fmtInr(Math.abs(s.end))}
+              {fmtMoney(s.end)}
             </span>
           </div>
         ))}
@@ -612,11 +600,11 @@ function PortfolioEquityChart({ pf, width, height = 300, c, fmtInr }) {
 
 /* ── small shared bits ── */
 function StratChip({ sid, c }) {
-  const col = ACCENT[sid] || c.text.secondary;
+  const col = stratColor(sid);
   return (
     <span style={{
       padding: "2px 8px", borderRadius: 4, fontSize: 11, fontWeight: 800,
-      background: `${col}22`, border: `1px solid ${col}55`, color: col, whiteSpace: "nowrap",
+      background: alpha(col, 13), border: `1px solid ${alpha(col, 45)}`, color: c.text.primary, whiteSpace: "nowrap",
     }}>
       {STRAT_LABEL[sid] || sid}
     </span>
@@ -1091,7 +1079,7 @@ export default function Portfolio({
   }, [apiCall, buildConfig, pfStrats, pfFrom, pfTo, pfName]);
   /* ── PF_LAUNCH END ── */
 
-  const money = (v) => (v == null ? "—" : `${v >= 0 ? "+" : "-"}${fmtInr(Math.abs(v))}`);
+  const money = (v) => fmtMoney(v);
   const chipBtn = (active, disabled) => ({
     padding: "6px 12px", borderRadius: 6, cursor: disabled ? "not-allowed" : "pointer",
     fontSize: 12, fontWeight: 700, opacity: disabled ? 0.5 : 1,
@@ -1102,7 +1090,7 @@ export default function Portfolio({
   const smallBtn = (variant) => ({
     padding: "7px 14px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 12, fontWeight: 600,
     background: variant === "primary" ? c.primary : c.bg.tertiary,
-    color: variant === "primary" ? "#fff" : c.text.primary,
+    color: variant === "primary" ? c.onPrimary : c.text.primary,
   });
   const inputStyle = {
     padding: "7px 10px", borderRadius: 6, border: `1px solid ${c.border.light}`,
@@ -1112,7 +1100,7 @@ export default function Portfolio({
   const tabBtn = (k) => ({
     padding: "7px 16px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 13, fontWeight: 600,
     background: tab === k ? c.primary : "transparent",
-    color: tab === k ? "#fff" : c.text.muted,
+    color: tab === k ? c.onPrimary : c.text.muted,
   });
 
   if (loading) {
@@ -1311,7 +1299,7 @@ export default function Portfolio({
                     <button title={r.favourite ? "Unmark favourite" : "Mark favourite"}
                       onClick={(e) => { e.stopPropagation(); toggleFav(r.run_id, !r.favourite); }}
                       style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: 15, lineHeight: 1,
-                        color: r.favourite ? "#f59e0b" : c.text.muted }}>
+                        color: r.favourite ? c.warning : c.text.muted }}>
                       {r.favourite ? "★" : "☆"}
                     </button>
                   </td>
@@ -1325,7 +1313,7 @@ export default function Portfolio({
                     overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.note ? `${params}\n\nNote: ${r.note}` : params}>
                     {params || "—"}
                     {/* ── PF_FAVOURITES_20260830 ── note from Compare Runs */}
-                    {r.note && <div style={{ fontSize: 11, fontStyle: "italic", color: "#f59e0b", marginTop: 2 }}>✎ {r.note}</div>}
+                    {r.note && <div style={{ fontSize: 11, fontStyle: "italic", color: c.text.secondary, marginTop: 2 }}>✎ {r.note}</div>}
                   </td>
                   <td style={{ padding: "8px 10px", textAlign: "right", ...typography.mono, fontWeight: 700, ...pnlStyle(s.net_pnl) }}>
                     {money(s.net_pnl)}

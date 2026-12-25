@@ -116,10 +116,12 @@ function OpenGroupCard({ group, ltpMap, showParams = true }) {   // ── UI_MA
         OPEN SPREAD — LIVE PROGRESS
         <span style={{ marginLeft: 8, color: colors.text.tertiary, textTransform: "none", letterSpacing: 0 }}>
           {/* ── UI_MASK ── trend side reveals the signal — admin only */}
-          {showParams ? `trend ${group.trend_side} · ` : ""}{group.trade_mode} · expiry {group.expiry || "—"}
-          {group.mode === "LIVE" && (sell.gtt_id
+          {/* ── UI_SAY_IT_20261225 ── (TD-356) the holding rule and the stop order are the admin's; a missing order is said to everybody */}
+          {showParams ? `trend ${group.trend_side} · ${group.trade_mode} · ` : ""}expiry {group.expiry || "—"}
+          {group.mode === "LIVE" && "gtt_id" in sell && showParams && (sell.gtt_id
             ? ` · SL GTT #${sell.gtt_id}`
             : " · ⚠ NO SL GTT — app-monitored SL only")}
+          {group.mode === "LIVE" && !showParams && !(sell.gtt_id || sell.guarded) && " · ⚠ No order at the broker guards this position, only the app"}
         </span>
       </div>
       <div style={{ display: "flex", gap: spacing.xl, alignItems: "baseline", flexWrap: "wrap" }}>
@@ -139,11 +141,11 @@ function OpenGroupCard({ group, ltpMap, showParams = true }) {   // ── UI_MA
       <div style={{ marginTop: 10, paddingTop: 8, borderTop: `1px solid ${colors.border.dark}`, display: "flex", gap: spacing.xl, alignItems: "baseline", flexWrap: "wrap" }}>
         <b style={{ ...typography.mono, fontSize: 13 }}>{hedge.symbol}</b>
         <span style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 4, background: colors.successBg, color: colors.success }}>
-          HEDGE LONG · qty {hedge.qty}{hedge.fallback ? " · cheapest-real FB" : ""}
+          {showParams ? "HEDGE LONG" : "LONG"} · qty {hedge.qty}{showParams && hedge.fallback ? " · cheapest-real FB" : ""}
         </span>
         <LiveStat label="Entry">{fmt(hedge.entry)}</LiveStat>
         <LiveStat label="Live LTP">{fmt(hedgeLtp)}</LiveStat>
-        <LiveStat label="Hedge P&L">
+        <LiveStat label={showParams ? "Hedge P&L" : "P&L"}>
           <span style={pnlStyle(hedgePnl ?? 0)}>{hedgePnl != null ? fmtInr(hedgePnl) : "—"}</span>
         </LiveStat>
       </div>
@@ -152,9 +154,8 @@ function OpenGroupCard({ group, ltpMap, showParams = true }) {   // ── UI_MA
 }
 
 export default function TMA2Panel({ ltpMap = {} }) {
-  // ── UI_MASK ── fail-OPEN until first license read (Phase 3 convention)
-  const { loaded: licenseLoaded, isAdminUi } = useEntitlements();
-  const showParams = !licenseLoaded || isAdminUi;
+  // ── UI_MASK ── UI_SAY_IT_20261225 (TD-356): the plain view until the licence is read, so no rule flashes up
+  const { isAdminUi: showParams } = useEntitlements();
   const [mode, setMode] = useState(null);
   const [trades, setTrades] = useState([]);
   const [status, setStatus] = useState({});
@@ -193,7 +194,9 @@ export default function TMA2Panel({ ltpMap = {} }) {
   const todayIst = istDate(Date.now());
   const open = trades.filter((t) => t.status === "OPEN");
   // ── TMA2_WEEKEND_KICKER_20261214 ── open rows nobody holds: a spread leg with no group, a kicker row with no kicker
-  const orphan = open.filter((t) => (t.condition === "WK" ? !status.kicker : !status.group));
+  // ── UI_SAY_IT_20261225 ── (TD-356) a standard licence's rows carry no condition: match them by position instead
+  const held = [status.group, status.second_leg].filter(Boolean).map((p) => p.group_id);
+  const orphan = open.filter((t) => ("condition" in t ? (t.condition === "WK" ? !status.kicker : !status.group) : !held.includes(t.group_id)));
   const closedToday = trades.filter((t) => t.status === "CLOSED"
     && t.exit_ts && istDate(t.exit_ts * 1000) === todayIst);
   const netToday = closedToday.reduce((a, t) => a + (t.net_pnl || 0), 0);
@@ -239,7 +242,9 @@ export default function TMA2Panel({ ltpMap = {} }) {
       {err && <div style={{ ...card, color: colors.loss, fontSize: 12 }}>API error: {err}</div>}
       {status.disabled && (
         <div style={{ ...card, color: colors.loss, fontSize: 12, fontWeight: 700 }}>
-          ⚠ TMA2 manager DISABLED (boot reconciliation mismatch) — resolve manually and restart the app.
+          {showParams
+            ? "⚠ TMA2 manager DISABLED (boot reconciliation mismatch) — resolve manually and restart the app."
+            : "⚠ This strategy is switched off: what the app has on its book and what the broker holds do not match. Check your positions at the broker, then restart the app."}
         </div>
       )}
       {sigEng.frozen && (
@@ -252,13 +257,13 @@ export default function TMA2Panel({ ltpMap = {} }) {
 
       {status.group && <OpenGroupCard group={status.group} ltpMap={ltpMap} showParams={showParams} />}
       {/* ── TMA2_WEEKEND_KICKER_20261214 ── the weekend kicker's long (TD-216) */}
-      {status.kicker && (() => {
-        const k = status.kicker;
+      {(status.kicker || status.second_leg) && (() => {
+        const k = status.kicker || status.second_leg;   // ── UI_SAY_IT_20261225 ── the plain name in a standard licence's answer
         const kLtp = ltpMap?.[normalizeSymbol(k.symbol)] ?? null;
         const kPnl = kLtp != null ? (kLtp - k.entry) * (k.qty || 0) : null;
         return (
           <div style={{ ...card, fontSize: 12, display: "flex", gap: spacing.xl, alignItems: "baseline", flexWrap: "wrap" }}>
-            <span style={label}>Weekend kicker</span>
+            <span style={label}>{showParams ? "Weekend kicker" : "Second position"}</span>
             <b style={{ ...typography.mono, fontSize: 13 }}>{k.symbol}</b>
             <span style={{ fontSize: 10, fontWeight: 700, padding: "1px 6px", borderRadius: 4, background: colors.successBg, color: colors.success }}>
               LONG · qty {k.qty} · {k.mode}
@@ -266,16 +271,16 @@ export default function TMA2Panel({ ltpMap = {} }) {
             <span style={{ color: colors.text.secondary }}>entry {k.entry != null ? Number(k.entry).toFixed(2) : "—"} · {fmtTs(k.entry_ts)}</span>
             <span style={{ color: colors.text.secondary }}>LTP {kLtp != null ? Number(kLtp).toFixed(2) : "—"}</span>
             <span style={pnlStyle(kPnl ?? 0)}>{kPnl != null ? fmtInr(kPnl) : "—"}</span>
-            <span style={{ color: colors.text.tertiary }}>no stop · sold at 09:20 on the next trading day</span>
+            {showParams && <span style={{ color: colors.text.tertiary }}>no stop · sold at 09:20 on the next trading day</span>}
           </div>
         );
       })()}
-      {status.kicker_pending && (
+      {showParams && status.kicker_pending && (
         <div style={{ ...card, fontSize: 12, color: colors.text.tertiary }}>
           Weekend kicker pending fill at {fmtTs(status.kicker_pending.fill_ts + 60)}: BUY {status.kicker_pending.symbol}
         </div>
       )}
-      {status.pending && (
+      {showParams && status.pending && (
         <div style={{ ...card, fontSize: 12, color: colors.text.tertiary }}>
           Entry pending fill at {fmtTs(status.pending.fill_ts + 60)}: SELL {status.pending.sell} + BUY {status.pending.hedge}
         </div>
@@ -290,7 +295,7 @@ export default function TMA2Panel({ ltpMap = {} }) {
           <b style={{ color: colors.loss }}>⚠ {orphan.length} open leg{orphan.length === 1 ? "" : "s"} on the book, but the manager holds no position</b>
           <span style={{ color: colors.text.secondary }}> — the loop is not up (booting, waiting for the broker session, or disabled). Nothing is managing these until it starts.</span>
           <div style={{ marginTop: 6, ...typography.mono, color: colors.text.tertiary }}>
-            {orphan.map((t) => `${t.condition === "WK" ? "KICKER" : t.direction === "SELL" ? "SHORT" : "HEDGE"} ${t.tradingsymbol} @ ${t.entry_price?.toFixed(2)} · ${fmtTs(t.entry_ts)}`).join("   ·   ")}
+            {orphan.map((t) => `${t.condition === "WK" && showParams ? "KICKER" : t.direction === "SELL" ? "SHORT" : showParams ? "HEDGE" : "LONG"} ${t.tradingsymbol} @ ${t.entry_price?.toFixed(2)} · ${fmtTs(t.entry_ts)}`).join("   ·   ")}
           </div>
         </div>
       )}

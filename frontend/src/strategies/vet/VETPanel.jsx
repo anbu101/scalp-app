@@ -29,6 +29,7 @@ import { getApiBase } from "../../api/base";
 import { colors, spacing, typography, pnlStyle, alpha } from "../../tokens";
 import { useEntitlements } from "../../hooks/useEntitlements";   // ── UI_MASK ──
 import { stratName } from "../displayNames";                      // ── UI_MASK ──
+import StandardPanel from "../StandardPanel";
 
 const ACCENT = "#34d399";
 const IST = { timeZone: "Asia/Kolkata" };
@@ -74,7 +75,13 @@ function minHHMM(a, b) { return String(a) <= String(b) ? a : b; }
 
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 
-export default function VETPanel({ strategyId = "VET_V1", ltpMap = {} }) {
+// ── UI_SAY_IT_20261225 ── (TD-356) what follows names the rules: only the admin's licence sees it, everybody else StandardPanel
+export default function VETPanel(props) {
+  const { isAdminUi } = useEntitlements();
+  return isAdminUi ? <AdminPanel {...props} /> : <StandardPanel strategyId="VET_V1" url="/api/vet/state" closedNet ltpMap={props.ltpMap} />;
+}
+
+function AdminPanel({ strategyId = "VET_V1", ltpMap = {} }) {
   const [st, setSt] = useState(null);
   const [down, setDown] = useState(false);
   const { loaded: licenseLoaded, isAdminUi } = useEntitlements();

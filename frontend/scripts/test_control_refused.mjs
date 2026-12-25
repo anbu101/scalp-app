@@ -76,6 +76,7 @@ const text = () => document.body.textContent;
 const count = (s) => text().split(s).length - 1;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(cond, what) { for (let i = 0; i < 300; i++) { if (cond()) return; await sleep(10); } throw new Error(`never happened: ${what}; page: ${text().slice(0, 300)}`); }
+const state = () => document.querySelector("[data-testid=conn-state]")?.textContent;   // ── UI_ONE_LOOK_20261225 ── the row's word (was ON / OFF)
 const button = (t) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith(t));
 async function page(what, routes, fn) {
   ROUTES = routes; POSTS = []; GETS = [];
@@ -125,9 +126,9 @@ await tc("TC-APIGRD-0037", "the Wi-Fi switch: OFF with a Turn on button on this 
     "POST /api/local-access/wifi": (init) => answer({ ok: true, allow_wifi: JSON.parse(init.body).allow }) });
   await page("wifi", st({}), async () => {
     await until(() => button("Turn on"), "Turn on");
-    ok(text().includes("Allow control from other devices on my Wi-Fi") && text().includes("OFF"), text());
+    ok(text().includes("Allow control from other devices on my Wi-Fi") && state() === "Off", text());
     button("Turn on").click(); await until(() => button("Turn off"), "ON after the tap");
-    ok(POSTS.length === 1 && POSTS[0][1] === '{"allow":true}' && text().includes("ON"), JSON.stringify(POSTS));
+    ok(POSTS.length === 1 && POSTS[0][1] === '{"allow":true}' && state() === "On", JSON.stringify(POSTS));
   });
   await page("wifi", st({ can_change: false, caller: "tailscale" }), async () => {
     await until(() => text().includes("Change this on the computer that runs Scalp"), "the state");
@@ -144,12 +145,12 @@ await tc("TC-APIGRD-0038", "Connections on such a device says the Telegram setti
   };
   await page("connections", { ...base, "GET /api/telegram/config": () => refused(HIDDEN) }, async () => {
     await until(() => text().includes("Not shown on this device"), "the Telegram note");
-    ok(text().includes(HIDDEN) && !document.querySelector('input[placeholder="Enter Bot Token"]') && !text().includes("Set the shared bot token"), "the empty form is shown");
+    ok(text().includes(HIDDEN) && !document.querySelector('input[placeholder="Enter bot token"]') && !button("Edit channels"), "the empty form is shown");
     ok(count("Nothing was changed") === 0, "a pop-up for something the user did not do");
   });
   await page("connections", { ...base, "GET /api/telegram/config": () => answer({ bot_token: "T", channels: [] }) }, async () => {
-    await until(() => text().includes("Bot Token Set"), "the Telegram settings on an allowed device");
-    ok(!text().includes("Not shown on this device") && !!button("Edit Bot Token"), "changed for an allowed device");
+    await until(() => text().includes("Bot token set"), "the Telegram settings on an allowed device");
+    ok(!text().includes("Not shown on this device") && !!button("Edit bot token"), "changed for an allowed device");
   });
 });
 

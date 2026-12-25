@@ -9,6 +9,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { colors, spacing, typography } from "../../tokens";
+import { fmtTime, fmtWhen } from "../../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
 
 const GRADE = {
   clean: { c: "var(--c-success)", t: "clean" },
@@ -16,7 +17,6 @@ const GRADE = {
   lost: { c: "var(--c-loss)", t: "lost" },
   recording: { c: "var(--c-text-secondary)", t: "recording" },
 };
-const hhmm = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString("en-IN", { hour12: false, hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "—");
 
 async function api(path, method = "GET", body) {
   const r = await fetch(`${getApiBase()}${path}`, { method, headers: { "Content-Type": "application/json" },
@@ -106,7 +106,7 @@ export default function RecorderPanel({ Card, btn, inputStyle }) {
                     <td style={{ ...td, color: d.error_n ? colors.loss : undefined }}>{d.error_n || "—"}</td>
                     <td style={{ ...td, color: d.spot_bars < 375 && d.quality !== "recording" ? colors.warning : undefined }}>{d.spot_bars}</td>
                     <td style={td}>{d.completeness != null ? `${(d.completeness * 100).toFixed(1)}%` : "—"}</td>
-                    <td style={td}>{hhmm(d.last_pull_at)}</td>
+                    <td style={td}>{fmtTime(d.last_pull_at || null)}</td>
                   </tr>
                 );
               })}
@@ -139,7 +139,7 @@ export default function RecorderPanel({ Card, btn, inputStyle }) {
         <div style={{ display: "flex", alignItems: "center", gap: spacing.md, flexWrap: "wrap" }}>
           <span style={{ fontSize: 12.5, fontWeight: 600, color: colors.text.primary }}>Seam check (Kite vs Dhan)</span>
           {seam && <span style={{ fontSize: 12.5, fontWeight: 700, color: seam.ok ? colors.success : colors.loss }}>{seam.ok ? "passed" : "failed"}</span>}
-          {seam?.checked_at && <span style={{ fontSize: 12, color: colors.text.muted }}>{new Date(seam.checked_at * 1000).toLocaleString("en-IN")}</span>}
+          {seam?.checked_at && <span style={{ fontSize: 12, color: colors.text.muted }}>{fmtWhen(seam.checked_at)}</span>}
           <span style={{ flex: 1 }} />
           <button style={btn("default")} onClick={runSeam} disabled={seamBusy}>{seamBusy ? "Comparing…" : "Run seam check"}</button>
         </div>

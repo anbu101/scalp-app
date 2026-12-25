@@ -34,6 +34,8 @@
  * (curtain, not wall); the backend masking remains the actual wall.
  */
 
+// ── UI_SAY_IT_20261225 ── (TD-356) `sub` is what every licence reads: the instrument, never the method. A line that
+// tells the method goes into `adminSub`, which only the admin sees.
 export const STRATEGY_DISPLAY = {
   SCALP_V1:  { real: "Scalp V1",      code: "Scala",    sub: "NIFTY options" },
   // Removed strategies — appear only in historical trade rows (same decode
@@ -55,13 +57,13 @@ export const STRATEGY_DISPLAY = {
   // ── PST_REMOVAL_20260909 ── PST_SELL (Pistol) / PST_HEDGE (Pastel) retired.
   TMA_V1:    { real: "TMA V1",        code: "Tomahawk", sub: "NIFTY weekly" },
   TMA_V2:    { real: "TMA V2",        code: "Timberwolf", sub: "NIFTY weekly" },
-  VET_V1:    { real: "VET V1",        code: "Velvet",     sub: "NIFTY 5m trend" },
-  ORB_V1:    { real: "ORB V1",        code: "Outrider",   sub: "15m ORB breakout" },   // ── ORB_V1 ──
-  STFC_V1:   { real: "STFC V1",       code: "Sabre",      sub: "SuperTrend flip-confirm" },   // ── STFC_OPT_20260913 ──
-  EMC_V1:    { real: "EMC V1",        code: "Ember",      sub: "EMA 9/21 spot→option" },   // ── EMC_V1_20261011 ──
-  FIB_V1:    { real: "FIB V1",        code: "Firebird",   sub: "Fibonacci breakout" },   // ── FIB_V1_20261224 ── backtest only
+  VET_V1:    { real: "VET V1",        code: "Velvet",     sub: "NIFTY weekly", adminSub: "NIFTY 5m trend" },
+  ORB_V1:    { real: "ORB V1",        code: "Outrider",   sub: "NIFTY options", adminSub: "15m ORB breakout" },   // ── ORB_V1 ──
+  STFC_V1:   { real: "STFC V1",       code: "Sabre",      sub: "NIFTY options", adminSub: "SuperTrend flip-confirm" },   // ── STFC_OPT_20260913 ──
+  EMC_V1:    { real: "EMC V1",        code: "Ember",      sub: "NIFTY options", adminSub: "EMA 7/20 spot→option" },   // ── EMC_V1_20261011 ──
+  FIB_V1:    { real: "FIB V1",        code: "Firebird",   sub: "NIFTY options", adminSub: "Fibonacci breakout" },   // ── FIB_V1_20261224 ── backtest only
   // ── STRAT_PRUNE_20261216 ── GC_V1 "Glacier", FVG_V1 "Fissure", LVB_V1 "Tripwire" removed from the app
-  BRK_V1:    { real: "BRK V1",        code: "Breaker",    sub: "09:25 \u20B9180 breakout" },   // ── BRK_V1 ──
+  BRK_V1:    { real: "BRK V1",        code: "Breaker",    sub: "NIFTY options", adminSub: "09:25 \u20B9180 breakout" },   // ── BRK_V1 ──
 };
 
 /**
@@ -90,6 +92,15 @@ export function stratIdTag(id, isAdminUi) {
  */
 export function stratSub(id, isAdminUi, adminSub) {
   const d = STRATEGY_DISPLAY[id];
-  if (isAdminUi) return adminSub || d?.sub || "";
+  if (isAdminUi) return adminSub || d?.adminSub || d?.sub || "";
   return d?.sub || "";
 }
+
+// ── UI_TRADES_20261225 ── (TD-359) one colour per strategy, the same on every page: for dots, left borders and light tag
+// backgrounds only, never for a figure (green and red are money) and never for LIVE or PAPER. Any other id is grey.
+export const STRATEGY_COLOR = {
+  IC_V2: "#6366f1", IC_V4: "#0ea5e9", TSG_V1: "#d946ef", TSG_V2: "#a855f7", TMA_V2: "#c084fc", VET_V1: "#f651a8", ORB_V1: "#22b8cf",
+  BRK_V1: "#8b9bb4", EMC_V1: "#b08158", TMA_V1: "#7c3aed", BB_V1: "#2563eb", BB_V2: "#60a5fa", SCALP_V1: "#3a73a6", SCALP_V3: "#e58acf",
+  SCALP_V5: "#0e7490", IC_V1: "#7b5f9e", HA_V1: "#64748b", IC_V3: "#8f96e8", FIB_V1: "#b49da6", STFC_V1: "#ad47ac",
+};
+export const stratColor = (id) => STRATEGY_COLOR[id] || "#94a3b8";

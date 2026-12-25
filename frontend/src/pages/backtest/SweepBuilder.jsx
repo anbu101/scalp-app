@@ -1101,7 +1101,7 @@ export default function SweepBuilder({
   const btn = (variant) => ({
     padding: "8px 16px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 13, fontWeight: 600,
     background: variant === "primary" ? c.primary : c.bg.tertiary,
-    color: variant === "primary" ? "#fff" : c.text.primary,
+    color: variant === "primary" ? c.onPrimary : c.text.primary,   // ── UI_ONE_LOOK_20261225 ──
   });
 
   const axisPicker = (which) => {

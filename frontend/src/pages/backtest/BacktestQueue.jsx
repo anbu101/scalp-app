@@ -445,7 +445,7 @@ export default function BacktestQueue({
   const smallBtn = (variant) => ({
     padding: "8px 16px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 13, fontWeight: 600,
     background: variant === "primary" ? c.primary : variant === "danger" ? c.loss : c.bg.tertiary,
-    color: variant === "primary" || variant === "danger" ? "#fff" : c.text.primary,
+    color: variant === "primary" ? c.onPrimary : variant === "danger" ? "#fff" : c.text.primary,   // ── UI_ONE_LOOK_20261225 ──
   });
 
   const prog = status?.progress;

@@ -35,6 +35,8 @@ import { tsgBankLotFromSaved, tsgBankText, tsgBankFieldLabel } from "./backtest/
 import { FibForm, FibPoints, loadFibForm, saveFibForm } from "./backtest/FibBacktest";   // ── FIB_V1_20261224 ──
 import { fibConfigOf, fibDescribe, fibPointsByRule, fibPointsByYear, isFibConfig } from "./backtest/fibConfig";   // ── FIB_V1_20261224 ──
 import { emcFormFromSaved } from "../strategies/emc/emcFormDefaults";   // ── EMC_FORM_EDE_20261215 ──
+import { count, fmtMoney, fmtPrice, fmtStamp, fmtUntil } from "../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
+import { Money } from "../components/kit/ui";
 import { lotCompChip, lotCompOf, lotSizeOf, fmtL, fyTaxOf } from "./backtest/lotCompounding";   // ── LOT_COMP_TAX_20260924 ──   // ── LOT_COMP_20260924 ── ── LOT_COMP_MAX_20260924 ── ── LOT_COMP_EQ_20260924 ──   // ── IC_IV_SL ──
 
 const LS_KEY = "scalp_backtest_params_v1";
@@ -122,7 +124,7 @@ const btn = (variant) => ({
   padding: "9px 18px", borderRadius: 6, border: "none", cursor: "pointer",
   background: variant === "primary" ? colors.primary
     : variant === "danger" ? colors.loss : colors.bg.tertiary,
-  color: variant === "primary" || variant === "danger" ? "#fff" : colors.text.primary,
+  color: variant === "primary" ? colors.onPrimary : variant === "danger" ? "#fff" : colors.text.primary,   // ── UI_ONE_LOOK_20261225 ── readable in every theme
   fontSize: 13, fontWeight: 600,
 });
 
@@ -166,6 +168,9 @@ function ProgressBar({ pct, label }) {
                 sl, tp, exit_reason, pnl (gross), charges, net_pnl, ambiguous_fill */
 const safeNum = (v) => (typeof v === "number" && isFinite(v) ? v : 0);
 const netOf = (t) => (t.net_pnl != null ? safeNum(t.net_pnl) : safeNum(t.pnl) - safeNum(t.charges));
+
+// ── UI_ONE_LOOK_20261225 ── (TD-360, findings 30 and 31) amounts with a sign come from components/kit/format.js
+const reasonChip = { padding: "2px 7px", borderRadius: 4, fontSize: 11, fontWeight: 600, background: colors.bg.tertiary, color: colors.text.secondary, whiteSpace: "nowrap" };
 
 export function fmtInr(v) {
   if (v == null) return "—";
@@ -404,7 +409,7 @@ export function computeMetrics(trades) {
 export function describeConfig(cfg) {
   if (!cfg) return [];
   const out = [];
-  const add = (label, v) => { if (v !== undefined && v !== null && v !== "") out.push([label, String(v)]); };
+  const add = (label, v) => { if (v !== undefined && v !== null && v !== "" && !/\b(undefined|NaN|null)\b/.test(v)) out.push([label, String(v)]); };   // ── UI_ONE_LOOK_20261225 ── a run saved before a setting existed: nothing to say about it
   // ── LOT_COMP_20260924 / LOT_COMP_ECHO_20260930 ── compounding first, as
   // separate chips (one long chip was unreadable next to the strategy's own)
   {
@@ -816,7 +821,7 @@ export function EquityCurve({ data, width, height = 240 }) {
         <g key={i}>
           <line x1={P.left} y1={py(t)} x2={P.left + W} y2={py(t)} stroke={colors.border.dark} strokeWidth={0.5} />
           <text x={P.left - 6} y={py(t) + 4} textAnchor="end" fontSize={9} fill={colors.text.muted} fontFamily="monospace">
-            {t < 0 ? "-" : ""}{fmtInr(Math.abs(t))}
+            {fmtMoney(t, { sign: false })}
           </text>
         </g>
       ))}
@@ -861,8 +866,8 @@ function BreakdownRow({ item, maxTrades, maxPnL }) {
         <div style={{ width: `${missPct}%`, background: colors.warning }} />
       </div>
       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
-        <span style={{ fontSize: 10, ...typography.mono, color: colors.profit }}>+{fmtInr(item.profit)}</span>
-        <span style={{ fontSize: 10, ...typography.mono, color: colors.loss }}>-{fmtInr(Math.abs(item.loss))}</span>
+        <span style={{ fontSize: 10, ...typography.mono, color: colors.profit }}>{fmtMoney(item.profit)}</span>
+        <span style={{ fontSize: 10, ...typography.mono, color: colors.loss }}>{fmtMoney(-Math.abs(item.loss))}</span>
       </div>
       <div style={{ display: "flex", height: 7, borderRadius: 4, overflow: "hidden", background: colors.bg.secondary }}>
         <div style={{ width: `${profPct}%`, background: colors.profit }} />
@@ -898,25 +903,18 @@ function PeriodGrid({ data, unit = "periods" }) {
       <span style={{ fontWeight: 700, color: colors.loss }}>{reds}</span> red
       <span style={{ color: colors.text.muted }}> · {((100 * greens) / data.length).toFixed(0)}% green</span>
     </div>
-    <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-      {data.map((m) => {
-        const isPos = m.pnl >= 0;
-        const inten = Math.abs(m.pnl) / maxAbs;
-        const wr = m.trades ? ((m.wins / m.trades) * 100).toFixed(0) : 0;
-        return (
-          <div key={m.key} style={{
-            background: isPos ? `rgba(16,185,129,${0.12 + inten * 0.55})` : `rgba(239,68,68,${0.12 + inten * 0.55})`,
-            border: `1px solid ${isPos ? "rgba(16,185,129,0.35)" : "rgba(239,68,68,0.35)"}`,
-            borderRadius: 8, padding: "10px 14px", minWidth: 110, textAlign: "center",
-          }}>
-            <div style={{ fontSize: 10, color: colors.text.muted, marginBottom: 4 }}>{m.label}</div>
-            <div style={{ fontSize: 14, fontWeight: 700, ...typography.mono, color: isPos ? colors.profit : colors.loss }}>
-              {isPos ? "+" : ""}{fmtInr(m.pnl)}
-            </div>
-            <div style={{ fontSize: 10, color: colors.text.muted, marginTop: 4 }}>{m.trades} trades · {wr}% WR</div>
+    {/* ── UI_ONE_LOOK_20261225 ── (TD-360, finding 33) the money stands on a quiet tile and its size is the bar below, as on Analytics: green on green could not be read */}
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(136px, 1fr))", gap: 10 }}>
+      {data.map((m) => (
+        <div key={m.key} data-testid="period-tile" style={{ background: colors.bg.tertiary, border: `1px solid ${colors.border.light}`, borderRadius: 8, padding: "9px 12px 10px" }}>
+          <div style={{ fontSize: 12, color: colors.text.secondary }}>{m.label}</div>
+          <div style={{ fontSize: 16, lineHeight: "24px", fontWeight: 700, whiteSpace: "nowrap" }}><Money v={m.pnl} /></div>
+          <div style={{ fontSize: 11, color: colors.text.tertiary }}>{count(m.trades, "trade")}, {m.trades ? ((m.wins / m.trades) * 100).toFixed(0) : 0}% won</div>
+          <div style={{ height: 4, marginTop: 7, borderRadius: 2, background: colors.border.light }}>
+            <div style={{ height: 4, borderRadius: 2, width: `${(Math.abs(m.pnl) / maxAbs) * 100}%`, background: m.pnl < 0 ? colors.loss : colors.profit }} />
           </div>
-        );
-      })}
+        </div>
+      ))}
     </div>
     </>
   );
@@ -962,7 +960,7 @@ function HourBars({ data }) {
                 ...(pos ? { left: "50%", width: `${w}%`, background: colors.profit } : { right: "50%", width: `${w}%`, background: colors.loss }) }} />
             </div>
             <span style={{ width: 90, textAlign: "right", fontSize: 12, ...typography.mono, ...pnlStyle(d.pnl) }}>
-              {d.pnl >= 0 ? "+" : ""}{fmtInr(d.pnl)}
+              {fmtMoney(d.pnl)}
             </span>
             <span style={{ width: 80, textAlign: "right", fontSize: 10, color: colors.text.tertiary }}>{d.trades}t · {wr}%</span>
           </div>
@@ -3121,7 +3119,7 @@ export default function Backtest() {
     padding: "7px 16px", borderRadius: 6, border: "none", cursor: "pointer",
     fontSize: 13, fontWeight: 600,
     background: resultTab === k ? colors.primary : "transparent",
-    color: resultTab === k ? "#fff" : colors.text.muted,
+    color: resultTab === k ? colors.onPrimary : colors.text.muted,
   });
 
   return (
@@ -3130,8 +3128,8 @@ export default function Backtest() {
       minHeight: "100vh", fontFamily: "var(--c-font-ui)", paddingBottom: 56,
     }}>
       <h1 style={{ margin: 0, fontSize: 26, fontWeight: 700 }}>Backtest</h1>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
-        <p style={{ margin: "4px 0 16px", fontSize: 12, color: colors.text.muted }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12, marginBottom: 16 }}>
+        <p style={{ margin: "4px 0 0", flex: "1 1 320px", fontSize: 12, color: colors.text.muted }}>
             { isFIB   /* ── FIB_V1_20261224 ── */
             ? `FIB_V1 · NIFTY · OPENING-CANDLE FIBONACCI BREAKOUT · Backtest only. ${fib.extra_rules?.length ? `${fib.extra_rules.length + 1} rules in one run` /* ── FIB_RULES_20261225 ── */ : "One trade at a time"}, every trade closes ${fib.extra_rules?.length ? "the same day" : `at ${fib.eod_square_off}`}.`
             : isIC3   /* ── IC3_BACKTEST_20261205 ── */
@@ -3165,7 +3163,7 @@ export default function Backtest() {
             <button key={k} onClick={() => setPageView(k)}
                 style={{ padding: "6px 14px", borderRadius: 6, border: "none", cursor: "pointer", fontSize: 13, fontWeight: 600,
                 background: pageView === k ? colors.primary : "transparent",
-                color: pageView === k ? "#fff" : colors.text.muted }}>
+                color: pageView === k ? colors.onPrimary : colors.text.muted }}>
                 {label}
             </button>
             ))}
@@ -3381,12 +3379,12 @@ export default function Backtest() {
         /* ── BACKFILL_PAGE END ── */
       ) : pageView === "parity" ? (
         /* ── PARITY_V1_20261030 ── backtest-vs-app parity for one recorded day */
-        <ParityPanel Card={Card} btn={btn} inputStyle={inputStyle} apiCall={apiCall} fmtInr={fmtInr} />
+        <ParityPanel Card={Card} btn={btn} inputStyle={inputStyle} apiCall={apiCall} />
       ) : pageView === "compare" ? (
         <RunComparison
           colors={colors} spacing={spacing} typography={typography} pnlStyle={pnlStyle}
           Card={Card} KpiTile={KpiTile}
-          apiCall={apiCall} fmtInr={fmtInr} fmtTs={fmtTs}
+          apiCall={apiCall} fmtInr={fmtInr}
           computeMetrics={computeMetrics} EquityCurve={EquityCurve}
           onDownloadRuns={(ids, prog) => downloadRunCsvFiles(apiCall, ids, prog)}   /* ── RUN_CSV_DOWNLOAD_20261016 ── */
           onOpenRun={async (rid) => {
@@ -3400,7 +3398,7 @@ export default function Backtest() {
         <Portfolio
           colors={colors} spacing={spacing} typography={typography} pnlStyle={pnlStyle}
           Card={Card} KpiTile={KpiTile}
-          apiCall={apiCall} fmtInr={fmtInr} fmtTs={fmtTs}
+          apiCall={apiCall} fmtInr={fmtInr} fmtTs={fmtStamp}
           describeConfig={describeConfig}
           buildConfig={buildConfig}
           defaultFrom={dateFrom} defaultTo={dateTo}
@@ -3414,8 +3412,8 @@ export default function Backtest() {
       ) : (
       <>
 
-      {/* ── Strategy selector (SCALP only) ── */}
-      <div style={{ display: "flex", gap: spacing.sm, marginBottom: spacing.lg }}>
+      {/* ── Strategy selector ── UI_ONE_LOOK_20261225 ── (TD-360, finding 32) as many in a row as fit: one row of eighteen was 291 px wider than an 1100 px window */}
+      <div data-testid="bt-strategies" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(124px, 1fr))", gap: spacing.sm, marginBottom: spacing.lg }}>
         {[
           { id: "SCALP_V1", label: "SCALP V1", sub: "short" },
           { id: "SCALP_V3", label: "SCALP V3", sub: "hedge" },
@@ -3443,15 +3441,15 @@ export default function Backtest() {
           return (
             <button key={o.id} onClick={() => setStrategyId(o.id)}
               style={{
-                padding: "8px 16px", borderRadius: 7, cursor: "pointer",
+                padding: "8px 12px", borderRadius: 7, cursor: "pointer",
                 border: `1px solid ${active ? colors.primary : colors.border.light}`,
                 background: active ? colors.primaryBg : colors.bg.secondary,
                 color: active ? colors.primary : colors.text.secondary,
-                fontSize: 13, fontWeight: 600,
+                fontSize: 13, fontWeight: 600, textAlign: "left",
                 display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 1,
               }}>
-              {o.label}
-              <span style={{ fontSize: 9, opacity: 0.7, fontWeight: 400 }}>{o.sub}</span>
+              <span style={{ whiteSpace: "nowrap" }}>{o.label}</span>
+              <span style={{ fontSize: 11, lineHeight: 1.3, opacity: 0.75, fontWeight: 400 }}>{o.sub}</span>
             </button>
           );
         })}
@@ -5414,19 +5412,19 @@ export default function Backtest() {
                 <Card elevated style={{ padding: spacing.lg }}>
                   <div style={{ ...typography.label, color: colors.text.muted }}>Gross P&L</div>
                   <div style={{ fontSize: 22, fontWeight: 700, ...typography.mono, ...pnlStyle(s.gross_pnl) }}>
-                    {s.gross_pnl >= 0 ? "+" : ""}₹{Math.round(s.gross_pnl).toLocaleString("en-IN")}
+                    {fmtMoney(s.gross_pnl)}
                   </div>
                 </Card>
                 <Card elevated style={{ padding: spacing.lg }}>
                   <div style={{ ...typography.label, color: colors.text.muted }}>Charges</div>
                   <div style={{ fontSize: 22, fontWeight: 700, ...typography.mono, color: colors.loss }}>
-                    −₹{Math.round(s.total_charges).toLocaleString("en-IN")}
+                    {fmtMoney(-Math.abs(s.total_charges))}
                   </div>
                 </Card>
                 <Card elevated style={{ padding: spacing.lg }}>
                   <div style={{ ...typography.label, color: colors.text.muted }}>Net P&L</div>
                   <div style={{ fontSize: 22, fontWeight: 700, ...typography.mono, ...pnlStyle(s.net_pnl) }}>
-                    {s.net_pnl >= 0 ? "+" : ""}₹{Math.round(s.net_pnl).toLocaleString("en-IN")}
+                    {fmtMoney(s.net_pnl)}
                   </div>
                 </Card>
                 {/* ── LOT_COMP_TAX_20260924 ── tax withdrawn from equity per FY (compounding with tax on) */}
@@ -5439,7 +5437,7 @@ export default function Backtest() {
                     <Card elevated style={{ padding: spacing.lg }} title={fyLine}>
                       <div style={{ ...typography.label, color: colors.text.muted }}>Tax {tx.ratePct}% · net after tax</div>
                       <div style={{ fontSize: 22, fontWeight: 700, ...typography.mono, ...pnlStyle(after) }}>
-                        {after >= 0 ? "+" : ""}₹{Math.round(after).toLocaleString("en-IN")}
+                        {fmtMoney(after)}
                       </div>
                       <div style={{ fontSize: 10, color: colors.text.muted, marginTop: 2 }}>
                         withdrawn ₹{Math.round(tx.paid).toLocaleString("en-IN")} over {tx.fys.filter((f) => f.settled).length} FY{tx.accrued > 0 ? ` · due ₹${Math.round(tx.accrued).toLocaleString("en-IN")} for the open FY` : ""}
@@ -5449,7 +5447,7 @@ export default function Backtest() {
                 })()}
                 <Card elevated style={{ padding: spacing.lg }}>
                   <div style={{ ...typography.label, color: colors.text.muted }}>Win rate</div>
-                  <div style={{ fontSize: 22, fontWeight: 700, color: s.win_rate >= 50 ? colors.profit : colors.loss }}>
+                  <div style={{ fontSize: 22, fontWeight: 700, color: colors.text.primary }}>
                     {s.win_rate.toFixed(1)}%
                   </div>
                   <div style={{ fontSize: 11, color: colors.text.tertiary, marginTop: 3 }}>{s.wins}W / {s.losses}L</div>
@@ -5462,7 +5460,7 @@ export default function Backtest() {
                 <Card elevated style={{ padding: spacing.lg }}>
                   <div style={{ ...typography.label, color: colors.text.muted }}>Max DD (net)</div>
                   <div style={{ fontSize: 22, fontWeight: 700, ...typography.mono, color: colors.loss }}>
-                    ₹{Math.round(s.max_drawdown).toLocaleString("en-IN")}
+                    {s.max_drawdown == null ? "—" : `₹${Math.round(s.max_drawdown).toLocaleString("en-IN")}`}
                   </div>
                 </Card>
               </div>
@@ -5509,13 +5507,13 @@ export default function Backtest() {
                               {t.condition ? t.condition.replace("COND", "C") : ""}
                             </td>
                           )}
-                          <td style={{ padding: "8px", ...typography.mono, fontSize: 11, color: colors.text.tertiary, whiteSpace: "nowrap" }}>{fmtTs(t.entry_ts)}</td>
+                          <td style={{ padding: "8px", ...typography.mono, fontSize: 11, color: colors.text.tertiary, whiteSpace: "nowrap" }}>{fmtStamp(t.entry_ts)}</td>
                           <td style={{ padding: "8px", ...typography.mono, textAlign: "right" }}>{t.entry_price?.toFixed(2)}</td>
                           <td style={{ padding: "8px", ...typography.mono, textAlign: "right", color: colors.loss }}>{t.sl?.toFixed(2)}</td>
                           {!resultIsHedge && (
                             <td style={{ padding: "8px", ...typography.mono, textAlign: "right", color: colors.profit }}>{t.tp?.toFixed(2)}</td>
                           )}
-                          <td style={{ padding: "8px", ...typography.mono, fontSize: 11, color: colors.text.tertiary, whiteSpace: "nowrap" }}>{fmtTs(t.exit_ts)}</td>
+                          <td style={{ padding: "8px", ...typography.mono, fontSize: 11, color: colors.text.tertiary, whiteSpace: "nowrap" }}>{fmtUntil(t.entry_ts, t.exit_ts)}</td>
                           <td style={{ padding: "8px", ...typography.mono, textAlign: "right" }}>{t.exit_price?.toFixed(2)}</td>
                           {/* ── LOT_COMP_EQ_20260924 ── lots traded on THIS row (qty ÷ lot size;
                               raw qty with a q suffix when the lot size is unknown) */}
@@ -5528,28 +5526,12 @@ export default function Backtest() {
                             })()}
                           </td>
                           <td style={{ padding: "8px" }}>
-                            {/* ── IC_V2 ── neutral exits are not losses. NEXT_OPEN(_MTC)
-                                is V2's NORMAL close, MTC_COST is a scratch, EOR is
-                                range-end. The old two-way test sent all of them to
-                                lossBg, so a PROFITABLE condor run rendered entirely
-                                red — a real misread risk when scanning the table. */}
-                            {(() => {
-                              const R = t.exit_reason;
-                              const good = R === "TP" || R === "SIG_TP";
-                              const neutral = R === "EOD" || R === "EOD_MTC" || R === "EOR"
-                                || R === "NEXT_OPEN" || R === "NEXT_OPEN_MTC" || R === "MTC_COST" || R === "HEDGE_FLAT";   // ── IC2_HEDGE_FLAT_20261117 ──
-                              return (
-                                <span style={{ padding: "2px 6px", borderRadius: 4, fontSize: 11, fontWeight: 600,
-                                  background: good ? colors.successBg : neutral ? colors.warningBg : colors.lossBg,
-                                  color: good ? colors.success : neutral ? colors.warning : colors.loss }}>
-                                  {R}
-                                </span>
-                              );
-                            })()}
+                            {/* ── UI_ONE_LOOK_20261225 ── (finding 30) green and red are for money: a stop can win and a target exit can lose */}
+                            <span style={reasonChip}>{t.exit_reason}</span>
                           </td>
-                          <td style={{ padding: "8px", ...typography.mono, textAlign: "right", ...pnlStyle(t.pnl) }}>{Math.round(t.pnl).toLocaleString("en-IN")}</td>
-                          <td style={{ padding: "8px", ...typography.mono, textAlign: "right", color: colors.loss }}>−{Math.round(t.charges).toLocaleString("en-IN")}</td>
-                          <td style={{ padding: "8px", ...typography.mono, textAlign: "right", fontWeight: 700, ...pnlStyle(t.net_pnl) }}>{Math.round(netOf(t)).toLocaleString("en-IN")}</td>
+                          <td style={{ padding: "8px", ...typography.mono, textAlign: "right", ...pnlStyle(t.pnl) }}>{fmtPrice(t.pnl, 0)}</td>
+                          <td style={{ padding: "8px", ...typography.mono, textAlign: "right", color: colors.text.muted }}>{fmtPrice(-Math.abs(safeNum(t.charges)), 0)}</td>
+                          <td style={{ padding: "8px", ...typography.mono, textAlign: "right", fontWeight: 700, ...pnlStyle(netOf(t)) }}>{fmtPrice(netOf(t), 0)}</td>
                           <td style={{ padding: "8px", textAlign: "center" }}>{t.ambiguous_fill ? "⚠️" : ""}</td>
                         </tr>
                       ))}
@@ -5587,7 +5569,7 @@ export default function Backtest() {
                 <span style={{ fontSize: 14, fontWeight: 600 }}>Equity Curve</span>
                 {metrics && (
                   <span style={{ fontSize: 12, ...pnlStyle(metrics.totalPnL), fontWeight: 700 }}>
-                    End: {metrics.totalPnL >= 0 ? "+" : ""}{fmtInr(metrics.totalPnL)}
+                    End: {fmtMoney(metrics.totalPnL)}
                   </span>
                 )}
               </div>
@@ -5624,15 +5606,15 @@ export default function Backtest() {
                         <tr key={s.name}>
                           <td style={{ padding: "7px 8px", fontWeight: 700 }}>{s.name}</td>
                           <td style={{ padding: "7px 8px", textAlign: "right" }}>{s.days}</td>
-                          <td style={{ padding: "7px 8px", textAlign: "right", color: s.dayWinRate >= 50 ? colors.profit : colors.loss }}>{s.dayWinRate.toFixed(1)}%</td>
-                          <td style={{ padding: "7px 8px", textAlign: "right", fontWeight: 700, color: s.net >= 0 ? colors.profit : colors.loss }}>{fmtInr(s.net)}</td>
-                          <td style={{ padding: "7px 8px", textAlign: "right", color: s.avgDay >= 0 ? colors.profit : colors.loss }}>{fmtInr(s.avgDay)}</td>
-                          <td style={{ padding: "7px 8px", textAlign: "right", color: colors.profit }}>{fmtInr(s.avgWinDay)}</td>
-                          <td style={{ padding: "7px 8px", textAlign: "right", color: colors.loss }}>{fmtInr(s.avgLossDay)}</td>
+                          <td style={{ padding: "7px 8px", textAlign: "right" }}>{s.dayWinRate.toFixed(1)}%</td>
+                          <td style={{ padding: "7px 8px", textAlign: "right", fontWeight: 700, color: s.net >= 0 ? colors.profit : colors.loss }}>{fmtMoney(s.net)}</td>
+                          <td style={{ padding: "7px 8px", textAlign: "right", color: s.avgDay >= 0 ? colors.profit : colors.loss }}>{fmtMoney(s.avgDay)}</td>
+                          <td style={{ padding: "7px 8px", textAlign: "right", color: colors.profit }}>{fmtMoney(s.avgWinDay)}</td>
+                          <td style={{ padding: "7px 8px", textAlign: "right", color: colors.loss }}>{fmtMoney(s.avgLossDay)}</td>
                           <td style={{ padding: "7px 8px", textAlign: "right" }}>{s.mtmSlDays} ({s.days ? Math.round((100 * s.mtmSlDays) / s.days) : 0}%)</td>
                           <td style={{ padding: "7px 8px", textAlign: "right" }}>{s.ivSlDays} ({s.days ? Math.round((100 * s.ivSlDays) / s.days) : 0}%)</td>
-                          <td style={{ padding: "7px 8px", textAlign: "right", color: colors.profit }}>{fmtInr(s.bestDay)}</td>
-                          <td style={{ padding: "7px 8px", textAlign: "right", color: colors.loss }}>{fmtInr(s.worstDay)}</td>
+                          <td style={{ padding: "7px 8px", textAlign: "right", color: colors.profit }}>{fmtMoney(s.bestDay)}</td>
+                          <td style={{ padding: "7px 8px", textAlign: "right", color: colors.loss }}>{fmtMoney(s.worstDay)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -5661,7 +5643,7 @@ export default function Backtest() {
                     good={metrics.profitFactor >= 1.5} bad={metrics.profitFactor < 1}
                     sub="gross profit ÷ gross loss" />
                   <KpiTile label="Expectancy / trade"
-                    value={`${metrics.expectancy >= 0 ? "+" : ""}${fmtInr(metrics.expectancy)}`}
+                    value={fmtMoney(metrics.expectancy)}
                     good={metrics.expectancy > 0} bad={metrics.expectancy < 0}
                     sub="avg net P&L per trade" />
                   <KpiTile label="Return ÷ Max DD"
@@ -5676,9 +5658,9 @@ export default function Backtest() {
                     sub="longest consecutive wins" />
                   <KpiTile label="Max loss streak" value={`${metrics.bestLossStreak}`} bad={metrics.bestLossStreak >= 4}
                     sub="longest consecutive losses" />
-                  <KpiTile label="Largest win" value={`+${fmtInr(metrics.largestWin)}`} good
+                  <KpiTile label="Largest win" value={fmtMoney(metrics.largestWin)} good
                     sub="best single trade (net)" />
-                  <KpiTile label="Largest loss" value={`-${fmtInr(Math.abs(metrics.largestLoss))}`} bad
+                  <KpiTile label="Largest loss" value={fmtMoney(-Math.abs(metrics.largestLoss))} bad
                     sub="worst single trade (net)" />
                 </div>
                 <Card elevated style={{ padding: spacing.lg, marginBottom: spacing.lg }}>
@@ -5709,9 +5691,9 @@ export default function Backtest() {
                 </div>
                 {metrics && (
                   <div style={{ marginTop: spacing.md, display: "flex", gap: spacing.lg, flexWrap: "wrap", fontSize: 13 }}>
-                    <span>Net P&L in window: <b style={{ ...pnlStyle(metrics.totalPnL) }}>{metrics.totalPnL >= 0 ? "+" : ""}{fmtInr(metrics.totalPnL)}</b></span>
+                    <span>Net P&L in window: <b style={{ ...pnlStyle(metrics.totalPnL) }}>{fmtMoney(metrics.totalPnL)}</b></span>
                     <span>Win rate: <b>{metrics.winRate.toFixed(1)}%</b></span>
-                    <span>Expectancy: <b>{metrics.expectancy >= 0 ? "+" : ""}{fmtInr(metrics.expectancy)}</b>/trade</span>
+                    <span>Expectancy: <b>{fmtMoney(metrics.expectancy)}</b>/trade</span>
                   </div>
                 )}
               </Card>
@@ -5742,26 +5724,12 @@ export default function Backtest() {
                       return (
                         <tr key={i} style={{ borderTop: `1px solid ${colors.border.dark}` }}>
                           <td style={{ padding: "9px 10px", fontWeight: 600 }}>
-                            {/* ── IC_V2 ── same neutral-exit palette as the Summary
-                                table badge; keep the two in sync. */}
-                            {(() => {
-                              const R = r.reason;
-                              const good = R === "TP" || R === "SIG_TP";
-                              const neutral = R === "EOD" || R === "EOD_MTC" || R === "EOR"
-                                || R === "NEXT_OPEN" || R === "NEXT_OPEN_MTC" || R === "MTC_COST" || R === "HEDGE_FLAT";   // ── IC2_HEDGE_FLAT_20261117 ──
-                              return (
-                                <span style={{ padding: "2px 8px", borderRadius: 4, fontSize: 11, fontWeight: 700,
-                                  background: good ? colors.successBg : neutral ? colors.warningBg : colors.lossBg,
-                                  color: good ? colors.success : neutral ? colors.warning : colors.loss }}>
-                                  {R}
-                                </span>
-                              );
-                            })()}
+                            <span style={reasonChip}>{r.reason}</span>
                           </td>
                           <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono }}>{r.trades}</td>
-                          <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono, color: wr >= 50 ? colors.profit : colors.loss }}>{wr.toFixed(0)}%</td>
-                          <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono, ...pnlStyle(r.pnl) }}>{r.pnl >= 0 ? "+" : ""}{fmtInr(r.pnl)}</td>
-                          <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono, ...pnlStyle(r.pnl / (r.trades || 1)) }}>{fmtInr(r.pnl / (r.trades || 1))}</td>
+                          <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono }}>{wr.toFixed(0)}%</td>
+                          <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono, ...pnlStyle(r.pnl) }}>{fmtMoney(r.pnl)}</td>
+                          <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono, ...pnlStyle(r.pnl / (r.trades || 1)) }}>{fmtMoney(r.pnl / (r.trades || 1))}</td>
                         </tr>
                       );
                     })}
@@ -5793,16 +5761,12 @@ export default function Backtest() {
                       return (
                         <tr key={i} style={{ borderTop: `1px solid ${colors.border.dark}` }}>
                           <td style={{ padding: "9px 10px", fontWeight: 600 }}>
-                            <span style={{ padding: "2px 8px", borderRadius: 4, fontSize: 11, fontWeight: 700,
-                              background: r.pnl >= 0 ? colors.successBg : colors.lossBg,
-                              color: r.pnl >= 0 ? colors.success : colors.loss }}>
-                              {r.reason}
-                            </span>
+                            <span style={reasonChip}>{r.reason}</span>
                           </td>
                           <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono }}>{r.trades}</td>
-                          <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono, color: wr >= 50 ? colors.profit : colors.loss }}>{wr.toFixed(0)}%</td>
-                          <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono, ...pnlStyle(r.pnl) }}>{r.pnl >= 0 ? "+" : ""}{fmtInr(r.pnl)}</td>
-                          <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono, ...pnlStyle(r.pnl / (r.trades || 1)) }}>{fmtInr(r.pnl / (r.trades || 1))}</td>
+                          <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono }}>{wr.toFixed(0)}%</td>
+                          <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono, ...pnlStyle(r.pnl) }}>{fmtMoney(r.pnl)}</td>
+                          <td style={{ padding: "9px 10px", textAlign: "right", ...typography.mono, ...pnlStyle(r.pnl / (r.trades || 1)) }}>{fmtMoney(r.pnl / (r.trades || 1))}</td>
                         </tr>
                       );
                     })}
@@ -5824,7 +5788,8 @@ export default function Backtest() {
   );
 }
 
-export function fmtTs(epoch) {
+/** for the CSV files only; the page writes days with fmtStamp */
+function fmtTs(epoch) {
   if (!epoch) return "—";
   const d = new Date(epoch * 1000);
   return d.toLocaleString("en-IN", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });

@@ -34,6 +34,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 import store
+import strategies
 
 STALE_S = 180          # an event older than this when read makes no sound
 MAX_ROWS = 200         # events read per ask; the next ask goes on from the last one read
@@ -149,7 +150,7 @@ def feed(after: Any, t: Any, now: float) -> Dict[str, Any]:
         snd = classify(r["kind"], r["strategy_id"], r["severity"], data)
         if snd:
             out.append({"id": f"e{r['id']}", "sound": snd, "ts": r["ts"], "key": r["device_key"],
-                        "machine": labels.get(r["device_key"], r["device_key"]), "text": _text(r["summary"])})
+                        "machine": labels.get(r["device_key"], r["device_key"]), "text": strategies.say(_text(r["summary"]))})   # ── UI_FLEET_20261225 ── (TD-358) shown in the ♪ panel
     nxt = rows[-1]["id"] if len(rows) >= MAX_ROWS else last
     try:
         with store.conn() as c:

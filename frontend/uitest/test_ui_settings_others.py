@@ -108,13 +108,9 @@ def open_app(browser, path="#/settings", mobile=False, keep_storage=None):
 
 
 def rail_ids(pg, inside=False):
-    sel = "[data-testid=settings-others-list] button" if inside else "button"
-    out = []
-    for t in pg.locator(sel).all_inner_texts():
-        for line in t.splitlines():
-            if "·" in line and line.split("·")[0].strip().isupper():
-                out.append(line.split("·")[0].strip())
-    return out
+    # ── UI_ONE_LOOK_20261225 ── (TD-360, finding 22) the row says the name and the mode; its strategy stands in data-strategy (was read from "ID · MODE")
+    sel = ("[data-testid=settings-others-list] " if inside else "") + "[data-strategy]"
+    return [s for s in pg.locator(sel).evaluate_all("(els) => els.map(e => e.dataset.strategy)") if s != "APP"]
 
 
 with sync_playwright() as p:
@@ -135,9 +131,9 @@ with sync_playwright() as p:
     shown = [i for i in rail_ids(pg) if i not in rail_ids(pg, inside=True)]
     check("TC-SETO-0002", not (set(shown) & NINE) and "IC_V2" in shown,
           f"rail shows only active strategies above Others ({shown})")
-    head = pg.locator("h2, [style*='font-size: 18']").all_inner_texts()
+    head = pg.locator("[data-strategy][aria-current=true]").evaluate_all("(els) => els.map(e => e.dataset.strategy)")
     check("TC-SETO-0003", pg.locator("[data-testid=settings-others-list]").get_attribute("data-open") == "false"
-          and not any("Scalp V1" in h for h in head),
+          and len(head) == 1 and head[0] not in NINE,
           "default selection is the first active strategy, not a switched-off one (group stays closed)")
     oth.click()
     ok = wait_for(lambda: lst.get_attribute("data-open") == "true")
@@ -168,14 +164,14 @@ with sync_playwright() as p:
 
     # saving a strategy OFF moves it into Others right after Save
     ctx, pg = open_app(browser)
-    pg.get_by_role("button", name="TSG V1").first.click()
+    pg.get_by_role("button", name="Time Strangle").first.click()
     time.sleep(0.8)
-    pg.get_by_role("button", name="⏸ Off", exact=True).first.click()
+    pg.get_by_role("button", name="OFF", exact=True).first.click()
     pg.get_by_role("button", name="Save", exact=True).first.click()
     moved = wait_for(lambda: "TSG_V1" in rail_ids(pg, inside=True)
                      and "10 switched off" in pg.locator("[data-testid=settings-others]").inner_text().lower(), 15)
     check("TC-SETO-0007", moved and pg.locator("[data-testid=settings-others-list]").get_attribute("data-open") == "true",
-          "TSG V1 saved as Off → moves into Others (10) at once; group open because it is selected")
+          "Time Strangle saved as Off → moves into Others (10) at once; group open because it is selected")
     errs += pg._errors
     ctx.close()
     OFF.discard("TSG_V1")

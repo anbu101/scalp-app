@@ -23,13 +23,16 @@ import { useMarketData } from "../context/MarketDataContext";
 import StrategyHost, { META } from "../components/StrategyHost";
 import { TodayRowsContext } from "../components/replay/ReplayHost";   // ── CHART_SAME_MTM_20261117 ──
 import TodayStrip from "../components/fleet/TodayStrip";
+import { panelChoice } from "../components/panel/choice";   // ── UI_ONE_LOOK_20261225 ──
 import { useBrokerCheck, BrokerBadge, BrokerIssues } from "../components/fleet/SystemChecks";
 import StopTrading from "../components/StopTrading";   // ── ACCOUNT_GUARD_20261224 ── (TD-339)
+import OffNotices, { CarState } from "../components/OffNotices";   // ── UI_SAY_IT_20261225 ── (TD-356)
+import { fmtTime } from "../components/kit/format";   // ── UI_SAY_IT_20261225 ──
 import { useFleetToday } from "../components/fleet/useFleetToday";
 import { useStrategyVisibility } from "../hooks/useStrategyVisibility";
 import { nowMinIst } from "../components/fleet/fleetFormat";
 import { stratName } from "../strategies/displayNames";
-import { MARKET_START_MIN, CAS_START_MIN, FNO_END_MIN } from "../marketSession";
+import { MARKET_START_MIN, CAS_START_MIN, FNO_END_MIN, isHoliday } from "../marketSession";
 import { C, T, SP, RADIUS, inSession } from "../components/calm/calm";
 import CalmHero from "../components/calm/CalmHero";
 import { StrategyCard, IdleCard } from "../components/calm/StrategyCard";
@@ -46,6 +49,7 @@ const MON_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep"
 function sessionText(nowMin) {
   const dow = new Date().getDay();
   if (dow === 0 || dow === 6) return "Weekend";
+  if (isHoliday()) return "market holiday";   // ── UI_SAY_IT_20261225 ──
   if (nowMin < MARKET_START_MIN) { const m = MARKET_START_MIN - nowMin; return `market opens in ${m >= 60 ? `${Math.floor(m / 60)}h ` : ""}${m % 60}m`; }
   if (nowMin < CAS_START_MIN) { const m = FNO_END_MIN - nowMin; return `closes in ${Math.floor(m / 60)}h ${m % 60}m`; }
   if (nowMin < FNO_END_MIN) return "closing auction";
@@ -165,18 +169,20 @@ export default function CalmDashboard() {
   // which sit right after "closes in …"
   const dateLine = (periodLinks = null) => (
     <div data-testid="calm-dateline" style={{ display: "flex", alignItems: "center", gap: car ? `${SP.xs}px ${SP.sm}px` : SP.sm, flexWrap: "wrap", ...T.meta, fontSize: car ? 12 : 13, color: C.muted, paddingRight: isMobile ? SP.xxl + SP.sm : 0 }}>
-      <span>{car ? "" : `${dateStr} · `}{clockNow()} · {sessionText(nowMin)}</span>
+      <span>{car ? "" : `${dateStr} · `}{clockNow()} · {car ? <CarState>{sessionText(nowMin)}</CarState> : sessionText(nowMin)}</span>
       {isMobile && !car && <StopTrading isAdminUi={isAdminUi} short />}   {/* ── ACCOUNT_GUARD_20261224 ── (TD-339) phone: on the first line, so nothing below moves */}
       {!car && periodLinks}
       <BrokerBadge {...broker} />
       <span title={error ? String(error) : "fleet feed"} style={{ color: feedStale || trouble ? C.down : C.muted }}>
-        {!loaded ? "· loading" : feedStale ? (error ? "· feed error, showing last good data" : `· feed stale ${feedAge}s`) : trouble && `· ${trouble}`}
+        {!loaded ? "· loading" : feedStale ? (!data ? "" : error ? `· not updated since ${fmtTime(ts)}` : `· feed stale ${feedAge}s`) : trouble && `· ${trouble}`}
       </span>
       {!isMobile && !car && <StopTrading isAdminUi={isAdminUi} />}   {/* ── ACCOUNT_GUARD_20261224 ── (TD-339) */}
       {car && periodLinks}   {/* ── CAR_SCREEN_20261223 ── time and broker share the first line */}
     </div>
   );
 
+  // ── UI_SAY_IT_20261225 ── (TD-356) trading paused, a broker signed out: one line each, on the phone below the date line (the bell keeps its corner)
+  const notices = <OffNotices readyPanel fleet={data} compact={isMobile} />;   // draws nothing in the car: CarState above says it
   const grid = isMobile ? { display: "flex", flexDirection: "column", gap: SP.md - 2 }
     : { display: "grid", gridTemplateColumns: `repeat(auto-fill, minmax(max(300px, calc((100% - ${SP.lg * 3}px) / 4)), 1fr))`, gap: SP.lg,   /* WIDE_SCREEN_20261117: at most 4 columns, so wide screens get wider cards, not an empty column */ gridAutoFlow: "dense",
         alignItems: open ? "start" : "stretch" };   // an open card is tall: its row neighbours keep their own height
@@ -189,22 +195,18 @@ export default function CalmDashboard() {
 
         {/* ── INDEX_PATH_20261117 ── the NIFTY / BANKNIFTY badges are now chips above the MTM chart */}
 
-        {error && !data && (
-          <div role="alert" style={{ padding: SP.lg, borderRadius: RADIUS.inner, border: `1px solid ${C.down}`, color: C.down }}>
-            Fleet feed unavailable ({String(error)}). The backend may still be starting; Settings → App Settings → Dashboard layout switches to Classic or Legacy.
-          </div>
-        )}
+        {!isMobile && notices}   {/* ── UI_SAY_IT_20261225 ── was here: a red box with the technical message, above "₹0, no trades yet today" */}
 
         <BrokerIssues {...broker} isAdminUi={isAdminUi} meta={META} compact={isMobile} />
 
-        <CalmHero totals={data?.totals} paths={data?.paths} nowMin={nowMin} armed={idle.length} carried={carried} compact={isMobile} car={car} dateLine={dateLine} market={market}
+        <CalmHero wait={data ? null : error ? "error" : "loading"} totals={data?.totals} paths={data?.paths} nowMin={nowMin} armed={idle.length} carried={carried} compact={isMobile} car={car} dateLine={isMobile ? (links) => <>{dateLine(links)}{notices}</> : dateLine} market={market}
           aside={<ReadyPanel nowMin={nowMin} armed={fleet} isAdminUi={isAdminUi} compact={isMobile} />} />   {/* ── READY_PANEL_20261118 ── */}
 
         <section aria-label="Strategies today" data-testid="calm-strategies">
           <div style={{ display: "flex", alignItems: "baseline", gap: SP.md, flexWrap: "wrap", marginBottom: car ? SP.sm : SP.lg }}>
             <h2 style={{ margin: 0, ...(isMobile ? { ...T.title, fontSize: 17 } : T.h2) }}>Strategies</h2>
             <span data-testid="calm-count" style={{ ...T.body, fontSize: 13, color: C.muted }}>
-              {data ? `${active} of ${fleet} traded today${nOpen ? ` · ${nOpen} in a trade` : ""}` : "loading…"}
+              {data ? `${active} of ${fleet} traded today${nOpen ? ` · ${nOpen} in a trade` : ""}` : error ? "" : "loading…"}
             </span>
             {both && (
               <div role="group" aria-label="Book" style={{ marginLeft: "auto", display: "flex", gap: SP.xs }}>
@@ -236,7 +238,7 @@ export default function CalmDashboard() {
         </section>
 
         <section ref={hostRef} aria-label="Focused strategy" data-testid="calm-focus" style={{ scrollMarginTop: 12, minWidth: 0, overflowX: isMobile ? "auto" : undefined }}>
-          {shownFocus && (
+          {shownFocus && panelChoice() === "old" && (   /* ── UI_ONE_LOOK_20261225 ── the one panel has its own head, and today's line names the strategy */
             <div style={{ display: "flex", alignItems: "center", gap: SP.sm, marginBottom: SP.md }}>
               <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 5, background: META[shownFocus]?.accent || C.line }} />
               <h2 style={{ margin: 0, ...T.title }}>{stratName(shownFocus, isAdminUi, META[shownFocus]?.name)}</h2>
@@ -245,7 +247,7 @@ export default function CalmDashboard() {
           )}
           <TodayStrip rows={rows.filter((r) => r.id === shownFocus)} name={stratName(shownFocus, isAdminUi, META[shownFocus]?.name)} compact={isMobile} />
           <TodayRowsContext.Provider value={rows}>   {/* ── CHART_SAME_MTM_20261117 ── */}
-            <StrategyHost ltpMap={ltpMap} focus={shownFocus} onFocus={pick} rail={false} recent="collapsed" meter={false} />
+            <StrategyHost ltpMap={ltpMap} focus={shownFocus} onFocus={pick} rail={false} recent="collapsed" rows={data?.strategies ?? null} meter={false} />
           </TodayRowsContext.Provider>
         </section>
 

@@ -17,6 +17,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { colors, spacing, pnlStyle } from "../../tokens";
 import { stratName } from "../displayNames";                      // ── UI_MASK ──
+import { useEntitlements } from "../../hooks/useEntitlements";
+import StandardPanel from "../StandardPanel";
 
 const ACCENT = "#f59e0b";
 const BREAK_LEVEL = 180;
@@ -33,7 +35,13 @@ function fmtInr(v) {
 }
 function fmt2(v) { return v == null || isNaN(v) ? "—" : Number(v).toFixed(2); }
 
-export default function BRKPanel({ strategyId = "BRK_V1", ltpMap = {} }) {
+// ── UI_SAY_IT_20261225 ── (TD-356) what follows names the rules: only the admin's licence sees it, everybody else StandardPanel
+export default function BRKPanel(props) {
+  const { isAdminUi } = useEntitlements();
+  return isAdminUi ? <AdminPanel {...props} /> : <StandardPanel strategyId="BRK_V1" url="/api/brk/state" closeUrl="/api/brk/square_off" ltpMap={props.ltpMap} />;
+}
+
+function AdminPanel({ strategyId = "BRK_V1", ltpMap = {} }) {
   const [st, setSt] = useState(null);
   const [armed, setArmed] = useState(false);
   const armTimer = useRef(null);

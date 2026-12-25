@@ -260,7 +260,7 @@ if an.exists():
     a = an.read_text(encoding="utf-8")
     p = (repo / "frontend" / "src" / "components" / "analytics" / "TrustPanel.jsx").read_text(encoding="utf-8")
     check("TC-TRUST-0094", "the Trust tab is listed and drawn only once an admin licence is confirmed",
-          '...(entLoaded && isAdminUi ? [["trust", "🔎 Trust"]] : [])' in a
+          '...(entLoaded && isAdminUi ? [["trust", "Trust", true]] : [])' in a   # ── UI_TRADES_20261225 ── the label lost its emoji
           and 'activeTab === "trust" && entLoaded && isAdminUi && <TrustPanel />' in a)
     check("TC-TRUST-0094", "the panel hides itself when the server refuses",
           "e.status === 403 || e.status === 404" in p and "if (data === false) return null;" in p)

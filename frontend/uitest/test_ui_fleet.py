@@ -135,18 +135,30 @@ with sync_playwright() as p:
           badge(pg)[0] == "4", badge(pg))
 
     pg.locator("button[title=Notifications]").click()
-    panel_txt = wait_for(lambda: "NOT CONFIRMED" in pg.inner_text("body") and pg.inner_text("body"), 5) or ""
-    check("U6: opening the bell lists the alerts in full (stuck exit, buy-back skipped, GTT gone)",
-          all(s in panel_txt for s in ("NOT CONFIRMED", "buy-back skipped", "SL GTT is GONE")),
-          [s for s in ("NOT CONFIRMED", "buy-back skipped", "SL GTT is GONE") if s not in panel_txt])
+    # ── UI_SAY_IT_20261225 ── (TD-356) this is a standard licence: plain words with the code names, not the strategies' raw texts
+    # (event_bus/alert_words.py)
+    SAID = ("Tigris: close not confirmed", "Timberwolf: already closed at Zerodha", "Icarus: keep the app running", "Bobbin: something needs a look")
+    panel_txt = wait_for(lambda: SAID[0] in pg.inner_text("body") and pg.inner_text("body"), 5) or ""
+    check("U6: opening the bell lists every alert in plain words (stuck exit, buy-back skipped, GTT gone, an unknown error)",
+          all(s in panel_txt for s in SAID), [s for s in SAID if s not in panel_txt])
+    raw = [s for s in ("NOT CONFIRMED", "buy-back", "GTT is GONE", "TSG_V1", "TMA_V2", "IC_V2", "BB_V1", "SOME_ERR", "never hidden") if s in pg.inner_text("[data-testid=bell-panel]")]
+    check("U6: …without an id, a code or a raw text of a strategy", not raw, raw)
     check("U6: …errors are marked with the red ✕", "✕" in panel_txt)
     check("U7: opening the bell marks them read: the badge is gone", wait_for(lambda: badge(pg)[0] is None, 5))
     check("U8: no page errors while alerts arrived", not pg._errors, pg._errors[:3])
-    ctx.close()
 
-    ctx, pg = open_page(browser)
+    # ── UI_SAY_IT_20261225 ── (TD-356) today's alerts stay in the bell after a reload (TC-UIAL-0101 … 0118), read ones stay read
+    pg.reload(wait_until="domcontentloaded")
+    wait_for(lambda: pg.locator("button[title=Notifications]").count() > 0, 20)
     time.sleep(4)
     check("U9: a reload does not replay old alerts as new (no badge)", badge(pg)[0] is None, badge(pg))
+    ctx.close()
+    ctx, pg = open_page(browser)
+    time.sleep(4)
+    check("U9: another browser finds them unread in its bell, and nothing pops up",
+          badge(pg)[0] == "4" and pg.locator("[data-testid=pop-up]").count() == 0, badge(pg))
+    pg.locator("button[title=Notifications]").click()
+    pg.locator("button[title=Notifications]").click()
     EV.record_alert("IC_EXIT_FAIL", "IC_V2: exit NOT CONFIRMED", severity="error", strategy_id="IC_V2", mode="live")
     check("U9: …and a new alert after the reload still arrives", wait_for(lambda: badge(pg)[0] == "1", 10), badge(pg))
     pg.locator("button[title=Notifications]").click()

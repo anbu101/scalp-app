@@ -1,12 +1,12 @@
 from fastapi import APIRouter
 from typing import List, Dict, Any
+from app.api.standard_view import trades_for_licence
 from app.db.sqlite import get_conn
 from app.event_bus.audit_logger import write_audit_log
 
 router = APIRouter(tags=["paper-trades"])
 
 
-@router.get("/paper_trades")
 def get_paper_trades():
     """
     📄 Paper Trades – UI API
@@ -227,6 +227,8 @@ def _load_tma_paper(conn, table="tma_trades", strategy_name="TMA_V1"):
         is_sell = (row.get("direction") in ("SELL", "SHORT"))
         trade = {
             "paper_trade_id": f"{table}:{row.get('id')}",
+            # ── UI_SAY_IT_20261225 ── (TD-356) the spread both legs belong to: the page counts whole trades, not legs
+            "group_id":       row.get("group_id"),
             "strategy_name":  strategy_name,
             "trade_mode":     "PAPER",
             "symbol":         row.get("tradingsymbol"),
@@ -500,3 +502,7 @@ def _load_scalpv5_paper(conn):
             closed_v5.append(trade)
 
     return open_v5, closed_v5
+
+
+# ── UI_SAY_IT_20261225 ── (TD-356) the page's answer: a licence that is not the admin's gets no stop, no target and no reason of a rule
+router.get("/paper_trades")(trades_for_licence(get_paper_trades))

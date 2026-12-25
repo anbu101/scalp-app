@@ -131,17 +131,35 @@ export function Answer({ r, now }) {
   } else if (k === "logs") {
     body = <LogLines d={d} />;
   } else if (k === "health") {
-    body = (
+    const kv = (
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(120px, max-content) minmax(0, 1fr)", gap: "3px 14px", fontSize: 12 }}>
+        {(d.kv || []).map(([kk, v]) => (
+          <div key={kk} style={{ display: "contents" }}>
+            <b style={{ color: colors.text.primary }}>{kk}</b><span style={{ ...mono, overflowWrap: "anywhere" }}>{v}</span>
+          </div>
+        ))}
+      </div>
+    );
+    const errs = d.errors || [], points = d.points || [];
+    // ── UI_FLEET_20261225 ── (TD-358, finding 25) the website's list of green and red points, the raw data folded away; an older portal sends no points
+    body = points.length > 0 ? (
       <>
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(120px, max-content) minmax(0, 1fr)", gap: "3px 14px", fontSize: 12 }}>
-          {(d.kv || []).map(([kk, v]) => (
-            <div key={kk} style={{ display: "contents" }}>
-              <b style={{ color: colors.text.primary }}>{kk}</b><span style={{ ...mono, overflowWrap: "anywhere" }}>{v}</span>
-            </div>
+        <ul style={{ listStyle: "none", margin: "2px 0 8px", padding: 0, display: "grid", gap: 7 }} data-testid="sup-points">
+          {points.map(([fine, t], i) => (
+            <li key={i} style={{ display: "flex", gap: 10, fontSize: 14, lineHeight: "20px", color: fine ? colors.text.secondary : colors.text.primary }}>
+              <b style={{ flex: "none", width: 14, textAlign: "center", color: fine ? colors.success : colors.danger }}>{fine ? "✓" : "✗"}</b>
+              <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{t}</span>
+            </li>
           ))}
-        </div>
-        {(d.errors || []).length > 0 && (
-          <><div style={{ ...small, marginTop: 8 }}>last error lines</div><pre style={logPre}>{d.errors.join("\n")}</pre></>
+        </ul>
+        {errs.length > 0 && <details><summary style={summ}>The error lines ({errs.length})</summary><pre style={logPre}>{errs.join("\n")}</pre></details>}
+        <details><summary style={summ}>Everything the machine sent</summary>{kv}</details>
+      </>
+    ) : (
+      <>
+        {kv}
+        {errs.length > 0 && (
+          <><div style={{ ...small, marginTop: 8 }}>last error lines</div><pre style={logPre}>{errs.join("\n")}</pre></>
         )}
       </>
     );
@@ -201,7 +219,7 @@ function CodePrompt({ p, onClose }) {
   return (
     <div role="dialog" aria-modal="true" aria-label={p.title} data-testid="sup-code"
       onKeyDown={(e) => { if (e.key === "Escape" && !busy) onClose(); }}
-      style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center",
+      style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center",
         justifyContent: "center", padding: spacing.md }}>
       <form onSubmit={submit} style={{ ...box, maxWidth: 460, width: "100%", display: "grid", gap: spacing.sm,
         boxShadow: "0 12px 40px rgba(0,0,0,.45)" }}>

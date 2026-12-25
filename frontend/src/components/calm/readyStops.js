@@ -6,14 +6,15 @@
 // counts as a stop that is missing. No imports: frontend/scripts/test_ready_stops.mjs runs it in node.
 //   takenDown  the clock is past 09:14 (the stops are taken down for the 09:16 exit)
 //   zOk        the Zerodha session is live (the Kite GTT list can be read)
-export function stopsSummary(stops, { takenDown = false, zOk = false } = {}) {
+//   plain      ── UI_SAY_IT_20261225 ── (TD-356) not the admin: which leg needs no stop and when the strategy exits are rules
+export function stopsSummary(stops, { takenDown = false, zOk = false, plain = false } = {}) {
   const list = (stops || []).filter((c) => c && c.legs);
   if (!list.length) return null;
-  if (takenDown) return ["idle", "taken down at 09:14 for the 09:16 exit"];
+  if (takenDown) return ["idle", plain ? "taken down before the open" : "taken down at 09:14 for the 09:16 exit"];
   const legs = list.reduce((n, c) => n + (c.legs || 0), 0);
   const noStop = list.reduce((n, c) => n + Math.min(c.no_stop || 0, c.legs || 0), 0);
   const need = legs - noStop;
-  const hedges = noStop ? ` · ${noStop} hedge${noStop === 1 ? "" : "s"} need${noStop === 1 ? "s" : ""} none` : "";
+  const hedges = noStop && !plain ? ` · ${noStop} hedge${noStop === 1 ? "" : "s"} need${noStop === 1 ? "s" : ""} none` : "";
   if (need === 0) return ["ok", `none needed${hedges}`];
   if (list.some((c) => c.armed == null)) return ["warn", zOk ? "Kite list not readable yet" : "log in to Zerodha to check"];
   const armed = list.reduce((n, c) => n + (c.armed || 0), 0);

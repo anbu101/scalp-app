@@ -294,7 +294,7 @@ app = FastAPI(title="Scalp App Backend")
 # --------------------------------------------------
 
 app.include_router(system_router)
-app.include_router(log_router)
+app.include_router(log_router, dependencies=[Depends(_require_admin_ui)])   # ── UI_SAY_IT_20261225 ── (TD-356) the whole engine log, rules included: only the admin's Debug panel reads it
 app.include_router(config_router)
 app.include_router(debug_router,    dependencies=[Depends(_require_admin_ui)])
 app.include_router(debug_ui_router, dependencies=[Depends(_require_admin_ui)])

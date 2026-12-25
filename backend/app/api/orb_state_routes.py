@@ -10,6 +10,7 @@
 from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter
+from app.api.standard_view import close_for_licence, for_licence   # ── UI_SAY_IT_20261225 ── (TD-356) rules stay out for a standard licence
 
 router = APIRouter(prefix="/api/orb_v1", tags=["ORB_V1"])
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -40,6 +41,7 @@ def _phase(mgr, day, now):
 
 
 @router.get("/state")
+@for_licence
 def orb_state():
     try:
         from app.engine.orb.orb_runtime import get_orb_manager, get_orb_engine
@@ -117,6 +119,7 @@ def orb_state():
 
 
 @router.post("/square_off")
+@close_for_licence
 def orb_square_off():
     try:
         from app.engine.orb.orb_runtime import get_orb_manager

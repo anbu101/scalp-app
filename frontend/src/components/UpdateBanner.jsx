@@ -21,7 +21,7 @@
 
 import { useEffect, useState, useRef } from "react";
 import { getSystemVersion, getVpsUpdate, installVpsUpdate } from "../api";
-import { colors } from "../tokens";
+import { alpha, colors } from "../tokens";
 import { FNO_END_MIN } from "../marketSession";   // ── MARKET_CLOCK_20261224 ──
 
 const FAST_RETRY_MS = 3000;
@@ -414,7 +414,7 @@ export default function UpdateBanner() {
     background: phase === "armed" && marketHours ? colors.warningBg : "rgba(59,130,246,0.12)",
     color: colors.text.primary,
     borderBottom:
-      "1px solid " + (phase === "armed" && marketHours ? colors.warning : colors.primary) + "55",
+      "1px solid " + alpha(phase === "armed" && marketHours ? colors.warning : colors.primary, 33),   // ── UI_SAY_IT_20261225 ── (TD-356, DEF-283) was: + "55", no colour
     padding: "8px 14px",
     display: "flex",
     alignItems: "center",

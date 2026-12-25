@@ -17,15 +17,16 @@
  *
  * Consumers use the useMarketData() hook:
  *   const { ltpMap, indices, positions, positionsLoading } = useMarketData();
- *   positions = { open:[{...,pnl}], closed:[...], totals:{realised,unrealised,total} }
+ *   positions = { open:[{...,pnl}], closed:[...], totals:{realised,unrealised,total}, known, partial }
+ *   known = false: today's positions cannot be read (yet), so show "—", never ₹0   ── UI_SAY_IT_20261225 ──
  */
 
 import { createContext, useContext, useEffect, useRef, useState, useMemo } from "react";
 import { getTodayPositions } from "../api";
 import { getApiBase } from "../api/base";
 import { livePnl as openLegPnl } from "./positionPnl";   // ── POS_BLEND_20261201 ──
+import { NOTHING_READ, nextPositions } from "./positionsRead";   // ── UI_SAY_IT_20261225 ──
 
-const safeNum = (v) => (typeof v === "number" && !isNaN(v) ? v : 0);
 const normalizeSymbol = (s) => (s || "").replace(/\s+/g, "").toUpperCase();
 
 const MarketDataContext = createContext(null);
@@ -36,7 +37,7 @@ export function useMarketData() {
     // Defensive default so a stray consumer never crashes the app.
     return {
       ltpMap: {}, indices: {},
-      positions: { open: [], closed: [], totals: { realised: 0, unrealised: 0, total: 0 } },
+      positions: { open: [], closed: [], totals: { realised: 0, unrealised: 0, total: 0 }, known: false, partial: false },
       positionsLoading: true,
     };
   }
@@ -47,7 +48,7 @@ export function MarketDataProvider({ children }) {
   const [ltpMap,  setLtpMap]  = useState({});
   const [indices, setIndices] = useState({});
 
-  const [positionsData, setPositionsData] = useState({ open: [], closed: [], realisedPnl: 0 });
+  const [positionsData, setPositionsData] = useState(NOTHING_READ);   // ── UI_SAY_IT_20261225 ──
   const [positionsLoading, setPositionsLoading] = useState(true);
   const posFirstLoad = useRef(true);
 
@@ -100,13 +101,11 @@ export function MarketDataProvider({ children }) {
     async function loadPositions() {
       if (posFirstLoad.current) setPositionsLoading(true);
       try {
-        const p      = await getTodayPositions();
-        const open   = p?.open   || [];
-        const closed = p?.closed || [];
-        const realisedPnl = closed.reduce((s, x) => s + safeNum(x.pnl), 0);
-        setPositionsData({ open, closed, realisedPnl });
+        const p = await getTodayPositions();
+        setPositionsData((prev) => nextPositions(prev, p, Date.now()));
       } catch {
-        // keep previous on error — display stays live via ltpMap
+        // the last good answer stays for a minute (live through ltpMap), then the P&L is a dash
+        setPositionsData((prev) => nextPositions(prev, null, Date.now()));
       } finally {
         if (posFirstLoad.current) {
           setPositionsLoading(false);
@@ -121,7 +120,7 @@ export function MarketDataProvider({ children }) {
 
   // ---- Derived positions with live P&L (re-runs every 500ms via ltpMap) ----
   const positions = useMemo(() => {
-    const { open, closed, realisedPnl } = positionsData;
+    const { open, closed, realisedPnl, known, partial } = positionsData;
     let unrealised = 0;
     const liveOpen = open.map((p) => {
       const sym = normalizeSymbol(p.tradingsymbol);
@@ -134,6 +133,7 @@ export function MarketDataProvider({ children }) {
       open: liveOpen,
       closed,
       totals: { realised: realisedPnl, unrealised, total: realisedPnl + unrealised },
+      known, partial,   // ── UI_SAY_IT_20261225 ──
     };
   }, [positionsData, ltpMap]);
 

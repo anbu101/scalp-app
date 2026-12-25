@@ -12,7 +12,9 @@
  * covering several paths writes the same value to each).
  */
 
-import { colors, spacing, typography } from "../tokens";
+import { colors, alpha } from "../tokens";   // ── UI_SAY_IT_20261225 ── (TD-356, DEF-283) alpha(): two hex digits after a theme variable are no colour, the browser drops them
+import { useIsMobile } from "../hooks/useIsMobile";
+import { fieldStyle } from "./settings/form";   // ── UI_ONE_LOOK_20261225 ── (TD-360, finding 22)
 
 export const paperKey = (path) => String(path).replace(/\./g, "/");
 
@@ -44,14 +46,14 @@ export function adminPaperRows(id, cfg) {
     case "TSG_V1": case "TSG_V2":   // ── TSG_V2_20261216 ──
       return [R("lots", "Lots"), R("expiry_lots", "Expiry-day lots")];
     case "TMA_V1":
-      return [R("c1.sell.lots", "SELL leg lots"), R("c1.buy.lots", "HEDGE leg lots")];
+      return [R("c1.sell.lots", "Sold option"), R("c1.buy.lots", "Hedge")];
     case "TMA_V2":
-      return [R("s1.main.lots", "SELL leg lots"), R("s1.hedge.lots", "HEDGE leg lots")];
+      return [R("s1.main.lots", "Sold option"), R("s1.hedge.lots", "Hedge")];
     case "IC_V1": case "IC_V2": case "IC_V4": {   // ── IC4_ICEFIELD_20261211 ──
       const legs = (Array.isArray(cfg?.legs) ? cfg.legs : []).slice(0, 4).map((leg, i) =>
-        R(`legs.${i}.lots`, `${leg?.id || `L${i + 1}`} · ${leg?.action === "SELL" ? "S" : "B"}·${leg?.opt_type || ""} lots`));
+        R(`legs.${i}.lots`, `${leg?.id || `L${i + 1}`} ${leg?.action === "SELL" ? "Sell" : "Buy"} ${leg?.opt_type || ""}`));
       if (id === "IC_V2" || id === "IC_V4") {
-        legs.push(R("adjust.L1.lots", "L1·ADJ B·CE lots"), R("adjust.L2.lots", "L2·ADJ B·PE lots"));
+        legs.push(R("adjust.L1.lots", "After L1: buy CE"), R("adjust.L2.lots", "After L2: buy PE"));
       }
       return legs;
     }
@@ -60,19 +62,14 @@ export function adminPaperRows(id, cfg) {
   }
 }
 
-const microLabel = {
-  fontSize: 10, fontWeight: 500, letterSpacing: "0.5px",
-  textTransform: "uppercase", color: colors.text.muted,
-};
-
 /**
  * rows   [{ label, paths: [...], live }]
  * paper  current paper_lots object (may be undefined)
  * onSet  (nextPaperLotsObject) => void
  * maxLots  >0 clamps input (non-admin licence cap)
- * bare   true = no card chrome (sits inside an existing section)
  */
-export default function PaperLotsSection({ rows, paper, onSet, maxLots = 0, bare = false }) {
+export default function PaperLotsSection({ rows, paper, onSet, maxLots = 0 }) {
+  const isMobile = useIsMobile();
   if (!rows || !rows.length) return null;
   const cur = paper && typeof paper === "object" ? paper : {};
 
@@ -84,21 +81,16 @@ export default function PaperLotsSection({ rows, paper, onSet, maxLots = 0, bare
     onSet(next);
   };
 
-  const body = (
-    <>
-      <div style={{ fontSize: 11, color: colors.text.muted, lineHeight: 1.5, marginBottom: spacing.sm }}>
-        The paper twin copies every live entry and exit at the live prices; only its size changes.
-        Blank = same as live.{maxLots > 0 ? ` Maximum ${maxLots} lots.` : ""} Slippage is measured on the
-        live orders, so it is not affected. Applies from the next entry.
+  // ── UI_ONE_LOOK_20261225 ── (TD-360, finding 22) one box on both Settings pages, in sentences; it fits a card on a phone
+  return (
+    <div style={{ margin: "10px 0", padding: "10px 14px 12px", borderRadius: 10, background: colors.bg.tertiary, border: `1px solid ${alpha(colors.warning, 33)}` }}>
+      <div style={{ fontSize: 14, fontWeight: 600, lineHeight: "20px", color: colors.text.primary }}>Paper size</div>
+      <div style={{ marginBottom: 8, fontSize: 13, lineHeight: 1.45, color: colors.text.secondary }}>
+        In PAPER + LIVE the paper trade copies every live one at its real prices, with these lots. Empty = as in LIVE.
+        {maxLots > 0 ? ` At most ${maxLots} lots.` : ""} Counts from the next trade.
       </div>
-      <div style={{
-        display: "grid", gridTemplateColumns: "minmax(120px, 1fr) 70px 110px 70px",
-        gap: 8, alignItems: "center", fontSize: 12,
-      }}>
-        <span style={microLabel}>Field</span>
-        <span style={microLabel}>Live</span>
-        <span style={microLabel}>Paper</span>
-        <span style={microLabel} />
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 44px 84px 40px", gap: 8, alignItems: "center", fontSize: 13, color: colors.text.secondary, maxWidth: 460 }}>
+        <span>Lots</span><span>LIVE</span><span>PAPER</span><span />
         {rows.map((row) => {
           const v = Number(cur[paperKey(row.paths[0])]) || 0;
           const live = Number(row.live) || 0;
@@ -108,38 +100,19 @@ export default function PaperLotsSection({ rows, paper, onSet, maxLots = 0, bare
           return (
             <div key={row.paths.join("|")} style={{ display: "contents" }}>
               <span style={{ color: colors.text.primary }}>{row.label}</span>
-              <span style={{ color: colors.text.secondary, ...typography.mono }}>{live > 0 ? live : "—"}</span>
+              <span style={{ fontSize: 14, fontVariantNumeric: "tabular-nums" }}>{live > 0 ? live : "—"}</span>
               <input
                 type="number" min={0} step={1} max={maxLots > 0 ? maxLots : undefined}
                 placeholder="same" value={v > 0 ? v : ""}
                 onChange={(e) => setRow(row, e.target.value)}
                 aria-label={`Paper ${row.label}`}
-                style={{
-                  width: 100, padding: "6px 9px", borderRadius: 6,
-                  background: colors.bg.input, color: colors.text.primary,
-                  border: `1px solid ${colors.border.light}`, fontSize: 12, ...typography.mono,
-                }}
+                style={{ ...fieldStyle(isMobile), width: "100%" }}
               />
-              <span style={{ fontSize: 11, color: colors.warning }}>{note}</span>
+              <span style={{ color: colors.warning }}>{note}</span>
             </div>
           );
         })}
       </div>
-    </>
-  );
-
-  if (bare) return <div style={{ padding: `${spacing.md}px 0` }}>{body}</div>;
-
-  return (
-    <div style={{
-      background: colors.bg.tertiary,
-      border: `1px solid ${colors.warning}55`,
-      borderRadius: 10, padding: spacing.md,
-    }}>
-      <div style={{ ...microLabel, color: colors.warning, marginBottom: 6 }}>
-        Paper twin size · Paper+Live
-      </div>
-      {body}
     </div>
   );
 }

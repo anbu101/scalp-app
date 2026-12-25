@@ -225,7 +225,7 @@ def strategies(sums: Iterable[Dict[str, Any]], trs: List[Dict[str, Any]]) -> Lis
             st["booked"] += _f(row.get("realised"))
             perday[(sid, s["day"])] = perday.get((sid, s["day"]), 0.0) + _f(row.get("realised"))
     for t in trs:
-        st = by.setdefault(t["strategy"], {"id": t["strategy"], "name": t["strategy"], "closed": 0, "booked": 0.0,
+        st = by.setdefault(t["strategy"], {"id": t["strategy"], "name": codename(t["strategy"]) or t["strategy"], "closed": 0, "booked": 0.0,   # ── UI_FLEET_20261225 ── a code name here too
                                            "trades": 0, "wins": 0, "t_net": 0.0})
         st["trades"] += 1
         st["wins"] += t["net"] > 0

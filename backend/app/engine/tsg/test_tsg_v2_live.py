@@ -22,6 +22,9 @@ from app.engine.tsg.tsg_live_core import (                       # noqa: E402
     L_OPEN, L_CLOSED, D_OPEN, D_CLOSED)
 from app.execution.execution_router import ExecutionRouter       # noqa: E402
 from app.execution.testkit_fake_kite import FakeKite, isolate    # noqa: E402
+from app.license import license_state                            # noqa: E402
+
+license_state.ui_level = lambda: "admin"   # ── UI_SAY_IT_20261225 ── (TD-356) the state route tells bank, times and queue to an admin only
 
 FAILS, ALERTS, BOOK = [], [], {"ins": [], "cls": []}
 DAY = datetime(2026, 12, 16, 9, 20, tzinfo=TM.IST)

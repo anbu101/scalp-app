@@ -29,7 +29,8 @@ the text summary). layout(data) is the plan render draws, for the tests.
 
 data = {"date": "Fri 27 Nov 2026", "time": "15:50", "week": float|None, "month": float|None,
         "machines": [{"name", "booked", "charges", "trades", "open_legs", "unrealised",
-                      "strategies": {name: (booked, trades)}}]}
+                      "strategies": {name: (booked, trades)},
+                      "as_of": "12:22"}]}   # ── UI_FLEET_20261225 ── only for a machine whose last report is from before the close
 """
 
 from __future__ import annotations
@@ -107,6 +108,10 @@ def _col(x: float):
     return UP if x > 0 else DN if x < 0 else MUTED
 
 
+def _mcol(r):   # ── UI_FLEET_20261225 ── a machine's figure: grey when it is from before the machine stopped reporting
+    return MUTED if r["as_of"] else _col(r["booked"])
+
+
 def _mix(c, a: float, base=BG):
     return tuple(int(base[i] + (c[i] - base[i]) * a) for i in range(3))
 
@@ -120,7 +125,8 @@ def layout(data: Dict[str, Any]) -> Dict[str, Any]:
         ms.append(dict(name=str(m.get("name") or "machine"), st=st,
                        booked=float(m.get("booked") or 0), charges=float(m.get("charges") or 0),
                        trades=int(m.get("trades") or 0), open_legs=int(m.get("open_legs") or 0),
-                       unrealised=float(m.get("unrealised") or 0)))
+                       unrealised=float(m.get("unrealised") or 0),
+                       as_of=str(m.get("as_of") or "")))   # ── UI_FLEET_20261225 ── (TD-358, finding 11)
     ms.sort(key=lambda r: (r["trades"] == 0, -r["booked"], r["name"].lower()))
     names = sorted({s for r in ms for s in r["st"]})
     tot = {s: (sum(r["st"][s][0] for r in ms if s in r["st"]), sum(1 for r in ms if s in r["st"]),
@@ -138,8 +144,8 @@ def layout(data: Dict[str, Any]) -> Dict[str, Any]:
     foot: List[Tuple[str, str, Any, str]] = []
     if len(act) > 1:
         b, w = act[0], min(act, key=lambda r: r["booked"])
-        foot.append(("Best machine", inr(b["booked"]), _col(b["booked"]), b["name"]))
-        foot.append(("Worst machine" if w["booked"] < 0 else "Lowest machine", inr(w["booked"]), _col(w["booked"]), w["name"]))
+        foot.append(("Best machine", inr(b["booked"]), _mcol(b), b["name"]))
+        foot.append(("Worst machine" if w["booked"] < 0 else "Lowest machine", inr(w["booked"]), _mcol(w), w["name"]))
     if len(names) > 1:
         bs = max(names, key=lambda s: tot[s][0])
         ws = min(names, key=lambda s: tot[s][0])
@@ -160,11 +166,18 @@ def layout(data: Dict[str, Any]) -> Dict[str, Any]:
              ("Net after charges", inr(fb - fc), _col(fb - fc), f"charges {inr(-fc)}"),
              box("Week", data.get("week"), "7 days · net"),
              box("Month", data.get("month"), "1 month · net")]
-    sub = (f"{len(ms)} machine{'' if one_m else 's'} · "
+    # ── UI_FLEET_20261225 ── (TD-358, finding 11) a machine that stopped before the close: counted apart, named under the table
+    old = [r for r in ms if r["as_of"]]
+    who = (f"{len(ms)} machine{'' if one_m else 's'}" if not old else "1 machine, not reporting" if one_m
+           else f"{len(ms) - len(old)} of {len(ms)} machines reported to the close")
+    named = [f"{r['name']} as it was at {r['as_of']}" for r in old[:3]] + ([f"{len(old) - 3} more"] if len(old) > 3 else [])
+    old_note = ("Includes " + (", ".join(named[:-1]) + " and " if len(named) > 1 else "") + named[-1]
+                + (". It is not reporting." if len(old) == 1 else ". They are not reporting.")) if old else ""
+    sub = (who + " · "
            + (f"{names[0]} only" if len(names) == 1 else f"{len(names)} strategies" if names else "no trades"))
     return dict(machines=ms, cols=cols, others=others, totals=tot, mode="bar" if one_s else "grid",
                 bar=one_s and not one_m and bool(names), fleet_row=not one_m, booked=fb, charges=fc, trades=ft,
-                boxes=boxes, foot=foot[:4], open=bool(opn), header_sub=sub)
+                boxes=boxes, foot=foot[:4], open=bool(opn), header_sub=sub, old_note=old_note)
 
 
 # ── drawing ──────────────────────────────────────────────────────────
@@ -221,7 +234,7 @@ CELL_H = 45
 
 def _height(L) -> int:
     n = len(L["machines"]) + (1 if L["fleet_row"] else 0)
-    return 40 + 90 + 98 + 22 + 30 + n * ROW_H + (26 if L["open"] else 0) + 24 + 92 + 26
+    return 40 + 90 + 98 + 22 + 30 + n * ROW_H + (26 if L["open"] else 0) + (26 if L["old_note"] else 0) + 24 + 92 + 26
 
 
 def _draw(data: Dict[str, Any]) -> bytes:
@@ -236,7 +249,8 @@ def _draw(data: Dict[str, Any]) -> bytes:
     # header
     p.text(PAD, 40, "Fleet summary", 34, TXT)
     p.text(PAD, 86, f"{data.get('date') or ''} · {data.get('time') or '15:50'} IST", 19, DIM)
-    p.text(R, 44, f"Scalp Fleet · {L['header_sub']} · LIVE", 16, DIM, right=True)
+    hs = f"Scalp Fleet · {L['header_sub']} · LIVE"
+    p.text(R, 44, hs, p.fit(hs, 16, R - PAD - p.w("Fleet summary", 34) - 20), DIM, right=True)   # ── UI_FLEET_20261225 ── a longer line never runs into the title
     p.text(R, 66, "booked P/L · before charges", 16, DIM, right=True)
 
     # boxes
@@ -276,28 +290,29 @@ def _draw(data: Dict[str, Any]) -> bytes:
     y = hy + 30
     mx = max([abs(r["booked"]) for r in ms] + [1.0])
 
-    def cell(x, v):
+    def cell(x, v, old=False):   # ── UI_FLEET_20261225 ── old: a grey box
         if v is None:
             p.dot(x + cw / 2, y + CELL_H / 2, 1.5, FAINT)
             return
         a = min(abs(v[0]) / 10000, 1) * 0.55 + 0.08
-        fill = _mix(UP, a) if v[0] > 0 else _mix(DN, a) if v[0] < 0 else TILE
+        fill = TILE if old else _mix(UP, a) if v[0] > 0 else _mix(DN, a) if v[0] < 0 else TILE
         p.rect(x, y, x + cw, y + CELL_H, fill, r=6)
-        p.text(x + cw - 10, y + 6, short(v[0]), p.fit(short(v[0]), 16, cw - 14), TXT, right=True)
+        p.text(x + cw - 10, y + 6, short(v[0]), p.fit(short(v[0]), 16, cw - 14), MUTED if old else TXT, right=True)
         p.text(x + cw - 10, y + 26, f"{v[1]} tr", 12, _mix(TXT, 0.7, fill), right=True)
 
     for r in ms:
+        old = bool(r["as_of"])   # ── UI_FLEET_20261225 ──
         nm = p.clip(r["name"], 18, name_w - (18 if r["open_legs"] else 0))
-        p.text(PAD + 10, y + 12, nm, 18, TXT)
+        p.text(PAD + 10, y + 12, nm, 18, MUTED if old else TXT)
         if r["open_legs"]:
             p.dot(PAD + 10 + p.w(nm, 18) + 12, y + 24, 4, AMBER)
         if L["mode"] == "grid":
             for c, x in zip(cols, x_cols):
                 if c == "Others":
                     v = [r["st"][s] for s in L["others"] if s in r["st"]]
-                    cell(x, (sum(a for a, _ in v), sum(b for _, b in v)) if v else None)
+                    cell(x, (sum(a for a, _ in v), sum(b for _, b in v)) if v else None, old)
                 else:
-                    cell(x, r["st"].get(c))
+                    cell(x, r["st"].get(c), old)
         else:
             p.text(trades_r, y + 13, str(r["trades"]), 16, MUTED, right=True)
             if L["bar"]:
@@ -305,8 +320,8 @@ def _draw(data: Dict[str, Any]) -> bytes:
                 p.rect(bx0, y + 18, bx1, y + 28, BORDER, r=3)
                 wv = abs(r["booked"]) / mx * (bx1 - bx0)
                 if wv > 0:
-                    p.rect(bx0, y + 18, bx0 + max(wv, 6), y + 28, _col(r["booked"]), r=3)
-        p.text(booked_r, y + 12, inr(r["booked"]) if r["trades"] else "—", 18, _col(r["booked"]) if r["trades"] else MUTED, bold=True, right=True)
+                    p.rect(bx0, y + 18, bx0 + max(wv, 6), y + 28, _mcol(r), r=3)
+        p.text(booked_r, y + 12, inr(r["booked"]) if r["trades"] else "—", 18, _mcol(r) if r["trades"] else MUTED, bold=True, right=True)
         if r["trades"]:
             p.text(net_r, y + 13, inr(r["booked"] - r["charges"]), 16, MUTED, right=True)
         y += ROW_H
@@ -330,6 +345,9 @@ def _draw(data: Dict[str, Any]) -> bytes:
     if L["open"]:
         p.dot(PAD + 4, y + 9, 4, AMBER)
         p.text(PAD + 14, y, f"legs still open at {data.get('time') or '15:50'} — not booked, not in the totals", 14, DIM)
+        y += 26
+    if L["old_note"]:   # ── UI_FLEET_20261225 ──
+        p.text(PAD, y, p.clip(L["old_note"], 14, R - PAD), 14, AMBER)
         y += 26
 
     # footer

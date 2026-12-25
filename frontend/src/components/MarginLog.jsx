@@ -14,12 +14,13 @@ import { colors, spacing, typography } from "../tokens";
 import { exportToCSV } from "../utils/export";
 import { stratName } from "../strategies/displayNames";
 import { useEntitlements } from "../hooks/useEntitlements";
+import { fmtMoney, fmtWhen } from "./kit/format";   // ── UI_ONE_LOOK_20261225 ──
 
 const TH = { padding: "8px 8px", textAlign: "right", ...typography.label, color: colors.text.muted,
              borderBottom: `2px solid ${colors.border.light}`, fontWeight: 600, whiteSpace: "nowrap" };
 const TD = { padding: "7px 8px", ...typography.bodyMedium, ...typography.mono, textAlign: "right", whiteSpace: "nowrap" };
 const L = (v) => (v == null ? "—" : `₹${(Number(v) / 100000).toFixed(2)}L`);
-const K = (v) => (v == null ? "—" : `₹${Math.round(Number(v)).toLocaleString("en-IN")}`);
+const K = (v) => fmtMoney(v, { sign: false });
 const lots = (v) => (v == null ? "—" : (Math.round(Number(v) * 10) / 10).toString());
 const SEL_KEY = "marginLog.fleetSel.v1";   // JSON array of strategy ids; absent = all
 function loadSel() {
@@ -30,11 +31,10 @@ function saveSel(sel) {
   try { if (sel === null) window.localStorage.removeItem(SEL_KEY); else window.localStorage.setItem(SEL_KEY, JSON.stringify([...sel])); }
   catch { /* storage unavailable — selection lasts for this session */ }
 }
-const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }) : "—");
+const when = (ts) => fmtWhen(ts || null);
 
 export default function MarginLog() {
-  const { loaded, isAdminUi } = useEntitlements();
-  const admin = !loaded || isAdminUi;
+  const { isAdminUi: admin } = useEntitlements();   // ── UI_SAY_IT_20261225 ── (TD-356) the plain names until the licence is read
   const [days, setDays] = useState(14);
   const [book, setBook] = useState("ALL");
   const [data, setData] = useState(null);
@@ -142,7 +142,7 @@ export default function MarginLog() {
                       <td style={{ ...TD, textAlign: "center" }}>
                         <input type="checkbox" checked={inFleet(r.strategy_id)} onChange={() => toggle(r.strategy_id)}
                           style={{ cursor: "pointer" }} title="Count this strategy in “Fleet at once” (both books)"
-                          aria-label={`Fleet total: ${r.strategy_id}`} />
+                          aria-label={`Fleet total: ${stratName(r.strategy_id, admin, r.strategy_id)}`} />
                       </td>
                       <td style={{ ...TD, ...typography.bodyMedium, textAlign: "left", fontWeight: 600 }}>{stratName(r.strategy_id, admin, r.strategy_id)}</td>
                       <td style={{ ...TD, textAlign: "left", color: r.book === "LIVE" ? colors.warning : colors.text.secondary }}>{r.book}</td>
@@ -185,7 +185,7 @@ export default function MarginLog() {
           )}
           <div style={{ fontSize: 11, color: colors.text.muted, marginTop: 8, lineHeight: 1.5 }}>
             Lots = the largest sell leg (or the largest leg for buy-only strategies); per lot = margin ÷ those lots.
-            “At entry” = sampled within a minute of the position opening (09:16 entries are measured at 09:17, clear of the opening order burst).
+            “At entry” = sampled within a minute of the position opening{admin ? " (09:16 entries are measured at 09:17, clear of the opening order burst)" : ""}.
             “Fleet at once” = the ticked strategies of a book at their latest sampled margin, added up at each sample time — what the account has to hold together. Ticks are remembered on this machine; an unticked strategy is still recorded.
             Margin between samples is not seen — keep a buffer above the peak.
           </div>

@@ -15,7 +15,7 @@ like every other place outside the admin UI.
 from __future__ import annotations
 
 import re
-from typing import Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 CODENAMES = {
     "SCALP_V1": "Scala",
@@ -49,6 +49,18 @@ _LEAD = re.compile(r"^\W*(" + "|".join(sorted(map(re.escape, CODENAMES.values())
 
 def codename(sid: Optional[str]) -> Optional[str]:
     return CODENAMES.get(str(sid or "").upper()) if sid else None
+
+
+def say(text: object) -> str:
+    """── UI_FLEET_20261225 ── (TD-358, finding 25) a text with every strategy id in it read as its codename: "TMA_V2: SL GTT triggered"
+    → "Timberwolf: SL GTT triggered". The rest of the text is as it was."""
+    return _ID.sub(lambda m: CODENAMES[m.group(1)], str(text or ""))
+
+
+def choices(ids: Iterable[Optional[str]]) -> List[Dict[str, str]]:
+    """── UI_FLEET_20261225 ── (TD-358, findings 25 and 26) a list to pick a strategy from: each id once, shown by its codename."""
+    out = [{"id": i, "name": codename(i) or i} for i in dict.fromkeys(str(x) for x in ids if x)]
+    return sorted(out, key=lambda x: x["name"].lower())
 
 
 def infer(text: str) -> Tuple[Optional[str], Optional[str]]:

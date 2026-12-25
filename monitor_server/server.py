@@ -13,7 +13,7 @@ license server that every app depends on.
   GET  /healthz            uptime check
   GET  /login  POST /login POST /logout
   GET  /                   Fleet: one card per install (auto-refresh 30 s)
-  GET  /alerts             alerts, filter + acknowledge (POST /alerts/{id}/ack)
+  GET  /alerts             alerts, filter + "Got it" (POST /alerts/{id}/ack, all shown: POST /alerts/ack-all ── UI_FLEET_20261225 ──)
   GET  /trades  /trades.csv  LIVE legs from each machine's trade tables
   GET  /timeline           every event of a day, in order (investigation)
   GET  /day                daily summary per machine + fleet
@@ -282,10 +282,15 @@ def _min_version(now: Optional[float] = None) -> Optional[str]:
     return _latest_cache["v"]
 
 
-def _back(request: Request, default: str = "/") -> str:
-    """Where a form goes back to: the page it was sent from, when that is a portal page."""
+def _back(request: Request, default: str = "/", asked: str = "") -> str:
+    """Where a form goes back to: the page it was sent from, when that is a portal page. ── UI_FLEET_20261225 ── `asked`: the
+    address the page put in its own form. The portal sends no referrer (SEC_HEADERS), so a browser never told, and every
+    press ended on Alerts. Only the path and the filters of these pages are taken from it, never another site."""
     from urllib.parse import urlsplit
-    ref = urlsplit(request.headers.get("referer") or "")
+    try:
+        ref = urlsplit(asked[:500] or request.headers.get("referer") or "")
+    except ValueError:
+        return default
     if ref.path == "/" or ref.path == "/alerts" or ref.path.startswith("/machine/"):
         return ref.path + (f"?{ref.query}" if ref.query else "")
     return default
@@ -473,7 +478,7 @@ def app_trades(request: Request):
         store.audit(u["username"], "csv", f"{f}", client_ip(request))
         return {"ok": True, "filename": f'fleet-trades-{f["from"]}-{f["to"]}.csv', "rows": n, "csv": text}
     legs = store.legs(f["from"], f["to"], f["device"] or None, f["strategy"] or None)
-    return app_fleet.trades(u, store.devices(), legs, f, time.time(), badge=_badge())
+    return app_fleet.trades(u, store.devices(), legs, f, time.time(), badge=_badge(), names=_traded(f))   # ── UI_FLEET_20261225 ── names
 
 
 @app.get("/api/v1/app/timeline")
@@ -567,7 +572,25 @@ async def ack(request: Request, event_id: int):
         return HTMLResponse("Form expired — go back and reload.", status_code=403)
     if store.ack(event_id, u["username"], f.get("note", "")):
         store.audit(u["username"], "ack", str(event_id), client_ip(request))
-    return RedirectResponse(_back(request, "/alerts"), status_code=303)   # ── FLEET_PORTAL_REDESIGN_20261127 ── Fleet / machine too
+    return RedirectResponse(_back(request, "/alerts", f.get("back", "")), status_code=303)   # ── FLEET_PORTAL_REDESIGN_20261127 ── Fleet / machine too ── UI_FLEET_20261225 ── back
+
+
+@app.post("/alerts/ack-all")
+async def ack_all(request: Request):
+    """── UI_FLEET_20261225 ── (TD-358, finding 26) "Got it, all": the alerts that were on the page. Their numbers come with the
+    form, so an alert that arrived after the page was drawn keeps waiting. The same protection as the single one above."""
+    import re
+    u = _user(request)
+    if not u:
+        return _to_login()
+    f = await _form(request)
+    if not _csrf_ok(u, f):
+        return HTMLResponse("Form expired — go back and reload.", status_code=403)
+    ids = [int(x) for x in f.get("ids", "").split(",") if re.fullmatch(r"[0-9]{1,15}", x)][:300]
+    done = [i for i in ids if store.ack(i, u["username"], "")]
+    if done:
+        store.audit(u["username"], "ack_all", f"{len(done)}: " + ",".join(map(str, done)), client_ip(request))
+    return RedirectResponse(_back(request, "/alerts", f.get("back", "")), status_code=303)
 
 
 def _day(s: str, default: str) -> str:
@@ -1197,6 +1220,13 @@ def _trade_filters(request: Request) -> dict:
             "from": d_from, "to": d_to}
 
 
+def _traded(f: dict) -> list:
+    """── UI_FLEET_20261225 ── (TD-358, finding 26) the strategies to pick from: every one with a LIVE trade on the portal, and the picked one."""
+    import strategies
+    with store.conn() as c:
+        return strategies.choices([r[0] for r in c.execute("SELECT DISTINCT strategy_id FROM legs")] + [f["strategy"]])
+
+
 @app.get("/trades", response_class=HTMLResponse)
 def trades(request: Request):
     u = _user(request)
@@ -1204,7 +1234,7 @@ def trades(request: Request):
         return _to_login()
     f = _trade_filters(request)
     legs = store.legs(f["from"], f["to"], f["device"] or None, f["strategy"] or None)
-    return pages.trades_page(u, store.devices(), legs, f, badge=_badge())
+    return pages.trades_page(u, store.devices(), legs, f, badge=_badge(), names=_traded(f))   # ── UI_FLEET_20261225 ── names
 
 
 @app.get("/trades.csv")
@@ -1227,9 +1257,10 @@ def _trades_csv(f: dict) -> tuple:
     w.writerow(["day", "machine", "strategy", "symbol", "side", "qty", "entry", "exit", "entry_time_ist",
                 "exit_time_ist", "gross", "charges", "net", "reason", "open", "leg_id"])
     n = 0
+    import strategies   # ── UI_FLEET_20261225 ── (TD-358, finding 25) the code name here too; the contract stays the exchange's code
     for r in store.legs(f["from"], f["to"], f["device"] or None, f["strategy"] or None, limit=50000):
         x = r["data"]
-        row = [r.get("day"), labels.get(r["device_key"], r["device_key"]), r.get("strategy_id"), x.get("symbol"),
+        row = [r.get("day"), labels.get(r["device_key"], r["device_key"]), strategies.codename(r.get("strategy_id")) or r.get("strategy_id"), x.get("symbol"),
                "SELL" if x.get("short") else "BUY", x.get("qty"), x.get("entry"), x.get("exit"),
                pages.dt(x.get("entry_ts")), pages.dt(x.get("exit_ts")) if x.get("exit_ts") else "",
                x.get("gross"), x.get("charges"), x.get("net"), x.get("reason"), bool(x.get("open")), x.get("id")]
@@ -1259,9 +1290,9 @@ def day_summary(request: Request):
     if x["from"] != x["to"]:
         return pages.day_range_page(u, x["devs"], x["sums"], x["counts"], x["from"], x["to"], badge=_badge(),
                                     partial=_partial(request), live=x["to"] == x["today"], picked=x["pick"],
-                                    legs=x["legs"], view=x["view"], an=x["an"])
+                                    legs=x["legs"], view=x["view"], an=x["an"], old=x["old"])   # ── UI_FLEET_20261225 ──
     return pages.day_page(u, x["devs"], x["sums"], x["counts"], x["from"],
-                          badge=_badge(), partial=_partial(request), live=x["from"] == x["today"], picked=x["pick"])
+                          badge=_badge(), partial=_partial(request), live=x["from"] == x["today"], picked=x["pick"], old=x["old"])
 
 
 def _day_inputs(request: Request) -> dict:
@@ -1287,7 +1318,9 @@ def _day_inputs(request: Request) -> dict:
 
     def only_c(c):
         return {k: v for k, v in c.items() if k in pick} if pick else c
-    out = {"today": today, "devs": devs, "from": d_from, "to": d_to, "pick": pick}
+    out = {"today": today, "devs": devs, "from": d_from, "to": d_to, "pick": pick,
+           # ── UI_FLEET_20261225 ── (TD-358, finding 11) the machines whose figures of today are old, and from when; a past day has none
+           "old": pages.fleet_scope(devs, store.snapshots(), time.time())["old"] if d_to == today else {}}
     if d_from != d_to:
         # ── FLEET_DAY_ANALYTICS_20261215 ── (TD-242) ?view= an analytics tab; the trade legs are read only for those tabs
         view = q.get("view", "summary")[:20]
@@ -1315,8 +1348,9 @@ def app_day(request: Request):
     x = _day_inputs(request)
     if x["from"] != x["to"]:
         return app_fleet.day_range(u, x["devs"], x["sums"], x["counts"], x["from"], x["to"], x["today"], now,
-                                   x["pick"], x["view"], x["legs"], x["an"], badge=_badge(now))
-    return app_fleet.day(u, x["devs"], x["sums"], x["counts"], x["from"], x["today"], now, x["pick"], badge=_badge(now))
+                                   x["pick"], x["view"], x["legs"], x["an"], badge=_badge(now), old=x["old"])   # ── UI_FLEET_20261225 ──
+    return app_fleet.day(u, x["devs"], x["sums"], x["counts"], x["from"], x["today"], now, x["pick"], badge=_badge(now),
+                         old=x["old"])
 
 
 @app.get("/api/v1/app/health")

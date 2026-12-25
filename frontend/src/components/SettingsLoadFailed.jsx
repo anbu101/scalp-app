@@ -27,7 +27,7 @@ export default function SettingsLoadFailed({ onRetry, unreadable }) {
       </div>
       <button onClick={retry} disabled={busy} style={{
         padding: "6px 18px", borderRadius: 5, border: "none", flexShrink: 0,
-        background: busy ? colors.bg.tertiary : colors.primary, color: busy ? colors.text.muted : "#fff",
+        background: busy ? colors.bg.tertiary : colors.primary, color: busy ? colors.text.muted : colors.onPrimary,   // ── UI_ONE_LOOK_20261225 ──
         fontSize: 12, fontWeight: 600, cursor: busy ? "not-allowed" : "pointer",
       }}>
         {busy ? "Loading…" : "Retry"}

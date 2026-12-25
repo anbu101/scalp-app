@@ -40,8 +40,8 @@ check("TC-WIDGET-0009", has(t, "Add the key") && r.requests.length === 0 && r.wi
 const files = {}; await run({ answer: good(one), files });
 r = await run({ answer: new Error("offline"), files, now: (T + 1800) * 1000 }); t = texts(r.widget);
 const next = texts((await run({ answer: new Error("offline"), files, now: (T + 86400) * 1000 })).widget), gate = texts((await run({ answer: { status: 502, body: "<html>" }, files })).widget);
-check("TC-WIDGET-0010", has(t, "\u2212\u20B97,842", "Not updating since 13:30") && has(next, "No figures", "Can't reach") && !has(next, "7,842") && has(gate, "Not updating since 13:30"),
-  "offline, or a server error page: the last figures of the same day with 'Not updating since'; never yesterday's figures", [t, next, gate]);
+check("TC-WIDGET-0010", has(t, "\u2212\u20B97,842", "Old, as of 13:30") && has(next, "No figures", "Can't reach") && !has(next, "7,842") && has(gate, "Old, as of 13:30"),   // ── UI_FLEET_20261225 ── was "Not updating since 13:30": the time was cut off
+  "offline, or a server error page: the last figures of the same day with 'Old, as of'; never yesterday's figures", [t, next, gate]);
 
 r = await run({ answer: { status: 401, body: { ok: false } }, files }); t = texts(r.widget);
 check("TC-WIDGET-0011", has(t, "Add the key") && !has(t, "7,842"), "a revoked key: the figures go and it asks for a key", t);
@@ -63,6 +63,30 @@ const w = [await mins(Date.UTC(2026, 11, 23, 8, 0)), await mins(Date.UTC(2026, 1
 check("TC-WIDGET-0014", w[0] === 5 && w[1] === 30 && w[2] === 30, "it asks for a refresh after 5 minutes from 09:00 to 15:50 on weekdays, after 30 at other times", w);
 const long = { ...many, attention_count: 5, machines: [M("Ravi Hostinger VPS", { status: "bad", status_text: "Offline", mtm: -125430 }), M("Dhivakar Hostinger", { mtm: 125430, open_legs: 7 }), M("Anbu", { open_legs: 2, mtm: 10 })] };
 const lm = texts((await run({ answer: good(long), family: "medium" })).widget), ll = texts((await run({ answer: good(long), family: "large" })).widget);
-check("TC-WIDGET-0015", has(lm, "\u2212\u20B91,25,430", "+\u20B91,25,430", "Offline", "2 legs") && !has(lm, "7 legs") && lm.some(x => /^Ravi.*\u2026$/.test(x)) && has(ll, "Ravi Hostinger VPS", "7 legs", "3 more to look at"),
-  "a tight row keeps its whole figure and its warning: the leg count goes first, then the end of the name; the large size has room for all of it", [lm, ll]);
+// ── UI_FLEET_20261225 ── the medium size was: whole rupees, 'Offline', and the name cut to "Ravi…"
+check("TC-WIDGET-0015", has(lm, "\u2212\u20B91.25L", "+\u20B91.25L", "2 legs", "Ravi Hostinger VPS") && !has(lm, "7 legs") && !has(lm, "Offline") && !lm.some(x => /\u2026$/.test(x)) && has(ll, "\u2212\u20B91,25,430", "Ravi Hostinger VPS", "7 legs", "3 more to look at"),
+  "a tight row in the medium size keeps its whole name and its figure, short from one lakh up: the words beside it go; the large size has room for all of it", [lm, ll]);
+
+// ── UI_FLEET_20261225 ── (TD-358, finding 36) figures that are old are grey
+const nodes = n => n.kind === "text" ? [n] : n.kind === "stack" || n.kind === "widget" ? n.children.flatMap(nodes) : [];
+const ink = (w, text) => nodes(w).filter(x => x.text === text).map(x => x.textColor.hex).join(), GREY = "#AFA9CC", RED = "#FF7B8A", GREEN = "#4ADE80";
+const colours = w => new Set(nodes(w).map(x => x.textColor.hex));
+const fleetOf = (...machines) => good({ ...many, attention: [], attention_count: 0, series: one.series, totals: { ...many.totals, mtm: 3000, online: 1, machines: 2 }, machines, strategies: [{ name: "Icarus", mtm: 3000, open_legs: 4 }] });
+const names = ["Leela office PC", "Tara desktop", "Cloud server", "Kabir laptop"], five = texts((await run({ answer: fleetOf(...names.map(n => M(n, { mtm: -3281, open_legs: 4 })),
+  M("A machine with a very long name indeed", { mtm: -125430 })), family: "medium" })).widget);
+check("TC-UIFLT-0038", names.every(n => five.includes(n)) && has(five, "\u2212\u20B93,281", "\u2212\u20B91.25L") && five.some(x => /^A machine with.*\u2026$/.test(x)),
+  "medium: machine names of ordinary length are whole beside their figure; only a very long one is cut", five);
+const kept = {}; await run({ answer: good(one), files: kept });
+const stale = await Promise.all(["small", "medium", "large"].map(async family => (await run({ answer: new Error("offline"), files: kept, family })).widget));
+const live = (await run({ answer: good(one), family: "large" })).widget;
+check("TC-UIFLT-0039", stale.every(x => ink(x, "\u2212\u20B97,842") === GREY && texts(x).includes("Old, as of 13:30") && !colours(x).has(RED) && !(colours(x).has(GREEN) && !texts(x).includes("1/1 online")))
+  && stale[2].children.find(c => c.kind === "image").image.marks[2].stroke.hex === GREY && ink(live, "\u2212\u20B97,842") === RED && texts(live).includes("At 13:30"),
+  "no new figures: the total, the rows and the day's line are grey in every size, with 'Old, as of 13:30'; with new figures they are red or green as before", stale.map(texts));
+const Q = T - 4080, quiet = o => M("Dev laptop", { status: "bad", status_text: "Offline", last_seen: Q, mtm: -3281, open_legs: 4, problem: true, ...o });   // since 12:22
+const draws = async (answer, family = "large") => (await run({ answer, family })).widget, home = o => M("Home Mac", { mtm: 6281, ...o });
+const [said, unsaid] = [await draws(fleetOf(home({ as_of: null }), quiet({ as_of: Q }))), await draws(fleetOf(home(), quiet()))];   // a Fleet Monitor that says it, and one from before
+const all = await draws(fleetOf(quiet()), "small"), evening = await draws(fleetOf(quiet({ last_seen: T + 8160 })), "large"), closed = await draws(fleetOf(quiet({ as_of: null })), "large");
+check("TC-UIFLT-0040", [said, unsaid].every(x => ink(x, "\u2212\u20B93,281") === GREY && ink(x, "+\u20B96,281") === GREEN && ink(x, "+\u20B93,000").startsWith(GREEN) && has(texts(x), "At 13:30"))
+  && ink(all, "+\u20B93,000") === GREY && has(texts(all), "Old, as of 12:22") && [evening, closed].every(x => ink(x, "\u2212\u20B93,281") === RED),
+  "a machine that went quiet keeps its figure, grey, also with a Fleet Monitor that was not updated yet; the total turns grey only when all its figures are old; a report from after the close is not old", [said, unsaid, all, evening].map(texts));
 console.log(`\n${ok} passed, ${bad.length} failed`); process.exit(bad.length ? 1 : 0);

@@ -174,12 +174,20 @@ tc("TC-LCONF-0016", "Every page that can save a mode or lots asks first, and no 
   const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n);
     return statSync(p).isDirectory() ? walk(p) : (/\.(jsx?|mjs)$/.test(n) ? [p] : []); });
   const uses = (re) => walk(SRC).filter((p) => !p.endsWith("/api.js") && re.test(readFileSync(p, "utf8"))).map((p) => p.slice(SRC.length + 1)).sort();
-  eq(uses(/\bsaveStrategyConfig\(/), ["pages/LotsOnlySettings.jsx", "pages/Settings.jsx"], "callers of saveStrategyConfig");
+  eq(uses(/\bsaveStrategyConfig\(/), ["components/panel/closing.js", "pages/LotsOnlySettings.jsx", "pages/Settings.jsx"], "callers of saveStrategyConfig");
+  // ── UI_ONE_LOOK_20261225 ── (TD-360) "Close it and turn off": the stored settings with the mode OFF, never LIVE and never other lots
+  const closing = readFileSync(join(SRC, "components/panel/closing.js"), "utf8");
+  eq(closing.match(/saveStrategyConfig\(.*?\}\)/g), ['saveStrategyConfig(id, { ...cfg, trade_execution_mode: "OFF" })'], "what the closing buttons save");
+  ok(closing.includes("const cfg = await loadStrategySettings(id), r = await saveStrategyConfig("), "the closing buttons save what is stored now, with only the mode changed");
   eq(uses(/\bsetupStrategy\(/), ["pages/Setup.jsx"], "callers of setupStrategy");
   eq(uses(/["`][^"` ]*(save_config|setup\/strategy|\/strategies\/\$\{)/), [], "direct calls to the save routes");
   const before = (file, ask, save) => { const s = readFileSync(join(SRC, file), "utf8"); const a = s.indexOf(ask), b = s.indexOf(save, a);
     ok(a > 0 && b > a, `${file}: ${ask} must come before ${save}`); };
-  before("pages/Settings.jsx", "await askSave(primaryId, paperCfg)", "await activeProps.onSave()");
+  // ── UI_SAY_IT_20261225 ── (TD-356) was askSave(primaryId, paperCfg) … activeProps.onSave(): one press can save several strategies now, each through saveOne
+  before("pages/Settings.jsx", "await askSave(sid, form, account?.to)", "await detailProps[sid].onSave()");
+  // nothing is sent before the yes, also not a picked account (review S1)
+  before("pages/Settings.jsx", "await askSave(sid, form, account?.to)", "await saveAccount(sid,");
+  before("pages/LotsOnlySettings.jsx", "await askSave(id,", "await saveAccount(id,");
   before("pages/LotsOnlySettings.jsx", "await askSave(id,", "await saveStrategyConfig(id, payload)");
   before("pages/Setup.jsx", "await askSave(row.id,", "await setupStrategy(row.id,");
   before("pages/FleetSupport.jsx", "await ask({ id: st.sid,", "onSave({");

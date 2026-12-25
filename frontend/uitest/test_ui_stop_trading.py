@@ -96,7 +96,8 @@ def open_page(b, size, path="/", guard=True, kill=None):
     ctx = b.new_context(viewport={"width": size[0], "height": size[1]}, timezone_id="Asia/Kolkata", device_scale_factor=2, has_touch=phone, is_mobile=phone)
     pg = ctx.new_page()
     pg.clock.set_fixed_time("2026-11-17T11:42:00+05:30")
-    pg.add_init_script("localStorage.setItem('scalp.strategyHost.focusId','TMA_V2');")
+    # ── UI_ONE_LOOK_20261225 ── (TD-360) the KILL bar tested here stands above the old strategy panels; the one panel's buttons: test_ui_panel.py
+    pg.add_init_script("localStorage.setItem('scalp.strategyHost.focusId','TMA_V2'); localStorage.setItem('scalp.panel','old');")
     for url, body in (("**/api/fleet/today", FLEET), ("**/api/fleet/indices", INDICES), ("**/market_indices", MARKET), ("**/positions/today*", POS),
                       ("**/paper_trades", {"open": [], "closed": []}), ("**/system/license", dict(U.LICENSE, status="VALID", valid=True))):
         pg.route(url, reply(body))

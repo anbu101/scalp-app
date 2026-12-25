@@ -14,11 +14,34 @@
 # two-tap confirm is the consent step; there is no extra confirm here.
 # ============================================================================
 
+import re
+
 from fastapi import APIRouter
 
 from app.execution import kill_switch
 
 router = APIRouter()
+
+# ── UI_SAY_IT_20261225 ── (TD-356) the report's lines are the strategies' own notes (engines, leg ids, names of rules). A licence
+# that is not the admin's gets those that KillSwitch.jsx words for it: what is still open and what to do. `left` stays as it is.
+_SAID = ("GTT ", "watching:", "positions flat", "The strategy is not running")
+_CONTRACT, _LEG = re.compile(r"[A-Z]{3,}\w*\d[CP]E\b"), re.compile(r"^\S+ (?=[A-Z]{3,}\w*\d[CP]E\b)")
+
+
+def _admin() -> bool:
+    from app.api.closed_recent_routes import _is_admin
+    return _is_admin()
+
+
+def _plain(rep: dict) -> dict:
+    out = dict(rep)
+    if "detail" in out:
+        lines = [str(d) for d in out["detail"] or []]
+        out["detail"] = [d if d.startswith(_SAID) else _LEG.sub("", d) for d in lines
+                         if d.startswith(_SAID) or (_CONTRACT.search(d) and "ERROR" not in d)]
+    if str(out.get("error") or "").startswith("ADAPTER_ERROR"):
+        out["error"] = "ADAPTER_ERROR"
+    return out
 
 
 @router.get("/api/kill/eligibility")
@@ -26,9 +49,12 @@ def kill_eligibility():
     out = kill_switch.eligibility()
     for sid, e in out.items():
         e["last"] = kill_switch.last(sid)       # ── ACCOUNT_GUARD_20261224 ── for a page whose own request broke off
-    return out
+    if _admin():
+        return out
+    return {sid: dict(e, last=e["last"] and _plain(e["last"]), reason="a LIVE trade is still open" if e["reason"].startswith("LIVE group") else e["reason"]) for sid, e in out.items()}
 
 
 @router.post("/api/kill/{strategy_id}")
 def kill_strategy(strategy_id: str):
-    return kill_switch.kill(strategy_id)
+    out = kill_switch.kill(strategy_id)
+    return out if _admin() else _plain(out)

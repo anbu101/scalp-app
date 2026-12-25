@@ -156,7 +156,7 @@ t = f["totals"]
 check("TC-MONSRV-0150 the app's numbers are the website's: fleet MTM, booked after charges, open legs, risk to stops, "
       "machines online / total, machines out of date and alerts to acknowledge read the same as the Fleet page",
       t["mtm"] == 1100 and pages.money(t["mtm"]) in html and t["booked"] == 880 - 460 and pages.money(t["booked"]) in html
-      and t["open_legs"] == 1 and t["risk_to_stops"] == 900 and f"risk to stops {pages.inr(900)}" in html
+      and t["open_legs"] == 1 and t["risk_to_stops"] == 900 and f"If every stop is hit {pages.money(-900)}" in html   # ── UI_FLEET_20261225 ── was "risk to stops +₹900"
       and (t["online"], t["machines"]) == (2, 3) and f'{t["online"]} <span class="muted">/ {t["machines"]}</span>' in html
       and t["out_of_date"] == 3 and "3 out of date" in html and t["unacked"] == 1 and t["not_reporting"] == ["Dhivakar VPS"],
       t)

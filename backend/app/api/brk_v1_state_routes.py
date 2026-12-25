@@ -10,12 +10,14 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter
+from app.api.standard_view import close_for_licence, for_licence   # ── UI_SAY_IT_20261225 ── (TD-356) rules stay out for a standard licence
 
 router = APIRouter(prefix="/api/brk", tags=["brk"])
 IST = timezone(timedelta(minutes=330))
 
 
 @router.get("/state")
+@for_licence
 def brk_state_route():
     try:
         from app.engine.brk.brk_runtime import get_brk_engine, get_brk_manager
@@ -62,6 +64,7 @@ def brk_state_route():
 
 
 @router.post("/square_off")
+@close_for_licence
 def brk_square_off_route():
     """Manual flatten (panel two-tap). Uses the manager's full exit path —
     cancel-GTT-verified before any sell (LD8)."""

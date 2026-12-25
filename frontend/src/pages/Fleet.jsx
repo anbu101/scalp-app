@@ -35,7 +35,7 @@ import { useSearchParams } from "react-router-dom";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { colors, spacing, typography, alpha, pnlColor } from "../tokens";
 import { inr, hm, hms, ago, api, useFleetData, box, small, mono, linkBtn, tag, h4, Spark, KiteTag, STATUS_COLOR,
-  Frame, Waiting } from "./fleetKit";
+  Frame, Waiting, oldSince, StopsHit } from "./fleetKit";   // ── UI_FLEET_20261225 ── the last two
 import { MachineView, AlertsView, TradesView, TimelineView } from "./FleetViews";
 import { DayView, HealthView } from "./FleetDay";   // ── FLEET_APP_DAY_20261216 ── (TD-263 part 2)
 import { SupportView } from "./FleetSupport";     // ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3)
@@ -92,7 +92,7 @@ function SignIn({ note, onDone }) {
           background: colors.dangerBg, color: colors.danger }} data-testid="fleet-signin-error">{err}</div>}
         <button type="submit" disabled={busy} style={{ marginTop: spacing.lg, width: "100%", padding: "11px 16px",
           borderRadius: 10, border: "none", fontSize: 15, fontWeight: 600, cursor: busy ? "wait" : "pointer",
-          background: colors.primary, color: "#fff", opacity: busy ? 0.7 : 1 }}>{busy ? "Signing in…" : "Sign in"}</button>
+          background: colors.primary, color: colors.onPrimary, opacity: busy ? 0.7 : 1 }}>{busy ? "Signing in…" : "Sign in"}</button>
       </form>
     </div>
   );
@@ -104,8 +104,12 @@ const boxBtn = { background: "transparent", border: 0, font: "inherit", color: "
    the browser, TC-FLEETAPP-0010): Trades → and Back, or another Fleet tab and back, finds the same box open. */
 let openBox = "";
 
+// ── UI_FLEET_20261225 ── (TD-358, finding 11) a strategy's sum over the fleet is grey when only machines that went quiet trade it.
+const sumColor = (d, s) => ((d.machines || []).some((m) => !oldSince(m) && (m.strategies || []).some((x) => x.name === s.name)) ? pnlColor(s.mtm) : colors.text.muted);
+
 function MachineCard({ m, now, go, open, toggle }) {
   const sc = STATUS_COLOR[m.status] || colors.text.muted;
+  const old = oldSince(m), pc = old ? () => colors.text.muted : pnlColor;   // ── UI_FLEET_20261225 ── (TD-358, finding 11) grey: old figures
   const shown = (m.strategies || []).filter((s) => s.detail && open[`${m.key}|${s.id}`]);   // ── FLEET_STRAT_DETAIL_20261221 ──
   const sub = [
     `v${m.version || "?"}`,
@@ -113,8 +117,7 @@ function MachineCard({ m, now, go, open, toggle }) {
     m.kite?.state === "ok" ? "Kite ✓" : null,
     m.has_numbers ? `booked ${inr(m.booked)}` : null,
     m.open_legs ? `${m.open_legs} open leg${m.open_legs === 1 ? "" : "s"}` : null,
-    m.risk_to_stops !== null && m.risk_to_stops !== undefined && m.open_legs ? `risk to stops ${inr(m.risk_to_stops)}` : null,
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean).map((x, i) => <Fragment key={x}>{i ? " · " : ""}<span style={{ whiteSpace: "nowrap" }}>{x}</span></Fragment>);   // ── UI_FLEET_20261225 ── an amount never breaks at its sign
   return (
     <div style={{ ...box, padding: spacing.md, borderColor: m.problem ? alpha(sc, 45) : colors.border.light }}
       data-testid="fleet-machine">
@@ -130,10 +133,10 @@ function MachineCard({ m, now, go, open, toggle }) {
             <KiteTag kite={m.kite} />
             {m.error && <span style={tag(colors.warning)}>numbers not built</span>}
           </div>
-          <div style={{ ...small, marginTop: 2 }}>{sub}</div>
+          <div style={{ ...small, marginTop: 2 }}>{sub}{m.open_legs ? <StopsHit v={m.risk_to_stops} old={old} lead=" · if " /> : null}</div>{/* ── UI_FLEET_20261225 ── (finding 25) */}
         </div>
         <div style={{ textAlign: "right", flexShrink: 0 }}>
-          <div style={{ ...mono, fontSize: 18, fontWeight: 700, color: m.has_numbers ? pnlColor(m.mtm) : colors.text.muted }}>
+          <div style={{ ...mono, fontSize: 18, fontWeight: 700, color: m.has_numbers ? pc(m.mtm) : colors.text.muted }}>
             {m.has_numbers ? inr(m.mtm) : "—"}
           </div>
           <button type="button" style={{ ...linkBtn, marginTop: 4, padding: "2px 8px", fontSize: 11 }}
@@ -148,8 +151,8 @@ function MachineCard({ m, now, go, open, toggle }) {
             const chip = { fontSize: 12, padding: "3px 8px", borderRadius: 6, background: colors.bg.tertiary,
               border: `1px solid ${on ? colors.text.primary : colors.border.dark}`, color: colors.text.secondary, whiteSpace: "nowrap" };
             const inner = (<>
-              {s.name} <b style={{ ...mono, color: pnlColor(s.mtm) }}>{inr(s.mtm)}</b>
-              {s.in_trade && <span style={{ color: colors.success, marginLeft: 4 }} title="in a trade now">●</span>}
+              {s.name} <b style={{ ...mono, color: pc(s.mtm) }}>{inr(s.mtm)}</b>
+              {s.in_trade && !old && <span style={{ color: colors.success, marginLeft: 4 }} title="in a trade now">●</span>}
               <span style={{ color: colors.text.muted, marginLeft: 4 }}>{s.closed_trades} tr{s.open_legs ? ` · ${s.open_legs} open` : ""}</span>
             </>);
             return s.detail   /* ── FLEET_STRAT_DETAIL_20261221 ── the chip opens its legs under the card */
@@ -158,9 +161,9 @@ function MachineCard({ m, now, go, open, toggle }) {
               : <span key={s.name} style={chip}>{inner}</span>;
           })}
         </div>
-        <Spark points={m.series} width={96} height={28} fill={false} />
+        <Spark points={m.series} width={96} height={28} fill={false} old={old} />
       </div>
-      {shown.map((s) => <StrategyDetail key={s.id} d={s.detail} go={go} stacked onClose={() => toggle(`${m.key}|${s.id}`)} />)}
+      {shown.map((s) => <StrategyDetail key={s.id} d={s.detail} old={old} go={go} stacked onClose={() => toggle(`${m.key}|${s.id}`)} />)}
     </div>
   );
 }
@@ -183,7 +186,8 @@ function MachinesTable({ d, go, open, toggle }) {
     fontVariantNumeric: "tabular-nums", color: colors.text.primary };
   const sub = { display: "block", fontSize: 11, fontWeight: 400, color: colors.text.secondary, whiteSpace: "nowrap" };
   const tot = { ...td, fontWeight: 700, fontSize: 15 };
-  const money = (v, has = true) => (has ? <span style={{ color: pnlColor(v) }}>{inr(v)}</span> : "—");
+  const money = (v, has = true, old = 0) => (has ? <span style={{ color: old ? colors.text.muted : pnlColor(v) }}>{inr(v)}</span> : "—");
+  const anyOld = d.machines.some((m) => oldSince(m));   // ── UI_FLEET_20261225 ── (TD-358, finding 11) a quiet machine's boxes and totals are grey
   const fleetTd = { ...td, borderTop: `1px solid ${colors.border.light}`, borderRadius: 0, color: colors.text.secondary };
   return (
     <div style={{ ...box, padding: spacing.md }} data-testid="fleet-matrix">
@@ -201,6 +205,7 @@ function MachinesTable({ d, go, open, toggle }) {
             {d.machines.map((m) => {
               const sc = STATUS_COLOR[m.status] || colors.text.muted;
               const by = Object.fromEntries((m.strategies || []).map((s) => [s.name, s]));
+              const old = oldSince(m);   // ── UI_FLEET_20261225 ──
               const line = [`v${m.version || "?"}`, m.updated_at ? `updated ${ago(m.updated_at, d.now)}` : "no report yet",
                 m.kite?.state === "ok" ? "Kite ✓" : null].filter(Boolean).join(" · ");
               const shown = cols.map((c) => by[c]).filter((s) => s && s.detail && open[`${m.key}|${s.id}`]);   // ── FLEET_STRAT_DETAIL_20261221 ──
@@ -225,11 +230,12 @@ function MachinesTable({ d, go, open, toggle }) {
                     if (!s) return <td key={c} style={{ ...td, color: colors.border.light }}>·</td>;
                     const on = !!(s.detail && open[`${m.key}|${s.id}`]);
                     const inner = (<>
-                      {inr(s.mtm)}{s.in_trade && <span style={{ color: colors.success, marginLeft: 4 }} title="in a trade now">●</span>}
-                      <span style={sub}>{s.closed_trades} tr{s.open_legs ? ` · ${s.open_legs} legs open` : ""}</span>
+                      {inr(s.mtm)}{s.in_trade && !old && <span style={{ color: colors.success, marginLeft: 4 }} title="in a trade now">●</span>}
+                      <span style={old ? { ...sub, color: "inherit" } : sub}>{s.closed_trades} tr{s.open_legs ? ` · ${s.open_legs} legs open` : ""}</span>
                     </>);
                     return (   /* ── FLEET_STRAT_DETAIL_20261221 ── the box opens its legs under the row; the open box is outlined */
-                      <td key={c} style={{ ...td, background: heat(s.mtm), position: "relative", padding: 0,
+                      <td key={c} style={{ ...td, background: old ? colors.bg.tertiary : heat(s.mtm), position: "relative", padding: 0,
+                        color: old ? colors.text.muted : td.color,   /* ── UI_FLEET_20261225 ── */
                         outline: on ? `2px solid ${colors.text.primary}` : "none", outlineOffset: -1 }}>
                         {s.detail
                           ? <button type="button" data-testid="fleet-x-box" aria-expanded={on} title={`${on ? "Close" : "Show"} ${c}'s legs`}
@@ -242,12 +248,12 @@ function MachinesTable({ d, go, open, toggle }) {
                       </td>
                     );
                   })}
-                  <td style={tot}>{money(m.mtm, m.has_numbers)}</td>
-                  <td style={tot} data-col="booked">{money(m.booked, m.has_numbers)}</td>   {/* ── FLEET_FEED_SCROLL_20261218 ── no Today column */}
+                  <td style={tot}>{money(m.mtm, m.has_numbers, old)}</td>
+                  <td style={tot} data-col="booked">{money(m.booked, m.has_numbers, old)}</td>   {/* ── FLEET_FEED_SCROLL_20261218 ── no Today column */}
                 </tr>
                 {shown.length > 0 && (
                   <tr data-testid="fleet-x-row"><td colSpan={cols.length + 3} style={{ padding: "4px 0 2px" }}>
-                    {shown.map((s) => <StrategyDetail key={s.id} d={s.detail} go={go} onClose={() => toggle(`${m.key}|${s.id}`)} />)}
+                    {shown.map((s) => <StrategyDetail key={s.id} d={s.detail} old={old} go={go} onClose={() => toggle(`${m.key}|${s.id}`)} />)}
                   </td></tr>
                 )}
                 </Fragment>
@@ -256,7 +262,7 @@ function MachinesTable({ d, go, open, toggle }) {
             <tr data-testid="fleet-matrix-total">
               <td style={{ ...fleetTd, textAlign: "left" }}>Fleet</td>
               {(d.strategies || []).map((s) => (
-                <td key={s.name} style={fleetTd}><b style={{ color: pnlColor(s.mtm) }}>{inr(s.mtm)}</b><span style={sub}>{s.machines} mach.</span></td>
+                <td key={s.name} style={fleetTd}><b style={{ color: sumColor(d, s) }}>{inr(s.mtm)}</b><span style={sub}>{s.machines} mach.</span></td>
               ))}
               <td style={{ ...fleetTd, fontWeight: 700, fontSize: 15 }}>{money(t.mtm)}</td>
               <td style={{ ...fleetTd, fontWeight: 700, fontSize: 15 }} data-col="booked">{money(t.booked)}</td>
@@ -269,8 +275,62 @@ function MachinesTable({ d, go, open, toggle }) {
         <span><i style={{ display: "inline-block", width: 14, height: 9, borderRadius: 2, background: heat(-5000), marginRight: 5 }} />loss</span>
         <span><b style={{ color: colors.success }}>●</b> in a trade now</span>
         <span>· = not traded today</span>
+        {anyOld && <span><i style={{ display: "inline-block", width: 14, height: 9, borderRadius: 2, background: colors.bg.tertiary,   /* ── UI_FLEET_20261225 ── */
+          border: `1px solid ${colors.border.medium}`, marginRight: 5 }} />as it was when the machine stopped reporting</span>}
         <span>Click a strategy box for its legs · a machine for its page</span>
       </div>
+    </div>
+  );
+}
+
+/* ── UI_FLEET_20261225 ── (TD-358, findings 24 and 26) what needs you, one line and one button each: "Got it" for an alert (through the
+   app's own backend, as on the Alerts tab), "Open" for a machine. A pressed line goes at once; the next poll brings the rest up to date. */
+function Attention({ d, go, isMobile }) {
+  const [got, setGot] = useState({});   // alert id → true (sent) or the reason it was not
+  const att = (d.attention || []).filter((a) => !a.alert_id || got[a.alert_id] !== true);
+  const more = d.attention_more || 0;
+  if (!att.length && !more) {
+    return (d.machines || []).length > 0 && <div style={{ ...small, fontSize: 13 }} data-testid="fleet-quiet">Nothing needs you</div>;
+  }
+  const send = async (id) => {
+    setGot((g) => ({ ...g, [id]: "" }));
+    let why = "The app's backend did not answer.";
+    try {
+      const r = await api("ack", { method: "POST", body: JSON.stringify({ id, note: "" }) });
+      why = r.body.ok ? true : r.body.error || "It did not work. Try again.";
+    } catch { /* why says it */ }
+    setGot((g) => ({ ...g, [id]: why }));
+  };
+  const btnStyle = { ...linkBtn, fontSize: 13, minHeight: isMobile ? 44 : 30, minWidth: 64 };
+  return (
+    <div style={{ ...box, borderColor: alpha(colors.danger, 40) }} data-testid="fleet-attention">
+      <div style={h4}><span>Needs attention · {att.length + more}</span></div>
+      {att.map((a, i) => {
+        const st = a.alert_id ? got[a.alert_id] : undefined;
+        const time = <span style={{ ...small, ...mono, minWidth: 36 }}>{a.ts ? hm(a.ts) : ""}</span>;
+        return (
+          <div key={`${a.kind}-${a.alert_id ?? a.key}-${i}`} data-testid="fleet-attention-row" style={{ display: "flex",
+            alignItems: isMobile ? "flex-start" : "center", gap: spacing.sm, padding: "7px 0",
+            borderTop: i ? `1px solid ${colors.border.dark}` : "none", fontSize: 13 }}>
+            {isMobile ? time : <span style={{ width: 22, textAlign: "center" }}>{a.icon}</span>}
+            <span style={{ flex: 1, color: colors.text.secondary, minWidth: 0, overflowWrap: "anywhere" }}>
+              <b style={{ color: colors.text.primary }}>{a.machine}{a.codename ? ` · ${a.codename}` : ""}</b> — {a.text}
+              {st && st !== true && <span style={{ display: "block", color: colors.danger, marginTop: 2 }}>{st}</span>}
+            </span>
+            {!isMobile && time}
+            {a.alert_id
+              ? <button type="button" style={btnStyle} disabled={st === ""} onClick={() => send(a.alert_id)}>{st === "" ? "Sending…" : "Got it"}</button>
+              : <button type="button" style={btnStyle} onClick={() => go("machine", { key: a.key })}>Open</button>}
+          </div>
+        );
+      })}
+      {more > 0 && (
+        <div style={{ marginTop: spacing.sm }}>
+          <button type="button" style={{ ...linkBtn, border: "none", padding: 0, color: colors.primary }}
+            onClick={() => go("alerts", { unacked: "1", days: "7" })}>
+            +{more} more waiting → Alerts</button>
+        </div>
+      )}
     </div>
   );
 }
@@ -296,7 +356,7 @@ function DashboardView({ ctx }) {   // ── FLEET_APP_VIEWS_20261216 ── wa
     notRep.length ? `${notRep.slice(0, 3).join(", ")} not reporting` : "all reporting",
     t.out_of_date ? `${t.out_of_date} out of date` : null,
   ].filter(Boolean).join(" · ");
-  const att = d.attention || [];
+  const attention = <Attention d={d} go={go} isMobile={isMobile} />;   // ── UI_FLEET_20261225 ── (finding 24) first on the phone
   return frame(
     <>
       {error && <div style={{ marginBottom: spacing.md, padding: "8px 12px", borderRadius: 8, fontSize: 13,
@@ -308,33 +368,9 @@ function DashboardView({ ctx }) {   // ── FLEET_APP_VIEWS_20261216 ── wa
       <div style={{ display: "grid", gap: spacing.md, alignItems: "stretch",
         gridTemplateColumns: isMobile ? "1fr" : "minmax(0, 3fr) minmax(260px, 1fr)" }} data-testid="fleet-columns">
         <div style={{ display: "flex", flexDirection: "column", gap: spacing.md, minWidth: 0 }}>
+          {isMobile && attention}
           <FleetHero d={d} isMobile={isMobile} go={go} onlineSub={onlineSub} />   {/* ── FLEET_HERO_20261218 ── (TD-294) */}
-
-          {att.length > 0 && (
-            <div style={{ ...box, borderColor: alpha(colors.danger, 40) }} data-testid="fleet-attention">
-              <div style={h4}><span>Needs attention · {att.length + (d.attention_more || 0)}</span></div>
-              {att.map((a, i) => (
-                <div key={`${a.kind}-${a.alert_id ?? a.key}-${i}`} style={{ display: "flex", alignItems: "center", gap: spacing.sm,
-                  padding: "7px 0", borderTop: i ? `1px solid ${colors.border.dark}` : "none", fontSize: 13 }}>
-                  <span style={{ width: 22, textAlign: "center" }}>{a.icon}</span>
-                  <span style={{ flex: 1, color: colors.text.secondary, minWidth: 0 }}>
-                    <b style={{ color: colors.text.primary }}>{a.machine}{a.codename ? ` · ${a.codename}` : ""}</b> — {a.text}
-                  </span>
-                  <span style={{ ...small, ...mono }}>{a.ts ? hm(a.ts) : ""}</span>
-                  <button type="button" style={linkBtn} onClick={() => (a.alert_id
-                    ? go("alerts", { device: a.key, unacked: "1", days: "7" })
-                    : go("machine", { key: a.key }))}>Open →</button>
-                </div>
-              ))}
-              {d.attention_more > 0 && (
-                <div style={{ marginTop: spacing.sm }}>
-                  <button type="button" style={{ ...linkBtn, border: "none", padding: 0, color: colors.primary }}
-                    onClick={() => go("alerts", { unacked: "1", days: "7" })}>
-                    +{d.attention_more} more unacknowledged → Alerts</button>
-                </div>
-              )}
-            </div>
-          )}
+          {!isMobile && attention}
 
           {(d.machines || []).length === 0
             ? <div style={{ ...box, ...small }}>No machine is in the fleet yet.</div>
@@ -351,7 +387,7 @@ function DashboardView({ ctx }) {   // ── FLEET_APP_VIEWS_20261216 ── wa
                 {d.strategies.map((s) => (
                   <span key={s.name} style={{ fontSize: 13, padding: "4px 10px", borderRadius: 8, background: colors.bg.tertiary,
                     color: colors.text.secondary }}>
-                    {s.name} <b style={{ ...mono, color: pnlColor(s.mtm) }}>{inr(s.mtm)}</b>
+                    {s.name} <b style={{ ...mono, color: sumColor(d, s) }}>{inr(s.mtm)}</b>
                     <span style={{ color: colors.text.muted }}> · {s.machines} mach.</span>
                   </span>
                 ))}
@@ -394,14 +430,14 @@ export default function Fleet() {
 
   const onSignedOut = useCallback((note) => { setSignIn({ note: note || "" }); }, []);
   // ── FLEET_APP_VIEWS_20261216 ── a view and its filters live in the address: #/fleet?v=alerts&device=…
-  const go = useCallback((v, params = {}) => {
+  const go = useCallback((v, params = {}, stay = false) => {   // ── UI_FLEET_20261225 ── stay: a filter changed, keep the place on the page
     const q = new URLSearchParams();
     if (v) q.set("v", v);
     Object.entries(params).forEach(([k, val]) => {
       (Array.isArray(val) ? val : [val]).forEach((x) => { if (x !== undefined && x !== null && String(x) !== "") q.append(k, String(x)); });
     });
     setSp(q);
-    window.scrollTo?.(0, 0);
+    if (!stay) window.scrollTo?.(0, 0);
   }, [setSp]);
 
   const signOut = async () => {

@@ -7,6 +7,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { colors, spacing } from "../../tokens";
+import { count, fmtDay, fmtMoney, fmtPrice, toneOf } from "../kit/format";   // ── UI_ONE_LOOK_20261225 ── (TD-360, findings 30, 31) the amounts, days and times of every other page
+import { stratName } from "../../strategies/displayNames";
 
 async function api(path, method = "GET") {
   const r = await fetch(`${getApiBase()}${path}`, { method, headers: { "Content-Type": "application/json" } });
@@ -14,9 +16,11 @@ async function api(path, method = "GET") {
   if (!r.ok) { const e = new Error(j.detail || `HTTP ${r.status}`); e.status = r.status; throw e; }
   return j;
 }
-const inr = (v) => (v == null ? "—" : `${v > 0 ? "−" : v < 0 ? "+" : ""}₹${Math.abs(Math.round(v)).toLocaleString("en-IN")}`);   // slippage: + paid → shown −
-const num = (v, d = 2) => (v == null ? "—" : Number(v).toFixed(d));
-const tone = (v) => (v == null ? colors.text.muted : v > 0 ? colors.loss : colors.success);
+const nameOf = (sid, name) => (sid && sid !== "?" ? stratName(sid, true) : name);   // admin page; "?" = an order of no strategy
+const paid = (v) => (v == null ? null : -v);                                      // the route counts slippage as a cost: + is money paid away → shown as a minus
+const inr = (v) => fmtMoney(paid(v));
+const unit = (v) => fmtMoney(paid(v), { dp: 2 });
+const tone = (v) => toneOf(paid(v));
 
 export default function SlippagePanel({ card }) {
   const [days, setDays] = useState(10);
@@ -48,7 +52,7 @@ export default function SlippagePanel({ card }) {
       <div style={{ display: "flex", alignItems: "center", gap: spacing.md, flexWrap: "wrap", marginBottom: spacing.sm }}>
         <div style={{ fontSize: 14, fontWeight: 700, color: colors.text.primary }}>Live slippage</div>
         <div style={{ fontSize: 12, color: colors.text.secondary, flex: "1 1 320px" }}>
-          Each live order's fill against the LTP the app held when it sent it — − means paid away. Stop-losses and targets
+          What each live order was filled at, against the price the app had when it sent it. A minus is money paid away. Stop-losses and targets
           the broker triggers itself (GTT) are measured against their trigger price.   {/* ── SLIP_GTT_20261031 ── */}
         </div>
         <select aria-label="Days" value={days} onChange={(e) => setDays(Number(e.target.value))}
@@ -62,7 +66,7 @@ export default function SlippagePanel({ card }) {
         </button>
       </div>
       {msg && <div style={{ fontSize: 12, color: colors.text.secondary, marginBottom: spacing.sm }}>{msg}</div>}
-      {!rows.length && sum && <div style={{ fontSize: 12.5, color: colors.text.muted }}>No live orders in this period — fills appear once a strategy trades live.</div>}
+      {!rows.length && sum && <div style={{ fontSize: 12.5, color: colors.text.muted }}>No live orders in this period. Fills appear once a strategy trades live.</div>}
       {strategies.length > 0 && (
         <div style={{ overflowX: "auto", marginBottom: spacing.lg }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
@@ -74,12 +78,12 @@ export default function SlippagePanel({ card }) {
             <tbody>
               {strategies.map(([sid, a]) => (
                 <tr key={sid} style={{ borderTop: `1px solid ${colors.border.light}` }}>
-                  <td style={{ ...td, textAlign: "left", fontWeight: 600 }}>{a.name}</td>
+                  <td style={{ ...td, textAlign: "left", fontWeight: 600 }}>{nameOf(sid, a.name)}</td>
                   <td style={td}>{a.orders}</td><td style={td}>{a.measured}</td><td style={td}>{a.units}</td>
                   <td style={{ ...td, color: tone(a.slip_rs), fontWeight: 700 }}>{inr(a.slip_rs)}</td>
-                  <td style={{ ...td, color: tone(a.per_unit) }}>{a.per_unit == null ? "—" : `${a.per_unit > 0 ? "−" : "+"}₹${Math.abs(a.per_unit).toFixed(2)}`}</td>
+                  <td style={{ ...td, color: tone(a.per_unit) }}>{unit(a.per_unit)}</td>
                   {/* ── SLIP_SOURCE_20261217 ── the usual fill, and how old the LTP was when the order went */}
-                  <td style={{ ...td, color: tone(a.median_per_unit) }}>{a.median_per_unit == null ? "—" : `${a.median_per_unit > 0 ? "−" : "+"}₹${Math.abs(a.median_per_unit).toFixed(2)}`}</td>
+                  <td style={{ ...td, color: tone(a.median_per_unit) }}>{unit(a.median_per_unit)}</td>
                   <td style={td}>{a.median_ref_age_s == null ? "—" : `${a.median_ref_age_s}s`}</td>
                   <td style={td}>{a.measured ? `${a.adverse}/${a.measured}` : "—"}</td>
                   <td style={td}>{a.avg_delay_s == null ? "—" : `${a.avg_delay_s}s`}</td>
@@ -93,8 +97,8 @@ export default function SlippagePanel({ card }) {
       {Object.keys(sum?.by_role || {}).length > 0 && (
         <div style={{ fontSize: 12, color: colors.text.secondary, marginBottom: spacing.lg }}>
           {Object.entries(sum.by_role).map(([sid, roles]) => (
-            <div key={sid}>{(sum.strategies[sid] || {}).name || sid}: {Object.entries(roles).map(([role, a]) =>
-              `${role.toLowerCase()} ${a.per_unit == null ? "—" : `${a.per_unit > 0 ? "−" : "+"}₹${Math.abs(a.per_unit).toFixed(2)}`} a unit over ${a.measured} fill(s)`).join(" · ")}</div>
+            <div key={sid}>{nameOf(sid, (sum.strategies[sid] || {}).name)}: {Object.entries(roles).map(([role, a]) =>
+              `${role.toLowerCase()} ${unit(a.per_unit)} a unit over ${count(a.measured, "fill")}`).join(" · ")}</div>
           ))}
         </div>
       )}
@@ -109,14 +113,14 @@ export default function SlippagePanel({ card }) {
             <tbody>
               {rows.map((r, i) => (
                 <tr key={r.order_id || i} style={{ borderTop: `1px solid ${colors.border.light}` }}>
-                  <td style={{ ...td, textAlign: "left", fontFamily: "monospace" }}>{r.day}</td>
-                  <td style={{ ...td, fontFamily: "monospace" }}>{r.time}</td>
-                  <td style={{ ...td, textAlign: "left" }}>{r.name}</td>
+                  <td style={{ ...td, textAlign: "left" }}>{fmtDay(r.day)}</td>
+                  <td style={td}>{r.time}</td>
+                  <td style={{ ...td, textAlign: "left" }}>{nameOf(r.strategy_id, r.name)}</td>
                   <td style={{ ...td, textAlign: "left", fontFamily: "monospace" }}>{r.symbol}</td>
                   <td style={{ ...td, textAlign: "left", color: colors.text.secondary }}>{r.leg_role ? `${r.leg_role.toLowerCase()} ${r.leg_which || ""}` : "—"}</td>
                   <td style={td}>{r.side}</td><td style={td}>{r.filled_qty ?? r.qty ?? "—"}</td>
-                  <td style={td}>{num(r.ref)}</td><td style={td}>{num(r.fill)}</td>
-                  <td style={{ ...td, color: tone(r.slip_per_unit) }}>{r.slip_per_unit == null ? "—" : `${r.slip_per_unit > 0 ? "−" : "+"}${Math.abs(r.slip_per_unit).toFixed(2)}`}</td>
+                  <td style={td}>{fmtPrice(r.ref)}</td><td style={td}>{fmtPrice(r.fill)}</td>
+                  <td style={{ ...td, color: tone(r.slip_per_unit) }}>{unit(r.slip_per_unit)}</td>
                   <td style={{ ...td, color: tone(r.slip_rs), fontWeight: 600 }}>{inr(r.slip_rs)}</td>
                   <td style={td}>{r.delay_s == null ? "—" : `${r.delay_s}s`}</td>
                   <td style={{ ...td, color: r.error || /REJECT|CANCEL/.test(r.status || "") ? colors.loss : colors.text.secondary }}>{r.error ? "error" : (r.status || "pending")}</td>

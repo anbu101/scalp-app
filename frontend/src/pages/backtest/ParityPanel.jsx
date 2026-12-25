@@ -8,9 +8,10 @@
    ── PARITY_OPEN_PAIR_20261102 ── a MATCHED row may be open on one side only
    (open_side "bt" | "app": e.g. the backtest still holds a wing the app's
    Dashboard square-off closed) — the Δ exit cell says which side is open.
-   Card / btn / inputStyle / apiCall / fmtInr come from Backtest.jsx. */
+   Card / btn / inputStyle / apiCall come from Backtest.jsx. */
 import React, { useEffect, useState } from "react";
 import { colors, spacing, typography, pnlStyle } from "../../tokens";
+import { fmtMoney } from "../../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
 
 const STATUS = {
   MATCHED: { c: "var(--c-success)", t: "Matched" },
@@ -26,7 +27,7 @@ const VERDICT = { "match": "var(--c-success)", "same trades, timing differs": "v
   "same trades, app exited manually": "var(--c-warning)",
   "same trades, different strikes": "var(--c-warning)", "trades differ": "var(--c-loss)", "no trades on either side": "var(--c-text-muted)" };
 const signed = (v) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}`);
-const signedRs = (v) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}₹${Math.abs(v).toFixed(2)}`);
+const signedRs = (v) => fmtMoney(v, { dp: 2 });
 
 /* ── VET_NEAR_OBS_20261106 ── a row's label: an exit the app did not take is not "Matched";
    a Velvet difference on a bar within a few points of the trend test is
@@ -71,7 +72,7 @@ function TimingNote({ r, which }) {
   );
 }
 
-function Leg({ l, fmtInr, pnl, day, scaled }) {
+function Leg({ l, pnl, day, scaled }) {
   if (!l) return <span style={{ color: colors.text.muted }}>—</span>;
   const carried = l.entry_day && day && l.entry_day !== day;   // ── PARITY_V2_20261030 ──
   return (
@@ -81,13 +82,13 @@ function Leg({ l, fmtInr, pnl, day, scaled }) {
         {carried ? `${l.entry_day.slice(5)} ` : ""}{l.entry_hhmm} @ {l.entry?.toFixed(2)} → {l.exit_hhmm ? `${l.exit_hhmm} @ ${l.exit != null ? l.exit.toFixed(2) : "—"}` : "still open"}
         {l.reason ? ` · ${l.reason}` : ""}{l.wing_modelled ? " · wing modelled" : ""}{l.qty ? ` · qty ${l.qty}` : ""}
       </div>
-      {pnl != null && <div style={pnlStyle(pnl)}>{pnl < 0 ? "−" : "+"}{fmtInr(Math.abs(pnl))}
-        {scaled != null && <span style={{ color: colors.text.muted, fontWeight: 500 }}> · at app size {scaled < 0 ? "−" : "+"}{fmtInr(Math.abs(scaled))}</span>}</div>}
+      {pnl != null && <div style={pnlStyle(pnl)}>{fmtMoney(pnl)}
+        {scaled != null && <span style={{ color: colors.text.muted, fontWeight: 500 }}> · at app size {fmtMoney(scaled)}</span>}</div>}
     </div>
   );
 }
 
-export default function ParityPanel({ Card, btn, inputStyle, apiCall, fmtInr }) {
+export default function ParityPanel({ Card, btn, inputStyle, apiCall }) {
   const [meta, setMeta] = useState(null);
   const [day, setDay] = useState("");
   const [sid, setSid] = useState("TSG_V1");
@@ -201,9 +202,9 @@ export default function ParityPanel({ Card, btn, inputStyle, apiCall, fmtInr }) 
             </span>
           </div>
           <div style={{ fontSize: 12.5, color: colors.text.secondary, marginBottom: spacing.md }}>
-            P/L before charges — backtest{s.size_differs ? " (at app size)" : ""} <b style={pnlStyle(s.bt_pnl)}>{s.bt_pnl < 0 ? "−" : "+"}{fmtInr(Math.abs(s.bt_pnl))}</b> ·
-            app{s.hedge ? " (excl. hedges)" : ""} <b style={pnlStyle(s.app_pnl)}>{s.app_pnl < 0 ? "−" : "+"}{fmtInr(Math.abs(s.app_pnl))}</b>
-            {s.hedge && s.hedge_pnl ? <> · hedges <b style={pnlStyle(s.hedge_pnl)}>{s.hedge_pnl < 0 ? "−" : "+"}{fmtInr(Math.abs(s.hedge_pnl))}</b></> : null} · replayed in {res.took_s}s
+            P/L before charges — backtest{s.size_differs ? " (at app size)" : ""} <b style={pnlStyle(s.bt_pnl)}>{fmtMoney(s.bt_pnl)}</b> ·
+            app{s.hedge ? " (excl. hedges)" : ""} <b style={pnlStyle(s.app_pnl)}>{fmtMoney(s.app_pnl)}</b>
+            {s.hedge && s.hedge_pnl ? <> · hedges <b style={pnlStyle(s.hedge_pnl)}>{fmtMoney(s.hedge_pnl)}</b></> : null} · replayed in {res.took_s}s
           </div>
           {res.notes?.length > 0 && (
             <ul style={{ margin: `0 0 ${spacing.md}px`, paddingLeft: 18, fontSize: 12, color: colors.text.muted }}>
@@ -224,8 +225,8 @@ export default function ParityPanel({ Card, btn, inputStyle, apiCall, fmtInr }) 
                     <tr key={i} style={{ borderTop: `1px solid ${colors.border.light}` }}>
                       <td style={{ ...td, color: st.c, fontWeight: 700, whiteSpace: "nowrap" }}>{st.t}{r.open ? <div style={{ fontWeight: 500, color: colors.text.muted }}>open · entry only</div> : null}{r.near ? <NearNote r={{ ...r, was: st.was }} /> : null}{/* ── PICK_RECORD_20261218 ── */ r.cap_tie && r.cap_tie.text ? <div style={{ fontWeight: 500, color: colors.text.muted, whiteSpace: "normal", maxWidth: 240, marginTop: 2 }}>{r.cap_tie.text}</div> : null}{/* ── PARITY_STOP_NEAR_20261221 ── */ (r.stop_near || r.stop_follow) && (r.stop_near || r.stop_follow).text ? <div style={{ fontWeight: 500, color: colors.text.muted, whiteSpace: "normal", maxWidth: 240, marginTop: 2 }}>{(r.stop_near || r.stop_follow).text}</div> : null}{r.carried_in ? <div style={{ fontWeight: 500, color: colors.text.muted }}>carried in · entered {(r.app || r.bt || {}).entry_day || "earlier"}</div> : null}</td>
                       <td style={{ ...td, whiteSpace: "nowrap" }}>{x.side} {x.type}</td>
-                      <td style={td}><Leg l={r.bt} fmtInr={fmtInr} pnl={r.bt_pnl} day={res.day} scaled={r.bt_pnl_at_app_qty} /></td>
-                      <td style={td}><Leg l={r.app} fmtInr={fmtInr} pnl={r.app_pnl} day={res.day} /></td>
+                      <td style={td}><Leg l={r.bt} pnl={r.bt_pnl} day={res.day} scaled={r.bt_pnl_at_app_qty} /></td>
+                      <td style={td}><Leg l={r.app} pnl={r.app_pnl} day={res.day} /></td>
                       <td style={{ ...td, whiteSpace: "nowrap" }}>{r.entry_delta_min != null ? <>{signed(r.entry_delta_min)} min<br />{signedRs(r.entry_px_diff)}</> : "—"}<TimingNote r={r} which="entry" /></td>
                       <td style={{ ...td, whiteSpace: "nowrap" }}>{r.exit_delta_min != null ? <>{signed(r.exit_delta_min)} min<br />{signedRs(r.exit_px_diff)}</> : "—"}<TimingNote r={r} which="exit" />{r.open_side ? <div style={{ color: colors.text.muted }}>{r.open_side === "bt" ? "backtest still open" : "app still open"}</div>
                         : r.same_reason === false ? <div style={{ color: colors.warning }}>other reason</div> : null}</td>

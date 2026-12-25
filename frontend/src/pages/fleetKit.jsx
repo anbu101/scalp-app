@@ -82,6 +82,28 @@ export function ago(ts, now) {
   return `${Math.floor(s / 86400)} days ago`;
 }
 
+/* ── UI_FLEET_20261225 ── (TD-358, finding 11) a machine that went quiet keeps its figures, in grey. The time they are from (0 = current):
+   the portal says it (`as_of`, pages.old_since); one that was not updated yet does not, then the machine's status and its last report do
+   (a report made after the close is the whole day). */
+export function oldSince(m) {
+  if (!m) return 0;
+  if (m.as_of !== undefined) return m.as_of || 0;
+  const p = (m.status === "bad" || m.status === "warn") && m.has_numbers ? istParts(m.updated_at) : null;
+  return p && `${p.h}:${p.m}` < "15:45" ? m.updated_at : 0;
+}
+export const quietNote = (ts) => `Not reporting since ${hm(ts)}. These are its last figures.`;   // pages._quiet_note
+
+/* the words beside the fleet's total and the line under it: the portal's own (pages.fleet_scope), or from the machines when it sends none */
+export function fleetScope(d) {
+  const t = d.totals || {}, ms = d.machines || [], n = t.machines ?? ms.length;
+  if (t.scope) return { text: t.scope, includes: t.includes || "", allOld: !!t.all_old };
+  const old = ms.filter((m) => oldSince(m));
+  if (!old.length) return { text: n === 1 ? "1 machine" : `all ${n} machines`, includes: "", allOld: false };
+  return { text: n === 1 ? "1 machine, not reporting" : `${n - old.length} of ${n} machines reporting`,
+    includes: `Includes ${old.map((m) => `${m.label} as it was at ${hm(oldSince(m))} (${inr(m.mtm)})`).join(", ")}. Not reporting.`,
+    allOld: old.length === ms.filter((m) => m.has_numbers).length };
+}
+
 export function portalLink(portal, path) {
   return `${String(portal || "").replace(/\/+$/, "")}${path}`;
 }
@@ -159,7 +181,7 @@ export const field = {
   color: colors.text.primary, fontSize: 13, boxSizing: "border-box", maxWidth: "100%",
 };
 export const fieldLabel = { ...typography.bodySmall, color: colors.text.secondary, display: "flex", flexDirection: "column", gap: 4 };
-export const primaryBtn = { ...linkBtn, background: colors.primary, color: "#fff", border: "none", padding: "8px 14px", fontSize: 13 };
+export const primaryBtn = { ...linkBtn, background: colors.primary, color: colors.onPrimary, border: "none", padding: "8px 14px", fontSize: 13 };
 export const warnBox = { padding: "8px 12px", borderRadius: 8, fontSize: 13, background: colors.warningBg, color: colors.warning };
 
 const KIND_COLOR = { CRITICAL: colors.danger, ORDER_REJECTED: colors.danger, SYSTEM_ALERT: colors.warning,
@@ -170,14 +192,14 @@ export function KindChip({ kind }) {
   return <span style={{ ...tag(c), marginLeft: 0 }}>{String(kind || "").replace(/_/g, " ")}</span>;
 }
 
-export function Spark({ points, width = 160, height = 40, fill = true }) {
+export function Spark({ points, width = 160, height = 40, fill = true, old }) {   // ── UI_FLEET_20261225 ── old: grey
   const vals = (points || []).map((p) => Number(Array.isArray(p) ? p[1] : p)).filter(Number.isFinite).slice(-400);
   if (vals.length < 2) return null;
   const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals), rng = hi - lo || 1;
   const xy = vals.map((v, i) => [(i / (vals.length - 1)) * width, height - ((v - lo) / rng) * (height - 4) - 2]);
   const d = `M${xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" L")}`;
   const z = height - ((0 - lo) / rng) * (height - 4) - 2;
-  const c = vals[vals.length - 1] < 0 ? colors.loss : colors.profit;
+  const c = old ? colors.text.muted : vals[vals.length - 1] < 0 ? colors.loss : colors.profit;
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true"
       style={{ display: "block", flexShrink: 0 }}>
@@ -254,8 +276,20 @@ export function Table({ cols, rows, rowKey, empty, isMobile, testId }) {
   );
 }
 
-export function Money({ v }) {
-  return <b style={{ ...mono, color: pnlColor(v) }}>{inr(v)}</b>;
+export function Money({ v, old }) {   // ── UI_FLEET_20261225 ── old: the same figure, grey
+  return <b style={{ ...mono, color: old ? colors.text.muted : pnlColor(v) }}>{inr(v)}</b>;
+}
+
+/* ── UI_FLEET_20261225 ── (TD-358, finding 25) pages.stops_hit: "If every stop is hit −₹87,709". The portal sends what the stops can
+   cost from here as a plus figure; it is money you would lose, so it is written as a loss. Nothing when no stop is known. */
+export function StopsHit({ v, old, lead = "If " }) {
+  if (v === null || v === undefined) return null;
+  return <>{lead}every stop is hit <span style={{ whiteSpace: "nowrap", color: old ? colors.text.muted : pnlColor(-v) }}>{inr(-v)}</span></>;
+}
+
+/* ── UI_FLEET_20261225 ── (TD-358, finding 11) the amber line that names a machine whose figures are old */
+export function OldLine({ text, testId = "fleet-old" }) {
+  return text ? <div data-testid={testId} style={{ ...typography.bodyMedium, color: colors.warning, overflowWrap: "anywhere" }}>{text}</div> : null;
 }
 
 /* ── the frame every view sits in: title, who / when, the tabs, Open in browser, Sign out ── */

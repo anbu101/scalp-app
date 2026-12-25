@@ -1,11 +1,13 @@
 from fastapi import APIRouter
 from app.trading.trade_state_manager import TradeStateManager
 from app.event_bus.audit_logger import write_audit_log
+from app.api.standard_view import for_licence   # ── UI_SAY_IT_20261225 ── (TD-356) rules stay out for a standard licence
 
 router = APIRouter(tags=["trade-state"])
 
 
 @router.get("/trade/state")
+@for_licence
 def get_trade_state():
     """
     Authoritative trade + slot state for UI.

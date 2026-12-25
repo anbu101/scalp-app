@@ -172,7 +172,7 @@ await tc("TC-FLEETAPP-0021", "Acknowledge sends the alert and the note, the row 
   const p = fresh("/fleet?v=alerts&days=7");
   await until(() => p.el.querySelector('[data-testid="fleet-ack"] input'), "the Ack form");
   typeInto(p.el.querySelector('[data-testid="fleet-ack"] input'), "funds added");
-  click(byText(p.el, '[data-testid="fleet-ack"] button', "Ack"));
+  click(byText(p.el, '[data-testid="fleet-ack"] button', "Got it"));   // ── UI_FLEET_20261225 ── was "Ack"
   await until(() => p.el.textContent.includes("✓ anbu"), "the acknowledged row");
   const post = CALLS.find((c) => c.method === "POST");
   ok(post && post.rel === "ack" && JSON.stringify(post.body) === JSON.stringify({ id: 11, note: "funds added" }), `ack body ${JSON.stringify(post)}`);
@@ -199,18 +199,18 @@ await tc("TC-FLEETAPP-0022", "A machine's page in the app: the five numbers roun
   ok(p.where() === "/fleet?v=machine&key=KEY%2F1+%3F", `address ${p.where()}`);
   ok(CALLS.some((c) => c.rel === "view/machine?key=KEY%2F1+%3F"), "the machine key did not go escaped to the backend");
   const txt = p.el.textContent;
-  for (const s of ["+₹6,090", "−₹4,792", "+₹1,000", "+₹500", "−₹123", "risk to stops +₹900", "Kite: NOT logged in", "1,234.50",
+  for (const s of ["+₹6,090", "−₹4,792", "+₹1,000", "+₹500", "−₹123", "if every stop is hit −₹900" /* ── UI_FLEET_20261225 ── (finding 25) was "risk to stops +₹900" */, "Kite: NOT logged in", "1,234.50",
     "15 Dec 10:30:00", "Some marks are approximate or stale.", "entered <i>x</i>", "v12.0.82", "sent to Telegram"]) {
     ok(txt.includes(s), `"${s}" missing`);
   }
   click(byText(p.el, "button", "Open in browser ↗"));
   ok(OPENED[0] === "https://portal.test/machine/KEY%2F1%20%3F", `Open in browser opened ${OPENED[0]}`);
-  click(byText(p.el, "button", "2 unacknowledged"));
+  click(byText(p.el, "button", "2 alerts waiting"));   // ── UI_FLEET_20261225 ── was "2 unacknowledged"
   await until(() => p.where() === "/fleet?v=alerts&device=KEY%2F1+%3F&unacked=1&days=7", `address ${p.where()}`);
   p.unmount();
 });
 
-await tc("TC-FLEETAPP-0023", "Trades in the app: filters apply on Show (ticked machines, strategy, dates), the three numbers, "
+await tc("TC-FLEETAPP-0023", "Trades in the app: filters apply as they are changed (ticked machines, strategy, dates), the three numbers, "
   + "open legs marked open, and Download CSV saves the website's own CSV under its name", async () => {
   ROUTES = { "view/trades*": (rel) => (rel.includes("csv=1")
     ? wrap({ filename: "fleet-trades-2026-12-16-2026-12-16.csv", rows: 2, csv: CSV }) : tradesAnswer(rel)) };
@@ -223,15 +223,17 @@ await tc("TC-FLEETAPP-0023", "Trades in the app: filters apply on Show (ticked m
   ok(CALLS.filter((c) => c.rel.startsWith("view/trades")).length === 1, "Trades read more than once (it must not poll)");
   const anbu = [...p.el.querySelectorAll("label")].find((l) => l.textContent === "Anbu").querySelector("input");
   click(anbu);
-  typeInto(p.el.querySelector('input[placeholder="e.g. IC_V2"]'), "ic_v2");
-  ok(p.where() === "/fleet?v=trades", "a filter applied before Show");
-  click(byText(p.el, "button", "Show"));
-  await until(() => p.where() === "/fleet?v=trades&device=KEY-2&strategy=ic_v2&from=2026-12-16&to=2026-12-16", `address ${p.where()}`);
-  await until(() => CALLS.some((c) => c.rel === "view/trades?device=KEY-2&strategy=ic_v2&from=2026-12-16&to=2026-12-16"), "the filtered read");
+  // ── UI_FLEET_20261225 ── (TD-358, finding 26) each change applies at once and the strategy is picked from a list (was: typed, with Show)
+  await until(() => p.where() === "/fleet?v=trades&device=KEY-2&from=2026-12-16&to=2026-12-16", `address ${p.where()}`);
+  const pick = () => [...p.el.querySelectorAll("select")].find((s) => [...s.options].some((o) => o.value === "IC_V2" && o.textContent === "Icarus"));
+  await until(pick, "the strategies to pick from");
+  typeInto(pick(), "IC_V2");
+  await until(() => p.where() === "/fleet?v=trades&device=KEY-2&strategy=IC_V2&from=2026-12-16&to=2026-12-16", `address ${p.where()}`);
+  await until(() => CALLS.some((c) => c.rel === "view/trades?device=KEY-2&strategy=IC_V2&from=2026-12-16&to=2026-12-16"), "the filtered read");
   await until(() => !p.el.querySelector('[data-testid="fleet-trades-csv"]').disabled, "the CSV button (off until the rows are in)");
   click(p.el.querySelector('[data-testid="fleet-trades-csv"]'));
   await until(() => p.el.textContent.includes("Saved fleet-trades-2026-12-16-2026-12-16.csv (2 legs)"), "the saved message");
-  ok(CALLS.some((c) => c.rel === "view/trades?device=KEY-2&strategy=ic_v2&from=2026-12-16&to=2026-12-16&csv=1"), "the CSV call");
+  ok(CALLS.some((c) => c.rel === "view/trades?device=KEY-2&strategy=IC_V2&from=2026-12-16&to=2026-12-16&csv=1"), "the CSV call");
   ok(BLOBS.length === 1 && (await BLOBS[0].text()) === CSV, "the saved file is not the website's CSV");
   ok(CLICKED_LINKS.length === 1 && CLICKED_LINKS[0].download === "fleet-trades-2026-12-16-2026-12-16.csv", "file name");
   p.unmount();
@@ -265,8 +267,8 @@ await tc("TC-FLEETAPP-0024", "Timeline in the app: another day shows its events 
   await until(() => p.where() === "/fleet?v=machine&key=KEY%2F1+%3F", `address ${p.where()}`);
   p.unmount();
   const q = fresh("/fleet");
-  await until(() => byText(q.el, "button", "Alerts to acknowledge"), "the alerts count");
-  click(byText(q.el, "button", "Alerts to acknowledge"));
+  await until(() => byText(q.el, "button", "Alerts waiting"), "the alerts count");   // ── UI_FLEET_20261225 ── was "Alerts to acknowledge"
+  click(byText(q.el, "button", "Alerts waiting"));
   await until(() => q.where() === "/fleet?v=alerts&unacked=1&days=7", `address ${q.where()}`);
   q.unmount();
 });
@@ -371,21 +373,21 @@ await tc("TC-FLEETAPP-0029", "The Day summary of one day in the app: the website
 });
 
 await tc("TC-FLEETAPP-0030", "A period's Day summary in the app: totals and one row per day as the website prints them; ticks and dates "
-  + "apply on Show; a quick pick keeps the ticks; a tab and a day open in the app with the website's filter names", async () => {
+  + "apply as they are changed; a quick pick keeps the ticks; a tab and a day open in the app with the website's filter names", async () => {
   ROUTES = { "view/day*": dayRoute };
   const p = fresh("/fleet?v=day&from=2026-12-01&to=2026-12-16");
   await until(() => p.el.querySelector('[data-testid="fleet-day-rows"]'), "the rows by day");
   const t = txt(p.el);
   ok(t.includes(`Fleet booked (LIVE)${FX.want.p_booked}`) && t.includes(`After charges${FX.want.p_net}`), "period totals");
-  ok(t.includes(`2026-12-01 to 2026-12-16 · ${FX.summary.days_with_summary} day(s) with a summary`), "the period line");
+  ok(t.includes(`1 Dec to 16 Dec · ${FX.summary.days_with_summary} days with a summary`), "the period line");   // ── UI_FLEET_20261225 ── days in words (was 2026-12-01)
+  const inWords = (iso) => { const d = Number(iso.slice(8)); return `${d > 9 ? `${["Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Mon"][(d - 1) % 7]} ` : ""}${d} Dec`; };   // 1 Dec 2026 is a Tuesday; "today" is the 16th
   const rows = [...p.el.querySelectorAll('[data-testid="fleet-day-rows"] tbody tr')];
   ok(rows.length === FX.want.by_day.length + 1, `${rows.length} rows`);
-  const bad = FX.want.by_day.filter(([d, b, c, n], i) => !(txt(rows[i]).includes(d) && txt(rows[i]).includes(b) && txt(rows[i]).includes(c) && txt(rows[i]).includes(n)));
+  const bad = FX.want.by_day.filter(([d, b, c, n], i) => !(txt(rows[i]).startsWith(inWords(d)) && txt(rows[i]).includes(b) && txt(rows[i]).includes(c) && txt(rows[i]).includes(n)));
   ok(bad.length === 0 && txt(rows[rows.length - 1]).includes("Total"), `rows differ: ${JSON.stringify(bad.slice(0, 2))}`);
   const box = byText(p.el, "label", "Anbu").querySelector("input");
   click(box);
-  ok(p.where() === "/fleet?v=day&from=2026-12-01&to=2026-12-16", "a tick must wait for Show");
-  click(byText(p.el, "button", "Show"));
+  // ── UI_FLEET_20261225 ── (TD-358, finding 26) a tick applies at once (was: with Show)
   await until(() => p.where() === "/fleet?v=day&from=2026-12-01&to=2026-12-16&device=KEY-2", `address ${p.where()}`);
   await until(() => CALLS.some((c) => c.rel === "view/day?from=2026-12-01&to=2026-12-16&device=KEY-2"), "the ticked request");
   await until(() => byText(p.el, "button", "This week"), "the quick picks");
@@ -396,8 +398,8 @@ await tc("TC-FLEETAPP-0030", "A period's Day summary in the app: totals and one 
   await until(() => p.where() === "/fleet?v=day&device=KEY-2&from=2026-12-14&to=2026-12-16&view=kpis", `address ${p.where()}`);
   p.unmount();
   const q = fresh("/fleet?v=day&from=2026-12-01&to=2026-12-16");
-  await until(() => byText(q.el, "button", "2026-12-15"), "a day in the rows");
-  click(byText(q.el, "button", "2026-12-15"));
+  await until(() => byText(q.el, "button", "Tue 15 Dec"), "a day in the rows");
+  click(byText(q.el, "button", "Tue 15 Dec"));
   await until(() => q.where() === "/fleet?v=day&day=2026-12-15", `address ${q.where()}`);
   await until(() => q.el.textContent.includes("No snapshot for this day."), "the day's page");
   q.unmount();
@@ -448,7 +450,7 @@ await tc("TC-FLEETAPP-0032", "Health in the app: the nightly reports, newest fir
   const p = fresh("/fleet?v=health");
   await until(() => p.el.querySelectorAll('[data-testid="fleet-health-report"]').length === 2, "two reports");
   const reps = [...p.el.querySelectorAll('[data-testid="fleet-health-report"]')].map(txt);
-  ok(reps[0].includes("2026-12-16 · 1 ok, 1 need attention") && reps[1].includes("2026-12-15 · 0 ok, 0 need attention"), `reports: ${reps.map((r) => r.slice(0, 50))}`);
+  ok(reps[0].includes("Wed 16 Dec · 1 ok, 1 need attention") && reps[1].includes("Tue 15 Dec · 0 ok, 0 need attention"), `reports: ${reps.map((r) => r.slice(0, 50))}`);
   ok(reps[0].indexOf("Anbu") < reps[0].indexOf("Ravi <b>") && reps[0].includes("One needs a look <script>x</script>")
     && reps[0].includes("Kite logged out <b>; log in again") && !p.el.querySelector("script"), "order or plain text");
   click(byText(p.el, "button", "Open in browser ↗"));
@@ -730,7 +732,7 @@ await tc("TC-FLEETAPP-0038", "Settings: waiting for the read says so; the global
   click(form.querySelector('[data-testid="sup-save"]'));
   const q = norm((await until(asks, "the LIVE question")).textContent);
   ok(q.includes("Turn LIVE on for Velvet on Ravi <b>?") && q.includes("PAPER → LIVE") && q.includes("2 → 4 lots (130 → 260 quantity)")
-    && q.includes("Trading switch is on."), `question ${q}`);
+    && q.includes("Trading is on."), `question ${q}`);
   click(p.el.querySelector('[data-testid="live-confirm-cancel"]'));
   await until(() => !asks(), "the question closes");
   ok(!p.el.querySelector('[data-testid="sup-code"]') && form.querySelector('[aria-label="quantity.lots"]').value === "4"
@@ -866,7 +868,7 @@ await tc("TC-FLEETAPP-0045", "The dashboard's top is the app Dashboard's hero fo
   ok(part(p.el, "closed") === "Closed▲₹6,090" && part(p.el, "open") === "Open▼₹10,882" && part(p.el, "high") === "From high▼₹7,290",
     `split ${part(p.el, "closed")} | ${part(p.el, "open")} | ${part(p.el, "high")}`);
   const strip = norm(p.el.querySelector('[data-testid="fleet-hero-strip"]').textContent);
-  ok(strip === "Booked after charges−₹16,422closed tradesOpen legs10risk to stops +₹6,458Machines online3 / 3all reportingAlerts to acknowledge0none",
+  ok(strip === "Booked after charges−₹16,422closed tradesOpen legs10If every stop is hit −₹6,458Machines online3 / 3all reportingAlerts waiting0none",   // ── UI_FLEET_20261225 ── was "Alerts to acknowledge"
     `strip ${strip}`);
   ok(!p.el.textContent.includes("Fleet MTM today · LIVE"), "the old boxes are still drawn");
   ok(p.el.querySelector('[data-testid="calm-chart"] path[data-line="fleet"]'), "the fleet's line is not on the chart");
@@ -1235,3 +1237,4 @@ await tc("TC-FLEETAPP-0053", "An Icefield adjustment buy shows its trailing SL u
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
+// ── UI_SAY_IT_20261225 ── (TD-356) the expected words follow the app's new ones

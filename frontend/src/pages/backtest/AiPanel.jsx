@@ -59,7 +59,7 @@ export default function AiPanel({ colors, spacing, typography, Card, apiCall }) 
     cursor: disabled ? "not-allowed" : "pointer", fontSize: 12, fontWeight: 600,
     opacity: disabled ? 0.5 : 1,
     background: variant === "primary" ? c.primary : c.bg.tertiary,
-    color: variant === "primary" ? "#fff" : c.text.primary,
+    color: variant === "primary" ? c.onPrimary : c.text.primary,   // ── UI_ONE_LOOK_20261225 ──
   });
   const gb = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
 

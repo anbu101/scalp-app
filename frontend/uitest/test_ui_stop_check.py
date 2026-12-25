@@ -102,8 +102,8 @@ def shot(pg, name):
         pg.screenshot(path=f"{SHOTS}{name}.png")
 
 
-def badge(pg):
-    b = pg.locator("button[aria-expanded]").filter(has_text="Stops:").or_(pg.locator("button[aria-expanded]").filter(has_text="Broker"))
+def badge(pg):   # ── UI_ONE_LOOK_20261225 ── the words of the badge and the card
+    b = pg.locator("button[aria-expanded]").filter(has_text="Stops:").or_(pg.locator("button[aria-expanded]").filter(has_text="Zerodha"))
     return b.first.inner_text().strip() if b.count() else ""
 
 
@@ -118,8 +118,8 @@ with sync_playwright() as p:
             t = pg.locator(CARD).inner_text() if pg.locator(CARD).count() else ""
             check("TC-SAUD-0201", badge(pg) == "Stops: 3 to check" and "3 items to check at Zerodha" in t,
                   f"{layout} {theme} {w}: the badge counts them and the card opens by itself", (badge(pg), t))
-            check("TC-SAUD-0202", all(x in t for x in ("NO STOP", "NIFTY26N1724950PE", "Sold 195 (", "no active stop at Zerodha",
-                                                      "STOP TOO SMALL", "Sold 325 (", "cover only 130", "LOOSE STOP", "Nobody holds this contract",
+            check("TC-SAUD-0202", all(x in t for x in ("No stop", "NIFTY26N1724950PE", "Sold 195 (", "no active stop at Zerodha",
+                                                      "Stop too small", "Sold 325 (", "cover only 130", "Loose stop", "Nobody holds this contract",
                                                       "opens a new position", "Since 12:55:00", "Looks fixed; the next check confirms it.")),
                   f"{layout} {theme} {w}: each says what is wrong, on which contract, since when and what to do, without a hover", t)
             check("TC-SAUD-0203", pg.evaluate(WIDE) <= 0 and pg.evaluate(OUT, CARD) == 0, f"{layout} {theme} {w}: nothing is cut off or wider than the screen",
@@ -130,12 +130,12 @@ with sync_playwright() as p:
 
     print("With other mismatches, and when all is well")
     pg = open_page(b, 1440, 900, recon(THREE[:1], QTY))
-    check("TC-SAUD-0204", badge(pg) == "Broker: 2 to check" and pg.locator("[data-testid=stop-issue]").count() == 1
+    check("TC-SAUD-0204", badge(pg) == "Zerodha: 2 to check" and pg.locator("[data-testid=stop-issue]").count() == 1
           and "Quantities differ" in pg.locator(CARD).inner_text(), "a stop finding and a position mismatch stand in one card", badge(pg))
     pg.context.close()
     pg = open_page(b, 1440, 900, recon(qty=QTY))
-    check("TC-SAUD-0204", badge(pg) == "Broker: 1 mismatch" and "1 item differs from Zerodha" in pg.locator(CARD).inner_text(),
-          "a position mismatch alone reads as before", badge(pg))
+    check("TC-SAUD-0204", badge(pg) == "Zerodha: 1 difference" and "1 item differs from Zerodha" in pg.locator(CARD).inner_text(),
+          "a difference in the position alone", badge(pg))
     pg.context.close()
     for name, body, line in (("ok", recon(), "Stops at Zerodha: 3 of 3 sold contracts covered · checked 13:02:35"),
                              ("none", recon(last={"ts": NOW - 145, "ok": True, "contracts": 0, "covered": 0}), "Stops at Zerodha: none needed now · checked 13:02:35"),
@@ -145,7 +145,7 @@ with sync_playwright() as p:
                              ("an app without it", {k: v for k, v in recon().items() if k != "stop_check"}, None)):
         pg = open_page(b, 390 if name == "ok" else 1440, 844, body)
         first = pg.locator(CARD).count()
-        pg.locator("button[aria-expanded]").filter(has_text="Broker in sync").first.click()
+        pg.locator("button[aria-expanded]").filter(has_text="Matches Zerodha").first.click()
         pg.wait_for_timeout(300)
         got = pg.locator("[data-testid=stop-line]").inner_text() if pg.locator("[data-testid=stop-line]").count() else None
         check("TC-SAUD-0205", first == 0 and got == line, f"nothing to report ({name}): no card, and opened it says when the stops were checked", got)

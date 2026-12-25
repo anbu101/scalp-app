@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Query
+from app.api.standard_view import for_licence   # ── UI_SAY_IT_20261225 ── (TD-356) rules stay out for a standard licence
 
 router = APIRouter(prefix="/api/tma", tags=["tma"])
 
@@ -16,6 +17,7 @@ def _repo():
 
 
 @router.get("/trades")
+@for_licence
 def tma_trades(limit: int = Query(200, le=1000), status: str = Query("all")):
     repo = _repo()
     try:
@@ -39,6 +41,7 @@ def tma_trades(limit: int = Query(200, le=1000), status: str = Query("all")):
 
 
 @router.get("/status")
+@for_licence
 def tma_status():
     """Liveness + the current group for the panel: open legs, diag funnel,
     signal-engine health (frozen flag, warmup depth), position snapshot."""

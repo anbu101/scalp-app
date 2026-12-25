@@ -182,10 +182,9 @@ with sync_playwright() as p:
     # ── Legacy dashboard rail ──────────────────────────────────────────
     settings(dashboard_layout="legacy")
     ctx, pg = open_app(browser)
-    wait_for(lambda: "IC_V2 · " in pg.locator("body").inner_text())
-    body = pg.locator("body").inner_text()
-    check("TC-OFFH-0014", "IC_V2 · " in body and "TMA_V2 · " in body and "HA_V1 · " in body
-          and "SCALP_V1 · " not in body and "BB_V1 · " not in body,
+    tag = lambda sid: pg.get_by_text(sid, exact=True).count()          # ── UI_ONE_LOOK_20261225 ── the id is a tag of its own beside the mode
+    wait_for(lambda: tag("IC_V2") > 0)
+    check("TC-OFFH-0014", tag("IC_V2") and tag("TMA_V2") and tag("HA_V1") and not tag("SCALP_V1") and not tag("BB_V1"),
           "Legacy rail: Scalp V1 and BB V1 (OFF, flat) gone; TMA V2 (OFF, open) and HA (OFF, traded today) kept")
     errs += pg._errors
     ctx.close()
@@ -193,39 +192,45 @@ with sync_playwright() as p:
 
     # ── Trades page ────────────────────────────────────────────────────
     ctx, pg = open_app(browser, path="#/paper-trades")
+    # ── UI_TRADES_20261225 ── (TD-359) Trades and Analytics share one list of strategies: it opens under the button "All strategies"
+    listed = lambda: [b.get_attribute("data-strat") for b in pg.locator("[data-testid=strat-tabs] [data-strat]").all()]
+    open_list = lambda: (pg.locator("[data-testid=strat-tabs]").count() or pg.locator("[data-testid=strat-open]").click(), wait_for(lambda: pg.locator("[data-testid=strat-tabs]").count() == 1))
+    shown = lambda: pg.locator("[data-figure=Trades]").inner_text().split("\n")
+    wait_for(lambda: pg.locator("[data-trade]").count() > 0)
+    open_list()
     wait_for(lambda: pg.locator("[data-testid=strat-others]").count() == 1)
-    tabs = [b.get_attribute("data-strat") for b in pg.locator("[data-testid=strat-tabs] [data-strat]").all()]
+    tabs = listed()
     oth = pg.locator("[data-testid=strat-others]")
     check("TC-OFFH-0015", oth.count() == 1 and "Others · 3" in oth.inner_text() and oth.get_attribute("aria-expanded") == "false"
-          and set(tabs) == {"ALL", "IC V2", "HA"},
-          f"Trades: SCALP V1, BB, EMC V1 under one closed 'Others · 3'; IC V2 and HA (traded today) keep their tabs ({tabs})")
+          and set(tabs) == {"ALL", "IC_V2", "HA_V1"},
+          f"Trades: Scala, Bobbin and Ember under one closed 'Others · 3'; Icarus and Harbor (traded today) keep their line ({tabs})")
     all_cnt = pg.locator("[data-strat=ALL]").inner_text()
     check("TC-OFFH-0016", all_cnt.strip().endswith("6") and oth.inner_text().strip().endswith("4"),
-          f"'All' still counts the OFF strategies' trades (6); Others shows 4 ({all_cnt!r} / {oth.inner_text()!r})")
+          f"'All strategies' still counts the OFF strategies' trades (6); Others shows 4 ({all_cnt!r} / {oth.inner_text()!r})")
     oth.click()
     ok = wait_for(lambda: pg.locator("[data-testid=strat-others-group] [data-strat]").count() == 3)
     grp = [b.get_attribute("data-strat") for b in pg.locator("[data-testid=strat-others-group] [data-strat]").all()]
-    check("TC-OFFH-0017", ok and set(grp) == {"SCALP V1", "BB", "EMC V1"},
+    check("TC-OFFH-0017", ok and set(grp) == {"SCALP_V1", "BB_V1", "EMC_V1"},
           f"click Others → its three strategies appear ({grp})")
     pg.locator("[data-testid=strat-others-all]").click()
-    time.sleep(0.8)
-    txt = pg.locator("body").inner_text()
-    check("TC-OFFH-0018", "4 trades" in txt and pg.locator("[data-testid=strat-others-all]").get_attribute("aria-pressed") == "true",
-          "'All others' selects the three → 4 trades shown")
-    pg.locator("[data-testid=strat-others-group] [data-strat='BB']").click()
-    time.sleep(0.8)
-    txt = pg.locator("body").inner_text()
-    check("TC-OFFH-0019", "1 trade" in txt and pg.locator("[data-testid=strat-others]").get_attribute("aria-expanded") == "true",
-          "pick one strategy inside Others (BB) → 1 trade; the group stays open while it is selected")
+    ok = wait_for(lambda: shown()[1:] == ["4", "0 open, 4 closed"])
+    check("TC-OFFH-0018", ok and pg.locator("[data-testid=strat-others-all]").get_attribute("aria-pressed") == "true",
+          f"'All others' selects the three → 4 trades shown ({shown()})")
+    pg.locator("[data-testid=strat-others-group] [data-strat=BB_V1]").click()
+    ok = wait_for(lambda: shown()[1] == "1")
+    open_list()
+    check("TC-OFFH-0019", ok and pg.locator("[data-testid=strat-others]").get_attribute("aria-expanded") == "true",
+          f"pick one strategy inside Others (Bobbin) → 1 trade; the group stays open while it is selected ({shown()})")
     errs += pg._errors
     ctx.close()
 
     scenario_one()
     ctx, pg = open_app(browser, path="#/paper-trades")
-    wait_for(lambda: pg.locator("[data-testid=strat-tabs]").count() == 1)
-    tabs = [b.get_attribute("data-strat") for b in pg.locator("[data-testid=strat-tabs] [data-strat]").all()]
-    check("TC-OFFH-0020", pg.locator("[data-testid=strat-others]").count() == 0 and "SCALP V1" in tabs,
-          f"only ONE OFF strategy (Scalp V1) → no Others chip, it keeps its own tab ({tabs})")
+    wait_for(lambda: pg.locator("[data-trade]").count() > 0)
+    open_list()
+    tabs = listed()
+    check("TC-OFFH-0020", pg.locator("[data-testid=strat-others]").count() == 0 and "SCALP_V1" in tabs,
+          f"only ONE OFF strategy (Scala) → no Others, it keeps its own line ({tabs})")
     errs += pg._errors
     ctx.close()
 
@@ -233,19 +238,20 @@ with sync_playwright() as p:
     scenario_many()
     HISTORY_CALLS.clear()
     ctx, pg = open_app(browser, path="#/analytics")
-    ok = wait_for(lambda: pg.locator("[data-testid=an-others]").count() == 1)
-    check("TC-OFFH-0021", ok and "Others · 3" in pg.locator("[data-testid=an-others]").inner_text()
-          and pg.get_by_role("button", name="Scalp V1", exact=True).count() == 0
-          and pg.get_by_role("button", name="HA V1", exact=True).count() == 1,
-          "Analytics: Scalp V1, BB V1, EMC V1 under 'Others · 3'; HA V1 (traded today) keeps its chip")
+    wait_for(lambda: len(HISTORY_CALLS) > 0)
+    open_list()
+    ok = wait_for(lambda: pg.locator("[data-testid=strat-others]").count() == 1)
+    tabs = listed()
+    check("TC-OFFH-0021", ok and "Others · 3" in pg.locator("[data-testid=strat-others]").inner_text() and not {"SCALP_V1", "BB_V1", "EMC_V1"} & set(tabs) and "HA_V1" in tabs,
+          f"Analytics: Scala, Bobbin and Ember under 'Others · 3'; Harbor (traded today) keeps its line ({tabs})")
     check("TC-OFFH-0022", None in HISTORY_CALLS,
-          f"Analytics 'All' loads history with no strategy filter, so OFF history still counts ({HISTORY_CALLS[:4]})")
-    pg.locator("[data-testid=an-others]").click()
-    wait_for(lambda: pg.locator("[data-testid=an-others-all]").count() == 1)
+          f"Analytics 'All strategies' loads history with no strategy filter, so OFF history still counts ({HISTORY_CALLS[:4]})")
+    pg.locator("[data-testid=strat-others]").click()
+    wait_for(lambda: pg.locator("[data-testid=strat-others-all]").count() == 1)
     HISTORY_CALLS.clear()
-    pg.locator("[data-testid=an-others-all]").click()
+    pg.locator("[data-testid=strat-others-all]").click()
     wait_for(lambda: len(set(HISTORY_CALLS)) >= 3)
-    check("TC-OFFH-0023", {"SCALP_V1", "BB_V1", "EMC_V1"} <= set(HISTORY_CALLS),
+    check("TC-OFFH-0023", {"SCALP_V1", "BB_V1", "EMC_V1"} == {x for x in HISTORY_CALLS if x},
           f"'All others' loads exactly those strategies' history ({sorted(set(x for x in HISTORY_CALLS if x))})")
     errs += pg._errors
     ctx.close()

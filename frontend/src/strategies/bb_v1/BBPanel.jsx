@@ -1320,10 +1320,9 @@ export default function BBPanel({ ltpMap: ltpMapProp, isPrimary, onBecomePrimary
   const [loading, setLoading]           = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // v5: license-aware chrome. Fail OPEN until the first license read
-  // resolves (curtain, not wall — the backend masks the actual data).
-  const { loaded: licenseLoaded, isAdminUi } = useEntitlements();
-  const showIndicators = !licenseLoaded || isAdminUi;
+  // v5: license-aware chrome (curtain, not wall — the backend masks the actual data).
+  // ── UI_SAY_IT_20261225 ── (TD-356) the plain view until the licence is read, so no rule flashes up
+  const { isAdminUi: showIndicators } = useEntitlements();
 
   const containerRef = useRef(null);
   const chartAreaRef = useRef(null);
@@ -1483,7 +1482,7 @@ export default function BBPanel({ ltpMap: ltpMapProp, isPrimary, onBecomePrimary
         ) : (
           <div style={{ padding: "10px 14px", display: "flex", alignItems: "center", gap: 8 }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: C.blue, letterSpacing: "0.8px" }}>
-              {strategyId === "BB_V2" ? "BB V2" : "BB"}
+              {showIndicators ? (strategyId === "BB_V2" ? "BB V2" : "BB") : stratName(strategyId, false)}
             </div>
             <div style={{ fontSize: 11, color: C.textMuted }}>
               {loading ? "Loading…" : error ? `Error: ${error}` : "No data"}

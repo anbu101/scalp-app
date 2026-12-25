@@ -5,27 +5,13 @@
 // (/api/backup/*, app/services/data_backup.py) decides what goes in and when; on a VPS it says "not supported" and
 // the card is not shown. For every user: the backup is their own.
 import { useEffect, useState } from "react";
-import { colors, spacing } from "../tokens";
+import { colors } from "../tokens";
 import { getApiBase } from "../api/base";
+import { fmtWhen } from "./kit/format";                                        // ── UI_ONE_LOOK_20261225 ── (TD-360)
+import { Button } from "./kit/ui";
+import ConnRow, { ConnButtons, ConnField, ConnHint, ConnRows } from "./ConnRow";
 
-const gap = spacing?.md || 12;
-const field = {
-  width: "100%", boxSizing: "border-box", padding: "8px 11px", borderRadius: 6, fontSize: 13, outline: "none",
-  border: `1px solid ${colors.border.medium}`, background: colors.bg.input, color: colors.text.primary,
-};
-const btn = (primary, off) => ({
-  padding: "8px 14px", borderRadius: 6, border: "none", fontSize: 13, fontWeight: 600, minHeight: 36,
-  cursor: off ? "not-allowed" : "pointer",
-  background: primary && !off ? colors.primary : colors.bg.tertiary,
-  color: off ? colors.text.muted : primary ? "#fff" : colors.text.primary,
-  boxShadow: primary && !off ? "none" : `inset 0 0 0 1px ${colors.border.light}`,
-});
-const small = { fontSize: 12, color: colors.text.secondary, lineHeight: 1.5, overflowWrap: "anywhere" };
-const cap = { fontSize: 9, fontWeight: 500, letterSpacing: "0.5px", textTransform: "uppercase", color: colors.text.muted, marginBottom: 8 };
-
-const when = (ts) => new Date(ts * 1000).toLocaleString("en-IN", {
-  timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit",
-});
+const warn = { color: colors.warning };
 const size = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
 async function call(path, body) {
@@ -35,14 +21,6 @@ async function call(path, body) {
   const j = await r.json().catch(() => null);
   if (!r.ok) throw new Error((j && typeof j.detail === "string" && j.detail) || "It did not work. Try again.");
   return j;
-}
-
-function Badge({ tone, children }) {
-  const c = { good: [colors.successBg, colors.success], wait: [colors.warningBg, colors.warning], bad: [colors.dangerBg, colors.danger] }[tone];
-  return (
-    <span data-testid="backup-badge" style={{ display: "inline-block", padding: "6px 12px", borderRadius: 6, background: c[0], color: c[1],
-      fontSize: 13, fontWeight: 600 }}>{children}</span>
-  );
 }
 
 function SecondCopy({ second, onSaved }) {
@@ -64,42 +42,28 @@ function SecondCopy({ second, onSaved }) {
       .then(() => setBusy(false));
   };
 
+  // ── UI_ONE_LOOK_20261225 ── (TD-360, finding 23) a row of its own: what it does, on or off, one button
   return (
-    <div style={{ marginTop: gap, paddingTop: gap, borderTop: `1px solid ${colors.border.medium}` }}>
-      <div style={cap}>Second copy</div>
-      {!choosing ? (
+    <ConnRow name="Second copy of the backup" what="Puts each backup in a folder you choose, too: iCloud Drive, Google Drive or a USB disk."
+      tone={!second ? "off" : second.message ? "you" : "on"} state={second ? "On" : "Off"} data-testid="backup-second"
+      detail={!second ? null : <>{second.shown}{second.message ? <span style={{ ...warn, display: "block" }}>Not copied: {second.message}</span> : <span style={{ display: "block" }}>{second.ok_at ? `Last copied ${fmtWhen(second.ok_at)}` : "The next backup is copied there."}</span>}</>}
+      action={choosing ? null : second ? "Change folder" : "Choose a folder"} busy={busy && !choosing} onAction={open} more={second && !choosing ? "Turn off" : null} onMore={() => save("")} open={choosing || !!msg}>
+      {choosing ? (
         <>
-          <div data-testid="backup-second" style={{ ...small, marginBottom: gap }}>
-            <b style={{ color: second ? colors.success : colors.text.secondary, marginRight: 8 }}>{second ? "ON" : "OFF"}</b>
-            {second ? second.shown : "Also put each backup in a folder you choose, such as iCloud Drive, Google Drive or a USB disk."}
-            {second && !second.message ? <div>{second.ok_at ? `Last copied ${when(second.ok_at)}` : "The next backup is copied there."}</div> : null}
-            {second && second.message ? <div style={{ color: colors.warning }}>Not copied: {second.message}</div> : null}
-          </div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button onClick={open} disabled={busy} style={btn(false, busy)}>{second ? "Change folder" : "Choose a folder"}</button>
-            {second ? <button onClick={() => save("")} disabled={busy} style={btn(false, busy)}>Turn off</button> : null}
-          </div>
-        </>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {places.length > 0 ? (
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              {places.map((p) => (
-                <button key={p.path} onClick={() => { setPath(p.path); setMsg(""); }} style={{ ...btn(false, false),
-                  ...(path === p.path ? { boxShadow: `inset 0 0 0 1.5px ${colors.primary}` } : null) }}>{p.label}</button>
-              ))}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+              {places.map((p) => <Button key={p.path} aria-pressed={path === p.path} onClick={() => { setPath(p.path); setMsg(""); }} style={path === p.path ? { borderColor: colors.primary } : null}>{p.label}</Button>)}
             </div>
           ) : null}
-          <input style={field} value={path} onChange={(e) => { setPath(e.target.value); setMsg(""); }} placeholder="Or the full path of a folder" />
-          <div style={small}>A folder on the computer that runs Scalp Terminal. A cloud folder is uploaded by that cloud app.</div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button onClick={() => save(path)} disabled={busy || !path.trim()} style={btn(true, busy || !path.trim())}>{busy ? "Checking…" : "Use this folder"}</button>
-            <button onClick={() => { setChoosing(false); setMsg(""); }} style={btn(false, false)}>Cancel</button>
-          </div>
-        </div>
-      )}
-      {msg ? <div style={{ ...small, color: colors.danger, marginTop: 8 }}>{msg}</div> : null}
-    </div>
+          <ConnField label="Or the full path of a folder" value={path} onChange={(v) => { setPath(v); setMsg(""); }} hint="A folder on the computer that runs Scalp Terminal. A cloud folder is uploaded by that cloud app." />
+          <ConnButtons>
+            <Button kind="primary" onClick={() => save(path)} disabled={!path.trim()} busy={busy}>{busy ? "Checking…" : "Use this folder"}</Button>
+            <Button onClick={() => { setChoosing(false); setMsg(""); }}>Cancel</Button>
+          </ConnButtons>
+        </>
+      ) : null}
+      {msg ? <div style={{ fontSize: 13, marginTop: choosing ? 10 : 0, ...warn }}>{msg}</div> : null}
+    </ConnRow>
   );
 }
 
@@ -123,35 +87,19 @@ export default function BackupCard() {
   };
   const { last, error } = st;
   const off = running || !st.allowed_now;
-  const badge = running ? ["wait", "Backing up…"]
-    : st.overdue ? ["bad", "No good backup for over 3 days"]
-      : last ? ["good", "Backed up"] : ["wait", "No backup yet"];
+  // ── UI_ONE_LOOK_20261225 ── (TD-360, finding 23)
+  const badge = running ? ["off", "Backing up…"] : st.overdue ? ["you", "No good backup for over 3 days"] : last ? ["on", "Backed up"] : ["off", "No backup yet"];
+  const notes = [error && !running ? `The last try did not work (${fmtWhen(error.at)}): ${error.message}` : null, last && last.left_out.length > 0 ? `Left out: ${last.left_out.join(", ")}` : null].filter(Boolean);
 
   return (
-    <div data-testid="backup-card" style={{ marginTop: spacing?.xxl || 28, padding: spacing?.lg || 16, background: colors.bg.input,
-      border: `1px solid ${colors.border.medium}`, borderRadius: 8 }}>
-      <div style={{ fontSize: 10, fontWeight: 500, letterSpacing: "0.5px", textTransform: "uppercase", color: colors.text.muted,
-        display: "flex", alignItems: "center", gap: 8, marginBottom: gap, paddingBottom: 8, borderBottom: `1px solid ${colors.border.medium}` }}>
-        <span style={{ fontSize: 14 }}>💾</span><span>Backup</span>
-      </div>
-
-      <div style={cap}>Status</div>
-      <Badge tone={badge[0]}>{badge[1]}</Badge>
-      <div style={{ ...small, marginTop: 8 }}>
-        {last ? <div style={{ color: colors.text.primary, fontWeight: 600 }}>Last good backup: {when(last.at)} · {size(last.size)}</div> : null}
-        {error && !running ? <div style={{ color: colors.warning }}>The last try did not work ({when(error.at)}): {error.message}</div> : null}
-        {last && last.left_out.length > 0 ? <div style={{ color: colors.warning }}>Left out: {last.left_out.join(", ")}</div> : null}
-        <div>Your trades, positions and settings, once a day after 4 PM. Broker logins and the licence are not in it.</div>
-        <div>The newest {st.keep} are kept in {st.folder}</div>
-      </div>
-
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: gap }}>
-        <button onClick={runNow} disabled={off} style={btn(true, off)}>{running ? "Backing up…" : "Back up now"}</button>
-        {!st.allowed_now && !running ? <span style={small}>Not from 9 AM to 4 PM on a trading day.</span> : null}
-        {msg ? <span style={{ ...small, color: colors.danger }}>{msg}</span> : null}
-      </div>
-
+    <ConnRows data-testid="backup-card">
+      <ConnRow name="Backup" what="Your trades, positions and settings, once a day after 4 PM. Broker logins and the licence are not in it." tone={badge[0]} state={<span data-testid="backup-badge">{badge[1]}</span>}
+        detail={last ? `Last good backup: ${fmtWhen(last.at)}, ${size(last.size)}` : null} action={running ? "Backing up…" : "Back up now"} disabled={off} onAction={runNow} open={notes.length > 0 || !!msg || (!st.allowed_now && !running) || !!last}>
+        {notes.map((t) => <div key={t} style={{ fontSize: 13, lineHeight: "19px", overflowWrap: "anywhere", ...warn }}>{t}</div>)}
+        {msg ? <div style={{ fontSize: 13, lineHeight: "19px", ...warn }}>{msg}</div> : null}
+        <ConnHint style={{ margin: 0 }}>{!st.allowed_now && !running ? "Not from 9 AM to 4 PM on a trading day. " : ""}The newest {st.keep} are kept in {st.folder}</ConnHint>
+      </ConnRow>
       <SecondCopy second={st.second} onSaved={setSt} />
-    </div>
+    </ConnRows>
   );
 }

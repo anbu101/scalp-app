@@ -12,6 +12,8 @@ import { useEffect, useRef, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { colors, spacing, pnlStyle } from "../../tokens";
 import { stratName } from "../displayNames";
+import { useEntitlements } from "../../hooks/useEntitlements";
+import StandardPanel from "../StandardPanel";
 
 const ACCENT = "#e11d48";
 
@@ -49,7 +51,13 @@ const PHASE = {
   FROZEN:         ["#3a1420", "#f87171", "FROZEN — prefix guard"],
 };
 
-export default function EMCPanel({ strategyId = "EMC_V1", ltpMap = {} }) {
+// ── UI_SAY_IT_20261225 ── (TD-356) what follows names the rules: only the admin's licence sees it, everybody else StandardPanel
+export default function EMCPanel(props) {
+  const { isAdminUi } = useEntitlements();
+  return isAdminUi ? <AdminPanel {...props} /> : <StandardPanel strategyId="EMC_V1" url="/api/emc_v1/state" closeUrl="/api/emc_v1/square_off" closedNet ltpMap={props.ltpMap} />;
+}
+
+function AdminPanel({ strategyId = "EMC_V1", ltpMap = {} }) {
   const [st, setSt] = useState(null);
   const [armed, setArmed] = useState(false);
   const armTimer = useRef(null);

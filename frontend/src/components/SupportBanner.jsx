@@ -6,17 +6,9 @@
 // first; Dismiss clears them. Nothing is shown when there is no notice.
 import { useEffect, useState } from "react";
 import { getApiBase } from "../api/base";
+import { fmtWhen } from "./kit/format";   // ── UI_ONE_LOOK_20261225 ── (TD-360, finding 31) 24 hours, and the day when it was not today
 
 const POLL_MS = 30 * 1000;
-
-function when(ts) {
-  try {
-    const d = new Date(ts * 1000);
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  } catch (e) {
-    return "";
-  }
-}
 
 export default function SupportBanner() {
   const [notices, setNotices] = useState([]);
@@ -49,7 +41,7 @@ export default function SupportBanner() {
     }}>
       <div style={{ textAlign: "left" }}>
         {latest.map((n, i) => (
-          <div key={i}>🛠 Changed by support ({n.by}) at {when(n.ts)}: {n.text}</div>
+          <div key={i}>🛠 Changed by support ({n.by}), {fmtWhen(n.ts)}: {n.text}</div>
         ))}
         {notices.length > latest.length && <div style={{ opacity: 0.8 }}>…and {notices.length - latest.length} more</div>}
       </div>

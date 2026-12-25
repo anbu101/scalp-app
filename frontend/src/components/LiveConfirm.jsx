@@ -32,21 +32,22 @@ export function useLiveConfirm() {
   }), []);
 
   /** saved = the settings now, or null when they could not be read; where = " on <machine>"; tradeOn = that machine's switch. */
-  const ask = useCallback(async ({ id, saved, next, where = "", tradeOn, broker = "ZERODHA" }) => {
+  const ask = useCallback(async ({ id, saved, next, where = "", tradeOn, broker = "ZERODHA", account }) => {
     const name = stratName(id, false);
     const problem = saved ? lotsProblem(id, saved, next) : "";
     if (problem) { await show({ name, where, problem }); return false; }
     const change = liveChange(id, saved, next);
-    return change ? show({ name, where, tradeOn, broker, change }) : true;
+    return change ? show({ name, where, tradeOn, broker, account, change }) : true;
   }, [show]);
 
-  const askSave = useCallback(async (id, next) => {
+  /** account = the broker that is picked in the form and saved after a yes (UI_SAY_IT_20261225): the question names it. */
+  const askSave = useCallback(async (id, next, account) => {
     if (busy.current) return false;
     busy.current = true;
     try {
       const saved = await read(getStrategyConfig(id));
-      const acc = liveChange(id, saved, next) && await acc2("bindings");   // only for a question: other saves do not wait for it
-      return await ask({ id, saved, next, broker: acc?.bindings?.[id] });
+      const acc = !account && liveChange(id, saved, next) && await acc2("bindings");   // only for a question: other saves do not wait for it
+      return await ask({ id, saved, next, account, broker: account || acc?.bindings?.[id] });
     } finally { busy.current = false; }
   }, [ask]);
 
@@ -66,8 +67,9 @@ function useReady({ change, where, tradeOn, broker }) {
         : await Promise.all([angel ? acc2("status") : read(getZerodhaStatus()), read(getGlobalConfig())]);
       if (gone) return;
       setReady([
-        typeof login?.connected === "boolean" && [login.connected, login.connected ? `${name} is connected.` : `${name} is not connected: log in before the market opens.`],
-        typeof cfg?.trade_on === "boolean" && [cfg.trade_on, cfg.trade_on ? "Trading switch is on." : "Trading switch is off: no new trades until it is on."],
+        // ── UI_SAY_IT_20261225 ── (TD-356) the same words as the header and the Dashboard
+        typeof login?.connected === "boolean" && [login.connected, login.connected ? `${name} is signed in.` : `${name} is signed out: log in before the market opens.`],
+        typeof cfg?.trade_on === "boolean" && [cfg.trade_on, cfg.trade_on ? "Trading is on." : "Trading is paused: no new live trades until it is turned on."],
       ].filter(Boolean));
     })();
     return () => { gone = true; };
@@ -116,7 +118,7 @@ function LiveConfirmDialog({ q }) {
             </div>
             <p style={{ ...para, color: colors.text.primary }}>
               {change.turnsLive ? `Real orders will be sent to ${where ? "that machine's broker" : q.broker === "ANGELONE" ? "Angel One" : "Zerodha"} from the next entry.`
-                : "Real orders use the new size from the next entry."}
+                : `Real orders use the new size from the next entry${q.account ? `, and then go to ${q.account === "ANGELONE" ? "Angel One" : "Zerodha"}` : ""}.`}
             </p>
             {ready.map(([good, text]) => (
               <div key={text} style={{ fontSize: 12, lineHeight: 1.5, marginTop: 4, color: good ? colors.text.secondary : colors.warning }}>

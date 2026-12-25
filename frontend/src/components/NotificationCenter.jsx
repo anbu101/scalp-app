@@ -8,7 +8,9 @@
  * feed and collected by NotificationProvider.
  *
  * Data source: useNotifications() from ../context/NotificationProvider
- *   { items, unreadCount, markAllRead, markRead, clearAll }
+ *   { items, unreadCount, markAllRead, markRead, clearAll, loaded, cleared, note }
+ * ── UI_SAY_IT_20261225 ── (TD-356) the list is today's, also after a reload: time, plain sentence, one button where
+ * something can be done. An admin sees the app's own raw text below it, small.
  *
  * Trade entries/exits are NOT shown here (they have their own toast/audio);
  * only ALERT-class events land in this center.
@@ -23,8 +25,16 @@
  */
 
 import { useState, useRef, useEffect, useCallback } from "react";
-import { useNotifications } from "../context/NotificationProvider";
+import { useNavigate } from "react-router-dom";
+import { strategyOf, useNotifications } from "../context/NotificationProvider";
+import { useHealth } from "../context/HealthContext";
+import { OPEN_BELL } from "../context/alertRules";
+import { useIsMobile } from "../hooks/useIsMobile";
 import { colors as T } from "../tokens";   // ── THEME_PHASE2A_20260831 ──
+import { openZerodhaLogin, prepareZerodhaLogin } from "./kit/brokerLogin";
+import { fmtWhen, fmtTime } from "./kit/format";
+import { Button, ModeTag } from "./kit/ui";
+import { useToast } from "./ToastNotifications";
 
 /* ── tokens ── THEME_PHASE2A_20260831: derived from the shared theme tokens so the
    panel follows <html data-theme>. Key names kept for the 40-odd call sites. */
@@ -33,6 +43,7 @@ const C = {
   card:    T.bg.tertiary,
   border:  T.border.dark,
   text:    T.text.primary,
+  sentence: T.text.secondary,   // ── UI_SAY_IT_20261225 ──
   muted:   T.text.tertiary,
   faint:   T.text.muted,
   error:   T.danger,
@@ -50,26 +61,28 @@ const SEV = {
 };
 function sev(s) { return SEV[(s || "warning").toLowerCase()] || SEV.warning; }
 
-function timeAgo(ts) {
-  const secs = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (secs < 60) return `${secs}s ago`;
-  const mins = Math.floor(secs / 60);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return new Date(ts).toLocaleDateString();
-}
-
-function clockTime(ts) {
-  return new Date(ts).toLocaleTimeString("en-IN", {
-    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
-  });
+/* ── UI_SAY_IT_20261225 ── (TD-356) "Open VET V1": the strategy's card on the Dashboard, opened as if it had been pressed.
+   The Dashboard keeps its choice in this browser; when it is open already, or still loading, it is told. */
+function openStrategy(id, navigate) {
+  try { localStorage.setItem("scalp.strategyHost.focusId", id); } catch { /* the event below does it */ }
+  navigate("/");
+  let n = 0;
+  const t = setInterval(() => {   // StrategyHost takes the event (preventDefault) as soon as it is there, on every Dashboard layout
+    const heard = !window.dispatchEvent(new CustomEvent("scalp:open-strategy", { detail: id, cancelable: true }));
+    if (heard || ++n > 50) clearInterval(t);
+  }, 100);
 }
 
 export default function NotificationCenter() {
-  const { items, unreadCount, markAllRead, markRead, clearAll } = useNotifications();
+  const { items, unreadCount, markAllRead, markRead, clearAll, loaded, cleared, note } = useNotifications();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
+  // ── UI_SAY_IT_20261225 ── (TD-356)
+  const toast = useToast();
+  const navigate = useNavigate();
+  const phone = useIsMobile();
+  const { zerodhaConnected } = useHealth();
+  const [fresh, setFresh] = useState([]);   // unread when the list was opened: they stay marked while it is open
 
   // Close on click-outside.
   useEffect(() => {
@@ -81,14 +94,30 @@ export default function NotificationCenter() {
     return () => document.removeEventListener("mousedown", onDoc);
   }, [open]);
 
-  const toggle = useCallback(() => {
-    setOpen((o) => {
-      const next = !o;
-      // Opening marks everything read (the user is now looking at them).
-      if (next && unreadCount > 0) markAllRead();
-      return next;
-    });
-  }, [unreadCount, markAllRead]);
+  // ── UI_SAY_IT_20261225 ── (TD-356)
+  const show = useCallback(() => {
+    setFresh(items.filter((n) => !n.read).map((n) => n.id));
+    setOpen(true);
+    markAllRead();          // Opening marks everything read (the user is now looking at them).
+    toast.bellOpened();     // … and their pop-ups go: they would lie over the list
+  }, [items, markAllRead, toast]);
+  const toggle = () => (open ? setOpen(false) : show());
+  useEffect(() => {         // "2 more in the bell" under the pop-ups
+    const onAsk = (e) => { e.preventDefault(); if (phone) window.scrollTo(0, 0); show(); };
+    window.addEventListener(OPEN_BELL, onAsk);
+    return () => window.removeEventListener(OPEN_BELL, onAsk);
+  }, [show, phone]);
+
+  // one button where something can be done; a login only while it is still needed
+  const canLogin = open && !zerodhaConnected && items.some((n) => n.action?.do === "login");
+  useEffect(() => { if (canLogin) prepareZerodhaLogin(); }, [canLogin]);
+  const act = async (a) => {
+    setOpen(false);
+    if (a.do === "login") { const text = await openZerodhaLogin(); if (text) toast.error("Not logged in", text, { duration: 0 }); }
+    else if (a.do === "strategy") openStrategy(a.id || strategyOf(a.name), navigate);
+    else navigate(a.do === "settings" ? "/settings" : "/connections");
+  };
+  const offered = (a) => a && (a.do !== "login" || !zerodhaConnected);
 
   const hasError = items.some((n) => !n.read && (n.severity || "").toLowerCase() === "error");
   const badgeColor = hasError ? C.error : C.warn;
@@ -129,7 +158,7 @@ export default function NotificationCenter() {
               padding: "0 4px",
               borderRadius: 8,
               background: badgeColor,
-              color: "#fff",
+              color: hasError ? "#fff" : "var(--c-on-warning)",
               fontSize: 10,
               fontWeight: 700,
               lineHeight: "16px",
@@ -170,7 +199,7 @@ export default function NotificationCenter() {
             }}
           >
             <span style={{ fontSize: 13, fontWeight: 700, color: C.text, letterSpacing: "0.3px" }}>
-              Notifications
+              Alerts today
             </span>
             {items.length > 0 && (
               <button
@@ -179,7 +208,7 @@ export default function NotificationCenter() {
                   background: "none",
                   border: "none",
                   color: C.faint,
-                  fontSize: 11,
+                  fontSize: 12,
                   cursor: "pointer",
                   padding: "2px 4px",
                 }}
@@ -203,24 +232,24 @@ export default function NotificationCenter() {
                 }}
               >
                 <div style={{ fontSize: 26, marginBottom: 8, opacity: 0.5 }}>🔕</div>
-                You're all caught up.
-                <div style={{ fontSize: 11, marginTop: 6, color: C.faint }}>
-                  Entry/exit issues that need your attention will appear here.
-                </div>
+                {/* ── UI_SAY_IT_20261225 ── (TD-356) was "You're all caught up", also when the app had alerts and the page had just been opened */}
+                {!loaded ? "Reading today's alerts…" : cleared ? "You have cleared the list." : note ? "No alerts so far." : "Nothing needed your attention today."}
               </div>
             ) : (
               items.map((n) => {
                 const meta = sev(n.severity);
+                const isNew = !n.read || fresh.includes(n.id);   // ── UI_SAY_IT_20261225 ──
                 return (
                   <div
                     key={n.id}
+                    data-alert={n.kind || "alert"} data-severity={n.severity}
                     onClick={() => markRead(n.id)}
                     style={{
                       display: "flex",
                       gap: 11,
                       padding: "11px 14px",
                       borderBottom: `1px solid ${C.border}`,
-                      background: n.read ? "transparent" : "var(--c-primary-bg)",
+                      background: isNew ? "var(--c-primary-bg)" : "transparent",
                       cursor: "default",
                     }}
                   >
@@ -254,30 +283,25 @@ export default function NotificationCenter() {
                           gap: 8,
                         }}
                       >
-                        <span style={{ fontSize: 13, fontWeight: 600, color: C.text }}>
+                        <span data-part="title" style={{ fontSize: 13, fontWeight: 600, color: C.text }}>
                           {n.title}
                         </span>
-                        <span
-                          title={new Date(n.ts).toLocaleString("en-IN")}
-                          style={{ fontSize: 10, color: C.faint, flexShrink: 0, textAlign: "right", lineHeight: 1.3 }}
-                        >
-                          {timeAgo(n.ts)}
-                          <br />
-                          <span style={{ fontFamily: "monospace", opacity: 0.8 }}>{clockTime(n.ts)}</span>
+                        {/* ── UI_SAY_IT_20261225 ── (TD-356) the time it happened, not "3h ago" */}
+                        <span data-part="time" title={fmtTime(n.ts, { seconds: true })} style={{ fontSize: 12, color: C.faint, flexShrink: 0, fontVariantNumeric: "tabular-nums" }}>
+                          {fmtWhen(n.ts)}
                         </span>
                       </div>
-                      <div style={{ fontSize: 12, color: C.muted, lineHeight: 1.45, marginTop: 3 }}>
+                      {n.message && <div data-part="text" style={{ fontSize: 13, color: C.sentence, lineHeight: 1.45, marginTop: 3, overflowWrap: "anywhere", whiteSpace: "pre-line" }}>
                         {n.message}
-                      </div>
-                      <div style={{ marginTop: 5, display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        {n.symbol && (
-                          <Tag>{n.symbol}</Tag>
-                        )}
-                        {n.mode && (
-                          <Tag mono>{n.mode}</Tag>
-                        )}
-                        {!n.read && (
-                          <span style={{ fontSize: 10, color: meta.color, fontWeight: 600 }}>
+                      </div>}
+                      {n.raw && <div data-testid="bell-raw" style={{ fontSize: 12, color: C.muted, lineHeight: 1.4, marginTop: 4, overflowWrap: "anywhere", whiteSpace: "pre-line" }}>
+                        {n.raw}
+                      </div>}
+                      <div style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                        {offered(n.action) && <Button big={phone} onClick={(e) => { e.stopPropagation(); act(n.action); }}>{n.action.label}</Button>}
+                        <ModeTag mode={n.mode} />
+                        {isNew && (
+                          <span style={{ fontSize: 11, color: meta.color, fontWeight: 600 }}>
                             ● new
                           </span>
                         )}
@@ -287,28 +311,10 @@ export default function NotificationCenter() {
                 );
               })
             )}
+            {loaded && note && <div data-testid="bell-note" style={{ padding: "10px 14px 12px", fontSize: 12, lineHeight: 1.45, color: C.faint, textAlign: "center" }}>{note}</div>}   {/* ── UI_SAY_IT_20261225 ── */}
           </div>
         </div>
       )}
     </div>
-  );
-}
-
-function Tag({ children, mono }) {
-  return (
-    <span
-      style={{
-        fontSize: 10,
-        color: C.muted,
-        background: "var(--c-bg-tertiary)",
-        border: "1px solid var(--c-border-light)",
-        borderRadius: 5,
-        padding: "1px 6px",
-        fontFamily: mono ? "monospace" : "inherit",
-        letterSpacing: mono ? "0.4px" : 0,
-      }}
-    >
-      {children}
-    </span>
   );
 }

@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Query
+from app.api.standard_view import trades_for_licence
 from pathlib import Path
 from datetime import date, datetime, timezone
 from typing import Optional
@@ -553,7 +554,6 @@ def _query_tma_live(from_ts, to_ts, table="tma_trades", strategy_id="TMA_V1"):
 # TMA_HISTORY END
 
 
-@router.get("/trades/today")
 def get_today_trades():
     today      = date.today()
     start_unix = int(datetime(today.year, today.month, today.day, 0, 0, 0).timestamp())
@@ -565,15 +565,15 @@ def get_today_trades():
 # Supports arbitrary date range + optional strategy filter.
 # Used by the full Analytics page.
 
-@router.get("/trades/history")
 def get_trade_history(
     from_ts:     Optional[int] = Query(None, description="Unix timestamp start (inclusive)"),
     to_ts:       Optional[int] = Query(None, description="Unix timestamp end (exclusive)"),
     strategy_id: Optional[str] = Query(None, description="BB_V1 | BB_V2 | HA_V1 | SCALP_V3 | SCALP_V5 | omit for all"),
     day_by:      str = "entry",   # ── STATEMENT_20261224 ── (DEF-247) "exit" = closed legs by the day they closed (Analytics)
+    open_now:    bool = False,    # ── UI_TRADES_20261225 ── (TD-359) with day_by=exit: every position still open comes too, whatever day it was entered
 ):
     if day_by == "exit":   # ── STATEMENT_20261224 ──
-        return _with_charges(_query_trades_by_exit(from_ts, to_ts, strategy_id))
+        return _with_charges(_query_trades_by_exit(from_ts, to_ts, strategy_id, open_now))
     return _with_charges(_query_trades(from_ts, to_ts, strategy_id))
 
 
@@ -583,20 +583,50 @@ def get_trade_history(
 # the whole position and still count each leg on its own day. The whole history is read (some hundred rows, as the Fleet
 # ledger does every 5 minutes), so the readers above stay as they are for everyone else who calls them.
 # Tigris holds nothing overnight but keeps its group id for days while the app keeps running, so its entry day (IST) counts too.
-def _query_trades_by_exit(from_ts, to_ts, strategy_id):
+# ── UI_SAY_IT_20261225 ── (TD-356) legs that carry no group of their own (old rows, Tigris) belong together by the minute they were
+# entered, as the Statement counts them (statement_routes._positions; test_trades_whole.py holds the two together). They come along
+# too, or such a position would be counted once on every day one of its legs closed.
+def _entered_together(rows):
+    from app.api.statement_routes import BASKET_STRATEGIES, BASKET_WINDOW_S, BY_GROUP
+    loose, sets = {}, {}
+    for r in rows:
+        sid = r.get("strategy_id")
+        if sid not in BASKET_STRATEGIES or (r.get("group_id") and sid in BY_GROUP):
+            continue
+        if r.get("pnl_value") is None and (r.get("state") == "CLOSED" or r.get("exit_time")):
+            continue                                    # closed without a price: the Statement leaves it out of the count
+        loose.setdefault(sid, []).append(r)
+    for sid, legs in loose.items():
+        first = None
+        for r in sorted(legs, key=lambda x: x.get("entry_time") or 0):
+            t = int(r.get("entry_time") or 0)
+            if first is None or t - first > BASKET_WINDOW_S:
+                first = t
+            sets[id(r)] = (sid, first)
+    return sets
+
+
+def _query_trades_by_exit(from_ts, to_ts, strategy_id, open_now=False):
     from app.api.closed_recent_routes import BASKET_STRATEGIES as TIGRIS
 
     def position(r):
         return (r.get("strategy_id"), r.get("group_id"),
                 ((r.get("entry_time") or 0) + 19800) // 86400 if r.get("strategy_id") in TIGRIS else None)
     rows = _query_trades(None, None, strategy_id)
+    entered = _entered_together(rows)                   # ── UI_SAY_IT_20261225 ──
     whole = set()
     for r in rows:
         ts = r.get("exit_time") or r.get("entry_time") or 0
         r["in_range"] = (from_ts is None or ts >= from_ts) and (to_ts is None or ts < to_ts)
-        if r["in_range"] and r.get("group_id"):
+        # ── UI_TRADES_20261225 ── (TD-359) "Open now" on Analytics; in_range stays what it was, so nothing more is counted
+        sent = r["in_range"] or (open_now and r.get("state") != "CLOSED" and not r.get("exit_time"))
+        if sent:
+            whole.add(("row", id(r)))
+        if sent and r.get("group_id"):
             whole.add(position(r))
-    return [r for r in rows if r["in_range"] or position(r) in whole]
+        if sent and id(r) in entered:
+            whole.add(entered[id(r)])
+    return [r for r in rows if ("row", id(r)) in whole or position(r) in whole or entered.get(id(r)) in whole]
 
 
 # ── ANALYTICS_GROSS_PNL_20261209 ── (DEF-145) every closed row carries
@@ -624,3 +654,8 @@ def _with_charges(rows):
         d["net_pnl"] = round(float(d["pnl_value"]) - ch, 2)
         d["charges_est"] = True
     return rows
+
+
+# ── UI_SAY_IT_20261225 ── (TD-356) the pages' answers: a licence that is not the admin's gets no stop, no target and no reason of a rule
+router.get("/trades/today")(trades_for_licence(get_today_trades))
+router.get("/trades/history")(trades_for_licence(get_trade_history))

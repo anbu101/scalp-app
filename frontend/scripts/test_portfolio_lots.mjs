@@ -384,7 +384,7 @@ function fresh() {
 const q = (p, sel) => p.el.querySelector(sel);
 const qa = (p, sel) => [...p.el.querySelectorAll(sel)];
 const kpi = (p, label) => { const n = q(p, `[data-kpi="${label}"] [data-kpi-value]`); return n ? n.textContent : null; };
-const money = (v) => `${v >= 0 ? "+" : "-"}${L.fmtInr(v)}`;
+const money = (v) => (Number(v) === 0 ? L.fmtInr(0) : `${v > 0 ? "+" : "−"}${L.fmtInr(v)}`);   // ── UI_ONE_LOOK_20261225 ── the minus of every page
 async function composed(p, labels = ["TMA2", "IC4", "VET"]) {
   await until(() => qa(p, "tr").filter((r) => r.textContent.includes("2024-01-01")).length === 3, "the run list");
   for (const lab of labels) click(qa(p, "tr").find((r) => r.textContent.includes("2024-01-01") && r.children[2].textContent === lab));

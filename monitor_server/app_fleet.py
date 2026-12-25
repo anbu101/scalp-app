@@ -51,6 +51,7 @@ import debug_link     # ── FLEET_APP_VIEWS_20261216 ──
 import known_causes   # ── FLEET_APP_VIEWS_20261216 ──
 import day_analytics   # ── FLEET_APP_DAY_20261216 ──
 import pages
+import strategies   # ── UI_FLEET_20261225 ── (TD-358, finding 25) code names
 import support_schema   # ── FLEET_APP_SUPPORT_20261216 ──
 
 
@@ -113,6 +114,7 @@ def facts(user: Dict[str, Any], devs, snaps, unacked, now: float, today: str, at
     mach: List[Dict[str, Any]] = []
     strat_machines: Dict[str, int] = {}
     strat_tot: Dict[str, float] = {}
+    scope = pages.fleet_scope(devs, snaps, now)   # ── UI_FLEET_20261225 ── (TD-358, finding 11) who reports, whose figures are old
     for d in devs:
         s = snaps.get(d["key"]) or {}
         data, is_today, tot, rows, broker = pages._machine_facts(d, s, today, now)
@@ -151,6 +153,7 @@ def facts(user: Dict[str, Any], devs, snaps, unacked, now: float, today: str, at
             "key": d["key"], "label": d["label"], "status": st_cls, "status_text": st_txt,
             "version": d.get("app_version"), "update_to": min_version if old else None,
             "last_seen": d.get("last_seen"), "updated_at": s.get("ts") if s else None,
+            "as_of": scope["old"].get(d["key"]),   # ── UI_FLEET_20261225 ── its figures are old, from this time (None: current)
             "kite": _kite(broker), "unacked": n_un, "relay": bool(d.get("relay", 1)),
             "has_numbers": bool(tot),
             "mtm": _num(tot.get("gross")) if tot else None,
@@ -182,9 +185,9 @@ def facts(user: Dict[str, Any], devs, snaps, unacked, now: float, today: str, at
     attention = list(attention)
     alerts = [{"icon": pages.KIND_ICON.get(a["kind"], "🚨"), "kind": a["kind"], "alert_id": int(a["id"]),
                "key": a["device_key"], "machine": labels.get(a["device_key"], "?"), "codename": a.get("codename") or None,
-               "text": str(a.get("summary") or ""), "ts": a["ts"]} for a in attention[:5]]
+               "text": strategies.say(a.get("summary")), "ts": a["ts"]} for a in attention[:5]]   # ── UI_FLEET_20261225 ── code names
     feed_rows = [{"ts": r["ts"], "icon": pages._ev_icon(r), "kind": r.get("kind"), "key": r["device_key"],
-                  "machine": labels.get(r["device_key"], str(r["device_key"])[:8]), "text": str(r.get("summary") or "")}
+                  "machine": labels.get(r["device_key"], str(r["device_key"])[:8]), "text": strategies.say(r.get("summary"))}
                  for r in feed]
     split_ok = abs(total_real + total_unreal - total_mtm) < 0.01   # ── FLEET_HERO_20261218 ── the parts make the whole
     return {
@@ -197,6 +200,8 @@ def facts(user: Dict[str, Any], devs, snaps, unacked, now: float, today: str, at
             "realised": _num(total_real) if split_ok else None,       # ── FLEET_HERO_20261218 ── closed / open,
             "unrealised": _num(total_unreal) if split_ok else None,   # unrounded as the rest (DEF-192)
             "online": online, "machines": len(devs), "out_of_date": n_old, "not_reporting": offline_names,
+            # ── UI_FLEET_20261225 ── the website's own words beside and under the total; all_old = no current figure in it
+            "scope": scope["text"], "includes": scope["includes"], "all_old": scope["all_old"],
             "unacked": un_total, "oldest_unacked": min((a["ts"] for a in attention), default=None),
         },
         "fleet_series": _fleet_points(series, [d["key"] for d in devs]),
@@ -223,6 +228,7 @@ def widget(f: Dict[str, Any]) -> Dict[str, Any]:
         "attention": [{"machine": a["machine"], "text": a["text"][:140]} for a in f["attention"][:3]],
         "attention_count": len(f["attention"]) + f["attention_more"],
         "machines": [{"label": m["label"], "status": m["status"], "status_text": m["status_text"], "last_seen": m["last_seen"],
+                      "as_of": m["as_of"],   # ── UI_FLEET_20261225 ──
                       "kite": (m["kite"] or {}).get("state"), "mtm": m["mtm"], "open_legs": m["open_legs"],
                       "problem": m["problem"]} for m in f["machines"]],
         "strategies": [{"name": s["name"], "mtm": s["mtm"], "open_legs": legs.get(s["name"], 0)} for s in f["strategies"]],
@@ -241,7 +247,18 @@ def _machines(devs) -> List[Dict[str, Any]]:
 
 def _event(r: Dict[str, Any], labels: Dict[str, str]) -> Dict[str, Any]:
     return {"ts": r["ts"], "icon": pages._ev_icon(r), "kind": r.get("kind"), "key": r["device_key"],
-            "machine": labels.get(r["device_key"], str(r["device_key"])[:8]), "text": str(r.get("summary") or "")}
+            "machine": labels.get(r["device_key"], str(r["device_key"])[:8]), "text": strategies.say(r.get("summary"))}   # ── UI_FLEET_20261225 ──
+
+
+def _position(lg: Dict[str, Any], marks: Any) -> Dict[str, Any]:
+    """One open position of pages.machine_page. ── UI_FLEET_20261225 ── (TD-358, finding 25) name, contract, ltp, stale and pnl are the
+    website's words and figures; the fields before them are as they were, for an older app."""
+    x = lg["data"]
+    ltp, stale, pnl = pages.leg_now(x, marks)
+    return {"symbol": x.get("symbol"), "side": "SELL" if x.get("short") else "BUY", "qty": x.get("qty"), "entry": _price(x.get("entry")),
+            "strategy": lg.get("strategy_id"), "entry_ts": x.get("entry_ts"),
+            "name": strategies.codename(lg.get("strategy_id")) or lg.get("strategy_id"), "contract": pages.contract(x.get("symbol"), x.get("short")),
+            "ltp": _price(ltp), "stale": stale, "pnl": _num(pnl)}
 
 
 def machine(user: Dict[str, Any], d: Dict[str, Any], s: Optional[Dict[str, Any]], now: float, today: str, channel: str,
@@ -259,6 +276,7 @@ def machine(user: Dict[str, Any], d: Dict[str, Any], s: Optional[Dict[str, Any]]
         notes.append("Some marks are approximate or stale.")
     if d.get("dropped"):
         notes.append(f"{d['dropped']} events were dropped on the machine (outbox full).")
+    marks = data.get("marks") if is_today and isinstance(data.get("marks"), dict) else None   # ── UI_FLEET_20261225 ──
     return {
         "ok": True, "user": _who(user), "now": now, "day": today, "badge": badge,
         "machine": {
@@ -266,6 +284,7 @@ def machine(user: Dict[str, Any], d: Dict[str, Any], s: Optional[Dict[str, Any]]
             "version": d.get("app_version"), "update_to": min_version if old else None, "tier": d.get("tier") or "",
             "relay": bool(d.get("relay", 1)), "channel": channel, "last_seen": d.get("last_seen"),
             "updated_at": s.get("ts") if s else None, "kite": _kite(broker),
+            "as_of": pages.old_since(d, s, now),   # ── UI_FLEET_20261225 ── (TD-358, finding 11)
             "unacked": sum(1 for a in alerts if not a.get("ack_user") and a["kind"] in ("CRITICAL", "ORDER_REJECTED")),
         },
         "has_numbers": bool(tot),
@@ -282,9 +301,10 @@ def machine(user: Dict[str, Any], d: Dict[str, Any], s: Optional[Dict[str, Any]]
                         "realised": _num(r.get("realised")),
                         "unrealised": _num(r.get("unrealised")) if r.get("open_legs") else None,
                         "mtm": _num(r.get("gross"))} for r in rows],
-        "positions": [{"symbol": lg["data"].get("symbol"), "side": "SELL" if lg["data"].get("short") else "BUY",
-                       "qty": lg["data"].get("qty"), "entry": _price(lg["data"].get("entry")),
-                       "strategy": lg.get("strategy_id"), "entry_ts": lg["data"].get("entry_ts")} for lg in open_legs],
+        "positions": [_position(lg, marks) for lg in open_legs],
+        # ── UI_FLEET_20261225 ── does this machine's app send live prices, and if not, the website's line that says so
+        "prices": marks is not None,
+        "prices_note": pages._no_prices_note(d.get("app_version")) if marks is None and is_today and open_legs else "",
         "series": _points(series or []),
         "feed": [_event(r, {d["key"]: d["label"]}) for r in events],
     }
@@ -300,16 +320,17 @@ def _alert(user: Dict[str, Any], labels: Dict[str, str], r: Dict[str, Any]) -> D
         dg = known_causes.diagnose(r["kind"], data if isinstance(data, dict) else {})
     except Exception:
         dg = None
+    err = pages.is_error(r)   # ── UI_FLEET_20261225 ── (TD-358, finding 26) Debug with Claude beside errors only
     try:
-        dbg = debug_link.url(labels.get(r["device_key"], "a machine"), r) if user.get("role") == "admin" else None
+        dbg = debug_link.url(labels.get(r["device_key"], "a machine"), r) if user.get("role") == "admin" and err else None
     except Exception:
         dbg = None
     acked = bool(r.get("ack_user"))
     return {"id": int(r["id"]), "ts": r["ts"], "key": r["device_key"],
             "machine": labels.get(r["device_key"], str(r["device_key"])[:8]), "kind": r["kind"],
-            "codename": r.get("codename") or None, "text": str(r.get("summary") or ""),
+            "codename": r.get("codename") or None, "text": strategies.say(r.get("summary")),   # ── UI_FLEET_20261225 ──
             "ack": {"user": r["ack_user"], "ts": r.get("ack_ts"), "note": r.get("ack_note") or ""} if acked else None,
-            "can_ack": not acked and r["kind"] != "SYSTEM_ALERT",
+            "can_ack": not acked and r["kind"] != "SYSTEM_ALERT", "is_error": err,   # ── UI_FLEET_20261225 ── is_error
             "cause": (dg or {}).get("cause"), "fix": (dg or {}).get("fix"), "debug_url": dbg}
 
 
@@ -321,7 +342,8 @@ def alerts(user: Dict[str, Any], devs, rows, device: str, unacked_only: bool, da
             "machines": _machines(devs), "strategies": list(names), "alerts": [_alert(user, labels, r) for r in rows]}
 
 
-def trades(user: Dict[str, Any], devs, legs, f: Dict[str, Any], now: float, badge: int = 0) -> Dict[str, Any]:
+def trades(user: Dict[str, Any], devs, legs, f: Dict[str, Any], now: float, badge: int = 0,
+           names=()) -> Dict[str, Any]:   # ── UI_FLEET_20261225 ── names: the strategies to pick from, [{id, name}]
     """pages.trades_page as data: the three numbers and one row per leg, oldest first."""
     labels = {d["key"]: d["label"] for d in devs}
     rows, net, n_open = [], 0.0, 0
@@ -333,12 +355,15 @@ def trades(user: Dict[str, Any], devs, legs, f: Dict[str, Any], now: float, badg
         rows.append({"day": r.get("day"), "entry_ts": x.get("entry_ts"), "exit_ts": x.get("exit_ts"),
                      "key": r["device_key"], "machine": labels.get(r["device_key"], str(r["device_key"])[:8]),
                      "strategy": r.get("strategy_id"), "symbol": x.get("symbol"), "side": "SELL" if x.get("short") else "BUY",
+                     # ── UI_FLEET_20261225 ── (TD-358, finding 25) the website's words
+                     "name": strategies.codename(r.get("strategy_id")) or r.get("strategy_id"), "contract": pages.contract(x.get("symbol"), x.get("short")),
                      "qty": x.get("qty"), "entry": _price(x.get("entry")),
                      "exit": _price(x.get("exit")) if x.get("exit") is not None else None,
                      "net": None if is_open else _num(x.get("net")), "open": is_open, "reason": str(x.get("reason") or "")})
     return {"ok": True, "user": _who(user), "now": now, "badge": badge,
             "filters": {"device": list(f["device"]), "strategy": f["strategy"], "from": f["from"], "to": f["to"]},
-            "machines": _machines(devs), "totals": {"legs": len(legs), "open": n_open, "net": _num(net)}, "legs": rows}
+            "machines": _machines(devs), "strategies": list(names),   # ── UI_FLEET_20261225 ──
+            "totals": {"legs": len(legs), "open": n_open, "net": _num(net)}, "legs": rows}
 
 
 def timeline(user: Dict[str, Any], devs, rows, day: str, device: str, today: str, now: float,
@@ -405,8 +430,14 @@ def _day_base(user, devs, d_from, d_to, today, now, picked, badge) -> Dict[str, 
             "machines": _machines(devs), "quick": _quick(today)}
 
 
+def _day_totals(n: int, sums, devs, old) -> Dict[str, Any]:
+    """── UI_FLEET_20261225 ── (TD-358, finding 11) how many of the day's machines report, and the line that names the rest."""
+    quiet = [k for k in (old or {}) if any(s["device_key"] == k for s in sums)]
+    return {"machines": n, "reporting": max(n - len(quiet), 0), "includes": pages._day_reporting(n, sums, devs, old)[1]}
+
+
 def day(user: Dict[str, Any], devs, sums, counts, day: str, today: str, now: float, picked=(),
-        badge: int = 0) -> Dict[str, Any]:
+        badge: int = 0, old=None) -> Dict[str, Any]:   # ── UI_FLEET_20261225 ── old = {machine: the time its figures of today are from}
     """pages.day_page as data: the fleet's booked and after-charges, a card per machine with its strategies."""
     labels = {d["key"]: d["label"] for d in devs}
     cards, fleet_r, fleet_n = [], 0.0, 0.0
@@ -416,6 +447,7 @@ def day(user: Dict[str, Any], devs, sums, counts, day: str, today: str, now: flo
         fleet_n += pages.booked_net(t) or 0.0
         cards.append({
             "key": s["device_key"], "label": labels.get(s["device_key"], s["device_key"][:8]), "ts": s["ts"],
+            "as_of": (old or {}).get(s["device_key"]),   # ── UI_FLEET_20261225 ──
             "events": _ev3(counts.get(s["device_key"], {})),
             "realised": _num(t.get("realised")), "charges": float(t.get("charges") or 0),
             "net": _num(pages.booked_net(t)), "closed_trades": t.get("closed_trades"),
@@ -426,11 +458,12 @@ def day(user: Dict[str, Any], devs, sums, counts, day: str, today: str, now: flo
                             "unrealised": _num(r.get("unrealised")) if r.get("open_legs") else None}
                            for r in s["rows"] if r.get("state") != "IDLE"]})
     return _finite(dict(_day_base(user, devs, day, day, today, now, picked, badge), mode="day", day=day,
-                        totals={"booked": fleet_r, "net": fleet_n, "machines": len(sums)}, cards=cards))
+                        totals=dict({"booked": fleet_r, "net": fleet_n}, **_day_totals(len(sums), sums, devs, old)), cards=cards))
 
 
 def day_range(user: Dict[str, Any], devs, sums, counts, d_from: str, d_to: str, today: str, now: float, picked=(),
-              view: str = "summary", legs=None, an=None, badge: int = 0) -> Dict[str, Any]:
+              view: str = "summary", legs=None, an=None, badge: int = 0,
+              old=None) -> Dict[str, Any]:   # ── UI_FLEET_20261225 ──
     """pages.day_range_page as data. Summary: the fleet's totals, a card per machine, one row per day (the same sums,
     pages.range_numbers). Another tab: that tab's numbers from day_analytics, from the same inputs as the website
     (machines that send their ledger are read from it: `source` names them)."""
@@ -459,7 +492,8 @@ def day_range(user: Dict[str, Any], devs, sums, counts, d_from: str, d_to: str, 
     by_day = [{"day": k, "machines": d["m"], "closed": d["n"], "booked": d["r"], "charges": d["ch"], "net": d["r"] - d["ch"]}
               for k, d in sorted(per_day.items(), reverse=True)]
     out.update(totals={"booked": fleet_r, "charges": fleet_ch, "net": fleet_r - fleet_ch, "machines": len(per_dev),
-                       "closed": sum(d["n"] for d in per_day.values())},
+                       "closed": sum(d["n"] for d in per_day.values()),
+                       "includes": _day_totals(0, sums, devs, old)["includes"]},   # ── UI_FLEET_20261225 ──
                cards=cards, by_day=by_day)
     return _finite(out)
 
@@ -561,7 +595,7 @@ def _pre_text(obj: Any, limit: int = 200_000) -> str:
     return txt[:limit] + "\n… (cut)" if len(txt) > limit else txt
 
 
-def _result_data(kind: str, raw: Any) -> Dict[str, Any]:
+def _result_data(kind: str, raw: Any, now: float = 0.0) -> Dict[str, Any]:   # ── UI_FLEET_20261225 ── now: when it was answered
     """pages._support_result's body for an answer that worked."""
     d = raw if isinstance(raw, dict) else {}
     if kind == "logs":
@@ -572,9 +606,11 @@ def _result_data(kind: str, raw: Any) -> Dict[str, Any]:
                 "truncated": bool(d.get("truncated")), "missing": bool(d.get("missing")),
                 "lines": [[ln, bool(pages._ERR_LINE.search(ln))] for ln in lines]}
     if kind == "health":
-        return {"kv": [[_str(k), json.dumps(v, default=str) if isinstance(v, (dict, list)) else _str(v)]
+        errs = d["last_errors"] if isinstance(d.get("last_errors"), list) else []
+        return {"kv": [[_str(k), strategies.say(json.dumps(v, default=str) if isinstance(v, (dict, list)) else _str(v))]
                        for k, v in d.items() if k != "last_errors"],
-                "errors": [_str(x) for x in (d.get("last_errors") or [])]}
+                "errors": [strategies.say(_str(x)) for x in errs],
+                "points": [list(x) for x in pages.health_points(d, now)]}   # ── UI_FLEET_20261225 ── (TD-358, finding 25) [is it fine, words]
     if kind == "set":
         return {"setting": _str(d.get("setting")), "before": pages._val(d.get("before")), "after": pages._val(d.get("after")),
                 "clamped": bool(d.get("clamped")), "backup": _str(d.get("backup")) if d.get("backup") else ""}
@@ -595,7 +631,7 @@ def _req(r: Dict[str, Any], now: float) -> Dict[str, Any]:
         res = r.get("result") or {}
         out["ok"] = bool(res.get("ok"))
         if out["ok"]:
-            out["data"] = _result_data(str(r.get("kind") or ""), res.get("data"))
+            out["data"] = _result_data(str(r.get("kind") or ""), res.get("data"), r.get("result_at") or now)
         else:
             out["error"] = _str(res.get("error") or "failed")
             out["hint"] = pages.refusal_hint(r.get("kind"), res.get("error"))   # ── ACTIONS_ANSWER_20261216 ── (DEF-193)
@@ -606,13 +642,20 @@ def _support_on(d: Dict[str, Any]) -> bool:
     return bool(int(d.get("support_on", 1) if d.get("support_on") is not None else 1))
 
 
+def _last(r: Dict[str, Any], now: float) -> Dict[str, Any]:
+    """── UI_FLEET_20261225 ── the line of the list: what was asked, when, by whom, in code names. Not the answer itself: the page
+    does not show it, and a viewer, who may only run the health check, would read an admin's settings or log in it."""
+    return dict({k: v for k, v in _req(r, now).items() if k not in ("data", "error", "hint")}, summary=strategies.say(r.get("summary")))
+
+
 def support_home(user: Dict[str, Any], devs, latest: Dict[str, Any], now: float, badge: int = 0) -> Dict[str, Any]:
     """pages.support_home as data: every machine with its version, when it was seen, its remote-support switch and its
     last request."""
     return _finite({"ok": True, "user": _who(user), "now": now, "badge": badge,
                     "machines": [{"key": d["key"], "label": d["label"], "version": d.get("app_version"),
                                   "last_seen": d.get("last_seen"), "support_on": _support_on(d),
-                                  "last": _req(latest[d["key"]], now) if d["key"] in latest else None} for d in devs]})
+                                  "last": _last(latest[d["key"]], now)
+                                  if d["key"] in latest else None} for d in devs]})
 
 
 def _log_days(now: float, current: str = "") -> List[List[str]]:

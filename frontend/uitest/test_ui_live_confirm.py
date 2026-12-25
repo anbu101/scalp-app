@@ -81,7 +81,7 @@ def open_page(b, path, w=1440, h=900, theme="dark", extra=()):
     pg = b.new_context(viewport={"width": w, "height": h}, timezone_id="Asia/Kolkata", device_scale_factor=2).new_page()
     pg.errors = []
     pg.on("pageerror", lambda e: pg.errors.append(str(e)[:300]))
-    pg.add_init_script(f"localStorage.setItem('scalp.theme', '{theme}'); localStorage.setItem('scalp_theme', '{theme}');")
+    pg.add_init_script(f"localStorage.setItem('scalp.theme', '{theme}'); localStorage.setItem('scalp_theme', '{theme}'); localStorage.setItem('scalp.settings.moreOpen', '1');")   # ── UI_ONE_LOOK_20261225 ── (TD-360) "More settings" open: Entry Cutoff stands in it
     for url, body in [("**/zerodha/status", lambda: {"configured": True, "connected": READY["zerodha"], "session_expired": not READY["zerodha"]}),
                       ("**/api/acc2/bindings", lambda: {"bindings": READY["bindings"], "sides": {}, "bindable": ["VET_V1"]}),
                       ("**/api/acc2/status", lambda: {"connected": READY["angel"], "configured": True}),
@@ -155,7 +155,7 @@ with sync_playwright() as p:
     store("VET_V1", "PAPER", 1, dte_lot_mult={})
     CR.save_global_config({**CR.load_global_config(), "trade_on": True})
     pg = admin_vet(b)
-    press(pg, "🟢 LIVE")
+    press(pg, "LIVE")
     field(pg, "Lots").fill("10")
     press(pg, "Save")
     t = text(pg)
@@ -163,7 +163,7 @@ with sync_playwright() as p:
     ok = pg.locator("[data-testid=live-confirm-ok]")
     typed = pg.locator("[data-testid=live-confirm-typed]")
     check("TC-LCONF-0027", "Turn LIVE on for Velvet?" in t and "PAPER → LIVE" in t and "1 → 10 lots (65 → 650 quantity)" in t
-          and "Real orders will be sent to Zerodha from the next entry." in t and "Zerodha is connected." in t and "Trading switch is on." in t
+          and "Real orders will be sent to Zerodha from the next entry." in t and "Zerodha is signed in." in t and "Trading is on." in t
           and saved() == ("PAPER", 1), "Save with LIVE on and lots 1 → 10 asks first, in plain words with the quantity, and nothing is saved yet", t)
     off = ok.is_disabled()
     typed.fill("100")
@@ -189,7 +189,7 @@ with sync_playwright() as p:
     field(pg, "Lots").fill("7")
     press(pg, "Save")
     a = asked(pg), saved()
-    press(pg, "🧪 PAPER")
+    press(pg, "PAPER")
     field(pg, "Lots").fill("50")
     press(pg, "Save")
     c = asked(pg), saved()
@@ -217,8 +217,8 @@ with sync_playwright() as p:
     t2 = text(pg)
     pg.locator("[data-testid=live-confirm-cancel]").click()
     READY.update(zerodha=True, bindings={})
-    check("TC-LCONF-0033", "Zerodha is not connected: log in before the market opens." in t and "Trading switch is off: no new trades until it is on." in t
-          and "Real orders will be sent to Angel One" in t2 and "Angel One is connected." in t2,
+    check("TC-LCONF-0033", "Zerodha is signed out: log in before the market opens." in t and "Trading is paused: no new live trades until it is turned on." in t
+          and "Real orders will be sent to Angel One" in t2 and "Angel One is signed in." in t2,
           "the question says when the broker login or the trading switch is off, and names the account the strategy trades on", (t, t2))
     err = list(pg.errors)
     pg.context.close()
@@ -226,7 +226,7 @@ with sync_playwright() as p:
     CR.save_global_config({**CR.load_global_config(), "trade_on": True})
     store("VET_V1", "LIVE", 10, dte_lot_mult={"0": 0})
     pg = admin_vet(b, w=390, h=844, theme="light")
-    field(pg, "DTE × lots (0 = skip day)").fill("0:0, 4:1.5")
+    field(pg, "DTE × lots").fill("0:0, 4:1.5")
     press(pg, "Save")
     t = text(pg)
     f1 = fits(pg)
@@ -282,7 +282,7 @@ with sync_playwright() as p:
     pg = open_page(b, "/settings", w=390, h=844)
     pg.get_by_role("button", name=re.compile("Velvet")).first.click()
     pg.wait_for_timeout(500)
-    press(pg, "🟢 LIVE")
+    press(pg, "LIVE")
     press(pg, "Save")
     a = asked(pg)
     check("TC-LCONF-0042", not a and saved() == ("PAPER", 1), "a licence without live trading: LIVE is saved as PAPER as before, and no question "
@@ -294,9 +294,9 @@ with sync_playwright() as p:
     print("Setup and Fleet Support")
     store("VET_V1", "PAPER", 1)
     pg = open_page(b, "/setup", w=390, h=844)
-    pg.wait_for_selector("select[aria-label='VET_V1 mode']", timeout=15000)
-    pg.select_option("select[aria-label='VET_V1 mode']", "LIVE")
-    pg.fill("input[aria-label='VET_V1 lots']", "5")
+    # ── UI_ONE_LOOK_20261225 ── (TD-360) the fields carry the strategy's name now, for a standard user its code name (was: VET_V1)
+    pg.get_by_label(re.compile("^(VET V1|Velvet) mode$")).select_option("LIVE", timeout=15000)
+    pg.get_by_label(re.compile("^(VET V1|Velvet) lots$")).fill("5")
     pg.get_by_label(re.compile("I understand LIVE")).check()
     press(pg, "Save")
     t = text(pg)
@@ -326,7 +326,7 @@ with sync_playwright() as p:
         pg.wait_for_selector("[data-testid=live-confirm-ok]").click()
         code = pg.wait_for_selector("[data-testid=sup-code]", timeout=5000) is not None
         check("TC-LCONF-0038", "More LIVE lots for Velvet on Test VPS?" in t and "1 → 4 lots (65 → 260 quantity)" in t
-              and "Trading switch is off" in t and "Zerodha is" not in t and no and code and f4,
+              and "Trading is paused" in t and "Zerodha is" not in t and no and code and f4,
               f"{w} px: Fleet Support asks with the machine's name and its trading switch; Cancel keeps the form; Confirm goes on to the code", (t, no, code, f4))
         err += pg.errors
         pg.context.close()
@@ -335,3 +335,4 @@ with sync_playwright() as p:
 
 print(f"\n{N[0] - len(fails)}/{N[0]} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))
 sys.exit(1 if fails else 0)
+# ── UI_SAY_IT_20261225 ── (TD-356) the expected words follow the app's new ones

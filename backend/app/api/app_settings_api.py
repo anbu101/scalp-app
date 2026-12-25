@@ -33,6 +33,7 @@ from typing import Dict, Optional
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from app.event_bus import alert_words   # ── UI_SAY_IT_20261225 ── (TD-356)
 from app.event_bus.inapp_events import get_events_after, record_alert   # ── MTM_GUARD_UNREAL_20260821 ── was called by /debug/fire-test-alerts but never imported
 
 router = APIRouter(prefix="/api/app", tags=["app_settings"])
@@ -197,15 +198,17 @@ async def save_app_settings(settings: AppSettings):
 @router.get("/events")
 async def get_events(after: int = -1):
     """
-    Returns trade events newer than `after`. The client passes the last
-    latest_id it saw.
+    Returns events newer than `after`. The client passes the last latest_id it
+    saw.
 
-    First call MUST send after=-1 (or omit it) — that returns no backlog,
-    just the current cursor, so old events aren't replayed on page load.
+    First call MUST send after=-1 (or omit it) — that returns no new events,
+    just the current cursor and today's alerts in `earlier`, so old events
+    aren't replayed on page load.
     A cursor of 0 is now a REAL cursor (buffer-empty start), not a "first
     poll" sentinel — see inapp_events.get_events_after for the full rationale.
     """
-    return get_events_after(after)
+    # ── UI_SAY_IT_20261225 ── (TD-356) the words are made here, by the licence of this app
+    return alert_words.answer(get_events_after(after), admin=alert_words.is_admin())
 
 # ═══════════════════════════════════════════════════════════
 #  Test Alerts

@@ -35,7 +35,7 @@
 
 import { Fragment, useEffect, useRef, useState } from "react";
 import { getICState, squareOffIC } from "../../api";
-import { colors, spacing } from "../../tokens";
+import { colors, spacing, alpha } from "../../tokens";   // ── UI_SAY_IT_20261225 ── (TD-356, DEF-283) alpha(): two hex digits after a theme variable are no colour, the browser drops them
 import { useEntitlements } from "../../hooks/useEntitlements";   // ── UI_MASK ──
 import { stratName } from "../displayNames";                      // ── UI_MASK ──
 import BrokerChip from "../../components/BrokerChip"; // ACC2_W3
@@ -89,7 +89,7 @@ function Badge({ children, color, bg, title }) {
     <span title={title} style={{
       fontSize: 10, fontWeight: 700, letterSpacing: "0.5px",
       padding: "2px 8px", borderRadius: 10,
-      color: color, background: bg ?? `${color}1f`,
+      color: color, background: bg ?? `${alpha(color, 12)}`,
       textTransform: "uppercase", whiteSpace: "nowrap",
     }}>
       {children}
@@ -101,8 +101,8 @@ function Chip({ children, color, title }) {
   return (
     <span title={title} style={{
       marginLeft: 5, fontSize: 9, fontWeight: 700, padding: "1px 5px",
-      borderRadius: 3, color, background: `${color}1a`,
-      border: `1px solid ${color}55`, whiteSpace: "nowrap",
+      borderRadius: 3, color, background: `${alpha(color, 10)}`,
+      border: `1px solid ${alpha(color, 33)}`, whiteSpace: "nowrap",
     }}>
       {children}
     </span>
@@ -149,10 +149,9 @@ function todayIST() {
 
 export default function ICPanel({ strategyId = "IC_V2" }) {
   const ACCENT = ACCENTS[strategyId] || ACCENTS.IC_V2;
-  // ── UI_MASK ── fail-OPEN until first license read (Phase 3 convention).
+  // ── UI_MASK ── UI_SAY_IT_20261225 (TD-356): the plain view until the licence is read, so no rule flashes up.
   // tt(): mechanism-narrating tooltips are admin-only.
-  const { loaded: licenseLoaded, isAdminUi } = useEntitlements();
-  const showParams = !licenseLoaded || isAdminUi;
+  const { isAdminUi: showParams } = useEntitlements();
   // ── CLOSED_RECENT_20260921 ── closed condors (own slow poll; hook sits above
   // the loading early-return so hook order never changes)
   const closedIc = useClosedGroups(`${getApiBase()}/api/ic/${strategyId}/closed`);
@@ -199,7 +198,7 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
     return (
       <div style={{ padding: 16, background: C.bgCard, border: `1px solid ${C.border}`,
         borderRadius: 10, color: C.textMuted, fontSize: 13 }}>
-        Loading IC V1…
+        Loading {stratName(strategyId, showParams)}…
       </div>
     );
   }
@@ -270,8 +269,8 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
         <div style={{
           fontSize: 11, padding: "6px 10px", borderRadius: 6,
           color: banner.kind === "ok" ? C.green : C.red,
-          background: banner.kind === "ok" ? `${C.green}14` : `${C.red}14`,
-          border: `1px solid ${banner.kind === "ok" ? C.green : C.red}44`,
+          background: banner.kind === "ok" ? `${alpha(C.green, 8)}` : `${alpha(C.red, 8)}`,
+          border: `1px solid ${alpha(banner.kind === "ok" ? C.green : C.red, 27)}`,
         }}>
           {banner.text}
         </div>
@@ -281,11 +280,13 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
       {g && !g.paper && anyOpen && state.mode !== "LIVE" && (
         <div style={{
           fontSize: 11, padding: "6px 10px", borderRadius: 6, lineHeight: 1.5,
-          color: C.red, background: `${C.red}14`, border: `1px solid ${C.red}44`,
+          color: C.red, background: `${alpha(C.red, 8)}`, border: `1px solid ${alpha(C.red, 27)}`,
         }}>
           <strong>Mode is {state.mode}, but a LIVE group is still open.</strong>{" "}
-          It will keep being managed with real orders (exits, GTTs, morning
-          close) until fully flat — mode changes apply from the NEXT entry.
+          {/* ── UI_SAY_IT_20261225 ── (TD-356) how it is closed is a rule */}
+          {showParams
+            ? "It will keep being managed with real orders (exits, GTTs, morning close) until fully flat — mode changes apply from the NEXT entry."
+            : "It is still managed with real orders until everything is closed. The new mode counts from the next entry."}
         </div>
       )}
 
@@ -293,21 +294,26 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
       {openCarried.length > 0 && (
         <div style={{
           fontSize: 11, padding: "6px 10px", borderRadius: 6, lineHeight: 1.5,
-          color: C.amber, background: `${C.amber}14`, border: `1px solid ${C.amber}44`,
+          color: C.amber, background: `${alpha(C.amber, 8)}`, border: `1px solid ${alpha(C.amber, 27)}`,
         }}>
           <strong>Overnight carry</strong> — {openCarried.length} leg(s) carried
-          from <strong>{carriedFrom || "previous session"}</strong>. Mandatory
-          close at <strong>{nextOpenT}</strong> today{showParams ? " (no exits before it; GTTs removed pre-market)" : ""}.   {/* ── UI_MASK ── */}
+          from <strong>{carriedFrom || "previous session"}</strong>.{" "}
+          {/* ── UI_SAY_IT_20261225 ── (TD-356) when it closes them is a rule */}
+          {showParams
+            ? <>Mandatory close at <strong>{nextOpenT}</strong> today (no exits before it; GTTs removed pre-market).</>
+            : "The strategy closes them by itself today."}
         </div>
       )}
       {committedTonight && (
         <div style={{
           fontSize: 11, padding: "6px 10px", borderRadius: 6, lineHeight: 1.5,
-          color: C.amber, background: `${C.amber}14`, border: `1px solid ${C.amber}44`,
+          color: C.amber, background: `${alpha(C.amber, 8)}`, border: `1px solid ${alpha(C.amber, 27)}`,
         }}>
-          <strong>Carrying overnight</strong> — open legs are held past the
-          close{showParams ? " (ONE_NIGHT_MAX)" : ""} and will be squared off at{" "}
-          <strong>{nextOpenT}</strong> next session.{showParams ? " Broker-side SL GTTs stay armed overnight." : ""}   {/* ── UI_MASK ── */}
+          <strong>Carrying overnight</strong> — open legs are held past the close{" "}
+          {/* ── UI_SAY_IT_20261225 ── (TD-356) */}
+          {showParams
+            ? <>(ONE_NIGHT_MAX) and will be squared off at <strong>{nextOpenT}</strong> next session. Broker-side SL GTTs stay armed overnight.</>
+            : "and the strategy closes them by itself in the next session."}
         </div>
       )}
 
@@ -347,17 +353,17 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
       {/* body */}
       {!g ? (
         <div style={{ fontSize: 12, color: C.textMuted, padding: "10px 2px", lineHeight: 1.6 }}>
-          No group today{state.latched_today ? " (day latch set — entry attempted/skipped)" : ""}.
+          {showParams ? "No group today" : "No position today"}{state.latched_today ? (showParams ? " (day latch set — entry attempted/skipped)" : ", and no new one will be opened") : ""}.
           {/* ── UI_MASK ── the admin string narrates the full recipe */}
           {state.mode === "OFF"
-            ? " Strategy is OFF — flip mode in Settings to arm the daily entry."
+            ? (showParams ? " Strategy is OFF — flip mode in Settings to arm the daily entry." : " The strategy is switched off in Settings.")
             : showParams
               ? ` Next entry at ${state.entry_time} IST: SELL CE+PE ≤ ₹85 (42% SL, Move-To-Cost` +
                 `, adjustment BUY on stop exits) + BUY wings ≤ ₹4.` +
                 (isNextOpenMode
                   ? ` Positions carry one night and close at ${nextOpenT} next session; expiry-day entries square off ${state.expiry_exit_time ?? "15:28"}.`
                   : ` Square-off ${state.exit_time}.`)
-              : " Waiting for the next scheduled entry."}
+              : state.latched_today ? "" : " Waiting for the next entry."}
         </div>
       ) : (
         <>
@@ -365,7 +371,8 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11.5 }}>
               <thead>
                 <tr style={{ color: C.textMuted, textAlign: "left" }}>
-                  {["Leg", "Symbol", "Qty", "Entry", "LTP", "SL", "State", "Exit", "Reason", "P&L"].map((h) => (
+                  {/* ── UI_SAY_IT_20261225 ── (TD-356) no column for what a standard licence does not get */}
+                  {["Leg", "Symbol", "Qty", "Entry", "LTP", showParams && "SL", "State", "Exit", showParams && "Reason", "P&L"].filter(Boolean).map((h) => (
                     <th key={h} style={{ padding: "4px 8px", borderBottom: `1px solid ${C.border}`,
                       fontWeight: 600, fontSize: 10, textTransform: "uppercase", letterSpacing: "0.4px" }}>
                       {h}
@@ -421,9 +428,8 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
                         <span style={{ marginLeft: 3, fontSize: 8, color: C.amber }}>stale</span>
                       )}
                     </td>
-                    <td style={{ padding: "5px 8px" }}>
-                      {/* ── UI_MASK ── SL level exposes the SL% parameter */}
-                      {showParams ? px(l.sl) : "—"}
+                    {showParams && <td style={{ padding: "5px 8px" }}>   {/* ── UI_MASK ── SL level exposes the SL% parameter */}
+                      {px(l.sl)}
                       {showParams && l.mtc_repinned && (
                         <span title="SL re-pinned to cost (Move-To-Cost)"
                           style={{ marginLeft: 4, fontSize: 9, color: C.amber, fontWeight: 700 }}>@COST</span>
@@ -439,7 +445,7 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
                         return (
                           <div title={`${Math.round(p * 100)}% of the way from entry to SL`}
                             style={{ marginTop: 3, height: 3, borderRadius: 2,
-                              background: `${C.border}88`, overflow: "hidden", maxWidth: 72 }}>
+                              background: `${alpha(C.border, 53)}`, overflow: "hidden", maxWidth: 72 }}>
                             <div style={{ height: "100%", borderRadius: 2,
                               width: `${Math.min(100, Math.round(p * 100))}%`,
                               background: progColor(p),
@@ -447,7 +453,7 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
                           </div>
                         );
                       })()}
-                    </td>
+                    </td>}
                     <td style={{ padding: "5px 8px" }}>
                       <span style={{ color: l.state === "OPEN" ? C.green
                         : l.state === "DEAD" ? C.red : C.textMuted, fontWeight: 600 }}>
@@ -455,10 +461,10 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
                       </span>
                     </td>
                     <td style={{ padding: "5px 8px" }}>{px(l.exit_price)}</td>
-                    <td style={{ padding: "5px 8px", color: reasonColor(l.exit_reason), fontWeight: 600 }}>
+                    {showParams && <td style={{ padding: "5px 8px", color: reasonColor(l.exit_reason), fontWeight: 600 }}>
                       {/* ── UI_MASK ── raw reason codes narrate the mechanism */}
-                      {showParams ? (l.exit_reason ?? "—") : (l.exit_reason ? "CLOSED" : "—")}
-                    </td>
+                      {l.exit_reason ?? "—"}
+                    </td>}
                     <td style={{ padding: "5px 8px", fontWeight: 700, fontFamily: "monospace",
                       color: pnlColor(l.state === "OPEN" ? l.open_pnl : l.pnl) }}>
                       {l.state === "OPEN"
@@ -488,7 +494,7 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
                   marginLeft: "auto", fontSize: 11, fontWeight: 700,
                   padding: "6px 12px", borderRadius: 6, cursor: "pointer",
                   border: `1px solid ${armed ? C.red : C.border}`,
-                  background: armed ? `${C.red}22` : C.bgSurf,
+                  background: armed ? `${alpha(C.red, 13)}` : C.bgSurf,
                   color: armed ? C.red : C.textSec,
                   transition: "all 0.15s ease",
                 }}
@@ -508,7 +514,7 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
       showParams={showParams}
       entryLabel="Credit"
       exitLabel="Debit"
-      emptyText={closedIc.loaded ? "No closed condors yet." : "Loading closed condors…"}
+      emptyText={closedIc.loaded ? (showParams ? "No closed condors yet." : "No closed positions yet.") : "Loading closed positions…"}
       style={{ marginTop: spacing?.md ?? 12 }}
     />
     </>

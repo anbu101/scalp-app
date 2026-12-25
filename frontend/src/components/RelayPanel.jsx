@@ -8,98 +8,14 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { guardError } from "../api";   // ── UI_ONE_LOOK_20261225 ──
 import { getApiBase } from "../api/base";
-import { colors, alpha } from "../tokens";   // ── THEME_PHASE2A_20260831 ── replaces the local palette
-
-// ── Design tokens (match Connections.jsx) ────────────────────────
-// ── THEME_PHASE2A_20260831 ── local `colors` palette removed; see tokens.js
+import { colors } from "../tokens";   // ── THEME_PHASE2A_20260831 ── replaces the local palette
+import { useToast } from "./ToastNotifications";   // ── UI_SAY_IT_20261225 ── (TD-356) the Mac app shows no browser pop-ups and answers their questions with "no"
+import { Button, useAsk } from "./kit/ui";         // ── UI_SAY_IT_20261225 ──
+import ConnRow, { ConnButtons, ConnField, ConnHint } from "./ConnRow";   // ── UI_ONE_LOOK_20261225 ── (TD-360, finding 23)
 
 const spacing = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 28 };
-
-const label = {
-  fontSize: 10, fontWeight: 500, letterSpacing: "0.5px",
-  textTransform: "uppercase", color: colors.text.muted,
-};
-
-// ── Small atoms ───────────────────────────────────────────────────
-
-function Input({ type = "text", value, onChange, placeholder, disabled, style, rows }) {
-  const base = {
-    padding: "8px 11px", borderRadius: 6,
-    border: `1px solid ${disabled ? colors.border.dark : colors.border.medium}`,
-    background: disabled ? colors.bg.tertiary : colors.bg.input,
-    color: disabled ? colors.text.muted : colors.text.primary,
-    fontSize: 13, outline: "none", width: "100%",
-    transition: "border-color 0.15s", ...style,
-  };
-  if (rows) {
-    return (
-      <textarea
-        value={value} onChange={onChange} placeholder={placeholder}
-        disabled={disabled} rows={rows}
-        style={{ ...base, resize: "vertical", fontFamily: "monospace", fontSize: 11 }}
-        onFocus={e => !disabled && (e.target.style.borderColor = colors.primary)}
-        onBlur={e => (e.target.style.borderColor = disabled ? colors.border.dark : colors.border.medium)}
-      />
-    );
-  }
-  return (
-    <input
-      type={type} value={value} onChange={onChange}
-      placeholder={placeholder} disabled={disabled}
-      style={base}
-      onFocus={e => !disabled && (e.target.style.borderColor = colors.primary)}
-      onBlur={e => (e.target.style.borderColor = disabled ? colors.border.dark : colors.border.medium)}
-    />
-  );
-}
-
-function Button({ onClick, children, variant = "primary", disabled, style }) {
-  const variants = {
-    primary:   { bg: colors.primary,    hover: colors.primaryHover, color: "#fff" },
-    success:   { bg: colors.success,    hover: "#059669",           color: "#fff" },
-    danger:    { bg: colors.danger,     hover: "#dc2626",           color: "#fff" },
-    secondary: { bg: colors.bg.tertiary, hover: colors.border.light, color: colors.text.secondary },
-  };
-  const v = variants[variant] || variants.primary;
-  return (
-    <button
-      onClick={onClick} disabled={disabled}
-      style={{
-        padding: "8px 16px", borderRadius: 6, border: "none",
-        background: disabled ? colors.bg.tertiary : v.bg,
-        color: disabled ? colors.text.muted : v.color,
-        fontSize: 13, fontWeight: 600, cursor: disabled ? "not-allowed" : "pointer",
-        transition: "all 0.2s ease", ...style,
-      }}
-      onMouseEnter={e => !disabled && (e.currentTarget.style.background = v.hover)}
-      onMouseLeave={e => !disabled && (e.currentTarget.style.background = v.bg)}
-    >
-      {children}
-    </button>
-  );
-}
-
-function StatusBadge({ type, text, icon }) {
-  const styles = {
-    success: { bg: colors.successBg, color: colors.success },
-    warning: { bg: colors.warningBg, color: colors.warning },
-    danger:  { bg: colors.dangerBg,  color: colors.danger  },
-  };
-  const s = styles[type] || styles.warning;
-  return (
-    <div style={{
-      display: "inline-flex", alignItems: "center", gap: spacing.sm,
-      padding: "6px 12px", borderRadius: 6,
-      background: s.bg, color: s.color,
-      border: `1px solid ${s.color}40`,
-      fontSize: 13, fontWeight: 600,
-    }}>
-      {icon && <span style={{ fontSize: 14 }}>{icon}</span>}
-      {text}
-    </div>
-  );
-}
 
 // ── Step indicator ────────────────────────────────────────────────
 
@@ -150,6 +66,9 @@ export default function RelayPanel() {
   const [showForm, setShowForm]     = useState(false);
   const [deploying, setDeploying]   = useState(false);
   const [steps, setSteps]           = useState([]);
+  const toast = useToast();             // ── UI_SAY_IT_20261225 ──
+  const { ask, dialog } = useAsk();     // ── UI_SAY_IT_20261225 ──
+  const missing = (text) => toast.warning("Not set up yet", text);
 
   // Form state
   // PRIMARY
@@ -188,7 +107,7 @@ export default function RelayPanel() {
   // ── Deploy ──────────────────────────────────────────────────────
   async function handleDeploy() {
     if (!host1.trim() || !sshKey1.trim()) {
-      alert("Please fill PRIMARY IP and SSH key (OCID optional).");
+      missing("Fill in the IP address and the SSH key of the first relay.");
       return;
     }
 
@@ -196,18 +115,18 @@ export default function RelayPanel() {
 
     if (host2.trim() || sshKey2.trim()) {
       if (!hasSecondary) {
-        alert("Please fill all SECONDARY relay details or leave it completely empty.");
+        missing("Fill in both the IP address and the SSH key of the second relay, or leave both empty.");
         return;
       }
     }
 
     if (!sshUser1.trim()) {
-      alert("Please enter SSH username for PRIMARY relay");
+      missing("Fill in the SSH user name of the first relay.");
       return;
     }
 
     if (hasSecondary && !sshUser2.trim()) {
-      alert("Please enter SSH username for SECONDARY relay");
+      missing("Fill in the SSH user name of the second relay.");
       return;
     }
 
@@ -295,8 +214,12 @@ export default function RelayPanel() {
 
   // ── Disable ─────────────────────────────────────────────────────
   async function handleDisable() {
-    if (!confirm("Disable the order relay? Orders will go direct from your machine.\n\nFrom April 1 this will cause Zerodha to reject orders.")) return;
-    await fetch(`${getApiBase()}/api/relay/disable`, { method: "POST" });
+    if (!(await ask({ title: "Turn the order relay off?", text: "Orders then go out from this computer. Zerodha refuses them unless this computer's own address is the static IP you gave Zerodha.", buttons: [["Turn it off", "off", "danger"]] }))) return;
+    try {
+      const r = await fetch(`${getApiBase()}/api/relay/disable`, { method: "POST" });
+      if (!r.ok) throw new Error(await r.text());
+      toast.success("The order relay is off");
+    } catch (e) { if (!e?.controlRefused) toast.error("The order relay is still on", guardError(e), { duration: 0 }); }   // a refusal has its own pop-up
     await loadStatus();
   }
 
@@ -304,193 +227,41 @@ export default function RelayPanel() {
 
   const isActive     = status?.active;
   const isConfigured = status?.configured;
+  const isOff        = isConfigured && !isActive && !status.relays;   // the answer names the servers only while the relay is switched on
+  const field = (label, value, onChange, more = {}) => <ConnField label={label} value={value} onChange={onChange} disabled={deploying} {...more} />;
+  const head = { margin: "0 0 10px", fontSize: 14, fontWeight: 600, color: colors.text.primary };
 
-  return (
-    <div style={{
-      padding: spacing.lg,
-      background: colors.bg.input,
-      border: `1px solid ${colors.border.medium}`,
-      borderRadius: 8,
-    }}>
-      {/* Section header */}
-      <div style={{
-        ...label,
-        marginBottom: spacing.md,
-        paddingBottom: spacing.sm,
-        borderBottom: `1px solid ${colors.border.medium}`,
-        display: "flex", alignItems: "center", gap: spacing.sm,
-      }}>
-        <span style={{ fontSize: 14 }}>🛡️</span>
-        <span>Static IP — Order Relay</span>
-        <span style={{
-          marginLeft: "auto", fontSize: 9, fontWeight: 600,
-          padding: "2px 6px", borderRadius: 3,
-          background: "rgba(239,68,68,0.15)", color: colors.danger,
-          border: `1px solid ${alpha(colors.danger, 19)}`,
-        }}>
-          Required from April 1
-        </span>
-      </div>
-
-      {/* Why this is needed */}
-      <div style={{
-        padding: spacing.md,
-        background: "rgba(245,158,11,0.07)",
-        border: `1px solid rgba(245,158,11,0.2)`,
-        borderRadius: 6,
-        fontSize: 12,
-        color: colors.text.secondary,
-        marginBottom: spacing.lg,
-        lineHeight: 1.6,
-      }}>
-        <strong style={{ color: colors.warning }}>SEBI regulation from April 1:</strong>{" "}
-        Zerodha will only accept order placement from a registered static IP address.
-        This feature routes your orders through your own cloud server (OCI free instance)
-        which has a permanent static IP.
-      </div>
-
-      {/* Status */}
-      {!loading && (
-        <div style={{ marginBottom: spacing.lg }}>
-          <div style={{ ...label, fontSize: 9, marginBottom: spacing.sm }}>Status</div>
-          {isActive ? (
-            <div style={{ display: "flex", alignItems: "center", gap: spacing.md }}>
-              <StatusBadge type="success" text="Relay Active" icon="✓" />
-              <span style={{ fontSize: 12, color: colors.text.muted, fontFamily: "monospace" }}>
-                {status.relays?.map(r => `${r.host} (${r.active ? "🟢" : "🔴"})`).join(", ")}
-              </span>
-            </div>
-          ) : isConfigured ? (
-            <StatusBadge type="warning" text="Relay Unreachable" icon="⚠️" />
-          ) : (
-            <StatusBadge type="danger" text="Not Configured" icon="✗" />
-          )}
-        </div>
-      )}
-
-      {/* Active state — show host + disable option */}
-      {isActive && !showForm && (
-        <div style={{ display: "flex", gap: spacing.sm }}>
-          <Button
-            onClick={() => { setShowForm(true); setSteps([]); }}
-            variant="secondary"
-            style={{ flex: 1 }}
-          >
-            Redeploy / Change IP
-          </Button>
-          <Button onClick={handleDisable} variant="danger">
-            Disable
-          </Button>
-        </div>
-      )}
-
-      {/* Not configured — show setup prompt */}
-      {!isActive && !showForm && (
-        <Button
-          onClick={() => { setShowForm(true); setSteps([]); }}
-          style={{ width: "100%" }}
-        >
-          ⚙️ Set Up Static IP Relay
-        </Button>
-      )}
-
-      {/* Setup form */}
-      {showForm && (
-        <div style={{ display: "flex", flexDirection: "column", gap: spacing.md }}>
-
-          <div style={{ fontWeight: 600 }}>Primary Relay</div>
-
-          <Input
-            placeholder="Primary IP"
-            value={host1}
-            onChange={e => setHost1(e.target.value)}
-            disabled={deploying}
-          />
-
-          <Input
-            placeholder="Primary SSH Username (e.g. opc / root)"
-            value={sshUser1}
-            onChange={e => setSshUser1(e.target.value)}
-            disabled={deploying}
-          />
-
-          <Input
-            placeholder="Primary SSH Private Key"
-            value={sshKey1}
-            onChange={e => setSshKey1(e.target.value)}
-            disabled={deploying}
-            rows={4}
-          />
-
-          <Input
-            placeholder="Primary Instance OCID (optional)"
-            value={instanceId1}
-            onChange={e => setInstanceId1(e.target.value)}
-            disabled={deploying}
-          />
-
-          <div style={{ fontWeight: 600, marginTop: 10 }}>Secondary Relay</div>
-
-          <Input
-            placeholder="Secondary IP"
-            value={host2}
-            onChange={e => setHost2(e.target.value)}
-            disabled={deploying}
-          />
-
-          <Input
-            placeholder="Secondary SSH Username (e.g. opc / root)"
-            value={sshUser2}
-            onChange={e => setSshUser2(e.target.value)}
-            disabled={deploying}
-          />
-
-          <Input
-            placeholder="Secondary SSH Private Key"
-            value={sshKey2}
-            onChange={e => setSshKey2(e.target.value)}
-            disabled={deploying}
-            rows={4}
-          />
-
-          <Input
-            placeholder="Secondary Instance OCID (optional)"
-            value={instanceId2}
-            onChange={e => setInstanceId2(e.target.value)}
-            disabled={deploying}
-          />
-
-          {/* Progress log */}
+  // ── UI_ONE_LOOK_20261225 ── (TD-360, finding 23) the rule has been in force since April 2026: said as it is today, and "not used" is grey, not red
+  return (<>
+    <ConnRow name="Fixed address for orders (order relay)" what="Zerodha takes orders only from the address registered in your Kite app. If yours changes, orders can go out through a small server with a fixed one."
+      tone={isActive ? "on" : isConfigured && !isOff ? "you" : "off"} state={loading ? "Reading…" : isActive ? "On" : isOff ? "Off" : isConfigured ? "Not answering" : "Not used"}
+      detail={isActive ? (status.relays || []).map((r) => `${r.host}${r.active ? "" : " (not answering)"}`).join(", ") : isOff ? "Orders go out from this computer." : isConfigured ? "Orders that go through it cannot be sent." : null}
+      action={showForm || loading ? null : isConfigured || isActive ? "Change" : "Set up"} onAction={() => { setShowForm(true); setSteps([]); }}
+      more={isActive && !showForm ? "Turn it off" : null} onMore={handleDisable} open={showForm}>
+      {showForm ? (
+        <>
+          <ConnHint>You need a small Linux server with a fixed address and an SSH key for it; a free Oracle Cloud server is enough. Scalp sets it up. Register its address in your Kite app afterwards.</ConnHint>
+          <h3 style={head}>Server</h3>
+          {field("Address (IP)", host1, setHost1)}
+          {field("SSH user name", sshUser1, setSshUser1, { placeholder: "opc or root" })}
+          {field("SSH private key", sshKey1, setSshKey1, { rows: 4 })}
+          {field("Oracle instance ID (optional)", instanceId1, setInstanceId1)}
+          <h3 style={{ ...head, marginTop: 18 }}>Second server, if you want a spare (optional)</h3>
+          {field("Address (IP)", host2, setHost2)}
+          {field("SSH user name", sshUser2, setSshUser2, { placeholder: "opc or root" })}
+          {field("SSH private key", sshKey2, setSshKey2, { rows: 4 })}
+          {field("Oracle instance ID (optional)", instanceId2, setInstanceId2)}
           <ProgressLog steps={steps} />
-
-          {/* Action buttons */}
-          <div style={{ display: "flex", gap: spacing.sm }}>
-            <Button
-              onClick={handleDeploy}
-              disabled={
-                deploying ||
-                !host1.trim() || !sshKey1.trim() || !sshUser1.trim()
-              }
-              style={{ flex: 1 }}
-            >
-              {deploying ? "⏳ Deploying..." : "🚀 Deploy Relay"}
-            </Button>
-            <Button
-              onClick={() => { setShowForm(false); setSteps([]); }}
-              variant="secondary"
-              disabled={deploying}
-            >
-              Cancel
-            </Button>
+          {deploying ? <ConnHint style={{ marginTop: 10 }}>This takes about 60 to 90 seconds. Keep this window open.</ConnHint> : null}
+          <div style={{ marginTop: 12 }}>
+            <ConnButtons>
+              <Button kind="primary" busy={deploying} disabled={!host1.trim() || !sshKey1.trim() || !sshUser1.trim()} onClick={handleDeploy}>{deploying ? "Setting it up…" : "Set it up"}</Button>
+              <Button disabled={deploying} onClick={() => { setShowForm(false); setSteps([]); }}>Cancel</Button>
+            </ConnButtons>
           </div>
-
-          {deploying && (
-            <div style={{ fontSize: 11, color: colors.text.muted, textAlign: "center" }}>
-              This takes about 60–90 seconds. Please keep this window open.
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
+        </>
+      ) : null}
+    </ConnRow>
+    {dialog}
+  </>);
 }

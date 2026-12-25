@@ -8,7 +8,9 @@
    — and compares them with the lots set in each strategy's Settings. It never
    changes a setting: when a suggestion differs, a bell alert names it and this
    panel shows exactly which lot fields to change. Strategy names go through
-   stratName(), so non-admin users never see a raw strategy id. */
+   stratName(), so non-admin users never see a raw strategy id.
+   ── UI_SAY_IT_20261225 ── (TD-356) nor for the moment before the licence is read;
+   the sentences and the field to change come from the backend in the same way. */
 import React, { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "../api/base";
 import { colors, spacing, typography } from "../tokens";
@@ -23,8 +25,7 @@ const LAKH = (v) => (v == null ? "—" : `₹${(Number(v) / 100000).toFixed(2)}L
 const todayIst = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
 
 export default function LiveSizer() {
-  const { loaded, isAdminUi } = useEntitlements();
-  const admin = !loaded || isAdminUi;
+  const { isAdminUi: admin } = useEntitlements();
   const [data, setData] = useState(null);
   const [open, setOpen] = useState(true);
   const [edit, setEdit] = useState(null);           // draft config while the plan editor is open
@@ -136,7 +137,7 @@ export default function LiveSizer() {
                   <tr key={r.strategy_id} data-testid={`ls-row-${r.strategy_id}`} style={{ borderBottom: `1px solid ${colors.border.light}`,
                       background: r.change ? "rgba(245, 158, 11, 0.10)" : "transparent" }}>
                     <td style={{ ...TD, ...typography.bodyMedium, textAlign: "left", fontWeight: 600 }}>{name(r.strategy_id)}</td>
-                    <td style={{ ...TD, textAlign: "left", color: r.mode === "LIVE" || r.mode === "PAPER_LIVE" ? colors.warning : colors.text.muted }}>{r.mode}</td>
+                    <td style={{ ...TD, textAlign: "left", color: r.mode === "LIVE" || r.mode === "PAPER_LIVE" ? colors.warning : colors.text.muted }}>{r.mode === "PAPER_LIVE" ? "PAPER+LIVE" : r.mode}</td>
                     <td style={TD}>{r.start}</td><td style={TD}>{r.max || "—"}</td>
                     <td style={TD}>{r.current ?? "—"}</td>
                     <td style={{ ...TD, fontWeight: 700, color: r.change ? colors.warning : colors.text.primary }}>{r.suggested}</td>
@@ -201,7 +202,7 @@ export default function LiveSizer() {
                 </tbody>
               </table>
               <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                <button style={{ ...btn, background: colors.primary, color: "#fff", border: "none" }} disabled={busy} onClick={saveCfg} data-testid="ls-save">Save plan</button>
+                <button style={{ ...btn, background: colors.primary, color: colors.onPrimary, border: "none" }} disabled={busy} onClick={saveCfg} data-testid="ls-save">Save plan</button>
                 <button style={btn} onClick={() => setEdit(null)}>Cancel</button>
               </div>
             </div>
@@ -259,7 +260,7 @@ export default function LiveSizer() {
           )}
 
           <div style={{ fontSize: 11, color: colors.text.muted, marginTop: 8, lineHeight: 1.5 }}>
-            Lots = max(start lots, ⌊start lots × account ÷ sizing capital⌋), capped at each strategy's max — the rule backtested in Portfolio → Shared equity.
+            Lots = max(start lots, ⌊start lots × account ÷ sizing capital⌋), capped at each strategy's max{admin ? " — the rule backtested in Portfolio → Shared equity" : ""}.
             The account counts only the member strategies' LIVE trades closed since the start date (net of charges), plus the adjustments above.
             Suggest only: when a suggestion differs from the lots set in Settings, a bell alert names it at 09:05 and the row turns amber; change the lots yourself after the day's positions are closed.
           </div>

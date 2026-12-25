@@ -81,6 +81,10 @@ def text(pg):
     return pg.inner_text(CARD) if pg.query_selector(CARD) else ""
 
 
+def second(pg):                                                        # ── UI_ONE_LOOK_20261225 ── the word of the second copy's row
+    return pg.inner_text(f"{CARD} [data-testid=backup-second] [data-testid=conn-state]")
+
+
 def shot(pg, name):
     if SHOTS:
         os.makedirs(SHOTS, exist_ok=True)
@@ -100,12 +104,12 @@ with sync_playwright() as p:
     at("2026-12-24", "16:30")
     pg = page(b, 1440, 1000)
     t = text(pg)
-    check("TC-BKUP-0050", "No backup yet" in t and "Back up now" in t and "OFF" in t, "a normal user sees the card: no backup yet, second copy off", t)
+    check("TC-BKUP-0050", "No backup yet" in t and "Back up now" in t and "Off" in t, "a normal user sees the card: no backup yet, second copy off", t)
     shot(pg, "1440-dark-none")
     pg.click(f"{CARD} button:has-text('Back up now')")
     pg.wait_for_function(f"document.querySelector('{CARD}').innerText.includes('Last good backup')", timeout=20000)
     t = text(pg)
-    check("TC-BKUP-0051", "Backed up" in t and "24 Dec, 4:30 pm" in t and "MB" in t and (B.folder() / "scalp-backup-2026-12-24.tar.gz").exists(),
+    check("TC-BKUP-0051", "Backed up" in t and "16:30" in t and "MB" in t and (B.folder() / "scalp-backup-2026-12-24.tar.gz").exists(),
           "Back up now makes one; the card shows the time and the size when it is done, without a reload", t)
     pg.click(f"{CARD} button:has-text('Choose a folder')")
     pg.fill(f"{CARD} input", str(ROOT / "nope"))
@@ -117,7 +121,7 @@ with sync_playwright() as p:
     pg.click(f"{CARD} button:has-text('Use this folder')")
     pg.wait_for_selector(f"{CARD} >> text=Turn off")
     on = text(pg)
-    check("TC-BKUP-0052", "no such folder" in bad and "ON" in on and "Demo-Mac" in on and "The next backup is copied there" in on and B.second_dir() == str(CLOUD),
+    check("TC-BKUP-0052", "no such folder" in bad and second(pg) == "On" and "Demo-Mac" in on and "The next backup is copied there" in on and B.second_dir() == str(CLOUD),
           "a second folder: a wrong path says why; iCloud Drive is offered and picking it switches the copy on", (bad, on))
     pg.click(f"{CARD} button:has-text('Back up now')")
     pg.wait_for_selector(f"{CARD} >> text=Last copied")
@@ -150,7 +154,7 @@ with sync_playwright() as p:
         if theme == "light":
             pg.click(f"{CARD} button:has-text('Turn off')")
             pg.wait_for_selector(f"{CARD} >> text=Choose a folder")
-            check("TC-BKUP-0055", B.second_dir() == "" and "OFF" in text(pg), "Turn off stops the second copy", text(pg))
+            check("TC-BKUP-0055", B.second_dir() == "" and second(pg) == "Off", "Turn off stops the second copy", text(pg))
         pg.context.close()
 
     os.environ["SCALP_SUPERVISED"] = "systemd"

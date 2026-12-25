@@ -216,7 +216,7 @@ const colors = {
               borderRadius: 6,
               border: "none",
               background: colors.primary,
-              color: "#fff",
+              color: colors.onPrimary,   // ── UI_ONE_LOOK_20261225 ──
               fontSize: 13,
               fontWeight: 600,
               cursor: "pointer"

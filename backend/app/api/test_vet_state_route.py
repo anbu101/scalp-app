@@ -124,7 +124,7 @@ s = R.vet_state()
 check("admin sees regime + entry condition", s["signal"] and s["signal"]["condition"] == 1 and s["position"].get("condition") == 1)
 set_admin(False)
 s = R.vet_state()
-check("standard: no signal block", s["signal"] is None)
+check("standard: no signal block", s.get("signal") is None)   # ── UI_SAY_IT_20261225 ── (TD-356) the field is left out now, not null
 check("standard: no condition on the position", "condition" not in s["position"])
 check("standard still gets position + mark", s["position"]["mark"] == 89.85)
 
@@ -140,6 +140,7 @@ with sqlite3.connect(repo.db_path) as c:                    # independent of clo
     c.execute("UPDATE vet_trades SET pnl=26000, charges=400, net_pnl=25600 WHERE id=?", (y["id"],))
     c.execute("UPDATE vet_trades SET pnl=13000, charges=300, net_pnl=12700 WHERE id=?", (t_main["id"],))
     c.execute("UPDATE vet_trades SET pnl=-1950, charges=100, net_pnl=-2050 WHERE id=?", (t_wing["id"],))
+set_admin(True)   # ── UI_SAY_IT_20261225 ── (TD-356) ids and the wing are for the admin; the arithmetic is the same for both
 s = R.vet_state()
 by = {g["group_id"]: g for g in s["closed"]}
 check("both closed groups listed, open one excluded", set(by) == {"g_yday", "g_today"})
@@ -148,7 +149,11 @@ check("exit 1s AFTER IST midnight is today (entered yesterday)", by["g_today"]["
 check("wing folded into the position net", by["g_today"]["net"] == 10650.0 and by["g_today"]["has_wing"])
 check("today_net counts today's exits only", s["today_net"] == 10650.0, str(s["today_net"]))
 check("closed_today counts positions, not legs", s["day"]["closed_today"] == 1)
-check("standard licence: reasons masked", all(g["reason"] == "CLOSED" for g in s["closed"]))
+set_admin(False)
+std = R.vet_state()
+check("standard licence: the same figures", std["today_net"] == s["today_net"] and std["day"]["closed_today"] == 1
+      and [g["net"] for g in std["closed"]] == [g["net"] for g in s["closed"]])
+check("standard licence: reasons masked", all(g["reason"] == "CLOSED" for g in std["closed"]))
 set_admin(True)
 check("admin: real reasons", {g["reason"] for g in R.vet_state()["closed"]} == {"FLIP", "SIGNAL_EXIT"})
 

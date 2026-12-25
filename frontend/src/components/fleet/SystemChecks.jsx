@@ -5,10 +5,11 @@
    Broker check (BROKER_RECON_20261029), admin only:
      useBrokerCheck   polls GET /api/recon/status every 15 s; hidden on 403/404.
      BrokerBadge      header pill beside the session pill:
-                        green  "Broker in sync"     (last check today was clean)
-                        grey   "Broker check idle"  (no check yet today)
-                        amber  "Broker check failed"
-                        amber / red "Broker: N mismatch(es)" (red when a GHOST)
+                        green  "Matches Zerodha"                 (last check today was clean)
+                        grey   "Zerodha: no check yet"   (no check yet today)
+                        amber  "Zerodha could not be compared"
+                        amber / red "Zerodha: N difference(s)"   (red when a GHOST)
+                      ── UI_ONE_LOOK_20261225 ── (TD-360, finding 19) the words; they were "Broker in sync", "idle", "mismatch"
                       Clicking it opens / closes the detail card.
      BrokerIssues     the detail card — ONLY when there are mismatches or the
                       badge was clicked: one row per ORPHAN / GHOST / QTY with
@@ -28,19 +29,21 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { colors, spacing } from "../../tokens";
 import { stratName } from "../../strategies/displayNames";
+import { fmtTime } from "../kit/format";   // ── UI_ONE_LOOK_20261225 ──
 import { COLOR, TYPE } from "./dash";   // ── DASH_SYSTEM_20261117 ──
 
 const KIND_TEXT = {
   ORPHAN: "No strategy holds this position",
-  GHOST: "The app holds this position, the broker is flat",
+  GHOST: "The app holds this position, Zerodha does not",
   QTY: "Quantities differ",
   PRICE: "Booked price differs from Kite's fill",
   FILLS: "Today's fills differ from Kite",
 };
-const STOP_TAG = { NO_STOP: "NO STOP", PART_STOP: "STOP TOO SMALL", LOOSE_GTT: "LOOSE STOP" };   // ── STOP_AUDIT_20261224 ──
+const KIND_TAG = { ORPHAN: "Not from Scalp", GHOST: "Not at Zerodha", QTY: "Quantity", PRICE: "Price", FILLS: "Fills" };   // ── UI_ONE_LOOK_20261225 ──
+const STOP_TAG = { NO_STOP: "No stop", PART_STOP: "Stop too small", LOOSE_GTT: "Loose stop" };   // ── STOP_AUDIT_20261224 ──
 const inr = (v) => `₹${Math.abs(Number(v) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const hhmmss = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString("en-IN", { hour12: false, timeZone: "Asia/Kolkata" }) : "—");
+const hhmmss = (ts) => fmtTime(ts || null, { seconds: true });
 const istDay = (ts) => new Date(ts * 1000 + 19800000).toISOString().slice(0, 10);
 const signed = (q) => (q > 0 ? `+${q}` : q < 0 ? `−${Math.abs(q)}` : "0");
 
@@ -73,22 +76,22 @@ function summary(status) {
   const issues = [...(status?.open_issues || []), ...(status?.value_issues || [])];
   const stops = status?.stop_check?.issues || [];                    // ── STOP_AUDIT_20261224 ── (TD-342)
   const last = status?.last_run;
-  if (!status) return { color: colors.text.muted, label: "Broker check…", title: "Loading" };
+  if (!status) return { color: colors.text.muted, label: "Zerodha: checking…", title: "Reading the last comparison" };
   if (stops.length) {                                                // ── STOP_AUDIT_20261224 ── money at risk: always red
-    return { color: colors.loss, label: `${issues.length ? "Broker" : "Stops"}: ${issues.length + stops.length} to check`,
+    return { color: colors.loss, label: `${issues.length ? "Zerodha" : "Stops"}: ${issues.length + stops.length} to check`,
              title: "A stop at Zerodha is missing, too small or without a position — click for details", alert: true };
   }
   if (issues.length) {
     const ghost = issues.some((i) => i.kind === "GHOST" || i.kind === "PRICE");
-    return { color: ghost ? colors.loss : colors.warning, label: `Broker: ${issues.length} mismatch${issues.length > 1 ? "es" : ""}`,
+    return { color: ghost ? colors.loss : colors.warning, label: `Zerodha: ${issues.length} difference${issues.length > 1 ? "s" : ""}`,
              title: "Positions or booked prices differ from Zerodha — click for details", alert: true };
   }
-  if (status.fetchError) return { color: colors.warning, label: "Broker check unreachable", title: status.fetchError };
+  if (status.fetchError) return { color: colors.warning, label: "Zerodha: no answer", title: status.fetchError };
   if (!last || istDay(last.ts) !== istDay(Date.now() / 1000)) {
-    return { color: colors.text.muted, label: "Broker check idle", title: "No check yet today — runs every 45 s, 09:10–15:45 on trading days" };   // CAS_DEC2026_20261204: NFO close 15:45
+    return { color: colors.text.muted, label: "Zerodha: no check yet", title: "No comparison yet today. Scalp makes one every 45 seconds from 09:10 to 15:45 on trading days." };   // CAS_DEC2026_20261204: NFO close 15:45
   }
-  if (!last.ok) return { color: colors.warning, label: "Broker check failed", title: `${hhmmss(last.ts)}: ${last.error || "error"}` };
-  return { color: colors.success, label: "Broker in sync", title: `Matches Zerodha · last check ${hhmmss(last.ts)}` };
+  if (!last.ok) return { color: colors.warning, label: "Zerodha: check failed", title: `${hhmmss(last.ts)}: ${last.error || "error"}` };
+  return { color: colors.success, label: "Matches Zerodha", title: `Matches Zerodha · last check ${hhmmss(last.ts)}` };
 }
 
 export function BrokerBadge({ status, expanded, setExpanded }) {
@@ -106,7 +109,7 @@ export function BrokerBadge({ status, expanded, setExpanded }) {
 
 function SmallBtn({ children, onClick, disabled, tone }) {
   const bg = tone === "warn" ? colors.warning : colors.bg.tertiary;
-  const fg = tone === "warn" ? "#fff" : colors.text.primary;
+  const fg = tone === "warn" ? "var(--c-on-warning)" : colors.text.primary;
   return (
     <button type="button" onClick={onClick} disabled={disabled}
       style={{ padding: "4px 10px", borderRadius: 6, border: `1px solid ${colors.border.light}`, background: bg, color: fg,
@@ -138,10 +141,10 @@ function IssueRow({ iss, isAdminUi, meta, onMark, busy }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: spacing.md, flexWrap: "wrap", padding: `${spacing.sm}px 0`,
                   borderTop: `1px solid ${colors.border.light}` }}>
-      <span style={{ fontSize: 11, fontWeight: 700, color: tone, border: `1px solid ${tone}`, borderRadius: 4, padding: "1px 6px" }}>{iss.kind}</span>
+      <span style={{ fontSize: 11, fontWeight: 700, color: tone, border: `1px solid ${tone}`, borderRadius: 4, padding: "1px 6px", whiteSpace: "nowrap" }}>{KIND_TAG[iss.kind] || iss.kind}</span>
       <span style={{ fontFamily: "var(--c-font-mono, monospace)", fontSize: 13, fontWeight: 600 }}>{iss.symbol}</span>
       <span style={{ fontSize: 12.5, color: colors.text.secondary, flex: "1 1 260px", minWidth: 0 }}>
-        {KIND_TEXT[iss.kind]}: broker <b>{signed(iss.broker_qty)}</b>, app expects <b>{signed(expected)}</b>
+        {KIND_TEXT[iss.kind]}: Zerodha <b>{signed(iss.broker_qty)}</b>, app expects <b>{signed(expected)}</b>
         {names ? <> ({names})</> : null}
         {iss.ignored_qty ? <>, of which {signed(iss.ignored_qty)} marked manual</> : null}. Since {hhmmss(iss.confirmed_at)}.
       </span>
@@ -163,13 +166,13 @@ function ValueRow({ iss, isAdminUi, meta }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: spacing.md, flexWrap: "wrap", padding: `${spacing.sm}px 0`,
                   borderTop: `1px solid ${colors.border.light}` }}>
-      <span style={{ fontSize: 11, fontWeight: 700, color: tone, border: `1px solid ${tone}`, borderRadius: 4, padding: "1px 6px" }}>{iss.kind}</span>
+      <span style={{ fontSize: 11, fontWeight: 700, color: tone, border: `1px solid ${tone}`, borderRadius: 4, padding: "1px 6px", whiteSpace: "nowrap" }}>{KIND_TAG[iss.kind] || iss.kind}</span>
       <span style={{ fontFamily: "var(--c-font-mono, monospace)", fontSize: 13, fontWeight: 600 }}>{iss.symbol}</span>
       <span style={{ fontSize: 12.5, color: colors.text.secondary, flex: "1 1 260px", minWidth: 0 }}>
         {KIND_TEXT[iss.kind]}: {iss.detail}.{" "}
         {iss.kind === "PRICE"
-          ? <>App P&amp;L is <b>{inr(iss.delta)} {better ? "better" : "worse"}</b> than the broker's.</>
-          : <>Cash today: app {inr(iss.app_cash)} vs Kite {inr(iss.broker_cash)}.</>}
+          ? <>App P&amp;L is <b>{inr(iss.delta)} {better ? "better" : "worse"}</b> than Zerodha's.</>
+          : <>Cash today: app {inr(iss.app_cash)}, Zerodha {inr(iss.broker_cash)}.</>}
         {names ? <> ({names})</> : null} Since {hhmmss(iss.confirmed_at)}.
       </span>
     </div>
@@ -257,7 +260,7 @@ export function BrokerIssues({ status, expanded, setExpanded, reload, isAdminUi,
       {valueIssues.map((iss) => <ValueRow key={`v${iss.id}`} iss={iss} isAdminUi={isAdminUi} meta={meta} />)}
       {stopsAt ? <div data-testid="stop-line" style={{ fontSize: 11.5, color: colors.text.muted, paddingTop: spacing.xs }}>{stopsAt}</div> : null}
       {marks.length > 0 && (
-        <div style={{ fontSize: 11.5, color: colors.text.muted, paddingTop: spacing.xs }}>Marked as manual (cleared automatically when the broker is flat)</div>
+        <div style={{ fontSize: 11.5, color: colors.text.muted, paddingTop: spacing.xs }}>Marked as manual (goes away by itself when Zerodha no longer holds it)</div>
       )}
       {marks.map((m) => (
         <div key={m.id} style={{ display: "flex", alignItems: "center", gap: spacing.md, flexWrap: "wrap", fontSize: 12.5,

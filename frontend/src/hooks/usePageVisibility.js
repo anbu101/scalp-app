@@ -23,7 +23,7 @@ export const CRYPTO_LAB_OPEN_TO_ALL = false;
 
 export const OPTIONAL_PAGES = [
   { key: "backtest",   path: "/backtest",   label: "Backtest",   icon: "🧪", adminOnly: true,
-    desc: "Strategy backtests, sweeps, compare and portfolio." },
+    desc: "Strategy backtests, sweeps, compare and portfolio. On a computer only." }   /* ── UI_FIT_20261225 ── (TD-357) not on a phone */,
   { key: "crypto_lab", path: "/crypto-lab", label: "Crypto Lab", icon: "🪙", adminOnly: !CRYPTO_LAB_OPEN_TO_ALL,
     desc: "BTC options and perp research lab." },
   { key: "fleet",      path: "/fleet",      label: "Fleet",      icon: "🛰️", adminOnly: true,   // ── FLEET_IN_APP_20261216 ── (TD-260)

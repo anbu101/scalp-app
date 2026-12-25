@@ -28,7 +28,7 @@ import { useEffect, useState, useMemo } from "react";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { getScalpV5State, getStrategyConfig } from "../../api";
 import { EmptyState } from "../../components/LoadingStates";
-import { colors, spacing } from "../../tokens";
+import { colors, spacing, alpha } from "../../tokens";   // ── UI_SAY_IT_20261225 ── (TD-356, DEF-283) alpha(): two hex digits after a theme variable are no colour, the browser drops them
 import { useEntitlements } from "../../hooks/useEntitlements";   // ── UI_MASK ──
 import { stratName } from "../displayNames";                      // ── UI_MASK ──
 import BrokerChip from "../../components/BrokerChip"; // ACC2_W3
@@ -93,7 +93,7 @@ function ModeBadge({ mode }) {
       padding: "2px 8px", borderRadius: 4,
       background: isLive ? C.redDim : C.greenDim,
       color:      isLive ? C.red    : C.green,
-      border:     `1px solid ${isLive ? C.red : C.green}30`,
+      border:     `1px solid ${alpha(isLive ? C.red : C.green, 19)}`,
       textTransform: "uppercase",
     }}>
       {isLive ? "⚡ LIVE" : "✎ PAPER"}
@@ -108,7 +108,7 @@ function SideBadge({ side }) {
       fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 4,
       background: isCE ? C.greenDim : C.redDim,
       color:      isCE ? C.green    : C.red,
-      border:     `1px solid ${isCE ? C.green : C.red}30`,
+      border:     `1px solid ${alpha(isCE ? C.green : C.red, 19)}`,
     }}>
       {side}
     </span>
@@ -166,7 +166,7 @@ function ExitModeChip() {
 }
 
 /* ─── Surveillance card (one selected strike, no trade) ─── */
-function SurveillanceCard({ row, ltp }) {
+function SurveillanceCard({ row, ltp, showParams }) {
   const symbol = row.tradingsymbol || row.symbol;
   return (
     <div style={{
@@ -196,7 +196,7 @@ function SurveillanceCard({ row, ltp }) {
         </span>
       </div>
       <div style={{ fontSize: 9, color: C.textMuted }}>
-        {symbol ? "Eligible — awaiting BUY signal" : "Waiting for selection"}
+        {symbol ? (showParams ? "Eligible — awaiting BUY signal" : "Eligible") : "Waiting for selection"}
       </div>
     </div>
   );
@@ -209,7 +209,7 @@ function HeroTradeCard({ trade, ltpMap, showParams = true }) {   // ── UI_MA
 
   const pnl    = longPnl(trade.entry, trade.qty, ltp);
   const pnlCol = pnl == null ? C.textMuted : pnl > 0 ? C.green : pnl < 0 ? C.red : C.text;
-  const hasGtt = !!trade.gtt_id;
+  const hasGtt = !!(trade.gtt_id || trade.guarded);   // ── UI_SAY_IT_20261225 ── (TD-356) a standard licence gets yes / no, not the id
 
   const slOn = trade.sl != null && trade.sl > 0;
   const tpOn = trade.tp != null && trade.tp > 0;
@@ -233,10 +233,14 @@ function HeroTradeCard({ trade, ltpMap, showParams = true }) {   // ── UI_MA
             background: C.greenDim, color: C.green }}>↑ BUY</span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <ExitModeChip />
+          {showParams && <ExitModeChip />}
+          {showParams ? (
           <span style={{ fontSize: 10, fontWeight: 700, color: hasGtt ? C.green : C.amber }}>
             {hasGtt ? `✓ GTT ${String(trade.gtt_id).slice(-4)}` : "⚠ No GTT (SL/TP off or paper)"}
           </span>
+          ) : !trade.paper && !hasGtt && (
+          <span style={{ fontSize: 10, fontWeight: 700, color: C.amber }}>⚠ No order at the broker guards this position, only the app</span>
+          )}
         </div>
       </div>
 
@@ -276,9 +280,7 @@ function HeroTradeCard({ trade, ltpMap, showParams = true }) {   // ── UI_MA
 
 /* ─── Compact view (rail) ─── */
 function CompactView({ mode, inTrade, livePnl, onBecomePrimary }) {
-  // ── UI_MASK ──
-  const { loaded: licenseLoaded, isAdminUi } = useEntitlements();
-  const showParams = !licenseLoaded || isAdminUi;
+  const { isAdminUi: showParams } = useEntitlements();   // ── UI_MASK ──
   return (
     <div onClick={onBecomePrimary} style={{
       height: "100%", display: "flex", flexDirection: "column",
@@ -316,9 +318,8 @@ function CompactView({ mode, inTrade, livePnl, onBecomePrimary }) {
 
 /* ─── Main component ─── */
 export default function ScalpV5Panel({ ltpMap, isPrimary, onBecomePrimary }) {
-  // ── UI_MASK ── fail-OPEN until first license read (Phase 3 convention)
-  const { loaded: licenseLoaded, isAdminUi } = useEntitlements();
-  const showParams = !licenseLoaded || isAdminUi;
+  // ── UI_MASK ── UI_SAY_IT_20261225 (TD-356): the plain view until the licence is read, so no rule flashes up
+  const { isAdminUi: showParams } = useEntitlements();
   const isMobile = useIsMobile();
 
   const [state, setState]                   = useState(null);
@@ -381,7 +382,7 @@ export default function ScalpV5Panel({ ltpMap, isPrimary, onBecomePrimary }) {
         <div style={{ flex: 1 }} />
         {dayBlocked && (
           <span style={{ fontSize: 10, fontWeight: 700, padding: "2px 9px", borderRadius: 4,
-            background: C.redDim, color: C.red, border: `1px solid ${C.red}40`, textTransform: "uppercase" }}>
+            background: C.redDim, color: C.red, border: `1px solid ${alpha(C.red, 25)}`, textTransform: "uppercase" }}>
             ⛔ Day Blocked
           </span>
         )}
@@ -432,7 +433,7 @@ export default function ScalpV5Panel({ ltpMap, isPrimary, onBecomePrimary }) {
           </div>
           {rows.length === 0 ? (
             <EmptyState icon="📊" title="No strikes selected"
-              description="Selected CE/PE strikes will appear here once V5 picks them." />
+              description={`Selected CE/PE strikes will appear here once ${showParams ? "V5" : "the strategy"} picks them.`} />
           ) : (
             <div style={{ display: "flex", gap: spacing.md, flexWrap: isMobile ? "wrap" : "nowrap" }}>
               {rows.map((r, i) => {
@@ -440,7 +441,7 @@ export default function ScalpV5Panel({ ltpMap, isPrimary, onBecomePrimary }) {
                 const ltp = sym ? ltpMap[sym] : null;
                 return (
                   <div key={`${r.side}_${r.idx}_${i}`} style={{ flex: isMobile ? "1 1 100%" : "1 1 0%", minWidth: isMobile ? "100%" : 180 }}>
-                    <SurveillanceCard row={r} ltp={ltp} />
+                    <SurveillanceCard row={r} ltp={ltp} showParams={showParams} />
                   </div>
                 );
               })}
@@ -453,10 +454,10 @@ export default function ScalpV5Panel({ ltpMap, isPrimary, onBecomePrimary }) {
       <div style={{ borderTop: `1px solid ${C.borderDim}`, padding: "6px 14px", background: C.bgCard, flexShrink: 0,
         display: "flex", gap: spacing.lg, alignItems: "center" }}>
         <span style={{ fontSize: 9, color: C.textMuted }}>
-          entry = Buy Long on EMA8↗EMA20H · exit when candle closes &lt; EMA20H · SL/TP optional
+          {showParams ? "entry = Buy Long on EMA8↗EMA20H · exit when candle closes < EMA20H · SL/TP optional" : ""}
         </span>
         <div style={{ flex: 1 }} />
-        <span style={{ fontSize: 9, color: C.textMuted }}>1 trade at a time · {mode}</span>
+        <span style={{ fontSize: 9, color: C.textMuted }}>{showParams ? "1 trade at a time · " : ""}{mode}</span>
       </div>
     </div>
   );

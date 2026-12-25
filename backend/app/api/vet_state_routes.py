@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Query
+from app.api.standard_view import for_licence   # ── UI_SAY_IT_20261225 ── (TD-356) rules stay out for a standard licence
 
 router = APIRouter(prefix="/api/vet", tags=["vet"])
 
@@ -16,6 +17,7 @@ def _repo():
 
 
 @router.get("/trades")
+@for_licence
 def vet_trades_route(limit: int = Query(200, le=1000),
                      status: str = Query("all")):
     repo = _repo()
@@ -44,6 +46,7 @@ def vet_trades_route(limit: int = Query(200, le=1000),
 
 
 @router.get("/status")
+@for_licence
 def vet_status():
     """Liveness for the panel: manager position, signal-engine health
     (frozen flag, warmup depth, last bar), mode and leg action. Everything a
@@ -188,6 +191,7 @@ def _closed_groups(rows, day0):
 
 
 @router.get("/state")
+@for_licence
 def vet_state():
     now = int(_time.time())
     day0 = _ist_day_start(now)
@@ -263,6 +267,7 @@ def vet_state():
             out["engine"] = {k: es.get(k) for k in (
                 "warmup_sessions", "warmup_required", "warmup_ok",
                 "bars_today", "last_bar_ts")}
+            out["ready"] = es.get("warmup_ok") is not False      # ── UI_ONE_LOOK_20261225 ── (TD-360) for everybody: does it decide yet
             if es.get("frozen"):
                 out["frozen"] = True
                 out["freeze_reason"] = es.get("freeze_reason") or out["freeze_reason"]

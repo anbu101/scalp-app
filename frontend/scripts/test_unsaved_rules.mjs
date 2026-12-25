@@ -1,0 +1,151 @@
+// frontend/scripts/test_unsaved_rules.mjs — ── UI_SAY_IT_20261225 ── (TD-356, finding 5) TC-UISET-0001…0012
+// What counts as "changed and not saved" on the Settings page, and the words the bar at the bottom uses for it
+// (components/settings/unsavedRules.js). The forms are the real default settings of every strategy, cut from Settings.jsx.
+//   node frontend/scripts/test_unsaved_rules.mjs
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
+const tmp = mkdtempSync(join(tmpdir(), "unsaved_rules_"));
+writeFileSync(join(tmp, "package.json"), '{"type":"module"}');
+for (const f of ["components/settings/unsavedRules.js", "components/liveConfirmRules.js", "pages/backtest/lotCompounding.js"]) {
+  mkdirSync(dirname(join(tmp, f)), { recursive: true });
+  copyFileSync(join(SRC, f), join(tmp, f));
+}
+const { changed, changeWords } = await import(pathToFileURL(join(tmp, "components/settings/unsavedRules.js")).href);
+const { lotsPaths } = await import(pathToFileURL(join(tmp, "components/liveConfirmRules.js")).href);
+rmSync(tmp, { recursive: true, force: true });
+
+/* every strategy form of the page with its real default settings: {VET_V1: {...}, ...} */
+const page = readFileSync(join(SRC, "pages/Settings.jsx"), "utf8");
+const blocks = [...page.matchAll(/^const (?:DEFAULT_\w+_CONFIG|IC_DEFAULTS) = \{[\s\S]*?\};/gm)].map((m) => m[0]);
+const names = blocks.map((b) => /^const (\w+)/.exec(b)[1]);
+const D = new Function(`const MARKET_START_HM = "09:15", FNO_END_HM = "15:45";\n${blocks.join("\n")}\nreturn {${names.join(",")}};`)();
+const FORMS = { ...D.IC_DEFAULTS };
+for (const m of page.matchAll(/fetchSettings\("(\w+)"\)[\s\S]*?\.\.\.(DEFAULT_\w+_CONFIG)\b/g)) FORMS[m[1]] = D[m[2]];
+const withSave = [...page.match(/const detailProps = \{([\s\S]*?)\n {2}\};/)[1].matchAll(/^\s{4}([A-Z0-9_]+):/gm)].map((m) => m[1]).sort();
+
+let pass = 0, fail = 0;
+const J = JSON.stringify;
+const tc = (id, name, fn) => {
+  try { fn(); pass++; console.log(`  PASS  ${id} ${name}`); } catch (e) { fail++; console.log(`  FAIL  ${id} ${name}: ${e.message}`); }
+};
+const eq = (got, want, what = "") => { if (J(got) !== J(want)) throw new Error(`${what}: ${J(got)} ≠ ${J(want)}`); };
+const read = (o, path) => path.split(".").reduce((c, k) => (c == null ? undefined : c[k]), o);
+const put = (form, changes) => {
+  const out = structuredClone(form);
+  for (const [path, v] of Object.entries(changes)) {
+    const keys = path.split("."), last = keys.pop();
+    keys.reduce((c, k) => (c[k] ??= {}), out)[last] = v;
+  }
+  return out;
+};
+const words = (id, changes, from = FORMS[id]) => changeWords(id, from, put(from, changes)).join(", ");
+const MODE = "trade_execution_mode";
+/* the fields of a form: every single value, plus a table or a list as one */
+const TABLES = new Set(["dte_lot_mult", "atm_offset_by_dte", "entry_conditions"]);
+const fields = (o, path = "") => Object.entries(o).flatMap(([k, v]) => {
+  const p = path ? `${path}.${k}` : k;
+  return v !== null && typeof v === "object" && !TABLES.has(p) ? fields(v, p) : [p];
+});
+const other = (v) => (typeof v === "boolean" ? !v : typeof v === "number" ? v + 1 : Array.isArray(v) ? v.slice(1)
+  : v && typeof v === "object" ? { ...v, 3: 2 } : `${v ?? ""}x`);
+
+tc("TC-UISET-0001", "All 17 forms with a Save button are covered here, so a new strategy cannot be left out", () => {
+  eq(Object.keys(FORMS).sort(), withSave, "forms");
+  eq(withSave.length, 17, "number of forms");
+});
+
+tc("TC-UISET-0002", "A form nobody touched is not changed, also when every number in it is written as text", () => {
+  for (const [id, form] of Object.entries(FORMS)) {
+    const asText = JSON.parse(J(form), (k, v) => (typeof v === "number" ? String(v) : v));
+    eq(changeWords(id, form, structuredClone(form)), [], id);
+    eq(changeWords(id, form, asText), [], `${id} as text`);
+    eq(changeWords(id, asText, form), [], `${id} from text`);
+  }
+});
+
+tc("TC-UISET-0003", "Every single field of every form counts when it is changed, and no longer when it is put back", () => {
+  let n = 0;
+  for (const [id, form] of Object.entries(FORMS)) {
+    for (const path of new Set([...fields(form), ...lotsPaths(id), "dte_lot_mult"])) {
+      if (path === "mtm_sl" || /^lots_leg/.test(path)) continue;   // TC-UISET-0009 and 0010
+      const was = read(form, path), typed = put(form, { [path]: path === "dte_lot_mult" ? { ...was, 3: 2 } : other(was) });
+      if (!changeWords(id, form, typed).length) throw new Error(`${id} ${path} changed without a word`);
+      if (changed(form, typed).length !== 1) throw new Error(`${id} ${path}: ${J(changed(form, typed))}`);
+      if (was !== undefined) eq(changeWords(id, form, put(typed, { [path]: was })), [], `${id} ${path} put back`);
+      n++;
+    }
+  }
+  if (n < 400) throw new Error(`only ${n} fields looked at`);
+});
+
+tc("TC-UISET-0004", "Mode and lots are said in full: old → new", () => {
+  eq(words("VET_V1", { [MODE]: "LIVE", "quantity.lots": "3" }), "mode PAPER → LIVE, lots 10 → 3");
+  eq(words("TMA_V1", { [MODE]: "PAPER_LIVE" }), "mode PAPER → PAPER+LIVE");
+  eq(words("BB_V2", { ce_lots: 3 }), "CE lots 1 → 3");
+  eq(words("BB_V2", { ce_lots: 3, pe_lots: 3 }), "lots 1 → 3");
+});
+
+tc("TC-UISET-0005", "The same step on several legs is said once; one leg is named", () => {
+  const legs = (n, m) => Object.fromEntries([0, 1, 2, 3].slice(0, m).map((i) => [`legs.${i}.lots`, n]));
+  const ic = put(FORMS.IC_V4, { ...legs(2, 4), "adjust.L1.lots": 2, "adjust.L2.lots": 2 });
+  eq(words("IC_V4", { ...legs(3, 4), "adjust.L1.lots": 3, "adjust.L2.lots": 3 }, ic), "lots 2 → 3", "all six");
+  eq(words("IC_V4", legs(3, 4), ic), "lots of 4 legs 2 → 3", "the four legs");
+  eq(words("IC_V4", { "legs.0.lots": 3 }, ic), "Leg L1 lots 2 → 3", "one leg");
+  eq(words("IC_V4", { "legs.0.lots": 3, "adjust.L1.lots": 1 }, ic), "Leg L1 lots 2 → 3, Adjustment buy L1 lots 2 → 1", "two steps");
+});
+
+tc("TC-UISET-0006", "Expiry-day lots and the paper size have words of their own; 0 or empty paper lots are the same as none", () => {
+  const ts = put(FORMS.TSG_V1, { lots: 2 });
+  eq(words("TSG_V1", { expiry_lots: 1 }, ts), "expiry-day lots 0 → 1");
+  eq(words("TSG_V1", { lots: 3, expiry_lots: 1 }, ts), "lots 2 → 3, expiry-day lots 0 → 1");
+  eq(words("TSG_V1", { paper_lots: { lots: 5 } }, ts), "paper lots");
+  eq(words("TSG_V1", { paper_lots: { lots: 0, expiry_lots: "" } }, ts), "", "0 or empty");
+  eq(words("TSG_V1", { paper_lots: { lots: 0 } }, put(ts, { paper_lots: { lots: 5 } })), "paper lots", "taken away");
+});
+
+tc("TC-UISET-0007", "All other settings are counted, not named", () => {
+  eq(words("VET_V1", { entry_cutoff: "14:00" }), "1 setting");
+  eq(words("VET_V1", { entry_cutoff: "14:00", trend_len: 40, "quantity.lot_size": 75 }), "3 settings");
+  eq(words("VET_V1", { [MODE]: "OFF", margin_guard: true }), "mode PAPER → OFF, 1 more setting");
+  eq(words("VET_V1", { "quantity.lots": 11, trend_len: 40, margin_guard: true }), "lots 10 → 11, 2 more settings");
+});
+
+tc("TC-UISET-0008", "The days-to-expiry table counts as one setting, in whatever way it is written down", () => {
+  const saved = put(FORMS.VET_V1, { dte_lot_mult: { 0: 0, 4: "1.5" } });
+  for (const v of [{ 4: 1.5, 0: 0 }, "0:0, 4:1.5", '{"0":0,"4":1.5}']) eq(words("VET_V1", { dte_lot_mult: v }, saved), "", J(v));
+  eq(words("VET_V1", { dte_lot_mult: { 0: 0, 1: 2, 4: 2 } }, saved), "1 setting", "two days changed");
+  eq(words("VET_V1", { dte_lot_mult: {} }, saved), "1 setting", "emptied");
+  const none = put(FORMS.VET_V1, { dte_lot_mult: undefined });
+  eq([words("VET_V1", { dte_lot_mult: {} }, none), words("VET_V1", { dte_lot_mult: { 0: 0 } }, none)], ["", "1 setting"], "no table before");
+  eq(words("VET_V1", { atm_offset_by_dte: "0=0" }), "1 setting", "a strike table that cannot be read");
+});
+
+tc("TC-UISET-0009", "The stop total of the time strangle is worked out from the stop per lot at every save: it is no change of its own", () => {
+  eq(words("TSG_V2", { mtm_sl: 1 }), "");
+  eq(words("TSG_V2", { mtm_sl: 1, mtm_sl_per_lot: 4000 }), "1 setting");
+});
+
+tc("TC-UISET-0010", "BB V1: the split over two targets counts only while two targets are on", () => {
+  const two = put(FORMS.BB_V1, { multiple_targets: true, lots: 4, lots_leg1: 3, lots_leg2: 1 }), one = put(two, { multiple_targets: false });
+  eq(words("BB_V1", { lots: 5, lots_leg2: 2 }, one), "lots 4 → 5", "one target: only the lots are named");
+  eq(words("BB_V1", { lots_leg1: 1, lots_leg2: 3 }, one), "", "a split nobody sees");
+  eq(words("BB_V1", { lots_leg1: 2, lots_leg2: 2 }, two), "2 settings", "two targets");
+  eq(words("BB_V1", { multiple_targets: true }, one), "1 setting", "switched on");
+});
+
+tc("TC-UISET-0011", "VET: a wing that is off in the saved settings and on in the form counts, even at the same price", () => {
+  const off = put(FORMS.VET_V1, { hedge_enabled: false });
+  eq(words("VET_V1", { hedge_enabled: true }, off), "1 setting");
+});
+
+tc("TC-UISET-0012", "A form that was never loaded has nothing to compare with and never counts as changed", () => {
+  for (const was of [null, undefined]) eq(changeWords("VET_V1", was, put(FORMS.VET_V1, { [MODE]: "LIVE" })), [], J(was));
+  eq(changeWords("VET_V1", FORMS.VET_V1, null), [], "no form");
+});
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

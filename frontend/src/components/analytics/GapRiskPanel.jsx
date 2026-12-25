@@ -6,6 +6,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { colors, spacing } from "../../tokens";
+import { fmtMoney, fmtPrice as num0, fmtWhen, toneOf } from "../kit/format";   // ── UI_ONE_LOOK_20261225 ── (TD-360, findings 30, 31) the amounts, days and times of every other page
+import { stratName } from "../../strategies/displayNames";
 
 async function api(path, method = "GET", body) {
   const r = await fetch(`${getApiBase()}${path}`, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -13,10 +15,8 @@ async function api(path, method = "GET", body) {
   if (!r.ok) { const e = new Error(j.detail || `HTTP ${r.status}`); e.status = r.status; throw e; }
   return j;
 }
-const num = (v, d = 0) => Number(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
-const rs = (v) => (v == null ? "—" : `${v < 0 ? "−" : v > 0 ? "+" : ""}₹${num(Math.abs(v))}`);
-const tone = (v) => (v == null ? colors.text.muted : v < 0 ? colors.loss : colors.success);
-const when = (t) => (t ? new Date(t * 1000).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
+const num = (v, d = 0) => num0(v, d);
+const nameOf = (s) => stratName(s.id, true) || s.name;   // admin page
 
 export default function GapRiskPanel({ card }) {
   const [data, setData] = useState(null);
@@ -82,21 +82,21 @@ export default function GapRiskPanel({ card }) {
           ) : (
             <>
               <div style={{ fontSize: 12, color: colors.text.muted, marginBottom: spacing.sm }}>
-                {when(r.ts)} · NIFTY {num(r.spot)} · {strats.map((s) => `${s.name} ${s.lots == null ? "" : `${s.lots} lot${s.lots === 1 ? "" : "s"}`}`).join(" · ")}
+                {fmtWhen(r.ts)} · NIFTY {num(r.spot)} · {strats.map((s) => `${nameOf(s)} ${s.lots == null ? "" : `${s.lots} lot${s.lots === 1 ? "" : "s"}`}`).join(" · ")}
               </div>
               <div style={{ overflowX: "auto" }}>
                 <table style={{ borderCollapse: "collapse", width: "100%" }}>
                   <thead><tr>
                     <th style={{ ...th, textAlign: "left" }}>If NIFTY opens</th>
-                    {strats.map((s) => <th key={s.id} style={th}>{s.name}</th>)}
+                    {strats.map((s) => <th key={s.id} style={th}>{nameOf(s)}</th>)}
                     <th style={th}>All together</th>
                   </tr></thead>
                   <tbody>
                     {sc.map((x) => (
                       <tr key={x.move}>
                         <td style={{ ...td, textAlign: "left", fontWeight: 600 }}>{num(Math.abs(x.move))} points {x.move > 0 ? "up" : "down"}</td>
-                        {strats.map((s) => <td key={s.id} style={{ ...td, color: tone((x.by_strategy || {})[s.id]) }}>{rs((x.by_strategy || {})[s.id])}</td>)}
-                        <td style={{ ...td, color: tone(x.total), fontWeight: 700 }}>{rs(x.total)}</td>
+                        {strats.map((s) => <td key={s.id} style={{ ...td, color: toneOf((x.by_strategy || {})[s.id]) }}>{fmtMoney((x.by_strategy || {})[s.id])}</td>)}
+                        <td style={{ ...td, color: toneOf(x.total), fontWeight: 700 }}>{fmtMoney(x.total)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -104,7 +104,7 @@ export default function GapRiskPanel({ card }) {
               </div>
               <div style={{ fontSize: 12, color: r.over ? colors.loss : colors.text.secondary, marginTop: spacing.xs, fontWeight: r.over ? 700 : 400 }}>
                 {r.worst && r.worst.total < 0
-                  ? `Worst case ${rs(r.worst.total)} (${num(Math.abs(r.worst.move))} ${r.worst.move > 0 ? "up" : "down"})${r.limit > 0 ? (r.over ? `: over your limit of ₹${num(r.limit)}` : `: inside your limit of ₹${num(r.limit)}`) : ""}.`
+                  ? `Worst case ${fmtMoney(r.worst.total)} (${num(Math.abs(r.worst.move))} ${r.worst.move > 0 ? "up" : "down"})${r.limit > 0 ? (r.over ? `: over your limit of ₹${num(r.limit)}` : `: inside your limit of ₹${num(r.limit)}`) : ""}.`
                   : "No loss in any of these cases."}
               </div>
               <div style={head}>Positions counted</div>
@@ -117,9 +117,9 @@ export default function GapRiskPanel({ card }) {
                   <tbody>
                     {(r.legs || []).map((l, i) => (
                       <tr key={`${l.symbol}-${i}`}>
-                        <td style={{ ...td, textAlign: "left" }}>{(strats.find((s) => s.id === l.strategy_id) || {}).name || l.strategy_id}</td>
+                        <td style={{ ...td, textAlign: "left" }}>{nameOf(strats.find((s) => s.id === l.strategy_id) || { id: l.strategy_id })}</td>
                         <td style={{ ...td, textAlign: "left" }}>{l.symbol}</td>
-                        <td style={{ ...td, textAlign: "left", color: l.short ? colors.loss : colors.success }}>{l.short ? "Sold" : "Bought"}</td>
+                        <td style={{ ...td, textAlign: "left", color: colors.text.secondary }}>{l.short ? "Sold" : "Bought"}</td>
                         <td style={td}>{num(l.qty)}</td>
                         <td style={td}>₹{num(l.px, 2)}{l.approx ? " (entry price)" : ""}</td>
                       </tr>
@@ -157,7 +157,7 @@ export default function GapRiskPanel({ card }) {
           )}
           <div style={{ fontSize: 11, color: colors.text.muted, marginTop: spacing.xs }}>
             A limit of 0 sends the figures without an alert. The message covers LIVE positions only and also goes to the Fleet Monitor.
-            {data.last && data.last.ts ? ` Last sent ${when(data.last.ts)}.` : ""}
+            {data.last && data.last.ts ? ` Last sent ${fmtWhen(data.last.ts)}.` : ""}
           </div>
         </>
       )}

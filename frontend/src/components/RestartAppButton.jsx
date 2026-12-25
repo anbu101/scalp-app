@@ -1,5 +1,5 @@
 // frontend/src/components/RestartAppButton.jsx
-// ── APP_RESTART_20261028 ── "Restart App" next to the trading switch on the
+// ── APP_RESTART_20261028 ── "Restart App" on the
 // Connections page. It asks for confirmation, then:
 //   * desktop window: Tauri relaunch() restarts the whole app (the new
 //     instance clears port 47321 and starts a fresh backend);
@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { colors, alpha } from "../tokens";
 import { getApiBase } from "../api/base";
 import { MARKET_START_MIN, FNO_END_MIN } from "../marketSession";   // ── MARKET_CLOCK_20261224 ──
+import { Button } from "./kit/ui";   // ── UI_ONE_LOOK_20261225 ── (TD-360)
 
 const POLL_MS = 2000;
 const GIVE_UP_MS = 120000;
@@ -47,7 +48,7 @@ const btnBase = {
   fontWeight: 600, cursor: "pointer", minHeight: 36,
 };
 
-export default function RestartAppButton({ block = false }) {
+export default function RestartAppButton({ big = false, style }) {
   const [stage, setStage] = useState("idle"); // idle | confirm | restarting | slow | error
   const [error, setError] = useState("");
   const [elapsed, setElapsed] = useState(0);
@@ -121,20 +122,7 @@ export default function RestartAppButton({ block = false }) {
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => setStage("confirm")}
-        style={{
-          ...btnBase,
-          background: colors.bg.tertiary,
-          color: colors.text.secondary,
-          border: `1px solid ${colors.border.medium}`,
-          ...(block ? { width: "100%" } : {}),
-        }}
-        title="Close and reopen Scalp Terminal"
-      >
-        ↻ Restart App
-      </button>
+      <Button big={big} onClick={() => setStage("confirm")} style={style}>Restart app…</Button>
 
       {stage !== "idle" && (
         <div

@@ -33,7 +33,8 @@ def fmt(v):
 
 ORDER = f"""(() => {{ const c = document.querySelector('{CARD}'); if (!c) return null;
   const p = c.previousElementSibling; const r = c.getBoundingClientRect(), q = p ? p.getBoundingClientRect() : null;
-  return {{ prevText: p ? p.innerText.slice(0, 200) : '', prevBottom: q ? Math.round(q.bottom) : null, top: Math.round(r.top),
+  const own = document.querySelector('[data-testid=strategy-panel][data-strategy=TMA_V2]');   // ── UI_ONE_LOOK_20261225 ── the panel, then its closed positions, then the chart
+  return {{ panel: own ? Math.round(own.getBoundingClientRect().bottom) : null, prevBottom: q ? Math.round(q.bottom) : null, top: Math.round(r.top),
            strip: !!(p && p.closest('[data-testid=today-strip]')) }}; }})()"""
 
 
@@ -45,7 +46,7 @@ with sync_playwright() as p:
     ctx, pg = S.page(b, {"width": 1470, "height": 2600})
     wait_chart(pg)
     o = pg.evaluate(ORDER)
-    check("TC-CHRT-0001", o and o["prevBottom"] is not None and o["prevBottom"] <= o["top"] and "TMA" in o["prevText"].upper() and not o["strip"],
+    check("TC-CHRT-0001", o and o["prevBottom"] is not None and o["prevBottom"] <= o["top"] and o["panel"] is not None and o["panel"] <= o["prevBottom"] and not o["strip"],
           f"live chart sits below the strategy's panel (panel bottom {o and o['prevBottom']} ≤ chart top {o and o['top']})")
     book = pg.evaluate("fetch('/api/replay/find?strategy=TMA_V2').then(r => r.json()).then(d => d.book)")
     row = next(r for r in FLEET["strategies"] if r["id"] == "TMA_V2" and r["book"] == book)
@@ -58,13 +59,14 @@ with sync_playwright() as p:
     sub = pg.inner_text(f"{CARD} [data-testid=replay-hero-sub]") if pg.locator(f"{CARD} [data-testid=replay-hero-sub]").count() else ""
     check("TC-CHRT-0004", "open position" in sub and "open P&L at LTP" not in hero,
           f"its parts under it, no second headline number ({sub})")
+    pg.wait_for_selector("[data-strategy=TMA_V2] [data-testid=calm-meter]", timeout=30000)   # a call of its own, later than the chart on a busy computer
     check("TC-CHRT-0005", pg.locator(f"{CARD} [data-testid=replay-meter]").count() == 0
           and pg.locator(f"{CARD} [data-testid=replay-waiting]").count() == 0
           and pg.locator("[data-strategy=TMA_V2] [data-testid=calm-meter]").count() == 1,
           "no Entry/Exit meter in the chart; the card above keeps it")
     errs += pg._errors
     ctx.close()
-    ctx, pg = S.page(b, {"width": 1470, "height": 900})   # a real window height: the page can scroll to the panel
+    ctx, pg = S.page(b, {"width": 1470, "height": 560})   # a low window: the page can scroll to the panel (without a trade in it the one panel is short)
     pg.wait_for_selector("[data-strategy=TMA_V2] .calm-card-main", timeout=60000)
     pg.wait_for_timeout(1500)
     pg.evaluate("window.scrollTo(0, 0)")

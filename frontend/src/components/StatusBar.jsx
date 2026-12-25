@@ -11,14 +11,19 @@
  * else below is unchanged from the original StatusBar.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMarketData } from "../context/MarketDataContext";
 import { useEntitlements } from "../hooks/useEntitlements";
+import { useTradingSwitch } from "../hooks/useTradingSwitch";     // ── UI_SAY_IT_20261225 ── (TD-356)
+import { useFit } from "../hooks/useFit";                         // ── UI_FIT_20261225 ── (TD-357)
+import { brokerWord, tradingWord } from "./kit/appState";         // ── UI_SAY_IT_20261225 ──
+import { fmtMoney } from "./kit/format";                          // ── UI_SAY_IT_20261225 ──
+import { alpha } from "../tokens";
 import { getVersion } from "@tauri-apps/api/app";
 import { getSystemVersion } from "../api";                  // VPS_VERSION_LABEL_20261208
 import { resolveAppVersion } from "../utils/appVersion";    // VPS_VERSION_LABEL_20261208
 // ── CAS_2026 ── single source of truth for session boundaries
-import { MARKET_START_MIN, FNO_END_MIN } from "../marketSession";
+import { MARKET_START_MIN, FNO_END_MIN, isHoliday, isMarketOpen } from "../marketSession";
 
 // ── CAS_2026 ── These were hardcoded as { h: 15, m: 30 }. That object-literal
 // shape is why the original close-time sweep missed this file: it matches
@@ -43,6 +48,7 @@ function isWeekend() {
 
 function getMarketState() {
   if (isWeekend()) return "WEEKEND";
+  if (isHoliday()) return "HOLIDAY";   // ── UI_SAY_IT_20261225 ──
   const now = getNowMins();
   if (now < MARKET_START_MINS) return "PRE";
   if (now >= MARKET_END_MINS)  return "CLOSED";
@@ -59,7 +65,7 @@ function formatCountdown(totalSeconds) {
 }
 
 function getCountdownSeconds() {
-  if (isWeekend()) return null;
+  if (isWeekend() || isHoliday()) return null;
   const now = new Date();
   const nowSecs = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
   const startSecs = MARKET_START.h * 3600 + MARKET_START.m * 60;
@@ -88,6 +94,7 @@ const MUTED   = "var(--c-text-muted)";
 const TEXT    = "var(--c-text-tertiary)";
 const BORDER  = "var(--c-border-dark)";
 const MONO    = "'JetBrains Mono','Fira Code','Courier New',monospace";
+const TONE    = { good: SUCCESS, warn: WARNING, bad: DANGER, idle: MUTED };   // ── UI_SAY_IT_20261225 ──
 
 /* ─────────────────────────────────────────────
    Segment — a single status item in the bar
@@ -105,6 +112,7 @@ function Seg({ dot, color, label, value, dimmed, border }) {
       opacity:      dimmed ? 0.45 : 1,
       transition:   "opacity 0.3s ease",
       userSelect:   "none",
+      whiteSpace:   "nowrap",   // ── UI_FIT_20261225 ── words broke over two lines below 1250 px
     }}>
       {dot && (
         <span style={{
@@ -112,7 +120,7 @@ function Seg({ dot, color, label, value, dimmed, border }) {
           height:       5,
           borderRadius: "50%",
           background:   color || MUTED,
-          boxShadow:    color ? `0 0 6px ${color}80` : "none",
+          boxShadow:    color ? `0 0 6px ${alpha(color, 50)}` : "none",
           flexShrink:   0,
         }} />
       )}
@@ -134,22 +142,16 @@ function Divider() {
   return <div style={{ width: 1, height: 14, background: BORDER, flexShrink: 0 }} />;
 }
 
-/* ── Money formatter for P&L segments ── */
-function money(v) {
-  const n = Math.round(Math.abs(v || 0)).toLocaleString("en-IN");
-  return `${(v || 0) >= 0 ? "+" : "−"}₹${n}`;
-}
-
 /* ── P&L segment — label + signed value in mono ── */
 function PnLSeg({ label, value, strong }) {
-  const color = value === 0 ? TEXT : value > 0 ? SUCCESS : DANGER;
+  const color = value > 0 ? SUCCESS : value < 0 ? DANGER : TEXT;   // ── UI_SAY_IT_20261225 ── null = not known: a dash
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "0 12px", height: "100%", userSelect: "none" }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 5, padding: "0 12px", height: "100%", userSelect: "none", whiteSpace: "nowrap" }}>
       <span style={{ fontSize: 10, color: MUTED, textTransform: "uppercase", letterSpacing: "0.4px", fontWeight: 500 }}>
         {label}
       </span>
       <span style={{ fontSize: strong ? 12 : 11, color, fontWeight: strong ? 800 : 600, fontFamily: MONO, fontVariantNumeric: "tabular-nums" }}>
-        {money(value)}
+        {fmtMoney(value)}
       </span>
     </div>
   );
@@ -166,13 +168,13 @@ export default function StatusBar({ health = {} }) {
 
   // Today's P&L from app-level context (visible on every route)
   const { positions } = useMarketData();
-  const totals = positions?.totals ?? { realised: 0, unrealised: 0, total: 0 };
+  const totals = positions?.known ? positions.totals : { realised: null, unrealised: null, total: null };   // ── UI_SAY_IT_20261225 ──
 
   // License expiry (from /system/license via the shared entitlements hook)
   const { license } = useEntitlements();
   const expiresAt = license?.license_expires_at || null;
   const expDays = expiresAt
-    ? Math.ceil((new Date(expiresAt + "T23:59:59") - Date.now()) / 86400000)
+    ? Math.floor((new Date(expiresAt + "T23:59:59") - Date.now()) / 86400000)   // ── UI_FIT_20261225 ── whole days left: 0 on its last day; was a day too many, and "0d" on the day after
     : null;
   const expColor =
     expDays == null ? MUTED : expDays < 0 ? DANGER : expDays <= 7 ? WARNING : MUTED;
@@ -186,65 +188,28 @@ export default function StatusBar({ health = {} }) {
   }, []);
 
   useEffect(() => {
-    const t = setInterval(() => {
+    const tick = () => {
       setNow(new Date());
       setCountdown(getCountdownSeconds());
       setMarketState(getMarketState());
-    }, 1000);
-    return () => clearInterval(t);
+    };
+    const t = setInterval(tick, 1000);
+    window.addEventListener("resize", tick);   // ── UI_FIT_20261225 ──
+    return () => { clearInterval(t); window.removeEventListener("resize", tick); };
   }, []);
 
-  const { backendUp, engineRunning, trading, zerodhaConnected,
-          angelConfigured, angelConnected } = health;   // ACC2_D9
-
-  // Backend
-  const backendColor = backendUp ? SUCCESS : DANGER;
-  const backendLabel = backendUp ? "Connected" : "Offline";
-
-  // Engine — three distinct states
-  const duringMarket = marketState === "OPEN";
-  const engineColor = !backendUp
-    ? MUTED
-    : !engineRunning
-    ? DANGER
-    : duringMarket
-    ? SUCCESS
-    : PRIMARY;
-  const engineLabel = !backendUp
-    ? "—"
-    : !engineRunning
-    ? "Engine Off"
-    : duringMarket
-    ? "Engine On"
-    : "Engine Idle";
-
-  // Zerodha
-  const brokerColor = !backendUp ? MUTED : zerodhaConnected ? SUCCESS : DANGER;
-  const brokerLabel = !backendUp ? "—" : zerodhaConnected ? "Zerodha" : "No Broker";
-
-  // ── ACC2_D9 ── Account 2 (Angel One) — segment exists ONLY when the
-  // account is configured, so single-account users see an unchanged bar.
-  const angelColor = !backendUp ? MUTED : angelConnected ? SUCCESS : DANGER;
-  const angelLabel = !backendUp ? "—" : angelConnected ? "Angel" : "Angel Off";
-
-  // Trading
-  const tradingColor = trading ? SUCCESS : MUTED;
-  const tradingLabel = trading ? "Trading" : "Standby";
+  // ── UI_SAY_IT_20261225 ── (TD-356) three questions, one word each: is trading on, is the broker signed in, is the market open.
+  // Were: "Connected", "Engine On / Idle" (both constants in the backend) and "Standby", whatever the Trading switch said.
+  const { on: tradingOn } = useTradingSwitch();
+  const parts = !health.loaded ? [{ word: "Starting …", tone: "idle" }]
+    : !health.backendUp ? [{ word: "No connection", tone: "bad" }]
+    : [tradingWord(health, tradingOn),
+       brokerWord("Zerodha", health.zerodhaConfigured, health.zerodhaConnected, isMarketOpen()),
+       ...(health.angelConfigured ? [brokerWord("Angel", true, health.angelConnected, isMarketOpen())] : [])];   // ACC2_D9: only when Account 2 is set up
 
   // Market state
-  const mktColor = marketState === "OPEN"
-    ? SUCCESS
-    : marketState === "PRE"
-    ? WARNING
-    : MUTED;
-
-  const mktLabel = marketState === "OPEN"
-    ? "Market Open"
-    : marketState === "PRE"
-    ? "Pre-Market"
-    : marketState === "WEEKEND"
-    ? "Weekend"
-    : "Market Closed";
+  const mktColor = marketState === "OPEN" ? SUCCESS : MUTED;
+  const mktLabel = marketState === "OPEN" ? "Market open" : marketState === "HOLIDAY" ? "Market holiday" : "Market closed";
 
   // Countdown urgency
   const countdownColor = !countdown
@@ -255,8 +220,15 @@ export default function StatusBar({ health = {} }) {
     ? SUCCESS
     : PRIMARY;
 
+  // ── UI_FIT_20261225 ── (TD-357) one line in every window. What goes when it is too narrow, in this order: 1 "IST" · 2 the app version (it is
+  // also under Settings) · 3 the time to the close · 4 the clock · 5 a broker that is signed in · 6 Closed and Open, today's total stays.
+  // The licence shows only when it ends within two weeks.
+  const licence = expDays != null && expDays <= 14 ? (expDays < 0 ? "ended" : expDays === 0 ? "ends today" : `ends in ${expDays} day${expDays === 1 ? "" : "s"}`) : null;
+  const bar = useRef(null);
+  const step = useFit(bar, 0, 6, [window.innerWidth, ...parts.map((p) => p.word), licence, appVersion, mktLabel].join("|"));
+
   return (
-    <div style={{
+    <div data-testid="status-bar" ref={bar} style={{
       position:    "fixed",
       bottom:      0,
       left:        0,
@@ -271,18 +243,12 @@ export default function StatusBar({ health = {} }) {
       overflow:    "hidden",
     }}>
 
-      {/* Left group — system health */}
-      <Seg dot color={backendColor} value={backendLabel} />
-      <Seg dot color={engineColor}  value={engineLabel}  dimmed={!backendUp} />
-      <Seg dot color={brokerColor}  value={brokerLabel}  dimmed={!backendUp} />
-      {angelConfigured && ( /* ACC2_D9 */
-        <Seg dot color={angelColor} value={angelLabel} dimmed={!backendUp} />
-      )}
-      <Seg dot color={tradingColor} value={tradingLabel} dimmed={!engineRunning} />
+      {/* Left group — ── UI_SAY_IT_20261225 ── trading, then the brokers */}
+      {parts.filter((p, i) => i === 0 || step < 5 || p.tone !== "good").map((p) => <Seg key={p.word} dot color={TONE[p.tone]} value={p.word} />)}
 
       {/* App version — desktop shell's, or the backend's in a browser (VPS) */}
-      {appVersion && (
-        <div style={{
+      {appVersion && step < 2 && (   /* ── UI_FIT_20261225 ── */
+        <div data-testid="bar-version" style={{
           display:      "flex",
           alignItems:   "center",
           padding:      "0 12px",
@@ -303,14 +269,8 @@ export default function StatusBar({ health = {} }) {
         </div>
       )}
 
-      {/* License expiry — amber within 7 days, red past due */}
-      {expiresAt && (
-        <Seg
-          label="license"
-          value={`${expiresAt} · ${expDays >= 0 ? expDays + "d" : "expired"}`}
-          color={expColor}
-        />
-      )}
+      {/* License expiry — amber within 7 days, red past due   ── UI_FIT_20261225 ── only in its last two weeks */}
+      {licence && <Seg label="license" value={licence} color={expColor} />}
 
       {/* Spacer */}
       <div style={{ flex: 1 }} />
@@ -319,7 +279,7 @@ export default function StatusBar({ health = {} }) {
       <Seg dot color={mktColor} value={mktLabel} border={false} />
 
       {/* Countdown */}
-      {countdown && (
+      {countdown && step < 3 && (
         <Seg
           label={countdown.to === "close" ? "closes in" : "opens in"}
           value={formatCountdown(countdown.secs)}
@@ -330,14 +290,15 @@ export default function StatusBar({ health = {} }) {
       <Divider />
 
       {/* Today's P&L — visible from every route */}
-      <PnLSeg label="Realised"   value={totals.realised} />
-      <PnLSeg label="Unrealised" value={totals.unrealised} />
-      <PnLSeg label="Total"      value={totals.total} strong />
+      {step < 6 && <PnLSeg label="Closed" value={totals.realised} />}   {/* ── UI_FIT_20261225 ── the Dashboard's words; were Realised, Unrealised, Total */}
+      {step < 6 && <PnLSeg label="Open"   value={totals.unrealised} />}
+      <PnLSeg label="Today"  value={totals.total} strong />
 
-      <Divider />
+      {step < 4 && <Divider />}
 
       {/* Right — IST clock */}
-      <div style={{
+      {step < 4 && <div style={{
+        whiteSpace: "nowrap",
         padding:   "0 14px",
         fontSize:  11,
         color:     TEXT,
@@ -345,8 +306,8 @@ export default function StatusBar({ health = {} }) {
         fontVariantNumeric: "tabular-nums",
         letterSpacing: "0.3px",
       }}>
-        {formatTime(now)} IST
-      </div>
+        {formatTime(now)}{step < 1 && " IST"}
+      </div>}
 
     </div>
   );

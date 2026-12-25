@@ -11,19 +11,18 @@ let pass = 0, fail = 0;
 const tc = (id, name, fn) => { try { fn(); pass++; console.log(`  ✓ ${id} ${name}`); }
   catch (e) { fail++; console.log(`  ✗ ${id} ${name}: ${e.message}`); } };
 const ok = (c, m) => { if (!c) throw new Error(m); };
+const { fmtMoney } = await import("data:text/javascript;base64," + Buffer.from(read("components/kit/format.js")).toString("base64"));
 const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n);
   return statSync(p).isDirectory() ? walk(p) : (/\.(jsx?|mjs)$/.test(n) ? [p] : []); });
 
 tc("TC-PHONE-0004", "Analytics shows a loss with a minus sign, a profit without one", () => {
-  const an = read("pages/Analytics.jsx");
-  const m = an.match(/function fmtInr\(v\) \{[\s\S]*?\n\}/);
-  ok(m, "fmtInr not found");
-  const fmtInr = new Function(`${m[0]}; return fmtInr;`)();
-  ok(fmtInr(-1189) === "−₹1,189", `loss: ${fmtInr(-1189)}`);
-  ok(fmtInr(1024) === "₹1,024", `profit: ${fmtInr(1024)}`);
-  ok(fmtInr(-0.3) === "₹0", `rounds to zero: ${fmtInr(-0.3)}`);
-  ok(fmtInr(null) === "—", "missing value");
-  ok(!/-\{fmtInr\((?!Math\.abs)/.test(an), "a caller adds its own minus to a signed value");
+  // ── UI_TRADES_20261225 ── (TD-359) the page writes money with the shared formatter now
+  ok(fmtMoney(-1189) === "−₹1,189", `loss: ${fmtMoney(-1189)}`);
+  ok(fmtMoney(1024) === "+₹1,024" && fmtMoney(1024, { sign: false }) === "₹1,024", `profit: ${fmtMoney(1024)}`);
+  ok(fmtMoney(-0.3) === "₹0", `rounds to zero: ${fmtMoney(-0.3)}`);
+  ok(fmtMoney(null) === "—", "missing value");
+  const pages = ["pages/Analytics.jsx", "components/trades/TradesView.jsx", "components/trades/TradeList.jsx", "components/analytics/Charts.jsx"].map(read);
+  ok(pages.slice(1).every((x) => x.includes("fmtMoney")) && !pages.some((x) => /-\{fmtMoney\(/.test(x) || /toLocaleString\("en-IN"/.test(x)), "a caller adds its own minus, or writes money by itself");
 });
 tc("TC-PHONE-0005", "The Debug button is gone from Settings", () => {
   const st = read("pages/Settings.jsx");
@@ -51,10 +50,26 @@ tc("TC-PHONE-0006", "Admin or standard view comes from the licence alone, never 
   ok(/if \(!isAdminUi\) return <LotsOnlySettings \/>;/.test(read("pages/Settings.jsx")), "standard users no longer get the lots-only Settings");
 });
 tc("TC-PHONE-0010", "Standard Settings on a phone: label above control, account box inside the card", () => {
-  const lo = read("pages/LotsOnlySettings.jsx");
-  const f = lo.match(/function Field\([\s\S]*?\n\}/);
+  // ── UI_ONE_LOOK_20261225 ── (TD-360, finding 22) the row is shared by both Settings pages now (was a Field of its own in LotsOnlySettings.jsx)
+  ok(/import \{ Field,[^}]*\} from "\.\.\/components\/settings\/form"/.test(read("pages/LotsOnlySettings.jsx")), "the standard page does not use the shared Field");
+  const f = read("components/settings/form.jsx").match(/function Field\([\s\S]*?\n\}/);
   ok(f && /const isMobile = useIsMobile\(\);/.test(f[0]) && /flexDirection: isMobile \? "column" : "row"/.test(f[0]), "Field does not stack on a phone");
   ok(/const selectStyle = \{\n  maxWidth: "100%",/.test(read("components/AccountSelector.jsx")), "account box can grow past its card");
+});
+// ── UI_SAY_IT_20261225 ── (TD-356) names that every licence reads
+tc("TC-UIRUL-0021", "Under a strategy's name a standard user reads the instrument only; the admin keeps the line that tells the method", () => {
+  const m = {};
+  new Function("m", read("strategies/displayNames.js").replace(/^export (const|function) (\w+)/gm, "$1 $2") + "\nObject.assign(m, { STRATEGY_DISPLAY, stratName, stratSub });")(m);
+  const ids = Object.keys(m.STRATEGY_DISPLAY);
+  ok(ids.length >= 20, `only ${ids.length} strategies found`);
+  for (const id of ids) {
+    const sub = m.stratSub(id, false), name = m.stratName(id, false);
+    ok(["NIFTY weekly", "NIFTY options", "BANKNIFTY options"].includes(sub), `${id}: "${sub}"`);
+    ok(name && name !== id && name !== m.STRATEGY_DISPLAY[id].real && !/_V\d/.test(name), `${id}: name "${name}"`);
+  }
+  const admin = { VET_V1: "NIFTY 5m trend", ORB_V1: "15m ORB breakout", EMC_V1: "EMA 7/20 spot→option", BRK_V1: "09:25 ₹180 breakout",
+    STFC_V1: "SuperTrend flip-confirm", FIB_V1: "Fibonacci breakout", IC_V2: "NIFTY weekly" };
+  for (const [id, was] of Object.entries(admin)) ok(m.stratSub(id, true) === was, `admin ${id}: "${m.stratSub(id, true)}"`);
 });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

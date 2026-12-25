@@ -54,7 +54,7 @@ import {
 import { getTradeSideMode, setTradeSideMode } from "../../api";
 import { EmptyState } from "../../components/LoadingStates";
 import { PnLTrendArrow } from "../../components/DataVisualization";
-import { colors, spacing } from "../../tokens";
+import { colors, spacing, alpha } from "../../tokens";   // ── UI_SAY_IT_20261225 ── (TD-356, DEF-283) alpha(): two hex digits after a theme variable are no colour, the browser drops them
 import { useEntitlements } from "../../hooks/useEntitlements";   // ── UI_MASK ──
 import { stratName } from "../displayNames";                      // ── UI_MASK ──
 import BrokerChip from "../../components/BrokerChip"; // ACC2_W3
@@ -161,7 +161,7 @@ function ModeBadge({ mode }) {
       padding: "2px 8px", borderRadius: 4,
       background: isLive ? C.redDim : C.greenDim,
       color:      isLive ? C.red    : C.green,
-      border:     `1px solid ${isLive ? C.red : C.green}30`,
+      border:     `1px solid ${alpha(isLive ? C.red : C.green, 19)}`,
       textTransform: "uppercase",
     }}>
       {isLive ? "⚡ LIVE" : "✎ PAPER"}
@@ -176,7 +176,7 @@ function SideBadge({ side }) {
       fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 4,
       background: isCE ? C.greenDim : C.redDim,
       color:      isCE ? C.green    : C.red,
-      border:     `1px solid ${isCE ? C.green : C.red}30`,
+      border:     `1px solid ${alpha(isCE ? C.green : C.red, 19)}`,
     }}>
       {side}
     </span>
@@ -318,7 +318,7 @@ function SlotCard({ row, slot, ltp, pnl, history, flash, pulse, lotSize, showPar
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between",
         fontSize: 10, color: C.textMuted, borderBottom: `1px solid ${C.borderDim}`, paddingBottom: spacing.sm }}>
         <span>Strike {row.strike ?? "—"}</span>
-        <span>{formatTimestamp(row.selected_at)}</span>
+        {showParams && <span>{formatTimestamp(row.selected_at)}</span>}   {/* ── UI_SAY_IT_20261225 ── when it picks is a rule */}
       </div>
 
       <div style={{ fontSize: 12, fontWeight: 700, color: symbol ? C.text : C.textMuted, fontFamily: MONO,
@@ -367,7 +367,7 @@ function SlotCard({ row, slot, ltp, pnl, history, flash, pulse, lotSize, showPar
             </span>
           </div>
           <div style={{ fontSize: 9, color: C.textMuted, marginTop: 2 }}>
-            {symbol ? "Under surveillance — awaiting entry signal" : "Waiting for selection"}
+            {symbol ? (showParams ? "Under surveillance — awaiting entry signal" : "Waiting for the next trade") : "Waiting for selection"}
           </div>
         </div>
       )}
@@ -377,9 +377,7 @@ function SlotCard({ row, slot, ltp, pnl, history, flash, pulse, lotSize, showPar
 
 /* ─── Compact view ────────────────────────────────────────────── */
 function CompactView({ mode, inTrade, livePnl, onBecomePrimary }) {
-  // ── UI_MASK ──
-  const { loaded: licenseLoaded, isAdminUi } = useEntitlements();
-  const showParams = !licenseLoaded || isAdminUi;
+  const { isAdminUi: showParams } = useEntitlements();   // ── UI_MASK ──
   return (
     <div onClick={onBecomePrimary} style={{
       height: "100%", display: "flex", flexDirection: "column",
@@ -440,9 +438,8 @@ function SideModeToggle({ value, onChange, compact }) {
 
 /* ─── Main component ─────────────────────────────────────────── */
 export default function ScalpPanel({ ltpMap, isPrimary, onBecomePrimary }) {
-  // ── UI_MASK ── fail-OPEN until first license read (Phase 3 convention)
-  const { loaded: licenseLoaded, isAdminUi } = useEntitlements();
-  const showParams = !licenseLoaded || isAdminUi;
+  // ── UI_MASK ── UI_SAY_IT_20261225 (TD-356): the plain view until the licence is read, so no rule flashes up
+  const { isAdminUi: showParams } = useEntitlements();
   const isMobile = useIsMobile();
 
   const [selection,      setSelection]       = useState(null);
@@ -764,10 +761,10 @@ export default function ScalpPanel({ ltpMap, isPrimary, onBecomePrimary }) {
       <div style={{ borderTop: `1px solid ${C.borderDim}`, padding: "6px 14px", background: C.bgCard, flexShrink: 0,
         display: "flex", gap: spacing.lg, alignItems: "center" }}>
         <span style={{ fontSize: 9, color: C.textMuted }}>
-          <span style={{ color: C.green }}>●</span> CE · <span style={{ color: C.red }}>●</span> PE · entry = sell (SHORT)
+          <span style={{ color: C.green }}>●</span> CE · <span style={{ color: C.red }}>●</span> PE{showParams ? " · entry = sell (SHORT)" : ""}
         </span>
         <div style={{ flex: 1 }} />
-        <span style={{ fontSize: 9, color: C.textMuted }}>Up to 4 slots · {executionMode}</span>
+        <span style={{ fontSize: 9, color: C.textMuted }}>{showParams ? "Up to 4 slots · " : ""}{executionMode}</span>
       </div>
     </div>
   );

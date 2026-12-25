@@ -163,8 +163,8 @@ function LiveTag() {
   return <span style={{ ...T.meta, fontWeight: 600, letterSpacing: "0.06em", color: C.ink, border: `1px solid ${C.ink}`, borderRadius: 4, padding: `0 ${SP.xs}px` }}>LIVE</span>;
 }
 
-export default function CalmHero({ totals, paths, nowMin, armed = 0, carried = 0, compact = false, car = false, dateLine, market = null, aside = null }) {   // ── CAR_SCREEN_20261223 ── car: compact, and tighter still
-    // ── READY_PANEL_20261118 ── aside
+export default function CalmHero({ wait = null, totals, paths, nowMin, armed = 0, carried = 0, compact = false, car = false, dateLine, market = null, aside = null }) {   // ── CAR_SCREEN_20261223 ── car: compact, and tighter still
+    // ── READY_PANEL_20261118 ── aside      ── UI_SAY_IT_20261225 ── wait: "loading" | "error" while no figures have been read yet: a dash, never ₹0
   const traded = ["LIVE", "PAPER"].filter((b) => totals?.[b]?.rows > 0);
   const [period, setPeriod] = useState("today");
   const [pick, setPick] = useState(null);
@@ -238,9 +238,9 @@ export default function CalmHero({ totals, paths, nowMin, armed = 0, carried = 0
       <section aria-label="Today" data-testid="calm-hero" data-book="none" style={{ display: "flex", flexDirection: compact ? "column" : "row", flexWrap: "wrap", alignItems: "flex-start", gap: car ? SP.sm : compact ? SP.lg : SP.xxxl }}>
         <div style={{ flex: compact ? "1 1 auto" : "1 1 460px", minWidth: 0, display: "flex", flexDirection: "column", gap: car ? SP.sm : SP.lg }}>   {/* ── READY_PANEL_20261118 ── left column; the panel sits beside it */}
         {dl(null)}
-        <div style={{ ...bigStyle, color: C.muted }}>₹0</div>
+        <div data-testid="calm-hero-none" style={{ ...bigStyle, color: C.muted }}>{wait ? "—" : "₹0"}</div>
         <p style={{ margin: 0, ...T.lead, color: C.sub, maxWidth: 520 }}>
-          No trades yet today.{armed ? ` ${armed} strateg${armed === 1 ? "y is" : "ies are"} armed.` : ""}{carried ? ` ${carried} carried position${carried === 1 ? "" : "s"} from earlier sessions.` : ""}
+          {wait === "loading" ? "Reading today's trades…" : wait ? "Today's trades cannot be read right now. Scalp tries again every five seconds." : "No trades yet today."}{armed ? ` ${armed} strateg${armed === 1 ? "y is" : "ies are"} armed.` : ""}{carried ? ` ${carried} carried position${carried === 1 ? "" : "s"} from earlier sessions.` : ""}
         </p>
         <PeriodChips totals={totals} compact={compact} />
         {market ? <IndexChips market={market} on={on} toggle={toggle} compact={compact} start /> : null}

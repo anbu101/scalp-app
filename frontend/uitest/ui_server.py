@@ -124,7 +124,8 @@ def start(port: int = 47321):
     if port_in_use(port):
         raise SystemExit(BUSY_MSG.format(port=port))
     import uvicorn
-    cfg_ = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error")
+    # ── UI_ONE_LOOK_20261225 ── the plain loop: uvloop's timer could crash Python while it shut down, after a suite had passed
+    cfg_ = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error", loop="asyncio")
     srv = uvicorn.Server(cfg_)
     th = threading.Thread(target=srv.run, daemon=True)
     th.start()

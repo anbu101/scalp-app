@@ -14,6 +14,9 @@
  *      and system-state alerts like relay down/up, max-loss, EOD). These fire
  *      a severity-aware tone, a toast (sticky for "error"), AND append to the
  *      persistent in-session notification list shown by <NotificationCenter/>.
+ *      ── UI_SAY_IT_20261225 ── (TD-356) After a reload the list holds today's
+ *      alerts again: the feed sends them as `earlier`, so they neither pop up
+ *      nor sound a second time, and what was read stays read (alertRules.js).
  *
  * FRONTEND-DETECTED SYSTEM ALERT (broker disconnect):
  *   Broker connectivity is detected HERE (not the backend) by watching the
@@ -55,20 +58,26 @@
  *
  * Consumers:
  *   useAppSettings()    → settings + saveSettings (Settings page)
- *   useNotifications()  → { items, unreadCount, markAllRead, markRead, clearAll }
+ *   useNotifications()  → { items, unreadCount, markAllRead, markRead, clearAll, loaded, cleared, note }
  */
 
 import { createContext, useContext, useEffect, useRef, useState, useCallback } from "react";
 import { useToast } from "../components/ToastNotifications";
 import { getApiBase } from "../api/base";
 import { applyTheme, normalizeTheme, currentTheme } from "../theme";   // ── THEME_PHASE1_20260831 ── ── THEME_THALAPATHY_20260906 ── currentTheme
-import { stratName as maskedStratName } from "../strategies/displayNames";   // ── UI_MASK ──
+import { STRATEGY_DISPLAY, stratName as maskedStratName } from "../strategies/displayNames";   // ── UI_MASK ──
 import { useEntitlements } from "../hooks/useEntitlements";   // ── UI_MASK ──
 import { REFUSED_EVENT } from "../utils/controlRefused";   // ── LOCAL_API_GUARD_20261224 ──
+import { START, addAlerts, keepToday, mergeSeen, nextStep, readSeen, seenOf } from "./alertRules";   // ── UI_SAY_IT_20261225 ── (TD-356)
 
 const POLL_MS = 3000;
 const SETTINGS_POLL_MS = 30000;
 const MAX_NOTIFICATIONS = 100;
+
+/* ── UI_SAY_IT_20261225 ── (TD-356) what was read or cleared, kept in this browser over a reload */
+const SEEN_KEY = "scalp.alerts.seen";
+const loadSeen = (start) => { try { return readSeen(localStorage.getItem(SEEN_KEY), start); } catch { return readSeen(null, start); } };
+const saveSeen = (seen) => { try { localStorage.setItem(SEEN_KEY, JSON.stringify(mergeSeen(seen, loadSeen(seen.start)))); } catch { /* then a reload shows them as new again */ } };
 
 /* ── App Settings context (shared with Settings page) ─────────── */
 const AppSettingsContext = createContext(null);
@@ -103,6 +112,7 @@ export function useNotifications() {
       markAllRead: () => {},
       markRead: () => {},
       clearAll: () => {},
+      loaded: false, cleared: false, note: "",   // ── UI_SAY_IT_20261225 ──
     };
   }
   return ctx;
@@ -269,56 +279,31 @@ function fmtPnL(v) {
   return ` ${r >= 0 ? "+" : "−"}₹${Math.abs(r).toLocaleString("en-IN")}`;
 }
 
-const STRATEGY_LABEL = {
-  SCALP_V1: "Scalp", SCALP_V2: "Scalp V2", SCALP_V3: "Scalp V3",
-  BB_V1: "BB", BB_V2: "BB V2", HA_V1: "Heikin Ashi",
-};
 // ── UI_MASK ── toasts/notifications must not leak real names to non-admin.
 // This module-scope flag is set by the provider from useEntitlements below;
 // notifications only fire after the app (and license) is up, so the tiny
 // pre-load window is acceptable (fail-open, Phase 3 convention).
 let __uiMaskAdmin = true;
 export function setNotificationUiAdmin(v) { __uiMaskAdmin = !!v; }
-function stratLabel(id) {
-  if (!__uiMaskAdmin) return maskedStratName(id, false);
-  return STRATEGY_LABEL[id] || id || "Strategy";
-}
+function stratLabel(id) { return maskedStratName(id, __uiMaskAdmin) || "Strategy"; }   // ── UI_SAY_IT_20261225 ── (TD-356) was "TMA_V2 · Entry" for an admin
 function modeTag(mode) { return (mode || "live").toLowerCase() === "live" ? "LIVE" : "PAPER"; }
 
-// Map an alert code to a short human title for the toast/bell row.
-const ALERT_TITLE = {
-  DEAD_ENTRY:    "Order rejected",
-  DEAD_LEG:      "Leg rejected",
-  PARTIAL_FILL:  "Partial fill — action needed",
-  ENTRY_TIMEOUT: "Order not filled",
-  LEG_TIMEOUT:   "Leg not filled",
-  GTT_FAIL:      "Protection failed",
-  FILL_TIMEOUT:  "Fill not confirmed",
-  RECONCILE_NEEDED: "Needs reconcile",
-  // SCALP_V3-specific operational alerts
-  V3_GTT_FAIL:     "Hedge protection failed",
-  V3_DEAD_ENTRY:   "Hedge entry rejected",
-  V3_PARTIAL_FILL: "Partial fill — action needed",
-  // system-state
-  BROKER_DOWN:   "Broker disconnected",
-  BROKER_UP:     "Broker reconnected",
-  RELAY_DOWN:    "Order relay down",
-  RELAY_UP:      "Order relay back online",
-  MAX_LOSS:      "Daily max-loss hit",
-  MAX_PROFIT:    "Daily max-profit hit",
-  EOD_SQUAREOFF: "End-of-day square-off",
-  // storage watchdog (disk_guard.py)
-  DISK_LOW:      "Storage running low",
-  DISK_CRITICAL: "Storage critically low",
-  DISK_OK:       "Storage recovered",
-  BACKUP_PROBLEM: "Backup needs a look",   // ── BACKUPS_20261224 ── (data_backup.py)
-  // ── STOP_AUDIT_20261224 ── (TD-342) the stop check at Zerodha
-  STOP_MISSING:  "Check a stop at Zerodha",
-  STOP_FIXED:    "Stop fixed",
-  GTT_LOOSE:     "Stop order without a position",
-  GTT_NOT_OURS:  "GTT without a position",
-};
-function alertTitle(code) { return ALERT_TITLE[code] || "Alert"; }
+/* ── UI_SAY_IT_20261225 ── (TD-356) one entry of the bell's list, from the feed. Its title, sentence, button and an admin's
+   raw second line are made in the app by the licence (backend/app/event_bus/alert_words.py), not here. */
+const alertItem = (evt, start) => ({
+  id: `${start}-${evt.id}`, start, ids: [evt.id],
+  ts: evt.ts ? evt.ts * 1000 : Date.now(),
+  severity: (evt.severity || "warning").toLowerCase(),
+  kind: evt.kind || "",
+  title: evt.title || "Alert", message: evt.text ?? evt.message ?? "", raw: evt.raw || "", action: evt.action || null,
+  mode: evt.mode ? modeTag(evt.mode) : "",
+  read: false,
+});
+/* a standard licence gets a strategy's code name instead of its id */
+export const strategyOf = (name) => Object.keys(STRATEGY_DISPLAY).find((id) => STRATEGY_DISPLAY[id].code === name);
+const pageAlert = (n, kind, severity, title, message, action) => ({
+  id: `sys${n}`, start: null, ids: [], ts: Date.now(), severity, kind, title, message, action, mode: "", read: false,
+});
 
 /* ── Provider ─────────────────────────────────────────────────── */
 export function NotificationProvider({ children, health }) {
@@ -343,7 +328,11 @@ export function NotificationProvider({ children, health }) {
   const settingsRef = useRef(settings);
   useEffect(() => { settingsRef.current = settings; }, [settings]);
 
-  const lastIdRef = useRef(-1);
+  // ── UI_SAY_IT_20261225 ── (TD-356) the feed's cursor, which run of the app it belongs to, and the list as it stands now
+  const feedRef = useRef(START);
+  const listRef = useRef([]);
+  const clearedRef = useRef(0);
+  const [feed, setFeed] = useState({ loaded: false, cleared: false, note: "", started: 0 });
 
   // Local id seed for synthetic (frontend-generated) alerts so their keys never
   // collide with backend event ids.
@@ -358,41 +347,37 @@ export function NotificationProvider({ children, health }) {
   }, []);
 
   /* ── Notification center mutators ── */
-  const addNotification = useCallback((n) => {
-    setItems((prev) => {
-      const next = [n, ...prev];
-      return next.length > MAX_NOTIFICATIONS ? next.slice(0, MAX_NOTIFICATIONS) : next;
-    });
+  // ── UI_SAY_IT_20261225 ── (TD-356) every change goes through here, so what was read is kept with it
+  const putList = useCallback((next) => {
+    listRef.current = next;
+    setItems(next);
+    const { start } = feedRef.current;
+    if (start) saveSeen(seenOf(next, start, clearedRef.current));
   }, []);
   const markAllRead = useCallback(() => {
-    setItems((prev) => prev.map((n) => (n.read ? n : { ...n, read: true })));
-  }, []);
+    putList(listRef.current.map((n) => (n.read ? n : { ...n, read: true })));
+  }, [putList]);
   const markRead = useCallback((id) => {
-    setItems((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
-  }, []);
-  const clearAll = useCallback(() => setItems([]), []);
+    putList(listRef.current.map((n) => (n.id === id ? { ...n, read: true } : n)));
+  }, [putList]);
+  const clearAll = useCallback(() => {
+    const { start } = feedRef.current;
+    clearedRef.current = Math.max(clearedRef.current, ...listRef.current.filter((n) => n.start === start).flatMap((n) => n.ids));
+    setFeed((f) => ({ ...f, cleared: true }));
+    putList([]);
+  }, [putList]);
 
   /* ── Shared alert renderer (used by feed + synthetic) ── */
-  const fireAlert = useCallback((a) => {
-    // a: { id, ts(ms), severity, code, strategy_id, symbol, mode, message }
+  const fireAlert = useCallback((n) => {
+    // n: one entry of the list, see alertItem / alertRules.js
     const s = settingsRef.current;
-    const severity = (a.severity || "warning").toLowerCase();
-    const label = a.strategy_id ? stratLabel(a.strategy_id) : "System";
-    const title = `${label} · ${alertTitle(a.code)}`;
-    const body = a.message || a.code || "Alert";
-
-    addNotification({
-      id: String(a.id),
-      ts: a.ts || Date.now(),
-      severity,
-      code: a.code || "",
-      title,
-      message: body,
-      strategy_id: a.strategy_id || "",
-      symbol: a.symbol || "",
-      mode: a.mode ? modeTag(a.mode) : "",
-      read: false,
-    });
+    // ── UI_SAY_IT_20261225 ── (TD-356) one that is already in the list, or says what another said seconds ago, does not pop up again
+    const here = (list) => list.some((x) => x.id === n.id);
+    const known = here(listRef.current);
+    const next = addAlerts(listRef.current, [n], MAX_NOTIFICATIONS);
+    putList(next);
+    if (known || !here(next)) return;
+    const { severity, title, message: body } = n;
 
     if (s.notify_audio) {
       if (severity === "error") AudioAlerts.alertError();
@@ -400,12 +385,12 @@ export function NotificationProvider({ children, health }) {
       else AudioAlerts.alertInfo();
     }
     if (s.notify_toast) {
-      const opts = severity === "error" ? { duration: 0 } : { duration: 8000 };
+      const opts = { duration: severity === "error" ? 0 : 8000, inBell: true };   // ── UI_SAY_IT_20261225 ── inBell
       if (severity === "error") toast.error(title, body, opts);
       else if (severity === "warning") toast.warning(title, body, opts);
       else toast.info(title, body, opts);
     }
-  }, [toast, addNotification]);
+  }, [toast, putList]);
 
   // ── LOCAL_API_GUARD_20261224 ── (DEF-252) a change the app refused from this device: say so, whatever the pop-up setting
   // is (it answers a tap). Once per 5 s, so a page that saves several things at once shows one.
@@ -467,30 +452,21 @@ export function NotificationProvider({ children, health }) {
   }, [refresh]);
 
   /* ── Fire a single feed event ── */
-  const fireEvent = useCallback((evt) => {
+  const fireEvent = useCallback((evt, start) => {
     const s = settingsRef.current;
     const type = (evt.event_type || "").toUpperCase();
-    const label = stratLabel(evt.strategy_id);
+    const label = evt.name || stratLabel(evt.strategy_id);   // ── UI_SAY_IT_20261225 ── name: a standard licence gets the code name, never the id
     const sym = evt.symbol || "";
     const tag = modeTag(evt.mode);
 
     if (type === "ALERT") {
-      fireAlert({
-        id: evt.id,
-        ts: evt.ts ? evt.ts * 1000 : Date.now(),
-        severity: evt.severity,
-        code: evt.code,
-        strategy_id: evt.strategy_id,
-        symbol: sym,
-        mode: evt.mode,
-        message: evt.message,
-      });
+      fireAlert(alertItem(evt, start));
       return;
     }
 
     // ── TRADE events (unchanged behaviour) ──
     const modeKey = (evt.mode || "live").toLowerCase() === "live" ? "LIVE" : "PAPER";
-    const rule = s.audio_rules?.[evt.strategy_id];
+    const rule = s.audio_rules?.[evt.strategy_id || strategyOf(evt.name)];
     const perRuleAllows = rule ? rule[modeKey] !== false : true;
     if (s.notify_audio && perRuleAllows) {
       if (type === "ENTER") AudioAlerts.positionEntered();
@@ -498,6 +474,7 @@ export function NotificationProvider({ children, health }) {
       else if (type === "SL") AudioAlerts.stopLossHit();
       else {
         if (evt.pnl == null || isNaN(evt.pnl)) AudioAlerts.positionClosed();
+        else if (evt.pnl >= 0 && evt.name) AudioAlerts.targetHit();   // ── UI_SAY_IT_20261225 ── "closed" is all a standard licence is told: a win keeps the theme's own sound
         else if (evt.pnl >= 0) AudioAlerts.takeProfitHit();
         else AudioAlerts.stopLossHit();
       }
@@ -520,27 +497,49 @@ export function NotificationProvider({ children, health }) {
   /* ── Poll the event feed ── */
   useEffect(() => {
     let alive = true;
+    // ── UI_SAY_IT_20261225 ── (TD-356) today's earlier alerts: into the bell only
+    const takeQuiet = ({ state: { start }, quiet, rebuild }) => {
+      if (!rebuild && !quiet.length) return;
+      const { read } = loadSeen(start);
+      const earlier = quiet.filter((e) => e.id > clearedRef.current).map((e) => ({ ...alertItem(e, start), read: read.includes(e.id) }));
+      const kept = rebuild ? listRef.current.filter((n) => !n.ids.length) : listRef.current;   // the page's own ones stay
+      putList(addAlerts(kept, earlier, MAX_NOTIFICATIONS));
+    };
     async function poll() {
+      let asked = false;   // at once: never twice in a row
       while (alive) {
+        let again = false;
         try {
-          const res = await fetch(`${getApiBase()}/api/app/events?after=${lastIdRef.current}`);
+          const res = await fetch(`${getApiBase()}/api/app/events?after=${feedRef.current.cursor}`);
           if (res.ok) {
             const data = await res.json();
-            if (data && typeof data === "object") {
-              const events = Array.isArray(data.events) ? data.events : [];
-              for (const evt of events) fireEvent(evt);
+            const step = nextStep(feedRef.current, data);
+            if (step.state.start !== feedRef.current.start) clearedRef.current = loadSeen(step.state.start).cleared;
+            feedRef.current = step.state;
+            again = step.again;
+            if (data?.level) setNotificationUiAdmin(data.level === "admin");   // the feed knows the licence before the page does
+            if (!again) {
+              takeQuiet(step);
+              for (const evt of step.pop) { try { fireEvent(evt, step.state.start); } catch { /* the others still come */ } }
               // ── TRADES_RETRY_20261223 ── the Trades page reloads its list on a trade event
-              if (events.some((e) => (e.event_type || "").toUpperCase() !== "ALERT")) window.dispatchEvent(new Event("scalp:trade"));
-              if (typeof data.latest_id === "number") lastIdRef.current = data.latest_id;
+              if (step.pop.some((e) => (e.event_type || "").toUpperCase() !== "ALERT")) window.dispatchEvent(new Event("scalp:trade"));
+              const today = keepToday(listRef.current, Date.now());
+              if (today.length !== listRef.current.length) putList(today);
+              setFeed((f) => {
+                const now = { loaded: true, cleared: f.cleared || clearedRef.current > 0, note: data.note || "", started: (data.started_at || 0) * 1000 };
+                return Object.keys(now).every((k) => f[k] === now[k]) ? f : now;
+              });
             }
           }
         } catch { /* network hiccup — retry next tick */ }
+        if (again && !asked) { asked = true; continue; }
+        asked = false;
         await new Promise((r) => setTimeout(r, POLL_MS));
       }
     }
     poll();
     return () => { alive = false; };
-  }, [fireEvent]);
+  }, [fireEvent, putList]);
 
   /* ── FRONTEND broker-connectivity watch (edge-triggered) ──────
      Watches the health prop App.jsx already polls. Fires ONE alert on the
@@ -574,22 +573,11 @@ export function NotificationProvider({ children, health }) {
 
     if (prev === true && connected === false) {
       synthSeqRef.current -= 1;   // negative ids => synthetic, never collide with feed
-      fireAlert({
-        id: `sys${synthSeqRef.current}`,
-        ts: Date.now(),
-        severity: "error",
-        code: "BROKER_DOWN",
-        message: "Broker session disconnected — strategies cannot place or exit live orders until it reconnects.",
-      });
+      // ── UI_SAY_IT_20261225 ── (TD-356) the same words as the app's own alert about it (alert_words.py): the later of the two folds into the first
+      fireAlert(pageAlert(synthSeqRef.current, "signed_out", "error", "Zerodha signed out", "Live orders cannot be placed or closed until you log in.", { do: "login", label: "Log in to Zerodha" }));
     } else if (prev === false && connected === true) {
       synthSeqRef.current -= 1;
-      fireAlert({
-        id: `sys${synthSeqRef.current}`,
-        ts: Date.now(),
-        severity: "info",
-        code: "BROKER_UP",
-        message: "Broker session reconnected — live trading restored.",
-      });
+      fireAlert(pageAlert(synthSeqRef.current, "signed_in", "info", "Zerodha connected again", "Live orders can be placed again."));
     }
 
     brokerPrevRef.current = connected;
@@ -598,7 +586,9 @@ export function NotificationProvider({ children, health }) {
   const unreadCount = items.reduce((n, it) => (it.read ? n : n + 1), 0);
 
   const settingsValue = { settings, loading, saveSettings, refresh, loadFailed: !loading && !loadedOnce };   // ── AUDIT_FIXES_20261224 ── loadFailed
-  const notificationsValue = { items, unreadCount, markAllRead, markRead, clearAll };
+  // ── UI_SAY_IT_20261225 ── (TD-356) loaded: the first answer is there; note: since when the list is complete (nothing to say while older alerts stand in it)
+  const notificationsValue = { items, unreadCount, markAllRead, markRead, clearAll, loaded: feed.loaded, cleared: feed.cleared,
+    note: items.some((n) => n.ts < feed.started) ? "" : feed.note };
 
   return (
     <AppSettingsContext.Provider value={settingsValue}>

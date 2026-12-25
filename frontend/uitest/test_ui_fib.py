@@ -165,7 +165,12 @@ def main():
         pg.wait_for_timeout(700)
         shot(pg, "fib-compare")
         text = pg.locator("body").inner_text()
-        check("TC-FIB-0048", all(f"15m/5m · ent 0.618 · SL {v} · 2x · ATM" in text for v in (.236, .382, .5)), "Compare Runs shows the settings of the run in short", text[:600])
+        # ── UI_ONE_LOOK_20261225 ── (TD-360, finding 27) closed, a run says only what sets it apart; opened, all its settings in short
+        check("TC-FIB-0048", all(f"Stop level {v}" in text for v in (.236, .382, .5)) and "ent 0.618" not in text, "Compare Runs says what sets each run apart", text[:600])
+        pg.get_by_role("button", name="Show the main settings", exact=True).first.click()
+        pg.wait_for_timeout(300)
+        text = pg.locator("body").inner_text()
+        check("TC-FIB-0048", all(f"15m/5m · ent 0.618 · SL {v} · 2x · ATM" in text for v in (.236, .382, .5)), "opened, it shows the settings of the run in short", text[:600])
         check("TC-FIB-0048", pg.errors == [], "no script errors there", pg.errors)
         pg.context.close()
 

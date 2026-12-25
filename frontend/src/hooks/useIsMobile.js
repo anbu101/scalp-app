@@ -22,3 +22,8 @@ export function useIsMobile(breakpoint = 768) {
 
   return mobile;
 }
+
+/* ── UI_FIT_20261225 ── (TD-357) a phone, however it is held: a touch screen whose short side is under 600 px.
+   A narrow window on a computer is not one, so it keeps its pages. */
+export const isPhone = () => Math.min(window.screen?.width || 9999, window.screen?.height || 9999) < 600
+  && !!window.matchMedia?.("(pointer: coarse)").matches;

@@ -3,6 +3,7 @@
 //
 // How the Trades page loads its list, and what a pop-up does to it. The REAL PaperTrades page, NotificationProvider and
 // ToastProvider, bundled with esbuild, in jsdom against a fake app backend and a fake clock (30 s run in under a second).
+// ── UI_TRADES_20261225 ── (TD-359) the page names a contract as a person says it: "Bought 25,500 CE", not NIFTY26DEC25500CE.
 //   node frontend/scripts/test_trades_load.mjs
 // Needs frontend/node_modules (react, react-dom, react-router-dom, jsdom, esbuild).
 import { createRequire } from "module";
@@ -138,10 +139,10 @@ await tc("TC-TRADES-0002", "one Load Failed message for one outage, however long
 await tc("TC-TRADES-0003", "a failed refresh keeps the last trades on the page and the header says Not updating since …; "
   + "the next good answer clears it", async () => {
   await page({ rows: [row("a", "NIFTY26DEC25500CE")] }, async () => {
-    ok(count("NIFTY26DEC25500CE") > 0, "the open trade is not on the page");
+    ok(count("Bought 25,500 CE") > 0, "the open trade is not on the page");
     ok(count("Not updating") === 0, "Not updating shown while it updates");
     S.down = true; await advance(10_000);
-    ok(count("NIFTY26DEC25500CE") > 0, "the open trade went away when a refresh failed");
+    ok(count("Bought 25,500 CE") > 0, "the open trade went away when a refresh failed");
     ok(count("Not updating since") === 1, "the header does not say Not updating since");
     S.down = false; await advance(10_000);
     ok(count("Not updating") === 0, "Not updating still shown after a good answer");
@@ -184,7 +185,7 @@ await tc("TC-TRADES-0006", "a trade reported by the app reloads the list at once
     S.rows = [row("b", "NIFTY26DEC25600PE")];
     S.events.push({ id: 1, ts: 0, event_type: "ENTER", strategy_id: "TMA_V2", symbol: "X", mode: "paper", entry_price: 100 });
     await advance(2_000);                                    // t = 3 s: the event arrives
-    ok(calls("/paper_trades") === 2 && count("NIFTY26DEC25600PE") > 0, `${calls("/paper_trades")} loads; the new trade is not on the page`);
+    ok(calls("/paper_trades") === 2 && count("Bought 25,600 PE") > 0, `${calls("/paper_trades")} loads; the new trade is not on the page`);
     S.events.push({ id: 2, ts: 0, event_type: "ALERT", severity: "warning", code: "TEST", message: "x" });
     await advance(4_000);
     ok(calls("/paper_trades") === 2, "an alert reloaded the list");

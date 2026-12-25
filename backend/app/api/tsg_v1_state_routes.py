@@ -23,6 +23,7 @@ from fastapi import APIRouter
 
 from app.event_bus.audit_logger import write_audit_log
 from app.config.strategy_loader import load_strategy_config
+from app.api.standard_view import close_for_licence, for_licence   # ── UI_SAY_IT_20261225 ── (TD-356) rules stay out for a standard licence
 
 router = APIRouter(tags=["tsg-v1"])
 
@@ -42,6 +43,7 @@ def _default_getters():
 
 
 @router.get("/api/tsg_v1/state")
+@for_licence
 def tsg_v1_state():
     return build_state(STRATEGY_ID, _default_getters)
 
@@ -105,6 +107,7 @@ def build_state(sid: str, getters) -> dict:
 
 
 @router.post("/api/tsg_v1/square_off")
+@close_for_licence
 def tsg_v1_square_off():
     try:
         from app.engine.tsg.tsg_runtime import get_tsg_manager

@@ -7,6 +7,7 @@
 import { C, T, SP, RADIUS, tone } from "./calm";
 import { fmtInr, bookLabel } from "../fleet/fleetFormat";
 import { WaitingPanel } from "../replay/TradeReplay";
+import { CloseOnCard } from "../panel/CloseTrade";   // ── UI_ONE_LOOK_20261225 ──
 
 const clock = (ts) => {
   if (!ts) return "";
@@ -136,8 +137,11 @@ export function StrategyCard({ id, name, accent, row, twin, books, meter, expand
           <WaitingPanel w={meter.waiting} compact={compact} />
         </div>
       )}
-      {evText && <div style={{ ...T.meta, color: C.muted, borderTop: compact ? 0 : `1px solid ${C.line}`, paddingTop: compact ? 0 : SP.md, marginTop: compact ? 0 : "auto",
-        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={ev.text || ""}>{evText}</div>}
+      {/* ── UI_ONE_LOOK_20261225 ── (TD-360, finding 10) "Close…" at the end of the last line of a card in a trade; the line keeps its height with and without it */}
+      {evText && <div style={{ ...T.meta, color: C.muted, borderTop: compact ? 0 : `1px solid ${C.line}`, paddingTop: compact ? 0 : SP.md, marginTop: compact ? 0 : "auto", display: "flex", alignItems: "center", minWidth: 0 }}>
+        <span style={{ flex: "1 1 auto", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={ev.text || ""}>{evText}</span>
+        <CloseOnCard id={id} name={name} row={row} twin={twin} compact={compact} />
+      </div>}
     </article>
   );
 }

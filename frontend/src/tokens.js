@@ -59,6 +59,7 @@ export const colors = {
 
   // Brand
   primary:      "var(--c-primary)",
+  onPrimary: "var(--c-on-primary)",   // ── UI_FIT_20261225 ── (TD-357) text on colors.primary
   primaryBg:    "var(--c-primary-bg)",
   primaryHover: "var(--c-primary-hover)",
 

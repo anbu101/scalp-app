@@ -65,3 +65,23 @@ Answers come from `payoff_fixture.py`: made-up positions put through the real ma
 ## Stop button and account loss limit (ACCOUNT_GUARD_20261224)
 
     PYTHONPATH=../backend python3 uitest/test_ui_stop_trading.py  # 125 checks: three layouts, two themes, 1440 and 390 px; its own port, so it may run while Scalp is open
+
+## The UI review of 25 Dec 2026 (UI_SAY_IT, UI_FIT, UI_FLEET, UI_TRADES, UI_ONE_LOOK _20261225; TD-356 to TD-360)
+
+All of them have a port of their own, so they may run while Scalp is open. `--shots FOLDER` saves pictures, `--only part,part` runs a part.
+
+    PYTHONPATH=../backend python3 uitest/test_ui_say_it.py         # trading paused, a broker signed out, trades that cannot be read, saves that failed, Setup
+    PYTHONPATH=../backend python3 uitest/test_ui_alerts.py         # the bell and the pop-ups, on the app's real event feed
+    PYTHONPATH=../backend python3 uitest/test_ui_unsaved.py        # Settings: nothing typed is lost without a word
+    PYTHONPATH=../backend python3 uitest/test_ui_standard_view.py  # what a licence that is not the admin's can read: every page, every panel, every answer
+    PYTHONPATH=../backend python3 uitest/test_ui_fit.py            # the header, the bottom bar and the phone at every width
+    PYTHONPATH=../backend python3 uitest/test_ui_trades.py         # Trades (paper only) and Analytics (live only)
+    PYTHONPATH=../backend python3 uitest/test_ui_one_look.py       # the stop dialog, the connection rows, the three admin tabs of Analytics
+    PYTHONPATH=../backend python3 uitest/test_ui_panel.py          # the one strategy panel, its closing buttons, the choice New / Old
+    PYTHONPATH=../backend python3 uitest/test_ui_settings_words.py # the forms of Settings: words, order, sizes, the phone
+    PYTHONPATH=../backend python3 uitest/test_ui_fleet_first.py    # the app's Fleet page
+    PYTHONPATH=../backend python3 uitest/test_ui_compare.py        # Backtest: the run list, side by side, the report, every view fits the window
+
+`ui_page.py` opens a page for one kind of user in one state of the app (trading paused, Zerodha signed out …) with every answer made up; the
+parts shared by all pages live in `src/components/kit/`, and `scripts/test_kit_format.mjs`, `scripts/test_kit_state.mjs` test them without a browser.
+`scripts/test_source_rules.mjs` fails when a page goes back to a browser question (the Mac app answers those with no) or glues digits to a colour.

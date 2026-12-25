@@ -42,6 +42,7 @@ from fastapi import APIRouter
 
 from app.event_bus.audit_logger import write_audit_log
 from app.db.paper_trades_repo import get_all_open_paper_trades
+from app.api.standard_view import for_licence   # ── UI_SAY_IT_20261225 ── (TD-356) rules stay out for a standard licence
 
 router = APIRouter(tags=["scalp-v1-state"])
 
@@ -61,6 +62,7 @@ def _armed_slot():
 
 
 @router.get("/api/scalp_v1/state")
+@for_licence
 def get_scalp_v1_state():
     """
     SCALP_V1 slot/trade state for the dashboard panel.

@@ -121,8 +121,8 @@ tc("TC-FLEETAPP-0018", "The website's Machine, Alerts, Trades and Timeline open 
     "the four views are not picked by ?v=");
   for (const n of ["machine", "alerts", "trades", "timeline"]) ok(new RegExp(`useFleetData\\(\`view/${n}\\?`).test(views), `the ${n} view does not read view/${n}`);
   ok(/onClick=\{\(\) => go\("machine", \{ key: m\.key \}\)\}>Details →/.test(shell), "a machine card does not open its page in the app");
-  ok(/go\("alerts", \{ device: a\.key, unacked: "1", days: "7" \}\)/.test(shell) && /go\("machine", \{ key: a\.key \}\)/.test(shell),
-    "Needs attention does not open Alerts / the machine in the app");
+  ok(/onClick=\{\(\) => send\(a\.alert_id\)\}/.test(shell) && /go\("machine", \{ key: a\.key \}\)/.test(shell),   // ── UI_FLEET_20261225 ── (TD-358) an alert's line says "Got it" (was: opened Alerts); TC-UIFLT-0015 presses it
+    "Needs attention does not send Got it / open the machine in the app");
   ok(/onClick=\{\(\) => go\("timeline"\)\}>Timeline →/.test(shell) && /onClick=\{\(\) => go\("alerts", \{ unacked: "1", days: "7" \}\)\} \/>/.test(heroSrc),   // ── FLEET_HERO_20261218 ── the count sits in the top's strip now
     "the feed's Timeline or the alerts count does not open in the app");
   ok(!/openExternal\(portalLink\(portal, `\/(alerts|timeline|machine)/.test(shell), "the dashboard still sends Alerts / Timeline / a machine to the website");

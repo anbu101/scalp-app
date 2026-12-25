@@ -90,6 +90,25 @@ def _now() -> int:
     return int(time.time())
 
 
+# ── UI_SAY_IT_20261225 ── (TD-356) the page shows these sentences as they are: a licence that is not the admin's reads the
+# code name in them, no exception and no field of a strategy's configuration. A licence that cannot be read is not admin.
+def _admin() -> bool:
+    try:
+        from app.license import license_state
+        return license_state.ui_level() == "admin"
+    except Exception:
+        return False
+
+
+def _who(sid: str) -> str:
+    from app.config.strategy_display import codename
+    return sid if _admin() else codename(sid)
+
+
+def _say(admin: str, everybody: str) -> str:
+    return admin if _admin() else everybody
+
+
 # ───────────────────────────── clock helpers ────────────────────────────────
 def day_of(ts: int) -> str:
     g = time.gmtime(int(ts) + IST_OFF)
@@ -201,6 +220,12 @@ def leg_preview(cfg: dict, current: int, target: int) -> List[dict]:
     return out
 
 
+def _preview(cfg: dict, current: int, target: int) -> List[dict]:
+    """What to change, in the words of the user's own Settings page (── UI_SAY_IT_20261225 ──): the admin's has a field
+    per leg, everybody else's one "Number of Lots" for the whole strategy."""
+    return leg_preview(cfg, current, target) if _admin() else [{"field": "Number of Lots", "now": current, "to": target}]
+
+
 # ───────────────────────────── store ────────────────────────────────────────
 def _conn() -> sqlite3.Connection:
     c = sqlite3.connect(_db_path(), timeout=30)
@@ -241,16 +266,16 @@ def validate_config(raw: dict) -> dict:
         for sid, m in (raw.get("members") or {}).items():
             sid = str(sid).upper()
             if sid not in SUPPORTED:
-                raise ValueError(f"{sid} is not supported by the sizer")
+                raise ValueError(f"{_who(sid)} is not supported by the sizer")
             try:
                 st = int(float((m or {}).get("start") or 0))
                 mx = int(float((m or {}).get("max") or 0))
             except (TypeError, ValueError):
-                raise ValueError(f"{sid}: start and max lots must be whole numbers")
+                raise ValueError(f"{_who(sid)}: start and max lots must be whole numbers")
             if st <= 0:
-                raise ValueError(f"{sid}: start lots must be at least 1")
+                raise ValueError(f"{_who(sid)}: start lots must be at least 1")
             if mx and mx < st:
-                raise ValueError(f"{sid}: max lots ({mx}) is below its start lots ({st})")
+                raise ValueError(f"{_who(sid)}: max lots ({mx}) is below its start lots ({st})")
             mem[sid] = {"start": st, "max": mx}
         if not mem:
             raise ValueError("pick at least one strategy")
@@ -317,11 +342,14 @@ def ingest(cfg: Optional[dict] = None, warns: Optional[list] = None) -> int:
     t0 = day_start(cfg["start_date"])
     rows = []
     for sid in cfg.get("members") or {}:
+        said: List[str] = []                            # the reader adds its own lines
         try:
-            legs = _legs_reader(sid, warns) or []
+            legs = _legs_reader(sid, said) or []
         except Exception as e:
-            warns.append(f"{sid}: legs read failed ({e!r})")
-            continue
+            legs = []
+            said.append(f"{sid}: legs read failed ({e!r})")
+        if said:
+            warns += said if _admin() else [f"{_who(sid)}: its trades could not all be read"]
         for l in legs:
             if l.get("book") != "LIVE" or l.get("open") or not l.get("exit_ts"):
                 continue
@@ -378,7 +406,7 @@ def compute(now: Optional[int] = None, do_ingest: bool = True) -> dict:
                 scfg = _config_reader(sid)
             except Exception as e:
                 scfg = {}
-                warns.append(f"{sid}: config read failed ({e!r})")
+                warns.append(_say(f"{sid}: config read failed ({e!r})", f"{_who(sid)}: its settings could not be read"))
             cur = lots_of(scfg)
             mode = str(scfg.get("trade_execution_mode") or "—").upper()
             tgt = sug[sid]
@@ -386,10 +414,10 @@ def compute(now: Optional[int] = None, do_ingest: bool = True) -> dict:
                 "strategy_id": sid, "mode": mode, "start": m["start"], "max": m["max"] or None,
                 "current": cur, "suggested": tgt, "change": (cur is not None and cur != tgt),
                 "realised_since_start": round(per[sid], 2), "realised_today": round(today_net[sid], 2),
-                "next_at": next_threshold(sid, cfg, tgt), "preview": leg_preview(scfg, cur or 0, tgt) if cur else [],
+                "next_at": next_threshold(sid, cfg, tgt), "preview": _preview(scfg, cur, tgt) if cur else [],
             })
             if mode not in ("LIVE", "PAPER_LIVE"):
-                warns.append(f"{sid} is in {mode} mode — its suggestion is informational until it trades LIVE")
+                warns.append(f"{_who(sid)} is in {mode} mode — its suggestion is informational until it trades LIVE")
         if approx:
             warns.append(f"{approx} counted leg(s) had no exit price or charges model — their net may be approximate")
         if not cfg.get("start_date"):
@@ -404,7 +432,7 @@ def compute(now: Optional[int] = None, do_ingest: bool = True) -> dict:
         })
     except Exception as e:
         out["ok"] = False
-        warns.append(f"compute failed: {e!r}")
+        warns.append(_say(f"compute failed: {e!r}", "The lots could not be worked out just now"))
     return out
 
 
@@ -417,7 +445,7 @@ def snapshot(now: Optional[int] = None) -> dict:
                       "ON CONFLICT(day) DO UPDATE SET ts=excluded.ts, json=excluded.json",
                       (res["today"], int(now or _now()), json.dumps(res)))
     except Exception as e:
-        res.setdefault("warnings", []).append(f"snapshot not stored: {e!r}")
+        res.setdefault("warnings", []).append(_say(f"snapshot not stored: {e!r}", "This check could not be stored"))
     return res
 
 

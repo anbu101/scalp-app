@@ -20,12 +20,17 @@
 import { useEffect, useState } from "react";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useEntitlements } from "../hooks/useEntitlements";   // ── ACCOUNT_GUARD_20261224 ──
-import { getZerodhaStatus, getStatus, getGlobalConfig } from "../api";
+import { getZerodhaStatus, getStatus } from "../api";
+import { useTradingSwitch } from "../hooks/useTradingSwitch";                    // ── UI_SAY_IT_20261225 ──
+import { brokerWord, tradingWord } from "../components/kit/appState";           // ── UI_SAY_IT_20261225 ──
+import { useHealth } from "../context/HealthContext";                          // ── UI_SAY_IT_20261225 ──
 import {
   LoadingAnimations, FullPageLoader, EmptyState, CardSkeleton,
 } from "../components/LoadingStates";
 import StrategyHost from "../components/StrategyHost";
 import StopTrading from "../components/StopTrading";   // ── ACCOUNT_GUARD_20261224 ── (TD-339)
+import OffNotices from "../components/OffNotices";   // ── UI_SAY_IT_20261225 ── (TD-356)
+import { fmtMoney } from "../components/kit/format";   // ── UI_SAY_IT_20261225 ── the minus sign was missing on this page's losses
 import ModernDashboard from "./ModernDashboard";   // ── DASH_MODERN_20260925 ──
 import { useAppSettings } from "../context/NotificationProvider";   // ── DASH_MODERN_20260925 ──
 import { normalizeLayout } from "../components/fleet/dashboardLayout";   // ── DASH_MODERN_20260925 ──
@@ -35,7 +40,7 @@ import { useMarketData } from "../context/MarketDataContext";
 import MarketBadge from "../components/MarketBadge"; // ── INDEX_BADGES_20260827 ──
 import { colors, spacing, typography, pnlStyle as _pnlStyle, alpha } from "../tokens";   // ── THEME_PHASE1_20260831 ── alpha()
 // ── CAS_2026 ── single source of truth for session boundaries
-import { MARKET_START_MIN, CAS_START_MIN, FNO_END_MIN } from "../marketSession";
+import { MARKET_START_MIN, CAS_START_MIN, FNO_END_MIN, isHoliday, isMarketOpen } from "../marketSession";
 
 const safeNum = (v) => (typeof v === "number" && !isNaN(v) ? v : 0);
 const pnlStyle = _pnlStyle;
@@ -61,7 +66,7 @@ function StatusBadge({ ok, text, warn, danger, icon }) {
   return (
     <span style={{
       padding: "4px 10px", borderRadius: 6, ...typography.bodySmall, fontWeight: 600,
-      background: bg, color, border: `1px solid ${borderColor}40`,
+      background: bg, color, border: `1px solid ${alpha(borderColor, 25)}`,
       display: "inline-flex", alignItems: "center", gap: 4, minWidth: "90px",
       justifyContent: "center", textTransform: "uppercase", letterSpacing: "0.3px",
     }}>
@@ -77,7 +82,7 @@ function PnLRow({ label, value, large }) {
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
       <span style={{ ...(large ? typography.bodyLarge : typography.bodyMedium), color: colors.text.secondary, fontWeight: large ? 600 : 400 }}>{label}</span>
       <span style={{ ...(large ? typography.headingMedium : typography.bodyMedium), ...typography.mono, ...pnlStyle(value) }}>
-        ₹{Math.round(value).toLocaleString("en-IN")}
+        {fmtMoney(value)}
       </span>
     </div>
   );
@@ -107,7 +112,7 @@ function PositionRow({ symbol, qty, pnl, account, showAccount }) {
       padding: `${spacing.xs}px ${spacing.sm}px`, background: colors.bg.secondary, borderRadius: 4,
       borderLeft: `3px solid ${accent}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
       <span style={{ color: colors.text.secondary }}>{showAccount && <AccountBadge account={account} />}{symbol} × {qty}</span>
-      <span style={pnlStyle(v)}>{v > 0 ? "+" : ""}₹{Math.round(v).toLocaleString("en-IN")}</span>
+      <span style={pnlStyle(v)}>{fmtMoney(v)}</span>
     </div>
   );
 }
@@ -118,6 +123,7 @@ const MON_NAMES = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","
 function getSessionLabel() {
   const now = new Date(); const dow = now.getDay();
   if (dow === 0 || dow === 6) return { label: "Weekend", color: colors.text.muted, bg: "rgba(100,116,139,0.12)" };
+  if (isHoliday()) return { label: "Market holiday", color: colors.text.muted, bg: "rgba(100,116,139,0.12)" };   // ── UI_SAY_IT_20261225 ──
   const mins = now.getHours() * 60 + now.getMinutes();
   // ── CAS_2026 ── NFO closes 15:40 from 2026-08-03. The auction window is
   // surfaced as its own label: cash trading in F&O-underlying stocks has
@@ -129,8 +135,9 @@ function getSessionLabel() {
 }
 
 function DashboardHeader({ indices }) {
-  const [session, setSession] = useState(getSessionLabel);
-  useEffect(() => { const t = setInterval(() => setSession(getSessionLabel()), 30000); return () => clearInterval(t); }, []);
+  const [, look] = useState(0);
+  useEffect(() => { const t = setInterval(() => look((n) => n + 1), 30000); return () => clearInterval(t); }, []);
+  const session = getSessionLabel();   // ── UI_SAY_IT_20261225 ── worked out at every drawing: a holiday is known a moment after the page opens
   const now = new Date();
   const dateStr = `${DAY_NAMES[now.getDay()]}, ${now.getDate()} ${MON_NAMES[now.getMonth()]} ${now.getFullYear()}`;
   return (
@@ -143,7 +150,7 @@ function DashboardHeader({ indices }) {
         <MarketBadge name="NIFTY"     data={indices.NIFTY}     />
         <MarketBadge name="BANKNIFTY" data={indices.BANKNIFTY} />
         <span style={{ fontSize: 12, fontWeight: 600, padding: "5px 14px", borderRadius: 20,
-          background: session.bg, color: session.color, border: `1px solid ${session.color}40`, letterSpacing: "0.3px" }}>
+          background: session.bg, color: session.color, border: `1px solid ${alpha(session.color, 25)}`, letterSpacing: "0.3px" }}>
           {session.label}
         </span>
       </div>
@@ -166,15 +173,13 @@ function LegacyDashboard() {
   const positionsPartial = positions.partial === true;
 
   const [zerodha, setZerodha] = useState(null);
-  const [status, setStatus] = useState(null);
   const [backendHealth, setBackendHealth] = useState("BOOTING");
   const [loading, setLoading] = useState(true);
-  const [globalConfig, setGlobalConfig] = useState(null);
 
   useEffect(() => {
     async function loadFast() {
       try {
-        const s = await getStatus(); setStatus(s);
+        const s = await getStatus();
         setBackendHealth(s?.backend === "UP" ? "UP" : "DOWN");
       } catch { setBackendHealth((prev) => (prev === "UP" ? "DOWN" : prev)); }
       try { setZerodha(await getZerodhaStatus()); } catch {}
@@ -184,14 +189,8 @@ function LegacyDashboard() {
     return () => clearInterval(t);
   }, []);
 
-  useEffect(() => {
-    async function loadConfig() { try { setGlobalConfig(await getGlobalConfig()); } catch {} }
-    loadConfig();
-    const t = setInterval(loadConfig, 15000);
-    return () => clearInterval(t);
-  }, []);
-
-  const tradingEnabled = globalConfig?.trade_on === true;
+  const trading = tradingWord(useHealth(), useTradingSwitch().on);   // ── UI_SAY_IT_20261225 ── the words of the header: this page said "Connected", "Engine Running" and "Trading"
+  const broker = brokerWord("Zerodha", zerodha?.configured, zerodha?.connected, isMarketOpen());
 
   if (loading) {
     return (<><LoadingAnimations /><FullPageLoader message="Loading dashboard..." /></>);
@@ -204,20 +203,18 @@ function LegacyDashboard() {
 
       <div style={{ marginBottom: spacing.xxl }}>
         <DashboardHeader indices={indices} />
+        <OffNotices compact={isMobile} style={{ marginBottom: spacing.md }} />   {/* ── UI_SAY_IT_20261225 ── */}
         <Card elevated style={{ padding: spacing.md }}>
-          <div style={{ display: "flex", alignItems: "center", gap: spacing.md, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: isMobile ? spacing.sm : spacing.md, flexWrap: "wrap" }}>   {/* ── UI_SAY_IT_20261225 ── sm, short: one line on a phone */}
             <StatusBadge
-              ok={zerodha?.connected === true} warn={zerodha === null} danger={zerodha?.connected === false}
-              text={zerodha === null ? "Checking..." : zerodha?.connected ? "Connected" : "Disconnected"}
+              ok={zerodha !== null && broker.tone === "good"} warn={zerodha === null || broker.tone === "warn"} danger={zerodha !== null && broker.tone === "bad"}
+              text={zerodha === null ? "Zerodha …" : broker.word}
               icon={zerodha === null ? "◐" : zerodha?.connected ? "●" : "○"} />
-            <StatusBadge
-              ok={backendHealth === "UP" && status?.engine === "RUNNING"}
-              warn={backendHealth === "BOOTING"} danger={backendHealth === "DOWN"}
-              text={backendHealth === "BOOTING" ? "Backend Starting" : backendHealth === "DOWN" ? "Backend Down"
-                : status?.engine === "RUNNING" ? "Engine Running" : "Engine Paused"} icon="⚡" />
-            <StatusBadge ok={tradingEnabled} warn={!tradingEnabled}
-              text={tradingEnabled ? "Trading" : "Paused"} icon={tradingEnabled ? "▶" : "⏸"} />
-            <StopTrading isAdminUi={isAdminUi} />   {/* ── ACCOUNT_GUARD_20261224 ── */}
+            {backendHealth !== "UP" && <StatusBadge warn={backendHealth === "BOOTING"} danger={backendHealth === "DOWN"}
+              text={backendHealth === "BOOTING" ? "Starting …" : "No connection"} icon="⚡" />}
+            {backendHealth === "UP" && <StatusBadge ok={trading.tone === "good"} warn={trading.tone !== "good"}
+              text={trading.word} icon={trading.tone === "good" ? "▶" : "⏸"} />}   {/* not known without the app's backend */}
+            <StopTrading isAdminUi={isAdminUi} short={isMobile} />   {/* ── ACCOUNT_GUARD_20261224 ── */}
           </div>
         </Card>
       </div>
@@ -232,7 +229,7 @@ function LegacyDashboard() {
         </h2>
         <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fit, minmax(300px, 1fr))", gap: spacing.md }}>
           {(() => {
-            const total = positions.totals.total;
+            const { realised, unrealised, total } = positions.known ? positions.totals : { realised: null, unrealised: null, total: null };   // ── UI_SAY_IT_20261225 ── not read: a dash, not ₹0
             const isProfit = total > 0, isLoss = total < 0;
             const accent = isProfit ? colors.profit : isLoss ? colors.loss : colors.border.light;
             return (
@@ -241,17 +238,17 @@ function LegacyDashboard() {
                 <div style={{ ...typography.label, color: colors.text.muted, marginBottom: spacing.md }}>Summary</div>
                 {positionsLoading ? <CardSkeleton rows={3} /> : (
                   <div style={{ display: "flex", flexDirection: "column", gap: spacing.sm }}>
-                    <PnLRow label="Realised" value={positions.totals.realised} />
-                    <PnLRow label="Unrealised" value={positions.totals.unrealised} />
+                    <PnLRow label="Realised" value={realised} />
+                    <PnLRow label="Unrealised" value={unrealised} />
                     <div style={{ marginTop: spacing.sm, paddingTop: spacing.md, borderTop: `1px solid ${colors.border.dark}` }}>
                       <div style={{ ...typography.label, color: colors.text.muted, marginBottom: spacing.xs }}>Total P&L</div>
                       <div style={{ ...typography.mono, fontSize: 30, fontWeight: 700, ...pnlStyle(total), lineHeight: 1.1 }}>
-                        {total >= 0 ? "+" : ""}₹{Math.round(Math.abs(total)).toLocaleString("en-IN")}
+                        {fmtMoney(total)}
                       </div>
-                      {total !== 0 && (
+                      {!!total && (
                         <div style={{ marginTop: spacing.sm, display: "inline-block", padding: "2px 10px", borderRadius: 12,
                           fontSize: 11, fontWeight: 600, background: isProfit ? colors.successBg : colors.dangerBg,
-                          color: isProfit ? colors.profit : colors.loss, border: `1px solid ${accent}30` }}>
+                          color: isProfit ? colors.profit : colors.loss, border: `1px solid ${alpha(accent, 19)}` }}>
                           {isProfit ? "▲ Profit" : "▼ Loss"} today
                         </div>
                       )}
@@ -280,7 +277,7 @@ function LegacyDashboard() {
             </div>
             {positionsLoading ? <CardSkeleton rows={3} /> : (
               <div style={{ maxHeight: 200, overflowY: "auto" }}>
-                {positions.open.length === 0 ? <EmptyState icon="🔭" title="No open positions" description="" />
+                {positions.open.length === 0 ? <EmptyState icon="🔭" title={positions.known ? "No open positions" : "Not known until Zerodha can be read"} description="" />
                   : positions.open.map((p, i) => <PositionRow key={i} symbol={p.tradingsymbol} qty={p.quantity} pnl={p.pnl} account={p.account} showAccount={multiAccount} />)}
               </div>
             )}
@@ -297,7 +294,7 @@ function LegacyDashboard() {
             </div>
             {positionsLoading ? <CardSkeleton rows={3} /> : (
               <div style={{ maxHeight: 200, overflowY: "auto" }}>
-                {positions.closed.length === 0 ? <EmptyState icon="🔭" title="No closed positions" description="" />
+                {positions.closed.length === 0 ? <EmptyState icon="🔭" title={positions.known ? "No closed positions" : "Not known until Zerodha can be read"} description="" />
                   : positions.closed.map((p, i) => <PositionRow key={i} symbol={p.tradingsymbol} qty={p.day_buy_quantity} pnl={p.pnl} account={p.account} showAccount={multiAccount} />)}
               </div>
             )}

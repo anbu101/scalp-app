@@ -8,7 +8,7 @@
  * Texts from machines are plain text.
  */
 import { colors, spacing, alpha, pnlColor } from "../tokens";
-import { inr, num as px, hm, hms, small, mono, linkBtn } from "./fleetKit";
+import { inr, num as px, hm, hms, small, mono, linkBtn, quietNote } from "./fleetKit";   // ── UI_FLEET_20261225 ── quietNote
 
 /* The distance bar: green end = the left level (a target, or the entry), red end = the right one (the stop);
    the thick mark is the live figure, the thin one the entry (or ₹0). */
@@ -62,12 +62,13 @@ const entered = (v) => (v.entry_ts ? `${v.entry_day ? `${v.entry_day} ` : ""}${h
 /* (DEF-230) why the legs have no price: the portal's `note` (the machine's app version and what to update to) */
 const OLD_APP = "This machine's app does not send live prices, stops and targets yet: update it to the latest version";
 
-export default function StrategyDetail({ d, go, onClose, stacked = false }) {
+export default function StrategyDetail({ d, go, onClose, stacked = false, old = 0 }) {   // ── UI_FLEET_20261225 ── old: the time these figures are from
+  const pc = old ? () => colors.text.muted : pnlColor;   // (TD-358, finding 11) a quiet machine's figures are grey
   const open = d.open || [], closed = d.closed || [];
   const counts = [open.length ? `${open.length} leg${open.length === 1 ? "" : "s"} open` : "",
     closed.length ? `${closed.length} closed today` : ""].filter(Boolean).join(" · ") || "no legs today";
   const fig = (label, v) => (
-    <span style={{ fontSize: 12.5, color: colors.text.muted }}>{label} <b style={{ fontSize: 13.5, color: pnlColor(v) }}>{inr(v)}</b></span>);
+    <span style={{ fontSize: 12.5, color: colors.text.muted }}>{label} <b style={{ fontSize: 13.5, color: pc(v) }}>{inr(v)}</b></span>);
   const bars = open.some((v) => v.bar || v.trail);
   const w = d.whole;
   return (
@@ -85,6 +86,7 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
         </span>
       </div>
 
+      {old > 0 && <div data-testid="fleet-x-old" style={{ fontSize: 13, color: colors.warning, margin: "0 0 10px" }}>{quietNote(old)}</div>}   {/* ── UI_FLEET_20261225 ── */}
       {open.length > 0 && !d.prices && (   /* ── FLEET_STRAT_ONE_20261221 ── (DEF-230) above the legs, so "—" does not read as a stopped feed */
         <div data-testid="fleet-x-note" style={{ fontSize: 12.5, color: colors.warning, background: alpha(colors.warning, 8),
           border: `1px solid ${alpha(colors.warning, 28)}`, borderRadius: 8, padding: "7px 10px", margin: "0 0 10px" }}>
@@ -117,7 +119,7 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
                 <td style={td}>{entered(v)}</td>
                 <td style={td}>{px(v.entry)}</td>
                 <td style={td}><b>{px(v.ltp)}</b>{v.stale && <span style={{ ...dim, marginLeft: 6 }}>old</span>}</td>
-                <td style={{ ...td, color: pnlColor(v.pnl) }}><b>{v.pnl === null || v.pnl === undefined ? "—" : inr(v.pnl)}</b></td>
+                <td style={{ ...td, color: pc(v.pnl) }}><b>{v.pnl === null || v.pnl === undefined ? "—" : inr(v.pnl)}</b></td>
                 <td style={td}>{px(v.tp)}</td>
                 <td style={td}>{px(v.sl)}</td>
                 {bars && <td style={{ ...td, textAlign: "left", paddingLeft: 18, whiteSpace: "normal" }}>
@@ -137,7 +139,7 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
               <div style={{ ...pairs, marginTop: 2 }}>
                 {pair("Entered", entered(v))}{pair("Entry", px(v.entry))}
                 {pair("LTP", `${px(v.ltp)}${v.stale ? " (old)" : ""}`)}
-                {pair("P&L", v.pnl === null || v.pnl === undefined ? "—" : inr(v.pnl), pnlColor(v.pnl))}
+                {pair("P&L", v.pnl === null || v.pnl === undefined ? "—" : inr(v.pnl), pc(v.pnl))}
                 {v.tp !== null && v.tp !== undefined && pair("Target", px(v.tp))}
                 {v.sl !== null && v.sl !== undefined && pair("Stop", px(v.sl))}
               </div>
@@ -158,7 +160,7 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
               <div style={pairs}>
                 {pair("In → out", `${entered(v)} → ${v.exit_ts ? hm(v.exit_ts) : "—"}`)}
                 {pair("Price", `${px(v.entry)} → ${px(v.exit)}`)}{pair("Exit", v.reason || "—")}
-                {pair("P&L", v.pnl === null || v.pnl === undefined ? "—" : inr(v.pnl), pnlColor(v.pnl))}
+                {pair("P&L", v.pnl === null || v.pnl === undefined ? "—" : inr(v.pnl), pc(v.pnl))}
               </div>
             </div>
           )) : (
@@ -169,7 +171,7 @@ export default function StrategyDetail({ d, go, onClose, stacked = false }) {
                   <td style={tdc}>{entered(v)} → {v.exit_ts ? hm(v.exit_ts) : "—"}</td>
                   <td style={tdc}>{px(v.entry)} → {px(v.exit)}</td>
                   <td style={tdc}>{v.reason || "—"}</td>
-                  <td style={{ ...tdc, color: pnlColor(v.pnl) }}>{v.pnl === null || v.pnl === undefined ? "—" : inr(v.pnl)}</td>
+                  <td style={{ ...tdc, color: pc(v.pnl) }}>{v.pnl === null || v.pnl === undefined ? "—" : inr(v.pnl)}</td>
                 </tr>
               ))}
             </tbody></table>

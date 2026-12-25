@@ -8,12 +8,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getSetupStatus, setupKiteApp, setupKiteKeys, setupKitePaste, setupTelegram, setupTelegramSkip,
-  getSetupStrategies, setupStrategy, setupComplete, getZerodhaLoginUrl,
+  getSetupStrategies, setupStrategy, setupComplete, getZerodhaLoginUrl, guardError,
 } from "../api";
+import { useTradingSwitch } from "../hooks/useTradingSwitch";   // ── UI_SAY_IT_20261225 ── (TD-356)
 import { stepsFor, firstOpenStep, missingRequired, parseLoginAddress, checkLots, loginLine } from "../setup/setupLogic";
 import { stratName, stratSub } from "../strategies/displayNames";
 import { useLiveConfirm } from "../components/LiveConfirm";   // ── LIVE_CONFIRM_20261224 ── (TD-340)
 import { withLots } from "../components/liveConfirmRules";
+import { ModeTag } from "../components/kit/ui";   // ── UI_ONE_LOOK_20261225 ── (TD-360, finding 31)
 import { colors, spacing, typography } from "../tokens";
 
 const box = {
@@ -24,10 +26,11 @@ const input = {
   width: "100%", padding: "11px 12px", borderRadius: 8, border: `1px solid ${colors.border.medium}`,
   background: colors.bg.input, color: colors.text.primary, fontSize: 15, ...typography.mono,
 };
+const hint = { ...typography.bodyLarge, color: colors.text.primary };   // ── UI_FIT_20261225 ── (TD-357) an answer to type at Kite: it stood in a box, like a field to fill in here
 const btn = (kind = "primary") => ({
   padding: "12px 16px", borderRadius: 10, border: "none", fontSize: 15, fontWeight: 600, cursor: "pointer",
   background: kind === "primary" ? colors.primary : colors.bg.tertiary,
-  color: kind === "primary" ? "#fff" : colors.text.primary, width: "100%",
+  color: kind === "primary" ? colors.onPrimary : colors.text.primary, width: "100%",
 });
 const note = (kind) => ({
   marginTop: spacing.md, padding: "10px 12px", borderRadius: 10, fontSize: 14, lineHeight: 1.45,
@@ -90,11 +93,11 @@ function StepKiteApp({ status, onDone }) {
         Open developers.kite.trade ↗
       </button>
       <span style={label}>App name</span>
-      <div style={{ ...input, color: colors.text.muted }}>Any name, for example Scalp</div>
+      <div data-testid="setup-hint" style={hint}>Any name, for example <b>Scalp</b></div>
       <CopyRow name="Redirect URL" value={status.redirect_url} empty="Not available yet" />
       {status.redirect_note && <div style={note("warn")}>{status.redirect_note}</div>}
       <span style={label}>Postback URL</span>
-      <div style={{ ...input, color: colors.text.muted }}>Leave empty</div>
+      <div data-testid="setup-hint" style={hint}>Leave it empty</div>
       <CopyRow name="IP whitelist (app settings)" value={status.public_ip} empty="Could not find the IP" />
       <div style={note("warn")}>
         {status.is_vps
@@ -254,7 +257,6 @@ function StrategyRow({ row, isAdmin, cap, liveAllowed, onSaved }) {
       setRes(r); if (r.ok) { setConfirm(false); onSaved(); }
     } catch (e) { setRes({ ok: false, error: String(e.message || e) }); }
   };
-  const modeColor = mode === "LIVE" ? colors.danger : mode === "PAPER" ? colors.warning : colors.text.muted;
   return (
     <div style={box}>
       <div style={{ display: "flex", alignItems: "baseline", gap: spacing.sm }}>
@@ -262,16 +264,17 @@ function StrategyRow({ row, isAdmin, cap, liveAllowed, onSaved }) {
           <div style={{ ...typography.headingMedium, color: colors.text.primary }}>{stratName(row.id, isAdmin)}</div>
           <div style={{ ...typography.bodySmall, color: colors.text.muted }}>{stratSub(row.id, isAdmin)}</div>
         </div>
-        <span style={{ ...typography.label, color: modeColor }}>{row.mode}</span>
+        {row.mode === "OFF" ? <span style={{ ...typography.label, color: colors.text.muted }}>OFF</span> : <ModeTag mode={row.mode} />}   {/* ── UI_ONE_LOOK_20261225 ── */}
       </div>
-      <div style={{ display: "flex", gap: spacing.sm, marginTop: spacing.md }}>
-        <select aria-label={`${row.id} mode`} style={{ ...input, flex: 1 }} value={mode} onChange={(e) => { setMode(e.target.value); setRes(null); }}>
+      <div style={{ display: "flex", alignItems: "center", gap: spacing.sm, marginTop: spacing.md }}>
+        <select aria-label={`${stratName(row.id, isAdmin)} mode`} style={{ ...input, flex: 1 }} value={mode} onChange={(e) => { setMode(e.target.value); setRes(null); }}>
           <option value="OFF">OFF</option>
           <option value="PAPER">PAPER</option>
           <option value="LIVE" disabled={!liveAllowed}>LIVE{liveAllowed ? "" : " (not on your licence)"}</option>
         </select>
-        <input aria-label={`${row.id} lots`} style={{ ...input, width: 90, flex: "none" }} inputMode="numeric" placeholder="lots"
+        <input aria-label={`${stratName(row.id, isAdmin)} lots`} style={{ ...input, width: 90, flex: "none" }} inputMode="numeric" placeholder="lots"
           value={lots} onChange={(e) => { setLots(e.target.value); setRes(null); }} />
+        <span style={{ ...typography.bodyMedium, color: colors.text.muted }}>{lots === "1" ? "lot" : "lots"}</span>   {/* ── UI_FIT_20261225 ── the number stood there without a word */}
       </div>
       {mode === "LIVE" && row.mode !== "LIVE" && (
         <label style={{ display: "flex", gap: spacing.sm, alignItems: "flex-start", marginTop: spacing.md, ...typography.bodyMedium, color: colors.text.secondary }}>
@@ -324,24 +327,48 @@ function StepStrategies({ status, onFinish }) {
   );
 }
 
+// ── UI_SAY_IT_20261225 ── (TD-356) the Trading switch is off in a new install: without this line Setup ended with "You're all set" and no trade ever opened
+function TradingOffer({ on, setOn }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const turnOn = async () => {
+    setBusy(true); setErr("");
+    try { await setOn(true); } catch (e) { setErr(`Trading was not turned on. ${guardError(e)}`); }
+    setBusy(false);
+  };
+  if (on !== false) return null;
+  return (
+    <div data-testid="setup-trading" style={{ ...box, border: `1px solid ${colors.warning}` }}>
+      <div style={{ ...typography.headingMedium, color: colors.text.primary }}>Trading is still off</div>
+      <p style={{ ...typography.bodyMedium, color: colors.text.secondary, margin: `${spacing.xs}px 0 ${spacing.md}px` }}>
+        No live trade opens while it is off, and some strategies wait for it in PAPER too. PAPER never places real orders. You can pause trading at any time on Connections.
+      </p>
+      <button type="button" style={btn()} disabled={busy} onClick={turnOn}>{busy ? "Turning on…" : "Turn trading on"}</button>
+      {err && <div style={note("err")}>{err}</div>}
+    </div>
+  );
+}
+
 function Done({ status, onClose }) {
+  const { on, setOn } = useTradingSwitch();   // ── UI_SAY_IT_20261225 ──
   const s = status.steps || {};
   const [strats, setStrats] = useState(null);
   useEffect(() => { getSetupStrategies().then(setStrats).catch(() => setStrats(null)); }, []);
-  const on = (strats?.strategies || []).filter((r) => r.mode !== "OFF");
-  const by = (m) => on.filter((r) => r.mode === m).length;
-  const stratLine = strats ? (on.length === 0 ? "None switched on yet: turn them on in Settings"
+  const active = (strats?.strategies || []).filter((r) => r.mode !== "OFF");
+  const by = (m) => active.filter((r) => r.mode === m).length;
+  const stratLine = strats ? (active.length === 0 ? "None switched on yet: turn them on in Settings"
     : [by("PAPER") && `${by("PAPER")} in PAPER`, by("LIVE") && `${by("LIVE")} in LIVE`].filter(Boolean).join(", ")) : "";
   const rows = [
     ["Kite app", "Redirect URL and IP set", s.kite_app],
     ["Kite connected", status.kite?.api_key_hint || "", s.kite_keys],
     ["Logged in", loginLine(status.kite) || "Log in again each morning", s.kite_login],
     ...(status.is_admin ? [["Telegram", status.telegram?.configured ? status.telegram.chat_title : "Skipped: set it up later on Connections", s.telegram]] : []),
-    ...(strats ? [["Strategies", stratLine, on.length > 0]] : []),
+    ...(strats ? [["Strategies", stratLine, active.length > 0]] : []),
+    ...(on ? [["Trading", "On", true]] : []),
   ];
   return (
     <>
-      <h2 style={{ ...typography.displaySmall, color: colors.text.primary, margin: `${spacing.md}px 0` }}>You're all set ✓</h2>
+      <h2 style={{ ...typography.displaySmall, color: colors.text.primary, margin: `${spacing.md}px 0` }}>{on === false ? "One switch left" : "You're all set ✓"}</h2>
       {rows.map(([t, sub, ok]) => (
         <div key={t} style={{ ...box, display: "flex", gap: spacing.md, alignItems: "center" }}>
           <span style={{ color: ok ? colors.success : colors.text.muted, fontSize: 20 }}>{ok ? "✓" : "–"}</span>
@@ -349,8 +376,9 @@ function Done({ status, onClose }) {
             <div style={{ ...typography.bodySmall, color: colors.text.muted }}>{sub}</div></div>
         </div>
       ))}
+      <TradingOffer on={on} setOn={setOn} />
       <p style={para}>Every morning: open the app and tap <b>Log in to Kite</b>.{status.is_vps ? " Your server does the rest, also when your phone is off." : ""}</p>
-      <div style={{ marginTop: spacing.xl }}><button type="button" style={btn()} onClick={onClose}>Go to Dashboard</button></div>
+      <div style={{ marginTop: spacing.xl }}><button type="button" style={btn(on === false ? "secondary" : undefined)} onClick={onClose}>Go to Dashboard</button></div>
     </>
   );
 }
@@ -385,7 +413,7 @@ export default function Setup({ onLeave, onFinished }) {
   return (
     <div style={{ maxWidth: 520, margin: "0 auto", padding: `${spacing.lg}px ${spacing.lg}px 120px` }} data-testid="setup-screen">
       <style>{`[data-testid="setup-screen"] button:disabled { opacity: .45; cursor: default; }`}</style>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: spacing.sm }}>   {/* ── UI_FIT_20261225 ── "Setup" stood on the right, under the phone's bell */}
         <span style={{ ...typography.headingLarge, color: colors.text.primary }}>Scalp Terminal</span>
         <span style={{ ...typography.bodyMedium, color: colors.text.muted }}>{done ? "Setup complete" : "Setup"}</span>
       </div>

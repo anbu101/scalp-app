@@ -29,6 +29,7 @@ from app.event_bus.audit_logger import write_audit_log
 from app.config.strategy_loader import load_strategy_config
 from app.utils.selection_persistence import load_selection
 from app.db.scalp_v3_repo import get_open_v3_trade
+from app.api.standard_view import for_licence   # ── UI_SAY_IT_20261225 ── (TD-356) rules stay out for a standard licence
 
 router = APIRouter(tags=["scalp-v3"])
 
@@ -36,6 +37,7 @@ STRATEGY_ID = "SCALP_V3"
 
 
 @router.get("/api/scalp_v3/state")
+@for_licence
 def get_scalp_v3_state():
     try:
         cfg  = load_strategy_config(STRATEGY_ID)

@@ -28,6 +28,7 @@ from fastapi import APIRouter
 from app.db.sqlite import get_conn
 from app.db.trades_repo import get_open_trades_for_strategy
 from app.event_bus.audit_logger import write_audit_log
+from app.api.standard_view import for_licence   # ── UI_SAY_IT_20261225 ── (TD-356) rules stay out for a standard licence
 
 router = APIRouter(tags=["ha-v1"])
 
@@ -79,10 +80,13 @@ def _closed_today_rows() -> list:
 
 
 @router.get("/api/ha/state")
+@for_licence
 def get_ha_state():
     """Open LIVE trades + today's closed LIVE trades for HA_V1. NEVER throws."""
     try:
         open_rows = get_open_trades_for_strategy(STRATEGY_ID)
+        # ── UI_ONE_LOOK_20261225 ── (TD-360) for everybody: is there an order at the broker (its number stays with the admin)
+        open_rows = [dict(r, guarded=bool(r.get("sl_order_id"))) for r in open_rows]
     except Exception as e:
         write_audit_log(f"[HA][STATE_ROUTE][OPEN_ERR] {e}")
         open_rows = []
