@@ -11,9 +11,11 @@ const strict = (o, name) => new Proxy(o, {   // a misspelt method or property mu
 
 function stack(kind) {
   const n = { kind, children: [], vertical: kind === "widget", url: null, size: null, backgroundColor: null, refreshAfterDate: null,
+    addAccessoryWidgetBackground: false,                                               // ── FLEET_LOCK_20261225 ──
     padding: null, centered: false, async presentSmall() { n.presented = "small"; },   // ── FLEET_CAR_20261223 ──
     addText(text) { if (typeof text !== "string") throw new Error("addText needs a string, got " + typeof text);
-      const t = strict({ kind: "text", text, font: null, textColor: null, lineLimit: 0, minimumScaleFactor: 1 }, "WidgetText"); n.children.push(t); return t; },
+      const t = strict({ kind: "text", text, font: null, textColor: null, lineLimit: 0, minimumScaleFactor: 1,
+        middle: false, centerAlignText() { t.middle = true; } }, "WidgetText"); n.children.push(t); return t; },
     addStack() { const s = stack("stack"); n.children.push(s); return s; },
     addSpacer(length = null) { n.children.push({ kind: "spacer", length }); },
     addImage(image) { const i = strict({ kind: "image", image, imageSize: null }, "WidgetImage"); n.children.push(i); return i; },

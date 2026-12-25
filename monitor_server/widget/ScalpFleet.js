@@ -6,6 +6,7 @@
 // First run: open it in Scriptable and paste a "phone widget" key (Fleet Monitor -> a machine -> Support -> Actions).
 // The key stays in the iPhone's Keychain, never in this file.
 // Saved as "Scalp Fleet Car" the same script draws the car version, for CarPlay's widget page.  -- FLEET_CAR_20261223 -- (TD-331)
+// On the Lock Screen (rectangular, inline or circular size) it draws a small version in one colour.  -- FLEET_LOCK_20261225 -- (TD-351)
 // Saved as "Scalp Fleet Map" it puts the fleet on a card beside Google Maps, on CarPlay's Dashboard.  -- FLEET_MAP_CARD_20261224 -- (TD-332)
 const PORTAL = "https://139-59-8-202.sslip.io";
 const KEY = "scalp_fleet_key";
@@ -198,14 +199,45 @@ function car(w, v) {
   if (foot) put(w, foot, Font.semiboldSystemFont(big(foot, 15)), v.warn || !v.allOnline ? C.warn : C.muted);
 }
 
+// ---- the Lock Screen: three small sizes that iOS draws in one colour. So the plus or minus sign carries the direction, and nothing
+// is said by green, red or amber alone.  -- FLEET_LOCK_20261225 -- (TD-351)
+const tiny = n => {
+  const a = Math.abs(round(n));
+  if (a < 1000) return rupees(n).replace("\u20B9", "");
+  return (n > 0 ? "+" : "\u2212") + (a < 100000 ? (a / 1000).toFixed(1) + "K" : (a / 100000).toFixed(2) + "L");
+};
+function lock(w, v, family) {
+  const at = v.d ? istTime(v.d.now) : "", calls = v.d ? v.d.attention_count : 0;
+  const hero = v.d ? short(v.d.totals.mtm) : v.hero;
+  if (family === "accessoryInline") {                       // one line beside the date
+    w.setPadding(0, 0, 0, 0);
+    put(w, v.d ? "Fleet " + hero + " \u00B7 " + (v.offline ? "old, " : "") + at : "Fleet: " + v.hero, Font.semiboldSystemFont(14), C.text);
+  } else if (family === "accessoryCircular") {              // the small round one
+    w.setPadding(4, 4, 4, 4); w.addAccessoryWidgetBackground = true;
+    put(w, v.d ? tiny(v.d.totals.mtm) : "Fleet", Font.boldRoundedSystemFont(15), C.text).centerAlignText();
+    put(w, v.d ? (v.offline ? "old" : at) : v.setup ? "no key" : "none", Font.semiboldSystemFont(10), C.text).centerAlignText();
+  } else {                                                  // rectangular: the one to use
+    w.setPadding(0, 0, 0, 0);
+    const h = line(w);
+    put(h, "Fleet MTM", Font.semiboldSystemFont(12), C.muted);
+    h.addSpacer();
+    if (v.d && !v.offline) put(h, at, Font.semiboldSystemFont(12), C.text);
+    put(w, hero, Font.boldRoundedSystemFont(v.d ? 24 : 17), C.text);
+    const foot = !v.d ? v.line : v.offline ? "Old, from " + at : calls ? v.foot : v.line + " \u00B7 " + v.online;
+    put(w, foot, Font.semiboldSystemFont(12), C.text, v.d ? 1 : 2);
+  }
+}
+
 function draw(v, family, now) {
   const w = new ListWidget();
-  w.backgroundColor = colour(C.bg);
-  if (CAR) w.setPadding(10, 10, 10, 10); else w.setPadding(14, 16, 14, 16);
+  const locked = /^accessory/.test(family);                 // -- FLEET_LOCK_20261225 --
+  if (!locked) w.backgroundColor = colour(C.bg);
+  if (locked) lock(w, v, family); else if (CAR) w.setPadding(10, 10, 10, 10); else w.setPadding(14, 16, 14, 16);
   w.url = v.setup ? URLScheme.forRunningScript() : PORTAL + "/";
   const hm = istTime(now), day = new Date((now + 19800) * 1000).getUTCDay();
   const open = day > 0 && day < 6 && hm >= "09:00" && hm < "15:50";
   w.refreshAfterDate = new Date((now + (open ? 5 : 30) * 60) * 1000);
+  if (locked) return w;
   if (CAR) car(w, v);
   else if (!v.d || family === "small") summary(w, v);
   else if (family === "medium") {
