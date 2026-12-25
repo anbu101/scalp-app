@@ -1195,6 +1195,128 @@ def stock_backfill_cancel():
 # ── STOCK_BACKFILL_UI END ──
 
 
+# ── BNF_BACKFILL_20261225 BEGIN ── BANKNIFTY spot 1m + expired options (front
+# monthly, and front weekly up to Nov 2024) → corpus/BANKNIFTY.db, from Dhan
+# with the index id 25 (TD-354). Same job contract as the stock backfill.
+# DATA-ONLY. A second run skips the pieces that are already stored.
+class BankNiftyBackfillRequest(BaseModel):
+    date_from: str
+    date_to: str
+    atm_window: int = 10
+    do_spot: bool = True
+    do_monthly: bool = True
+    do_weekly: bool = True
+
+
+_BNF_BF = {"running": False, "progress": None, "result": None, "error": None,
+           "started_at": None, "cancel": False}
+
+
+def _bnf_bf_db():
+    from app.utils.app_paths import APP_HOME
+    return APP_HOME / "backtest" / "corpus" / "BANKNIFTY.db"
+
+
+def _bnf_bf_dates(date_from: str, date_to: str):
+    try:
+        df = datetime.strptime(date_from, "%Y-%m-%d").date()
+        dt = datetime.strptime(date_to, "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Dates must be YYYY-MM-DD")
+    if dt < df:
+        raise HTTPException(400, "The To date is before the From date")
+    return df, dt
+
+
+@router.get("/banknifty-backfill/plan")
+def banknifty_backfill_plan(date_from: str, date_to: str, do_spot: bool = True,
+                            do_monthly: bool = True, do_weekly: bool = True,
+                            atm_window: int = 10):
+    """Requests and disk a fresh run of this range needs, and the free disk."""
+    from app.backtest.dhan.banknifty_backfill import plan, free_gb, MIN_FREE_GB
+    df, dt = _bnf_bf_dates(date_from, date_to)
+    p = plan(df, dt, do_spot=do_spot, do_monthly=do_monthly, do_weekly=do_weekly,
+             atm_window=atm_window)
+    free = round(free_gb(str(_bnf_bf_db())), 1)
+    return {**p, "free_gb": free, "min_free_gb": MIN_FREE_GB,
+            "enough": free - p["est_gb"] >= MIN_FREE_GB}
+
+
+@router.post("/banknifty-backfill/start")
+def banknifty_backfill_start(req: BankNiftyBackfillRequest):
+    creds = _load_dhan_creds()
+    if not creds:
+        raise HTTPException(400, "Dhan credentials not set — add them in Connections")
+    df, dt = _bnf_bf_dates(req.date_from, req.date_to)
+    if not (req.do_spot or req.do_monthly or req.do_weekly):
+        raise HTTPException(400, "Nothing to do — tick spot, monthly or weekly")
+    from app.backtest.dhan.banknifty_backfill import free_gb, MIN_FREE_GB
+    db = _bnf_bf_db()
+    if free_gb(str(db)) < MIN_FREE_GB:
+        raise HTTPException(400, f"Only {free_gb(str(db)):.1f} GB is free on the disk; "
+                                 f"this needs at least {MIN_FREE_GB} GB free to start")
+    with _JOBS.lock:
+        if _BNF_BF["running"]:
+            raise HTTPException(409, "A BANKNIFTY backfill is already running")
+        _BNF_BF.update(running=True, progress=None, result=None, error=None,
+                       started_at=time.time(), cancel=False)
+
+    def _worker():
+        try:
+            from app.backtest.dhan.banknifty_backfill import run_banknifty_backfill
+
+            def _cb(p):
+                if p.get("phase") != (_BNF_BF.get("progress") or {}).get("phase"):
+                    _BNF_BF["started_at"] = time.time()      # time left is per phase
+                _BNF_BF["progress"] = p
+                if _BNF_BF.get("cancel"):
+                    raise _JobCancelled("banknifty backfill cancelled by user")
+
+            report = run_banknifty_backfill(
+                db_path=str(db), client_id=creds["client_id"],
+                access_token=creds["access_token"], date_from=df, date_to=dt,
+                do_spot=req.do_spot, do_monthly=req.do_monthly,
+                do_weekly=req.do_weekly, atm_window=int(req.atm_window),
+                progress_cb=_cb, cancel_cb=lambda: _BNF_BF.get("cancel", False))
+            if report.get("cancelled"):
+                raise _JobCancelled("cancelled")
+            _BNF_BF["result"] = report
+        except _JobCancelled:
+            write_audit_log("[BACKTEST_API][BNF_BACKFILL] cancelled")
+            _BNF_BF["error"] = "cancelled"
+        except Exception as e:
+            import traceback
+            write_audit_log(f"[BACKTEST_API][BNF_BACKFILL] error: {e!r}\n"
+                            f"{traceback.format_exc()}")
+            _BNF_BF["error"] = str(e)
+        finally:
+            _BNF_BF["running"] = False
+            _BNF_BF["cancel"] = False
+
+    threading.Thread(target=_worker, daemon=True, name="banknifty-backfill").start()
+    return {"status": "started"}
+
+
+@router.get("/banknifty-backfill/status")
+def banknifty_backfill_status():
+    j = _BNF_BF
+    prog = j.get("progress") or {}
+    elapsed, eta, pct = _eta(prog, j.get("started_at"), "done", "planned")
+    return {"running": j["running"], "progress": prog,
+            "pct": round(pct, 1) if prog.get("planned") else None,
+            "eta_s": round(eta) if (eta is not None and j["running"]) else None,
+            "result": j.get("result"), "error": j.get("error")}
+
+
+@router.post("/banknifty-backfill/cancel")
+def banknifty_backfill_cancel():
+    if not _BNF_BF["running"]:
+        return {"status": "not_running"}
+    _BNF_BF["cancel"] = True
+    return {"status": "cancelling"}
+# ── BNF_BACKFILL_20261225 END ──
+
+
 @router.post("/dhan/backfill/cancel")
 def dhan_backfill_cancel():
     if not _JOBS.dhan["running"]:

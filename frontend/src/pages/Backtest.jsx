@@ -28,6 +28,7 @@ import Portfolio from "./backtest/Portfolio";   // ── PORTFOLIO_VIEW ──
 import TradeReplay from "../components/replay/TradeReplay";   // ── TRADE_REPLAY_20260928 ──
 import RecorderPanel from "./backtest/RecorderPanel";   // ── CHECKS_LAYOUT_20261029 ──
 import ParityPanel from "./backtest/ParityPanel";   // ── PARITY_V1_20261030 ──
+import BankNiftyBackfillCard from "./backtest/BankNiftyBackfillCard";   // ── BNF_BACKFILL_20261225 ──
 import { fmtIcSl } from "./backtest/paramFormat";
 import { tsgBankLotFromSaved, tsgBankText, tsgBankFieldLabel } from "./backtest/tsgBankPerLot";   // ── TSG2_BANK_PER_LOT_20261219 ──
 import { FibForm, FibPoints, loadFibForm, saveFibForm } from "./backtest/FibBacktest";   // ── FIB_V1_20261224 ──
@@ -3367,6 +3368,10 @@ export default function Backtest() {
             </div>
           )}
         </Card>
+
+        {/* ── BNF_BACKFILL_20261225 ── BANKNIFTY spot + expired options → corpus/BANKNIFTY.db ── */}
+        <BankNiftyBackfillCard Card={Card} Field={Field} ProgressBar={ProgressBar} btn={btn} inputStyle={inputStyle} apiCall={apiCall}
+          credsSet={!!dhanStatus?.creds_set} busy={dhanRunning || spotRunning || stockRunning} onDone={loadInventory} />
         </>
         /* ── BACKFILL_PAGE END ── */
       ) : pageView === "parity" ? (
