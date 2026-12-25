@@ -58,7 +58,7 @@ _k("no_prices_day", "warning", "{N}: no trade today", "Prices could not be read 
 _k("no_link", "error", "{N}: trade skipped", "There was no connection to Zerodha, so no order was sent.", CONN)
 _k("too_late", "warning", "{N}: trade skipped", "The app was not ready in time. No order was sent.")
 _k("guard", None, "{N}: trade skipped", "Zerodha already has a position{in_sym}, or the app could not check it. No order was sent.")
-_k("double", "warning", "{N}: trade skipped", "There is already an open position, so no second order was sent.")
+_k("double", "warning", "{N}: trade skipped", "An earlier trade is still open in the app, so no second order was sent.")
 _k("killed_wait", "info", "{N}: waits after KILL", "It does not take this trade. It starts again on its own.")
 _k("no_new", "warning", "{N}: trade skipped", "New trades are stopped for today.")
 _k("retry", "warning", "{N}: trying again", "Prices or the connection were not ready. The app tries again.")
@@ -73,25 +73,28 @@ _k("order_restart", "error", "{N}: restarted during an order", "The order was no
 _k("untracked", "error", "{N}: check your position in Kite", "{sym} may be open and the app does not watch it. Close it in Kite if you do not want it.")
 _k("untracked_more", "error", "{N}: check your positions in Kite", "Some positions may be open and the app does not watch them. Close them in Kite if you do not want them.")
 _k("unsure", "error", "{N}: check your orders in Kite", "An order{for_sym} is not confirmed. Look at Orders and Positions in Kite.")
-_k("mismatch", "error", "{N}: check your position in Kite", "Zerodha does not show {sym} the way the app does. Look at Positions in Kite.")
+_k("mismatch", "error", "{N}: check your position in Kite", "The app cannot match its trade in {sym} with Zerodha. Compare it with Positions in Kite.")
 _k("recon_stop", "error", "{N} has stopped", "Its open trade in the app is not what Zerodha shows, so it does not trade. Look at Positions in Kite.")
 _k("partial", "error", "{N}: only part of the order filled", "{sym} has no stop order at Zerodha. Close it in Kite or set a stop there.",
    std=(None, "{sym} is not protected at Zerodha. Close it in Kite."))
-_k("more_groups", "error", "{N}: check your positions in Kite", "The app found more than one open trade and watches one of them. Close the others in Kite.")
+_k("more_groups", "error", "{N}: check your positions in Kite", "The app found more than one open trade and watches one of them. Close the others in Kite, and delete their GTT orders there if they have any.")
 _k("row_unsaved", "error", "{N}: check your position in Kite", "{sym} is open at Zerodha, but the app could not save it. Keep the app running today and check the position in Kite.")
-_k("sell_yourself", "error", "{N}: close a position in Kite", "The app cannot sell {sym} right now. Sell it in Kite.")
-_k("close_yourself", "error", "{N}: close a position in Kite", "The close of {sym} is not confirmed. If it is still open in Kite, close it there and then delete its GTT order.")
-_k("extra_pos", "error", "{N}: check your position in Kite", "{sym} was closed, but its waiting order (GTT) was triggered as well. If Kite shows a new position in it, close it there.")
+_k("sell_yourself", "error", "{N}: close a position in Kite", "The app does not sell {sym} right now. Sell it in Kite, and delete its GTT order there if it has one. If Zerodha is signed out, log in.")
+_k("close_yourself", "error", "{N}: close a position in Kite", "The close of {sym} is not confirmed. If it is still open in Kite and no order for it waits there, close it and then delete its GTT order if it has one.")
+# ── ANGEL_ONE_TRY_20261226 ── Scenic or Scribe on Account 2
+_k("angel_unsure", "error", "{N}: check your position at Angel One", "The sale of {sym} is not confirmed. The app sends no second one and counts the trade as closed. Look at Orders and Positions at Angel One. Cancel a sale that still waits, close the position there if it is still open, and delete its GTT order if it has one.")
+_k("extra_pos", "error", "{N}: check your position in Kite", "There was more than one closing order for {sym}. Cancel in Kite what still waits. If Kite shows a new position in it, close that there.")
 _k("old_row", None, "{N}: an old trade has no result", "The app had lost track of a trade of an earlier day. If it is still open in Kite, close it there.")
 _k("eod_dead", "error", "{N}: close your positions in Kite", "They are still open and the strategy is not running. Close them now.")
 
 # ── the stops at Zerodha ──
 _k("no_stop", "error", "{N}: stop not at Zerodha", "{sym} has no stop order at Zerodha. The app closes it by its own rules while it runs, so keep it running.",
    std=("{N}: keep the app running", "{sym} is not protected at Zerodha right now. The app closes it by its own rules while it runs."))
-_k("stop_back", "info", "{N}: stop is in place again", "{sym} has its stop order at Zerodha.",
-   std=("{N}: protection is in place again", "{sym} is protected at Zerodha again."))
-_k("old_stop", "error", "{N}: delete a stop order in Kite", "The stop order (GTT) for {sym} could not be removed. Delete it in Kite, otherwise it can open a new position.",
-   std=("{N}: delete a GTT order in Kite", "A waiting order (GTT) for {sym} could not be removed. Delete it in Kite, otherwise it can open a new position."))
+_k("stop_back", "info", "{N}: GTT order is in place again", "The waiting order (GTT) for {sym} is at Zerodha again.")      # a stop, or only a target
+_k("old_stop", "error", "{N}: delete a GTT order in Kite", "The stop or target order (GTT) for {sym} could not be removed. If Kite still shows it, delete it there, otherwise it can open a new position.",
+   std=(None, "A waiting order (GTT) for {sym} could not be removed. If Kite still shows it, delete it there, otherwise it can open a new position."))
+_k("two_stops", "error", "{N}: one GTT order too many", "There are two stop orders (GTT) for {sym}, and the app could not remove one. If both are active in Kite, delete the older one. If the position is gone, delete both.",
+   std=(None, "There are two waiting orders (GTT) for {sym}, and the app could not remove one. If both are active in Kite, delete the older one. If the position is gone, delete both."))
 _k("old_stop_gone", "warning", "{N}: old stop order removed", "It was still active after the position was closed. Look in Kite that nothing new is open.",
    std=("{N}: old GTT order removed", None))
 _k("open_order", "error", "{N}: cancel an order in Kite", "An order for {sym} is still open although the position is closed. Cancel it in Kite (Orders, Open), otherwise it can open a new position.")
@@ -104,18 +107,22 @@ _k("stop_fired_open", "error", "{N}: close not confirmed", "The stop of {sym} wa
    std=(None, "The close of {sym} is not confirmed. Look at Orders and Positions in Kite."))
 _k("stop_cancel", "error", "{N}: cancel an order in Kite", "The stop of {sym} was triggered but did not fill, and its order could not be cancelled. Cancel it in Kite (Orders, Open). The app then closes the position.",
    std=(None, "An open order for {sym} could not be cancelled. Cancel it in Kite (Orders, Open). The app then closes the position."))
+_k("entry_open", "error", "{N}: cancel an order in Kite", "The app wants to close {sym}, but its buy order still waits and could not be cancelled. Cancel it in Kite (Orders, Open). The app tries again.")
 _k("stop_chasing", "warning", "{N}: stop is being filled", "The stop of {sym} was triggered. The app is closing it at the current price.",
    std=("{N}: closing now", "The app is closing {sym} at the current price."))
 
 # ── closing ──
 _k("closed_there", "warning", "{N}: already closed at Zerodha", "{sym} was already closed there. The app sent no second order.")
+_k("part_there", "warning", "{N}: partly closed at Zerodha", "A part of {sym} was already closed there. The app closes only the rest.")
 _k("fired_there", "warning", "{N}: closing at Zerodha", "The waiting order (GTT) for {sym} was triggered first, so the app sent no second order. It takes the result from Zerodha.")
 _k("odd_price", "warning", "{N}: check a result in Kite", "{sym} is closed, but its price looks wrong. Compare it with Orders in Kite.")
 _k("stuck", "error", "{N}: close not confirmed", "{sym} may still be open. The app tries again. Check Orders and Positions in Kite.")
 _k("closing_slow", "error", "{N}: closing takes longer", "Zerodha could not be read. The app tries again and then closes {sym}.")
-_k("stuck_halt", "error", "{N}: close failed", "The app has stopped trying. Close {sym} in Kite.")
-_k("close_book", "error", "{N}: result not saved", "The app could not save the result of {sym}. Look at Trades, and in Kite that the position is closed.")
+_k("stuck_halt", "error", "{N}: close failed", "The app has stopped trying. Close {sym} in Kite, and delete its GTT order there if it has one.")
+_k("over", "error", "{N}: a position may still be open", "The close of {sym} was not confirmed before trading ended, and the app sends no more orders today. Look in Kite. If it is still open on the next trading day, close it there and delete its GTT order if it has one.")
+_k("close_book", "error", "{N}: result not saved", "The app could not save the result of {sym}. Look in Kite that the position is closed.")
 _k("booked_wrong", "error", "{N}: a result is booked wrongly", "The app had already saved another price for this trade. Compare it with Kite.")
+_k("inexact", "warning", "{N}: take the result from Kite", "The app watches {sym}, but its result in the app will not be exact. Use the one in Kite.")
 _k("closed_now", "info", "{N}: now closed", "The close of {sym} is confirmed.")
 _k("went_on", "info", "{N}: goes on after the restart", "The open trade is watched again.")
 # the code counts the closes it started, not the ones Zerodha confirmed: these three only say that the closing has run
@@ -164,8 +171,8 @@ _k("carry_save", "error", "{N}: do not close the app tonight", "The open positio
 _k("sess_lost", "error", "{N}: check your position in Kite", "The app could not read today's open trade after the restart. If a position is open, close it in Kite.")
 _k("budget", "error", "{N}: today's trades could not be read", "After the restart its earlier trades of today could not be read, so its daily limits start again.",
    std=(None, "After the restart its earlier trades of today could not be read. Look at its positions in Kite."))
-_k("expired", "warning", "{N}: position expired while the app was off", "The result was worked out from the settlement price. No order was sent.")
-_k("expired_no", "error", "{N}: position expired while the app was off", "The settlement price was missing, so there is no result. Look in Kite.")
+_k("expired", "warning", "{N}: a position has expired", "The result was worked out from the settlement price. No order was sent.")
+_k("expired_no", "error", "{N}: a position has expired", "The app has no result for it. Look in Kite.")
 
 # ── prices, the strategy itself ──
 _k("feed_down", None, "{N}: no prices", "It gets no prices, so it makes no decisions. It tries again on its own.")
@@ -305,7 +312,7 @@ MIXED = {
     "IC_UNWOUND": "undone", "TSG_ENTRY_UNWIND": "undone_look", "TSG_ENTRY_RECOVERED": "went_on",
     "TSG_PARTIAL_STUCK": "untracked", "VET_LIVE_ORDER": "unsure", "ROW_FAIL": "paper_unsaved", "RECONCILE_NEEDED": "other",
     "IC_ORPHAN_GTT": "old_stop", "TMA_ORPHAN_GTT": "old_stop", "IC_EXIT_STUCK": "stuck", "SELL_FAIL": "untracked",
-    "EOD_SQUAREOFF": "eod", "EOD_BACKSTOP": "eod_late", "EOD_WATCHDOG": "paper_late", "IC_KILL": "kill_left", "KILL_SWITCH": "kill_left",
+    "EOD_SQUAREOFF": "eod", "EOD_BACKSTOP": "eod_late", "EOD_WATCHDOG": "paper_late", "IC_KILL": "kill_left", "TMA_CLOSED_IN_KITE": "closed_there", "KILL_SWITCH": "kill_left",
     "RISK_DAY_BLOCK": "loss_day", "IC_MODE_DEGRADED": "cfg", "VET_MODE": "mode_now", "EXEC_CONTRACT": "cannot",
     "TMA_NO_EXECUTOR": "cannot", "EXPIRED_SETTLE": "expired", "RESUME_FAIL": "sess_lost", "TSG_EVENT": "note",
     "STILL_WORKING": "working", "STILL_WORKING_OK": "working_ok",
@@ -315,6 +322,33 @@ MIXED = {
 _TEST = re.compile(r"^TEST[: ]|TEST CRITICAL ALERT|\(test send\)|\(simulated\)")
 TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     (r"Parity ·|Backtest trust", "report"),
+    # ── CLOSE_WORDS_20261225 (with HA_RESTART_20261225) ── (DEF-267, 295, 296, 300, 302) a LIVE trade that is being closed or watched again. First, because
+    # these texts quote what the broker answered, and that can hold any word of the lines below.
+    # Scenic and Scribe (scalp_common/live_exit.py)
+    (r"could not be confirmed at Angel One \(", "angel_unsure"),      # ── ANGEL_ONE_TRY_20261226 ──
+    (r"could not be sold yet \(", "stuck"), (r"sales in a row did not go through", "stuck_halt"), (r"neither filled nor cancelled at Kite", "unsure"),
+    (r"is not closed yet: .*sends no sale until it knows", "stuck"), (r"is still not closed in the app: ", "close_yourself"),
+    (r"Kite (still )?does not show its ", "mismatch"), (r"not sold yet: Kite cannot be reached", "closing_slow"), (r"STILL OPEN and Kite cannot be reached", "sell_yourself"),
+    (r"is still open: (KILL is closing it|its entry order is)", "stuck"), (r"the trade book could not be written", "close_book"),
+    (r"closing its open trade has stopped because of a fault", "close_yourself"),
+    (r"sends no more orders for it today|the market has closed, and the exit of|Trading in it has ended for today", "over"),
+    # Bobbin and Baobab (bb_options/gtt_monitor.py)
+    (r"there are two stop orders \(GTT\)", "two_stops"), (r"both stop orders \(GTT\)|target order \S+ has fired too", "extra_pos"),
+    (r"no stop order protects this position", "no_stop"), (r"the stop order of this trade has fired, but", "stop_fired_open"),
+    (r"the app cannot tell whether the position|no longer in Kite's positions|Kite shows only \S+ of the", "mismatch"), (r"could not sell the second half", "stuck"),
+    # Harbor (ha_options/ha_trade_manager.py)
+    (r"Harbor did not buy\. An older", "double"), (r"but its buy order .* still working and could not be cancelled", "entry_open"),
+    (r"but the app has no broker session|so it will not close it today", "sell_yourself"),
+    (r"^Harbor wants .*(positions|orders) cannot be read", "closing_slow"), (r"may have sent that sell already|cannot read what became of it", "unsure"),
+    (r"no sell order explains it|does not show its lots", "mismatch"), (r"^Harbor was asked to close .*tries again", "stuck"),
+    (r"but its target order .* could not be cancelled|could not read the target orders", "old_stop"), (r"target order .* could not be placed", "no_stop"),
+    (r"HA_V1 .* exit .*(FAILED|failed) \d+x and is (now )?HALTED", "stuck_halt"),        # it quotes the broker's last answer too
+    (r"has placed it again at", "stop_back"), (r"watches its open trade in .* again after the restart", "went_on"), (r"has two open \S+ trades in the app", "more_groups"),
+    (r"^Harbor's trade .*booked it at that settlement", "expired"), (r"but the contract has expired", "expired_no"),
+    (r"^Harbor's buy of .* bought\. The app watches|its fill was never read", "inexact"), (r"^Harbor's buy order .* is not confirmed filled", "fill_late"),
+    # Timberwolf
+    (r"The app closes only the other \d+", "part_there"),
+    # ── CLOSE_WORDS_20261225 END ──
     # Zerodha, the computers, the account
     (r"overnight GTT", "login_stops"), (r"Kite session LOST", "signed_out"), (r"STILL NOT LOGGED IN", "login_late"), (r"[Nn]ot logged in yet", "login_first"),
     (r"Kite session ready|Kite logged in at", "signed_in"), (r"TRADING IS DISABLED", "paused"),

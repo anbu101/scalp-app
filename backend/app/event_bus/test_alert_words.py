@@ -4,7 +4,7 @@
 # standard licence reads a plain sentence with the strategy's code name, and nothing else is in the answer: no strategy id,
 # no reason code, no order number, no raw text, no rule of a strategy. The alerts themselves (log, Telegram, Fleet Monitor)
 # are not touched. The first part reads the source: every alert the app can raise must have words.
-#   python3 scripts/run_suites.py backend/app/event_bus/test_alert_words.py        TC-UIAL-0060 … 0085
+#   python3 scripts/run_suites.py backend/app/event_bus/test_alert_words.py        TC-UIAL-0060 … 0091, 0147 … 0153
 import ast
 import asyncio
 import json
@@ -154,6 +154,8 @@ for path in sorted(APP.rglob("*.py")):
                 continue
             texts = src.texts(args[i + 1], f) if len(args) > i + 1 else [""]
             found += [(*where, code, t) for code in codes[i] for t in texts]
+        elif name == "_say" and len(c.args) == 3 and path.parent.name == "bb_options":   # (half, kind, text): _page puts the name before it
+            found += [(*where, "CRITICAL", "Bobbin: " + t) for t in src.texts(c.args[2], f)]
         elif name == "_page" and path.name == "broker_truth.py":         # its helper is given by the strategies: these two codes
             found += [(*where, code, t) for t in src.texts(c.args[0], f) for code in ("IC_ORPHAN_GTT", "TMA_ORPHAN_GTT", "CRITICAL")]
 
@@ -189,13 +191,55 @@ BY_HAND = [
     ("STILL_WORKING", "Velvet cannot see prices since 10:42. Its stop loss cannot act until they are back. Check Kite.", "no_view"),
     ("DISK_LOW", "Storage running low: 1.7 GB free on the app data volume (under 2 GB). No impact yet.", "disk"),
 ]
+
+
+# ── CLOSE_WORDS_20261225 (with HA_RESTART_20261225) ── Scenic and Scribe put their texts together from parts: the real class says each of them here
+def closing_texts():
+    """{(trouble, "bell" / "page", the state of the stop order): text}; the sale's trouble quotes a broker answer full of words of other kinds."""
+    from app.engine.scalp_common import live_exit as LE
+    out, now = {}, []
+    real_alert, LE.record_alert = LE.record_alert, lambda code, text, **k: now.append(("bell", text))
+    try:
+        for stop in ("none", "fired", "off", "unsure"):
+            row = {"open": True, "paper": False, "symbol": SYM, "qty": 65, "gtt": None if stop == "none" else "41230019", "order_id": "1", "entry_ts": 0, "legs": ()}
+            for what, why in [("sale", "order REJECTED: broker not connected, no NIFTY spot candle, margin is short"), ("work", "251225000000001"),
+                              ("check", "Kite's list of orders cannot be read"), ("gone", ""), ("blind", "Kite cannot be reached"),
+                              ("wait", "its entry order is still open at Kite"), ("wait", "KILL is closing it"), ("book", "database is locked"),
+                              ("over", "the market is closed"), ("over", "this contract expires today and stopped trading at 15:30"), ("fault", ""),
+                              ("angel", "order REJECTED: margin is short, KILL is closing it"), ("maybe", "the market is closed"), ("maybe", "this contract expires today")]:
+                x = LE.LiveExit("SCALP_V3", lambda: None, lambda: time, lambda tid: row, lambda *a: "", lambda *a: None)
+                x._log, x._page = (lambda m: None), (lambda m: now.append(("page", m)))
+                st = LE._Closing("t1", "SL", None)
+                st.stop, st.stop_off = "fired" if stop == "fired" else None, "41230019" if stop == "off" else None
+                if what in ("over", "maybe"):
+                    st.last = "gone" if what == "maybe" else ""
+                    x._tell_over(st, why)
+                elif what == "angel":
+                    x._unconfirmed(st, why)
+                elif what == "fault":
+                    st.first, x._go = True, lambda st: 1 / 0
+                    x._keep(st, True)
+                else:
+                    for _ in range(15):
+                        x._tell(st, what, why)
+                for how, text in now:
+                    out[(what + (" " + why[:4] if what in ("wait", "over", "maybe") else ""), how, stop)] = text
+                now.clear()
+    finally:
+        LE.record_alert = real_alert
+    return out
+
+
+CLOSING = closing_texts()
+found += [("live_exit.py", "closing_texts", "RECONCILE_NEEDED" if how == "bell" else "CRITICAL", t) for (_, how, _), t in CLOSING.items()]
 STATIC = {("broker_session_watch.py", "_emit"), ("engine_lease.py", "_maybe_page"), ("instance_guard.py", "_maybe_page"), ("trust_job.py", "_notify"),
-          ("ic_group_manager.py", "_page"), ("ic_group_manager.py", "_send_unwind_report"), ("tma2_trade_manager.py", "_page")}
+          ("ic_group_manager.py", "_page"), ("ic_group_manager.py", "_send_unwind_report"), ("tma2_trade_manager.py", "_page"),
+          ("gtt_monitor.py", "_page"), ("live_exit.py", "_page"), ("live_exit.py", "_tell"), ("live_exit.py", "_unconfirmed")}      # read at _say, and by closing_texts()
 
 print("── every alert of the source")
 codes, known = {f[2] for f in found} - {"CRITICAL"}, set(AW.CODES) | set(AW.MIXED)
 check("TC-UIAL-0060 every reason code in the source has words", len(codes) > 150 and codes <= known and not set(AW.CODES) & set(AW.MIXED), sorted(codes - known) or len(codes))
-fallen = sorted({(f, n, c, t[:120]) for f, n, c, t in found if AW.kind_of(c, t) == "other" and (f, n) not in STATIC})
+fallen = sorted({(f, n, c, t[:120]) for f, n, c, t in found if AW.kind_of(c, t) == "other" and (f, n) not in STATIC and t != "None"})     # (None: that call raises nothing)
 check("TC-UIAL-0061 every alert text in the source has words of its own: a new one is added to alert_words.py", len(found) > 1000 and not fallen, fallen or len(found))
 check("TC-UIAL-0062 this test sees every place that raises an alert: a new helper is added to RAISE, a text made elsewhere to BY_HAND",
       unread <= STATIC and {w[1] for w in wrappers} <= RAISE | {"notify_critical"}, (sorted(unread - STATIC), sorted(w for w in wrappers if w[1] not in RAISE)))
@@ -313,7 +357,7 @@ check("TC-UIAL-0088 only an order that Zerodha rejected is told as 'no position 
 CLAIM = re.compile(r"[Nn]o position (is|was)|[Nn]othing was opened|(is|are|was|were|has been|have been|has|have) (already )?closed", re.I)
 CHECKED = {"rejected", "not_filled",                                    # Zerodha said no; cancelled and confirmed with nothing filled
            "undone", "undone_second", "undone_restart",                 # raised after the closing orders were confirmed, otherwise undone_open
-           "closed_there", "extra_pos", "odd_price", "open_order", "old_stop_gone", "carry_done", "kill_closed", "kill_look",  # read at Zerodha or from the confirmed closes
+           "closed_there", "part_there", "odd_price", "open_order", "old_stop_gone", "carry_done", "kill_closed", "kill_look",  # read at Zerodha or from the confirmed closes
            "carry_note", "account_stop", "carry_old", "account_wait", "paper_late", "recon_ghost"}   # not about a close that has happened
 claims = {k for k, v in AW.KINDS.items() if CLAIM.search(re.sub(r"[^.]*[Ll]ook [^.]*Kite that[^.]*\.", "", v[2] + " " + v[5]))}
 check("TC-UIAL-0089 words that say something is closed, or that nothing is open, stand only where the code that raises the alert has checked it: a new one is checked and added here",
@@ -329,6 +373,45 @@ left = [str(one(alert("KILL_SWITCH", f"VET_V1: KILL INCOMPLETE — 1 still open;
         str(one(alert("CRITICAL", f"Scala: the exit of {SYM} is not confirmed, so the position may still be open. Check the broker now, and close it there if it is open. Its stop is GTT 41230019: once the position is closed, delete that too if it is still there.", sid="SCALP_V1"), False))]
 check("TC-UIAL-0147 whoever is told to close a position in Kite by hand is told to delete its stop order too: left behind, it opens a new position",
       all("in Kite" in t and "GTT order" in t for t in left) and "Close its positions" in left[0], left)
+
+print("── a LIVE trade that is being closed, or watched again after a restart (the four fixes of 25 Dec 2026)")
+KIND = {"sale bell": "stuck", "sale page": "stuck_halt", "work bell": "unsure", "work page": "unsure", "check bell": "stuck", "check page": "close_yourself", "gone bell": "mismatch",
+        "gone page": "mismatch", "blind bell": "closing_slow", "blind page": "sell_yourself", "wait its  page": "stuck", "wait KILL page": "stuck", "book bell": "close_book",
+        "book page": "close_book", "over the  page": "over", "over this page": "over", "maybe the  page": "over", "maybe this page": "over", "angel page": "angel_unsure", "fault page": "close_yourself"}
+got = {(f"{w} {h}", s): AW.kind_of("RECONCILE_NEEDED" if h == "bell" else "CRITICAL", t) for (w, h, s), t in CLOSING.items()}
+check("TC-UIAL-0148 Scenic and Scribe: every trouble while a trade is closed gets its own words, whatever the broker's answer in it says",
+      {k for k, _ in got} == set(KIND) and all(KIND[k] == v for (k, _), v in got.items()), {k: v for k, v in got.items() if KIND.get(k[0]) != v} or set(KIND) ^ {k for k, _ in got})
+src_of = lambda file, rx: {t for f, _, _, t in found if f == file and re.search(rx, t)}
+HA, BB, TW = "ha_trade_manager.py", ("gtt_monitor.py", "bb_trade_manager.py"), "tma2_trade_manager.py"
+WANT = [(HA, rx, k) for rx, k in (
+    (r"Harbor did not buy", "double"), (r"no broker session", "sell_yourself"), (r"will not close it today", "sell_yourself"), (r"sent that sell already", "unsure"),
+    (r"what became of it", "unsure"), (r"positions cannot be read since", "closing_slow"), (r"orders cannot be read, so", "closing_slow"), (r"its buy order \S+ is still working and", "entry_open"),
+    (r"no sell order explains it", "mismatch"), (r"does not show its lots", "mismatch"), (r"tries again every half minute until", "stuck"), (r"has ended for today", "over"),
+    (r"target order \S+ could not be cancelled", "old_stop"), (r"could not read the target orders", "old_stop"), (r"has fired too", "extra_pos"), (r"could not be placed after the restart", "no_stop"),
+    (r"no longer at Zerodha after the restart", "stop_back"), (r"again after the restart: stop", "went_on"), (r"has two open", "more_groups"), (r"booked it at that settlement", "expired"),
+    (r"but the contract has expired", "expired_no"), (r"The app watches and closes the", "inexact"), (r"fill was never read", "inexact"), (r"not confirmed filled", "fill_late"))]
+WANT += [(f, rx, k) for f, rx, k in (
+    (BB[0], r"cannot tell whether the position", "mismatch"), (BB[0], r"no longer in Kite's positions", "mismatch"), (BB[1], r"Kite shows only", "mismatch"), (BB[0], r"no stop order protects", "no_stop"),
+    (BB[0], r"could not sell the second half", "stuck"), (BB[0], r"the market has closed", "over"), (BB[0], r"Kite does not say which order", "stop_fired_open"),
+    (BB[0], r"still waits at the exchange", "stop_fired_open"), (BB[0], r"both stop orders", "extra_pos"), (BB[0], r"there are two stop orders", "two_stops"),
+    (TW, r"closes only the other", "part_there"), (TW, r"sends no order for them", "closed_there"))]
+of = {(f, rx): {AW.kind_of(c, t) for g, _, c, t in found if g == f and re.search(rx, t)} for f, rx, _ in WANT}
+wrong = [(f, rx, of[(f, rx)], k) for f, rx, k in WANT if of[(f, rx)] != {k}]
+check("TC-UIAL-0149 Harbor after a restart, Bobbin's and Baobab's stop orders, Timberwolf's lots closed in Kite: each text is found in the source and gets its own words", not wrong, wrong)
+both = lambda k: AW.KINDS[k][2] + " | " + AW.KINDS[k][5]
+hand = ("angel_unsure", "close_yourself", "sell_yourself", "stuck_halt", "over", "more_groups")
+check("TC-UIAL-0150 whoever is told to close a position by hand is told to delete its GTT order too, as admin and as standard user; and not to sell beside an order that waits",
+      all(x.count("GTT order") == 2 for x in map(both, hand)) and both("close_yourself").count("no order for it waits") == 2, [both(k) for k in hand])
+sell = [t for (w, h, s), t in CLOSING.items() if s == "unsure" and h == "page" and re.search(r"[Ss]ell it (in Kite|there)", t)] + [t for t in src_of(HA, r"[Oo]r sell in Kite|sell there and|[Cc]lose the second one there|Sell it in Kite")]
+check("TC-UIAL-0151 … and so does the raw text, where the stop or target order can still be there: then it does not say either that nothing protects the position",
+      len(sell) >= 8 and all(re.search(r"delete (it there too|its\s+(target|stop) order)", t) for t in sell) and not any("othing protects" in t or "nothing but the app" in t for (_, _, s), t in CLOSING.items() if s == "unsure"),
+      [t for t in sell if not re.search(r"delete (it there too|its\s+(target|stop) order)", t)])
+check("TC-UIAL-0152 one stop order too many: the words say which of two to delete, so that the one that protects the position stays",
+      both("two_stops").count("delete the older one") == 2 and both("two_stops").count("If the position is gone, delete both") == 2, both("two_stops"))
+part = one(alert("TMA_CLOSED_IN_KITE", f"Timberwolf: 65 of its 130 {SYM} were already bought back in Kite, not by the app, at ₹4.10. The app closes only the other 65. Another strategy still holds the same contract. "
+                 "Please check it in Kite.", sid="TMA_V2"), False)
+check("TC-UIAL-0153 a part closed by hand is not told as the whole: the words say that the app closes the rest",
+      (part["title"], part["text"]) == ("Timberwolf: partly closed at Zerodha", f"A part of {SHOWN} was already closed there. The app closes only the rest."), part)
 
 print("── one button, where something can be done")
 act = lambda c, t, admin=True, **k: one(alert(c, t, **k), admin)["action"]

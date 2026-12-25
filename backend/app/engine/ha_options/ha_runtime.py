@@ -78,12 +78,18 @@ async def start_ha_runtime(broker_manager):
 
     if trade_mode == "LIVE":
         # Startup LIVE: trade session MUST be ready or we refuse to start live.
-        if not broker_manager.is_trade_ready():
+        if broker_manager.is_trade_ready():
+            executor = get_executor_for_strategy('HA_V1')
+            write_audit_log("[HA-RUNTIME] Executor built (startup LIVE)")
+        elif _open_live_trade():
+            # ── HA_RESTART_20261225 ── (DEF-295) not starting would leave the open LIVE
+            # trade unwatched for the day: start, the executor comes with the login.
+            write_audit_log("[HA-RUNTIME] Trade session not ready, but a LIVE trade is open — "
+                            "starting to watch it; executor follows")
+        else:
             raise RuntimeError(
                 "[HA-RUNTIME] Cannot start LIVE mode — trade session not ready"
             )
-        executor = get_executor_for_strategy('HA_V1')
-        write_audit_log("[HA-RUNTIME] Executor built (startup LIVE)")
     else:
         # Startup PAPER/OFF: still build the executor IF the trade session is
         # ready, so a runtime switch to LIVE works without a restart. If it
@@ -150,7 +156,7 @@ async def start_ha_runtime(broker_manager):
 
                 write_audit_log("[HA-RUNTIME] Engine started")
 
-            await _daily_reset_loop(engine)
+            await _daily_reset_loop(engine, broker_manager)
 
         except Exception as e:
             write_audit_log(f"[HA-RUNTIME][ENGINE_ERROR] {repr(e)}")
@@ -158,10 +164,34 @@ async def start_ha_runtime(broker_manager):
             await asyncio.sleep(5)
 
 
-async def _daily_reset_loop(engine: HAOptionsTickEngine):
+# ── HA_RESTART_20261225 BEGIN ── (DEF-295)
+def _open_live_trade() -> bool:
+    try:
+        from app.db.trades_repo import get_open_trades_for_strategy
+        return bool(get_open_trades_for_strategy("HA_V1"))
+    except Exception:
+        return False
+
+
+def _late_executor(engine, broker_manager) -> None:
+    """The broker session came after the engine started. (The injection in the start
+    loop was never reached: _daily_reset_loop does not return.)"""
+    try:
+        if broker_manager is None or engine._trade_manager.executor is not None:
+            return
+        if broker_manager.is_trade_ready():
+            engine.executor = engine._trade_manager.executor = get_executor_for_strategy('HA_V1')
+            write_audit_log("[HA-RUNTIME] Executor built late and handed to the running engine")
+    except Exception as e:
+        write_audit_log(f"[HA-RUNTIME][EXECUTOR_LATE_WARN] {repr(e)}")
+# ── HA_RESTART_20261225 END ──
+
+
+async def _daily_reset_loop(engine: HAOptionsTickEngine, broker_manager=None):
     last_reset_date: Optional[str] = None
 
     while True:
+        _late_executor(engine, broker_manager)   # ── HA_RESTART_20261225 ──
         now = datetime.now()
 
         if now.strftime("%H:%M") >= "09:15":
@@ -171,6 +201,7 @@ async def _daily_reset_loop(engine: HAOptionsTickEngine):
                 try:
                     engine._signal_engine.reset_daily()
                     engine.reset_watched_today()   # ── HA_OWN_SELECT_20260923 ──
+                    engine._trade_manager.mark_live_in_trade()   # ── HA_RESTART_20261225 ── an open trade stays known
                 except Exception as e:
                     write_audit_log(f"[HA-RUNTIME][RESET_ERROR] {repr(e)}")
                 last_reset_date = today_str

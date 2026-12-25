@@ -179,6 +179,7 @@ class SymbolState:
 
         # Latest completed HA candle (SL monitor reads this)
         self.last_ha: Optional[HACandle] = None
+        self.warm_ts: Optional[int] = None     # ── HA_RESTART_20261225 ── last candle that came from the DB
 
     # ── DB warmup ────────────────────────────────────────────────
 
@@ -205,6 +206,7 @@ class SymbolState:
             self.ema_low_value = ema_val
             self.evaluator.push(ha, ema_val)
             self.last_ha = ha
+        self.warm_ts = self.last_ha.ts         # ── HA_RESTART_20261225 ──
 
         write_audit_log(
             f"[HA][WARMUP] {self.symbol} — replayed {len(rows)} rows "
@@ -312,15 +314,32 @@ class HAOptionsTickEngine:
             max_trades_per_side=config.get("max_trades_per_side", 10)
         )
 
-        from app.engine.ha_options.ha_trade_manager import HATradeManager
-        self._trade_manager = HATradeManager(
-            strategy_id=self.STRATEGY_ID,
-            trade_mode=trade_mode,
-            executor=executor,
-            signal_engine=self._signal_engine,
-            config=config,
-            engine=self,        # back-reference for on_entry_dead rollback
-        )
+        # ── HA_RESTART_20261225 ── (DEF-295) the runtime makes a new engine after an error.
+        # The open trade, its exit in progress and the day's counts live in the old
+        # one's manager and signal engine: they move over, and the old one stops. (A
+        # second manager would watch, and sell, the same trade next to the first.)
+        self._retired = False
+        prev = next((e for e in HA_ENGINE_REGISTRY if isinstance(e, HAOptionsTickEngine)), None)
+        if prev is not None:
+            prev._retired = True
+            prev._cancel_pending_arbitration("engine restarted")
+            self._signal_engine = prev._signal_engine
+            self._trade_manager = prev._trade_manager
+            if executor is not None:
+                self._trade_manager.executor = executor
+            self.executor = self._trade_manager.executor
+            HA_ENGINE_REGISTRY[HA_ENGINE_REGISTRY.index(prev)] = self
+            write_audit_log("[HA] New engine takes over the trades of the one before it")
+        else:
+            from app.engine.ha_options.ha_trade_manager import HATradeManager
+            self._trade_manager = HATradeManager(
+                strategy_id=self.STRATEGY_ID,
+                trade_mode=trade_mode,
+                executor=executor,
+                signal_engine=self._signal_engine,
+                config=config,
+                engine=self,        # back-reference for on_entry_dead rollback
+            )
         # Ensure the back-reference is set even if a future constructor
         # signature drops the kwarg.
         try:
@@ -888,7 +907,7 @@ class HAOptionsTickEngine:
         """
         last_checked: Dict[str, int] = {}
 
-        while True:
+        while not self._retired:   # ── HA_RESTART_20261225 ──
             time.sleep(5)
             try:
                 with self._selection_lock:   # ── HA_OWN_SELECT_20260923 ──
@@ -903,6 +922,10 @@ class HAOptionsTickEngine:
                 for symbol in symbols_to_check:
                     state = self._states.get(symbol)
                     if state is None or state.last_ha is None:
+                        continue
+                    # ── HA_RESTART_20261225 ── (DEF-295) a stored candle from before the
+                    # restart is no close to sell on: the first new one decides.
+                    if state.last_ha.ts == state.warm_ts and self._trade_manager.is_restored(symbol):
                         continue
                     # Only check each candle once (deduplicate by ts)
                     if last_checked.get(symbol) == state.last_ha.ts:
@@ -999,7 +1022,7 @@ class HAOptionsTickEngine:
         """
         write_audit_log("[HA][SUB_RETRY] Loop started")
 
-        while True:
+        while not self._retired:   # ── HA_RESTART_20261225 ──
             time.sleep(SUBSCRIPTION_RETRY_SEC)
             try:
                 before = len(self._token_map)
@@ -1213,6 +1236,8 @@ class HAOptionsTickEngine:
             self._last_mtm_check_ts = now
 
             mode = self._trade_manager._mode()
+            if mode == "PAPER" and self._trade_manager._live:
+                mode = "LIVE"      # ── HA_RESTART_20261225 ── (DEF-295) the open LIVE trade counts
 
             try:
                 reason = mtm_breach_ha(

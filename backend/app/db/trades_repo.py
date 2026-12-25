@@ -194,6 +194,7 @@ def close_trade(
     exit_price: Optional[float],
     exit_order_id: Optional[str],
     exit_reason: str,
+    exit_time: Optional[int] = None,     # ── HA_RESTART_20261225 ── (DEF-295) None = now
 ):
     conn = get_conn()
     try:
@@ -210,7 +211,7 @@ def close_trade(
               AND exit_time IS NULL
             """,
             (
-                int(time.time()),
+                int(exit_time or time.time()),
                 exit_price,
                 exit_order_id,
                 exit_reason,
