@@ -21,6 +21,12 @@ file) — it must come back empty.
 
 ---
 
+**The screen side is a mandate (UI_STANDARD_20261225):** `docs/UI_STANDARD.md`, section 5. A new strategy gets its names,
+its own colour, its adapter in the one strategy panel (`frontend/src/components/panel/models.js`) and a state route under
+`@for_licence`. It gets no panel file of its own. The commit hook `ui-standard` refuses a strategy that lacks one of them.
+
+---
+
 ## Part 1 — Design decisions BEFORE any code
 
 Lock these as a numbered D-sheet (D1..Dn / LD1..LDn) in conversation before

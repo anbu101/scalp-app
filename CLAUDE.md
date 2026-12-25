@@ -24,6 +24,13 @@ If the Sheet cannot be reached in a session (no Claude Docs connector), say so i
 session, and list the rows that still need adding.
 
 <!-- CLAUDE_MD_BUDGET_20261218 -->
+## UI standard (mandatory)
+
+Every new or changed screen follows `docs/UI_STANDARD.md`: app, phone, car, Fleet Monitor website, iPhone widget, and
+every new strategy (UI_STANDARD_20261225, Anbu's mandate of 25 Dec 2026). Read it before any UI work. Use the shared parts
+in `frontend/src/components/kit/`, look at the page at 1440, 1100 and 390 px as admin and as standard user, and never go
+around the `ui-standard` commit hook (no `SKIP=`, no `--no-verify`): a line that needs an exception says why (`ui-ok: <reason>`).
+
 ## Rules
 
 - Every change ships as ONE self-contained, idempotent `apply_<name>.py`: dated fence `NAME_YYYYMMDD`, `.bak-<FENCE>` backups, `--rollback`. Deliver the script alone ("run only the script").

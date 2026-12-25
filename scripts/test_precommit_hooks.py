@@ -2,6 +2,7 @@
 # scripts/test_precommit_hooks.py  — ── PRECOMMIT_20261117 ── (TD-042) TC-HOOKS-0001…0028, 0043, 0048…0049
 # PUSH_ANYTIME_20261118: market-hours push hook removed — TC-HOOKS-0016…0021 retired.
 # MASTER_SUITE_20261122: TC-HOOKS-0026/0027 count the master-suite-refresh hook (6 hooks, 5 local).
+# UI_STANDARD_20261225 (TD-366): TC-HOOKS-0050…0061, the ui-standard hook; 0026/0027 count it (7 hooks, 6 local).
 # HOOK_NO_ADD_20261126 (DEF-060): TC-HOOKS-0022 now wants the refresh left unstaged + exit 1; TC-HOOKS-0048/0049 new.
 #
 # Unit checks of the three local hooks and the config, in throw-away folders and
@@ -191,21 +192,95 @@ else:
         and "patch does not apply" not in r.stdout + r.stderr, (r.returncode, r.stdout[-600:], r.stderr[-600:], wt))
     shutil.rmtree(d, ignore_errors=True)
 
+# ── UI standard ── UI_STANDARD_20261225 (TD-366) ─────────────────────
+UI, SRC = "check_ui_standard.py", "frontend/src/"
+d = tempfile.mkdtemp(prefix="uistandard_")
+git(d, "init", "-q")
+TABLES = [SRC + "strategies/registry.js", SRC + "strategies/displayNames.js", SRC + "components/panel/models.js",
+          "backend/app/config/strategy_display.py", "monitor_server/strategies.py", "backend/app/api/vet_state_routes.py"]
+REAL = {rel: open(os.path.join(ROOT, rel), encoding="utf-8").read() for rel in TABLES}
+for rel, text in REAL.items():
+    put(d, rel, text)
+put(d, SRC + "pages/Old.jsx", 'const a = { color: "#ff0000", fontSize: 9 };\nconst b = 1;\n')
+git(d, "add", "-A"); git(d, "commit", "-qm", "base")
+
+
+def ui(rel, text):
+    """The hook's answer to one file staged with this text; afterwards everything is as before."""
+    put(d, rel, text); git(d, "add", "-A")
+    rc, out = run(UI, "--root", d)
+    if git(d, "cat-file", "-e", "HEAD:" + rel)[0]:
+        git(d, "rm", "-qf", rel)
+    else:
+        git(d, "checkout", "-q", "HEAD", "--", rel)
+    return rc, out
+
+
+N = SRC + "pages/New.jsx"
+chk("TC-HOOKS-0050", "ui-standard: the strategies of this repo have all their places, older lines are not counted",
+    run(UI, "--root", ROOT)[0] == 0 and run(UI, "--root", d) == (0, ""), run(UI, "--root", ROOT))
+BAD = {"fixed colour": ['const s = { color: "#ff0000" };', 'const s = { border: "1px solid #abc" };', 'const s = { background: "rgba(0,0,0,.4)" };'],
+       "money by hand": ["return <b>₹{v}</b>;", "const t = `₹${v}`;", 'const t = "₹" + v;', 'const f = new Intl.NumberFormat("en-IN");', "const t = `\\u20B9${v}`;"],
+       "day or time by hand": ["d.toLocaleTimeString();", 'd.toLocaleDateString("en-IN");', 'new Intl.DateTimeFormat("en-IN");'],
+       "letters under 11 px": ["const s = { fontSize: 10 };", "const s = { fontSize: 9.5, top: 1 };", 'const s = { fontSize: "10px" };'],
+       "browser question box": ['if (window.confirm("Sure?")) go();', 'alert("x");'],
+       "transparency glued to a colour": ["const s = { background: `${colors.danger}40` };", 'const s = { background: colors.loss + "22" };']}
+got = {k: [ui(N, line + "\n") for line in v] for k, v in BAD.items()}
+miss = [(k, i, r) for k, v in got.items() for i, r in enumerate(v) if r[0] != 1 or k not in r[1] or "New.jsx:1" not in r[1]]
+chk("TC-HOOKS-0051", "ui-standard: a new line with a fixed colour, money, day or time by hand, small letters, a browser box or a glued "
+    "transparency is refused, each with its file, line and what to use", not miss and "fmtMoney" in got["money by hand"][0][1], miss)
+FINE = """import { Money } from "../components/kit/ui";
+// the old page had color: "#ff0000" and alert("x")
+/* fontSize: 9 */
+{/* ₹{v} */}
+const s = { color: colors.loss, background: alpha(colors.loss, 12), fontSize: 11, width: 9, href: "#top" };
+const big = { fontSize: 100 }, t = "TD #1234", what = onConfirm(1), u = props.confirm(2);
+const w = { color: "var(--c-on-warning, #1a1204)", boxShadow: "0 12px 40px rgba(0,0,0,0.45)" }, back = { background: alpha("#000000", 60) };
+const strike = (25550).toLocaleString("en-IN");
+const say = <p>From ₹1 lakh up. <Money v={v} /></p>;
+"""
+r = ui(N, FINE)
+chk("TC-HOOKS-0052", "ui-standard: the shared parts, comments, an anchor, a number with #, own functions called confirm, a strike, a black shadow and a fixed ₹ amount pass", r == (0, ""), r)
+r, r2 = ui(N, 'const s = { color: "#ff0000" };   // ui-ok: the broker\'s own logo colour\n'), ui(N, 'const s = { color: "#ff0000" };   // ui-ok:\n')
+chk("TC-HOOKS-0053", "ui-standard: an exception with its reason passes, one without a reason is refused", r[0] == 0 and r2[0] == 1, (r, r2))
+r = ui(SRC + "pages/Old.jsx", 'const b = 2;\nconst a = { color: "#ff0000", fontSize: 9 };\n')
+r2 = ui(SRC + "pages/Old.jsx", 'const a = { color: "#ff0000", fontSize: 9 };\nconst c = { color: "#ff0000", fontSize: 9 };\nconst b = 1;\n')
+chk("TC-HOOKS-0054", "ui-standard: an old line that is moved passes, a second copy of it is refused", r[0] == 0 and r2[0] == 1 and "Old.jsx:2" in r2[1], (r, r2))
+r, r2 = ui("monitor_server/new_page.py", 'def f(v):\n    return f"₹{v}"\n'), ui("monitor_server/test_new_page.py", 'X = f"₹{1}"\n')
+chk("TC-HOOKS-0055", "ui-standard: money by hand on a Fleet Monitor page is refused, a test file passes", r[0] == 1 and "money()" in r[1] and r2[0] == 0, (r, r2))
+r, r2, r3 = ui(SRC + "tokens.js", 'export const red = "#ff0000";\n'), ui(SRC + "components/kit/format.js", 'const f = new Intl.NumberFormat("en-IN");\n'), ui(SRC + "pages/a.test.js", 'alert("#ff0000");\n')
+chk("TC-HOOKS-0056", "ui-standard: the home of the colours, the home of the formats and a test file pass", (r[0], r2[0], r3[0]) == (0, 0, 0), (r, r2, r3))
+r = ui(TABLES[0], REAL[TABLES[0]].replace("STRATEGY_REGISTRY = [", 'STRATEGY_REGISTRY = [\n  {\n    id: "NEW_V1",\n  },', 1))
+chk("TC-HOOKS-0057", "ui-standard: a new strategy without names, colour, code name for Telegram and the Fleet Monitor, and panel adapter is refused, all five named",
+    r[0] == 1 and r[1].count("NEW_V1 lacks") == 5, r)
+r = [ui(TABLES[1], re.sub(r'  VET_V1: +\{.*\n', "", REAL[TABLES[1]], count=1)), ui(TABLES[1], REAL[TABLES[1]].replace('VET_V1: "#', 'XYZ_V1: "#', 1)),
+     ui(TABLES[2], REAL[TABLES[2]].replace("VET_V1: velvet, ", "", 1)), ui(TABLES[4], REAL[TABLES[4]].replace('"VET_V1"', '"XYZ_V1"', 1))]
+chk("TC-HOOKS-0058", "ui-standard: a strategy that loses its name, colour, panel or code name is refused, that one thing named",
+    [(x[0], x[1].count("VET_V1 lacks")) for x in r] == [(1, 1)] * 4, r)
+r = ui(TABLES[5], REAL[TABLES[5]].replace("@for_licence", "# @for_licence"))
+r2 = ui("backend/app/api/new_state_routes.py", "@router.get('/x')\ndef x():\n    return {}\n")
+chk("TC-HOOKS-0059", "ui-standard: a strategy's state route that is not under @for_licence is refused", r[0] == 1 and "vet_state_routes" in r[1] and r2[0] == 1 and "new_state_routes" in r2[1], (r, r2))
+r = ui(TABLES[2], REAL[TABLES[2]].replace("ADAPTER = {", "ADAPTERS = {", 1))
+chk("TC-HOOKS-0060", "ui-standard: a table the hook cannot find any more is refused and said, not taken as fine", r[0] == 1 and "cannot be checked" in r[1], r)
+rc, out = run(UI, "--root", d, "--all")
+chk("TC-HOOKS-0061", "ui-standard --all counts the older lines and refuses nothing", rc == 0 and "fixed colour" in out and "letters under 11 px" in out, out)
+shutil.rmtree(d, ignore_errors=True)
+
 # ── config ───────────────────────────────────────────────────────────
 cfg = open(os.path.join(ROOT, ".pre-commit-config.yaml"), encoding="utf-8").read()
 ids = re.findall(r"^\s*- id:\s*(\S+)", cfg, re.M)
 want = ["ruff-check", "no-backup-files", "dual-tree-parity", "repo-map-refresh", "master-suite-refresh",  # MASTER_SUITE_20261122
-        "reliability-checklist"]
-chk("TC-HOOKS-0026", ".pre-commit-config.yaml has the six hooks, ruff pinned, commit + commit-msg hooks installed, "
+        "ui-standard", "reliability-checklist"]   # UI_STANDARD_20261225
+chk("TC-HOOKS-0026", ".pre-commit-config.yaml has the seven hooks, ruff pinned, commit + commit-msg hooks installed, "
     "nothing on push, the checklist on commit-msg only",
     ids == want and re.search(r"rev:\s*v\d+\.\d+\.\d+", cfg) is not None
     and "default_install_hook_types: [pre-commit, commit-msg]" in cfg and "default_stages: [pre-commit]" in cfg
     and "pre-push" not in cfg and re.findall(r"^\s+stages:\s*(\[.*\])", cfg, re.M) == ["[commit-msg]"]
     and re.search(r"id: reliability-checklist(?:.|\n)*?stages: \[commit-msg\]", cfg) is not None
     and not re.search(r"args:.*--fix", cfg), ids)
-local = re.findall(r"entry:\s*python3? (scripts/hooks/\S+)", cfg)   # MASTER_SUITE_20261122: 5 local hooks
+local = re.findall(r"entry:\s*python3? (scripts/hooks/\S+)", cfg)   # MASTER_SUITE_20261122, UI_STANDARD_20261225: 6 local hooks
 chk("TC-HOOKS-0027", "every local hook runs a stdlib script under scripts/hooks/ (not tools/) that exists",
-    len(local) == 5 and all(os.path.exists(os.path.join(ROOT, p)) for p in local)
+    len(local) == 6 and all(os.path.exists(os.path.join(ROOT, p)) for p in local)
     and "language: python" in cfg and "tools/" not in cfg, local)
 chk("TC-HOOKS-0043", "no market-hours push hook left: scripts/hooks/market_hours_push.py is gone (PUSH_ANYTIME_20261118)",
     not os.path.exists(os.path.join(H, "market_hours_push.py")))
