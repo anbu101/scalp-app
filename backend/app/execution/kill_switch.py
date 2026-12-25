@@ -80,6 +80,21 @@
 #     "unverified", so their mode never flipped. A result that does not say
 #     what is left open is checked with the verifier instead.
 #   * Mode flip is still LAST and still only on a verified 0.
+#
+# ── ACCOUNT_GUARD_20261224 ── "flat" is what the trade book says
+#   * A strategy whose manager is not running (TMA_V1, TMA_V2, VET_V1: after a
+#     restart, after the loop has ended) used to read as flat, and was switched to
+#     PAPER with its legs still open. Now the open LIVE rows speak. The app cannot
+#     close them then, and says so: close it in Kite.
+#   * The same for a manager that is up but has not taken its position over yet.
+#   * The others (IC, BB, HA, SCALP_V3/V5) read their rows already; only the text
+#     changed: "close it in Kite" instead of "retry KILL", which could not help.
+#   * An entry order on its way (sent, but no row yet) is not flat either.
+#   With a running manager that closed its position nothing is different.
+#   * kill_check.py (DEF-265, DEF-266) looks before and after: what the strategy still
+#     has on its way at the broker comes to an end first, and once it is flat (and on
+#     PAPER) the broker says what is left. Something left is "left" in the report, with
+#     ok False, and nothing is ever sent for it.
 # ============================================================================
 
 import threading
@@ -145,6 +160,78 @@ def _open_trades_rows(sid: str) -> int:
         return -1   # unknown → treated as NOT verifiably flat
 
 
+def _book_left(sid: str) -> int:
+    """── ACCOUNT_GUARD_20261224 ── the strategy's open LIVE rows in every table a
+    strategy writes to; -1 = the book cannot be read."""
+    try:
+        from app.execution.strategy_executor import open_live_rows
+        n = open_live_rows(sid)
+        return -1 if n is None else int(n)
+    except Exception as e:
+        write_audit_log(f"[KILL][{sid}][DB_CHECK_ERR] {e!r}")
+        return -1
+
+
+NOT_RUNNING = ("The strategy is not running, so the app cannot close it: close it in Kite. Delete its stop order (GTT) there "
+               "too, if it has one: left behind, it opens a new position when it fires.")      # its end is kill_check.STOP_TOO
+
+
+def _off(running, left: int) -> dict:
+    """── ACCOUNT_GUARD_20261224 ── added to an adapter's answer when nothing of the
+    strategy runs and legs are open (left; LIVE rows only): only the text changes."""
+    return {} if running or not left else {"not_running": True}
+
+
+def _not_running(sid: str) -> dict:
+    """── ACCOUNT_GUARD_20261224 ── an adapter's answer without a manager: nothing was
+    sent, and what is open is what the book says (no fill to wait for)."""
+    left = _book_left(sid)
+    return {"closed": 0, "remaining": left, "no_settle": left > 0,
+            "detail": ["manager not running"], **_off(None, left)}
+
+
+def _checked(name: str, sid: str, default):
+    """── ACCOUNT_GUARD_20261224 ── one of the looks of kill_check.py. A fault in there never stops a KILL."""
+    try:
+        from app.execution import kill_check as KC
+        return getattr(KC, name)(sid)
+    except Exception as e:
+        write_audit_log(f"[KILL][{sid}][CHECK_ERR] {name}: {e!r}")
+        return default
+
+
+def _entry_on_way(sid: str) -> bool:
+    """── ACCOUNT_GUARD_20261224 ── an entry order was sent, and nobody has seen how it ended."""
+    return bool(_checked("entry_running", sid, False))
+
+
+_REPORTS: Dict[str, tuple] = {}
+
+
+def report(sid: str, since: float = 0.0) -> Optional[dict]:
+    """── ACCOUNT_GUARD_20261224 ── what the strategy's last KILL said, if it ended after `since` (time.monotonic());
+    None while one is running."""
+    ended, res = _REPORTS.get(sid) or (-1.0, None)
+    return res if ended >= since and not _LOCKS[sid].locked() else None
+
+
+def last(sid: str) -> Optional[dict]:
+    """── ACCOUNT_GUARD_20261224 ── the same for a page that did not get the answer itself, with a number that tells one KILL from the next."""
+    res = report(sid)
+    return {**res, "id": _REPORTS[sid][0]} if res else None
+
+
+def _at_the_broker(sid: str) -> dict:
+    """── ACCOUNT_GUARD_20261224 ── the strategy is flat and on PAPER: is anything of it left at the broker?
+    → {"left": [...], "checked": bool}, and the alerts for it."""
+    r = _checked("left", sid, {"left": [], "known": False})
+    if r["left"]:
+        text = f"{sid} KILL: its trades are closed, but look in Kite now. {' '.join(r['left'])}"
+        _notify_critical(text)
+        record_alert("KILL_SWITCH", text, severity="error", strategy_id=sid)
+    return {"left": r["left"], "checked": r["known"]}
+
+
 def _notify_critical(msg: str):
     try:
         from app.api.telegram_api import notify_critical
@@ -206,11 +293,11 @@ def _v_ic(sid: str) -> Callable[[], int]:
     return _f
 
 
-def _v_selection(module: str, attr: str) -> Callable[[], int]:
+def _v_selection(module: str, attr: str, sid: str) -> Callable[[], int]:
     def _f() -> int:
         import importlib
         m = importlib.import_module(module).get_manager()
-        return 1 if (m is not None and getattr(m, attr, None)) else 0
+        return 1 if (m is not None and getattr(m, attr, None)) else _book_left(sid)   # ── ACCOUNT_GUARD_20261224 ── WAS: 0
     return _f
 
 
@@ -220,13 +307,12 @@ def _v_tma2() -> int:
     # flip TMA_V2 to PAPER with the kicker still held in Kite
     from app.engine.tma2.tma2_selection_loop import get_manager
     m = get_manager()
-    if m is None:
-        return 0
-    return (1 if getattr(m, "group", None) else 0) + (1 if getattr(m, "kick", None) else 0)
+    n = (1 if getattr(m, "group", None) else 0) + (1 if getattr(m, "kick", None) else 0)
+    return n or _book_left("TMA_V2")   # ── ACCOUNT_GUARD_20261224 ── WAS: 0 without a manager
 
 
-def _v_pos(module: str) -> Callable[[], int]:
-    return lambda: 0 if getattr(_runtime_mgr(module), "pos", None) is None else 1
+def _v_pos(module: str, sid: str) -> Callable[[], int]:   # ── ACCOUNT_GUARD_20261224 ── the book when the manager holds nothing
+    return lambda: _book_left(sid) if getattr(_runtime_mgr(module), "pos", None) is None else 1
 
 
 def _v_tsg_mgr(m, sid: str) -> int:
@@ -261,12 +347,12 @@ _VERIFIERS: Dict[str, Callable[[], int]] = {
     "IC_V1":    _v_ic("IC_V1"),
     "IC_V2":    _v_ic("IC_V2"),
     "IC_V4":    _v_ic("IC_V4"),
-    "TMA_V1":   _v_selection("app.engine.tma.tma_selection_loop", "group"),
+    "TMA_V1":   _v_selection("app.engine.tma.tma_selection_loop", "group", "TMA_V1"),
     "TMA_V2":   _v_tma2,   # ── KILL_KICKER_20261220 ── group + weekend kicker (DEF-229)
-    "VET_V1":   _v_selection("app.engine.vet.vet_selection_loop", "pos"),
-    "BRK_V1":   _v_pos("app.engine.brk.brk_runtime"),
-    "ORB_V1":   _v_pos("app.engine.orb.orb_runtime"),
-    "EMC_V1":   _v_pos("app.engine.emc.emc_runtime"),
+    "VET_V1":   _v_selection("app.engine.vet.vet_selection_loop", "pos", "VET_V1"),
+    "BRK_V1":   _v_pos("app.engine.brk.brk_runtime", "BRK_V1"),
+    "ORB_V1":   _v_pos("app.engine.orb.orb_runtime", "ORB_V1"),
+    "EMC_V1":   _v_pos("app.engine.emc.emc_runtime", "EMC_V1"),
     "TSG_V1":   _v_tsg,
     "TSG_V2":   _v_tsg2,   # ── TSG_V2_20261216 ──
     # ── STRAT_PRUNE_20261216 ── LVB_V1 and GC_V1 verifiers gone with the strategies
@@ -278,7 +364,10 @@ def _verify(sid: str) -> int:
     if fn is None:
         return -1
     try:
+        coming = _entry_on_way(sid)                 # ── ACCOUNT_GUARD_20261224 ── asked first: a row written meanwhile is in n
         n = int(fn())
+        if n == 0 and coming:                       # it may fill any second: not flat
+            return -1
         return n if n >= 0 else -1
     except Exception as e:
         write_audit_log(f"[KILL][{sid}][VERIFY_ERR] {e!r}")
@@ -328,10 +417,19 @@ def _settle(sid: str, remaining: int):
         waited = _clock() - t0
         if n == 0 or waited >= SETTLE_SECS:
             return n, waited
+        _checked("push", sid, None)                 # ── ACCOUNT_GUARD_20261224 ── a closing order that rests gets a fresh price
         _sleep(SETTLE_POLL)
 
 
 def _watch_and_flip(sid: str, gen: int) -> None:
+    try:
+        _watch(sid, gen)
+    finally:                                        # ── ACCOUNT_GUARD_20261224 ── no new entry until here
+        if _WATCH_GEN.get(sid) == gen:
+            _checked("unwatched", sid, None)
+
+
+def _watch(sid: str, gen: int) -> None:
     """Background: flip to PAPER once the strategy reads flat. Stops when a
     newer KILL starts, when the mode is no longer live, or after WATCH_SECS."""
     deadline = _clock() + WATCH_SECS
@@ -357,6 +455,7 @@ def _watch_and_flip(sid: str, gen: int) -> None:
             if not flipped:
                 _notify_critical(f"{sid} KILL: flat, but the PAPER mode "
                                  f"flip failed — set it manually.")
+            _at_the_broker(sid)                     # ── ACCOUNT_GUARD_20261224 ──
             return
     write_audit_log(f"[KILL][{sid}][WATCH] still not flat after "
                     f"{int(WATCH_SECS // 60)} min — mode left as it is")
@@ -406,7 +505,8 @@ def _kill_bb(sid: str) -> dict:
             write_audit_log(f"[KILL][{sid}][ENGINE_ERR] id={id(e)} {ex!r}")
             detail.append(f"engine id={id(e)} ERROR {ex!r}")
     remaining = _open_trades_rows(sid)
-    return {"closed": len(engines), "remaining": remaining, "detail": detail}
+    return {"closed": len(engines), "remaining": remaining, "detail": detail,
+            **_off(engines, remaining)}
 
 
 def _kill_ha() -> dict:
@@ -420,7 +520,8 @@ def _kill_ha() -> dict:
             write_audit_log(f"[KILL][HA_V1][ENGINE_ERR] id={id(e)} {ex!r}")
             detail.append(f"engine id={id(e)} ERROR {ex!r}")
     remaining = _open_trades_rows("HA_V1")
-    return {"closed": len(HA_ENGINE_REGISTRY), "remaining": remaining, "detail": detail}
+    return {"closed": len(HA_ENGINE_REGISTRY), "remaining": remaining, "detail": detail,
+            **_off(HA_ENGINE_REGISTRY, remaining)}
 
 
 def _kill_scalp_v3() -> dict:
@@ -431,7 +532,7 @@ def _kill_scalp_v3() -> dict:
         # engine not running: nothing this process can close — verify via DB
         remaining = len(get_all_open_v3_trades() or [])
         return {"closed": 0, "remaining": remaining,
-                "detail": ["manager not running"]}
+                "detail": ["manager not running"], **_off(None, _book_left("SCALP_V3"))}
     closed = m.eod_squareoff()   # closes paper rows too — full stop
     remaining = len(get_all_open_v3_trades() or [])
     return {"closed": closed, "remaining": remaining, "detail": []}
@@ -444,7 +545,7 @@ def _kill_scalp_v5() -> dict:
     if m is None:
         remaining = len(get_all_open_v5_trades() or [])
         return {"closed": 0, "remaining": remaining,
-                "detail": ["manager not running"]}
+                "detail": ["manager not running"], **_off(None, _book_left("SCALP_V5"))}
     closed = m.eod_squareoff()
     remaining = len(get_all_open_v5_trades() or [])
     return {"closed": closed, "remaining": remaining, "detail": []}
@@ -458,7 +559,7 @@ def _kill_ic(sid: str) -> dict:
     if gm is None:
         remaining = _open_trades_rows(sid)
         return {"closed": 0, "remaining": remaining,
-                "detail": ["manager not running"]}
+                "detail": ["manager not running"], **_off(None, remaining)}
     res = gm.kill_all()
     detail = [f"GTT {s['gtt_id']} on {s['symbol']} ({s['leg_id']}) STILL "
               f"ARMED — delete in Kite, then retry"
@@ -480,7 +581,7 @@ def _kill_tma() -> dict:
     from app.engine.tma.tma_selection_loop import get_manager
     m = get_manager()
     if m is None:
-        return {"closed": 0, "remaining": 0, "detail": ["manager not running"]}
+        return _not_running("TMA_V1")   # ── ACCOUNT_GUARD_20261224 ── WAS: remaining 0
     had = 1 if getattr(m, "group", None) else 0
     try:
         m.kill_close(int(time.time()))
@@ -501,7 +602,7 @@ def _kill_tma2() -> dict:
     from app.engine.tma2.tma2_selection_loop import get_manager
     m = get_manager()
     if m is None:
-        return {"closed": 0, "remaining": 0, "detail": ["manager not running"]}
+        return _not_running("TMA_V2")   # ── ACCOUNT_GUARD_20261224 ── WAS: remaining 0
     # ── TMA2_WEEKEND_KICKER_20261214 ── the weekend kicker's long counts too
     had = (1 if getattr(m, "group", None) else 0) + (1 if getattr(m, "kick", None) else 0)
     try:
@@ -531,7 +632,7 @@ def _kill_vet() -> dict:
     from app.engine.vet.vet_selection_loop import get_manager
     m = get_manager()
     if m is None:
-        return {"closed": 0, "remaining": 0, "detail": ["manager not running"]}
+        return _not_running("VET_V1")   # ── ACCOUNT_GUARD_20261224 ── WAS: remaining 0
     had = 1 if getattr(m, "pos", None) else 0
     try:
         m.kill(int(time.time()))
@@ -608,6 +709,13 @@ def eligibility() -> Dict[str, dict]:
 
 def kill(strategy_id: str) -> dict:
     """Orchestrate one strategy's kill. Returns the report dict for the UI."""
+    res = _kill(strategy_id)
+    if res.get("error") not in ("UNKNOWN_STRATEGY", "NOT_LIVE", "IN_FLIGHT"):
+        _REPORTS[res["strategy_id"]] = (time.monotonic(), res)          # ── ACCOUNT_GUARD_20261224 ──
+    return res
+
+
+def _kill(strategy_id: str) -> dict:
     sid = (strategy_id or "").upper()
     if sid not in _ADAPTERS:
         return {"ok": False, "error": "UNKNOWN_STRATEGY", "strategy_id": sid}
@@ -621,13 +729,15 @@ def kill(strategy_id: str) -> dict:
     if not lock.acquire(blocking=False):
         return {"ok": False, "error": "IN_FLIGHT", "strategy_id": sid}
     _WATCH_GEN[sid] = _WATCH_GEN.get(sid, 0) + 1    # a new KILL ends an old watch
+    _REPORTS.pop(sid, None)
     try:
         write_audit_log(f"[KILL][{sid}] ═══ KILL SWITCH PRESSED ═══")
         record_alert("KILL_SWITCH", f"{sid}: KILL pressed — closing all live "
                      f"exposure and switching to PAPER.",
                      severity="error", strategy_id=sid, mode="live")
+        pre = _checked("before", sid, {"held": set(), "run": True, "texts": []})      # ── ACCOUNT_GUARD_20261224 ── what is on its way ends first
         try:
-            res = _ADAPTERS[sid]()
+            res = _ADAPTERS[sid]() if pre["run"] else {"remaining": -1, "no_settle": True}
         except Exception as e:
             write_audit_log(f"[KILL][{sid}][ADAPTER_ERR] {e!r}")
             _notify_critical(f"{sid} KILL FAILED with {e!r} — verify "
@@ -635,13 +745,16 @@ def kill(strategy_id: str) -> dict:
             return {"ok": False, "error": f"ADAPTER_ERROR: {e!r}",
                     "strategy_id": sid}
 
+        off = isinstance(res, dict) and bool(res.get("not_running"))      # ── ACCOUNT_GUARD_20261224 ──
         # ── KILL_PAPER_FLIP_20261123 ── normalise, then let in-flight exits land
         res = _normalise(res)
         closed = res["closed"]
-        detail = res["detail"]
+        detail = res["detail"] + pre["texts"]
         remaining = res["remaining"]
         if remaining is None:                       # adapter did not say
             remaining = _verify(sid)
+        elif remaining == 0 and sid in _VERIFIERS and (not closed or _entry_on_way(sid)):
+            remaining = _verify(sid)                # ── ACCOUNT_GUARD_20261224 ── it closed nothing, or an entry came in: flat only if the book agrees
         waited = 0.0
         if remaining != 0 and not res["no_settle"]:
             remaining, waited = _settle(sid, remaining)
@@ -666,13 +779,22 @@ def kill(strategy_id: str) -> dict:
                             ", MODE FLIP FAILED"),
                          severity="info" if flipped else "error",
                          strategy_id=sid)
-            return {"ok": True, "strategy_id": sid, "closed": closed,
-                    "remaining": 0, "mode_flipped": flipped, "detail": detail}
+            after = _at_the_broker(sid)             # ── ACCOUNT_GUARD_20261224 ──
+            return {"ok": not after["left"], "strategy_id": sid, "closed": closed, "held": len(pre["held"]),
+                    "remaining": 0, "mode_flipped": flipped, "detail": detail, **after}
 
         # stuck (or unverifiable): NO mode flip — never label live as PAPER
+        names = _checked("open_text", sid, "")      # ── ACCOUNT_GUARD_20261224 ──
+        if off:
+            names += " (by the app's own records: compare with Kite first)" if names else ""
+        opened = [t for t in [f"Still open: {names}." if names else _checked("closed_text", sid, "")] if t]
+        detail += opened
+        if off:                                     # ── ACCOUNT_GUARD_20261224 ──
+            detail.append(NOT_RUNNING)
         watching = sid in _VERIFIERS                # ── KILL_PAPER_FLIP_20261123 ──
         if watching:
             gen = _WATCH_GEN[sid]
+            _checked("watched", sid, None)          # ── ACCOUNT_GUARD_20261224 ──
             _spawn(lambda: _watch_and_flip(sid, gen))
             detail.append(f"watching: mode switches to PAPER by itself once "
                           f"flat (up to {int(WATCH_SECS // 60)} min)")
@@ -683,14 +805,16 @@ def kill(strategy_id: str) -> dict:
                          f"{'unverified' if remaining < 0 else remaining} "
                          f"position(s) still open. Mode NOT flipped"
                          + (" yet (it flips by itself once flat)" if watching else "")
-                         + ". Check Kite, then retry KILL.")
+                         + (f". {NOT_RUNNING}" if off      # ── ACCOUNT_GUARD_20261224 ── KILL again would not help
+                            else ". Check Kite, then retry KILL.") + "".join(f" {t}" for t in pre["texts"] + opened))
         record_alert("KILL_SWITCH",
                      f"{sid}: KILL INCOMPLETE — "
                      f"{'unverified' if remaining < 0 else remaining} still "
-                     f"open; mode NOT flipped. Retry after checking Kite.",
+                     f"open; mode NOT flipped. {NOT_RUNNING if off else 'Retry after checking Kite.'}",
                      severity="error", strategy_id=sid)
-        return {"ok": False, "strategy_id": sid, "closed": closed,
+        return {"ok": False, "strategy_id": sid, "closed": closed, "held": len(pre["held"]),
                 "remaining": remaining, "mode_flipped": False,
-                "detail": detail, "watching": watching}
+                "detail": detail, "watching": watching, **({"not_running": True} if off else {})}
     finally:
+        _checked("ended", sid, None)                # ── ACCOUNT_GUARD_20261224 ──
         lock.release()

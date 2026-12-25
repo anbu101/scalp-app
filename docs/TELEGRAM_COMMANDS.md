@@ -10,7 +10,7 @@ when the user has switched remote support off.
 | `/status` | Every machine on one line: last seen, open legs, net today, LIVE strategies |
 | `/status vps` | One machine: its strategies, mode, state, open legs, net; Kite logged in or not |
 | `/pause vps` | No new trades on that machine (the app's global "Trading on" off). Open trades keep their stops and still exit |
-| `/resume vps` | "Trading on" back on |
+| `/resume vps` | "Trading on" back on. It does not lift "No new trades today" (the Stop button or the loss limit on that machine): the answer then says so, and it is lifted on that machine's Dashboard |
 | `/exitall vps` | The app's KILL on every LIVE strategy of that machine: close every live position in the strategy's own safe order, cancel its GTTs, check flat, then switch it to PAPER |
 | `/update vps` | A VPS installs the version Min App Ver names (License Admin) and restarts; the bot says when it reports the new version (REMOTE_UPDATE_20261216, TD-255) |
 | `/rollback vps` | A VPS goes back to the version it ran before |

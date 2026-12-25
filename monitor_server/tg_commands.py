@@ -431,6 +431,7 @@ def result_text(p: Dict[str, Any], r: Optional[Dict[str, Any]]) -> str:
     if p["cmd"] in ("pause", "resume"):
         return (f"{'⏸' if p['cmd'] == 'pause' else '▶️'} <b>{lab}</b>: Trading on {_esc(d.get('before'))} → "
                 f"{_esc(d.get('after'))}. " + ("No new trades. Open trades keep their stops and still exit." if p["cmd"] == "pause"
+                                                 else f"{_esc(d['note'])}." if d.get("note")   # ── ACCOUNT_GUARD_20261224 ──
                                                  else "New trades allowed again."))
     started = d.get("started") or []
     if not started:

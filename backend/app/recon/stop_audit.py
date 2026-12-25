@@ -50,6 +50,7 @@ CONFIRM_S = 120
 IN_A_ROW_S = 15 * 60                        # two sightings further apart than this are not "in a row"
 ENTRY_S, FIRED_S, CARRY_MIN = 240, 300, 10
 POS_REUSE_S = 60
+CLOSED_S = 7 * 86400                        # ── ACCOUNT_GUARD_20261224 ── a LIVE trade closed since then is still looked after
 
 AT_BROKER = ("IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA_V2", "SCALP_V1")
 
@@ -404,8 +405,11 @@ def run_once(now: Optional[int] = None) -> dict:
             legs, bad = _live_legs(sids)
             if bad:
                 raise RuntimeError("the app's own trades could not be read: " + "; ".join(bad))
-            if not any(l["open"] for _, l in legs) and not st["issues"] and not RC.any_live_mode(sids):
-                return {"ran": False, "reason": "no strategy is LIVE on Zerodha and nothing is held"}
+            # ── ACCOUNT_GUARD_20261224 ── what was closed in the last days counts as well: after "Close everything now"
+            # every strategy is in PAPER and nothing is held, and that is when a stop order left behind must be found.
+            if (not any(l["open"] or now - (l["exit_ts"] or 0) < CLOSED_S for _, l in legs)
+                    and not st["issues"] and not RC.any_live_mode(sids)):
+                return {"ran": False, "reason": "no strategy is LIVE on Zerodha, nothing is held and nothing was closed lately"}
             due, ex = stops_due(sids), _executor()
             gtts = BT.gtts_strict(ex)
             net = _net(ex, now)

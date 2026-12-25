@@ -13,6 +13,7 @@
  */
 
 import { useAppSettings } from "../context/NotificationProvider";
+import LossLimitSettings from "./LossLimitSettings";   // ── ACCOUNT_GUARD_20261224 ── (TD-338)
 import { colors, spacing, alpha } from "../tokens";   // ── SETTINGS_OTHERS_20261117 ── alpha
 import SettingsLoadFailed from "./SettingsLoadFailed";   // ── AUDIT_FIXES_20261224 ── (DEF-256)
 import { THEMES, normalizeTheme } from "../theme";   // ── THEME_PHASE1_20260831 ──
@@ -247,6 +248,7 @@ export function AppearanceSection() {
           loading={loading}
         />
         <PagesRows settings={settings} saveSettings={saveSettings} loading={loading} />   {/* ── PAGE_VISIBILITY_20261117 ── */}
+        <LossLimitSettings />   {/* ── ACCOUNT_GUARD_20261224 ── */}
       </div>
     </div>
   );
@@ -370,6 +372,7 @@ export default function AppSettingsSection() {
           loading={loading}
         />
         <PagesRows settings={settings} saveSettings={saveSettings} loading={loading} />   {/* ── PAGE_VISIBILITY_20261117 ── */}
+        <LossLimitSettings />   {/* ── ACCOUNT_GUARD_20261224 ── */}
       </div>
 
       {/* Per-strategy / per-mode sound matrix */}

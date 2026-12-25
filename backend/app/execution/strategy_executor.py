@@ -37,6 +37,8 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
+from app.execution import order_notes as ON
+
 FENCE = "ACCT_SWITCH_20261030"
 
 STICKY_S = 600          # an entry/unwind sequence never splits across accounts
@@ -79,11 +81,51 @@ def guard_open(strategy_id: str, name: str, args, kwargs) -> None:
     except Exception as e:                                  # never open blind
         _audit(f"[OPEN_GUARD][{strategy_id}] {side} {sym} REFUSED — guard unavailable {e!r}")
         raise RuntimeError(f"OPEN_GUARD: {side} {sym} refused — the open-order check is unavailable")
+    why = _follow(_kill_refuses, strategy_id)              # ── ACCOUNT_GUARD_20261224 ── (DEF-265) no new trade beside its KILL
+    if why:
+        raise _BT.OpenRefused(f"KILL: {side} {sym} refused — {why}")
+    # ── ACCOUNT_GUARD_20261224 ── (TD-338) "No new trades today" (the Stop button or the account loss limit):
+    # the backstop for every strategy. It knows an entry already on its way and a running trade's own
+    # adjustment buy, and lets those through; it raises nothing itself, so a fault in it never stops trading.
+    try:
+        from app.risk import account_guard as _AG
+        why = _AG.refuse_order(strategy_id, side, sym)
+    except Exception as e:
+        _audit(f"[ACCOUNT_GUARD][{strategy_id}] check failed {e!r} — order goes on")
+        why = None
+    if why:
+        raise _BT.OpenRefused(f"ACCOUNT_GUARD: {side} {sym} refused — {why}")
     why = _BT.open_claim(sym, strategy_id, side, qty)
     if why:
         _BT.open_refused(strategy_id, side, sym, why, where="order refused before it was sent",
                          page=True)
         raise _BT.OpenRefused(f"OPEN_GUARD: {side} {sym} refused — {why}")
+
+
+# ── ACCOUNT_GUARD_20261224 ── (TD-339) every order call, fill poll and stop order (GTT) of a strategy passes
+# _forward() and is written down there, in memory only (order_notes.py): KILL and "close everything" read it.
+# A fault in there never touches an order.
+class CloseRefused(RuntimeError):
+    """A second closing order for one trade, next to a KILL: not sent. For the strategy it is an order that failed."""
+
+
+def _follow(fn, *args):
+    try:
+        return fn(*args)
+    except Exception as e:
+        _audit(f"[ACCOUNT_GUARD] order not followed: {e!r}")
+        return None
+
+
+def _is_live(strategy_id: str) -> bool:
+    from app.config.strategy_loader import load_strategy_config
+    return str((load_strategy_config(strategy_id) or {}).get("trade_execution_mode") or "").upper() in ("LIVE", "PAPER_LIVE")
+
+
+def _kill_refuses(strategy_id: str) -> Optional[str]:
+    from app.execution import broker_truth as _BT
+    return ON.open_refused(strategy_id, _BT.LEDGER.reserved_since(strategy_id), lambda: _is_live(strategy_id))
+
 
 # Strategy-agnostic live stores (strategy column) and per-strategy tables.
 _SHARED_QUERIES = (
@@ -301,9 +343,21 @@ class StrategyExecutor:
         order_call = name.startswith(_ORDER_PREFIXES)
 
         def _forward(*args, **kwargs):
-            if name in _OPEN_SIDE:                  # ── OPEN_GUARD_20261217 ──
-                guard_open(self._sid, name, args, kwargs)
-            return getattr(self._select(order_call), name)(*args, **kwargs)
+            call = _follow(ON.begin, self._sid, name, args, kwargs, order_call)      # ── ACCOUNT_GUARD_20261224 ──
+            out = router = None
+            failed = True
+            try:
+                guard_open(self._sid, name, args, kwargs)               # ── OPEN_GUARD_20261217 ──
+                why = _follow(ON.close_refused, call["note"]) if call and call["note"] and name not in _OPEN_SIDE else None
+                if why:
+                    _audit(f"[KILL][{self._sid}] {name} {call['note'].text()} not sent: {why}")
+                    raise CloseRefused(f"{call['note'].text()} not sent: {why}")
+                router = self._select(order_call)
+                out = getattr(router, name)(*args, **kwargs)
+                failed = False
+                return out
+            finally:
+                _follow(ON.end, call, out, router, failed)
         _forward.__name__ = name
         return _forward
 

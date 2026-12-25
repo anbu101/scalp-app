@@ -301,6 +301,9 @@ app.include_router(paper_trades_router)
 # flat, then flip mode → PAPER (app/execution/kill_switch.py owns doctrine)
 from app.api.kill_routes import router as kill_router
 app.include_router(kill_router)
+# ── ACCOUNT_GUARD_20261224 ── (TD-338, TD-339) the Stop button and the account loss limit; same rule as KILL
+from app.api.account_guard_routes import router as account_guard_router
+app.include_router(account_guard_router)
 # ── KILL_SWITCH END ──
 
 app.include_router(status_router)

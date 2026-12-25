@@ -166,6 +166,7 @@ def session_open() -> bool:
 _APP_ORDERS: set = set()
 _APP_ORDERS_DAY: List[str] = [""]
 _APP_ORDERS_LOCK = threading.Lock()
+_APP_ORDERS_OWNER: Dict[str, tuple] = {}       # ── ACCOUNT_GUARD_20261224 ── {order id: (strategy, does it open a trade?)}
 
 
 # ── TEST_RUN_GUARD_20261126 ── (DEF-105 / DEF-044) a test run never touches the real
@@ -200,9 +201,15 @@ def _app_orders_roll() -> None:
         return
     _APP_ORDERS_DAY[0] = day
     _APP_ORDERS.clear()
+    _APP_ORDERS_OWNER.clear()
     try:
         if f is not None and f.exists():
-            _APP_ORDERS.update(x.strip() for x in f.read_text().splitlines() if x.strip())
+            for x in f.read_text().splitlines():
+                w = x.split()
+                if x.startswith("@") and len(w) == 3:              # ── ACCOUNT_GUARD_20261224 ── "@id strategy open|close"
+                    _APP_ORDERS_OWNER[w[0][1:]] = (w[1], w[2] == "open")
+                elif w:
+                    _APP_ORDERS.add(x.strip())
     except Exception:
         pass
 
@@ -227,6 +234,24 @@ def note_app_order(order_id) -> None:
             _app_orders_persist(f, oid)
     except Exception:
         pass
+
+
+# ── ACCOUNT_GUARD_20261224 ── (TD-339) whose order it is, for a KILL after a restart: the strategy's own notes
+# (order_notes.py) are in memory only. In the same day file, on a line of its own that an older version ignores.
+def note_order_owner(order_id: str, sid: str, opens: bool) -> None:
+    with _APP_ORDERS_LOCK:
+        _app_orders_roll()
+        _APP_ORDERS_OWNER[order_id] = (sid, opens)
+        _day, f = _app_orders_file()
+    if f is not None:
+        _app_orders_persist(f, f"@{order_id} {sid} {'open' if opens else 'close'}")
+
+
+def order_owners() -> Dict[str, tuple]:
+    """{order id: (strategy, does it open a trade?)} of today's orders."""
+    with _APP_ORDERS_LOCK:
+        _app_orders_roll()
+        return dict(_APP_ORDERS_OWNER)
 
 
 _APP_ORDERS_Q: list = []
@@ -282,6 +307,7 @@ def claim_orders(order_ids) -> None:
 def reset_app_orders() -> None:      # tests: a new fake broker reuses order ids
     with _APP_ORDERS_LOCK:
         _APP_ORDERS.clear()
+        _APP_ORDERS_OWNER.clear()
 
 
 def app_order_ids() -> set:
@@ -311,6 +337,7 @@ class LiveLedger:
         # paper instance simply answers {} — it can never hide a live holding.
         self._providers: Dict[str, list] = {}
         self._reserved: Dict[str, Dict[str, int]] = {}
+        self._reserved_at: Dict[str, float] = {}      # ── ACCOUNT_GUARD_20261224 ── when the running order sequence began
         # ── OPEN_GUARD_20261217 ── {sid: {symbol: (signed qty, expires at)}}:
         # a contract a strategy has CHOSEN and is about to open. Unlike a
         # reservation it outlives release(): it covers the gap from the pick
@@ -335,6 +362,8 @@ class LiveLedger:
 
     def reserve(self, sid: str, legs: Dict[str, int]) -> None:
         with self._lock:
+            if not self._reserved.get(str(sid)):      # ── ACCOUNT_GUARD_20261224 ──
+                self._reserved_at[str(sid)] = time.time()
             cur = self._reserved.setdefault(str(sid), {})
             for s, q in (legs or {}).items():
                 if s:
@@ -355,6 +384,12 @@ class LiveLedger:
                 cur.pop(str(s), None)
             if not cur:
                 self._reserved.pop(str(sid), None)
+
+    def reserved_since(self, sid: str) -> Optional[float]:
+        """── ACCOUNT_GUARD_20261224 ── (TD-338) when the order sequence `sid` is
+        in the middle of began (epoch), or None when it is not placing any."""
+        with self._lock:
+            return self._reserved_at.get(str(sid)) if self._reserved.get(str(sid)) else None
 
     def _view(self, sid: str) -> Optional[Dict[str, int]]:
         """Holdings of one strategy; None when its provider failed (unknown)."""

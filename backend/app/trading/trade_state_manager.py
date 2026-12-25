@@ -14,6 +14,7 @@ from app.utils.session_utils import is_within_session
 from app.event_bus.log_bus import log_bus
 from app.event_bus.audit_logger import write_audit_log
 from app.risk.strategy_max_loss_guard import check_strategy_max_loss
+from app.risk import account_guard as _AG            # ── ACCOUNT_GUARD_20261224 ──
 from app.trading.signal_snapshot import update_signal
 from app.db.trades_repo import insert_trade, close_trade, update_gtt
 from app.db.sqlite import get_conn
@@ -439,6 +440,8 @@ class TradeStateManager:
 
         if not load_global_config().get("trade_on", False):
             return self._skip("GLOBAL_TRADE_OFF", symbol, entry_price)
+        if _AG.refuse(self.strategy_id, "this trade"):    # ── ACCOUNT_GUARD_20261224 ── (TD-338)
+            return self._skip("NO_NEW_TRADES_TODAY", symbol, entry_price)
 
         if check_strategy_max_loss(self.strategy_id):
             return self._skip("MAX_LOSS_HIT", symbol, entry_price)
@@ -566,6 +569,8 @@ class TradeStateManager:
 
         if not load_global_config().get("trade_on", False):
             return self._skip("GLOBAL_TRADE_OFF", symbol, entry_price)
+        if _AG.refuse(self.strategy_id, "this trade"):    # ── ACCOUNT_GUARD_20261224 ── (TD-338)
+            return self._skip("NO_NEW_TRADES_TODAY", symbol, entry_price)
 
         if check_strategy_max_loss(self.strategy_id):
             return self._skip("MAX_LOSS_HIT", symbol, entry_price)

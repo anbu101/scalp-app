@@ -258,10 +258,10 @@ def _squareoff_live_trades() -> int:
         # that GTT is the only stop the position has. Anything left at the broker → alert.
         gtt_id = getattr(trade, "gtt_id", None)
         left = ""
-        if not confirmed:
+        if not confirmed:                       # ── ACCOUNT_GUARD_20261224 ── (the stop may have been cancelled already)
             left = (f"Scala: the exit of {symbol} is not confirmed, so the position may still be open. "
                     f"Check the broker now, and close it there if it is open. "
-                    + (f"Then delete its GTT {gtt_id}, which was left in place as its stop."
+                    + (f"Its stop is GTT {gtt_id}: once the position is closed, delete that too if it is still there."
                        if gtt_id else "It has no stop GTT."))
         elif gtt_id:
             gone = fired = False

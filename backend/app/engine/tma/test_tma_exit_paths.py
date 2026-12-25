@@ -25,5 +25,33 @@ T.configure(TM=TM, GM=GM, Manager=TM.TMATradeManager, Repo=TMARepo,
             cfg=lambda main, hedge: {"c1": {"sell": main, "buy": hedge,
                                             "max_trades_per_day": 0}})
 
+
+# ── ACCOUNT_GUARD_20261224 ── what Tomahawk does and Timberwolf does not (DEF-302)
+def test_closed_by_hand_beside_another():
+    m, br, clock, db = T._setup()
+    undo = T._beside(br, T.SHORT, T.HEDGE)
+    br.net = {T.SHORT: 0, T.HEDGE: 0}                        # the user has closed everything in Kite
+    try:
+        m._exit_group(dict(T.SL_RES), forced=True)
+        m.on_minute(T.session_ts(9, 31), None, None)
+    finally:
+        undo()
+    T.check("TC-ACCG-0296 everything was closed by hand in Kite, another strategy still has the same contracts in its book: no order goes out",
+            not br.orders and m.group is None, (br.net, br.orders))
+
+
+def test_stop_of_an_earlier_day():
+    m, br, clock, db = T._setup()
+    _BT_SESSION.reset_app_orders()
+    m.group["sell"].update(gtt_id="77", sl=179.03)
+    br.gtt_last_state = lambda gid: "triggered"
+    br.gtts = [{"id": "77", "status": "triggered", "orders": [{"result": {"order_result": {"order_id": "YESTERDAY"}}}]}]
+    m._exit_group(dict(T.SL_RES), forced=True)
+    T.check("TC-ACCG-0297 its stop fired on an earlier day and that order came to nothing: the exit goes out at once",
+            br.net == {T.SHORT: 0, T.HEDGE: 0} and T._lots(br, T.SHORT) == [65] and m.group is None, (br.net, br.orders))
+
+
+T.ALL_TESTS += (test_closed_by_hand_beside_another, test_stop_of_an_earlier_day)
+
 if __name__ == "__main__":
     T.run_all("TMA_V1")

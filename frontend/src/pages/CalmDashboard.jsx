@@ -24,6 +24,7 @@ import StrategyHost, { META } from "../components/StrategyHost";
 import { TodayRowsContext } from "../components/replay/ReplayHost";   // ── CHART_SAME_MTM_20261117 ──
 import TodayStrip from "../components/fleet/TodayStrip";
 import { useBrokerCheck, BrokerBadge, BrokerIssues } from "../components/fleet/SystemChecks";
+import StopTrading from "../components/StopTrading";   // ── ACCOUNT_GUARD_20261224 ── (TD-339)
 import { useFleetToday } from "../components/fleet/useFleetToday";
 import { useStrategyVisibility } from "../hooks/useStrategyVisibility";
 import { nowMinIst } from "../components/fleet/fleetFormat";
@@ -164,11 +165,13 @@ export default function CalmDashboard() {
   const dateLine = (periodLinks = null) => (
     <div data-testid="calm-dateline" style={{ display: "flex", alignItems: "center", gap: car ? `${SP.xs}px ${SP.sm}px` : SP.sm, flexWrap: "wrap", ...T.meta, fontSize: car ? 12 : 13, color: C.muted, paddingRight: isMobile ? SP.xxl + SP.sm : 0 }}>
       <span>{car ? "" : `${dateStr} · `}{clockNow()} · {sessionText(nowMin)}</span>
+      {isMobile && !car && <StopTrading isAdminUi={isAdminUi} short />}   {/* ── ACCOUNT_GUARD_20261224 ── (TD-339) phone: on the first line, so nothing below moves */}
       {!car && periodLinks}
       <BrokerBadge {...broker} />
       <span title={error ? String(error) : "fleet feed"} style={{ color: feedStale ? C.down : C.muted }}>
         {!loaded ? "· loading" : feedStale ? (error ? "· feed error, showing last good data" : `· feed stale ${feedAge}s`) : ""}
       </span>
+      {!isMobile && !car && <StopTrading isAdminUi={isAdminUi} />}   {/* ── ACCOUNT_GUARD_20261224 ── (TD-339) */}
       {car && periodLinks}   {/* ── CAR_SCREEN_20261223 ── time and broker share the first line */}
     </div>
   );

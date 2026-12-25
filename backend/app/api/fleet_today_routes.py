@@ -244,6 +244,7 @@ REST_EVERY_S = 60
 REST_QUIET = ((9 * 60 + 15, 9 * 60 + 20),)      # minute-of-day windows with no REST from this feed
 REST_MAX_SYMBOLS = 200
 _rest_last = [0.0]
+_rest_confirmed: Dict[str, tuple] = {}   # ── ACCOUNT_GUARD_20261224 ── symbol -> (price, when Kite last confirmed it)
 _rest_failed = [None]
 
 
@@ -295,6 +296,7 @@ def _rest_fill(legs: List[dict], now: int) -> int:
     for sym, (px, ts) in got.items():
         _seen_marks[sym] = (px, ts)
         _marks_dirty[sym] = (px, ts)
+        _rest_confirmed[sym] = (px, now)
     return len(got)
 
 
@@ -662,6 +664,11 @@ def fleet_mtm_sample_job() -> None:
             write_audit_log(f"[FLEET][MTM_SAMPLER][ERR] {e!r}")
         except Exception:
             pass
+    try:   # ── ACCOUNT_GUARD_20261224 ── (TD-338) the account loss limit, on the prices just read (returns at once when none is set)
+        from app.risk import account_guard as _ag
+        _ag.evaluate()
+    except Exception as e:
+        write_audit_log(f"[ACCOUNT_GUARD] not checked: {e!r}")
 
 
 # ─────────────────────────────── route ───────────────────────────────────

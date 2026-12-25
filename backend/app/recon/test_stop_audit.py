@@ -183,6 +183,13 @@ check("TC-SAUD-0001 no strategy LIVE and nothing held: no check, no call to Zero
 fresh(IC_V2="OFF"); ic(A, 195); B.pos = [pos(A, -195)]; B.gtts = [gtt(A, 195)]
 r = at(10, 0)
 check("TC-SAUD-0001 strategy switched off with a LIVE leg still open: checked", r["ran"] and r["ok"], r)
+fresh(IC_V2="PAPER"); ic(A, 195, exit_at=ts_of(D, 9, 50)); B.gtts = [gtt(A, 195)]
+r = at(10, 0), at(10, 4)
+check("TC-SAUD-0041 everything was closed and set to PAPER, one stop order is still at the broker: checked all the same, and told",
+      all(x["ran"] and x["ok"] for x in r) and len(crit()) == 1 and "25300" in crit()[0], (r, BELL))
+fresh(IC_V2="PAPER"); ic(A, 195, at=ts_of(date(2026, 11, 5), 9, 21), exit_at=ts_of(date(2026, 11, 5), 9, 50)); B.gtts = [gtt(A, 195)]
+r = at(10, 0)
+check("TC-SAUD-0041 the last LIVE trade was closed eight days ago and all is on PAPER: no check, no call to Zerodha", not r["ran"] and not B.calls, r)
 
 fresh(); ic(A, 195); B.pos = [pos(A, -195)]; B.gtts = [gtt(A, 195)]
 r = at(9, 28)

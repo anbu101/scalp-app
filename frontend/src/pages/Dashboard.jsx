@@ -19,11 +19,13 @@
 
 import { useEffect, useState } from "react";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { useEntitlements } from "../hooks/useEntitlements";   // ── ACCOUNT_GUARD_20261224 ──
 import { getZerodhaStatus, getStatus, getGlobalConfig } from "../api";
 import {
   LoadingAnimations, FullPageLoader, EmptyState, CardSkeleton,
 } from "../components/LoadingStates";
 import StrategyHost from "../components/StrategyHost";
+import StopTrading from "../components/StopTrading";   // ── ACCOUNT_GUARD_20261224 ── (TD-339)
 import ModernDashboard from "./ModernDashboard";   // ── DASH_MODERN_20260925 ──
 import { useAppSettings } from "../context/NotificationProvider";   // ── DASH_MODERN_20260925 ──
 import { normalizeLayout } from "../components/fleet/dashboardLayout";   // ── DASH_MODERN_20260925 ──
@@ -154,6 +156,7 @@ function DashboardHeader({ indices }) {
 // mobile). The default export at the bottom of this file is the switch.
 function LegacyDashboard() {
   const isMobile = useIsMobile();
+  const { isAdminUi } = useEntitlements();   // ── ACCOUNT_GUARD_20261224 ── strategy names in the Stop dialog
   const { ltpMap, indices, positions, positionsLoading } = useMarketData();
   // ACC2_D9: badge only when both accounts contribute rows; banner only when
   // the backend reports a configured account it could not read (fail-visible).
@@ -214,6 +217,7 @@ function LegacyDashboard() {
                 : status?.engine === "RUNNING" ? "Engine Running" : "Engine Paused"} icon="⚡" />
             <StatusBadge ok={tradingEnabled} warn={!tradingEnabled}
               text={tradingEnabled ? "Trading" : "Paused"} icon={tradingEnabled ? "▶" : "⏸"} />
+            <StopTrading isAdminUi={isAdminUi} />   {/* ── ACCOUNT_GUARD_20261224 ── */}
           </div>
         </Card>
       </div>

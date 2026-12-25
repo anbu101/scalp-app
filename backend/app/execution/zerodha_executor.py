@@ -2202,6 +2202,12 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
             return None
     # ── TMA_GTT_RACE_20260814 END ───────────────────────────────────────
 
+    # ── ACCOUNT_GUARD_20261224 ── Kite's answer as it is: what is flat by now stays in it, with today's
+    # bought and sold quantities. Raises when it cannot be read; None = the session is not ready.
+    def get_positions_raw_or_none(self) -> Optional[Dict]:
+        kite = self._kite()
+        return kite.positions() if kite else None
+
     @_order_timed   # ── ORDER_LATENCY_20261111 ──
     def place_market_sell(self, symbol: str, qty: int, price: Optional[float] = None) -> str:
         """EOD square-off for LONG positions (BB/HA). Uses REST LTP primary.

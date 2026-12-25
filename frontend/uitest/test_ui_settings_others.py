@@ -213,8 +213,8 @@ with sync_playwright() as p:
     gp = pg.locator("[data-testid=sound-others-paper]")
     check("TC-SETO-0010", ok and "9 switched off" in pg.locator("[data-testid=sound-others]").inner_text().lower()
           and pg.locator("[data-testid=sound-others-list]").get_attribute("data-open") == "false"
-          and gp.get_attribute("aria-checked") == "mixed" and rows_main == 7,
-          f"sound grid: 7 active rows + closed 'Others' row; its Paper switch shows MIXED (Scalp V1 paper off) "
+          and gp.get_attribute("aria-checked") == "mixed" and rows_main == 8,
+          f"sound grid: 8 active rows + closed 'Others' row; its Paper switch shows MIXED (Scalp V1 paper off) "
           f"({gp.get_attribute('aria-checked')}, {rows_main} rows)")
     gp.click()
     time.sleep(1.0)

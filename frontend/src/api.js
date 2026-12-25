@@ -447,6 +447,24 @@ export const killStrategy = (strategyId) =>
   api(`/api/kill/${strategyId}`, { method: "POST" });
 // ── KILL_SWITCH END ──
 
+// ── ACCOUNT_GUARD_20261224 ── (TD-338, TD-339) the Dashboard's Stop button and the account loss limit
+// (backend app/api/account_guard_routes.py). A refused call throws; guardError() is its plain sentence.
+const guardPost = (path, body = {}) => api(`/api/guard/${path}`, { method: "POST", body: JSON.stringify(body) });
+export const getGuardStatus = () => api("/api/guard/status");
+export const getGuardOpen = () => api("/api/guard/open");
+export const stopNewTrades = () => guardPost("stop");
+export const allowNewTrades = () => guardPost("allow");
+export const closeEverything = () => guardPost("close_all", { confirm: true });
+export const saveLossLimits = (limits) => guardPost("limits", limits);
+export const guardError = (e) => {
+  if (e?.controlRefused) return e.message;   // this device may only look: utils/controlRefused.js has already made it the sentence
+  try {
+    const d = JSON.parse(e.message).detail;
+    if (typeof d === "string") return d;
+  } catch { /* not the backend's answer: a network error */ }
+  return "The app did not answer. Try again.";
+};
+
 export const getSystemVersion = () =>
   api("/system/version");
 

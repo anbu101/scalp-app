@@ -56,6 +56,7 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from typing import Callable, Dict, List, Optional
 
@@ -127,6 +128,10 @@ except ImportError:                                        # standalone tests
         _BT = _ilu3.module_from_spec(_sp3)
         _sys3.modules["_broker_truth"] = _BT
         _sp3.loader.exec_module(_BT)
+try:                                                       # ── ACCOUNT_GUARD_20261224 ──
+    from app.risk import account_guard as _AG
+except ImportError:                                        # standalone tests: no such state
+    _AG = None
 
 ENTRY_CONFIRM_S = 20          # main-leg entry: wait this long, then cancel+confirm
 ORDER_POLL_S = 0.3            # ── ENTRY_FAST_CONFIRM_20261109 ── order status poll (the driver's default is 1 s): the
@@ -246,6 +251,7 @@ class VetManager:
         self.last_far_wing: Optional[Dict] = None
         import time as _t                     # ── VET_LIVE_CONFIRM_20261026 ──
         self._sleep, self._clock = _t.sleep, _t.time   # test-injectable
+        self._close_lock = threading.Lock()    # ── ACCOUNT_GUARD_20261224 ── one LIVE closing at a time
 
     # ── config helpers ──────────────────────────────────────────────────
     @property
@@ -674,6 +680,8 @@ class VetManager:
             _og = _BT.open_block("", "VET_V1", "BUY")
             if _BT.is_unknown(_og):
                 _BT.open_refused("VET_V1", "OPEN", "", _og, where="entry")
+                return None
+            if _AG is not None and _AG.refuse("VET_V1", "this trade"):   # ── ACCOUNT_GUARD_20261224 ── (TD-338)
                 return None
         if self.day_skip:   # ── VET_DTE_LIVE_20261005 ──
             write_audit_log(f"[VET][MGR] entry suppressed — {self.day_dte}DTE "
@@ -1185,9 +1193,10 @@ class VetManager:
     def retry_exit(self, ts: int) -> Optional[Dict]:
         """Coordinator hook, every minute: finish a LIVE exit that could not
         complete (the stuck leg is re-driven; nothing new is decided)."""
-        if not self.exit_pending:
+        pos = self.pos                         # ── ACCOUNT_GUARD_20261224 ── read once: a KILL can finish it right now
+        if not (pos and pos.get("exit_state")):
             return None
-        return self._close_live(self.pos["exit_state"]["reason"], ts=ts)
+        return self._close_live(pos["exit_state"]["reason"], ts=ts)
 
     def _drive(self, oid, sym: str, side: str, *, chase_s: float = EXIT_CHASE_S,
                repeg: bool = True):
@@ -1325,6 +1334,17 @@ class VetManager:
         return True
 
     def _close_live(self, reason: str, *, ts: int) -> Optional[Dict]:
+        # ── ACCOUNT_GUARD_20261224 ── KILL and the strategy's own minute closed the same trade at the same time, and
+        # each sent its orders (a naked short hedge was left). As in Timberwolf: whoever comes second leaves it alone.
+        if not self._close_lock.acquire(blocking=False):
+            write_audit_log(f"[VET][MGR] {reason}: a closing is already running")
+            return None
+        try:
+            return self._close_live_inner(reason, ts=ts) if self.pos is not None else None
+        finally:
+            self._close_lock.release()
+
+    def _close_live_inner(self, reason: str, *, ts: int) -> Optional[Dict]:
         pos = self.pos
         main, wing = pos["main"], pos["wing"]
         st = pos.get("exit_state")

@@ -56,6 +56,7 @@ import re
 import shutil
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -501,8 +502,14 @@ def do_set(args: Dict[str, Any], by: str) -> Dict[str, Any]:
         cfg["trade_on"] = value
         save_global_config(cfg)
         text = f"global trade switch {'ON' if value else 'OFF'} (was {'ON' if before else 'OFF'})"
+        note = ""                       # ── ACCOUNT_GUARD_20261224 ── /resume does not lift "no new trades today"
+        if value:
+            from app.risk import account_guard as _ag
+            if _ag.no_new_trades():
+                note = "\"No new trades today\" is still set on this machine; lift it on its Dashboard"
+                text += f". {note}"
         _announce(text, by)
-        return {"setting": "global.trade_on", "before": before, "after": value, "backup": bak}
+        return {"setting": "global.trade_on", "before": before, "after": value, "backup": bak, "note": note}
     if not re.match(r"^[A-Z0-9_]{2,20}$", strategy):
         raise ValueError("strategy is required (e.g. VET_V1)")
     from app.config.strategy_loader import _get_strategy_path, load_strategy_config_ex, save_strategy_config
@@ -753,14 +760,17 @@ def do_kill(args: Dict[str, Any], by: str) -> Dict[str, Any]:
     busy = [s for s, e in elig.items() if e.get("eligible") and e.get("in_flight") and (not want or s == want)]
     n = _open_live_legs()
 
-    def run() -> None:
-        for sid in sids:
-            try:
-                r = kill_switch.kill(sid)
-                write_audit_log(f"[SUPPORT] KILL {sid} (exit all by {by}): ok={r.get('ok')} "
-                                f"{str(r.get('error') or r.get('detail') or '')[:200]}")
-            except Exception as e:
-                write_audit_log(f"[SUPPORT] KILL {sid} (exit all by {by}) failed: {e!r}"[:300])
+    def one(sid: str) -> None:
+        try:
+            r = kill_switch.kill(sid)
+            write_audit_log(f"[SUPPORT] KILL {sid} (exit all by {by}): ok={r.get('ok')} "
+                            f"{str(r.get('error') or r.get('left') or r.get('detail') or '')[:300]}")
+        except Exception as e:
+            write_audit_log(f"[SUPPORT] KILL {sid} (exit all by {by}) failed: {e!r}"[:300])
+
+    def run() -> None:      # ── ACCOUNT_GUARD_20261224 ── side by side, like "Close everything": one that has to wait does not hold up the others
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="exit-all") as pool:
+            list(pool.map(one, sids))
 
     if sids:
         threading.Thread(target=run, name="support-exit-all", daemon=True).start()

@@ -39,6 +39,16 @@ _mk("app.api.telegram_api").notify_critical = lambda d: TG.append(d)
 IC_GM = {"IC_V1": None, "IC_V2": None}
 _mk("app.engine.ic.ic_runtime").get_ic_manager = lambda sid: IC_GM.get(sid)
 
+# ── ACCOUNT_GUARD_20261224 ── the trade book, and the looks before and after a KILL: nothing open, nothing on its way
+_mk("app.execution.strategy_executor").open_live_rows = lambda sid: 0
+_kc = _mk("app.execution.kill_check")
+_kc.before = lambda sid: {"held": set(), "run": True, "texts": []}
+_kc.left = lambda sid: {"left": [], "known": True}
+_kc.entry_running = lambda sid: False
+_kc.open_text = lambda sid: ""
+_kc.ended = _kc.watched = _kc.unwatched = lambda sid: None
+sys.modules["app.execution"].kill_check = _kc
+
 import kill_switch as KS
 sys.modules["app.execution.kill_switch"] = KS
 

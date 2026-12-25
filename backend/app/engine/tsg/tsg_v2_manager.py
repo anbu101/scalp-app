@@ -31,6 +31,7 @@ from typing import Dict, List, Optional
 from app.event_bus.audit_logger import write_audit_log
 from app.db.paper_trades_repo import insert_paper_trade
 from app.execution import broker_truth as _BT
+from app.risk import account_guard as _AG            # ── ACCOUNT_GUARD_20261224 ──
 
 from app.engine.tsg.tsg_live_core import (
     D_ABORTED, D_CLOSED, D_CLOSING, D_IDLE, D_OPEN, D_PARTIAL, D_SKIPPED, L_OPEN,
@@ -224,6 +225,12 @@ class TsgV2Manager(TsgManager):
 
     # ── mid-day orders ─────────────────────────────────────────────────
     def _land(self, now_hm: str, exit_hm: str, only: Optional[tuple] = None) -> None:
+        try:
+            self._land_minute(now_hm, exit_hm, only)
+        finally:                           # ── ACCOUNT_GUARD_20261224 ── left behind, it would let later orders past a Stop
+            _BT.LEDGER.release(self.STRATEGY_ID, {"(bank)": 0})
+
+    def _land_minute(self, now_hm: str, exit_hm: str, only: Optional[tuple]) -> None:
         core = self._core
         reqs = core.take_landings(now_hm, exit_hm, only=only)   # ── TSG_V2_ED2_20261217 ──
         if not reqs:
@@ -244,10 +251,24 @@ class TsgV2Manager(TsgManager):
             it = (self._token_by_sym.get(s) or {}).get("instrument_type")
             if it in ladder and p and p > 0:
                 ladder[it].append((s, float(p)))
-        landed_bank = False
+        landed_bank, bank_no = False, None
         for n, r in enumerate(reqs, 1):
             what = (f"{'SELL' if r['action'] == 'SELL' else 'BUY'} {r['opt_type']} ≤ ₹{r['cap']:g}"
                     f" ({'bank re-entry' if r['kind'] == 'BANK' else ('noon buy, index ' + format(r.get('move', 0), '+.2f') + '%') if r['kind'] == 'NOON' else 'adjustment after ' + r['kind']})")   # ── TSG_V2_ED2_20261217 ──
+            # ── ACCOUNT_GUARD_20261224 ── (TD-338) no new LIVE trade today: the bank's re-sold shorts and the noon
+            # buy are new risk and are dropped (as when no strike fits); an adjustment buy still lands. The bank's
+            # shorts are asked for once and kept reserved until the last is placed: both are sold, or neither
+            if not self._paper and r["kind"] in ("BANK", "NOON"):
+                if r["kind"] == "NOON":
+                    no = _AG.refuse(self.STRATEGY_ID, what)
+                else:
+                    if bank_no is None:
+                        _BT.LEDGER.reserve(self.STRATEGY_ID, {"(bank)": 0})     # 0 = seen by the order layer only
+                        bank_no = bool(_AG.refuse(self.STRATEGY_ID, what))
+                    no = bank_no
+                if no:
+                    core.landing_failed(r)
+                    continue
             pick, _og_why = self._og_pick(core, r, ladder)   # ── OPEN_GUARD_20261217 ──
             try:                                           # ── PICK_RECORD_20261218 ── (TD-297) what the pick saw: log only
                 from app.engine import pick_record as _PR
@@ -338,10 +359,14 @@ class TsgV2Manager(TsgManager):
         self._entry_wip = {"kind": "LAND", "req": dict(r), "rest": [dict(x) for x in rest],
                            "open": core.state in (D_OPEN, D_PARTIAL) and not core.post_sl}
         try:
-            res = self._place_and_confirm(leg)
+            if r["kind"] in ("IV", "SL"):            # ── ACCOUNT_GUARD_20261224 ── a running trade's own adjustment buy
+                with _AG.adjustment():
+                    res = self._place_and_confirm(leg)
+            else:
+                res = self._place_and_confirm(leg)
         finally:
             try:
-                _BT.LEDGER.release(self.STRATEGY_ID)
+                _BT.LEDGER.release(self.STRATEGY_ID, {leg.symbol: 0})   # ── ACCOUNT_GUARD_20261224 ── not the bank's other short
             except Exception:
                 pass
         if res.get("ok"):

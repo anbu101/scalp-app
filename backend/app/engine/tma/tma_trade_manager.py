@@ -147,6 +147,7 @@ except ImportError:  # standalone tests
     from pathlib import Path as _Path
     _sys.path.insert(0, str(_Path(__file__).resolve().parents[3]))
     from app.execution.exit_order_driver import drive_exit_order
+from app.execution import broker_truth as _BT                   # noqa: E402  ── ACCOUNT_GUARD_20261224 ──
 
 # ── FILL_TRUTH_TMA_20261102 BEGIN ── shared exit-fill rule (app/execution/fill_pick.py,
 # FILL_TRUTH_20261102). Loaded by path when the app package is stubbed.
@@ -417,12 +418,15 @@ class TMATradeManager:
                              severity="error", strategy_id=self._sid, mode="live")
                 return
             self._live_block = None                # ── PAPER_FALLBACK_20261103 ──
-            entered = self._enter_live(sig, snap, chain,
-                                       sell_sym, hedge_sym, sell_qty, buy_qty,
-                                       smeta, hmeta,
-                                       model_sell=float(fill_c["close"]),
-                                       model_hedge=float(hfill_c["close"]),
-                                       hedge_fb=pend["hedge_fallback"])
+            try:
+                entered = self._enter_live(sig, snap, chain,
+                                           sell_sym, hedge_sym, sell_qty, buy_qty,
+                                           smeta, hmeta,
+                                           model_sell=float(fill_c["close"]),
+                                           model_hedge=float(hfill_c["close"]),
+                                           hedge_fb=pend["hedge_fallback"])
+            finally:
+                _BT.LEDGER.release(self._sid)     # ── ACCOUNT_GUARD_20261224 ──
             if not entered:
                 # ── PAPER_FALLBACK_20261103 ── PAPER_LIVE: the paper book is a
                 # twin of the LIVE rows, so a margin-refused LIVE entry used to
@@ -585,6 +589,9 @@ class TMATradeManager:
                 pass
             return False
 
+        # ── ACCOUNT_GUARD_20261224 ── (TD-338) both orders are one entry: a "no new trades" set between the hedge
+        # and the short lets it finish. Quantity 0 = noted for that only, the other strategies see no change
+        _BT.LEDGER.reserve(self._sid, {hedge_sym: 0, sell_sym: 0})
         # 1) BUY hedge FIRST; fill CONFIRMED before any SELL exists.
         try:
             res = self.executor.place_buy(hedge_sym, int(hmeta.get("token") or 0),
@@ -1144,6 +1151,30 @@ class TMATradeManager:
                     gone = self.executor.cancel_gtt_verified(gid)
                 except Exception as e:
                     write_audit_log(f"[{self._sid}][EXIT][CANCEL_ERR] gtt={gid} {e}")
+                # ── ACCOUNT_GUARD_20261224 ── (as Timberwolf) the stop has fired already: what it placed is
+                # this buy-back, and no second one goes out beside it. (Only an order of today's book: one of
+                # an earlier day can neither fill nor be cancelled any more.)
+                try:
+                    _seen = getattr(self.executor, "gtt_last_state", lambda _g: "")(gid)
+                    if gone and "SELL" not in seed_working and _seen == "triggered":
+                        _want, _sym = int(g["sell"]["qty"]), g["sell"]["symbol"]
+                        _w, _q, _px = _BT.fired_gtt_orders(self.executor, gid, symbol=_sym, short=True, qtys=[_want]) or [], 0, None
+                        if _w:
+                            _today = {str(o.get("order_id")) for o in self.executor.get_orders() or []}
+                            _w = [o for o in _w if str(o) in _today]
+                        if not _w:
+                            _q, _px = _BT.foreign_exit_fill(self.executor, _sym, True, want_qty=_want,
+                                                            not_before_ts=g.get("sig_ts"))
+                        if _w:
+                            _BT.claim_orders(_w)
+                            seed_working = dict(seed_working, SELL=_w[0])
+                        elif _q and _px:
+                            g["_gtt_prefill"] = (_q, _px)
+                        if _w or _q:
+                            write_audit_log(f"[{self._sid}][EXIT][ADOPT] the stop {gid} has fired: "
+                                            f"order {_w or '-'} filled {_q} @{_px} — not bought again")
+                except Exception as e:
+                    write_audit_log(f"[{self._sid}][EXIT][ADOPT_ERR] gtt={gid} {e!r}")
                 if gone:
                     g["sell"]["gtt_id"] = None
                 elif not forced:
@@ -1171,7 +1202,8 @@ class TMATradeManager:
                 "sell_done": bool(sell_already_flat),
                 "sell_px": (float(res["exit_price"]) if sell_already_flat
                             else None),
-                "sell_fills": [], "hedge_done": False, "hedge_px": None,
+                "sell_fills": ([g.pop("_gtt_prefill")] if g.get("_gtt_prefill") else []),
+                "hedge_done": False, "hedge_px": None,
                 "hedge_fills": [], "working": dict(seed_working),
                 "attempts": 0, "alerted": set(), "started": time.time(),
             }
@@ -1209,7 +1241,9 @@ class TMATradeManager:
 
     # ── broker truth helpers ─────────────────────────────────────────
     def _net_qty(self, symbol: str) -> Optional[int]:
-        """Broker net quantity for symbol (0 when absent); None = unreadable."""
+        """Broker net quantity for symbol (0 when absent); None = unreadable. It is the whole ACCOUNT's, other
+        strategies' lots included: an exit never sends more than that, and never more than what our own fills
+        have left of our quantity (── ACCOUNT_GUARD_20261224 ──)."""
         try:
             pos = self.executor.get_open_positions_or_none()
         except Exception as e:
@@ -1257,6 +1291,12 @@ class TMATradeManager:
         settled = self._settle_leg_order(st, "SELL", sym, "BUY")
         if settled is None:
             return False
+        # ── ACCOUNT_GUARD_20261224 ── our own fills first: the position list can be behind them
+        got = sum(q for q, _ in st["sell_fills"])
+        if got >= qty:
+            st["sell_done"] = True
+            st["sell_px"] = self._vwap(st["sell_fills"]) or st["model_sell_px"]
+            return True
         observed = self._net_qty(sym)
         if observed is not None and observed >= 0:
             # Flat at the broker: our fill, a GTT fill, or a manual exit.
@@ -1282,7 +1322,7 @@ class TMATradeManager:
             st["sell_done"] = True
             st["sell_px"] = self._vwap(st["sell_fills"]) or st["model_sell_px"]
             return True
-        buy_qty = qty if observed is None else min(qty, -observed)
+        buy_qty = (qty - got) if observed is None else min(qty - got, -observed)
         if observed is not None and -observed < qty:
             write_audit_log(f"[{self._sid}][EXIT][PARTIAL] {sym} open short "
                             f"{-observed} < {qty} — buying back only the open qty")
@@ -1297,7 +1337,7 @@ class TMATradeManager:
         filled = self._settle_leg_order(st, "SELL", sym, "BUY")
         if filled is None:
             return False
-        if filled and buy_qty == qty and observed is not None:
+        if sum(q for q, _ in st["sell_fills"]) >= qty or (filled and buy_qty == qty and observed is not None):
             st["sell_done"] = True
             st["sell_px"] = self._vwap(st["sell_fills"]) or st["model_sell_px"]
             return True
@@ -1319,6 +1359,11 @@ class TMATradeManager:
         settled = self._settle_leg_order(st, "HEDGE", sym, "SELL")
         if settled is None:
             return False
+        got = sum(q for q, _ in st["hedge_fills"])          # ── ACCOUNT_GUARD_20261224 ── as above
+        if qty > 0 and got >= qty:
+            st["hedge_done"] = True
+            st["hedge_px"] = self._vwap(st["hedge_fills"]) or self._hedge_exit_price(g, st["exit_ts"])
+            return True
         observed = self._net_qty(sym)
         if observed is not None and observed <= 0:
             px = self._vwap(st["hedge_fills"])
@@ -1335,7 +1380,7 @@ class TMATradeManager:
             st["hedge_px"] = (self._vwap(st["hedge_fills"])
                               or self._hedge_exit_price(g, st["exit_ts"]))
             return True
-        sell_qty = qty if observed is None else min(qty, observed)
+        sell_qty = (qty - got) if observed is None else min(qty - got, observed)
         try:
             oid = self.executor.place_market_sell(sym, sell_qty)
         except Exception as e:
@@ -1347,7 +1392,8 @@ class TMATradeManager:
         if filled is None:
             return False
         after = self._net_qty(sym)
-        if (after is not None and after <= 0) or (filled and after is None):
+        if (sum(q for q, _ in st["hedge_fills"]) >= qty
+                or (after is not None and after <= 0) or (filled and after is None)):
             st["hedge_done"] = True
             st["hedge_px"] = (self._vwap(st["hedge_fills"])
                               or self._last_fill_px(sym, "SELL")

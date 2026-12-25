@@ -98,9 +98,9 @@ class FakeBroker:
     def _place(self, sym, txn, qty, price, manual=False):
         # Selling a long that is the cover for an open short of the SAME
         # option type (CE/PE) leaves that short naked → margin rejection.
-        if txn == "SELL" and self.net.get(sym, 0) > 0 and any(
-                q < 0 for k, q in self.net.items()
-                if k != sym and k[-2:] == sym[-2:]):
+        side = [q for k, q in self.net.items() if k[-2:] == sym[-2:]]
+        if txn == "SELL" and self.net.get(sym, 0) > 0 and (
+                sum(q for q in side if q > 0) - qty < -sum(q for q in side if q < 0)):
             raise RuntimeError('Relay /relay/place_order failed HTTP 500: '
                                '{"error": "Insufficient funds. Margin '
                                'required: 183786.85. Margin available: '
@@ -382,6 +382,61 @@ def test_gtt_triggered_dead_order_stays_critical():
           str([o for o in br.orders if o["tradingsymbol"] == SHORT]))
 
 
+# ── ACCOUNT_GUARD_20261224 ── both strategies: whose lots an exit goes by, and a position list that is behind its fills
+from app.execution import broker_truth as _BT                   # noqa: E402
+
+
+def _beside(br, *syms):
+    """another strategy holds as much of these contracts, in the same account"""
+    real = _BT.LEDGER.shared
+    _BT.LEDGER.shared = lambda sym, me: sym in syms
+    for s in syms:
+        br.net[s] *= 2
+    return lambda: setattr(_BT.LEDGER, "shared", real)
+
+
+def _lots(br, sym):
+    return [o["quantity"] for o in br.orders if o["tradingsymbol"] == sym]
+
+
+def test_only_its_own_lots():
+    m, br, clock, db = _setup()
+    undo = _beside(br, SHORT, HEDGE)
+    try:
+        m._exit_group(dict(SL_RES), forced=True)
+        m.on_minute(session_ts(9, 31), None, None)
+    finally:
+        undo()
+    check("TC-ACCG-0295 beside another strategy on the same contracts it closes its own lots once and leaves the other's",
+          br.net == {SHORT: -65, HEDGE: 65} and _lots(br, SHORT) == [65] and _lots(br, HEDGE) == [65] and m.group is None, (br.net, br.orders))
+
+
+def test_position_list_behind():
+    m, br, clock, db = _setup()
+    br.get_open_positions_or_none = lambda: [{"tradingsymbol": SHORT, "quantity": -65}, {"tradingsymbol": HEDGE, "quantity": 65}]
+    m._exit_group(dict(SL_RES), forced=True)
+    m.on_minute(session_ts(9, 31), None, None)
+    check("TC-ACCG-0295b a position list that is behind its fills sends no second order",
+          br.net == {SHORT: 0, HEDGE: 0} and _lots(br, SHORT) == [65] and _lots(br, HEDGE) == [65] and m.group is None, (br.net, br.orders))
+
+
+def test_fired_stop_is_the_buy_back():
+    for listed in (True, False):
+        m, br, clock, db = _setup()
+        _BT.reset_app_orders()                               # (the fake broker starts its order numbers again)
+        undo = _beside(br, SHORT, HEDGE)
+        m.group["sell"].update(gtt_id="77", sl=179.03)
+        br.gtt_last_state = lambda gid: "triggered"
+        oid = br.manual(SHORT, "BUY", 65)                    # what the stop has just bought back
+        br.gtts = [{"id": "77", "status": "triggered", "orders": [{"result": {"order_result": {"order_id": oid}} if listed else None}]}]
+        try:
+            m._exit_group(dict(SL_RES), forced=True)
+        finally:
+            undo()
+        check(f"TC-ACCG-0295c its stop fired a moment before the exit ({'its order is listed' if listed else 'not listed yet'}): the short is not bought back twice",
+              br.net == {SHORT: -65, HEDGE: 65} and _lots(br, SHORT) == [65] and m.group is None, (br.net, br.orders))
+
+
 def _tg_capture():
     import importlib
     try:
@@ -436,7 +491,8 @@ def test_router_forwards():
     check("F: unsupported executor raises (caller fail-open), not AttributeError", ok)
 
 
-ALL_TESTS = (test_repeg_fills_then_hedge,
+ALL_TESTS = (test_only_its_own_lots, test_position_list_behind, test_fired_stop_is_the_buy_back,
+             test_repeg_fills_then_hedge,
              test_stuck_keeps_hedge_then_manual_flatten,
              test_unconfirmed_cancel_never_doubles,
              test_gtt_triggered_unfilled_escalates,

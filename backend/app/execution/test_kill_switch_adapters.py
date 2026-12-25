@@ -18,6 +18,16 @@
 #                 watch flips to PAPER only once the kicker is gone too
 #   TC-EXEC-0343  IC_V4 with a LIVE group open under a non-LIVE mode is killable
 #
+# ── ACCOUNT_GUARD_20261224 ── (TD-339) without a manager the trade book speaks:
+#   TC-ACCG-0160  no manager and open LIVE rows: not flat, not sent to PAPER, "close it in Kite"
+#   TC-ACCG-0161  a manager that holds nothing is flat only if the book agrees
+#   TC-ACCG-0162  an entry order on its way is not flat; the watch flips once it is settled
+#   TC-ACCG-0163  a running manager that closes its position: the same report, trail and flip as before
+#   TC-ACCG-0265       the report of the last KILL, for a page that did not get the answer
+#   TC-ACCG-0282       a KILL that did not get flat: no new entry until its watch has ended
+#   TC-ACCG-0211…0216  the looks before and after (execution/kill_check.py): when each one runs, what it
+#                 changes in the report, and a fault in one of them never stops a KILL
+#
 # Same stub-injection convention as test_kill_switch.py (no strategy engine is
 # imported). Run: python3 test_kill_switch_adapters.py
 import ast
@@ -137,6 +147,22 @@ RUNTIMES = {"BRK_V1": "app.engine.brk.brk_runtime", "ORB_V1": "app.engine.orb.or
 for _sid, _m in RUNTIMES.items():
     _mk(_m)
 
+BOOK, ON_WAY, BOOK_READS = {}, {}, []     # ── ACCOUNT_GUARD_20261224 ── open LIVE rows (None = unreadable), entry orders
+_mk("app.execution.strategy_executor").open_live_rows = lambda sid: (BOOK_READS.append(sid), BOOK.get(sid, 0))[1]
+PRE, LEFT, LOOKS = {}, {}, []             # what the look before a KILL and the look after it say; the order of all looks
+_kc = _mk("app.execution.kill_check")
+_kc.before = lambda sid: (LOOKS.append("before"), {"held": set(), "run": True, "texts": [], **PRE.get(sid, {})})[1]
+_kc.left = lambda sid: (LOOKS.append("left"), {"left": [], "known": True, **LEFT.get(sid, {})})[1]
+_kc.entry_running = lambda sid: bool(ON_WAY.get(sid))
+_kc.open_text = lambda sid: "BUY 65 N24000CE" if BOOK.get(sid) else ""
+_kc.ended = lambda sid: LOOKS.append("ended")
+PUSHED = []
+_kc.push = PUSHED.append
+_kc.closed_text = lambda sid: ""
+_kc.watched = lambda sid: LOOKS.append(f"watched {len(SPAWNED)}")
+_kc.unwatched = lambda sid: LOOKS.append(f"unwatched {CFG[sid]['trade_execution_mode']}")
+sys.modules["app.execution"].kill_check = _kc
+
 import kill_switch as KS  # noqa: E402
 
 sys.modules["app.execution.kill_switch"] = KS
@@ -151,9 +177,9 @@ def _set_runtime(sid, mgr):
 
 @pytest.fixture(autouse=True)
 def clean():
-    for x in (AUDIT, ALERTS, TG, SAVED, SPAWNED):
+    for x in (AUDIT, ALERTS, TG, SAVED, SPAWNED, LOOKS, PUSHED):
         x.clear()
-    for d in (CFG, DB_OPEN, MGR, IC_GM):
+    for d in (CFG, DB_OPEN, MGR, IC_GM, BOOK, ON_WAY, BOOK_READS, PRE, LEFT):
         d.clear()
     CFG_RAISE.clear(); SAVE_RAISE.clear(); DB_RAISE.clear()
     OPEN.update(v3=0, v5=0)
@@ -174,6 +200,9 @@ def clean():
     KS._ADAPTERS.clear(); KS._ADAPTERS.update(adapters)
     KS._VERIFIERS.clear(); KS._VERIFIERS.update(verifiers)
     KS.KILL_STRATEGIES[:] = ids
+
+
+SEEN = {"held": 0, "left": [], "checked": True}      # ── ACCOUNT_GUARD_20261224 ── in every report of a flat strategy
 
 
 def _live(sid):
@@ -293,7 +322,7 @@ def test_0261_scalp_v1_closes_and_flips():
     DB_OPEN["SCALP_V1"] = 3
     res = KS.kill("SCALP_V1")
     assert res == {"ok": True, "strategy_id": "SCALP_V1", "closed": 3, "remaining": 0,
-                   "mode_flipped": True, "detail": []}
+                   "mode_flipped": True, "detail": [], **SEEN}
     assert SQ["calls"] == 2 and CFG["SCALP_V1"]["trade_execution_mode"] == "PAPER"
 
 
@@ -411,7 +440,7 @@ class _GM:
 
 def test_0265_ic_adapter_shapes():
     DB_OPEN["IC_V1"] = 3
-    assert KS._kill_ic("IC_V1") == {"closed": 0, "remaining": 3, "detail": ["manager not running"]}
+    assert KS._kill_ic("IC_V1") == {"closed": 0, "remaining": 3, "detail": ["manager not running"], "not_running": True}
     IC_GM["IC_V1"] = _GM({"closed": 4, "remaining": 0,
                           "stuck_gtts": [{"gtt_id": "901", "symbol": "N24150CE", "leg_id": "L1"}]})
     DB_OPEN["IC_V1"] = 2
@@ -459,7 +488,7 @@ GROUP = [("TMA_V1", "_kill_tma", "group", "kill_close"),
 @pytest.mark.parametrize("sid,fn,attr,call", GROUP, ids=[g[0] for g in GROUP])
 def test_0266_group_adapters(sid, fn, attr, call):
     run = getattr(KS, fn)
-    assert run() == {"closed": 0, "remaining": 0, "detail": ["manager not running"]}
+    assert run() == {"closed": 0, "remaining": 0, "detail": ["manager not running"], "no_settle": False}
     m = _GroupMgr(attr)
     MGR[sid] = m
     before = int(time.time())
@@ -500,12 +529,166 @@ def test_0266_group_kill_end_to_end(sid, fn, attr, call):
     res = KS.kill(sid)
     assert res["ok"] is True and res["closed"] == 1 and res["mode_flipped"] is True
     assert CFG[sid]["trade_execution_mode"] == "PAPER"
+    assert BOOK_READS == []                       # TC-ACCG-0163: it closed its own position: nothing else is asked
     # a group that stays open: the verifier sees it, mode stays LIVE, a watch starts
     MGR[sid] = _GroupMgr(attr, closes=False)
     _live(sid)
     res = KS.kill(sid)
     assert res["ok"] is False and res["remaining"] == 1 and res["watching"] is True
     assert CFG[sid]["trade_execution_mode"] == "LIVE" and len(SPAWNED) == 1
+
+
+# ── ACCOUNT_GUARD_20261224 BEGIN ── the book speaks when no manager does
+@pytest.mark.parametrize("sid,fn,attr,call", GROUP, ids=[g[0] for g in GROUP])
+def test_accg_0160_not_running_with_open_legs(sid, fn, attr, call):
+    BOOK[sid] = 2
+    assert getattr(KS, fn)() == {"closed": 0, "remaining": 2, "not_running": True, "no_settle": True,
+                                 "detail": ["manager not running"]}
+    assert KS._verify(sid) == 2
+    _live(sid)
+    t0 = CLOCK[0]
+    res = KS.kill(sid)
+    assert res["ok"] is False and res["remaining"] == 2 and res["not_running"] is True and res["mode_flipped"] is False
+    assert CFG[sid]["trade_execution_mode"] == "LIVE" and SAVED == []
+    assert CLOCK[0] == t0 and KS.NOT_RUNNING in res["detail"]     # nothing was sent, so nothing to wait for
+    assert "so the app cannot close it: close it in Kite. Delete its stop order (GTT) there too" in TG[-1]["message"]
+    assert "Still open: BUY 65 N24000CE (by the app's own records: compare with Kite first)." in TG[-1]["message"]
+    BOOK[sid] = 0                                                 # closed in Kite and booked: the watch finishes it
+    SPAWNED[0]()
+    assert CFG[sid]["trade_execution_mode"] == "PAPER"
+    BOOK[sid] = None                                              # unreadable: never flat
+    _live(sid)
+    res = KS.kill(sid)
+    assert res["ok"] is False and res["remaining"] == -1 and CFG[sid]["trade_execution_mode"] == "LIVE"
+
+
+@pytest.mark.parametrize("sid,fn,attr,call", GROUP, ids=[g[0] for g in GROUP])
+def test_accg_0161_flat_manager_and_a_leg_in_the_book(sid, fn, attr, call):
+    MGR[sid] = _GroupMgr(attr, opened=False)
+    BOOK[sid] = 1
+    _live(sid)
+    res = KS.kill(sid)
+    assert res["ok"] is False and res["remaining"] == 1 and CFG[sid]["trade_execution_mode"] == "LIVE"
+    BOOK[sid] = 0
+    res = KS.kill(sid)
+    assert res["ok"] is True and res["closed"] == 0 and CFG[sid]["trade_execution_mode"] == "PAPER"
+
+
+def test_accg_0162_entry_on_its_way_is_not_flat():
+    KS.register_adapter("ORB_V1", lambda: 0)
+    _set_runtime("ORB_V1", types.SimpleNamespace(pos=None))
+    ON_WAY["ORB_V1"] = [{"oid": "1"}]
+    _live("ORB_V1")
+    res = KS.kill("ORB_V1")
+    assert res["ok"] is False and res["remaining"] == -1 and CFG["ORB_V1"]["trade_execution_mode"] == "LIVE"
+    ON_WAY.clear()                                                # rejected by the broker
+    SPAWNED[0]()
+    assert CFG["ORB_V1"]["trade_execution_mode"] == "PAPER"
+    # one position closed, a second entry on its way: not flat either
+    KS.register_adapter("BB_V1", _adapter(closed=1, remaining=0))
+    ON_WAY["BB_V1"] = [{"oid": "2"}]
+    _live("BB_V1")
+    assert KS.kill("BB_V1")["ok"] is False and CFG["BB_V1"]["trade_execution_mode"] == "LIVE"
+
+
+def test_accg_0163_running_manager_unchanged():
+    MGR["TMA_V2"] = _GroupMgr("group")
+    _live("TMA_V2")
+    assert KS.kill("TMA_V2") == {"ok": True, "strategy_id": "TMA_V2", "closed": 1, "remaining": 0, "mode_flipped": True, "detail": [], **SEEN}
+    assert BOOK_READS == [] and CLOCK[0] == 1000.0
+    assert AUDIT == ["[KILL][TMA_V2] ═══ KILL SWITCH PRESSED ═══", "[KILL][TMA_V2] mode LIVE → PAPER",
+                     "[KILL][TMA_V2] complete closed=1 mode_flipped=True"]
+
+
+def _steps(sid, remaining=0):
+    """An adapter and a PAPER flip that write themselves into the order of the looks."""
+    KS.register_adapter(sid, lambda: (LOOKS.append("close"), {"closed": 1, "remaining": remaining, "detail": []})[1], verify=lambda: remaining)
+    _live(sid)
+
+
+def test_accg_0211_order_of_the_steps(monkeypatch):
+    """The look, the closing, PAPER, and only then the second look, with the lock free for nobody else in between."""
+    _steps("SCALP_V1")
+    flip = KS._flip_to_paper
+    monkeypatch.setattr(KS, "_flip_to_paper", lambda sid: (LOOKS.append("paper"), flip(sid))[1])
+    PRE["SCALP_V1"] = {"held": {"N24000CE", "N24100PE"}}
+    res = KS.kill("SCALP_V1")
+    assert LOOKS == ["before", "close", "paper", "left", "ended"] and res["ok"] is True and res["held"] == 2
+    assert PUSHED == []
+    LOOKS.clear()
+    _steps("SCALP_V1", remaining=1)                     # not flat: nothing is asked afterwards, the mode stays
+    BOOK["SCALP_V1"] = 1
+    res = KS.kill("SCALP_V1")
+    assert LOOKS == ["before", "close", "watched 0", "ended"] and res["ok"] is False and "Still open: BUY 65 N24000CE." in res["detail"]
+    assert CFG["SCALP_V1"]["trade_execution_mode"] == "LIVE"
+    assert len(PUSHED) == KS.SETTLE_SECS / KS.SETTLE_POLL      # while it waited for the fill, the closing order was looked after
+
+
+def test_accg_0212_only_an_entry_that_cannot_be_ended():
+    """Nothing but an entry order that could not be cancelled: the strategy is not asked to close, and stays LIVE."""
+    _steps("SCALP_V1")
+    PRE["SCALP_V1"] = {"run": False, "texts": ["The entry order SELL 65 N24000CE still waits at the broker."]}
+    res = KS.kill("SCALP_V1")
+    assert "close" not in LOOKS and res["ok"] is False and res["remaining"] == -1 and res["watching"] is True
+    assert res["detail"][0].startswith("The entry order SELL 65") and CFG["SCALP_V1"]["trade_execution_mode"] == "LIVE"
+    assert CLOCK[0] == 1000.0                           # and it does not wait another half minute for it
+    assert "The entry order SELL 65" in TG[-1]["message"]
+
+
+def test_accg_0213_left_at_the_broker():
+    _steps("SCALP_V1")
+    LEFT["SCALP_V1"] = {"left": ["Still open at the broker: SELL 65 N24000CE. Close it in Kite."]}
+    res = KS.kill("SCALP_V1")
+    assert res["ok"] is False and res["mode_flipped"] is True and res["remaining"] == 0 and res["left"] == LEFT["SCALP_V1"]["left"]
+    assert CFG["SCALP_V1"]["trade_execution_mode"] == "PAPER"
+    assert "SELL 65 N24000CE" in TG[-1]["message"] and TG[-1]["severity"] == "error" and "SELL 65 N24000CE" in ALERTS[-1][1]
+
+
+def test_accg_0214_broker_not_read():
+    _steps("SCALP_V1")
+    LEFT["SCALP_V1"] = {"known": False}
+    res = KS.kill("SCALP_V1")
+    assert res["ok"] is True and res["checked"] is False and res["left"] == [] and TG == []
+
+
+@pytest.mark.parametrize("name", ["before", "left", "entry_running", "open_text", "ended"])
+def test_accg_0215_a_fault_in_a_look(monkeypatch, name):
+    """KILL closes, switches to PAPER and gives its lock back, whatever breaks in the looks."""
+    def boom(sid):
+        raise RuntimeError("out of memory")
+    monkeypatch.setattr(_kc, name, boom)
+    _steps("SCALP_V1")
+    res = KS.kill("SCALP_V1")
+    assert res["ok"] is True and "close" in LOOKS and CFG["SCALP_V1"]["trade_execution_mode"] == "PAPER"
+    assert res["checked"] is (name != "left") and not KS._LOCKS["SCALP_V1"].locked()
+    _steps("SCALP_V1", remaining=1)
+    assert KS.kill("SCALP_V1")["ok"] is False and not KS._LOCKS["SCALP_V1"].locked()
+
+
+def test_accg_0216_the_report_is_kept():
+    """Close everything reads what a KILL on the card said; while one runs there is none."""
+    KS.register_adapter("SCALP_V1", lambda: (LOOKS.append(KS.report("SCALP_V1")), 1)[1], verify=lambda: 0)
+    _live("SCALP_V1")
+    res = KS.kill("SCALP_V1")
+    assert LOOKS[1] is None and KS.report("SCALP_V1") == res
+    assert KS.kill("SCALP_V1")["error"] == "NOT_LIVE" and KS.report("SCALP_V1") == res
+    assert KS.report("SCALP_V1", time.monotonic() + 1) is None        # one that is older than the run that asks
+
+
+def test_accg_0265_the_last_report_for_the_page():
+    """A page that did not get the answer asks for it: none while a KILL runs, then what it said, with a number of its own."""
+    KS.register_adapter("SCALP_V1", lambda: (LOOKS.append(KS.last("SCALP_V1")), 1)[1], verify=lambda: 0)
+    _live("SCALP_V1")
+    KS._REPORTS.clear()
+    res = KS.kill("SCALP_V1")
+    one = KS.last("SCALP_V1")
+    assert LOOKS[1] is None and {k: v for k, v in one.items() if k != "id"} == res and "id" not in res
+    KS.kill("SCALP_V1")                                  # not LIVE any more: nothing new to show
+    assert KS.last("SCALP_V1") == one
+    _live("SCALP_V1")
+    KS.kill("SCALP_V1")
+    assert KS.last("SCALP_V1")["id"] != one["id"]
+# ── ACCOUNT_GUARD_20261224 END ──
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -624,7 +807,7 @@ def test_0269_clean_kill_trail():
     gen = KS._WATCH_GEN.get("SCALP_V1", 0)
     res = KS.kill("SCALP_V1")
     assert res == {"ok": True, "strategy_id": "SCALP_V1", "closed": 2, "remaining": 0,
-                   "mode_flipped": True, "detail": []}
+                   "mode_flipped": True, "detail": [], **SEEN}
     assert KS._WATCH_GEN["SCALP_V1"] == gen + 1
     assert CFG["SCALP_V1"] == {"trade_execution_mode": "PAPER", "lots": 3}
     assert AUDIT == ["[KILL][SCALP_V1] ═══ KILL SWITCH PRESSED ═══",
@@ -644,7 +827,7 @@ def test_0270_flat_but_flip_failed():
     res = KS.kill("SCALP_V1")
     assert res == {"ok": True, "strategy_id": "SCALP_V1", "closed": 1, "remaining": 0,
                    "mode_flipped": False,
-                   "detail": ["positions flat but MODE FLIP FAILED — flip to PAPER manually in Settings"]}
+                   "detail": ["positions flat but MODE FLIP FAILED — flip to PAPER manually in Settings"], **SEEN}
     assert "[KILL][SCALP_V1][MODE_FLIP_FAIL] OSError('disk full')" in AUDIT
     assert AUDIT[-1] == "[KILL][SCALP_V1] complete closed=1 mode_flipped=False"
     assert TG == [{"message": "SCALP_V1 KILL: flat, but the PAPER mode flip failed — set it manually.",
@@ -678,7 +861,7 @@ def test_0272_stuck_trail():
     res = KS.kill("SCALP_V1")
     watch = "watching: mode switches to PAPER by itself once flat (up to 30 min)"
     assert res == {"ok": False, "strategy_id": "SCALP_V1", "closed": 1, "remaining": 2,
-                   "mode_flipped": False, "detail": ["leg stuck", watch], "watching": True}
+                   "mode_flipped": False, "detail": ["leg stuck", watch], "watching": True, "held": 0}
     assert len(SPAWNED) == 1
     assert AUDIT[-1] == (f"[KILL][SCALP_V1][STUCK] closed=1 remaining=2 waited=30.0s "
                          f"watching=True detail={['leg stuck', watch]}")
@@ -808,6 +991,29 @@ def test_0274_watch_stops_on_mode_change_or_new_kill():
     SPAWNED[0]()
     assert AUDIT[-1] == "[KILL][SCALP_V1][WATCH] mode is now OFF — stopped watching"
     assert TG == []
+
+
+def test_0282_no_new_entry_until_the_watch_ends():
+    """TC-ACCG-0282: new entries stay refused from before the watch starts until it has ended, whichever way it ends."""
+    _stuck_then(flat_after_polls=20)
+    assert LOOKS == ["before", "watched 0", "ended"]                # asked for before the watch runs
+    LOOKS.clear()
+    SPAWNED[0]()
+    assert LOOKS == ["left", "unwatched PAPER"]                     # flat: only once it is on PAPER
+    _stuck_then(flat_after_polls=10 ** 9)
+    LOOKS.clear()
+    SPAWNED[0]()
+    assert LOOKS == ["unwatched LIVE"]                              # it gave up
+    _stuck_then(flat_after_polls=10 ** 9)
+    CFG["SCALP_V1"]["trade_execution_mode"] = "OFF"
+    LOOKS.clear()
+    SPAWNED[0]()
+    assert LOOKS == ["unwatched OFF"]                               # switched by hand
+    _stuck_then(flat_after_polls=10 ** 9)
+    KS._WATCH_GEN["SCALP_V1"] += 1                                  # a newer KILL: that one decides
+    LOOKS.clear()
+    SPAWNED[0]()
+    assert LOOKS == []
 
 
 # TC-EXEC-0275 — config read / write helpers and the result contract

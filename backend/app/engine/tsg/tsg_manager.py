@@ -59,6 +59,7 @@ from app.event_bus.inapp_events import record_alert
 from app.config.strategy_loader import load_strategy_config
 from app.risk.risk_mtm_guard import is_day_blocked
 from app.risk.strategy_max_loss_guard import check_strategy_max_loss
+from app.risk import account_guard as _AG            # ── ACCOUNT_GUARD_20261224 ──
 from app.db.paper_trades_repo import insert_paper_trade, close_paper_trade
 from app.db import paper_price_repair as PPR   # ── OUTAGE_CATCHUP_20261224 ── (DEF-262)
 # ── TSG_LIVE_BOOK ── live legs were never written to any table (see
@@ -266,6 +267,10 @@ class TsgManager:
                 return False
         except Exception:
             pass
+        # ── ACCOUNT_GUARD_20261224 ── (TD-338) no new LIVE trade today: like the max-loss day, over before any order
+        if mode == "LIVE" and _AG.refuse(_sid(self), "today's trade"):
+            self._entry_date = today
+            return False
 
         expiry, rows, ltp = chain if chain else (None, [], {})
         if not expiry or not rows:

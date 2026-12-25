@@ -69,6 +69,7 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import nullcontext   # ── ACCOUNT_GUARD_20261224 ──
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
@@ -137,6 +138,24 @@ def _bt():
     _BT = bt
     return bt
 # ── BROKER_TRUTH_20261114 END ──
+
+
+# ── ACCOUNT_GUARD_20261224 ── (TD-338) "No new trades today"; a harness that
+# stubs the `app` package has no such state
+def _no_new_trades(sid: str, what: str, then: str = "") -> Optional[str]:
+    try:
+        from app.risk import account_guard as ag
+    except ImportError:
+        return None
+    return ag.refuse(sid, what, then)
+
+
+def _adjustment():
+    try:
+        from app.risk import account_guard as ag
+    except ImportError:
+        return nullcontext()
+    return ag.adjustment()
 
 
 # ── FILL_TRUTH_20261102 BEGIN ── shared exit-fill rule (app/execution/fill_pick.py),
@@ -757,6 +776,17 @@ class ICGroupManager:
         if _paper_retry:                                  # ── IC_ENTRY_FAIL_REPORT_20261105 ──
             self._enter_paper_fallback(core, rt, cfg, lot_size, freeze)
             mode = "PAPER"
+        # ── ACCOUNT_GUARD_20261224 ── (TD-338) no new LIVE trade today: nothing is
+        # sent, the day is over for this strategy (as a margin block); PAPER_LIVE
+        # keeps its paper book going on its own, exactly like a margin block
+        if not self._paper:
+            _pf = self._paper_fallback_allowed()
+            if _no_new_trades(self.strategy_id, "today's trade",
+                              "The paper book trades on its own today." if _pf else ""):
+                if not _pf:
+                    return False
+                self._enter_paper_fallback(core, rt, cfg, lot_size, freeze)
+                mode = "PAPER"
         # ── D8 margin guard (live only, real orders only) ──────────────
         if not self._paper and not self._adjust_only and not self._margin_ok(core, cfg):
             req, avl = self._last_margin or (0.0, 0.0)
@@ -1786,6 +1816,9 @@ class ICGroupManager:
             return _skip("already opened today")
         if is_day_blocked(self.strategy_id):
             return _skip("MTM day-block")
+        if not self._paper and _no_new_trades(self.strategy_id, "the second condor"):   # ── ACCOUNT_GUARD_20261224 ── new sold legs
+            self._persist_session()
+            return False
         try:
             if not load_global_config().get("trade_on", False):
                 return _skip("trading is switched off")
@@ -2141,7 +2174,8 @@ class ICGroupManager:
             except Exception:
                 pass
             try:
-                ok = self._place_and_confirm(leg)
+                with _adjustment():                    # ── ACCOUNT_GUARD_20261224 ── a running trade's own buy: always allowed
+                    ok = self._place_and_confirm(leg)
                 if ok:
                     core.add_adjust_leg(leg)           # our own state now shows the leg
             finally:

@@ -36,6 +36,7 @@ import FleetChart from "../components/fleet/FleetChart";
 import FleetBlotter from "../components/fleet/FleetBlotter";
 import TodayStrip from "../components/fleet/TodayStrip";   // ── FLEET_TODAY_STRIP_20261015 ──
 import { useBrokerCheck, BrokerBadge, BrokerIssues } from "../components/fleet/SystemChecks";   // ── SYSTEM_CHECKS_UI_20261029 ── ── CHECKS_LAYOUT_20261029 ── badge + on-demand card
+import StopTrading from "../components/StopTrading";   // ── ACCOUNT_GUARD_20261224 ── (TD-339)
 import { useFleetToday } from "../components/fleet/useFleetToday";
 import { useStrategyVisibility } from "../hooks/useStrategyVisibility";
 import { SPACE, COLOR, TYPE, CARD, CARD_COMPACT } from "../components/fleet/dash";   // ── DASH_SYSTEM_20261117 ──   // ── OFF_HIDDEN_20261117 ── (TD-009)
@@ -151,6 +152,7 @@ export default function ModernDashboard() {
             <div style={{ ...TYPE.title, color: COLOR.ink }}>{dateStr}</div>
             <span style={{ ...TYPE.meta, color: COLOR.muted }}>{session.label}</span>
             <BrokerBadge {...broker} />   {/* ── CHECKS_LAYOUT_20261029 ── */}
+            <StopTrading isAdminUi={isAdminUi} />   {/* ── ACCOUNT_GUARD_20261224 ── */}
             <span title={error ? String(error) : "fleet feed"} style={{ marginLeft: "auto", ...TYPE.meta, color: feedStale ? COLOR.down : COLOR.muted }}>
               {!loaded ? "loading" : feedStale ? (error ? "error" : `stale ${feedAge}s`) : "live"}
             </span>
@@ -167,6 +169,7 @@ export default function ModernDashboard() {
         <div style={{ ...TYPE.title, color: COLOR.ink }}>{dateStr}</div>
         <span style={{ ...TYPE.meta, color: COLOR.muted }}>{session.label}</span>
         <BrokerBadge {...broker} />   {/* ── CHECKS_LAYOUT_20261029 ── */}
+        <StopTrading isAdminUi={isAdminUi} />   {/* ── ACCOUNT_GUARD_20261224 ── */}
         <div style={{ marginLeft: "auto", display: "flex", alignItems: "baseline", gap: SPACE.lg, flexWrap: "wrap" }}>
           <MarketBadge name="NIFTY" data={indices?.NIFTY} />
           <MarketBadge name="BANKNIFTY" data={indices?.BANKNIFTY} />

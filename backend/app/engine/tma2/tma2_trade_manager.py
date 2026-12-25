@@ -62,6 +62,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from datetime import datetime
@@ -164,6 +165,7 @@ except ImportError:  # standalone tests
 # ── WING_FAST_FILL_20261111 ── shared hedge-wing placement + fast confirm
 from app.execution.wing_entry import place_wing, confirm_wing   # noqa: E402
 from app.execution import broker_truth as _BT                   # noqa: E402  ── BROKER_TRUTH_20261114 ──
+from app.risk import account_guard as _AG                       # noqa: E402  ── ACCOUNT_GUARD_20261224 ──
 OG_PENDING_TTL_S = 240.0     # ── OPEN_GUARD_20261217 ── signal → next-candle fill → own state
 
 # ── TMA2_TREND_RULES_20261211 BEGIN ── optional trend rules (TD-188), the
@@ -284,6 +286,7 @@ class TMA2TradeManager:
         self._gap = None               # {"gid", "from", "tries"} while missed minutes are owed
         # ── TMA2_WEEKEND_KICKER_20261214 ── the kicker's long (own row, own life)
         self.kick: Optional[Dict] = None
+        self._wk_lock = threading.Lock()       # ── ACCOUNT_GUARD_20261224 ── one sale at a time
         self.kick_pending: Optional[dict] = None
         self._wk_chain = None
         self._wk_warned = None
@@ -623,13 +626,14 @@ class TMA2TradeManager:
                 # twin of the LIVE rows, so a margin-refused LIVE entry used to
                 # silence paper too (IC_V2, 2026-11-03). Paper has no margin:
                 # enter PAPER-only, sized exactly like the twin would have been.
-                if not (self._live_block == "MARGIN" and self._paper_fallback_allowed(snap)):
+                if not (self._live_block in ("MARGIN", "NO_NEW_TRADES") and self._paper_fallback_allowed(snap)):
                     return
+                _why = "on margin" if self._live_block == "MARGIN" else "by no new trades today"   # ── ACCOUNT_GUARD_20261224 ──
                 s_q, b_q = self._twin_qtys(snap, sell_sym, hedge_sym, sell_qty, buy_qty)
-                write_audit_log(f"[{self._sid}][PAPER_FALLBACK] LIVE refused on margin — "
+                write_audit_log(f"[{self._sid}][PAPER_FALLBACK] LIVE refused {_why} — "
                                 f"PAPER-only entry {sell_sym} x{s_q} + hedge {hedge_sym} x{b_q}")
-                record_alert("TMA_MARGIN_BLOCK",
-                             f"TMA_V2: LIVE entry blocked on margin — the paper book trades "
+                record_alert("TMA_MARGIN_BLOCK" if self._live_block == "MARGIN" else "NO_NEW_TRADES",
+                             f"TMA_V2: LIVE entry blocked {_why} — the paper book trades "
                              f"this signal on its own (PAPER_LIVE)",
                              severity="warning", strategy_id=self._sid, mode="live")
                 self._enter_paper(sig, snap, sell_sym, hedge_sym, s_q, b_q, smeta, hmeta,
@@ -790,6 +794,9 @@ class TMA2TradeManager:
     def _enter_live(self, sig, snap, chain, sell_sym, hedge_sym, sell_qty,
                     buy_qty, smeta, hmeta, *, model_sell, model_hedge,
                     hedge_fb) -> bool:
+        if _AG.refuse(self._sid, "this trade"):          # ── ACCOUNT_GUARD_20261224 ── (TD-338) before any order
+            self._live_block = "NO_NEW_TRADES"
+            return False
         # margin pre-check (spec ×1.25; IC advisory-fail-open semantics)
         _pre = snap.get("_margin_pre")                      # ── ENTRY_FAST_CONFIRM_20261109 ── checked at signal time
         if snap["margin_guard"] and not (_pre if _pre is not None else self._margin_ok(
@@ -2372,6 +2379,8 @@ class TMA2TradeManager:
 
     def _wk_buy_live(self, sym: str, meta: dict, qty: int):
         """(filled qty, average price, order id) or None. Never raises."""
+        if _AG.refuse(self._sid, "the weekend kicker"):  # ── ACCOUNT_GUARD_20261224 ── (TD-338) a new bought option, not a hedge
+            return None
         if self.executor is None:
             self._wk_page("TMA_NO_EXECUTOR", f"{self._sid}: weekend kicker not bought — "
                           f"LIVE mode but the broker executor is missing", symbol=sym)
@@ -2446,6 +2455,18 @@ class TMA2TradeManager:
         self._wk_sell(k, ts, chain, WK_REASON)
 
     def _wk_sell(self, k: dict, ts: int, chain, reason: str) -> None:
+        # ── ACCOUNT_GUARD_20261224 ── the spread's latch (_exiting) does not cover the kicker: KILL in the same seconds
+        # as its own sale sold it twice.
+        if not self._wk_lock.acquire(blocking=False):
+            write_audit_log(f"[{self._sid}][KICKER] {reason}: its sale is already running")
+            return
+        try:
+            if self.kick is k:                 # not sold in the meantime
+                self._wk_sell_inner(k, ts, chain, reason)
+        finally:
+            self._wk_lock.release()
+
+    def _wk_sell_inner(self, k: dict, ts: int, chain, reason: str) -> None:
         sym = k["symbol"]
         model = None
         try:
