@@ -55,6 +55,18 @@ from app.db.trades_repo import close_trade, get_trade_by_id
 from app.marketdata.ltp_store import LTPStore
 from app.config.strategy_loader import load_strategy_config
 from app.risk.risk_mtm_guard import mtm_breach_bb
+from app.execution import broker_truth as BT, order_notes as ON   # ── BB_WATCHER_20261225 ── (DEF-296)
+from app.engine.bb_options.bb_trade_state_manager import stop_sale
+
+# ── BB_WATCHER_20261225 ── (DEF-296)
+FIRED = ("triggered", "disabled")                               # Kite: the stop order has fired (as before)
+GONE  = ("cancelled", "deleted", "expired", "rejected")         # Kite: it is listed, and will never fire
+LATER = "sells at its next exit signal, at the latest at 15:15. After that, or if you do not want to wait, close it in Kite."
+
+
+def _day(ts=None) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(time.time() if ts is None else ts))
+
 
 class GTTMonitor:
     """
@@ -69,6 +81,14 @@ class GTTMonitor:
     3. MISSING_THRESHOLD consecutive clean misses + position gone = close.
     4. Position verification always runs before acting on missing GTT.
     5. For trailing SL: place new GTT FIRST, cancel old only on success.
+
+    ── BB_WATCHER_20261225 ── (DEF-296) and since it can read Kite again:
+    6. The broker is asked through the executor's public calls only.
+    7. A half is booked by the sale of its OWN stop order, once that is filled,
+       or when the broker proves it gone. Nothing else closes it.
+    8. Book, sell and trail only under _lock: BBTradeManager._exit has the same one.
+    9. An exit that had to hold back a half (fired_halves) is repeated until it is closed.
+    10. Kite does not name the sale of a fired stop order: taken for it is only an order that cannot be another one (_find_sale).
     """
 
     POLL_INTERVAL        = 30
@@ -88,6 +108,14 @@ class GTTMonitor:
         self._missing_counts: dict = {}
         self._pending_fill:   dict = {}
         self._last_mtm_check_ts = 0.0
+        # ── BB_WATCHER_20261225 ── (DEF-296)
+        self._lock     = getattr(trade_manager, "_close_lock", None) or threading.RLock()
+        self._said:    set = set()                      # (trade, stop order, what): each thing is said once
+        self._fired:   dict = {}                        # {number: stop order} that Kite's last list shows as fired
+        self._named:   dict = {}                        # {number: that stop order with the sale found for it}: Kite did not name one
+        self._gtt_kill = BT.GttKillList(strategy_id)    # stop orders that could not be deleted: tried again
+        if trade_manager is not None:
+            trade_manager.watcher = self
 
     def start(self):
         self._running = True
@@ -111,6 +139,7 @@ class GTTMonitor:
             time.sleep(self.POLL_INTERVAL)
 
     def _check_all(self):
+        self._gtt_kill.retry(self.executor, log=write_audit_log, page=self._page)   # ── BB_WATCHER_20261225 ── (DEF-296)
         try:
             reason = mtm_breach_bb(
                 strategy_id=self.strategy_id,
@@ -148,6 +177,7 @@ class GTTMonitor:
                     gtt_id=state.active_trade_leg2.gtt_id,
                     leg=2,
                 )
+            self._finish_exit(side, state)      # ── BB_WATCHER_20261225 ── (DEF-296)
 
     # --------------------------------------------------
     # CHECK ONE GTT
@@ -157,19 +187,22 @@ class GTTMonitor:
 
         # STEP 1: Fetch GTT list
         try:
-            from app.execution import broker_truth as _bt_all   # STRICT_READS_ALL_20261115
-            if not _bt_all.infer_allowed(self.executor):
+            # STRICT_READS_ALL_20261115
+            if not BT.infer_allowed(self.executor):
                 return                      # outside the session nothing is inferred
-            kite = self.executor._kite()
-            if not kite:
-                return
-            gtts = kite.get_gtts()
+            gtts = BT.gtts_strict(self.executor)   # ── BB_WATCHER_20261225 ── (DEF-296) was the private _kite, refused since v11.5.2
         except Exception as e:
             write_audit_log(
                 f"[GTT_MONITOR][FETCH_FAIL] Network error — trade NOT closed. "
                 f"side={side} leg={leg} GTT_ID={gtt_id} ERR={e}"
             )
             return
+
+        # ── BB_WATCHER_20261225 ── (DEF-296)
+        self._fired = {str(g.get("id")): g for g in gtts if g.get("status") in FIRED}
+        trade_obj = state.active_trade if leg == 1 else state.active_trade_leg2
+        if not trade_obj or trade_obj.gtt_id != gtt_id:
+            return                          # an exit has closed it meanwhile
 
         # STEP 2: Find our GTT
         gtt = next(
@@ -186,56 +219,34 @@ class GTTMonitor:
             self._missing_counts.pop(gtt_id, None)
 
             status = gtt.get("status", "")
-            if status not in ("triggered", "disabled"):
+            if status not in FIRED + GONE:
                 self._pending_fill.pop(gtt_id, None)
                 return
 
-            trade_obj = state.active_trade if leg == 1 else state.active_trade_leg2
-            if not trade_obj:
-                write_audit_log(
-                    f"[GTT_MONITOR] GTT_ID={gtt_id} triggered but leg{leg} "
-                    f"trade object is gone — skipping"
-                )
+            # ── BB_WATCHER_20261225 ── (DEF-296) only the filled sale of this very stop order books the half
+            what, reason, oid, price, done = stop_sale(self.executor, gtt)
+            if what == "filled":
+                self._close_half(side, state, leg, trade_obj, gtt_id, reason, price, oid)
                 return
-
-            symbol = trade_obj.symbol
-            orders = gtt.get("orders", [])
-
-            exit_reason, exit_price, exit_order_id = self._resolve_exit(
-                gtt=gtt, orders=orders, kite=kite,
-                symbol=symbol, trade_obj=trade_obj,
+            retry = self._pending_fill.get(gtt_id, 0) + 1
+            self._pending_fill[gtt_id] = retry
+            write_audit_log(
+                f"[GTT_MONITOR] GTT_ID={gtt_id} {status}, its sale: {what} "
+                f"order_id={oid} filled={done} side={side} leg={leg} look={retry}"
             )
-
-            # Fill confirmation guard
-            if exit_order_id is None:
-                retry = self._pending_fill.get(gtt_id, 0) + 1
-                self._pending_fill[gtt_id] = retry
-                write_audit_log(
-                    f"[GTT_MONITOR] GTT_ID={gtt_id} triggered but fill not confirmed. "
-                    f"side={side} leg={leg} retry={retry}/{self.FILL_CONFIRM_RETRIES}"
-                )
-                if retry < self.FILL_CONFIRM_RETRIES:
-                    return
-                write_audit_log(
-                    f"[GTT_MONITOR] Fill confirmation exhausted for GTT_ID={gtt_id}. "
-                    f"Closing as BROKER_EXIT."
-                )
-                exit_reason = "BROKER_EXIT"
+            if retry < self.FILL_CONFIRM_RETRIES:
+                return
+            net = BT.own_net_qty(self.executor, trade_obj.symbol, self.strategy_id)
+            if what == "unknown" and not oid and net is not None and any(o.get("status") != "COMPLETE" for o in self._sales_seen(trade_obj, set()) or []):
+                what = "waits"                  # Kite does not name it, and there it is
+            if what == "waits" and net == 0 and BT.flat_proven(self.executor, trade_obj.symbol, self.strategy_id, False, not_before_ts=trade_obj.entry_time, log=write_audit_log):
+                # all of it was sold by hand: that sale must go, or it opens a short position. The exit takes it back and books.
+                self.trade_manager._exit(side, effective_mode="LIVE", exit_reason="BROKER_EXIT")
+            elif what == "waits":
+                if not trade_obj.owed:          # an exit that waits for it says so itself
+                    self._say_waits(trade_obj)
             else:
-                write_audit_log(
-                    f"[GTT_MONITOR] GTT CONFIRMED TRIGGERED "
-                    f"GTT_ID={gtt_id} side={side} leg={leg} "
-                    f"reason={exit_reason} price={exit_price} order_id={exit_order_id}"
-                )
-
-            self._handle_triggered(
-                side=side, state=state, leg=leg,
-                exit_reason=exit_reason,
-                exit_price=exit_price,
-                exit_order_id=exit_order_id,
-            )
-            self._missing_counts.pop(gtt_id, None)
-            self._pending_fill.pop(gtt_id, None)
+                self._without_stop(side, state, leg, trade_obj, gtt_id, gtt, done)
             return
 
         # STEP 3: GTT not found (clean fetch)
@@ -254,140 +265,222 @@ class GTTMonitor:
             return
 
         # STEP 4: Threshold reached — verify broker position
-        trade_obj = state.active_trade if leg == 1 else state.active_trade_leg2
-        if not trade_obj:
-            self._missing_counts.pop(gtt_id, None)
-            return
+        self._without_stop(side, state, leg, trade_obj, gtt_id, None, 0)   # ── BB_WATCHER_20261225 ── (DEF-296)
 
+    # ── BB_WATCHER_20261225 BEGIN ── (DEF-296)
+    def _without_stop(self, side, state, leg, trade_obj, gtt_id, gtt, done):
+        """The stop order of this half is gone, or has fired without a sale that fills. The half stays open, and the user
+        is told, unless the broker proves that it is closed. Kite nets a contract over all strategies: own_net_qty says
+        nothing when another one holds it too."""
         symbol = trade_obj.symbol
-
-        try:
-            from app.execution import broker_truth as _bt_all   # STRICT_READS_ALL_20261115
-            positions = _bt_all.positions_strict(self.executor, in_session_only=True)
-
-            broker_qty = sum(
-                abs(p.get("quantity", 0))
-                for p in positions
-                if p.get("tradingsymbol") == symbol and p.get("quantity", 0) != 0
-            )
-
-            expected_remaining = (
-                (state.active_trade.qty      if state.active_trade      else 0) +
-                (state.active_trade_leg2.qty if state.active_trade_leg2 else 0)
-            )
-
-            if broker_qty >= expected_remaining and expected_remaining > 0:
-                write_audit_log(
-                    f"[GTT_MONITOR] SAFETY OVERRIDE: Position still open "
-                    f"broker_qty={broker_qty} expected={expected_remaining} "
-                    f"for {symbol}. Resetting miss count."
-                )
-                self._missing_counts.pop(gtt_id, None)
+        held   = sum(t.qty for t in (state.active_trade, state.active_trade_leg2) if t)
+        net    = BT.own_net_qty(self.executor, symbol, self.strategy_id, log=write_audit_log)
+        if net is None:
+            self._say(trade_obj, "unclear", (
+                f"{symbol}: the stop order of this trade is gone, and the app cannot tell whether the position of {trade_obj.qty} is still "
+                f"there (another strategy holds the same contract, or Kite's positions cannot be read). Nothing was sold or booked. "
+                f"Compare the trade with Kite."))
+            return
+        if net > held - trade_obj.qty:
+            self._say(trade_obj, "bare", (
+                f"{symbol}: no stop order protects this position of {min(net, trade_obj.qty - done)} any more. "
+                + ("Its stop order fired, but the sale did not go through. " if gtt and gtt.get("status") in FIRED else "Its stop order is gone from Kite. ")
+                + "The app keeps the trade open and " + ("tries to sell it every half minute until the market closes." if trade_obj.owed else LATER)))
+            return
+        other = state.active_trade_leg2 if leg == 1 else state.active_trade
+        if other and str(other.gtt_id) in self._fired:
+            theirs = stop_sale(self.executor, self._fired[str(other.gtt_id)])[0]
+            if theirs == "filled" or (net and theirs != "dead"):
+                return                          # the other half's own sale can be what is missing there: that one is settled first
+        qty, price = BT.foreign_exit_fill(self.executor, symbol, False, want_qty=trade_obj.qty, not_before_ts=trade_obj.entry_time)
+        if qty < trade_obj.qty:
+            price = None
+            if not BT.flat_proven(self.executor, symbol, self.strategy_id, False, not_before_ts=trade_obj.entry_time, log=write_audit_log):
+                if net:
+                    self._say(trade_obj, "unclear", (
+                        f"{symbol}: {trade_obj.qty} of this trade are no longer in Kite's positions, and no sale there explains it. "
+                        f"Nothing was sold or booked. Compare the trade with Kite."))
                 return
+        reason = self._infer_reason(gtt, price, trade_obj) if gtt and price and gtt.get("status") in FIRED else "BROKER_EXIT"
+        self._close_half(side, state, leg, trade_obj, gtt_id, reason, price, None, net)
 
-            # BUG2 FIX: Partial position — leg1 gone but leg2 still at broker
-            if broker_qty > 0 and leg == 1 and state.active_trade_leg2:
-                leg2_qty = state.active_trade_leg2.qty
-                if broker_qty == leg2_qty:
-                    write_audit_log(
-                        f"[GTT_MONITOR] PARTIAL: leg1 GTT gone, leg2 still open "
-                        f"broker_qty={broker_qty} for {symbol}. "
-                        f"Closing leg1 in DB only — NOT disturbing leg2."
-                    )
-                    actual_fill, actual_order_id = self._fetch_fill_from_orders(kite, symbol)
-                    self._close_leg1_keep_leg2(
-                        side=side, state=state,
-                        exit_price=actual_fill,
-                        exit_order_id=actual_order_id,
-                        kite=kite,
-                    )
-                    self._missing_counts.pop(gtt_id, None)
-                    return
-
-        except Exception as e:
-            write_audit_log(
-                f"[GTT_MONITOR] Position verification failed: {e}. "
-                f"Trade NOT closed. Resetting miss count."
-            )
+    def _close_half(self, side, state, leg, trade_obj, gtt_id, reason, price, oid, net=None):
+        """Book it, and do what follows for the other half. Never beside an exit that is closing the same trade."""
+        with self._lock:
+            now = state.active_trade if leg == 1 else state.active_trade_leg2
+            if now is not trade_obj or now.gtt_id != gtt_id:
+                return                          # the exit was first
             self._missing_counts.pop(gtt_id, None)
-            return
+            self._pending_fill.pop(gtt_id, None)
+            leg2 = state.active_trade_leg2
+            self._handle_triggered(side=side, state=state, leg=leg, exit_reason=reason, exit_price=price, exit_order_id=oid)
+            if leg != 1 or not leg2 or state.active_trade is not None:
+                return
+            if net != 0 and reason == "GTT_SL" and str(leg2.gtt_id) in self._fired:
+                write_audit_log(f"[GTT_MONITOR] leg2's own stop GTT={leg2.gtt_id} has fired too: its sale is the exit. side={side}")
+            elif reason == "GTT_SL" or net == 0:
+                # the stop: the other half goes too, as before. net == 0: it went with this one, and its stop order must go
+                write_audit_log(f"[GTT_MONITOR] Leg1 {reason} → closing leg2. side={side}")
+                self.trade_manager._exit(side, effective_mode="LIVE", exit_reason=reason)
+                if state.active_trade_leg2 is leg2 and leg2.trade_id not in {k[0] for k in self._said}:
+                    self._say(leg2, "unsold", (
+                        f"{leg2.symbol}: the first half of this trade is closed by its stop, and the app could not sell the second half of {leg2.qty}. "
+                        f"The app keeps it open and {LATER}"))
+            elif load_strategy_config(self.strategy_id).get("trailing_sl", False):
+                self._apply_trailing_sl(side=side, state=state)
 
-        # Both GTT missing AND position gone — close this leg
-        write_audit_log(
-            f"[GTT_MONITOR] GTT_ID={gtt_id} confirmed missing ({count}x) "
-            f"AND broker position gone for {symbol}. "
-            f"Closing leg{leg} as BROKER_EXIT. side={side}"
-        )
+    def _finish_exit(self, side, state):
+        """An exit was asked for, and fired_halves had to hold back a half: the same exit again, until the half is closed or the
+        market is. (The end of the day and the loss limit ask only once.) Then the user is told."""
+        with self._lock:
+            owed = [t for t in (state.active_trade, state.active_trade_leg2) if t and t.owed]
+            if not owed:
+                return
+            day, _, reason = owed[0].owed.partition(" ")
+            if BT.session_open() and day == _day():
+                write_audit_log(f"[GTT_MONITOR] side={side}: the exit ({reason}) was held back, again")
+                self.trade_manager._exit(side, effective_mode="LIVE", exit_reason=reason)
+                return
+            for t in owed:
+                state.owe(t, "")
+                self._say(t, "over", (
+                    f"{t.symbol}: the market has closed, and the exit of this trade ({t.qty}) is not finished: its stop order had fired, but that sale "
+                    f"was not seen to fill, and the app could not sell. The trade is still open in the app, and the app does not repeat this exit. "
+                    f"Look at the position in Kite, and close it there on the next trading day if it is still there."))
 
-        actual_fill_price, actual_fill_order_id = self._fetch_fill_from_orders(kite, symbol)
-        self._handle_triggered(
-            side=side, state=state, leg=leg,
-            exit_reason="BROKER_EXIT",
-            exit_price=actual_fill_price,
-            exit_order_id=actual_fill_order_id,
-        )
-        self._missing_counts.pop(gtt_id, None)
+    def fired_halves(self, side, state, legs, exit_reason) -> tuple:
+        """Called by an exit that has just cancelled the stop orders of these halves (it holds the lock). One that had fired
+        before has sent a sale of its own. Filled: the half is booked with it. It waits: it is cancelled first. That cannot be
+        settled now: the half is held back, and the exit is owed (_finish_exit).
+        → (the halves the exit must still sell, {trade id: (already sold, at what price, of how many)})"""
+        sell, part, taken = [], {}, set()
+        fired = lambda t: t.gtt_id and (t.owed or self.executor.gtt_last_state(t.gtt_id) in FIRED)
+        for n, t in enumerate(legs):
+            if not fired(t):
+                sell.append(t)
+                continue
+            what, reason, oid, price, done = self._settle_sale(t)
+            sales = []
+            if what == "unknown" and not oid:
+                sales = self._find_sale(state, t, [x for x in legs[n + 1:] if fired(x)], taken)
+                if str(t.gtt_id) in self._named:
+                    what, reason, oid, price, done = self._settle_sale(t)
+            if what == "unknown" and oid and _day(t.entry_time) != _day() and self._pending_fill.get(t.gtt_id, 0) >= self.FILL_CONFIRM_RETRIES:
+                book = self._orders(t)          # a trade of an earlier day: that sale can be too, and an order lives one day
+                if book is not None and oid not in {str(o.get("order_id")) for o in book}:
+                    what = "dead"
+            write_audit_log(f"[GTT_MONITOR] exit side={side} leg={t.leg_number}: GTT_ID={t.gtt_id} had fired, its sale {oid}: {what} filled={done}")
+            if what == "filled":
+                self._handle_triggered(side=side, state=state, leg=1 if t is state.active_trade else 2,
+                                       exit_reason=reason, exit_price=price, exit_order_id=oid)
+            elif what == "waits" or (what == "unknown" and (oid or sales is None or sales)):
+                state.owe(t, f"{_day()} {exit_reason}")
+                self._say_waits(t, blind=bool(sales and not oid))   # it may still fill: a second sale would open a short position
+            else:
+                sell.append(t)
+                if done and price:
+                    part[t.trade_id] = (done, price, t.qty)
+        return sell, part
 
-    # --------------------------------------------------
-    # BUG2 FIX: Close leg1 in DB without touching leg2
-    # --------------------------------------------------
+    def _sale_of(self, t, gtts: dict) -> tuple:
+        """stop_sale() for this half; where Kite names no sale, the one that _find_sale has found."""
+        got = stop_sale(self.executor, gtts.get(str(t.gtt_id)))
+        return stop_sale(self.executor, self._named[str(t.gtt_id)]) if got[0] == "unknown" and not got[2] and str(t.gtt_id) in self._named else got
 
-    def _close_leg1_keep_leg2(
-        self,
-        side:          str,
-        state,
-        exit_price,
-        exit_order_id=None,
-        kite=None,
-    ):
-        """
-        Closes leg1 DB row and calls clear_trade_leg1().
-        Does NOT cancel GTT2, sell leg2, or clear signal_engine.
-        """
-        leg1 = state.active_trade
-        if not leg1:
-            return
+    def _settle_sale(self, t) -> tuple:
+        """Up to four looks at the sale of a stop order that has fired; if it waits, it is cancelled. → what _sale_of says last."""
+        got, asked = ("unknown", None, None, None, 0), False
+        for look in range(4):
+            if look:
+                time.sleep(1)
+            try:
+                got = self._sale_of(t, {str(g.get("id")): g for g in BT.gtts_strict(self.executor)})
+                if got[0] == "waits" and not asked:
+                    self.executor.cancel_order(got[2])
+                    asked = True
+            except Exception as e:
+                write_audit_log(f"[GTT_MONITOR] GTT_ID={t.gtt_id} has fired, its sale {got[2]}: ERR={e}")
+            if got[0] in ("filled", "dead"):
+                break
+        return got
 
-        symbol   = leg1.symbol
-        trade_id = leg1.trade_id
-        gtt_id   = leg1.gtt_id
-
-        # Resolve exit price using the same hardened chain as _handle_triggered
-        exit_price = self._resolve_exit_price(
-            symbol=symbol,
-            exit_price=exit_price,
-            kite=kite,
-        )
-
+    def _find_sale(self, state, t, later: list, taken: set):
+        """Kite does not name the sale of this fired stop order: which order is it? Certain only when no other strategy holds the
+        contract, and there are no more such sales than halves of this size without a named one (those are alike). Then it is kept
+        in _named, and is as good as named. → []: there is none; the sales that can be it; None: Kite's answers do not say now"""
+        halves = [x for x in (state.active_trade, state.active_trade_leg2) if x]
         try:
-            close_trade(
-                trade_id=trade_id,
-                exit_price=exit_price,
-                exit_order_id=exit_order_id or str(gtt_id),
-                exit_reason="BROKER_EXIT",
-            )
-            write_audit_log(
-                f"[GTT_MONITOR][PARTIAL_CLOSE] Leg1 closed in DB only. "
-                f"trade_id={trade_id} exit={exit_price} side={side}"
-            )
+            gtts  = {str(g.get("id")): g for g in BT.gtts_strict(self.executor)}
+            names = {str(x.gtt_id): self._sale_of(x, gtts)[2] for x in halves if x is not t}
         except Exception as e:
-            write_audit_log(f"[GTT_MONITOR][PARTIAL_CLOSE_FAIL] trade_id={trade_id} ERR={e}")
+            write_audit_log(f"[GTT_MONITOR] GTT_ID={t.gtt_id}: its sale is not looked for ERR={e}")
+            return None if self._sales_seen(t, taken) != [] else []
+        sales = self._sales_seen(t, taken | set(names.values()))
+        net   = BT.own_net_qty(self.executor, t.symbol, self.strategy_id, log=write_audit_log)
+        if not sales or net is None:
+            return sales if BT.LEDGER.shared(t.symbol, self.strategy_id) or not sales else None
+        held = sum(x.qty for x in halves)
+        if t.owed and net >= held:              # a look later, and nothing is missing: a filled sale is somebody else's
+            sales = [o for o in sales if o.get("status") != "COMPLETE"]
+        alike = 1 + len([x for x in later if x.qty == t.qty and not names.get(str(x.gtt_id))])
+        if sales and len(sales) <= alike:
+            if sales[0].get("status") == "COMPLETE" and net > held - t.qty:
+                return None                     # filled, and the position does not show it (yet)
+            oid, at = str(sales[0]["order_id"]), float(sales[0].get("average_price") or sales[0].get("price") or t.sl_price)
+            sale = {"result": {"order_id": oid}}
+            self._named[str(t.gtt_id)] = {"orders": [sale] if self._infer_reason({}, at, t) == "GTT_SL" else [{}, sale]}
+            taken.add(oid)
+            write_audit_log(f"[GTT_MONITOR] GTT_ID={t.gtt_id}: Kite does not name its sale, {oid} is the only one that can be it")
+        return sales
+
+    def _orders(self, t):
+        """Kite's orders of today, or None: they cannot be read. An empty list says that too, if this trade was bought today."""
+        try:
+            book = self.executor.get_orders()
+        except Exception as e:
+            write_audit_log(f"[GTT_MONITOR] order book not read ERR={e}")
+            return None
+        return book or (None if _day(t.entry_time) == _day() or BT.read_positions(self.executor) is None else [])
+
+    def _sales_seen(self, t, not_these: set):
+        """The orders in Kite's book, waiting or filled, that can be the sale of this half's fired stop order. None: it cannot be read."""
+        from app.execution.fill_pick import order_ts
+        book, ours = self._orders(t), BT.app_order_ids()
+        return None if book is None else [
+            o for o in book if o.get("tradingsymbol") == t.symbol and o.get("transaction_type") == "SELL" and int(o.get("quantity") or 0) == t.qty
+            and o.get("status") not in ON.DEAD and str(o.get("order_id") or "") not in ours | not_these and (order_ts(o) or t.entry_time) >= t.entry_time - 5]
+
+    def _say_waits(self, t, blind: bool = False):
+        if blind:
+            self._say(t, "blind", (
+                f"{t.symbol}: the stop order of this trade has fired, but Kite does not say which order is its sale of {t.qty}, and the app cannot tell it "
+                f"from another one on this contract. So the app takes none back, sends no second sale beside it and keeps the trade open. "
+                f"Cancel that sale in Kite if it still waits: the app then sells by itself within a minute, as long as the market is open."))
             return
+        self._say(t, "owed" if t.owed else "waits", (
+            f"{t.symbol}: the stop order of this trade has fired, but its sale of {t.qty} still waits at the exchange. The app sends no second "
+            f"sale beside it and keeps the trade open. " + (
+                "The app is closing this trade: every half minute, until the market closes, it tries to take that sale back and to sell by itself."
+                if t.owed else "It is booked as soon as that one fills. Look at the order in Kite: if it does not fill, change its price there.")))
 
-        state.clear_trade_leg1()
+    def _say(self, t, kind: str, text: str):
+        """A critical alert, once per trade, stop order and kind."""
+        key = (t.trade_id, str(t.gtt_id), kind)
+        if key not in self._said:
+            self._said.add(key)
+            self._page(text)
 
-        # Apply trailing SL now that leg1 is confirmed closed
-        cfg = load_strategy_config(self.strategy_id)
-        if cfg.get("trailing_sl", False) and state.active_trade_leg2:
-            self._apply_trailing_sl(side=side, state=state, exit_price=exit_price, kite=kite)
-
-        self._write_exit_signal_to_chart(side=side, exit_reason="BROKER_EXIT")
-        self._send_telegram(
-            trade_id=trade_id, trade_obj=leg1,
-            side=side, leg=1,
-            exit_price=exit_price,
-            exit_reason="BROKER_EXIT",
-        )
+    def _page(self, text: str, severity: str = "error"):
+        from app.config.strategy_display import codename
+        name = codename(self.strategy_id)
+        text = text.replace(self.strategy_id, name) if self.strategy_id in text else f"{name}: {text}"
+        write_audit_log(f"[GTT_MONITOR][{self.strategy_id}][{severity}] {text}")
+        try:
+            from app.api.telegram_api import notify_critical
+            notify_critical({"message": text, "severity": severity, "strategy_id": self.strategy_id, "mode": "LIVE"})
+        except Exception as e:
+            write_audit_log(f"[TELEGRAM][CRITICAL_ERROR] {e}")
+    # ── BB_WATCHER_20261225 END ──
 
     # --------------------------------------------------
     # BUG4 FIX (Fix A): Centralised exit-price resolution
@@ -399,12 +492,12 @@ class GTTMonitor:
         self,
         symbol:     str,
         exit_price,
-        kite=None,
     ):
         """
         Hardened exit-price resolution chain:
-          1. Use exit_price if already valid (came from GTT fill or kite.orders())
-          2. kite.orders() — search completed SELL for this symbol
+          1. Use exit_price if already valid (came from the GTT's own fill)
+          2. (── BB_WATCHER_20261225 ── (DEF-296) gone: any completed SELL on the
+             contract, which could be another strategy's or an earlier trade's)
           3. LTPStore       — last WebSocket tick (may be stale)
           4. REST kite.ltp()— always fresh; handles stale LTPStore during
                               simultaneous exits (BUG4 scenario)
@@ -414,25 +507,6 @@ class GTTMonitor:
         """
         if exit_price and exit_price > 0:
             return exit_price
-
-        # Source 2: kite.orders() completed SELL
-        if kite is None:
-            try:
-                kite = self.executor._kite()
-            except Exception:
-                pass
-
-        if kite:
-            try:
-                fill_price, _ = self._fetch_fill_from_orders(kite, symbol)
-                if fill_price is not None and fill_price > 0:
-                    write_audit_log(
-                        f"[GTT_MONITOR][PRICE_RESOLVE] kite.orders() fill "
-                        f"symbol={symbol} price={fill_price}"
-                    )
-                    return fill_price
-            except Exception as e:
-                write_audit_log(f"[GTT_MONITOR][PRICE_RESOLVE] kite.orders() failed: {e}")
 
         # Source 3: LTPStore (WebSocket tick)
         ltp_store_price = LTPStore.get(symbol)
@@ -447,22 +521,10 @@ class GTTMonitor:
         # This is the critical fallback for the simultaneous-exit race:
         # one monitor's LTPStore entry may not have updated yet, but
         # REST always returns the current market price.
-        if kite:
-            try:
-                quote     = kite.ltp(f"NFO:{symbol}")
-                rest_ltp  = quote.get(f"NFO:{symbol}", {}).get("last_price")
-                if rest_ltp and rest_ltp > 0:
-                    write_audit_log(
-                        f"[GTT_MONITOR][PRICE_RESOLVE] REST kite.ltp() "
-                        f"symbol={symbol} price={rest_ltp} "
-                        f"(LTPStore was stale or missing)"
-                    )
-                    return float(rest_ltp)
-            except Exception as e:
-                write_audit_log(
-                    f"[GTT_MONITOR][PRICE_RESOLVE] REST kite.ltp() failed "
-                    f"symbol={symbol} ERR={e}"
-                )
+        # ── BB_WATCHER_20261225 ── (DEF-296) through the executor's public call
+        rest_ltp = self._fetch_option_ltp_rest(symbol)
+        if rest_ltp:
+            return rest_ltp
 
         write_audit_log(
             f"[GTT_MONITOR][PRICE_RESOLVE][WARN] All price sources exhausted "
@@ -502,8 +564,12 @@ class GTTMonitor:
         exit_price = self._resolve_exit_price(
             symbol=symbol,
             exit_price=exit_price,
-            kite=None,   # _resolve_exit_price fetches kite internally if needed
         )
+
+        # ── BB_WATCHER_20261225 ── (DEF-296) KILL must not count this half, or the sale that closed it, for the other
+        # one; and no other strategy may take that sale for its own.
+        ON.leg_booked(self.strategy_id, symbol, gtt_id, exit_order_id, trade_obj.qty)
+        BT.claim_orders([exit_order_id])
 
         # Write this leg to DB
         try:
@@ -525,78 +591,11 @@ class GTTMonitor:
 
         self._write_exit_signal_to_chart(side=side, exit_reason=exit_reason)
 
-        is_sl = exit_reason in ("GTT_SL", "BROKER_EXIT")
-
-        if leg == 2:
-            # Leg 2 closed — full trade done
-            state.clear_trade()
+        # ── BB_WATCHER_20261225 ── (DEF-296) only this half is closed; what follows for the other one: _close_half
+        state.clear_leg(trade_obj)
+        if not state.in_trade:
             self.signal_engine.notify_exit(side)
-            write_audit_log(f"[GTT_MONITOR] Leg2 closed → full trade done. side={side}")
-
-        elif leg == 1 and is_sl:
-            # Leg 1 SL — force-close leg 2 immediately
-            write_audit_log(f"[GTT_MONITOR] Leg1 SL hit → force-closing leg2. side={side}")
-
-            leg2 = state.active_trade_leg2
-            if leg2:
-                if leg2.gtt_id:
-                    try:
-                        self.executor.cancel_gtt(leg2.gtt_id)
-                        write_audit_log(f"[GTT_MONITOR] Cancelled leg2 GTT={leg2.gtt_id}")
-                    except Exception as e:
-                        write_audit_log(
-                            f"[GTT_MONITOR] Leg2 GTT cancel failed: {e} — placing sell anyway"
-                        )
-                try:
-                    self.executor.place_market_sell(symbol=symbol, qty=leg2.qty)
-                    write_audit_log(
-                        f"[GTT_MONITOR] Market sell placed for leg2 qty={leg2.qty}"
-                    )
-                    close_trade(
-                        trade_id=leg2.trade_id,
-                        exit_price=exit_price,
-                        exit_order_id=None,
-                        exit_reason="GTT_SL",
-                    )
-                    self._send_telegram(
-                        trade_id=leg2.trade_id, trade_obj=leg2,
-                        side=side, leg=2,
-                        exit_price=exit_price,
-                        exit_reason="GTT_SL",
-                    )
-                except Exception as e:
-                    write_audit_log(f"[GTT_MONITOR] Leg2 force-close failed: {e}")
-
-            state.clear_trade()
-            self.signal_engine.notify_exit(side)
-
-        elif leg == 1 and not is_sl:
-            # Leg 1 TP hit
-            state.clear_trade_leg1()
-
-            # BUG1 FIX: notify signal_engine only in single-target mode
-            if state.active_trade_leg2 is None:
-                # Single-target: full trade done
-                self.signal_engine.notify_exit(side)
-                write_audit_log(
-                    f"[GTT_MONITOR] Single-target TP → full trade done. side={side}"
-                )
-            else:
-                # Multi-target: leg2 still running
-                write_audit_log(
-                    f"[GTT_MONITOR] Multi-target Leg1 TP → partial profit booked. "
-                    f"Leg2 still running. side={side}"
-                )
-                cfg = load_strategy_config(self.strategy_id)
-                if cfg.get("trailing_sl", False):
-                    try:
-                        kite = self.executor._kite()
-                    except Exception:
-                        kite = None
-                    self._apply_trailing_sl(
-                        side=side, state=state,
-                        exit_price=exit_price, kite=kite,
-                    )
+            write_audit_log(f"[GTT_MONITOR] full trade done. side={side}")
 
         self._send_telegram(
             trade_id=trade_id, trade_obj=trade_obj,
@@ -609,7 +608,7 @@ class GTTMonitor:
     # BUG3 FIX: TRAILING SL — place-first, cancel-after
     # --------------------------------------------------
 
-    def _apply_trailing_sl(self, side: str, state, exit_price, kite=None):
+    def _apply_trailing_sl(self, side: str, state):
         """
         Replace GTT2 with a new GTT where SL = entry_price (breakeven).
         TP2 is kept intact.
@@ -647,7 +646,7 @@ class GTTMonitor:
         # (e.g. still near entry price). Zerodha needs the
         # actual current market price as last_price parameter.
         # --------------------------------------------------
-        current_ltp = self._fetch_option_ltp_rest(symbol=symbol, kite=kite)
+        current_ltp = self._fetch_option_ltp_rest(symbol)
 
         if current_ltp is None or current_ltp <= 0:
             # REST failed — fall back to LTPStore
@@ -725,46 +724,69 @@ class GTTMonitor:
 
         # --------------------------------------------------
         # Step 5: CANCEL OLD GTT only after new one confirmed.
-        # A failure here is non-fatal — both GTTs briefly
-        # exist but Zerodha OCO prevents double execution.
+        # ── BB_WATCHER_20261225 ── (DEF-296) Two stop orders for one half sell it twice (both have the
+        # same target): exactly one may stay. The old one must be seen to be gone, and not because it has fired:
+        # then its sale is the exit. In both cases the new one is taken back, and the old one stays in the state.
+        # Neither can be deleted: the user is told, and the app goes on trying (_gtt_kill).
         # --------------------------------------------------
-        if old_gtt_id:
-            try:
-                self.executor.cancel_gtt(old_gtt_id)
-                write_audit_log(
-                    f"[GTT_MONITOR][TRAILING_SL] Old GTT2={old_gtt_id} cancelled "
-                    f"after new GTT={new_gtt_id} confirmed"
-                )
-            except Exception as e:
-                write_audit_log(
-                    f"[GTT_MONITOR][TRAILING_SL] Old GTT cancel failed "
-                    f"(non-fatal — both GTTs active briefly): {e}"
-                )
+        # Gone does not say whether it had fired: then its sale is among Kite's orders.
+        gone = not old_gtt_id or bool(self.executor.cancel_gtt_verified(old_gtt_id))
+        old_fired = bool(gone and old_gtt_id) and self._had_fired(leg2)
+        if gone and not old_fired:
+            state.update_leg2_gtt(new_gtt_id=new_gtt_id, new_sl_price=breakeven_sl)
+            return
+        if self._deleted(new_gtt_id):
+            write_audit_log(f"[GTT_MONITOR][TRAILING_SL] old GTT2={old_gtt_id} {'has fired' if old_fired else 'could not be deleted'} "
+                            f"— new GTT={new_gtt_id} taken back, the old one is watched")
+            return
+        if old_fired and self.executor.gtt_last_state(new_gtt_id) in FIRED:
+            self._say(leg2, "two", (
+                f"{symbol}: both stop orders (GTT) of the same position of {qty} have fired while the app was replacing one by the other. "
+                f"Look at Kite now: cancel a sale that still waits, and if the position there is short, buy {qty} back."))
+            return
+        if not old_fired:
+            state.update_leg2_gtt(new_gtt_id=new_gtt_id, new_sl_price=breakeven_sl)
+        extra = new_gtt_id if old_fired else old_gtt_id
+        self._gtt_kill.add(extra, symbol, "trailing stop: the other of two")
+        self._say(leg2, "two", (
+            f"{symbol}: there are two stop orders (GTT) for the same position of {qty}, and Kite did not let the app delete one of them. "
+            f"Delete the stop order {extra} in Kite: if both fire, the second one opens a short position. The app keeps trying too."))
 
-        # --------------------------------------------------
-        # Step 6: Update state only after new GTT is placed.
-        # --------------------------------------------------
-        state.update_leg2_gtt(
-            new_gtt_id=new_gtt_id,
-            new_sl_price=breakeven_sl,
-        )
+    def _had_fired(self, t) -> bool:
+        """── BB_WATCHER_20261225 ── (DEF-296) This half's stop order is gone: is one of the sales in Kite's book its own? Not one that
+        Kite names as the sale of another stop order. "deleted" alone is no proof that it never fired (the app asks for the delete first and
+        looks then), so only this counts: Kite says deleted, names no sale for it, that sale is filled, and nothing is missing in the position."""
+        state = self.executor.gtt_last_state(t.gtt_id)
+        if state in FIRED:
+            return True
+        own, others = set(), set()
+        for g in BT.read_gtts(self.executor) or []:
+            for o in g.get("orders") or []:
+                res = o.get("result") or {}
+                (own if str(g.get("id")) == str(t.gtt_id) else others).add(str((res.get("order_result") or {}).get("order_id") or res.get("order_id")))
+        sales = self._sales_seen(t, others)
+        net   = BT.own_net_qty(self.executor, t.symbol, self.strategy_id) if sales else None
+        if net is None:
+            return False
+        if state in ("deleted", "cancelled") and net >= t.qty:
+            sales = [o for o in sales if o.get("status") != "COMPLETE" or str(o.get("order_id")) in own]
+        return bool(sales)
+
+    def _deleted(self, gtt_id) -> bool:
+        """── BB_WATCHER_20261225 ── (DEF-296) seen to be gone, without having fired."""
+        return bool(self.executor.cancel_gtt_verified(gtt_id)) and self.executor.gtt_last_state(gtt_id) not in FIRED
 
     # --------------------------------------------------
     # REST LTP FETCH FOR OPTION
     # --------------------------------------------------
 
-    def _fetch_option_ltp_rest(self, symbol: str, kite=None) -> float:
+    def _fetch_option_ltp_rest(self, symbol: str) -> float:
         """
         Fetch fresh REST LTP for an NFO option symbol.
         Returns float or None on failure.
         """
         try:
-            if kite is None:
-                kite = self.executor._kite()
-            if not kite:
-                return None
-            quote = kite.ltp(f"NFO:{symbol}")
-            ltp   = quote.get(f"NFO:{symbol}", {}).get("last_price")
+            ltp = self.executor.resolve_ltp(symbol)   # ── BB_WATCHER_20261225 ── (DEF-296) was the private _kite
             if ltp and ltp > 0:
                 write_audit_log(
                     f"[GTT_MONITOR][TRAILING_SL] REST LTP for {symbol} = {ltp:.2f}"
@@ -780,78 +802,6 @@ class GTTMonitor:
     # --------------------------------------------------
     # EXIT RESOLUTION
     # --------------------------------------------------
-
-    def _resolve_exit(self, gtt, orders, kite, symbol, trade_obj) -> tuple:
-        """Returns (exit_reason, exit_price, exit_order_id)."""
-
-        exit_reason   = None
-        exit_price    = None
-        exit_order_id = None
-        triggered_idx = None
-
-        for i, order in enumerate(orders):
-            result = order.get("result") or {}
-            if result.get("order_id"):
-                triggered_idx = i
-                raw_price     = result.get("average_price")
-                exit_price    = float(raw_price) if raw_price else None
-                exit_order_id = result.get("order_id")
-                break
-
-        if triggered_idx == 0:
-            exit_reason = "GTT_SL"
-        elif triggered_idx == 1:
-            exit_reason = "GTT_TP"
-
-        if exit_order_id is None:
-            write_audit_log(
-                f"[GTT_MONITOR] GTT result not yet populated for {symbol} — "
-                f"falling back to kite.orders()"
-            )
-            fb_price, fb_order_id = self._fetch_fill_from_orders(kite, symbol)
-            if fb_price is not None:
-                exit_price    = fb_price
-                exit_order_id = fb_order_id
-
-        if exit_reason is None:
-            exit_reason = self._infer_reason(
-                gtt=gtt, exit_price=exit_price, trade_obj=trade_obj,
-            )
-
-        if exit_price is None and symbol:
-            ltp = LTPStore.get(symbol)
-            if ltp:
-                exit_price = ltp
-
-        write_audit_log(
-            f"[GTT_MONITOR] Resolved: symbol={symbol} "
-            f"reason={exit_reason} price={exit_price} order_id={exit_order_id}"
-        )
-
-        return exit_reason or "BROKER_EXIT", exit_price, exit_order_id
-
-    def _fetch_fill_from_orders(self, kite, symbol: str) -> tuple:
-        try:
-            broker_orders   = kite.orders()
-            completed_sells = [
-                o for o in broker_orders
-                if o.get("tradingsymbol") == symbol
-                and o.get("transaction_type") == "SELL"
-                and o.get("status") == "COMPLETE"
-            ]
-            if not completed_sells:
-                return None, None
-            completed_sells.sort(
-                key=lambda x: x.get("exchange_timestamp") or "",
-                reverse=True,
-            )
-            best = completed_sells[0]
-            avg  = best.get("average_price")
-            oid  = best.get("order_id")
-            return (float(avg) if avg else None), oid
-        except Exception as e:
-            write_audit_log(f"[GTT_MONITOR] kite.orders() fallback failed: {e}")
-            return None, None
 
     def _infer_reason(self, gtt: dict, exit_price: float, trade_obj) -> str:
         trigger_values = gtt.get("trigger_values") or []

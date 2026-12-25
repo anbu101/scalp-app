@@ -19,6 +19,7 @@ import json
 import time
 
 from app.execution.base_executor import BaseOrderExecutor
+from app.execution.order_notes import DEAD   # ── BB_WATCHER_20261225 ── (DEF-296)
 from app.db.trades_repo import close_trade
 from app.marketdata.ltp_store import LTPStore
 from app.event_bus.audit_logger import write_audit_log
@@ -39,6 +40,7 @@ class BBTrade:
     entry_time:  float
     leg_number:  int = 1          # 1 = first leg, 2 = runner
     entry_price: float = 0.0      # stored for trailing-SL breakeven calc
+    owed:        str = ""         # ── BB_WATCHER_20261225 ── (DEF-296) "2026-12-25 EOD_SQUARE_OFF": an exit that is held back, see owe()
 
 
 # --------------------------------------------------
@@ -203,14 +205,22 @@ class BBTradeStateManager:
             leg1_qty = self.active_trade.qty
 
             if broker_qty == leg2_qty and broker_qty < expected_qty:
-                # Leg 1 closed while app was down (TP1 likely hit)
+                # ── BB_WATCHER_20261225 ── (DEF-296) one half was closed while the app was down. The quantity does not say
+                # which one: booked is the one whose own stop order's sale is filled. Not known: both stay, the watcher settles it.
+                try:
+                    gtts = {str(g.get("id")): g for g in _bt_all.gtts_strict(self.executor)}
+                    sold = [t for t in (self.active_trade, self.active_trade_leg2)
+                            if stop_sale(self.executor, gtts.get(str(t.gtt_id)))[0] == "filled"]
+                except Exception as e:
+                    sold = []
+                    write_audit_log(f"[BB][RECON] TWO-LEG: stop orders not read ERR={e}")
                 write_audit_log(
-                    f"[BB][RECON] TWO-LEG: only leg2 qty={leg2_qty} found "
-                    f"at broker — leg1 must have exited. Closing leg1 in DB."
+                    f"[BB][RECON] TWO-LEG: only qty={broker_qty} of {expected_qty} found at broker — "
+                    f"sold by its own stop order: leg {[t.leg_number for t in sold] or 'not known, both stay open'}"
                 )
-                self._recon_close_leg(self.active_trade, exit_reason="BROKER_EXIT")
-                self.active_trade = None
-                self._save_state()
+                for t in sold:
+                    self._recon_close_leg(t)
+                    self.clear_leg(t)
 
             elif broker_qty == 0:
                 # Both closed (handled above already)
@@ -239,15 +249,9 @@ class BBTradeStateManager:
                     None,
                 )
                 if gtt and gtt.get("status") in ("triggered", "disabled"):
-                    for i, order in enumerate(gtt.get("orders", [])):
-                        result = order.get("result") or {}
-                        if result.get("order_id"):
-                            reason_map = {0: "GTT_SL", 1: "GTT_TP"}
-                            exit_reason = reason_map.get(i, "BROKER_EXIT")
-                            fill = result.get("average_price")
-                            if fill:
-                                exit_price = float(fill)
-                            break
+                    # ── BB_WATCHER_20261225 ── (DEF-296) both forms in which Kite names its sale, and the price of that order
+                    _, reason, _, fill, _ = stop_sale(self.executor, gtt)
+                    exit_reason, exit_price = reason or exit_reason, fill or exit_price
             except Exception as e:
                 write_audit_log(f"[BB][RECON] GTT fetch failed ERR={e}")
 
@@ -354,10 +358,52 @@ class BBTradeStateManager:
             f"[BB][STATE] Leg1 cleared — leg2 still active SIDE={self.side}"
         )
 
+    def clear_leg(self, trade: BBTrade):
+        """── BB_WATCHER_20261225 ── (DEF-296) this half is closed; the other one, if there is one, stays open."""
+        if self.active_trade is trade:
+            self.active_trade = None
+        elif self.active_trade_leg2 is trade:
+            self.active_trade_leg2 = None
+        self._save_state()
+
+    def owe(self, trade: BBTrade, owed: str):
+        """── BB_WATCHER_20261225 ── (DEF-296) this half could not be sold, because the sale of its fired stop order is not settled:
+        the watcher repeats the exit until the half is closed. Kept in the state file, for a restart. "" = no longer."""
+        if trade.owed != owed:
+            trade.owed = owed
+            self._save_state()
+
 
 # --------------------------------------------------
 # HELPERS
 # --------------------------------------------------
+
+# ── BB_WATCHER_20261225 ── (DEF-296) used by the watcher too (gtt_monitor.py)
+def stop_sale(executor, gtt) -> tuple:
+    """How the sale ended that this stop order (GTT) has sent:
+    ("filled" | "waits" | "dead" | "unknown", GTT_SL / GTT_TP, order id, price, quantity filled).
+    "unknown": Kite does not name it yet, or does not show the order."""
+    reason = oid = None
+    failed = False
+    for i, order in enumerate((gtt or {}).get("orders") or []):
+        result = order.get("result") or {}
+        inner  = result.get("order_result") or {}
+        oid    = inner.get("order_id") or result.get("order_id")
+        failed = failed or str(inner.get("status") or "").lower() == "failed"
+        if oid:
+            reason = "GTT_SL" if i == 0 else "GTT_TP"
+            break
+    if not oid:
+        return ("dead" if failed else "unknown"), None, None, None, 0
+    fill   = executor.get_order_fill(oid) or {}
+    status = str(fill.get("status") or "").upper()
+    price, done = float(fill.get("avg_price") or result.get("average_price") or 0) or None, int(fill.get("filled_qty") or 0)
+    if not fill.get("found") or (status == "COMPLETE" and not price):
+        what = "unknown"
+    else:
+        what = "filled" if status == "COMPLETE" else "dead" if status in DEAD else "waits"
+    return what, reason, str(oid), price, done
+
 
 def _parse_trade(data: dict, default_leg: int) -> BBTrade:
     """
@@ -374,4 +420,5 @@ def _parse_trade(data: dict, default_leg: int) -> BBTrade:
         entry_time=float(data.get("entry_time", time.time())),
         leg_number=int(data.get("leg_number", default_leg)),
         entry_price=float(data.get("entry_price", 0.0)),
+        owed=str(data.get("owed") or ""),
     )

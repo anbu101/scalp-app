@@ -359,7 +359,7 @@ def _order_waits(sid: str, asked: dict) -> bool:
     legs = (_legs(sid) or []) if waits else []
     for sym, ns in waits.items():               # its own exit rests, and its stop has fired as well: together they close no more than it holds
         trade = ON.trade(sid, sym)              # (a row that is closed too early says nothing: then what it had bought counts)
-        had = abs(sum(q for s, _, q in legs if s == sym)) or sum(x.filled for x in trade if x.opens)
+        had = abs(sum(q for s, _, q in legs if s == sym)) or sum(x.filled for x in trade if x.opens) - ON.booked(sid, sym)   # ── BB_WATCHER_20261225 ──
         room = had - sum(x.filled for x in trade if not x.opens)
         for i, n in enumerate(ns if had else ()):
             if n.qty - n.filled <= room:

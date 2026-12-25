@@ -60,9 +60,7 @@ KNOWN_GAPS = {
     # below still read broker_manager (absent under the router → skipped).
     "broker_manager": "BB_V1 / risk_mtm_guard LTP fallbacks — TD-271 (DEF-212)",
     # get_gtts_or_none: forwarded since GTT_VERIFY_STRICT_20261112 (IC premarket probe + closing sweep, HA reconcile)
-    # BB GTTMonitor reads executor._kite() → raises under the router →
-    # logged as FETCH_FAIL every sweep: BB GTT fills are never detected.
-    "_kite": "BB_V1/BB_V2 GTTMonitor — TD-270 (DEF-211)",
+    # ── BB_WATCHER_20261225 ── (DEF-296) "_kite" left this list: BB's GTTMonitor asks through the public calls.
 }
 TD_REF = re.compile(r"\bTD-\d{3,}\b")
 
@@ -167,7 +165,7 @@ def _probe(names):
              '        getattr(self.executor, "_relay_call", None)',     # HA_V1's DEF-207 call
              '        hasattr(ex, "_kite_now")',
              "        ex.broker_manager.get_data_kite()",               # a known gap
-             "        executor._kite()"]                                # a known gap
+             "        executor._kite()"]                                # BB's old one, until BB_WATCHER_20261225
     lines += [f"        executor.{n}" for n in names]                  # names the router HAS
     return "\n".join(lines) + "\n"
 
@@ -184,7 +182,7 @@ def test_private_names_refused():                        # TC-EXEC-0328
     finally:
         shutil.rmtree(root, ignore_errors=True)
     miss = _missing(uses, have)
-    want = {"_executor", "_relay_call", "_kite_now"} | set(own)
+    want = {"_executor", "_relay_call", "_kite_now", "_kite"} | set(own)
     assert set(miss) == want, (sorted(miss), sorted(want))
     assert miss["_relay_call"] == ["app/engine/probe_x/probe_x.py:5"], miss["_relay_call"]
     old = {k for k in uses if k not in have and k not in KNOWN_GAPS}   # the rule before

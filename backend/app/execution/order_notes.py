@@ -35,6 +35,7 @@ _GTTS: Dict[str, List[dict]] = {}           # {"id", "symbol", "router", "t", "g
 _CALLS: Dict[str, List[int]] = {}           # the threads that are inside an order call or a fill poll
 _LAST: Dict[str, float] = {}                # when the last of these calls ended (KILL's own do not count)
 _KILL: Dict[str, dict] = {}
+_BOOKED: Dict[str, List[dict]] = {}         # ── BB_WATCHER_20261225 ── {"id": closing order, "symbol", "qty", "t"}: see leg_booked
 
 _clock = time.monotonic                     # test seams
 _wall = time.time
@@ -140,6 +141,25 @@ def gtt_gone(sid: str, gid) -> None:
                 g["gone"] = True
 
 
+def leg_booked(sid: str, symbol: str, gid, oid, qty: int) -> None:
+    """── BB_WATCHER_20261225 ── (DEF-296) one half of a trade is closed and booked, by order `oid` (None = not known), and
+    the other half stays open. From here on the trade in hand is that half alone: this quantity, the order that closed it
+    and its stop order count for nothing any more, neither for close_refused() nor for KILL's own sums."""
+    if gid:
+        gtt_gone(sid, gid)
+    with _LOCK:
+        rows, key = _BOOKED.setdefault(sid, []), str(oid or f"gtt:{gid}")
+        if all(b["id"] != key for b in rows):      # (a booking that fails is tried again)
+            rows[:] = rows[-50:] + [{"id": key, "symbol": symbol, "qty": int(qty), "t": _clock()}]
+
+
+def booked(sid: str, symbol: str) -> int:
+    """What of its trade in hand on this contract is booked as closed already."""
+    since = max((n.t for n in trade(sid, symbol) if n.opens), default=-1e9)
+    with _LOCK:
+        return sum(b["qty"] for b in _BOOKED.get(sid, ()) if b["symbol"] == symbol and b["t"] >= since)
+
+
 def adopt(sid: str, opens: bool, o: dict, router, old: bool = True) -> None:
     """An order of today from before the app was restarted (o: as kill_check._orders() has it): older than every order
     and stop of this run, however long that has been going on. old=False: the order its stop has just sent."""
@@ -176,7 +196,9 @@ def trade(sid: str, symbol: str) -> List[Note]:
     """The orders of its trade in hand on this contract: its last entry there that was filled, or may be, and what came
     after it. What is older belongs to a trade that is over, also one that its stop at the broker has closed: that sale
     is no order of the app. (No strategy with one leg per trade holds a contract twice.)"""
-    ns = sorted((n for n in today(sid) if n.symbol == symbol), key=lambda n: n.t)
+    with _LOCK:
+        over = {b["id"] for b in _BOOKED.get(sid, ())}      # ── BB_WATCHER_20261225 ── (DEF-296)
+    ns = sorted((n for n in today(sid) if n.symbol == symbol and n.oid not in over), key=lambda n: n.t)
     return ns[max((i for i, n in enumerate(ns) if n.opens and (n.status is None or n.filled)), default=0):]
 
 
@@ -259,7 +281,7 @@ def close_refused(n: Note) -> Optional[str]:
         before = [x for x in trade(n.sid, n.symbol) if x.seq < n.seq]
         if n.thread == w["thread"] and any(x.opens and x.status is None for x in before):
             return "its entry order has not ended yet"
-        bought = sum(x.filled if x.status else x.qty for x in before if x.opens)
+        bought = sum(x.filled if x.status else x.qty for x in before if x.opens) - booked(n.sid, n.symbol)   # ── BB_WATCHER_20261225 ──
         closing = sum(x.filled if x.status == "DEAD" else x.qty for x in before if not x.opens)
         if bought - closing >= n.qty:
             return None
@@ -272,5 +294,5 @@ def close_refused(n: Note) -> Optional[str]:
 
 def _reset_for_tests() -> None:
     with _LOCK:
-        for d in (_NOTES, _GTTS, _CALLS, _LAST, _KILL):
+        for d in (_NOTES, _GTTS, _CALLS, _LAST, _KILL, _BOOKED):
             d.clear()

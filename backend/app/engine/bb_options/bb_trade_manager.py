@@ -51,6 +51,7 @@
 #                    "PE_L1" / "PE_L2"
 
 from datetime import datetime
+import functools
 import threading
 import uuid
 import time
@@ -69,6 +70,7 @@ from app.db.paper_trades_repo import (
     get_paper_trade_by_id,
 )
 from app.event_bus.inapp_events import record_alert
+from app.execution import broker_truth, order_notes   # ── BB_WATCHER_20261225 ── (DEF-296)
 from app.api.telegram_api import (
     notify_trade_entry,
     notify_manual_exit,
@@ -85,6 +87,16 @@ _ENTRY_FILL_INTERVAL_S = 2
 # Terminal "dead" order statuses per Kite Connect: an order in any of these
 # never resulted in a position, so we must NOT place a GTT or insert a DB row.
 _DEAD_ORDER_STATUSES = {"REJECTED", "CANCELLED", "LAPSED"}
+
+
+# ── BB_WATCHER_20261225 ── (DEF-296) an exit (signal, end of day, loss limit, KILL) and the watcher
+# (gtt_monitor.py) close the same trade from different threads: one at a time.
+def _one_at_a_time(fn):
+    @functools.wraps(fn)
+    def run(self, *args, **kwargs):
+        with self._close_lock:
+            return fn(self, *args, **kwargs)
+    return run
 
 
 class BBTradeManager:
@@ -128,6 +140,10 @@ class BBTradeManager:
         # Back-reference to the tick engine (set by the engine right after
         # construction). Used to arm the live path on a mid-session flip.
         self._engine = None
+
+        # ── BB_WATCHER_20261225 ── (DEF-296)
+        self._close_lock = threading.RLock()
+        self.watcher     = None                 # the GTTMonitor, LIVE only: it sets this itself
  
         # Tracks the last effective mode so _live_trade_mode() can fire an
         # edge-triggered transition notice (no spam).
@@ -746,6 +762,11 @@ class BBTradeManager:
 
         return True
 
+    def _delete_later(self, gtt_ids: list, symbol: str):
+        """── BB_WATCHER_20261225 ── (DEF-296) the position is sold, and Kite did not let the exit delete these stop orders: the watcher goes on trying."""
+        for g in gtt_ids if self.watcher is not None else ():
+            self.watcher._gtt_kill.add(g, symbol, "exit")
+
     # ==================================================
     # EXIT
     # Handles:
@@ -755,6 +776,7 @@ class BBTradeManager:
     #      cancel GTT2 only, sell leg2 qty
     # ==================================================
 
+    @_one_at_a_time   # ── BB_WATCHER_20261225 ── (DEF-296)
     def _exit(self, side: str, effective_mode: str, exit_reason: str = "SuperTrend"):
         write_audit_log(
             f"[STRATEGY={self.strategy_id}][{effective_mode}] "
@@ -894,7 +916,7 @@ class BBTradeManager:
         # an orphan GTT on a flat long would fire an unintended SELL → short).
         orphaned_gtts = []
         for leg in legs_to_close:
-            if leg.gtt_id:
+            if leg.gtt_id and not leg.owed:                  # ── BB_WATCHER_20261225 ── (DEF-296) owed: it has fired, see fired_halves
                 gone = True
                 try:
                     if hasattr(self.executor, "cancel_gtt_verified"):
@@ -928,6 +950,32 @@ class BBTradeManager:
                 })
             except Exception:
                 pass
+
+        # ── BB_WATCHER_20261225 ── (DEF-296) a stop order that had fired before the cancel has sent a sale of its own:
+        # that one closes its half, and only what is left is sold here.
+        part = {}
+        if self.watcher is not None:
+            legs_to_close, part = self.watcher.fired_halves(side, state, legs_to_close, exit_reason)
+            if not legs_to_close:
+                return
+            total_sell_qty = sum(t.qty - part.get(t.trade_id, (0,))[0] for t in legs_to_close)
+            # Never more than is there: a half can be sold by hand, or by a stop order that Kite lists no more, and nobody
+            # has settled that yet. (None: not known, or another strategy holds the contract too. 0: the check below.)
+            # One answer can be late: less is sold only when three in two seconds say so, and the user is told.
+            own = 0
+            for look in range(3):
+                if look:
+                    time.sleep(1)
+                now = broker_truth.own_net_qty(self.executor, symbol, self.strategy_id, log=write_audit_log)
+                if now is not None:
+                    own = now if 0 < now < total_sell_qty else 0
+                if not own:
+                    break
+            if own:
+                self.watcher._say(legs_to_close[0], "less", (
+                    f"{symbol}: Kite shows only {own} of the {total_sell_qty} of this trade that were still open here. The app sells these {own} and books the trade "
+                    f"as closed. If you did not sell the other {total_sell_qty - own} yourself, look at the position in Kite now."))
+                total_sell_qty = own
 
         # Step 2: Capture REST LTP before sell (price reference)
         rest_ltp_at_exit = _fetch_rest_ltp(self.executor, symbol)
@@ -990,8 +1038,10 @@ class BBTradeManager:
                 exit_price = float(rest_ltp_at_exit)
 
             trade_ids = [t.trade_id for t in legs_to_close]
-            state.clear_trade()
-            if self.signal_engine:
+            for t in legs_to_close:                          # ── BB_WATCHER_20261225 ── (DEF-296) was clear_trade()
+                state.clear_leg(t)
+            self._delete_later(orphaned_gtts, symbol)
+            if self.signal_engine and not state.in_trade:
                 self.signal_engine.notify_exit(side)
 
             for trade_id in trade_ids:
@@ -1058,8 +1108,11 @@ class BBTradeManager:
 
         # Step 4: Clear in-memory state IMMEDIATELY
         trade_ids = [t.trade_id for t in legs_to_close]
-        state.clear_trade()
-        if self.signal_engine:
+        for t in legs_to_close:                              # ── BB_WATCHER_20261225 ── (DEF-296) was clear_trade()
+            state.clear_leg(t)
+        self._delete_later(orphaned_gtts, symbol)
+        other_half_open = state.in_trade
+        if self.signal_engine and not other_half_open:
             self.signal_engine.notify_exit(side)
 
         write_audit_log(
@@ -1074,14 +1127,20 @@ class BBTradeManager:
         _exit_reason     = exit_reason
 
         def _confirm_fill_and_close():
-            exit_price = _poll_for_fill(
+            fill_price = _poll_for_fill(
                 executor=_executor,
                 order_id=exit_order_id,
                 symbol=symbol,
                 rest_ltp_at_exit=rest_ltp_at_exit,
             )
+            # ── BB_WATCHER_20261225 ── (DEF-296) the other half is still open: KILL must not count this sale for it
+            if other_half_open and (_executor.get_order_fill(exit_order_id) or {}).get("status") == "COMPLETE":
+                order_notes.leg_booked(_strategy_id, symbol, None, exit_order_id, sum(t.qty for t in legs_to_close))
 
             for trade_id in trade_ids:
+                # ── BB_WATCHER_20261225 ── (DEF-296) its stop order had sold a part of it: the average of both
+                done, at, qty = part.get(trade_id, (0, 0.0, 1))
+                exit_price = round((done * at + (qty - done) * fill_price) / qty, 2) if done and fill_price else fill_price
                 entry_price = None
                 try:
                     from app.db.trades_repo import get_trade_by_id

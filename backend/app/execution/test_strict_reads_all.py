@@ -162,7 +162,7 @@ def t_no_old_reads_left():
     check("no old empty-means-gone read left on a decision path (6 files)", not left, str(left))
     src = (app / "engine/bb_options/gtt_monitor.py").read_text(encoding="utf-8")
     check("BB monitor asks whether inference is allowed before it reads the GTT list",
-          "infer_allowed(self.executor)" in src and src.index("infer_allowed(self.executor)") < src.index("gtts = kite.get_gtts()"))
+          "infer_allowed(self.executor)" in src and src.index("infer_allowed(self.executor)") < src.index("gtts = BT.gtts_strict(self.executor)"))   # ── BB_WATCHER_20261225 ── (DEF-296) was kite.get_gtts()
 
 
 if __name__ == "__main__":
