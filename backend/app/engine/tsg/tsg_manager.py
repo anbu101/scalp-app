@@ -57,6 +57,7 @@ from app.execution import broker_truth as _BT     # ── BROKER_TRUTH_20261114
 from app.execution import instance_guard as _IG   # ── EXIT_INTENT_20261115 ──
 from app.execution import margin_check as _MC     # ── MARGIN_CHECK_20261224 ── (TD-341)
 from app.event_bus.inapp_events import record_alert
+from app.services.still_working import beat   # ── STILL_WORKING_20261224 ──
 from app.config.strategy_loader import load_strategy_config
 from app.risk.risk_mtm_guard import is_day_blocked
 from app.risk.strategy_max_loss_guard import check_strategy_max_loss
@@ -1400,9 +1401,11 @@ class TsgManager:
             syms += [s for s in self._sibling.values() if s]
             px = self._quotes(list(dict.fromkeys(syms)))
             if not px:
+                beat(self.STRATEGY_ID, prices_ok=False)   # ── STILL_WORKING_20261224 ──
                 return
             marks = {i: px.get(self._core.legs[i].symbol)
                      for i in self._core.open_ids()}
+            beat(self.STRATEGY_ID, prices_ok=all(marks.values()))   # ── STILL_WORKING_20261224 ──
             spot = self._parity_spot(px)
             ivs: Dict[str, Optional[float]] = {}
             for lid in ("L1", "L2"):

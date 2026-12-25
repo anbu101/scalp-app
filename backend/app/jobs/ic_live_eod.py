@@ -35,6 +35,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from app.event_bus.audit_logger import write_audit_log
+from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 from app.event_bus.inapp_events import record_alert
 
 _IST = timezone(timedelta(minutes=330))
@@ -124,6 +125,7 @@ def _eod_one(sid: str, gm, cfg: dict, now_fn) -> None:
                             f"(ONE_NIGHT_MAX)")
     except Exception as e:
         write_audit_log(f"[IC_EOD][{sid}][ERROR] {repr(e)}")
+        job_failed("ic_live_eod_squareoff", sid)
 
 
 def ic_live_eod_job(*, sleep_fn=time.sleep, now_fn=_now):
@@ -164,6 +166,7 @@ def ic_live_eod_job(*, sleep_fn=time.sleep, now_fn=_now):
 
     except Exception as e:
         write_audit_log(f"[IC_EOD][ERROR] {repr(e)}")
+        job_failed("ic_live_eod_squareoff")
 
 
 def ic_morning_job(*, sleep_fn=time.sleep, now_fn=_now):
@@ -241,6 +244,8 @@ def ic_morning_job(*, sleep_fn=time.sleep, now_fn=_now):
                                  severity="error", strategy_id=sid)
             except Exception as e:
                 write_audit_log(f"[IC_MORNING][{sid}][ERROR] {repr(e)}")
+                job_failed("ic_morning_squareoff", sid)
 
     except Exception as e:
         write_audit_log(f"[IC_MORNING][ERROR] {repr(e)}")
+        job_failed("ic_morning_squareoff")

@@ -12,6 +12,7 @@
 # ============================================================================
 
 from app.event_bus.audit_logger import write_audit_log
+from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 
 
 def scalpv5_live_eod_job():
@@ -26,6 +27,7 @@ def scalpv5_live_eod_job():
         manager = get_manager()
     except Exception as e:
         write_audit_log(f"[V5][EOD][ERROR] could not resolve manager: {e!r}")
+        job_failed("scalpv5_live_eod_squareoff")
         manager = None
 
     if manager is None:
@@ -36,6 +38,7 @@ def scalpv5_live_eod_job():
             write_audit_log(f"[V5][EOD] square-off complete — closed {closed} trade(s)")
         except Exception as e:
             write_audit_log(f"[V5][EOD][ERROR] square-off failed: {e!r}")
+            job_failed("scalpv5_live_eod_squareoff")
 
     # Reset the V5-local MTM re-entry latch for the next session (always; safe
     # even if the manager was unavailable).

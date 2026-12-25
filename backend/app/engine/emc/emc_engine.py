@@ -37,6 +37,7 @@ from datetime import date, datetime, timedelta
 from typing import Callable, Dict, List, Optional, Tuple
 
 from app.event_bus.audit_logger import write_audit_log
+from app.services.still_working import beat   # ── STILL_WORKING_20261224 ──
 from app.backtest.emc.emc_v1_engine import EmcDayCore, DayTrade, SESSION_OPEN_MIN
 from app.engine.emc.emc_live_core import (LiveSpotCrosses, LiveOptionTrack, live_params,
                                           option_warm_from_sessions, day_start_epoch_of, minute_of)
@@ -162,6 +163,7 @@ class EmcEngine:
         self.gm.on_closed = self._on_manager_close
         self._reset_day(None)
         self.last_poll_ts: Optional[int] = None
+        self._saw: Optional[bool] = None      # this pass saw the held option's price; None = it did not ask
 
     # ── day state ──
     def _reset_day(self, day: Optional[date]):
@@ -230,7 +232,9 @@ class EmcEngine:
         write_audit_log("[EMC][ENGINE] loop up")
         while self._running:
             try:
+                self._saw = None
                 self.tick(self.clock())
+                beat("EMC_V1", self._saw)                     # ── STILL_WORKING_20261224 ──
             except Exception as e:
                 write_audit_log(f"[EMC][ENGINE][ERR] {e!r}")
             self.sleep(1.0)
@@ -286,9 +290,14 @@ class EmcEngine:
 
     def _ltp(self, sym: str) -> Optional[float]:
         try:
-            return self.feed.quote([sym]).get(sym) or None
+            px = self.feed.quote([sym]).get(sym) or None
         except Exception:
-            return None
+            px = None
+        # ── STILL_WORKING_20261224 ── SL and TP exist only here and wait for this price, so a trade that is held
+        # without one is reported. An option it only thinks of buying is not.
+        if self.gm.pos is not None:
+            self._saw = px is not None
+        return px
 
     # ── boot: config, warm-up, restart restore, backfill ──
     def _try_boot(self, now_i: int) -> None:

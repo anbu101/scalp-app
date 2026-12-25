@@ -31,6 +31,7 @@ from app.risk.strategy_max_loss_guard import resolve_execution_mode
 from app.db import paper_price_repair as PPR   # ── OUTAGE_CATCHUP_20261224 ── (DEF-262)
 from app.engine.tsg.tsg_manager import TsgManager, STRATEGY_ID
 from app.execution import broker_truth as _BT   # ── TSG_CRASH_20261224 ──
+from app.services.still_working import beat   # ── STILL_WORKING_20261224 ──
 
 IST = timezone(timedelta(minutes=330))
 
@@ -189,6 +190,7 @@ class TsgEngine:
         while self._running:
             try:
                 sleep_s = self._step(now_ist())
+                beat(self.sid, None)            # ── STILL_WORKING_20261224 ──
             except Exception as e:
                 write_audit_log(f"[{self.tag}][ENGINE][STEP_ERR] {e!r}")
                 sleep_s = IDLE_POLL_S

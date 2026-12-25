@@ -35,6 +35,8 @@ _gl.load_global_config = lambda: dict(_Cfg.global_cfg)
 
 _mg = _mk("app.risk.strategy_max_loss_guard")
 _mg.check_strategy_max_loss = lambda sid: False
+_sw = _mk("app.services.still_working")   # ── STILL_WORKING_20261224 ── ic_engine reports each pass there
+_sw.beat, _sw.all_priced = (lambda *a, **k: None), (lambda rows, keys: True)
 _mtm = _mk("app.risk.risk_mtm_guard")
 _mtm.is_day_blocked = lambda sid: False
 

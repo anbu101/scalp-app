@@ -48,6 +48,7 @@ except Exception:                                    # standalone tests
     def write_audit_log(msg: str) -> None:
         print(msg)
 
+from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 from app.utils.market_hours import FNO_CLOSE   # ── MARKET_CLOCK_20261224 ──
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -304,6 +305,7 @@ def broker_session_watch_job(manager=None) -> None:
             write_audit_log(f"[BROKER_WATCH][ERROR] {e!r}")
         except Exception:
             pass
+        job_failed("broker_session_watch")
 
 
 # ── KITE_LOGIN_NUDGE_20261027 ── on-demand rehearsal

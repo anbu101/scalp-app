@@ -219,6 +219,9 @@ from app.services.relay_deployer import start_relay_monitor
 # app/services/disk_guard.py. grep "DISK_GUARD".
 from app.services.disk_guard import start_disk_guard
 # ── DISK_GUARD END ────────────────────────────────
+# ── STILL_WORKING_20261224 ── (TD-343, DEF-249) says when a strategy has stopped checking the market or cannot
+# see prices, and wakes a scheduler that slept with the computer. Own daemon thread, read-only.
+from app.services.still_working import start_still_working, told_label, watch_scheduler
 
 # --------------------------------------------------
 # SCALP_V3 (standalone async selection loop — NOT via StrategyRuntimeManager)
@@ -594,7 +597,8 @@ def _boot_alert(label: str, err: BaseException) -> None:
                 chat_id = (ch.get("chat_id") or "").strip()
                 if not chat_id:
                     continue
-                telegram_api.send_telegram_message(bot_token, chat_id, msg)
+                if telegram_api.send_telegram_message(bot_token, chat_id, msg):   # ── STILL_WORKING_20261224 ──
+                    told_label(label)
             except Exception as e:
                 write_audit_log(f"[BOOT_GUARD][TG_CH_ERR] {e}")
     except Exception as e:
@@ -1209,6 +1213,7 @@ async def _run_heavy_startup():
                               next_run_time=_bdt.now(_btz.utc) + _btd(seconds=_BACKUP_FIRST), max_instances=1, coalesce=True)
         except Exception as _backup_err:
             write_audit_log(f"[SYSTEM] daily backup NOT scheduled: {_backup_err!r}")
+        watch_scheduler(scheduler)   # ── STILL_WORKING_20261224 ──
         attach_scheduler_observability(scheduler)
         scheduler.start()
         log_scheduled_jobs(scheduler)
@@ -1405,6 +1410,11 @@ async def _run_heavy_startup():
     except Exception as e:
         write_audit_log(f"[DISK_GUARD] Failed to start: {e}")
     # ── DISK_GUARD END ──
+    # ── STILL_WORKING_20261224 ── last: every strategy has been launched by now
+    try:
+        start_still_working()
+    except Exception as e:
+        write_audit_log(f"[STILL_WORKING] Failed to start: {e}")
 
     # --------------------------------------------------
     # COMPLETION

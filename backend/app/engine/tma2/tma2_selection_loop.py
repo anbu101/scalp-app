@@ -40,6 +40,7 @@ from app.engine.tma2.tma2_tick_engine import TMA2TickEngine
 from app.engine.tma2.tma2_trade_manager import TMA2TradeManager
 from app.engine.tma2.tma2_gtt_monitor import TMA2GTTMonitor
 from app.event_bus.audit_logger import write_audit_log
+from app.services.still_working import beat, told   # ── STILL_WORKING_20261224 ──
 # ── DAY_CYCLE BEGIN (import) ──
 from app.utils.day_cycle import wait_for_arm_window, wait_for_teardown
 from app.execution.executor_factory import get_executor_for_strategy  # ACC2_W31_IMPORTFIX 20260818
@@ -156,6 +157,7 @@ class TMA2MinuteCoordinator:
                                 "possible zombie WebSocket, check the app")
                 except Exception:
                     pass
+        beat(STRATEGY_ID, prices_ok=spot_candle is not None)   # ── STILL_WORKING_20261224 ──
 
 
 async def tma2_selection_loop(zerodha_manager):
@@ -182,6 +184,7 @@ async def tma2_selection_loop(zerodha_manager):
                                                 f"tomorrow's re-arm or an "
                                                 f"app restart",
                                      "severity": "error"})
+                told(STRATEGY_ID)                             # ── STILL_WORKING_20261224 ──
             except Exception:
                 pass
         last_run_day = armed_day
@@ -290,6 +293,7 @@ async def _tma2_selection_loop_inner(zerodha_manager):
             try:
                 notify("TMA2: invalid session window in Settings — not trading "
                        "(start < end <= exit_time must hold)", severity="error")
+                told(STRATEGY_ID)                             # ── STILL_WORKING_20261224 ──
             except Exception:
                 pass
         return
@@ -377,6 +381,7 @@ async def _tma2_selection_loop_inner(zerodha_manager):
                     notify(f"TMA2 is disabled by reconciliation while the weekend kicker "
                            f"{_k.get('symbol')} x{_k.get('qty')} is open — SELL it manually in Kite.",
                            severity="error")
+                    told(STRATEGY_ID)                         # ── STILL_WORKING_20261224 ──
                 except Exception:
                     pass
         write_audit_log("[TMA2] manager disabled by reconciliation — loop exiting")
@@ -420,6 +425,7 @@ async def _tma2_selection_loop_inner(zerodha_manager):
                 notify(f"TMA2: no NIFTY contracts at boot — {engine.expiry_hint(expiry_iso)}. "
                        f"A holiday-shifted expiry missing from the calendar, or a stale "
                        f"instruments.csv.", severity="error")
+                told(STRATEGY_ID)                             # ── STILL_WORKING_20261224 ──
             except Exception:
                 pass
         return

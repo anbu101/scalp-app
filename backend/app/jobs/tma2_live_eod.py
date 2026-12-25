@@ -23,6 +23,7 @@ import time
 from datetime import datetime
 
 from app.event_bus.audit_logger import write_audit_log
+from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 
 
 def tma2_live_eod_job():
@@ -38,6 +39,7 @@ def tma2_live_eod_job():
     except Exception:
         m = None
 
+    raised = False                             # ── STILL_WORKING_20261224 ── its own close failed
     if m is not None and not getattr(m, "disabled", False):
         try:
             if getattr(m, "group", None) or getattr(m, "pending", None):
@@ -48,6 +50,7 @@ def tma2_live_eod_job():
                 write_audit_log("[TMA2_EOD] clean — no open TMA2 group")
             return
         except Exception as e:
+            raised = True
             write_audit_log(f"[TMA2_EOD] manager force_eod failed: {e} — "
                             f"falling through to DB hygiene")
 
@@ -61,6 +64,8 @@ def tma2_live_eod_job():
         rows = repo.open_legs()
         if not rows:
             write_audit_log("[TMA2_EOD] clean — no open TMA2 legs")
+            if raised:
+                job_failed("tma2_live_eod_squareoff")
             return
         today_iso = datetime.now().date().isoformat()
         critical = []
@@ -91,5 +96,8 @@ def tma2_live_eod_job():
                                      "severity": "error"})
             except Exception:
                 pass
+        elif raised:
+            job_failed("tma2_live_eod_squareoff")   # a LIVE spread left as a carry, or a paper one
     except Exception as e:
         write_audit_log(f"[TMA2_EOD][ERROR] {repr(e)}")
+        job_failed("tma2_live_eod_squareoff")   # a LIVE leg found above has its own alert

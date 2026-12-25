@@ -43,6 +43,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional
 
 from app.event_bus.audit_logger import write_audit_log
+from app.services.still_working import beat   # ── STILL_WORKING_20261224 ──
 from app.event_bus.inapp_events import record_alert
 from app.config.strategy_loader import load_strategy_config
 from app.engine.brk.brk_live_core import (
@@ -234,21 +235,23 @@ class BrkEngine:
                 return
 
     # ── open-position tick check ───────────────────────────────────────
-    def _tick_exits(self, now: datetime):
+    def _tick_exits(self, now: datetime) -> Optional[bool]:
+        """Did it see the price of the option it holds? None = it holds nothing (STILL_WORKING_20261224)."""
         pos = self.gm.pos
         if pos is None or self.core is None:
-            return
+            return None
         m = minute_of_day(int(now.timestamp()))
         q = self._quote_many([pos.symbol])
         ltp = q.get(pos.symbol)
         if ltp is None:
             if m >= self.core.eod_min:
                 self.gm.close_trade(reason=R_EOD)   # LTP fallback inside
-            return
+            return False
         reason = self.core.check_exit(ltp=ltp, sl_px=pos.sl_px,
                                       tp_px=pos.tp_px, m=m)
         if reason is not None:
             self.gm.close_trade(reason=reason, ltp=ltp)
+        return True
 
     # ── loop ───────────────────────────────────────────────────────────
     def _alert(self, code, msg, severity="warning"):
@@ -271,12 +274,13 @@ class BrkEngine:
                 if now.second >= 2 and m != self._last_eval_min:
                     self._last_eval_min = m
                     self._eval_minute(m)
-                self._tick_exits(now)
+                saw = self._tick_exits(now)
                 self.status = {
                     "day": self._day, "minute": m,
                     "frozen": self.core.guard.frozen,
                     "pos": (self.gm.pos.symbol if self.gm.pos else None),
                 }
+                beat(STRATEGY_ID, saw)                        # ── STILL_WORKING_20261224 ──
                 time.sleep(OPEN_POLL_S if self.gm.pos else IDLE_POLL_S)
             except Exception as e:
                 write_audit_log(f"[BRK][ENGINE][ERR] {e!r}")

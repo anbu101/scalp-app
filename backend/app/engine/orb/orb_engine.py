@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from app.event_bus.audit_logger import write_audit_log
+from app.services.still_working import beat   # ── STILL_WORKING_20261224 ──
 from app.engine.orb.orb_manager import OrbManager, STRATEGY_ID
 from app.engine.orb.orb_live_core import OrbLiveDay
 from app.backtest.orb.orb_v1_engine import OrbBar, SESSION_OPEN_MIN
@@ -420,6 +421,7 @@ class OrbEngine:
                     done = self._fold_spot(ltp, now)
                     if done is not None:
                         self._on_completed_bar(done)
+                beat(STRATEGY_ID, prices_ok=bool(ltp))        # ── STILL_WORKING_20261224 ──
                 time.sleep(OPEN_POLL_S if self.gm.pos else IDLE_POLL_S)
             except Exception as e:
                 write_audit_log(f"[ORB][ENGINE][ERR] {e!r}")

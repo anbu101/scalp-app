@@ -24,6 +24,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from app.event_bus.audit_logger import write_audit_log
+from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 
 IST = timezone(timedelta(minutes=330))
 
@@ -80,3 +81,4 @@ def brk_live_eod_job() -> None:
                             f"left for the 15:25 generic sweep (LD6)")
     except Exception as e:
         write_audit_log(f"[BRK][EOD_JOB] orphan check failed: {e!r}")
+        job_failed("brk_live_eod_squareoff")   # a LIVE leg found above has its own alert

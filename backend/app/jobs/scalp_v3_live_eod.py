@@ -20,6 +20,7 @@ get_manager() (same pattern SCALP_V2's EOD uses via get_group_manager()).
 """
 
 from app.event_bus.audit_logger import write_audit_log
+from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 from app.event_bus.inapp_events import record_alert
 from app.risk.strategy_max_loss_guard import reset_strategy_risk_alerts
 from app.engine.scalp_v3.scalp_v3_selection_loop import get_manager
@@ -46,6 +47,7 @@ def scalp_v3_live_eod_job():
             closed = manager.eod_squareoff()
     except Exception as e:
         write_audit_log(f"[EOD][SCALP_V3][ERROR] {repr(e)}")
+        job_failed("scalp_v3_live_eod_squareoff")
 
     # Daily reset of risk-alert keys (idempotent — other EOD jobs also call it).
     try:

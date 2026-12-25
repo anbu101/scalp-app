@@ -47,6 +47,9 @@ except Exception:  # pragma: no cover — apscheduler always present in app
 
 _ATTACHED_FLAG = "_eod_obs_20260821_attached"
 _BRIDGE_HANDLER_NAME = "eod_obs_20260821_audit_bridge"
+# ── STILL_WORKING_20261224 ── the scheduler's one-minute heartbeat (services/still_working.py, which watches
+# it): not logged, it would be some 5,700 lines a day
+_QUIET_JOB = "still_working_heartbeat"
 
 
 def _fmt_exc(event) -> str:
@@ -65,6 +68,8 @@ def _listener(event) -> None:
     """One audit line per job lifecycle event. Never raises."""
     try:
         jid = getattr(event, "job_id", "?")
+        if jid == _QUIET_JOB:                 # ── STILL_WORKING_20261224 ──
+            return
         code = getattr(event, "code", None)
         when = getattr(event, "scheduled_run_time", None) or getattr(
             event, "scheduled_run_times", None
@@ -98,6 +103,8 @@ class _AuditBridgeHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
+            if _QUIET_JOB in record.getMessage():      # ── STILL_WORKING_20261224 ──
+                return
             write_audit_log(
                 f"[APS][LOG][{record.levelname}] {record.getMessage()}"
             )

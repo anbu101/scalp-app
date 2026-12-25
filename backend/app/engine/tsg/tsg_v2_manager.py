@@ -32,6 +32,7 @@ from app.event_bus.audit_logger import write_audit_log
 from app.db.paper_trades_repo import insert_paper_trade
 from app.execution import broker_truth as _BT
 from app.risk import account_guard as _AG            # ── ACCOUNT_GUARD_20261224 ──
+from app.services.still_working import beat   # ── STILL_WORKING_20261224 ──
 
 from app.engine.tsg.tsg_live_core import (
     D_ABORTED, D_CLOSED, D_CLOSING, D_IDLE, D_OPEN, D_PARTIAL, D_SKIPPED, L_OPEN,
@@ -170,8 +171,10 @@ class TsgV2Manager(TsgManager):
             syms += [s for s in self._sibling.values() if s]
             px = self._quotes(list(dict.fromkeys(syms)))
             if not px:
+                beat(self.STRATEGY_ID, prices_ok=False)   # ── STILL_WORKING_20261224 ──
                 return
             marks = {i: px.get(core.legs[i].symbol) for i in core.open_ids()}
+            beat(self.STRATEGY_ID, prices_ok=all(marks.values()))   # ── STILL_WORKING_20261224 ──
             spot = self._parity_spot(px)
             ivs: Dict[str, float] = {}
             for lid in ("L1", "L2"):

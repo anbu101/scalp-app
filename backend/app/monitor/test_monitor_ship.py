@@ -212,6 +212,20 @@ check("TC-MON-0052 snapshot carries NIFTY / BANKNIFTY last price and previous cl
       "sent, and an index state that fails gives {} while the snapshot is still built",
       ix_ok == {"NIFTY": {"ltp": 25744.68, "prev_close": 25660.0}} and ix_junk == {}
       and ix_broken.get("indices") == {} and "rows" in ix_broken, (ix_ok, ix_junk, ix_broken))
+# ── STILL_WORKING_20261224 ── (TD-343) what the still-working watcher sees now goes with the snapshot
+import app.services.still_working as SW   # noqa: E402
+_bad = {"text": "Velvet has not checked the market since 10:42.", "kind": "loop", "live": True, "since": 1_800_000_000}
+SW._problems = [_bad, {"text": "Ember (paper) has not checked the market since 10:40.", "kind": "loop", "live": False, "since": 1}]
+sw_bad = snapshot.build()
+SW._problems = []
+sw_ok = snapshot.build()
+_real_p, SW.problems = SW.problems, lambda: (_ for _ in ()).throw(RuntimeError("broken"))
+sw_broken = snapshot.build()
+SW.problems = _real_p
+check("TC-BEAT-0153 snapshot carries `trouble`: the LIVE problems of the still-working watcher (paper stays home), [] when "
+      "all is well; a watcher that fails gives [] and the snapshot is still built",
+      sw_bad.get("trouble") == [_bad] and sw_ok.get("trouble") == [] and sw_broken.get("trouble") == [] and "rows" in sw_broken,
+      (sw_bad.get("trouble"), sw_ok.get("trouble"), sw_broken))
 F.get_fleet_today = lambda: (_ for _ in ()).throw(RuntimeError("db gone"))
 check("TC-MON-0018 a snapshot that fails reports {'error'} instead of raising", "error" in snapshot.build())
 F.get_fleet_today, F._legs_for, CR._day_start = _real

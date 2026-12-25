@@ -29,6 +29,7 @@ import time
 from datetime import datetime, timezone, timedelta
 
 from app.event_bus.audit_logger import write_audit_log
+from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -93,6 +94,7 @@ def vet_live_eod_job():
         legs = repo.open_legs()
     except Exception as e:
         write_audit_log(f"[VET_EOD] repo unreachable: {e!r}")
+        job_failed("vet_live_eod_squareoff")   # a LIVE leg found below has its own alert
         return
     if not legs:
         write_audit_log("[VET_EOD] clean — no open rows")

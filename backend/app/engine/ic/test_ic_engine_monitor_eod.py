@@ -34,6 +34,9 @@ _mg = _mk("app.risk.strategy_max_loss_guard")
 _mg.resolve_execution_mode = lambda sid: ("PAPER", False)
 _mg.check_strategy_max_loss = lambda sid: False
 _mk("app.risk.risk_mtm_guard").is_day_blocked = lambda sid: False
+_sw = _mk("app.services.still_working")   # ── STILL_WORKING_20261224 ── ic_engine reports each pass there
+_sw.beat, _sw.all_priced = (lambda *a, **k: None), (lambda rows, keys: True)
+_sw.job_failed = lambda *a: None            # … and the EOD / morning jobs a run that failed
 
 _lts = _mk("app.marketdata.ltp_store")
 class LTPStore:

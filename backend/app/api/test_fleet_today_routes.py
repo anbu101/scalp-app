@@ -405,6 +405,19 @@ check("an unlisted strategy that fails to read is a warning, the fleet still ans
 F._legs_for = _real
 DENY.clear()
 
+# ── STILL_WORKING_20261224 ── the sentence of the still-working watcher travels with the feed the Dashboard already polls
+print("still working")
+import app.services.still_working as SW
+o = feed()
+check("TC-BEAT-0150 all is well: `trouble` is null, the rest of the feed is as before", "trouble" in o and o["trouble"] is None and o["ok"])
+SW._problems = [{"text": "Velvet has not checked the market since 10:42.", "kind": "loop", "live": True, "since": 1}]
+o = feed()
+check("TC-BEAT-0151 Velvet has stopped: its sentence is in the feed", o.get("trouble") == "Velvet has not checked the market since 10:42.", o.get("trouble"))
+_real_p, SW.problems = SW.problems, lambda: (_ for _ in ()).throw(RuntimeError("broken"))
+o = feed()
+check("TC-BEAT-0152 a broken watcher never breaks the feed", o["ok"] and o.get("trouble") is None and "error" not in o, o.get("error"))
+SW.problems, SW._problems = _real_p, []
+
 print()
 if FAILS:
     print(f"FAILED {len(FAILS)}:")

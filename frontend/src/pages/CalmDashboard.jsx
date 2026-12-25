@@ -155,6 +155,7 @@ export default function CalmDashboard() {
   const dateStr = `${DAY_NAMES[now.getDay()]} ${now.getDate()} ${MON_NAMES[now.getMonth()]}`;
   const feedAge = ts ? Math.round((Date.now() - ts) / 1000) : null;
   const feedStale = loaded && (!!error || (feedAge != null && feedAge > 20));
+  const trouble = data?.trouble || "";   // ── STILL_WORKING_20261224 ── a strategy that has stopped checking the market
   const active = data?.active ?? rows.reduce((s, r) => s.add(r.id), new Set()).size;
   const fleet = data ? active + idle.length : undefined;
   const nOpen = new Set(rows.filter((r) => r.state === "OPEN").map((r) => r.id)).size;
@@ -168,8 +169,8 @@ export default function CalmDashboard() {
       {isMobile && !car && <StopTrading isAdminUi={isAdminUi} short />}   {/* ── ACCOUNT_GUARD_20261224 ── (TD-339) phone: on the first line, so nothing below moves */}
       {!car && periodLinks}
       <BrokerBadge {...broker} />
-      <span title={error ? String(error) : "fleet feed"} style={{ color: feedStale ? C.down : C.muted }}>
-        {!loaded ? "· loading" : feedStale ? (error ? "· feed error, showing last good data" : `· feed stale ${feedAge}s`) : ""}
+      <span title={error ? String(error) : "fleet feed"} style={{ color: feedStale || trouble ? C.down : C.muted }}>
+        {!loaded ? "· loading" : feedStale ? (error ? "· feed error, showing last good data" : `· feed stale ${feedAge}s`) : trouble && `· ${trouble}`}
       </span>
       {!isMobile && !car && <StopTrading isAdminUi={isAdminUi} />}   {/* ── ACCOUNT_GUARD_20261224 ── (TD-339) */}
       {car && periodLinks}   {/* ── CAR_SCREEN_20261223 ── time and broker share the first line */}

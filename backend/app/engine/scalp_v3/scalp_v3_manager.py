@@ -57,6 +57,7 @@ from app.event_bus.inapp_events import record_alert
 from app.config.strategy_loader import load_strategy_config
 from app.risk import execution_modes as _xm   # ── FLEET_MODES_20260923 ──
 from app.config.global_loader import load_global_config
+from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 from app.utils.session_utils import is_within_session
 
 # Shared trade notifications (in-app audio/toast + Telegram). V3 calls these
@@ -756,6 +757,7 @@ class ScalpV3Manager:
                 write_audit_log(
                     f"[V3][EOD][ERROR] id={r.get('v3_trade_id')} ERR={e}"
                 )
+                job_failed("scalp_v3_live_eod_squareoff")   # ── STILL_WORKING_20261224 ── or nobody is told
         return closed
 
     # ==================================================

@@ -56,6 +56,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
+
 FENCE = "BROKER_RECON_20261029"
 IST = timezone(timedelta(hours=5, minutes=30))
 POLL_S = 45
@@ -695,6 +697,11 @@ def recon_job() -> None:
     """APScheduler entry, every POLL_S seconds. Admin licence only (phase 1)."""
     try:
         if is_admin():
-            run_once()
+            r = run_once() or {}
+            # ── STILL_WORKING_20261224 ── run_once hands its errors back instead of raising them. Without a Kite login
+            # there is nothing to compare, and the login watch says so.
+            if r.get("ran") and not r.get("ok") and r.get("error") != "no Kite session":
+                job_failed("broker_recon_poll")
     except Exception as e:                                     # pragma: no cover
         _audit(f"job error: {e!r}")
+        job_failed("broker_recon_poll")

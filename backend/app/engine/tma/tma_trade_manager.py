@@ -1692,6 +1692,8 @@ class TMATradeManager:
                             "TMA_V1 RECON MISMATCH: broker positions ≠ "
                             "tma_trades open rows — TMA disabled, resolve "
                             "manually.", "severity": "error"})
+                        from app.services.still_working import told
+                        told(self._sid)                       # ── STILL_WORKING_20261224 ──
                     except Exception:
                         pass
                     return

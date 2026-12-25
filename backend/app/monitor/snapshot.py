@@ -23,6 +23,9 @@
 #   open condor adjustment buy. Its own key, like `marks`: it is sent on every tick, so a new high and the SL it gives
 #   reach the portal together without the whole leg list being sent again.
 #
+# ── STILL_WORKING_20261224 ── (TD-343) `trouble` [{"text", "kind", "live", "since"}]: the LIVE strategies that have
+#   stopped checking the market or cannot see prices, as the app says it itself. [] = all is well.
+#
 # `legs` are today's LIVE legs read from the trade tables (open, entered
 # today, or exited today). The portal stores them by leg id, so its trade
 # history comes from the database and a trade whose notify call never ran
@@ -235,6 +238,15 @@ def _target_for(sid: str, now: float):
         return None
 
 
+def _trouble() -> list:
+    """── STILL_WORKING_20261224 ──"""
+    try:
+        from app.services.still_working import problems
+        return [p for p in problems() if p["live"]]
+    except Exception:
+        return []
+
+
 def build() -> Dict[str, Any]:
     try:
         from app.api import fleet_today_routes as F
@@ -303,6 +315,7 @@ def build() -> Dict[str, Any]:
                 "trails": trails,   # ── IC_TRAIL_VIEW_20261222 ──
                 "warnings": [str(w)[:200] for w in (list(feed.get("warnings") or []) + warns)][:20],
                 "vps": os.getenv("SCALP_SUPERVISED", "").strip().lower() == "systemd",   # ── REMOTE_UPDATE_20261216 ──
+                "trouble": _trouble(),   # ── STILL_WORKING_20261224 ──
                 "indices": indices()}   # ── FLEET_WEB_HERO_20261218 ──
     except Exception as e:
         return {"error": repr(e)[:300]}

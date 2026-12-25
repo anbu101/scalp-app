@@ -60,6 +60,7 @@ from app.engine.vet.vet_live_signal_engine import VetLiveSignalEngine
 from app.engine.vet.vet_manager import VetManager, _fresh_vet_cfg   # ── VET_SLTP_LIVE_20261015 ──
 from app.engine.vet.vet_manager import carried_book_mode   # ── VET_MODE_FOLLOW_20261125 ──
 from app.event_bus.audit_logger import write_audit_log
+from app.services.still_working import beat, told   # ── STILL_WORKING_20261224 ──
 from app.risk import execution_modes as _xm   # ── FLEET_MODES_20260923 ──
 from app.utils.day_cycle import wait_for_arm_window, wait_for_teardown
 
@@ -241,6 +242,7 @@ async def vet_selection_loop(zerodha_manager):
                 from app.api.telegram_api import notify_system_alert
                 notify_system_alert({"message": f"VET_V1 loop died: {e!r}",
                                      "severity": "error"})
+                told(STRATEGY_ID)                             # ── STILL_WORKING_20261224 ──
             except Exception:
                 pass
             if armed_day is None:
@@ -347,6 +349,7 @@ async def _vet_selection_loop_inner(zerodha_manager):
             if notify:
                 notify(f"VET_V1 still has NO warmup at 09:20 after "
                        f"{attempts} attempts: {last_reason}", "error")
+                told(STRATEGY_ID)                             # ── STILL_WORKING_20261224 ──
         if _ist_min(now) >= 15 * 60:
             write_audit_log(f"[VET] no warmup by 15:00 after {attempts} "
                             f"attempts (last: {last_reason}) — giving up "
@@ -614,6 +617,7 @@ async def _vet_selection_loop_inner(zerodha_manager):
     def on_minute(ts: int, spot_candle: Optional[dict], chain_store) -> None:
         try:
             _on_minute_inner(ts, spot_candle)
+            beat(STRATEGY_ID, prices_ok=spot_candle is not None)   # ── STILL_WORKING_20261224 ──
         except Exception as e:
             write_audit_log(f"[VET] on_minute FAILED at {ts}: {e!r}")
 
@@ -779,6 +783,7 @@ async def _vet_selection_loop_inner(zerodha_manager):
         if notify:
             notify(f"VET_V1: empty option universe at boot — "
                    f"{tick.expiry_hint(expiry_iso)}", "error")   # ── STRATEGY_INDEPENDENCE_20261015 ──
+            told(STRATEGY_ID)                                 # ── STILL_WORKING_20261224 ──
         return
 
     # ── VET_WING_FAR_20261101 BEGIN ── far-wing search wiring. Band edges are

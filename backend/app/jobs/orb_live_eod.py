@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 from app.event_bus.audit_logger import write_audit_log
+from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 
 
 def orb_live_eod_job():
@@ -26,3 +27,4 @@ def orb_live_eod_job():
                         f"the engine's 13:00 exit did not fire; investigate")
     except Exception as e:
         write_audit_log(f"[ORB][EOD_JOB][ERR] {e!r}")
+        job_failed("orb_v1_eod_backstop")

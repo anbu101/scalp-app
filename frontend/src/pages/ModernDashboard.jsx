@@ -141,6 +141,7 @@ export default function ModernDashboard() {
   const session = sessionLabel(nowMin);
   const feedAge = ts ? Math.round((Date.now() - ts) / 1000) : null;
   const feedStale = loaded && (!!error || (feedAge != null && feedAge > 20));
+  const trouble = data?.trouble || "";   // ── STILL_WORKING_20261224 ── a strategy that has stopped checking the market
 
   return (
     <div data-dash-root style={{ padding: isMobile ? SPACE.lg : SPACE.xxl, background: colors.bg.page, color: COLOR.ink,   /* ── DASH_SYSTEM_20261117 ── */
@@ -153,8 +154,8 @@ export default function ModernDashboard() {
             <span style={{ ...TYPE.meta, color: COLOR.muted }}>{session.label}</span>
             <BrokerBadge {...broker} />   {/* ── CHECKS_LAYOUT_20261029 ── */}
             <StopTrading isAdminUi={isAdminUi} />   {/* ── ACCOUNT_GUARD_20261224 ── */}
-            <span title={error ? String(error) : "fleet feed"} style={{ marginLeft: "auto", ...TYPE.meta, color: feedStale ? COLOR.down : COLOR.muted }}>
-              {!loaded ? "loading" : feedStale ? (error ? "error" : `stale ${feedAge}s`) : "live"}
+            <span title={error ? String(error) : "fleet feed"} style={{ marginLeft: "auto", ...TYPE.meta, color: feedStale || trouble ? COLOR.down : COLOR.muted }}>
+              {!loaded ? "loading" : feedStale ? (error ? "error" : `stale ${feedAge}s`) : trouble || "live"}
             </span>
           </div>
           <div className="md-idx" style={{ display: "flex", gap: spacing.sm, overflowX: "auto", paddingBottom: 2 }}>
@@ -173,8 +174,8 @@ export default function ModernDashboard() {
         <div style={{ marginLeft: "auto", display: "flex", alignItems: "baseline", gap: SPACE.lg, flexWrap: "wrap" }}>
           <MarketBadge name="NIFTY" data={indices?.NIFTY} />
           <MarketBadge name="BANKNIFTY" data={indices?.BANKNIFTY} />
-          <span title={error ? String(error) : "fleet feed"} style={{ ...TYPE.meta, color: feedStale ? COLOR.down : COLOR.muted }}>
-            {!loaded ? "loading feed" : feedStale ? (error ? "feed error, showing last good data" : `feed stale ${feedAge}s`) : "books live"}
+          <span title={error ? String(error) : "fleet feed"} style={{ ...TYPE.meta, color: feedStale || trouble ? COLOR.down : COLOR.muted }}>
+            {!loaded ? "loading feed" : feedStale ? (error ? "feed error, showing last good data" : `feed stale ${feedAge}s`) : trouble || "books live"}
           </span>
         </div>
       </div>)}

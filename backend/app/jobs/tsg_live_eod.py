@@ -6,6 +6,7 @@
 # nothing is open.
 
 from app.event_bus.audit_logger import write_audit_log
+from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 
 
 def tsg_live_eod_job():
@@ -25,6 +26,7 @@ def tsg_live_eod_job():
             write_audit_log(f"[TSG][EOD_JOB] squared off {n} leg(s)")
     except Exception as e:
         write_audit_log(f"[TSG][EOD_JOB][ERR] {e!r}")
+        job_failed("tsg_v1_live_eod_squareoff")
 
 def tsg_v2_live_eod_job():
     """── TSG_V2_20261216 ── the same belt for TSG_V2 (cron at its exit, 15:29)."""
@@ -42,3 +44,4 @@ def tsg_v2_live_eod_job():
             write_audit_log(f"[TSG2][EOD_JOB] squared off {n} leg(s)")
     except Exception as e:
         write_audit_log(f"[TSG2][EOD_JOB][ERR] {e!r}")
+        job_failed("tsg_v2_live_eod_squareoff")

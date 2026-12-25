@@ -789,6 +789,11 @@ def get_fleet_today():
     except Exception as e:
         out["ok"] = False
         out["error"] = repr(e)
+    try:   # ── STILL_WORKING_20261224 ── (TD-343) one sentence when a strategy has stopped checking the market, else null
+        from app.services.still_working import headline
+        out["trouble"] = headline()
+    except Exception:
+        out["trouble"] = None
     return out
 
 

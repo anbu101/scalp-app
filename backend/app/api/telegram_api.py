@@ -72,6 +72,7 @@ file yields an empty (no-channel) config, never a crash.
 """
 
 import requests
+import threading   # ── STILL_WORKING_20261224 ──
 import time   # ── TG_SENDER_LABEL_20261111 ──
 from datetime import datetime, date
 from fastapi import APIRouter, HTTPException, Request
@@ -478,7 +479,18 @@ def _fanout(notif_key: str, message: str, *,
     ):
         if send_telegram_message(token, chat_id, message, **_kw):
             sent += 1
+    _LAST_FANOUT.sent = sent                   # ── STILL_WORKING_20261224 ──
     return sent
+
+
+# ── STILL_WORKING_20261224 ── (TD-343) services/still_working.py keeps a second message about the same
+# outage off the phone, but only when the first one got there
+_LAST_FANOUT = threading.local()
+
+
+def last_alert_sent() -> bool:
+    """Did this thread's latest alert reach at least one Telegram channel?"""
+    return bool(getattr(_LAST_FANOUT, "sent", 0))
 
 
 # ═══════════════════════════════════════════════════════════
@@ -1749,6 +1761,7 @@ def notify_critical(alert_data: dict):
         write_audit_log(f"[TELEGRAM][CRITICAL][INAPP_FAIL] {_ie!r}")
     # (3) PAPER never pages the phone.
     if _mode == "PAPER":
+        _LAST_FANOUT.sent = 0                  # ── STILL_WORKING_20261224 ── this one did not reach the phone
         write_audit_log(f"[TELEGRAM][CRITICAL] {strategy_id} is PAPER — in-app "
                         f"only, Telegram suppressed")
         return

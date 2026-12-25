@@ -65,6 +65,7 @@ from app.engine.ic.ic_selection import (
 )
 from app.engine.ic.ic_group_manager import ICGroupManager, DEFAULT_LEGS
 from app.engine.ic import ic_carry_store
+from app.services.still_working import all_priced, beat   # ── STILL_WORKING_20261224 ──
 
 IST = timezone(timedelta(minutes=330))    # house rule: fixed offset, no pytz
 
@@ -205,6 +206,7 @@ class ICEngine:
         while self._running:
             try:
                 slept = self._step(now_ist())
+                beat(self.sid, None)                          # ── STILL_WORKING_20261224 ──
             except Exception as e:
                 write_audit_log(f"[IC][{self.sid}][ENGINE][STEP_ERR] {repr(e)}")
                 slept = IDLE_POLL_S
@@ -895,7 +897,9 @@ class ICEngine:
             data = kite.ltp(list(symbols.keys()))
         except Exception as e:
             write_audit_log(f"[IC][{self.sid}][ENGINE][LTP_POLL_ERR] {e}")
+            beat(self.sid, prices_ok=False)                   # ── STILL_WORKING_20261224 ──
             return
+        beat(self.sid, prices_ok=all_priced(data, symbols))   # ── STILL_WORKING_20261224 ──
         for key, (token, sym) in symbols.items():
             row = data.get(key) or {}
             ltp = float(row.get("last_price") or 0.0)
