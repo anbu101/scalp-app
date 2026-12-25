@@ -114,6 +114,8 @@ def _reconcile_once() -> None:
     # that prevents a false close before protection exists).
     if not hedge_gtt_id:
         return
+    if manager.closing(v3_id):     # ── SCALP_EXIT_FILL_20261225 ── (DEF-267) its closing is going on by itself
+        return
 
     # Has the hedge SL-only GTT fired at the broker?
     try:
@@ -168,7 +170,8 @@ def _safe_close(manager, v3_id: str, hedge_symbol: str) -> None:
     gate. Wrapped so a close failure can't kill the loop.
     """
     try:
-        manager.close_hedge_trade(v3_trade_id=v3_id, exit_reason="HEDGE_SL")
+        manager.close_hedge_trade(v3_trade_id=v3_id, exit_reason="HEDGE_SL",
+                                  wait=False)    # ── SCALP_EXIT_FILL_20261225 ── this loop shares the app's event loop
     except Exception as e:
         write_audit_log(
             f"[V3_RECON][CLOSE_ERR] id={v3_id} hedge={hedge_symbol} ERR={e} "

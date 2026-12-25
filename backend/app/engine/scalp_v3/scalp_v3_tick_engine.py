@@ -816,6 +816,8 @@ class ScalpV3TickEngine:
 
         v3_id = row["v3_trade_id"]
         paper = bool(row.get("paper"))
+        if self.manager.closing(v3_id):     # ── SCALP_EXIT_FILL_20261225 ── (DEF-267) its closing is going on by itself
+            return
 
         # Signal contract tick → its own SL/TP (SCALP_V1 SHORT semantics on the
         # SIGNAL premium): SL ABOVE entry (ltp >= sl), TP BELOW entry (ltp <= tp).
@@ -827,14 +829,14 @@ class ScalpV3TickEngine:
                     f"[V3_ENGINE][SIG_SL] id={v3_id} signal={row['signal_symbol']} "
                     f"ltp={ltp} >= sl={sig_sl} — exit hedge"
                 )
-                self.manager.close_hedge_trade(v3_trade_id=v3_id, exit_reason="SIG_SL")
+                self.manager.close_hedge_trade(v3_trade_id=v3_id, exit_reason="SIG_SL", wait=False)
                 return
             if sig_tp is not None and ltp <= float(sig_tp):
                 write_audit_log(
                     f"[V3_ENGINE][SIG_TP] id={v3_id} signal={row['signal_symbol']} "
                     f"ltp={ltp} <= tp={sig_tp} — exit hedge"
                 )
-                self.manager.close_hedge_trade(v3_trade_id=v3_id, exit_reason="SIG_TP")
+                self.manager.close_hedge_trade(v3_trade_id=v3_id, exit_reason="SIG_TP", wait=False)
                 return
 
         # Hedge contract tick → PAPER own-SL (live uses the broker GTT).

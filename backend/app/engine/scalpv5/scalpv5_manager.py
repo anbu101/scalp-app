@@ -34,6 +34,8 @@
 #   may have already filled), then market-sell. If already flat, the GTT won
 #   the race → close the DB row only. EMA_EXIT (candle closes below EMA20_HIGH)
 #   is candle-driven from the tick engine; there is NO time-based exit.
+#   ── SCALP_EXIT_FILL_20261225 ── (DEF-267, DEF-300) LIVE: the row is closed only
+#   on what was really sold, and the app tries again by itself: scalp_common/live_exit.py.
 #
 # SELF-CONTAINED MTM (max_loss / max_profit):
 #   V5 writes scalpv5_trades, which the shared risk guards do NOT read, so MTM
@@ -59,6 +61,7 @@ from app.risk import execution_modes as _xm   # ── FLEET_MODES_20260923 ─�
 from app.config.global_loader import load_global_config
 from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 from app.utils.session_utils import is_within_session
+from app.engine.scalp_common.live_exit import LiveExit   # ── SCALP_EXIT_FILL_20261225 ──
 from app.marketdata.ltp_store import LTPStore
 
 # Shared trade notifications (in-app audio/toast + Telegram). V5 calls these
@@ -132,6 +135,13 @@ class ScalpV5Manager:
         self.executor = executor
         self._entry_lock = threading.Lock()
         self._reserved   = False   # in-flight entry guard (pre-DB-row)
+        # ── SCALP_EXIT_FILL_20261225 ── (DEF-267) a closing an earlier run of the app had begun goes on here
+        self._exit = LiveExit(STRATEGY_ID, lambda: self.executor, lambda: time, self._exit_row,
+                              self._send_exit_sale, self._book_live_exit)
+        try:
+            self._exit.resume()
+        except Exception as e:
+            write_audit_log(f"[V5][LIVE][EXIT_RESUME_ERR] {e!r}")
 
     # ==================================================
     # CONFIG HELPERS
@@ -408,6 +418,10 @@ class ScalpV5Manager:
             )
             return
 
+        if self.closing(v5_id):     # ── SCALP_EXIT_FILL_20261225 ── no stop order beside a sale that is on its way
+            write_audit_log(f"[V5][LIVE][NO_GTT] id={v5_id} {symbol} — it is being closed already")
+            return
+
         try:
             fresh_ltp = self.executor.resolve_ltp(symbol)
             gtt_id = self.executor.place_gtt_oco(
@@ -433,7 +447,7 @@ class ScalpV5Manager:
         # Re-check still OPEN (tick exit may have closed it during the GTT
         # round-trip); if not, cancel the GTT we just placed.
         row = get_v5_trade_by_id(v5_id)
-        if not row or row.get("state") != "OPEN":
+        if not row or row.get("state") != "OPEN" or self.closing(v5_id):   # ── SCALP_EXIT_FILL_20261225 ──
             write_audit_log(
                 f"[V5][LIVE][GTT_RACE] id={v5_id} closed during GTT placement "
                 f"— cancelling gtt_id={gtt_id}"
@@ -530,11 +544,13 @@ class ScalpV5Manager:
     # EXIT — called by the engine (SL/TP/TIME/MTM) or EOD
     # ==================================================
 
-    def close_trade(self, *, v5_trade_id: str, exit_reason: str):
+    def close_trade(self, *, v5_trade_id: str, exit_reason: str, wait: bool = True):
         """
         exit_reason: EMA_EXIT | SL | TP | MAX_LOSS | MAX_PROFIT | EOD | MANUAL
         PAPER → close at LTP.
-        LIVE  → cancel GTT → verify position → market-sell; resolve exit price.
+        LIVE  → cancel GTT → verify position → market-sell; closed only once it is
+                sold. wait=False (the price feed): answer at once, the closing runs
+                in a thread of its own.
         """
         row = get_v5_trade_by_id(v5_trade_id)
         if not row or row.get("state") != "OPEN":
@@ -546,127 +562,68 @@ class ScalpV5Manager:
         paper   = bool(row.get("paper"))
         symbol  = row["symbol"]
         qty     = int(row["qty"])
-        gtt_id  = row.get("gtt_id")
         entry   = row.get("entry_price")
 
-        exit_price = self.executor.resolve_ltp(symbol)
-
-        if paper:
-            close_v5_trade(
-                v5_trade_id=v5_trade_id,
-                exit_price=float(exit_price) if exit_price else None,
-                exit_order_id=None, exit_reason=exit_reason,
-            )
-            write_audit_log(
-                f"[V5][PAPER][EXIT] id={v5_trade_id} {symbol} "
-                f"reason={exit_reason} exit={exit_price}"
-            )
-            self._notify_exit(
-                paper=True, symbol=symbol, entry=entry, qty=qty,
-                exit_price=exit_price, exit_reason=exit_reason,
-            )
+        if not paper:               # ── SCALP_EXIT_FILL_20261225 ── (DEF-267)
+            self._exit.close(v5_trade_id, exit_reason, wait)
             return
 
-        # ── LIVE: cancel GTT → verify position → sell ──────────────────
-        # HARD RULE: nothing in the cancel step may prevent the flatten below.
-        if gtt_id:
-            gone = True
-            try:
-                if hasattr(self.executor, "cancel_gtt_verified"):
-                    gone = self.executor.cancel_gtt_verified(gtt_id)
-                else:
-                    self.executor.cancel_gtt(gtt_id)
-            except Exception as e:
-                write_audit_log(
-                    f"[V5][LIVE][GTT_CANCEL_WARN] id={v5_trade_id} gtt={gtt_id} "
-                    f"ERR={e} — proceeding to verify"
-                )
-            if not gone:
-                write_audit_log(
-                    f"[V5][LIVE][GTT_ORPHAN] id={v5_trade_id} gtt={gtt_id} "
-                    f"STILL ARMED after cancel — alerting; still flattening"
-                )
-                try:
-                    from app.api.telegram_api import notify_critical
-                    notify_critical({
-                        "message": (
-                            f"SCALP_V5 GTT {gtt_id} for {symbol} could NOT be cancelled "
-                            f"(still armed). Closing the position now, but DELETE THIS GTT "
-                            f"MANUALLY in Kite to avoid an unintended order."
-                        ),
-                        "severity": "error",
-                    })
-                except Exception:
-                    pass
-
-        # Verify the position is still open (GTT may have already filled).
-        # ── GTT_RACE_STRICT_20260814 BEGIN ── strict read (HA 2026-07-13
-        # lesson): [] from a not-ready session must never read as flat.
-        # Unreadable → assume OPEN and flatten (fail-open, original intent).
-        still_open = False
-        try:
-            _pos = None
-            if hasattr(self.executor, "get_open_positions_or_none"):
-                _pos = self.executor.get_open_positions_or_none()
-            if _pos is None:
-                write_audit_log(
-                    f"[V5][LIVE][POS_CHECK_UNREADABLE] {symbol} — "
-                    f"assuming open, flattening"
-                )
-                still_open = True
-            else:
-                for p in _pos:
-                    if p.get("tradingsymbol") == symbol and p.get("quantity", 0) != 0:
-                        still_open = True
-                        break
-        except Exception as e:
-            write_audit_log(
-                f"[V5][LIVE][POS_CHECK_ERR] {symbol} ERR={e} — assuming open"
-            )
-            still_open = True
-        # ── GTT_RACE_STRICT_20260814 END ──
-
-        exit_order_id = None
-        if still_open:
-            try:
-                exit_order_id = self.executor.place_market_sell(
-                    symbol=symbol, qty=qty
-                )
-                time.sleep(1.5)
-                avg = self.executor.get_last_avg_price(exit_order_id)
-                if avg and avg > 0:
-                    exit_price = avg
-            except Exception as e:
-                write_audit_log(
-                    f"[V5][LIVE][EXIT_SELL_FAIL] {symbol} ERR={e} — closing DB row anyway"
-                )
-        else:
-            # GTT won the race → position already flat. The GTT that fired was
-            # the SL leg (OCO) or the SL-only leg, so tag SL unless caller gave
-            # an explicit non-tick reason.
-            if exit_reason in ("EOD", "MANUAL", "MAX_LOSS", "MAX_PROFIT", "EMA_EXIT"):
-                pass
-            else:
-                exit_reason = "SL"
-            write_audit_log(
-                f"[V5][LIVE][ALREADY_FLAT] {symbol} — GTT filled; "
-                f"closing row reason={exit_reason}"
-            )
+        exit_price = self.executor.resolve_ltp(symbol)
 
         close_v5_trade(
             v5_trade_id=v5_trade_id,
             exit_price=float(exit_price) if exit_price else None,
-            exit_order_id=str(exit_order_id) if exit_order_id else None,
-            exit_reason=exit_reason,
+            exit_order_id=None, exit_reason=exit_reason,
         )
         write_audit_log(
-            f"[V5][LIVE][EXIT] id={v5_trade_id} {symbol} reason={exit_reason} "
+            f"[V5][PAPER][EXIT] id={v5_trade_id} {symbol} "
+            f"reason={exit_reason} exit={exit_price}"
+        )
+        self._notify_exit(
+            paper=True, symbol=symbol, entry=entry, qty=qty,
+            exit_price=exit_price, exit_reason=exit_reason,
+        )
+
+    # ── SCALP_EXIT_FILL_20261225 BEGIN ── (DEF-267) the LIVE exit is shared with
+    # Scenic (scalp_common/live_exit.py); these are Scribe's row and its booking.
+    def closing(self, v5_trade_id) -> bool:
+        """This LIVE trade is being closed already (the price watcher asks on every tick)."""
+        x = getattr(self, "_exit", None)
+        return x is not None and x.closing(v5_trade_id)
+
+    @staticmethod
+    def _exit_row(v5_trade_id) -> Optional[dict]:
+        r = get_v5_trade_by_id(v5_trade_id)
+        return r and {
+            "open": r.get("state") == "OPEN", "paper": bool(r.get("paper")),
+            "symbol": r["symbol"], "qty": int(r["qty"]),
+            "gtt": r.get("gtt_id"), "order_id": r.get("order_id"),
+            "entry_ts": r.get("entry_time"), "legs": [r.get("sl_price"), r.get("tp_price")],
+        }
+
+    def _send_exit_sale(self, symbol, qty):
+        return self.executor.place_market_sell(symbol=symbol, qty=qty)
+
+    def _book_live_exit(self, v5_trade_id, exit_price, exit_order_id, exit_reason, by_stop):
+        # by_stop: the GTT (or a sale by hand) closed it. The GTT that fired was
+        # the SL leg (OCO) or the SL-only leg, so tag SL unless caller gave an
+        # explicit non-tick reason.
+        if by_stop and exit_reason not in ("EOD", "MANUAL", "MAX_LOSS", "MAX_PROFIT", "EMA_EXIT"):
+            exit_reason = "SL"
+        row = get_v5_trade_by_id(v5_trade_id)
+        close_v5_trade(
+            v5_trade_id=v5_trade_id, exit_price=exit_price,
+            exit_order_id=exit_order_id, exit_reason=exit_reason,
+        )
+        write_audit_log(
+            f"[V5][LIVE][EXIT] id={v5_trade_id} {row['symbol']} reason={exit_reason} "
             f"exit={exit_price} order={exit_order_id}"
         )
         self._notify_exit(
-            paper=False, symbol=symbol, entry=entry, qty=qty,
+            paper=False, symbol=row["symbol"], entry=row.get("entry_price"), qty=int(row["qty"]),
             exit_price=exit_price, exit_reason=exit_reason,
         )
+    # ── SCALP_EXIT_FILL_20261225 END ──
 
     # ==================================================
     # SELF-CONTAINED MTM CHECK (called by the engine on ticks)
@@ -731,7 +688,8 @@ class ScalpV5Manager:
         )
         _set_v5_day_blocked()
         try:
-            self.close_trade(v5_trade_id=open_row["v5_trade_id"], exit_reason=breach_reason)
+            self.close_trade(v5_trade_id=open_row["v5_trade_id"], exit_reason=breach_reason,
+                             wait=False)      # ── SCALP_EXIT_FILL_20261225 ── never on the price feed's time
         except Exception as e:
             write_audit_log(f"[V5][MTM][CLOSE_ERR] {symbol} ERR={e}")
         return True
@@ -751,6 +709,9 @@ class ScalpV5Manager:
         for r in rows:
             try:
                 self.close_trade(v5_trade_id=r["v5_trade_id"], exit_reason="EOD")
+                # ── SCALP_EXIT_FILL_20261225 ── (DEF-267) only what is really closed counts
+                if (get_v5_trade_by_id(r["v5_trade_id"]) or {}).get("state") == "OPEN":
+                    raise RuntimeError("not sold yet, still open")
                 closed += 1
             except Exception as e:
                 write_audit_log(f"[V5][EOD][ERROR] id={r.get('v5_trade_id')} ERR={e}")

@@ -40,6 +40,8 @@
 #   On a signal-driven exit (SIG_SL/SIG_TP) or EOD, cancel the hedge GTT first,
 #   verify the PE is still open (the GTT may have already filled), then sell.
 #   If already flat, the GTT won the race → just close the DB row as HEDGE_SL.
+#   ── SCALP_EXIT_FILL_20261225 ── (DEF-267) LIVE: the row is closed only on what
+#   was really sold, and the app tries again by itself: scalp_common/live_exit.py.
 #
 # ISOLATION: imports SCALP_V1's StrategyEngine/selection ONLY via the engine;
 # this file touches only scalp_v3_repo + the execution router + config. No edits
@@ -59,6 +61,7 @@ from app.risk import execution_modes as _xm   # ── FLEET_MODES_20260923 ─�
 from app.config.global_loader import load_global_config
 from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 from app.utils.session_utils import is_within_session
+from app.engine.scalp_common.live_exit import LiveExit   # ── SCALP_EXIT_FILL_20261225 ──
 
 # Shared trade notifications (in-app audio/toast + Telegram). V3 calls these
 # explicitly because it does not route through TradeStateManager/PaperTradeRecorder.
@@ -122,6 +125,13 @@ class ScalpV3Manager:
         self.executor = executor
         self._entry_lock = threading.Lock()
         self._reserved   = False   # in-flight entry guard (pre-DB-row)
+        # ── SCALP_EXIT_FILL_20261225 ── (DEF-267) a closing an earlier run of the app had begun goes on here
+        self._exit = LiveExit(STRATEGY_ID, lambda: self.executor, lambda: time, self._exit_row,
+                              self._send_exit_sale, self._book_live_exit)
+        try:
+            self._exit.resume()
+        except Exception as e:
+            write_audit_log(f"[V3][LIVE][EXIT_RESUME_ERR] {e!r}")
 
     # ==================================================
     # NOTIFICATION HELPERS (best-effort; never break trading)
@@ -442,6 +452,9 @@ class ScalpV3Manager:
             f"[V3][LIVE][FILL_CONFIRMED] id={v3_id} {hedge_symbol} "
             f"entry={fill_price} sl={new_sl} — placing SL-only GTT"
         )
+        if self.closing(v3_id):     # ── SCALP_EXIT_FILL_20261225 ── no stop order beside a sale that is on its way
+            write_audit_log(f"[V3][LIVE][NO_GTT] id={v3_id} {hedge_symbol} — it is being closed already")
+            return
 
         # Place the SL-only GTT (LONG, tp_price=None → GTT_TYPE_SINGLE SELL@SL).
         # Fresh LTP as last_price to avoid stale-LTP rejection.
@@ -470,7 +483,7 @@ class ScalpV3Manager:
         # Re-check still OPEN (could have been closed by the watcher during the
         # GTT round-trip); if not, cancel the GTT we just placed.
         row = get_v3_trade_by_id(v3_id)
-        if not row or row.get("state") != "OPEN":
+        if not row or row.get("state") != "OPEN" or self.closing(v3_id):   # ── SCALP_EXIT_FILL_20261225 ──
             write_audit_log(
                 f"[V3][LIVE][GTT_RACE] id={v3_id} closed during GTT placement "
                 f"— cancelling gtt_id={gtt_id}"
@@ -583,11 +596,13 @@ class ScalpV3Manager:
     # EXIT — called by the engine (signal SL/TP) or EOD
     # ==================================================
 
-    def close_hedge_trade(self, *, v3_trade_id: str, exit_reason: str):
+    def close_hedge_trade(self, *, v3_trade_id: str, exit_reason: str, wait: bool = True):
         """
         exit_reason: SIG_SL | SIG_TP | HEDGE_SL | EOD | MANUAL
         PAPER  → close at hedge LTP.
-        LIVE   → cancel GTT → verify position → sell; resolve exit price.
+        LIVE   → cancel GTT → verify position → sell; closed only once it is sold.
+                 wait=False (the price feed, the event loop): answer at once, the
+                 closing runs in a thread of its own.
         """
         row = get_v3_trade_by_id(v3_trade_id)
         if not row or row.get("state") != "OPEN":
@@ -599,139 +614,72 @@ class ScalpV3Manager:
         paper        = bool(row.get("paper"))
         hedge_symbol = row["hedge_symbol"]
         hedge_qty    = int(row["hedge_qty"])
-        hedge_gtt_id = row.get("hedge_gtt_id")
         # Capture entry now (for P&L in the notification) — close_v3_trade does
         # not return it, and the row is no longer OPEN after the close.
         hedge_entry  = row.get("hedge_entry_price")
 
-        # Best exit price (REST primary, LTPStore fallback inside resolve_ltp).
-        exit_price = self.executor.resolve_ltp(hedge_symbol)
-
-        if paper:
-            close_v3_trade(
-                v3_trade_id=v3_trade_id,
-                exit_price=float(exit_price) if exit_price else None,
-                exit_order_id=None, exit_reason=exit_reason,
-            )
-            write_audit_log(
-                f"[V3][PAPER][EXIT] id={v3_trade_id} {hedge_symbol} "
-                f"reason={exit_reason} exit={exit_price}"
-            )
-            self._notify_exit(
-                paper=True, hedge_symbol=hedge_symbol, hedge_entry=hedge_entry,
-                qty=hedge_qty, exit_price=exit_price, exit_reason=exit_reason,
-            )
+        if not paper:               # ── SCALP_EXIT_FILL_20261225 ── (DEF-267)
+            self._exit.close(v3_trade_id, exit_reason, wait)
             return
 
-        # ── LIVE: cancel GTT → verify position → sell ──────────────────
-        # HARD RULE: nothing in this cancel step may ever prevent the
-        # position flatten below. Everything is wrapped; any failure here
-        # degrades to "proceed to verify+sell", never to "abort exit".
-        if hedge_gtt_id:
-            gone = True
-            try:
-                if hasattr(self.executor, "cancel_gtt_verified"):
-                    gone = self.executor.cancel_gtt_verified(hedge_gtt_id)
-                else:
-                    # Executor is a router/wrapper without the verified method —
-                    # fall back to the plain cancel (original behaviour).
-                    self.executor.cancel_gtt(hedge_gtt_id)
-            except Exception as e:
-                write_audit_log(
-                    f"[V3][LIVE][GTT_CANCEL_WARN] id={v3_trade_id} "
-                    f"gtt={hedge_gtt_id} ERR={e} — proceeding to verify"
-                )
-            if not gone:
-                write_audit_log(
-                    f"[V3][LIVE][GTT_ORPHAN] id={v3_trade_id} gtt={hedge_gtt_id} "
-                    f"STILL ARMED after cancel — alerting; still flattening below"
-                )
-                try:
-                    from app.api.telegram_api import notify_critical
-                    notify_critical({
-                        "message": (
-                            f"SCALP_V3 GTT {hedge_gtt_id} for {hedge_symbol} could NOT be "
-                            f"cancelled (still armed at broker). Closing the position now, but "
-                            f"DELETE THIS GTT MANUALLY in Kite to avoid an unintended order."
-                        ),
-                        "severity": "error",
-                    })
-                except Exception:
-                    pass
-
-        # Verify the hedge is still open (GTT may have already filled).
-        # ── GTT_RACE_STRICT_20260814 BEGIN ── strict read: the plain
-        # get_open_positions() returns [] when the session isn't ready,
-        # indistinguishable from genuinely flat — which would SKIP the sell
-        # on a live position (HA 2026-07-13 lesson). Unreadable → assume
-        # OPEN and flatten (fail-open, the original intent).
-        still_open = False
-        try:
-            _pos = None
-            if hasattr(self.executor, "get_open_positions_or_none"):
-                _pos = self.executor.get_open_positions_or_none()
-            if _pos is None:
-                write_audit_log(
-                    f"[V3][LIVE][POS_CHECK_UNREADABLE] {hedge_symbol} — "
-                    f"assuming open, flattening"
-                )
-                still_open = True
-            else:
-                for p in _pos:
-                    if p.get("tradingsymbol") == hedge_symbol and p.get("quantity", 0) != 0:
-                        still_open = True
-                        break
-        except Exception as e:
-            write_audit_log(
-                f"[V3][LIVE][POS_CHECK_ERR] {hedge_symbol} ERR={e} — assuming open"
-            )
-            still_open = True
-        # ── GTT_RACE_STRICT_20260814 END ──
-
-        exit_order_id = None
-        if still_open:
-            try:
-                exit_order_id = self.executor.place_market_sell(
-                    symbol=hedge_symbol, qty=hedge_qty
-                )
-                time.sleep(1.5)
-                avg = self.executor.get_last_avg_price(exit_order_id)
-                if avg and avg > 0:
-                    exit_price = avg
-            except Exception as e:
-                write_audit_log(
-                    f"[V3][LIVE][EXIT_SELL_FAIL] {hedge_symbol} ERR={e} "
-                    f"— closing DB row anyway"
-                )
-        else:
-            # GTT won the race → position already flat. Tag HEDGE_SL unless the
-            # caller already specified a signal reason.
-            if exit_reason in ("EOD", "MANUAL"):
-                pass
-            else:
-                exit_reason = "HEDGE_SL"
-            write_audit_log(
-                f"[V3][LIVE][ALREADY_FLAT] {hedge_symbol} — GTT filled; "
-                f"closing row reason={exit_reason}"
-            )
+        # Best exit price (REST primary, LTPStore fallback inside resolve_ltp).
+        exit_price = self.executor.resolve_ltp(hedge_symbol)
 
         close_v3_trade(
             v3_trade_id=v3_trade_id,
             exit_price=float(exit_price) if exit_price else None,
-            exit_order_id=str(exit_order_id) if exit_order_id else None,
-            exit_reason=exit_reason,
+            exit_order_id=None, exit_reason=exit_reason,
         )
         write_audit_log(
-            f"[V3][LIVE][EXIT] id={v3_trade_id} {hedge_symbol} "
-            f"reason={exit_reason} exit={exit_price} order={exit_order_id}"
+            f"[V3][PAPER][EXIT] id={v3_trade_id} {hedge_symbol} "
+            f"reason={exit_reason} exit={exit_price}"
+        )
+        self._notify_exit(
+            paper=True, hedge_symbol=hedge_symbol, hedge_entry=hedge_entry,
+            qty=hedge_qty, exit_price=exit_price, exit_reason=exit_reason,
         )
 
+    # ── SCALP_EXIT_FILL_20261225 BEGIN ── (DEF-267) the LIVE exit is shared with
+    # Scribe (scalp_common/live_exit.py); these are Scenic's row and its booking.
+    def closing(self, v3_trade_id) -> bool:
+        """This LIVE trade is being closed already (the price watcher asks on every tick)."""
+        x = getattr(self, "_exit", None)
+        return x is not None and x.closing(v3_trade_id)
+
+    @staticmethod
+    def _exit_row(v3_trade_id) -> Optional[dict]:
+        r = get_v3_trade_by_id(v3_trade_id)
+        return r and {
+            "open": r.get("state") == "OPEN", "paper": bool(r.get("paper")),
+            "symbol": r["hedge_symbol"], "qty": int(r["hedge_qty"]),
+            "gtt": r.get("hedge_gtt_id"), "order_id": r.get("hedge_order_id"),
+            "entry_ts": r.get("entry_time"), "legs": [r.get("hedge_sl")],
+        }
+
+    def _send_exit_sale(self, symbol, qty):
+        return self.executor.place_market_sell(symbol=symbol, qty=qty)
+
+    def _book_live_exit(self, v3_trade_id, exit_price, exit_order_id, exit_reason, by_stop):
+        # by_stop: the GTT (or a sale by hand) closed it → HEDGE_SL unless the
+        # caller already specified a signal reason.
+        if by_stop and exit_reason not in ("EOD", "MANUAL"):
+            exit_reason = "HEDGE_SL"
+        row = get_v3_trade_by_id(v3_trade_id)
+        close_v3_trade(
+            v3_trade_id=v3_trade_id, exit_price=exit_price,
+            exit_order_id=exit_order_id, exit_reason=exit_reason,
+        )
+        write_audit_log(
+            f"[V3][LIVE][EXIT] id={v3_trade_id} {row['hedge_symbol']} "
+            f"reason={exit_reason} exit={exit_price} order={exit_order_id}"
+        )
         # In-app + Telegram exit notification. exit_reason here is the FINAL
         # reason (HEDGE_SL if the GTT won the race), so the tone matches reality.
         self._notify_exit(
-            paper=False, hedge_symbol=hedge_symbol, hedge_entry=hedge_entry,
-            qty=hedge_qty, exit_price=exit_price, exit_reason=exit_reason,
+            paper=False, hedge_symbol=row["hedge_symbol"], hedge_entry=row.get("hedge_entry_price"),
+            qty=int(row["hedge_qty"]), exit_price=exit_price, exit_reason=exit_reason,
         )
+    # ── SCALP_EXIT_FILL_20261225 END ──
 
     # ==================================================
     # EOD SQUARE-OFF — called by scalp_v3_live_eod_job
@@ -752,6 +700,9 @@ class ScalpV3Manager:
         for r in rows:
             try:
                 self.close_hedge_trade(v3_trade_id=r["v3_trade_id"], exit_reason="EOD")
+                # ── SCALP_EXIT_FILL_20261225 ── (DEF-267) only what is really closed counts
+                if (get_v3_trade_by_id(r["v3_trade_id"]) or {}).get("state") == "OPEN":
+                    raise RuntimeError("not sold yet, still open")
                 closed += 1
             except Exception as e:
                 write_audit_log(

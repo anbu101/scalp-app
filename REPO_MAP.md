@@ -16,7 +16,7 @@ Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core
 - **Bobbin BB_V1** — E/bb_options/ · B/bb/backtest_bb_runner.py QW:515 · SL:199–221 ST:1547–1713 · BBPanel.jsx
 - **Baobab BB_V2** — E/bb_v2/ · B/bb/backtest_bb_runner.py QW:515 · SL:226–241 ST:1714–1795 · BBV2Panel.jsx
 - **Tomahawk TMA_V1** — E/tma/ · B/tma/backtest_tma_runner.py QW:567 · SL:595–616 ST:1953–2076 BT:3730–3857 · TMAPanel.jsx · tests E/tma 3, B/tma 2
-- **Scala SCALP_V1** — backend/app/marketdata/zerodha_tick_engine.py + E/scalp_common/ · SL:92–194 ST:1389–1546 BT:3486–3584 · ScalpPanel.jsx A/scalp_v1_state.py
+- **Scala SCALP_V1** — backend/app/marketdata/zerodha_tick_engine.py + E/scalp_common/ · SL:92–194 ST:1389–1546 BT:3486–3584 · ScalpPanel.jsx A/scalp_v1_state.py · tests E/scalp_common 1
 - **Scenic SCALP_V3** — E/scalp_v3/ · B/runner/backtest_hedge_runner.py QW:526 · SL:320–365 ST:2560–2658 BT:3591–3633 · ScalpV3Panel.jsx
 - **Scribe SCALP_V5** — E/scalpv5/ · B/scalpv5/backtest_scalpv5_runner.py QW:534 · SL:392–433 ST:3237–3330 BT:3635–3668 · ScalpV5Panel.jsx
 - Backtest-only: Firebird FIB_V1 B/fib/backtest_fib_runner.py · Ionic IC_V3 B/ic3/backtest_ic3_runner.py BT:4986–5037 · ORV_V1 B/orv/backtest_orv_runner.py · Sabre STFC_V1 B/stfc/backtest_stfc_runner.py BT:4766–4849 · VAP_V1 B/vap/backtest_vap_runner.py BT:4129–4341
@@ -26,9 +26,9 @@ Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core
 ## Dual tree
 - `backend/` ↔ `desktop/src-tauri/backend/`, `frontend/` ↔ `desktop/src-tauri/frontend/`: the copies are git-ignored, re-synced by `./desktop/build-scalp.sh frontend|backend|both`. Edit the source; apply scripts also write the copy when it exists (`BUILD_COPIES`).
 
-## Tests — 285 backend scripts (exit code) + 31 pytest files
+## Tests — 286 backend scripts (exit code) + 31 pytest files
 - Failures + summary only: `python3 scripts/run_suites.py PATH...` — runs each suite its own way: scripts from backend/; pytest files (E/ic, backend/app/config, backend/app/db, backend/app/execution) via `-m pytest` from their folder; 2 BRK suites from the root. A pytest file run as a plain script exits 0 untested.
-- 395 suites (under backend/app/ unless shown): api/ 30 · backtest/ 71 · config/ 4 · db/ 3 · engine/ 92 · execution/ 29 · jobs/ 5 · license/ 5 · marketdata/ 5 · monitor/ 5 · parity/ 13 · recon/ 4 · recorder/ 3 · risk/ 6 · services/ 5 · slippage/ 4 · tests/ 4 · trust/ 8 · utils/ 11 · frontend/uitest/ 37 · license_server/ 13 · monitor_server/ 11 · scripts/ 12 · vps/ 4 · 11 more in 7 small folders
+- 396 suites (under backend/app/ unless shown): api/ 30 · backtest/ 71 · config/ 4 · db/ 3 · engine/ 93 · execution/ 29 · jobs/ 5 · license/ 5 · marketdata/ 5 · monitor/ 5 · parity/ 13 · recon/ 4 · recorder/ 3 · risk/ 6 · services/ 5 · slippage/ 4 · tests/ 4 · trust/ 8 · utils/ 11 · frontend/uitest/ 37 · license_server/ 13 · monitor_server/ 11 · scripts/ 12 · vps/ 4 · 11 more in 7 small folders
 - Fleet, one fake Kite account: `python3 scripts/run_suites.py E/test_fleet_adversarial.py E/test_fleet_live.py E/test_safety_layers.py`
 - Before a release: `python3 scripts/run_suites.py backend/app/execution/test_execution_router_contract.py` (E/ B/ A/ J/ prefixes work).
 - UI (Playwright, app closed): `cd frontend && CI=false npm run build && PYTHONPATH=../backend python3 uitest/test_ui_<name>.py` (frontend/uitest/README.md).

@@ -69,7 +69,10 @@ TD_REF = re.compile(r"\bTD-\d{3,}\b")
 
 def _router_methods():
     from app.execution.execution_router import ExecutionRouter
-    return {n for n in dir(ExecutionRouter) if not n.startswith("__")}
+    from app.execution.strategy_executor import StrategyExecutor
+    # ── SCALP_EXIT_FILL_20261225 ── (ANGEL_ONE_TRY_20261226) and what the facade itself has for everybody: its public property `broker`
+    own = {n for n in vars(StrategyExecutor) if not n.startswith("_")}
+    return {n for n in dir(ExecutionRouter) if not n.startswith("__")} | own
 
 
 def _is_exec(node) -> bool:

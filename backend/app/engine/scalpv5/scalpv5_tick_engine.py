@@ -526,7 +526,8 @@ class ScalpV5TickEngine:
                                 f"{ind_vals.get('ema20_high')} — candle exit"
                             )
                             self.manager.close_trade(
-                                v5_trade_id=held["v5_trade_id"], exit_reason="EMA_EXIT"
+                                v5_trade_id=held["v5_trade_id"], exit_reason="EMA_EXIT",
+                                wait=False,      # ── SCALP_EXIT_FILL_20261225 ──
                             )
                     except Exception as e:
                         write_audit_log(f"[V5_ENGINE][EMA_EXIT_CANDLE_ERR] {symbol} {e}")
@@ -739,7 +740,8 @@ class ScalpV5TickEngine:
             return
 
         # Only act on the held symbol's own ticks for SL/TP.
-        if token == int(row["token"]):
+        # ── SCALP_EXIT_FILL_20261225 ── (DEF-267) …and not while its closing is going on by itself
+        if token == int(row["token"]) and not self.manager.closing(row["v5_trade_id"]):
             sl = row.get("sl_price")
             tp = row.get("tp_price")
             if sl is not None and ltp <= float(sl):
@@ -747,14 +749,14 @@ class ScalpV5TickEngine:
                     f"[V5_ENGINE][SL] id={row['v5_trade_id']} {row['symbol']} "
                     f"ltp={ltp} <= sl={sl} — exit"
                 )
-                self.manager.close_trade(v5_trade_id=row["v5_trade_id"], exit_reason="SL")
+                self.manager.close_trade(v5_trade_id=row["v5_trade_id"], exit_reason="SL", wait=False)
                 return
             if tp is not None and ltp >= float(tp):
                 write_audit_log(
                     f"[V5_ENGINE][TP] id={row['v5_trade_id']} {row['symbol']} "
                     f"ltp={ltp} >= tp={tp} — exit"
                 )
-                self.manager.close_trade(v5_trade_id=row["v5_trade_id"], exit_reason="TP")
+                self.manager.close_trade(v5_trade_id=row["v5_trade_id"], exit_reason="TP", wait=False)
                 return
 
 
