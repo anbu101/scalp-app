@@ -132,6 +132,16 @@ try:                                                       # ── ACCOUNT_GUAR
     from app.risk import account_guard as _AG
 except ImportError:                                        # standalone tests: no such state
     _AG = None
+# ── MARGIN_CHECK_20261224 ── (TD-341) the whole basket against the account, before the first order
+try:
+    from app.execution import margin_check as _MC
+except ImportError:                                        # standalone tests
+    import importlib.util as _ilu4
+    from pathlib import Path as _P4
+    _sp4 = _ilu4.spec_from_file_location(
+        "_margin_check", _P4(__file__).resolve().parents[2] / "execution" / "margin_check.py")
+    _MC = _ilu4.module_from_spec(_sp4)
+    _sp4.loader.exec_module(_MC)
 
 ENTRY_CONFIRM_S = 20          # main-leg entry: wait this long, then cancel+confirm
 ORDER_POLL_S = 0.3            # ── ENTRY_FAST_CONFIRM_20261109 ── order status poll (the driver's default is 1 s): the
@@ -474,6 +484,45 @@ class VetManager:
             pass
     # ── WING_REACH_20261111 END ──
 
+    # ── MARGIN_CHECK_20261224 BEGIN ── (TD-341) LIVE, before the first order of
+    # a NEW position only: no exit, stuck exit or open position ever asks. On a
+    # flip the old side is closed by now, so its margin is free again. Refused =
+    # no order at all; the engine asks for the entry again at every completed
+    # 5-minute bar, as after a missing wing. One alert a day, the log has each.
+    def _margin_refused(self, ts: int, main: Dict, wing: Optional[Dict], qty: int) -> bool:
+        if not self._live:
+            return False                       # PAPER needs no margin
+        try:                                   # the switch as saved now, no restart needed
+            cfg = self.cfg_reader() if self.cfg_reader is not None else None
+        except Exception:
+            cfg = None
+        legs = ([(wing, "BUY")] if wing else []) + [(main, "SELL" if self.is_sell else "BUY")]
+        short = _MC.shortfall(self.executor, [{"symbol": r["tradingsymbol"], "qty": int(qty),
+                                               "transaction_type": side} for r, side in legs],
+                              cfg if isinstance(cfg, dict) else self.cfg, tag="[VET][MGR]", log=write_audit_log)
+        if short is None:
+            return False
+        day = (int(ts) + 19800) // 86400
+        if getattr(self, "_margin_alert_day", None) == day:
+            return True
+        self._margin_alert_day = day
+        msg = (f"VET_V1: NOT entered, margin is short ({short}). No order was sent. It looks again at "
+               f"every 5-minute bar while the signal holds; further refusals today go to the log only.")
+        try:
+            from app.event_bus.inapp_events import record_alert
+            record_alert("VET_MARGIN_SHORT", msg, severity="error",
+                         strategy_id="VET_V1", mode=self.mode.lower())
+        except Exception:
+            pass
+        try:
+            from app.api.telegram_api import notify_critical
+            notify_critical({"message": msg, "severity": "error",
+                             "strategy_id": "VET_V1", "mode": self.mode.lower()})
+        except Exception:
+            pass
+        return True
+    # ── MARGIN_CHECK_20261224 END ──
+
     # ── VET_WING_FAR_20261101 BEGIN ───────────────────────────────────────
     @property
     def wing_search_max_strikes(self) -> int:
@@ -741,6 +790,8 @@ class VetManager:
                     _BT.LEDGER.reserve("VET_V1", {wing["tradingsymbol"]: int(_eq)})
                 except Exception:
                     pass
+            if self._margin_refused(ts, main, wing, _eq):   # ── MARGIN_CHECK_20261224 ── (TD-341)
+                return None
             wing_oid, _wing_lim = self._buy_wing(wing["tradingsymbol"],
                                                  wing.get("token"), _eq)   # ── WING_FAST_FILL_20261111 ──
             if wing_oid is None:
@@ -775,6 +826,8 @@ class VetManager:
                     write_audit_log(f"[VET][MGR] wing partial {wq}/{_eq} — sizing "
                                     f"the short to the wing")
                     _eq = wq
+        elif self._margin_refused(ts, main, None, _eq):     # ── MARGIN_CHECK_20261224 ── (TD-341)
+            return None
 
         # ── then the main leg ──
         if self.is_sell:

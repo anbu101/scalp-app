@@ -55,6 +55,7 @@ from app.execution.exit_order_driver import drive_exit_order   # ── TSG_EXIT
 from app.execution.wing_entry import place_wing   # ── WING_FAST_FILL_20261111 ──
 from app.execution import broker_truth as _BT     # ── BROKER_TRUTH_20261114 ──
 from app.execution import instance_guard as _IG   # ── EXIT_INTENT_20261115 ──
+from app.execution import margin_check as _MC     # ── MARGIN_CHECK_20261224 ── (TD-341)
 from app.event_bus.inapp_events import record_alert
 from app.config.strategy_loader import load_strategy_config
 from app.risk.risk_mtm_guard import is_day_blocked
@@ -185,6 +186,7 @@ class TsgManager:
         # only while it is set; see _note_entry / _recover_entry.
         self._entry_wip: Optional[dict] = None
         self._wip_alerted_at = 0.0
+        self._margin_alert_day: Optional[str] = None   # ── MARGIN_CHECK_20261224 ── one alert a day
         # ── BROKER_TRUTH_20261114 ── tell the other strategies what we hold
         try:
             _BT.LEDGER.register(_sid(self), self._ledger_view)
@@ -343,6 +345,10 @@ class TsgManager:
         if _og_why:                                    # ── OPEN_GUARD_20261217 ── not latched: retried
             _BT.open_refused(_sid(self), "OPEN", "", _og_why,
                              where="basket entry — retried while the entry window lasts")
+            return False
+        # ── MARGIN_CHECK_20261224 ── (TD-341) LIVE: the four legs against the account, before anything
+        # of today is noted down. Short → no order, not latched: asked again while the entry window lasts.
+        if _og_live and self._margin_refused(planned, cfg):
             return False
         try:                                               # ── PICK_RECORD_20261218 ── (TD-297) what the pick saw: log only
             from app.engine import pick_record as _PR
@@ -540,6 +546,28 @@ class TsgManager:
             write_audit_log(f"[{_tg(self)}][OPEN_GUARD] {sym} taken in the same instant "
                             f"({why}) — planning around it")
         return None, f"contracts kept being taken in the same instant (last: {why})"
+
+    # ── MARGIN_CHECK_20261224 BEGIN ── (TD-341) until now a shortfall showed at the third or
+    # fourth leg: two wings bought, a short rejected, all of it sold again at a loss.
+    def _margin_refused(self, planned: Optional[List[TsgLeg]], cfg: dict) -> bool:
+        """LIVE entry only. True = the broker confirms the basket is not affordable."""
+        if not planned or len(planned) < len(self._legs_cfg(cfg)):
+            return False                       # the day's own skip, or a missing wing: reported below
+        short = _MC.shortfall(self.executor, [{"symbol": l.symbol, "qty": int(l.qty), "transaction_type": l.action}
+                                              for l in planned],
+                              cfg, tag=f"[{_tg(self)}][ENTRY]", log=write_audit_log)
+        if short is None:
+            return False
+        _BT.LEDGER.unclaim(_sid(self))         # not opened: free for the other strategies
+        today = _now_ist().date().isoformat()
+        if self._margin_alert_day != today:
+            self._margin_alert_day = today
+            self._alert("TSG_MARGIN_SHORT",
+                        f"{_sid(self)} NOT entered: margin is short ({short}). No order was sent. It tries "
+                        "again until the entry window ends; after that the day is skipped.",
+                        severity="error", mode="live")
+        return True
+    # ── MARGIN_CHECK_20261224 END ──
 
     def _reserve_entry(self, planned: List[TsgLeg]) -> None:
         """Reserve the day's contracts before the first order so other

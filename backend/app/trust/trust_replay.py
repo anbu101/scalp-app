@@ -23,8 +23,13 @@ EXTRA = ("condition", "expiry", "sl", "tp", "wing")      # ── TRUST_PARITY_2
 
 
 def with_lots(sid: str, cfg: dict, lots: Optional[int]) -> dict:
-    """The settings (LIVE shape) at `lots` lots; the paper twin's own size is dropped."""
+    """The settings (LIVE shape) at `lots` lots; the paper twin's own size is dropped,
+    and so is the margin check: no backtest reads it (MARGIN_CHECK_20261224)."""
     out = json.loads(json.dumps(cfg or {}))
+    # ── MARGIN_CHECK_20261224 ── (TD-341) a new key in a default must not make the days traded before
+    # the update look like "other settings than the Edition's", nor replay them a second time
+    out.pop("margin_guard", None)
+    out.pop("margin_buffer_pct", None)
     if not lots:
         return out
     lots = int(lots)

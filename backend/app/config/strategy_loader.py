@@ -880,6 +880,10 @@ DEFAULT_STRATEGY_CONFIGS = {
         # ── VET_DTE_LIVE_20261005 ── per-DTE lots / day skip, off by default.
         # Same key + resolver as BRK/ORB (app.engine.dte_live).
         "dte_lot_mult": {},
+        # ── MARGIN_CHECK_20261224 ── (TD-341) LIVE: the account is checked for the whole basket
+        # before the first order. Not a strategy rule: no backtest reads it. OFF until it is switched on
+        # (Anbu 24 Dec 2026): it asks the broker once more, up to about a second before the entry.
+        "margin_guard": False,
     },
     # ── VET_V1 END ──
     "TMA_V2": {
@@ -949,6 +953,7 @@ DEFAULT_STRATEGY_CONFIGS = {
         "iv_sl_delta_pts": 4,
         "iv_sl_pct": 25,
         "min_entry_iv": 0.10,   # LD11/IV13 entry-IV floor (validated 2026-08-03)
+        "margin_guard": False,  # ── MARGIN_CHECK_20261224 ── (TD-341) LIVE only, see VET_V1
         "legs": [
             {"id": "L1", "action": "SELL", "opt_type": "CE", "premium_max": 120},
             {"id": "L2", "action": "SELL", "opt_type": "PE", "premium_max": 120},
@@ -1008,6 +1013,7 @@ DEFAULT_STRATEGY_CONFIGS = {
         "noon_be_pct": 50,
         "noon_check": "13:30",             # sold here if below entry (blank = no check)
         "noon_min_mtm_per_lot": 2000,      # ₹/lot: no noon buy when the day MTM is below −this × lots
+        "margin_guard": False,             # ── MARGIN_CHECK_20261224 ── (TD-341) LIVE only, the 09:16 basket; see VET_V1
         "legs": [
             {"id": "L1", "action": "SELL", "opt_type": "CE", "premium_max": 120},
             {"id": "L2", "action": "SELL", "opt_type": "PE", "premium_max": 120},

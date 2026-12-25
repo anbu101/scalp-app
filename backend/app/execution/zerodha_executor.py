@@ -1963,7 +1963,9 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         write_audit_log(
             f"[IC][MARGIN_CHECK] required={required:.0f} available={available:.0f}"
         )
-        return {"required": required, "available": available}
+        # ── MARGIN_CHECK_20261224 ── (TD-341) "net" = the broker's own free margin, pledged holdings
+        # included ("available" above is cash only). Read by execution/margin_check.py alone.
+        return {"required": required, "available": available, "net": float(m.get("net") or 0.0)}
     # ── IC_V1_MARGIN END ──
 
     # ── existing methods preserved unchanged ──────────

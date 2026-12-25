@@ -278,6 +278,7 @@ const DEFAULT_VET_CONFIG = {
   flip_guard_enabled: true,
   flip_guard_start: "09:25",
   flip_guard_end: "11:00",
+  margin_guard: false,  // ── MARGIN_CHECK_20261224 ── (TD-341) LIVE only; OFF until it is switched on
 };
 // ── VET_FLIP_GUARD_20261207 ── same rule as the backend (vet_v1_engine.flip_guard_window_from_cfg):
 // HH:MM, start < end, both inside the 09:15–15:30 session. "" = valid.
@@ -350,6 +351,7 @@ const DEFAULT_TSG_CONFIG = {
   iv_sl_delta_pts: 4,
   iv_sl_pct: 0,
   min_entry_iv: 0.10,
+  margin_guard: false,  // ── MARGIN_CHECK_20261224 ── (TD-341) LIVE only; OFF until it is switched on
   legs: [
     { id: "L1", action: "SELL", opt_type: "CE", premium_max: 85 },
     { id: "L2", action: "SELL", opt_type: "PE", premium_max: 85 },
@@ -2782,6 +2784,13 @@ function AdminSettings() {
                     style={{ maxWidth: 90 }} />
                 </Field>
               </Group>
+              {/* ── MARGIN_CHECK_20261224 ── (TD-341) */}
+              <Group title="Sizing & Ops">
+                <Field label="Margin Guard" helper="LIVE only, off by default. Basket-margin check before entry; it adds up to about a second to the entry. Confirmed shortfall (available < required + 5%) blocks the entry, and it is asked again at the next 5-minute bar; API errors fail OPEN (advisory).">
+                  <input type="checkbox" checked={!!vetConfig.margin_guard}
+                    onChange={(e) => updateVET(["margin_guard"], e.target.checked)} />
+                </Field>
+              </Group>
               {/* ── VET_SELL_SEAL_20261016 ── one sealed config · ── VET_ED31_20261213 ── Edition 3.1 text */}
               <Group title="Sealed configuration (reference)">
                 <div style={{ fontSize: 12.5, lineHeight: 1.55, opacity: 0.85 }}>
@@ -3196,6 +3205,13 @@ function AdminSettings() {
                   </Field>
                 ))}
               </Group>
+              {/* ── MARGIN_CHECK_20261224 ── (TD-341) */}
+              <Group title="Sizing & Ops">
+                <Field label="Margin Guard" helper="LIVE only, off by default. Basket-margin check before entry; it adds up to about a second to the entry. Confirmed shortfall (available < required + 5%) blocks the entry: it is tried again while the entry window lasts, then the day is skipped; API errors fail OPEN (advisory).">
+                  <input type="checkbox" checked={!!tsgConfig.margin_guard}
+                    onChange={(e) => updateTSG(["margin_guard"], e.target.checked)} />
+                </Field>
+              </Group>
               {/* ── TSG_V1 END ── */}
             </>);
 
@@ -3289,6 +3305,13 @@ function AdminSettings() {
                       style={{ maxWidth: 90 }} />
                   </Field>
                 ))}
+              </Group>
+              {/* ── MARGIN_CHECK_20261224 ── (TD-341) */}
+              <Group title="Sizing & Ops">
+                <Field label="Margin Guard" helper="LIVE only, off by default. Basket-margin check before entry; it adds up to about a second to the entry. Confirmed shortfall (available < required + 5%) blocks the entry: it is tried again while the entry window lasts, then the day is skipped; API errors fail OPEN (advisory). Only the opening basket is checked, not the later orders of the day.">
+                  <input type="checkbox" checked={!!tsg2Config.margin_guard}
+                    onChange={(e) => updateTSG2(["margin_guard"], e.target.checked)} />
+                </Field>
               </Group>
               <Group title="TSG V2 rules — profit bank + adjustment buy">
                 <Field label="Profit bank ₹ per lot" helper="When day MTM rises this × the day's lots above the last bank (₹3,500 × 10 lots = ₹35,000), the open shorts are bought back — their wings stay — and re-sold the next minute at the highest premium ≤ their cap. A re-sold short has no IV stop. Unlimited banks a day. 0 = off.">

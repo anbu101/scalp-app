@@ -608,7 +608,8 @@ def test_0285_basket_margin():
     K.margins_res = {"available": {"live_balance": 200000.4, "cash": 1}, "net": 2}
     basket = [{"symbol": SYM, "qty": "130", "transaction_type": "SELL"},
               {"symbol": "NIFTY26D0226000CE", "qty": 130, "transaction_type": "BUY"}]
-    assert executor().get_basket_margin(basket) == {"required": 123456.7, "available": 200000.4}
+    # "net" (the broker's free margin, pledged holdings included): MARGIN_CHECK_20261224
+    assert executor().get_basket_margin(basket) == {"required": 123456.7, "available": 200000.4, "net": 2.0}
     name, (params,), kw = K.calls[0]
     assert name == "basket_order_margins" and kw == {"consider_positions": True}
     assert params[0] == {"exchange": "NFO", "tradingsymbol": SYM, "transaction_type": "SELL",

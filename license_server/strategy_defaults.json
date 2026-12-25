@@ -617,6 +617,7 @@
       }
     ],
     "lot_size": 65,
+    "margin_guard": false,
     "min_entry_iv": 0.1,
     "mtm_sl": 35000,
     "mtm_sl_hard_mult": 1.05,
@@ -669,6 +670,7 @@
       }
     ],
     "lot_size": 65,
+    "margin_guard": false,
     "min_entry_iv": 0.1,
     "mtm_bank_per_lot": 3500,
     "mtm_sl": 35000,
@@ -704,6 +706,7 @@
     "hedge_enabled": true,
     "hedge_max_premium": 4.0,
     "leg_action": "SELL",
+    "margin_guard": false,
     "max_entry_dte": 0,
     "max_trades_per_day": 2,
     "min_entry_dte": 0,
