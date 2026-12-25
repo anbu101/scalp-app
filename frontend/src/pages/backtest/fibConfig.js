@@ -16,21 +16,26 @@ export const FIB_DEFAULTS = {
   leg_action: "BUY", strike_by: "offset", strike_offset: 0, premium_target: 150, premium_min: 0, premium_max: 0,
   hedge_mode: "strikes", hedge_strikes: 4, hedge_max_premium: 10, exit_fill: "close", slippage_rs: 0.5,
   lots: 1, lot_size: 0, dte_lot_mult: "",
+  rules_mode: "separate", extra_rules: [],   // ── FIB_RULES_20261225 ── rule B, C, ... as what they change of rule A
 };
+export const FIB_LETTERS = "ABCDEFGHIJKL";
+const RUN_WIDE = ["slippage_rs", "skip_expiry_day", "dte_lot_mult", "rules_mode"];   // one value for the whole run
 
 // A rule sets only entry, stop and target: candles, option and day limits stay as they are.
 const rule = (o) => ({ direction: "BOTH", entry_cross: "cross", entry_reject: "close", entry_level: 0.618,
   stop_mode: "level", stop_level: 0.382, target_mode: "multiple", target_from: "", ...o });
+// ── FIB_RULES_20261225 ── n = the rule's number in the study PDF (third edition).
 export const FIB_RULES = [
-  { id: "E1", label: "First version", note: "The first candle picks the side, no rejection entry", set: rule({ direction: "FIRST", entry_reject: "off" }) },
-  { id: "E2", label: "Both sides + rejection", note: "Entry 0.618 / 0.382, stop at the other level", set: rule({}) },
-  { id: "E2p", label: "Stop 0.2% of Nifty", note: "As before, with the stop 0.2% away", set: rule({ stop_mode: "pct", stop_pct: 0.2 }) },
-  { id: "S5", label: "Stop at 0.5", note: "Target measured from the 0.5 stop", set: rule({ stop_level: 0.5 }) },
-  { id: "S5T", label: "Stop 0.5, wider target", note: "Target measured to 0.382 / 0.618", set: rule({ stop_level: 0.5, target_from: 0.382 }) },
-  { id: "Q", label: "Entry 0.764 / 0.236", note: "Stop at the opposite 0.236 / 0.764", set: rule({ entry_level: 0.764, stop_level: 0.236 }) },
-  { id: "Q5", label: "Entry 0.764, stop 0.5", note: "The most Nifty points in the study", set: rule({ entry_level: 0.764, stop_level: 0.5 }) },
-  { id: "Z", label: "Outside the range", note: "Above 1 / below 0, stop at 0.764 / 0.236", set: rule({ entry_level: 1, stop_level: 0.764 }) },
+  { id: "E1", n: 1, label: "One side only", note: "The first candle picks the side, no rejection entry", set: rule({ direction: "FIRST", entry_reject: "off" }) },
+  { id: "E2", n: 2, label: "Both sides + rejection", note: "Entry 0.618 / 0.382, stop at the other level", set: rule({}) },
+  { id: "S5", n: 3, label: "Stop at 0.5", note: "Target measured from the 0.5 stop", set: rule({ stop_level: 0.5 }) },
+  { id: "S5T", n: 4, label: "Stop 0.5, wider target", note: "Target measured to 0.382 / 0.618", set: rule({ stop_level: 0.5, target_from: 0.382 }) },
+  { id: "Q", n: 5, label: "Entry 0.764 / 0.236", note: "Stop at the opposite 0.236 / 0.764", set: rule({ entry_level: 0.764, stop_level: 0.236 }) },
+  { id: "Q5", n: 6, label: "Entry 0.764, stop 0.5", note: "The most Nifty points in the study", set: rule({ entry_level: 0.764, stop_level: 0.5 }) },
+  { id: "Z", n: 7, label: "Above one, below zero", note: "Entry 1 / 0, stop at 0.764 / 0.236", set: rule({ entry_level: 1, stop_level: 0.764 }) },
+  { id: "E2p", label: "Stop 0.2% of Nifty", note: "Rule 2 with the stop 0.2% away", set: rule({ stop_mode: "pct", stop_pct: 0.2 }) },
 ];
+export const fibRuleName = (r) => (r.n ? `${r.n} · ${r.label}` : r.label);
 export const fibRuleOf = (f) => FIB_RULES.find((r) => Object.keys(r.set).every((k) => String(f[k] ?? "") === String(r.set[k])
   || (k === "stop_level" && f.stop_mode === "pct"))) || null;
 
@@ -42,6 +47,9 @@ const sell = (f) => f.leg_action === "SELL";
 //   show: when the field matters, also: what a sweep must set so that the value is used }
 const F = (k, l, s, h, t, x = {}) => ({ k, l, s, h, t, ...x });
 export const FIB_SECTIONS = [
+  { title: "More rules in the same run", rules: 1, fields: [   // ── FIB_RULES_20261225 ──
+    F("rules_mode", "When rules overlap", "rules", "separate, one", "Each on its own: every rule trades as if it were alone, so their trades add up. One at a time: while a trade is open, no rule starts another.", { o: [["separate", "Each rule on its own"], ["one", "One trade at a time"]] }),
+  ] },
   { title: "Opening range", fields: [
     F("range_minutes", "Opening candle (min)", "open", "5, 10, 15, 30", "The first candle sets the day: red looks for a green one, green for a red one."),
     F("range_rule", "Range ends at", "rng", "opposite, first", "Where the high and low for the Fibonacci levels stop.", { o: [["opposite", "First opposite candle"], ["first", "First candle only"]] }),
@@ -111,17 +119,19 @@ export const FIB_SECTIONS = [
 ];
 const FIELDS = FIB_SECTIONS.flatMap((s) => s.fields);
 const isNum = (f) => !f.o && !f.time && !f.text;
+export const FIB_RULE_FIELDS = FIELDS.filter((f) => !RUN_WIDE.includes(f.k));   // what one rule may have of its own
 
 // The form IS the config; only the types are settled here. An empty number stays 0 and
 // the backend says in words when 0 makes no sense.
 export function fibConfigOf(form) {
   const c = {};
-  for (const [k, d] of Object.entries(FIB_DEFAULTS)) {
-    const v = form?.[k] ?? d, f = FIELDS.find((x) => x.k === k);
-    c[k] = k === "target_from" ? (v === "" || v === null ? null : Number(v))
-      : f && !isNum(f) ? (f.bool ? !!v : v) : Number(v) || 0;
-  }
+  for (const [k, d] of Object.entries(FIB_DEFAULTS)) if (k !== "extra_rules") c[k] = settle(k, form?.[k] ?? d);
+  c.extra_rules = (form?.extra_rules || []).map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, settle(k, v)])));
   return c;
+}
+function settle(k, v) {
+  const f = FIELDS.find((x) => x.k === k);
+  return k === "target_from" ? (v === "" || v === null ? null : Number(v)) : f && !isNum(f) ? (f.bool ? !!v : v) : Number(v) || 0;
 }
 
 export const isFibConfig = (c) => !!c && c.range_minutes != null && c.entry_level != null && c.trigger_minutes != null;
@@ -145,6 +155,42 @@ const optionText = (c) => (c.leg_action === "SELL"
   ? `sell the other side, ${strikeText(c)}, ${c.hedge_mode === "none" ? "no hedge" : c.hedge_mode === "premium" ? `hedge up to ₹${c.hedge_max_premium}` : `hedge ${c.hedge_strikes} strikes out`}`
   : `buy ${strikeText(c)}`);
 
+// ── FIB_RULES_20261225 ── every rule of a run: [{ id: "A", cfg, label }]. A rule is named after
+// the studied rule it is, plus what it changes; without one, after its changes alone.
+const shows = (f, c) => !f.show || f.show(c);
+const said = (f, v) => (f.o ? (f.o.find(([id]) => id === v) || [])[1] ?? v : v === null || v === "" ? "the stop" : v);
+const naming = (r, cfg, from) => FIB_RULE_FIELDS.filter((f) => f.k in from && shows(f, cfg) && !(r && f.k in r.set) && String(cfg[f.k] ?? "") !== String(from[f.k] ?? ""));
+export function fibRulesOf(c) {
+  const { extra_rules: more = [], ...a } = c || {};
+  const first = fibRuleOf(a);
+  return [{ id: "A", cfg: a, label: first ? fibRuleName(first) : `Entry ${r3(a.entry_level)}, stop ${stopShort(a)}` },
+    ...(more || []).map((r, i) => {
+      const cfg = { ...a, ...r }, known = fibRuleOf(cfg), base = known && known.id !== first?.id ? known : null;
+      const diff = naming(base, cfg, a).map((f) => (f.k === "target_mult" ? `${cfg[f.k]}x target` : `${f.l.replace(/ \(.*\)$/, "")} ${said(f, cfg[f.k])}`));
+      return { id: FIB_LETTERS[i + 1], cfg, label: [base && fibRuleName(base), ...diff].filter(Boolean).join(", ") || "Same as rule A" };
+    })];
+}
+const stopShort = (c) => (c.stop_mode === "pct" ? `${c.stop_pct}%` : c.stop_mode === "points" ? `${c.stop_points} pts` : r3(c.stop_level));
+export const fibModeText = (c) => (c.rules_mode === "one" ? "one trade at a time over all rules" : "each rule trades on its own");
+
+// One rule per value of one setting (the box "Try several values"). → { rules, error }
+export function fibRulesFor(form, key, text) {
+  const ax = FIB_AXES.find((a) => a.key === `fib_${key}`), toks = [...new Set(String(text || "").split(",").map((t) => t.trim()).filter(Boolean))];
+  if (!toks.length) return { rules: [], error: "Type the values with commas between them, e.g. " + ax.hint };
+  const rules = [];
+  for (const t of toks) {
+    const { v, err } = ax.parse(t);
+    if (err) return { rules: [], error: err };
+    const r = {}, whole = { ...form };
+    ax.apply(whole, v);
+    for (const f of FIB_RULE_FIELDS) if (f.k === key || String(whole[f.k] ?? "") !== String(form[f.k] ?? "")) r[f.k] = whole[f.k];
+    if (Object.keys(r).some((k) => String(r[k] ?? "") !== String(form[k] ?? ""))) rules.push(r);   // rule A has this value already
+  }
+  const room = FIB_LETTERS.length - 1 - (form.extra_rules || []).length;
+  if (rules.length > room) return { rules: [], error: `A run holds ${FIB_LETTERS.length} rules, there is room for ${room} more` };
+  return { rules, error: rules.length ? "" : "Rule A has this value already" };
+}
+
 // One sentence that says what the form will do.
 export function fibSentence(c) {
   const on = [c.entry_cross !== "off" && `a ${c.trigger_minutes}-minute candle closes ${c.entry_cross === "state" ? "anywhere " : ""}past ${fibBothSides(c.entry_level)}`,
@@ -157,13 +203,18 @@ export function fibSentence(c) {
 export function fibDescribe(c) {
   const out = [["Candles", `${c.range_minutes}m opening, ${c.trigger_minutes}m trigger`], ["Entry", `past ${fibBothSides(c.entry_level)}`],
     ["Stop", stopText(c)], ["Target", targetText(c)], ["Option", optionText(c)]];
-  const said = new Set(["range_minutes", "trigger_minutes", "entry_level", "leg_action", "strike_by", "strike_offset", "premium_target",
+  const told = new Set(["range_minutes", "trigger_minutes", "entry_level", "leg_action", "strike_by", "strike_offset", "premium_target",
     "hedge_mode", "hedge_strikes", "hedge_max_premium", "stop_trigger", "dte_lot_mult"]);
   for (const f of FIELDS) {
-    if (said.has(f.k) || /^(stop|target)_/.test(f.k) || (f.show && !f.show(c))) continue;
+    if (told.has(f.k) || f.k === "rules_mode" || /^(stop|target)_/.test(f.k) || (f.show && !f.show(c))) continue;
     if (String(c[f.k] ?? "") !== String(FIB_DEFAULTS[f.k])) out.push([f.l, f.o ? (f.o.find(([v]) => (f.bool ? !!v === !!c[f.k] : v === c[f.k])) || [])[1] ?? c[f.k] : String(c[f.k])]);
   }
   out.push(["Slippage", `₹${c.slippage_rs} per fill`], ["Lots", c.lots]);
+  if (c.extra_rules?.length) {   // ── FIB_RULES_20261225 ──
+    const all = fibRulesOf(c);
+    for (const row of out) if (["Candles", "Entry", "Stop", "Target", "Option"].includes(row[0])) row[0] = `Rule A ${row[0].toLowerCase()}`;
+    out.unshift([`${all.length} rules`, fibModeText(c)], ...all.map((r) => [`Rule ${r.id}`, r.label]));
+  }
   return out.filter(([k], i) => out.findIndex(([q]) => q === k) === i);
 }
 
@@ -175,11 +226,12 @@ export function fibParamSummary(c) {
     { multiple: `${c.target_mult}x${c.target_from == null || c.target_from === "" ? "" : ` from ${r3(c.target_from)}`}`, points: `TP ${c.target_points}p`, pct: `TP ${c.target_pct}%`, level: `TP ${r3(c.target_level)}`, off: "no TP" }[c.target_mode],
     c.leg_action === "SELL" ? "SELL" : null,
     c.strike_by === "premium" ? `₹~${c.premium_target}` : Number(c.strike_offset) ? `ATM${minus(c.strike_offset)}` : "ATM"];
-  const said = /^(range_minutes|trigger_minutes|entry_level|stop_mode|stop_level|stop_pct|stop_points|target_.*|leg_action|strike_.*|premium_target)$/;
+  const told = /^(range_minutes|trigger_minutes|entry_level|stop_mode|stop_level|stop_pct|stop_points|target_.*|leg_action|strike_.*|premium_target)$/;
   for (const f of FIELDS) {
-    if (said.test(f.k) || f.noSweep || (f.show && !f.show(c)) || String(c[f.k] ?? "") === String(FIB_DEFAULTS[f.k])) continue;
+    if (told.test(f.k) || f.noSweep || (f.show && !f.show(c)) || String(c[f.k] ?? "") === String(FIB_DEFAULTS[f.k])) continue;
     p.push(f.bool ? "no expiry day" : `${f.s} ${c[f.k]}`);
   }
+  if (c.extra_rules?.length) p.push(...fibRulesOf(c).slice(1).map((r) => `+ ${r.id}: ${r.label}`));   // ── FIB_RULES_20261225 ──
   return p.filter(Boolean).join(" · ");
 }
 
@@ -214,4 +266,24 @@ export function fibPointsByYear(trades) {
   }
   const rows = Object.values(by).sort((a, b) => a.year.localeCompare(b.year));
   return rows.length ? [...rows, all] : [];
+}
+
+// ── FIB_RULES_20261225 ── the same per rule: a trade's label starts with its rule's letter. dd = the
+// deepest fall of that rule's own running total in ₹. Empty for a run of one rule.
+export const fibRuleOfTrade = (t) => (/^([A-L]) · /.exec(t?.condition || "") || [])[1] || null;
+export function fibPointsByRule(trades, config) {
+  const mine = (trades || []).filter((t) => fibRuleOfTrade(t) && fibPointsOf(t) !== null);
+  if (!mine.length) return [];
+  const add = (id, label, list) => {
+    const r = { id, label, trades: list.length, wins: 0, points: 0, net: 0, dd: 0 };
+    let peak = 0;
+    for (const t of [...list].sort((a, b) => a.exit_ts - b.exit_ts || a.entry_ts - b.entry_ts)) {
+      const p = fibPointsOf(t);
+      r.wins += p > 0; r.points += p; r.net += Number(t.net_pnl) || 0;
+      peak = Math.max(peak, r.net); r.dd = Math.max(r.dd, peak - r.net);
+    }
+    return r;
+  };
+  const names = isFibConfig(config) ? fibRulesOf(config) : [...new Set(mine.map(fibRuleOfTrade))].sort().map((id) => ({ id, label: "" }));
+  return [...names.map((n) => add(n.id, n.label, mine.filter((t) => fibRuleOfTrade(t) === n.id))), add("All", "All rules together", mine)];
 }

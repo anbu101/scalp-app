@@ -27,6 +27,11 @@
 #   E5  Inside one minute: stop, option stop, target, option target, time limit.
 #       A trailing stop moves on finished minutes only. Square-off at the open of
 #       the square-off minute.
+#   E6  ── FIB_RULES_20261225 ── Several rules in one run (walk_rules). "separate":
+#       every rule trades as if it were alone, so the trades of the run are the trades
+#       of the rules added up. "one": one trade at a time over all rules; the first
+#       signal wins, in the same minute the rule that comes first; the day limits
+#       count the trades of all rules.
 #
 # Minutes are 0..374 from 09:15. x = (open, high, low, close), four lists of 375.
 
@@ -232,28 +237,52 @@ def scan_exit(x: Bars, m: int, side: int, plan: Plan, cfg: dict, eod: int,
     return Exit("EOD", eod, x[3][eod - 1], "open")
 
 
-def walk_day(x: Bars, cfg: dict, *, enter: Optional[Callable] = None,
-             diag: Optional[dict] = None) -> List[tuple]:
-    """One day → [(signal, plan, leg, exit)]. enter(signal, plan) → leg (any object;
-    its .prem_hit is used when it has one) or None to pass on the signal. Without
-    `enter` the day is walked on Nifty alone."""
-    d = diag if diag is not None else {}
-
-    def n(key: str) -> None:
-        d[key] = d.get(key, 0) + 1
-
+def day_signals(x: Bars, cfg: dict) -> Tuple[List[Signal], str]:
+    """→ (the day's signals, "") or ([], the counter that says why the day is left out)."""
     su = day_setup(x, cfg["range_minutes"], cfg["range_rule"])
     if su is None or (cfg["_setup_by"] and su.end > cfg["_setup_by"]):
-        n("days_no_setup")
-        return []
+        return [], "days_no_setup"
     rng = su.hi - su.lo
     if rng <= 0 or (cfg["min_range_pts"] and rng < cfg["min_range_pts"]) \
             or (cfg["max_range_pts"] and rng > cfg["max_range_pts"]):
-        n("days_range_filter")
+        return [], "days_range_filter"
+    return signals(x, su, cfg), ""
+
+
+def walk_day(x: Bars, cfg: dict, *, enter: Optional[Callable] = None,
+             diag: Optional[dict] = None) -> List[tuple]:
+    """One day of one rule → [(signal, plan, leg, exit)]. enter(signal, plan) → leg (any
+    object; its .prem_hit is used when it has one) or None to pass on the signal. Without
+    `enter` the day is walked on Nifty alone."""
+    one = None if enter is None else (lambda _i, sig, plan: enter(sig, plan))
+    return [t[1:] for t in walk_rules(x, [cfg], enter=one, diag=diag)]
+
+
+def walk_rules(x: Bars, cfgs: Sequence[dict], mode: str = "separate", *,
+               enter: Optional[Callable] = None, diag: Optional[dict] = None) -> List[tuple]:
+    """E6. One day of all rules → [(rule number, signal, plan, leg, exit)] in order of
+    entry. enter(rule number, signal, plan) as in walk_day."""
+    d = diag if diag is not None else {}
+    found = [day_signals(x, c) for c in cfgs]
+    if all(why for _, why in found):               # a day counts as left out when no rule could use it
+        d[found[0][1]] = d.get(found[0][1], 0) + 1
         return []
+    todo = [[(i, s) for s in sigs] for i, (sigs, _) in enumerate(found)]
+    if mode == "one":
+        todo = [sorted((t for part in todo for t in part), key=lambda t: (t[1].minute, t[0]))]
+    out = [t for part in todo for t in _trades(x, cfgs, part, enter, d)]
+    return sorted(out, key=lambda t: (t[1].minute, t[0]))
+
+
+def _trades(x: Bars, cfgs: Sequence[dict], todo: List[tuple], enter: Optional[Callable], d: dict) -> List[tuple]:
+    """The trades of one line of signals [(rule number, signal)], one at a time."""
+    def n(key: str) -> None:
+        d[key] = d.get(key, 0) + 1
+
     out: List[tuple] = []
     free = lost = won = 0
-    for sig in signals(x, su, cfg):
+    for i, sig in todo:
+        cfg = cfgs[i]
         n("signals")
         m = sig.minute
         if m < free:
@@ -271,11 +300,11 @@ def walk_day(x: Bars, cfg: dict, *, enter: Optional[Callable] = None,
         if plan is None:
             n("skip_" + why)
             continue
-        leg = enter(sig, plan) if enter is not None else True
+        leg = enter(i, sig, plan) if enter is not None else True
         if leg is None:
             continue                               # the caller counted why
         ex = scan_exit(x, m, sig.side, plan, cfg, cfg["_eod"], getattr(leg, "prem_hit", None))
-        out.append((sig, plan, leg, ex))
+        out.append((i, sig, plan, leg, ex))
         pts = (ex.spot - plan.px) * sig.side
         lost, won = lost + (pts < 0), won + (pts > 0)
         free = ex.minute + 1 + cfg["cooldown_min"]

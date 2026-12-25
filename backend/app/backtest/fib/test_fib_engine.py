@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# backend/app/backtest/fib/test_fib_engine.py — ── FIB_V1_20261224 ── TC-FIB-0001…0016
+# backend/app/backtest/fib/test_fib_engine.py — ── FIB_V1_20261224 ── TC-FIB-0001…0016, 0051…0054
 #
 # The rules of the opening-candle Fibonacci breakout on made-up days. The studied rules are checked against
 # a second version written here as one plain minute loop; every other option against two laws that hold
@@ -15,7 +15,7 @@ import tempfile
 os.environ["HOME"] = os.environ["USERPROFILE"] = tempfile.mkdtemp(prefix="fib_test_")
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")))
 from app.backtest.fib import fib_v1_engine as E                       # noqa: E402
-from app.backtest.fib.backtest_fib_runner import DEFAULTS, _CHOICES, merge_cfg, rules_of   # noqa: E402
+from app.backtest.fib.backtest_fib_runner import DEFAULTS, _CHOICES, merge_cfg, rule_cfgs, rules_of   # noqa: E402
 
 FAILS = []
 
@@ -223,6 +223,58 @@ full = E.day_matrix(rows, 0)
 hole = E.day_matrix([q for q in rows if q[0] != 600 * 60], 0)
 check("TC-FIB-0013", "a missing minute is flat at the last close; a day without 09:15 or with 16 minutes missing is left out",
       full[3][45] == 601.5 and [hole[i][45] for i in range(4)] == [600.5] * 4 and E.day_matrix(rows[1:], 0) is None and E.day_matrix(rows[:359], 0) is None and E.day_matrix(rows[:360], 0) is not None)
+
+print("── several rules in one run (FIB_RULES_20261225) ──")
+row = lambda i, s, p, e: (i, s.minute, s.side, s.kind, p.px, p.stop, p.target, e.reason, e.minute, e.spot)   # noqa: E731
+
+
+def one_at_a_time(x, cs):
+    """Rule E6 "one" again, minute by minute: the first rule that can start when nothing is open."""
+    ready, out, free, lost, won = [], [], 0, 0, 0
+    for c in cs:
+        su = E.day_setup(x, c["range_minutes"], c["range_rule"])
+        ready.append({s.minute: s for s in E.signals(x, su, c)} if su and su.hi > su.lo else {})
+    for m in range(376):
+        for i, c in enumerate(cs):
+            s = ready[i].get(m)
+            if s is None or m < free or not c["_first"] <= m < min(c["_last"], c["_eod"]):
+                continue
+            if any(c[k] and v >= c[k] for k, v in (("max_trades_per_day", len(out)), ("max_losses_per_day", lost), ("max_wins_per_day", won))):
+                continue
+            p, _ = E.make_plan(x[3][m - 1], s, c)
+            if p is None:
+                continue
+            e = E.scan_exit(x, m, s.side, p, c, c["_eod"])
+            out.append(row(i, s, p, e))
+            gain = (e.spot - p.px) * s.side
+            lost, won, free = lost + (gain < 0), won + (gain > 0), e.minute + 1 + c["cooldown_min"]
+    return out
+
+
+bad = seen = bad1 = seen1 = both = 0
+for i in range(400):
+    x, cs = DAYS[i % 60], [any_rules(rnd) for _ in range(rnd.choice((2, 3, 4)))]
+    got = [row(*t[:3], t[4]) for t in E.walk_rules(x, cs, "separate")]
+    want = sorted((row(k, s, p, e) for k, c in enumerate(cs) for s, p, _, e in E.walk_day(x, c)), key=lambda t: (t[1], t[0]))
+    bad, seen = bad + (got != want), seen + len(got)
+    both += any(a[1] <= b[1] <= a[8] for a, b in zip(got, got[1:]))
+    one = [row(*t[:3], t[4]) for t in E.walk_rules(x, cs, "one")]
+    bad1, seen1 = bad1 + (one != one_at_a_time(x, cs) or any(b[1] <= a[8] for a, b in zip(one, one[1:]))), seen1 + len(one)
+check("TC-FIB-0051", f"each rule on its own: the run's trades are the trades of the rules added up ({seen} trades, 400 days, random rules, {both} days with two open at once)", bad == 0 and seen > 800 and both > 100, (bad, seen, both))
+check("TC-FIB-0052", f"one trade at a time: never two open, the first signal wins ({seen1} trades, checked against a minute loop)", bad1 == 0 and 300 < seen1 < seen, (bad1, seen1))
+two = [rules(target_mode="off", stop_level=s, **o) for s, o in ((.5, {}), (.382, {}))]
+cap = [rules(target_mode="points", target_points=5, trigger_minutes=5, max_trades_per_day=2, entry_level=e, stop_level=.236) for e in (.618, .764)]
+y = shaped({**base, 45: 24070, 100: 24500, 200: 24000, 300: 24500})
+t = [[q[0] for q in E.walk_rules(y, cs, m)] for cs in (two, cap) for m in ("one", "separate")]
+check("TC-FIB-0053", "in the same minute the rule that comes first takes the trade; a limit of 2 trades is 2 for the day when they share it, 2 for each rule when they do not",
+      t[0] and set(t[0]) == {0} and set(t[1]) == {0, 1} and len(t[2]) == 2 and [t[3].count(k) for k in (0, 1)] == [2, 2], t)
+seven = dict(entry_level=1, stop_level=.764)
+said = [merge_cfg({"extra_rules": q})[1] for q in ([dict(stop_level=.9)], [{}], [seven, dict(seven)], [dict(lot_size=75)], [dict(entri_level=1)], [dict(entry_level="x")], [dict(lots=n + 2) for n in range(12)], "abc", ["abc"])]
+c, why = merge_cfg({"stop_level": .5, "target_from": .382, "extra_rules": [{**seven, "target_from": ""}, {"trigger_minutes": "5"}]})
+check("TC-FIB-0054", "a rule that cannot run, repeats another or changes a setting of the whole run is refused by its letter; 12 rules at most; the rest follows rule A",
+      why == "" and all(said) and said[0].startswith("Rule B: Stop level") and "Rule B is the same as rule A" in said[1] and "Rule C is the same as rule B" in said[2] and "At most 12" in said[6]
+      and merge_cfg(c) == (c, "") and [q["entry_level"] for q in rule_cfgs(c)] == [.618, 1, .618] and [q["target_from"] for q in rule_cfgs(c)] == [.382, None, .382]
+      and [q["trigger_minutes"] for q in rule_cfgs(c)] == [15, 15, 5] and merge_cfg({"extra_rules": [dict(lots=n + 2) for n in range(11)]})[1] == "", (said, why, c["extra_rules"]))
 
 print("── settings ──")
 check("TC-FIB-0014", "the default settings run", merge_cfg(None)[1] == "" and merge_cfg({})[0]["target_from"] is None)

@@ -881,10 +881,14 @@ def _emc(ctx) -> dict:
 # FIB_V1 — ── FIB_V1_20261224 ── opening range + Fibonacci levels of the trade's own day
 # ════════════════════════════════════════════════════════
 def _fib(ctx) -> dict:
-    from app.backtest.fib.backtest_fib_runner import merge_cfg, rules_of
+    from app.backtest.fib.backtest_fib_runner import LETTERS, merge_cfg, rule_cfgs, rules_of
     from app.backtest.fib.fib_v1_engine import day_matrix, day_setup, level, signals
-    cfg = merge_cfg(ctx.cfg)[0]
-    tf, prim, ovs, notes = cfg["trigger_minutes"], ctx.primary(), [], []
+    prim, ovs, notes = ctx.primary(), [], []
+    # ── FIB_RULES_20261225 ── a run of several rules: the levels of the rule that took this trade ("B · ...")
+    cfgs, who = rule_cfgs(merge_cfg(ctx.cfg)[0]), str(prim.get("condition") or "")[:1]
+    many = len(cfgs) > 1
+    cfg = cfgs[LETTERS.index(who)] if many and who in LETTERS[:len(cfgs)] else cfgs[0]
+    tf = cfg["trigger_minutes"]
     at = lambda ds, m: ds + (SESSION_OPEN_MIN + m) * 60   # noqa: E731
     for d in ctx.days:
         ds = day_start(d)
@@ -913,7 +917,7 @@ def _fib(ctx) -> dict:
             ovs.append({"type": "level", "label": f"{f:g} · {v:.1f}", "value": round(v, 2), "color": tone,
                         "from_ts": at(ds, frm), "to_ts": end})
     return {"spot_tf": tf, "spot_overlays": ovs, "notes": notes, "sl_basis": "spot", "tp_basis": "spot",
-            "config_brief": f"{cfg['range_minutes']}m opening candle · {tf}m closes past {ent_text(cfg)}",
+            "config_brief": f"{f'rule {who} · ' if many else ''}{cfg['range_minutes']}m opening candle · {tf}m closes past {ent_text(cfg)}",
             "parity": {"tier": "exact", "detail": "day_setup + level (engine); SL / TP are the stored Nifty levels"}}
 
 

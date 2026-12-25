@@ -31,7 +31,7 @@ import ParityPanel from "./backtest/ParityPanel";   // ── PARITY_V1_20261030
 import { fmtIcSl } from "./backtest/paramFormat";
 import { tsgBankLotFromSaved, tsgBankText, tsgBankFieldLabel } from "./backtest/tsgBankPerLot";   // ── TSG2_BANK_PER_LOT_20261219 ──
 import { FibForm, FibPoints, loadFibForm, saveFibForm } from "./backtest/FibBacktest";   // ── FIB_V1_20261224 ──
-import { fibConfigOf, fibDescribe, fibPointsByYear, isFibConfig } from "./backtest/fibConfig";   // ── FIB_V1_20261224 ──
+import { fibConfigOf, fibDescribe, fibPointsByRule, fibPointsByYear, isFibConfig } from "./backtest/fibConfig";   // ── FIB_V1_20261224 ──
 import { emcFormFromSaved } from "../strategies/emc/emcFormDefaults";   // ── EMC_FORM_EDE_20261215 ──
 import { lotCompChip, lotCompOf, lotSizeOf, fmtL, fyTaxOf } from "./backtest/lotCompounding";   // ── LOT_COMP_TAX_20260924 ──   // ── LOT_COMP_20260924 ── ── LOT_COMP_MAX_20260924 ── ── LOT_COMP_EQ_20260924 ──   // ── IC_IV_SL ──
 
@@ -1139,6 +1139,12 @@ function buildCsv(trades, summary, metrics, strategyId, config, diag) {   // ─
   if (fibRows.length) {
     lines.push("NIFTY POINTS BY YEAR", "Year,Trades,Won,Nifty points,Points per trade,Net P&L");
     for (const r of fibRows) lines.push([r.year, r.trades, r.wins, r.points.toFixed(2), (r.points / r.trades).toFixed(2), Math.round(r.net)].join(","));
+    lines.push("");
+  }
+  const byRule = fibPointsByRule(trades, config);   // ── FIB_RULES_20261225 ── a run of several rules
+  if (byRule.length) {
+    lines.push("NIFTY POINTS BY RULE", "Rule,What it is,Trades,Won,Nifty points,Points per trade,Net P&L,Max drawdown");
+    for (const r of byRule) lines.push([r.id, csvEscape(r.label), r.trades, r.wins, r.points.toFixed(2), r.trades ? (r.points / r.trades).toFixed(2) : "", Math.round(r.net), Math.round(r.dd)].join(","));
     lines.push("");
   }
 
@@ -3125,7 +3131,7 @@ export default function Backtest() {
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
         <p style={{ margin: "4px 0 16px", fontSize: 12, color: colors.text.muted }}>
             { isFIB   /* ── FIB_V1_20261224 ── */
-            ? `FIB_V1 · NIFTY · OPENING-CANDLE FIBONACCI BREAKOUT · Backtest only. One trade at a time, every trade closes at ${fib.eod_square_off}.`
+            ? `FIB_V1 · NIFTY · OPENING-CANDLE FIBONACCI BREAKOUT · Backtest only. ${fib.extra_rules?.length ? `${fib.extra_rules.length + 1} rules in one run` /* ── FIB_RULES_20261225 ── */ : "One trade at a time"}, every trade closes ${fib.extra_rules?.length ? "the same day" : `at ${fib.eod_square_off}`}.`
             : isIC3   /* ── IC3_BACKTEST_20261205 ── */
             ? `IC_V3 · NIFTY · SHORT STRANGLE${Number(ic3.wingMax) > 0 ? ` + ₹${ic3.wingMax} WINGS` : ""} (backtest only) · sell CE ≤₹${ic3.ceCap} + PE ≤₹${ic3.peCap} at ${ic3.entryTime} on the first ${ic3.entryDays} trading day${Number(ic3.entryDays) === 1 ? "" : "s"} after expiry · SL +${ic3.ceSl}${ic3.slMode === "pts" ? " pts" : "%"}${Number(ic3.trailPct) > 0 ? ` (→ entry after −${ic3.trailPct}%)` : ""} · ${ic3.checkTime} daily: close ${Number(ic3.lossBuf) > 0 ? `a leg more than ${ic3.lossBuf}% above its entry` : "every leg in loss"}${Number(ic3.reentryDays) > 0 ? ` · a side lost on day 1 is sold again on day${Number(ic3.reentryDays) > 2 ? `s 2–${ic3.reentryDays}` : " 2"}` : ""} · expiry day: close all at ${ic3.expiryExitTime}`   /* ── IC3_HEDGED_20261213 ── */
             : isEMC   /* ── EMC_V1_20261011 ── */
@@ -5451,7 +5457,7 @@ export default function Backtest() {
                 </Card>
               </div>
 
-              {resultStrategy === "FIB_V1" && <FibPoints trades={trades} Card={Card} />}   {/* ── FIB_V1_20261224 ── */}
+              {resultStrategy === "FIB_V1" && <FibPoints trades={trades} config={resultConfig} Card={Card} />}   {/* ── FIB_V1_20261224 ── */}
               <Card>
                 <div style={{ overflowX: "auto" }}>
                   <table style={{ width: "100%", borderCollapse: "collapse", ...typography.bodyMedium }}>

@@ -1,4 +1,4 @@
-// FIB_V1_20261224 — the settings table of the Fibonacci breakout (form, chips, sweeps, points). TC-FIB-0036…0043
+// FIB_V1_20261224 — the settings table of the Fibonacci breakout (form, chips, sweeps, points). TC-FIB-0036…0043, 0058…0061
 // Run: node frontend/scripts/test_fib_config.mjs
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -13,7 +13,7 @@ const D = V.FIB_DEFAULTS, cfg = (o = {}) => V.fibConfigOf({ ...D, ...o });
 const FIELDS = V.FIB_SECTIONS.flatMap((s) => s.fields);
 
 tc("TC-FIB-0036", "every setting has exactly one field and every field explains itself; the lot size alone is the app's own (0)", () => {
-  eq(FIELDS.map((f) => f.k).sort(), Object.keys(D).filter((k) => k !== "lot_size").sort());
+  eq(FIELDS.map((f) => f.k).sort(), Object.keys(D).filter((k) => k !== "lot_size" && k !== "extra_rules").sort());
   eq(D.lot_size, 0);
   eq(FIELDS.filter((f) => !f.l || (!f.t && !["lots", "skip_expiry_day"].includes(f.k))).map((f) => f.k), []);
 });
@@ -40,7 +40,7 @@ tc("TC-FIB-0039", "the sentence and the chips say what will run, for both sides"
 });
 tc("TC-FIB-0040", "two different settings never read the same in the queue and in Compare Runs", () => {
   const other = { range_rule: "first", range_mode: "rolling", entry_cross: "state", entry_reject: "off", direction: "UP", stop_mode: "pct", stop_trigger: "close", target_mode: "level", leg_action: "SELL",
-    strike_by: "premium", hedge_mode: "none", exit_fill: "worst", setup_by: "10:00", entry_from: "10:00", entry_until: "14:00", eod_square_off: "15:00", skip_expiry_day: true, target_from: 0.236 };
+    strike_by: "premium", hedge_mode: "none", exit_fill: "worst", setup_by: "10:00", entry_from: "10:00", entry_until: "14:00", eod_square_off: "15:00", skip_expiry_day: true, target_from: 0.236, rules_mode: "one" };
   const base = V.fibParamSummary(cfg());
   for (const f of FIELDS.filter((x) => !x.noSweep)) {
     const need = {}; if (f.also) f.also(need);
@@ -75,6 +75,36 @@ tc("TC-FIB-0042", "Nifty points by year from the trades: points, wins and rupees
 });
 tc("TC-FIB-0043", "only this strategy's settings are read as a Fibonacci run", () => {
   ok(V.isFibConfig(cfg())); ok(!V.isFibConfig(null) && !V.isFibConfig({ orb_minutes: 15, timeframe_minutes: 5 }) && !V.isFibConfig({ st_len: 10, st_mult: 2 }));
+});
+// ── FIB_RULES_20261225 ── several rules in one run
+const R = (id) => V.FIB_RULES.find((r) => r.id === id).set;
+const f47 = { ...D, ...R("S5T"), extra_rules: [{ ...R("Z") }] };
+tc("TC-FIB-0058", "the rule buttons carry the numbers of the study PDF: 4 = stop 0.5 with the wider target, 7 = above one / below zero", () => {
+  eq(V.FIB_RULES.filter((r) => r.n).map((r) => [r.n, r.id]), [[1, "E1"], [2, "E2"], [3, "S5"], [4, "S5T"], [5, "Q"], [6, "Q5"], [7, "Z"]]);
+  eq([R("S5T").stop_level, R("S5T").target_from, R("Z").entry_level, R("Z").stop_level], [0.5, 0.382, 1, 0.764]);
+});
+tc("TC-FIB-0059", "several values become one rule each; the value rule A has is left out; a wrong value, an empty box and a 13th rule are refused", () => {
+  eq(V.fibRulesFor(D, "entry_level", "0.618, 0.764, 1, 1").rules, [{ entry_level: 0.764 }, { entry_level: 1 }]);
+  eq(V.fibRulesFor(D, "stop_pct", "0.1").rules, [{ stop_mode: "pct", stop_pct: 0.1 }]);
+  ok(V.fibRulesFor(D, "entry_level", "abc").error && V.fibRulesFor(D, "entry_level", " , ").error && V.fibRulesFor(D, "entry_level", "0.618").error);
+  ok(V.fibRulesFor({ ...D, extra_rules: Array(10).fill({}) }, "lots", "2, 3").error.includes("room for 1"));
+  ok(!V.FIB_RULE_FIELDS.some((f) => ["slippage_rs", "skip_expiry_day", "dte_lot_mult", "rules_mode"].includes(f.k)));
+});
+tc("TC-FIB-0060", "every rule has its letter and a name that says what it is; the queue, the chips and the CSV config tell two such runs apart", () => {
+  const c = cfg({ ...f47, extra_rules: [{ ...R("Z") }, { ...R("Q5"), target_mult: "3" }, { stop_level: 0.236 }, { target_from: "" }] });
+  eq(V.fibRulesOf(c).map((r) => `${r.id} ${r.label}`), ["A 4 · Stop 0.5, wider target", "B 7 · Above one, below zero", "C 6 · Entry 0.764, stop 0.5, 3x target", "D Stop level 0.236", "E 3 · Stop at 0.5"]);
+  eq([c.extra_rules[0].target_from, c.extra_rules[1].target_mult, V.fibRulesOf(c)[1].cfg.target_mult], [null, 3, 2]);
+  const one = V.fibParamSummary(cfg({ ...f47, extra_rules: [] })), two = V.fibParamSummary(cfg(f47)), three = V.fibParamSummary(cfg({ ...f47, rules_mode: "one" }));
+  ok(two.startsWith(one) && two.includes("+ B: 7 · Above one") && new Set([one, two, three]).size === 3, two);
+  const chips = Object.fromEntries(V.fibDescribe(cfg(f47)));
+  eq([chips["2 rules"], chips["Rule B"], chips["Rule A entry"]], ["each rule trades on its own", "7 · Above one, below zero", "past 0.618 / 0.382"]);
+});
+tc("TC-FIB-0061", "points per rule: trades, points, rupees and the deepest fall of each rule, and all together; none for a run of one rule", () => {
+  const T = (rule, exit, pts, net) => ({ entry_ts: exit - 5, exit_ts: exit, net_pnl: net, condition: `${rule}Cross up | Nifty 1.00 → 2.00 = ${pts} pts` });
+  const all = [T("A · ", 10, "+5.00", 300), T("B · ", 20, "-8.00", -500), T("A · ", 30, "-2.00", -200), T("B · ", 40, "+1.00", 100)];
+  eq(V.fibPointsByRule(all, cfg(f47)).map((r) => [r.id, r.trades, r.wins, r.points, r.net, r.dd]), [["A", 2, 1, 3, 100, 200], ["B", 2, 1, -7, -400, 500], ["All", 4, 2, -4, -300, 700]]);
+  eq(V.fibPointsByRule([T("", 10, "+5.00", 300)], cfg()), []);
+  eq(V.fibPointsByYear(all).at(-1).points, -4);
 });
 console.log(`\n${fail ? `${fail} FAILED` : "ALL PASS"} (${pass} checks)`);
 process.exit(fail ? 1 : 0);

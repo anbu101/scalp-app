@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# backend/app/backtest/fib/test_fib_runner.py — ── FIB_V1_20261224 ── TC-FIB-0017…0035
+# backend/app/backtest/fib/test_fib_runner.py — ── FIB_V1_20261224 ── TC-FIB-0017…0035, 0055…0057, 0065
 #
 # The Fibonacci breakout with option prices, on a made-up market of 16 sessions. Every price of every trade is
 # looked up again in the price table with plain SQL and every rupee is worked out again here. Then the same run
@@ -221,6 +221,48 @@ class Ctx:
         return [dict(zip(("ts", "open", "high", "low", "close"), v)) for v in
                 C.execute("SELECT ts,open,high,low,close FROM backtest_candles_1m WHERE instrument_type='SPOT' AND ts>=? AND ts<? ORDER BY ts", (t0(d), t0(d) + 86400))]
 
+
+# ── FIB_RULES_20261225 ── several rules in one run
+R4, R7 = dict(entry_level=.618, stop_level=.5, target_from=.382), dict(entry_level=1, stop_level=.764, target_from=None)
+SOLD = dict(leg_action="SELL", strike_offset=1, hedge_strikes=3, lots=2, eod_square_off="14:30", entry_until="14:00")
+alone = [run(**R4), run(**R7), run(**{**R4, **SOLD})]
+trio = run(**R4, extra_rules=[R7, SOLD])
+key = lambda t: (t.entry_ts, t.exit_ts, t.tradingsymbol, t.direction, t.qty, t.sl, t.tp, t.net_pnl, t.points)   # noqa: E731
+got = {q: sorted(key(t) for t in trio["trades"] if t.condition.startswith(q + " · ")) for q in "ABC"}
+check("TC-FIB-0055", f"rules 4 and 7 and a sold one in one run ({len(trio['trades'])} trades): each rule's trades, rupees, lots and square-off are those of its own run, and the run is their sum",
+      all(got[q] == sorted(map(key, r["trades"])) and got[q] for q, r in zip("ABC", alone)) and abs(trio["summary"]["net_pnl"] - sum(r["summary"]["net_pnl"] for r in alone)) < .05
+      and [t.entry_ts for t in trio["trades"]] == sorted(t.entry_ts for t in trio["trades"]) and {t.qty for t in trio["trades"] if t.condition[0] == "C"} == {130}, {q: len(v) for q, v in got.items()})
+single = run(**R4, extra_rules=[R7], rules_mode="one")
+span = [(t.entry_ts, t.exit_ts) for t in single["trades"]]
+halves = [run(**R4, extra_rules=[R7], b=7), run(**R4, extra_rules=[R7], a=8)]
+no = run_fib_backtest(db_path=DB, strategy_id="FIB_V1", underlying="NIFTY", date_from=DAYS[0], date_to=DAYS[1], config_override={**R4, "extra_rules": [dict(stop_level=.9)]})
+check("TC-FIB-0056", "one trade at a time: no two overlap and both rules get trades; a rule that cannot run ends with its letter and reason; two halves add up",
+      all(b0 >= a1 for (_, a1), (b0, _) in zip(span, span[1:])) and {t.condition[0] for t in single["trades"]} == {"A", "B"} and len(span) < len(got["A"]) + len(got["B"])
+      and no["aborted"] and no["reason"].startswith("Rule B: Stop level") and sum(len(r["trades"]) for r in halves) == len(got["A"]) + len(got["B"]), (len(span), no.get("reason")))
+trio["meta"] = qr["meta"]
+kept = R.get_run(R.persist_run(trio))
+conf = kept.get("config") or kept["run"]["config"]
+conf = json.loads(conf) if isinstance(conf, str) else conf
+from app.backtest.fib.backtest_fib_runner import rule_cfgs           # noqa: E402
+lv = []
+for t in trio["trades"]:
+    ctx = Ctx(t, conf)
+    ctx.primary = lambda t=t: {"entry_ts": t.entry_ts, "instrument_type": t.instrument_type, "sl": t.sl, "condition": t.condition}
+    o, c1 = OV.REGISTRY["FIB_V1"](ctx), rule_cfgs(merge_cfg(conf)[0])["ABC".index(t.condition[0])]
+    lv.append(any(abs(v.get("value", 0) - t.sl) < .02 for v in o["spot_overlays"]) and o["config_brief"].startswith(f"rule {t.condition[0]} · ") and f"past {c1['entry_level']:g} " in o["config_brief"])
+check("TC-FIB-0057", f"a stored run keeps its rules, and the chart of each trade draws the levels of the rule that took it ({len(lv)} trades)",
+      conf["extra_rules"] == trio["config"]["extra_rules"] and len(conf["extra_rules"]) == 2 and all(lv), lv.count(False))
+
+from app.backtest.replay import replay_core as RC                    # noqa: E402
+mate = {}
+for t in kept["trades"]:
+    mate.setdefault((t["entry_ts"], t["tradingsymbol"][:11]), []).append(t)
+two = next(v for v in mate.values() if {q["condition"][0] for q in v} >= {"A", "B"})     # two rules, one minute
+stand_in = {**kept, "config": conf, "strategy_id": "FIB_V1", "underlying": "NIFTY", "date_from": str(DAYS[0]), "date_to": str(DAYS[-1])}
+groups = RC.build_groups(kept["trades"])
+alone1 = [next(g for g in groups if any(q["id"] == t["id"] for q in g)) for t in two]
+check("TC-FIB-0065", "two rules that enter in the same minute are two trades in the chart window, each opened by its own play button",
+      len(groups) == len(kept["trades"]) and all(len(g) == 1 and g[0]["id"] == t["id"] for g, t in zip(alone1, two)), (len(groups), len(kept["trades"])))
 
 ok = []
 for rr in (b, run(range_mode="rolling")):

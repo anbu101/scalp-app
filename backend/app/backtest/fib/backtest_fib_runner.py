@@ -22,16 +22,20 @@
 #       marked (Amb) and counted (exit_estimates).
 #   R6  sl / tp of a trade row are NIFTY levels. `condition` carries the Nifty prices
 #       and points: the page's points table is made from it.
+#   R7  ── FIB_RULES_20261225 ── extra_rules: more rules in the same run (E6). Rule A is
+#       the config itself; B, C, ... are given as what they change of it, the rest follows
+#       rule A. `condition` then starts with the rule's letter ("B · Cross up | ...").
 
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Callable, Dict, List, Optional
 
 from app.backtest.fib.fib_v1_engine import (
-    DAY_MINUTES, SESSION_OPEN_MIN, Exit, Plan, Signal, day_matrix, walk_day)
+    DAY_MINUTES, SESSION_OPEN_MIN, Exit, Plan, Signal, day_matrix, walk_rules)
 
 IST_OFFSET = 5 * 3600 + 30 * 60
 INDEX_LOTS = {"NIFTY": 65}
@@ -99,7 +103,12 @@ DEFAULTS: dict = {
     "slippage_rs": 0.5,
     "lots": 1,
     "lot_size": 0,
+    # ── FIB_RULES_20261225 ── several rules in one run (E6, R7) ──
+    "rules_mode": "separate",          # separate | one
+    "extra_rules": [],                 # [{setting: value, ...}, ...] = what rule B, C, ... change of rule A
 }
+LETTERS = "ABCDEFGHIJKL"
+RUN_WIDE = ("slippage_rs", "skip_expiry_day", "dte_lot_mult", "lot_size", "rules_mode", "extra_rules")   # one value per run
 
 _CHOICES = {
     "range_rule": ("opposite", "first"), "range_mode": ("fixed", "rolling"),
@@ -109,6 +118,7 @@ _CHOICES = {
     "target_mode": ("multiple", "points", "pct", "level", "off"),
     "leg_action": ("BUY", "SELL"), "strike_by": ("offset", "premium"),
     "hedge_mode": ("strikes", "premium", "none"), "exit_fill": ("close", "worst"),
+    "rules_mode": ("separate", "one"),
 }
 _INTS = ("range_minutes", "trigger_minutes", "max_hold_min", "max_trades_per_day", "max_losses_per_day",
          "max_wins_per_day", "cooldown_min", "strike_offset", "hedge_strikes", "lots", "lot_size")
@@ -202,7 +212,36 @@ def merge_cfg(override: Optional[dict]) -> tuple:
     cfg["skip_expiry_day"] = bool(cfg["skip_expiry_day"])
     from app.backtest.engine.dte_lots import parse_dte_lot_mult
     cfg["dte_lot_mult"] = parse_dte_lot_mult(cfg.get("dte_lot_mult"))
-    return cfg, (bad[0] if bad else _refuse(cfg))
+    extra, cfg["extra_rules"] = cfg["extra_rules"] or [], []
+    why = bad[0] if bad else _refuse(cfg)
+    return cfg, why or _merge_rules(cfg, extra)
+
+
+def _merge_rules(cfg: dict, extra) -> str:   # ── FIB_RULES_20261225 ──
+    """Reads the rules after A into cfg["extra_rules"]; → why they cannot run, or ""."""
+    if not isinstance(extra, (list, tuple)) or not all(isinstance(r, dict) for r in extra):
+        return "extra_rules must be a list of rules"
+    if len(extra) >= len(LETTERS):
+        return f"At most {len(LETTERS)} rules in one run (got {len(extra) + 1})"
+    seen = {json.dumps(cfg, sort_keys=True, default=str): "A"}
+    for letter, r in zip(LETTERS[1:], extra):
+        odd = [k for k in r if k not in DEFAULTS or k in RUN_WIDE]
+        if odd:
+            return f"Rule {letter}: {odd[0]} cannot be set for one rule"
+        one, why = merge_cfg({**cfg, **r, "extra_rules": []})
+        if why:
+            return f"Rule {letter}: {why}"
+        twin = seen.setdefault(json.dumps(one, sort_keys=True, default=str), letter)
+        if twin != letter:
+            return f"Rule {letter} is the same as rule {twin}: change a setting or remove it"
+        cfg["extra_rules"].append({k: one[k] for k in r})
+    return ""
+
+
+def rule_cfgs(cfg: dict) -> List[dict]:   # ── FIB_RULES_20261225 ──
+    """A merged config → the full config of every rule: A, then the extra ones."""
+    base = {**cfg, "extra_rules": []}
+    return [base] + [{**base, **r} for r in cfg["extra_rules"]]
 
 
 def _refuse(c: dict) -> str:
@@ -370,8 +409,8 @@ def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override,
     if lot_size is None:
         return _abort(cfg, strategy_id, f"No lot size for {underlying}")
     comp = LotCompounder(config_override, date_from, cfg["lots"])
-    rules, eod = rules_of(cfg), _minute(cfg["eod_square_off"])
-    selling = cfg["leg_action"] == "SELL"
+    cfgs = rule_cfgs(cfg)
+    rules, many = [rules_of(c) for c in cfgs], len(cfgs) > 1
 
     days = [date_from + timedelta(days=i) for i in range((date_to - date_from).days + 1)]
     days = [d for d in days if is_trading_day(d)]
@@ -401,11 +440,12 @@ def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override,
             if cfg["skip_expiry_day"] and want == day.isoformat():
                 diag["days_skipped_expiry"] += 1
                 continue
-            lots = cfg["lots"]
+            lots = [c["lots"] for c in cfgs]
             if cfg["dte_lot_mult"]:
-                lots, tag = lots_for_day(lots, cfg["dte_lot_mult"],
-                                         dte_for_day(dte_cal, day.isoformat(), want) if dte_cal else None)
-                if tag == "skip":
+                dte = dte_for_day(dte_cal, day.isoformat(), want) if dte_cal else None
+                sized = [lots_for_day(n, cfg["dte_lot_mult"], dte) for n in lots]
+                lots = [n for n, _ in sized]
+                if sized[0][1] == "skip":
                     diag["dte_skipped_days"] += 1
                     continue
             x = day_matrix([tuple(r) for r in src._conn().execute(
@@ -416,26 +456,26 @@ def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override,
                 diag["days_no_spot"] += 1
                 continue
             comp.begin_day(day, trades)
-            qty = lots * lot_size
+            qty = [n * lot_size for n in lots]
             if comp.on:
-                qty = comp.scale_qty(qty, lot_size, day)
+                qty = [comp.scale_qty(q, lot_size, day) for q in qty]
             chain = _Chain(src, underlying, ds, want)
             uncovered = []
 
-            def enter(sig: Signal, plan: Plan):
+            def enter(i: int, sig: Signal, plan: Plan):
                 quotes = chain.minute(sig.minute)
                 if not quotes:
                     diag["skip_no_option"] += 1
                     uncovered.append(1)
                     return None
-                return _open_legs(chain, quotes, sig, plan, cfg, selling, diag)
+                return _open_legs(chain, quotes, sig, plan, cfgs[i], cfgs[i]["leg_action"] == "SELL", diag)
 
-            done = walk_day(x, rules, enter=enter, diag=diag)
+            done = walk_rules(x, rules, cfg["rules_mode"], enter=enter, diag=diag)
             diag["days_uncovered"] += bool(uncovered)
             diag["days_traded"] += bool(done)
-            for sig, plan, legs, ex in done:
-                t = _book(legs, sig, plan, ex, x, eod, ds, qty,
-                          (charges_for_long_trade, charges_for_short_trade), cfg)
+            for i, sig, plan, legs, ex in done:
+                t = _book(legs, sig, plan, ex, x, rules[i]["_eod"], ds, qty[i],
+                          (charges_for_long_trade, charges_for_short_trade), f"{LETTERS[i]} · " if many else "")
                 trades.append(t)
                 diag["exit_estimates"] += t.ambiguous_fill
                 diag["points_total"] += t.points
@@ -464,15 +504,24 @@ class _Chain:
 
     def __init__(self, src, underlying: str, ds: int, expiry: str):
         self._src, self._key, self.ds = src, (underlying, expiry), ds
+        self._minutes: dict = {}                          # ── FIB_RULES_20261225 ── rules often share a minute or an option
+        self._bars: dict = {}
 
     def minute(self, m: int) -> list:
+        if m not in self._minutes:
+            self._minutes[m] = self._read(m)
+        return self._minutes[m]
+
+    def _read(self, m: int) -> list:
         return [dict(r) for r in self._src._conn().execute(
             """SELECT tradingsymbol, instrument_type, strike, expiry, open FROM backtest_candles_1m
                WHERE underlying=? AND expiry=? AND ts=? AND instrument_type IN ('CE','PE')""",
             (*self._key, self.ds + (SESSION_OPEN_MIN + m) * 60)) if r["strike"] is not None and r["open"]]
 
     def bars(self, sym: str) -> dict:
-        return {(c.ts - self.ds) // 60 - SESSION_OPEN_MIN: c for c in self._src.candles_1m_for_symbol_day(sym, self.ds)}
+        if sym not in self._bars:
+            self._bars[sym] = {(c.ts - self.ds) // 60 - SESSION_OPEN_MIN: c for c in self._src.candles_1m_for_symbol_day(sym, self.ds)}
+        return self._bars[sym]
 
 
 def _open_legs(chain: _Chain, quotes: list, sig: Signal, plan: Plan, cfg: dict, selling: bool, diag: dict) -> Optional["Legs"]:
@@ -520,7 +569,7 @@ class Legs:
         return self.main.prem_hit(j, is_stop)
 
 
-def _book(legs: Legs, sig: Signal, plan: Plan, ex: Exit, x, eod: int, ds: int, qty: int, charge_fns, cfg) -> FibTrade:
+def _book(legs: Legs, sig: Signal, plan: Plan, ex: Exit, x, eod: int, ds: int, qty: int, charge_fns, rule: str) -> FibTrade:
     a, h = legs.main, legs.hedge
     at = a.close(ex, x, eod)
     long_ch, short_ch = charge_fns
@@ -542,7 +591,7 @@ def _book(legs: Legs, sig: Signal, plan: Plan, ex: Exit, x, eod: int, ds: int, q
         entry_ts=ds + (SESSION_OPEN_MIN + a.m) * 60, entry_price=round(a.entry, 2),
         sl=round(plan.stop, 2), tp=round(plan.target, 2) if plan.target is not None else None,
         exit_ts=ds + (SESSION_OPEN_MIN + at) * 60, exit_price=round(a.exit, 2), exit_reason=ex.reason, qty=qty,
-        condition=(f"{'Cross' if sig.kind == 'cross' else 'Rejection'} {'up' if sig.side > 0 else 'down'} | "
+        condition=(f"{rule}{'Cross' if sig.kind == 'cross' else 'Rejection'} {'up' if sig.side > 0 else 'down'} | "
                    f"Nifty {plan.px:.2f} → {ex.spot:.2f} = {pts:+.2f} pts{tag}"),
         ambiguous_fill=a.estimated or bool(h and h.estimated),
         entry_spot=round(plan.px, 2), exit_spot=round(ex.spot, 2), points=pts, hold_min=at - a.m)

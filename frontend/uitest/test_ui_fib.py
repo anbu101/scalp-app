@@ -59,7 +59,8 @@ def shot(pg, name):
 OVER = """() => [...document.querySelectorAll('[data-fib-form] *, [data-fib-points] *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1
   && !e.closest('[data-fib-points]')).map(e => e.tagName + ' ' + e.textContent.slice(0, 40))"""
 form = lambda pg: pg.locator("[data-fib-form]")                        # noqa: E731
-field = lambda pg, label: form(pg).locator(f"xpath=.//*[normalize-space(text())='{label}']/following::*[self::input or self::select][1]")   # noqa: E731
+said2 = lambda pg: pg.locator("[data-fib-sentence]").inner_text()      # noqa: E731
+field = lambda pg, label: form(pg).locator(f"xpath=.//span[normalize-space(text())='{label}']/following::*[self::input or self::select][1]")   # noqa: E731
 
 
 def open_page(b, w, h, theme):
@@ -88,7 +89,7 @@ def main():
         said = lambda: pg.locator("[data-fib-sentence]").inner_text()   # noqa: E731
         check("TC-FIB-0044", "closes past 0.618 / 0.382" in said() and "buy ATM" in said(), "the page opens on the studied rule and says it in words", said())
         shot(pg, "fib-form")
-        form(pg).get_by_role("button", name="Stop at 0.5", exact=True).click()
+        form(pg).get_by_role("button", name="3 · Stop at 0.5", exact=True).click()
         one = said()
         form(pg).get_by_role("button", name="Reset all fields").click()
         check("TC-FIB-0044", "0.5" in one and "0.382 / 0.618" in said(), "a rule button changes the stop in the words, Reset brings the first values back", (one, said()))
@@ -168,9 +169,65 @@ def main():
         check("TC-FIB-0048", pg.errors == [], "no script errors there", pg.errors)
         pg.context.close()
 
+        print("Several rules in one run")                              # FIB_RULES_20261225
+        pg = open_page(b, 1440, 1000, "dark")
+        for i, d in ((0, DAYS[0]), (1, DAYS[-1])):
+            pg.locator("input[type=date]").nth(i).fill(str(d))
+        field(pg, "Trigger candle (min)").fill("5")
+        btn = lambda name: form(pg).get_by_role("button", name=name, exact=True)   # noqa: E731
+        card = lambda q: pg.locator(f"[data-fib-rule={q}]")            # noqa: E731
+        btn("4 · Stop 0.5, wider target").click()
+        btn("+ Rule 7").click()
+        btn("+ Rule 6").click()
+        shot(pg, "fib-rules-form")
+        check("TC-FIB-0062", "Rule B: 7 · Above one, below zero" in card("B").inner_text() and "Rule C: 6 ·" in card("C").inner_text() and "3 rules in one run, each rule trades on its own" in said2(pg),
+              "rule 4 with + Rule 7 and + Rule 6: a card for each, and the words say 3 rules", said2(pg))
+        card("C").get_by_label("Change another setting of rule C").select_option(label="Multiple")
+        card("C").locator("xpath=.//span[text()='Multiple']/following::input[1]").fill("3")
+        multiple = card("C").inner_text()
+        card("C").get_by_role("button", name="Remove").click()
+        box = form(pg).get_by_placeholder("0.618, 0.764, 1")
+        box.fill("0.7, abc")
+        btn("Add one rule per value").click()
+        wrong = '"abc" is not a number' in form(pg).inner_text() and card("C").count() == 0
+        box.fill("0.618, 0.7, 0.8")
+        btn("Add one rule per value").click()
+        check("TC-FIB-0063", "3x target" in multiple and wrong and card("D").count() == 1 and "Entry level 0.7" in card("C").inner_text(),
+              "a card can change any setting and be removed; a list of levels adds one rule for each new level, a wrong one adds none", (multiple, wrong, card("C").count()))
+        n0 = len(api("/api/backtest/runs")["runs"])
+        pg.get_by_role("button", name=re.compile("Run backtest", re.I)).first.click()
+        pg.locator("[data-fib-by-rule]").wait_for(timeout=40000)
+        pg.wait_for_timeout(500)
+        runs = api("/api/backtest/runs")["runs"]
+        tr = api(f"/api/backtest/runs/{runs[0]['run_id']}")["trades"]
+        table = lambda sel: [[c.strip() for c in r.split("\t")] for r in pg.locator(sel).inner_text().splitlines()]   # noqa: E731
+        rows = {r[0][0] if r[0] != "All rules together" else "All": r for r in table("[data-fib-by-rule]") if len(r) == 7 and r[0] != "Rule" and not r[0].isupper()}
+        want = {}
+        for t in tr:
+            for k in (t["condition"][0], "All"):
+                q = want.setdefault(k, [0, 0.0, 0.0])
+                q[0], q[1], q[2] = q[0] + 1, q[1] + float(re.search(r"= ([+-][\d.]+) pts", t["condition"])[1]), q[2] + t["net_pnl"]
+        check("TC-FIB-0064", len(runs) == n0 + 1 and sorted(rows) == ["A", "All", "B", "C", "D"] and all(int(r[1]) == want[k][0] and abs(num(r[3]) - want[k][1]) <= .51 and abs(num(r[5]) - want[k][2]) <= .51 for k, r in rows.items()),
+              "one stored run; its table has a line for every rule that adds up to the stored trades", (rows, want))
+        shot(pg, "fib-rules-result")
+        pg.locator("[data-fib-by-rule]").get_by_role("button", name=re.compile("^B ·")).click()
+        years = [r for r in table("[data-fib-points]") if r[0] == "All"][0]
+        check("TC-FIB-0064", int(years[1]) == want["B"][0] and "rule B" in pg.locator("[data-fib-years-of]").inner_text(), "a click on rule B shows the years of rule B", years)
+        pg.locator("td button", has_text="▶").first.click()
+        pg.wait_for_timeout(2500)
+        chart = pg.locator("body").inner_text()
+        check("TC-FIB-0064", re.search(r"rule [A-D] · 15m opening candle · 5m closes past", chart) and re.search(rf"/ {len(tr)}\b", chart) and pg.errors == [], "the chart of a trade names its rule and counts every trade of every rule as one of its own; no script errors", (pg.errors, chart[-500:]))
+        shot(pg, "fib-rules-chart")
+        pg.reload()
+        pg.get_by_role("button", name=re.compile("^FIB V1")).click(timeout=15000)
+        check("TC-FIB-0063", card("D").count() == 1, "the rules are still there after a reload")
+        pg.context.close()
+
         print("Widths and themes")
         for w, theme in ((1440, "light"), (1100, "dark"), (390, "dark")):
             pg = open_page(b, w, 900, theme)
+            for k in ("+ Rule 4", "+ Rule 7"):                        # with two rule cards open
+                form(pg).get_by_role("button", name=k, exact=True).click()
             over = pg.evaluate(OVER)
             check("TC-FIB-0049", over == [] and pg.errors == [], f"{w} px, {theme}: no field runs off the page", (over[:5], pg.errors))
             shot(pg, f"fib-form-{w}-{theme}")

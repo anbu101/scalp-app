@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -181,8 +182,14 @@ def load_run(run_id: str) -> Optional[dict]:
         c.close()
 
 
+# ── FIB_RULES_20261225 ── FIB_V1 trades several rules in one run ("B · Cross up | ..."): two rules
+# that enter in the same minute are two trades, not two legs of one.
+_FIB_RULE = re.compile(r"([A-L]) · (?:Cross|Rejection) ")
+
+
 def group_key(t: dict) -> tuple:
-    return (int(t.get("entry_ts") or 0) // 60, str(t.get("expiry") or ""))
+    rule = _FIB_RULE.match(str(t.get("condition") or ""))
+    return (int(t.get("entry_ts") or 0) // 60, str(t.get("expiry") or ""), rule[1] if rule else "")
 
 
 def build_groups(trades: List[dict]) -> List[List[dict]]:
