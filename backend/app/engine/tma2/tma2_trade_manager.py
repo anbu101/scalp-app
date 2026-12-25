@@ -1537,6 +1537,7 @@ class TMA2TradeManager:
                             if _fired:
                                 _BT.claim_orders(_fired)
                                 seed_working = dict(seed_working, SELL=_fired[0])
+                                g["_stop_oid"] = _fired[0]     # ── TMA2_OWN_LOTS_20261225 ──
                                 write_audit_log(f"[{self._sid}][EXIT][ADOPT] GTT {gid} already "
                                                 f"triggered — its order {_fired[0]} adopted")
                             else:
@@ -1768,6 +1769,7 @@ class TMA2TradeManager:
                 if fired:
                     _BT.claim_orders(fired)
                     st["working"]["SELL"] = fired[0]
+                    g["_stop_oid"] = fired[0]                  # ── TMA2_OWN_LOTS_20261225 ──
                     write_audit_log(f"[{self._sid}][EXIT][RECHK] GTT {gid} fired — its order "
                                     f"{fired[0]} adopted")
                     return True
@@ -1795,8 +1797,82 @@ class TMA2TradeManager:
             write_audit_log(f"[{self._sid}][EXIT][RECHK_ERR] gtt={gid} {e!r}")
         return False
 
+    # ── TMA2_OWN_LOTS_20261225 BEGIN ── (DEF-302)
+    def _drop_old_stop_order(self, g: Dict, st: dict) -> None:
+        """The stop fired on an EARLIER day: the order it placed then can neither fill nor be cancelled any more, and
+        today's book does not have it. Driving it says UNRESOLVED for good (as Tomahawk, TC-ACCG-0297: let go).
+        Kept, as before, when the book cannot be read, when the stop fired today (the book can be behind), and on a
+        contract another strategy holds unless our whole short is still there (that order may have filled)."""
+        oid = st["working"].get("SELL")
+        if not oid or oid != g.get("_stop_oid"):
+            return
+        today = ist_day_start(int(self._clock()))
+        if ist_day_start(int(g["sig_ts"])) == today:
+            return                                     # entered today: so its stop fired today
+        book = _BT.read_orders(self.executor)
+        if book is None or any(str(o.get("order_id")) == str(oid) for o in book):
+            return
+        rows = _BT.read_gtts(self.executor)
+        if rows is None:
+            return
+        for r in rows:
+            res = [o.get("result") or {} for o in r.get("orders") or []]
+            if str(oid) in {str((x.get("order_result") or {}).get("order_id") or x.get("order_id")) for x in res}:
+                when = next((x["timestamp"] for x in res if x.get("timestamp")), None) or r.get("updated_at")
+                if when and str(when)[:10] == datetime.fromtimestamp(today, _BT._IST).date().isoformat():
+                    return
+        sym, want = g["sell"]["symbol"], int(g["sell"]["qty"]) - sum(q for q, _ in st["sell_fills"])
+        if self._net_qty(sym) is None:                 # shared, or the positions are unreadable
+            left = _BT.lots_left(self.executor, sym, self._sid, True)
+            if left is not None and left < want:
+                want -= self._count_closed_outside(g, st, "SELL")     # …or closed by hand today
+            if left is None or (want > 0 and left < want):
+                return
+        st["working"].pop("SELL", None)
+        write_audit_log(f"[{self._sid}][EXIT][OLD_STOP_ORDER] {sym}: order {oid} of its stop is of an earlier day and "
+                        f"no longer at the broker — let go, the buy-back goes out")
+
+    def _count_closed_outside(self, g: Dict, st: dict, leg: str) -> int:
+        """Another strategy holds this contract too (or the positions are unreadable: then nothing is proven). What
+        the user has closed of OUR lots in Kite counts as this leg's fill. → the quantity counted now."""
+        L, short = g["sell" if leg == "SELL" else "hedge"], leg == "SELL"
+        fills = st["sell_fills" if short else "hedge_fills"]
+        sym, qty = L["symbol"], int(L["qty"])
+        want = qty - sum(q for q, _ in fills)
+        # the weekend trade is LONG of the contract this trade is short of: the two hide each other in the net
+        if want <= 0 or (self.group and self.kick and sym == self.kick["symbol"] == self.group["sell"]["symbol"]):
+            return 0
+        if st.get("_slow_look") == st.get("attempts"):
+            return 0                                   # the broker's lists hang: this attempt does not wait for them again
+        t0 = self._clock()
+        try:
+            mine = st.setdefault("own_ids", [])
+            q, px, ids = _BT.closed_outside(
+                self.executor, sym, self._sid, short, want=want, entry_ts=g.get("sig_ts"),
+                entry_order_id=L.get("order_id"), own_ids=mine + [g.get("_stop_oid")])
+        except Exception as e:
+            write_audit_log(f"[{self._sid}][EXIT][OUTSIDE_ERR] {sym} {e!r}")
+            return 0
+        if not q or not px:
+            if self._clock() - t0 > 3:
+                st["_slow_look"] = st.get("attempts")
+            return 0
+        mine += ids
+        fills.append((q, px))
+        rest = want - q
+        msg = (f"Timberwolf: {q} of its {qty} {sym} were already {'bought back' if short else 'sold'} in Kite, not by "
+               f"the app, at ₹{px:.2f}. "
+               + (f"The app closes only the other {rest}. " if rest else "The app sends no order for them and books that price. ")
+               + "Another strategy still holds the same contract. Please check it in Kite.")
+        write_audit_log(f"[{self._sid}][EXIT][CLOSED_OUTSIDE] {sym}: {q} of {want} @{px} by order(s) {ids} — "
+                        f"{rest} left to close")
+        record_alert("TMA_CLOSED_IN_KITE", msg, severity="warning", strategy_id=self._sid, mode="live", symbol=sym)
+        return q
+    # ── TMA2_OWN_LOTS_20261225 END ──
+
     def _exit_sell_leg(self, g: Dict, st: dict) -> bool:
         sym, qty = g["sell"]["symbol"], int(g["sell"]["qty"])
+        self._drop_old_stop_order(g, st)               # ── TMA2_OWN_LOTS_20261225 ──
         settled = self._settle_leg_order(st, "SELL", sym, "BUY")
         if settled is None:
             return False
@@ -1816,6 +1892,12 @@ class TMA2TradeManager:
             if self._recheck_sell_gtt(g, st, qty - got):
                 return self._exit_sell_leg(g, st)
         observed = self._net_qty(sym)
+        if observed is None:                           # ── TMA2_OWN_LOTS_20261225 ── (DEF-302)
+            got += self._count_closed_outside(g, st, "SELL")
+            if got >= qty:
+                st["sell_done"] = True
+                st["sell_px"] = self._vwap(st["sell_fills"])
+                return True
         # ── FLAT_NEEDS_PROOF_20261115 ── flat with no fill of ours: prove it
         if (observed is not None and observed >= 0 and not st["sell_fills"]
                 and not self._flat_proven(g, sym, True)):
@@ -1897,6 +1979,12 @@ class TMA2TradeManager:
                               or self._hedge_exit_price(g, st["exit_ts"]))
             return True
         observed = self._net_qty(sym)
+        if observed is None:                           # ── TMA2_OWN_LOTS_20261225 ── (DEF-302)
+            got += self._count_closed_outside(g, st, "HEDGE")
+            if qty > 0 and got >= qty:
+                st["hedge_done"] = True
+                st["hedge_px"] = self._vwap(st["hedge_fills"])
+                return True
         if (qty > 0 and observed is not None and observed <= 0 and not st["hedge_fills"]
                 and not self._flat_proven(g, sym, False)):     # ── FLAT_NEEDS_PROOF_20261115 ──
             st["last_error"] = _BT.FLAT_UNPROVEN_WHY
@@ -2500,6 +2588,7 @@ class TMA2TradeManager:
         # second, re-peg, cancel + confirm, sent once across a restart)
         leg = {"group_id": k["group_id"], "mode": "LIVE", "sig_ts": int(k["entry_ts"]) - 60,
                "hedge": {"symbol": sym, "qty": int(k["qty"]), "entry": float(k["entry"]),
+                         "order_id": k.get("order_id"),   # ── TMA2_OWN_LOTS_20261225 ──
                          "last_close": model},
                "_chain_ref": chain}
         if not self._exit_hedge_leg(leg, st):

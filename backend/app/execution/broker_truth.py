@@ -466,6 +466,23 @@ class LiveLedger:
         h = self.holders(symbol, me)
         return None if h is None else sum(h.values())
 
+    def settled(self, symbol: str, me: str) -> Optional[Dict[str, int]]:
+        """── TMA2_OWN_LOTS_20261225 ── (DEF-302) holders(), but None also when
+        another strategy is choosing or entering this contract, or when the
+        open rows of one could not be read: then the broker's net cannot be
+        split into theirs and ours."""
+        sym, me = str(symbol), str(me)
+        with self._lock:
+            now = self._clock()
+            for sid in set(self._reserved) | set(self._claims):
+                if sid != me and _same_account(me, sid) and (
+                        sym in (self._reserved.get(sid) or {})      # 0 lots = noted only: on its way too
+                        or (self._claims.get(sid) or {}).get(sym, (0, 0.0))[1] > now):
+                    return None
+            if _db_unknown(me, set(self._providers)):
+                return None
+            return self.holders(sym, me)
+
     def shared(self, symbol: str, me: str) -> bool:
         """True when another strategy holds (or is entering) `symbol`, or when
         that cannot be ruled out."""
@@ -1578,3 +1595,140 @@ def expected_net(symbol: str, me: str, own_qty: int) -> Optional[int]:
     every other strategy's. None = another strategy's holding is unknown."""
     o = LEDGER.others(symbol, me)
     return None if o is None else int(own_qty) + int(o)
+
+
+# ── TMA2_OWN_LOTS_20261225 BEGIN ── (DEF-302) a contract two strategies hold: whose lots are gone?
+# own_net_qty() says None there, and the exit sent its whole quantity: after a close by hand in Kite that
+# opened a new position. The strategy's own lots count as closed only on positive proof; anything that cannot
+# be told apart is "not proven", and the exit then goes as before.
+def read_orders(executor) -> Optional[List[dict]]:
+    """Today's order book; None = it could not be read. The executor answers [] for both "no order yet today"
+    and "session not ready": an empty answer counts only when the positions can be read, and is asked again."""
+    try:
+        book = executor.get_orders()
+        if not book:
+            if book is None or read_positions(executor) is None:
+                return None
+            book = executor.get_orders()
+        return None if book is None else list(book)
+    except Exception:
+        return None
+
+
+def _nrml(row: dict) -> bool:
+    return str(row.get("product") or "NRML").upper() == "NRML"
+
+
+def _app_tag(row: dict) -> bool:
+    """Every order of the app carries such a tag (instance_guard), and the broker's list shows it with the fill: also
+    while the answer to the order call is on its way or lost, and when another Scalp Terminal has sent it."""
+    tag = str(row.get("tag") or "")
+    return tag.startswith("ST") and tag.isalnum() and len(tag) >= 15
+
+
+def _net_beside(executor, symbol: str, me: str):
+    """(net position, {other strategy: its lots}) of a contract; None = they cannot be told, or an intraday (MIS)
+    position is there: the broker keeps that apart from ours, and it neither holds nor closes our lots."""
+    held = LEDGER.settled(symbol, me)
+    try:
+        rows = executor.get_open_positions_or_none() if held is not None else None
+        if rows is None:
+            return None
+        rows = [p for p in rows if str(p.get("tradingsymbol") or "") == str(symbol) and int(p.get("quantity") or 0)]
+        return (sum(int(p["quantity"]) for p in rows), held) if all(map(_nrml, rows)) else None
+    except Exception:
+        return None
+
+
+def lots_left(executor, symbol: str, me: str, short: bool) -> Optional[int]:
+    """How much of `symbol` is left at the broker for `me` once the lots of the other strategies are taken off
+    (less than 0: more is gone than ours). None = it cannot be told."""
+    seen = _net_beside(executor, symbol, me)
+    if seen is None or LEDGER.settled(symbol, me) != seen[1]:
+        return None
+    left = seen[0] - sum(seen[1].values())
+    return -left if short else left
+
+
+def closed_outside(executor, symbol: str, me: str, short: bool, *, want: int, entry_ts,
+                   entry_order_id=None, own_ids=()):
+    """(quantity, vwap, order ids) of the `want` lots of `me` on a SHARED contract that were closed outside the app;
+    (0, None, []) = not proven. All of this must hold:
+      * the net position is what the other strategies hold plus what is left of ours (or it is 0 with every holder
+        on our side: then nobody has anything left there);
+      * COMPLETE closing orders at or after our entry, for at least the quantity that is gone, which neither the app
+        nor any stop order (GTT) placed. A stop that has fired is its owner's: its strategy books it itself. What
+        this strategy has counted before (own_ids) is not counted again; after a restart own_ids is empty, and the
+        day file still says which orders by hand were ours;
+        (Our entry: the broker's time of `entry_order_id` when today's book has it, else `entry_ts`.)
+      * no strategy that still lists the contract has a closing order of the app or a fired stop there since our
+        entry: its lots would be the missing ones, in its book until that exit is finished.
+    What is used is claimed for `me`, so that it serves one leg of one strategy (an order for more than that stays free). The reads
+    go positions, stops, orders: what the positions show is in the lists read after them. Never raises."""
+    no = (0, None, [])
+    try:
+        want, sym, sign = int(want), str(symbol), -1 if short else 1
+        net, held = _net_beside(executor, sym, me) or (0, None)
+        if want <= 0 or not held or not entry_ts:
+            return no                                 # cannot be told, or nobody else there: own_net_qty() answers
+        left = sign * (net - sum(held.values()))
+        all_gone = net == 0 and all(sign * q > 0 for q in held.values())
+        gone = want if all_gone else want - left
+        if gone <= 0 or (left < 0 and not all_gone):
+            return no
+        gtts = read_gtts(executor)
+        book = read_orders(executor) if gtts is not None else None
+        if not book or LEDGER.settled(sym, me) != held:
+            return no
+
+        from app.execution import fill_pick as _fp
+        from app.execution import order_notes as _on
+        fired = set()
+        for g in gtts:
+            res = [o.get("result") or {} for o in g.get("orders") or []]
+            ids = [(r.get("order_result") or {}).get("order_id") or r.get("order_id") for r in res]
+            fired |= {str(i) for i in ids if i}
+            if (not any(ids) and str(g.get("status") or "").lower() == "triggered"
+                    and str((g.get("condition") or {}).get("tradingsymbol") or sym) == sym
+                    and not any(str((r.get("order_result") or {}).get("status") or "").lower() == "failed" for r in res)):
+                return no                             # it has fired and does not say yet which order is its own
+        listed = {str(g.get("id")) for g in gtts}
+        if not all_gone and any(s["id"] not in listed for sid in held for s in _on.stops(sid, sym)):
+            return no                                 # another strategy's stop is not in the list: fired or deleted?
+
+        entry = next((o for o in book if entry_order_id and str(o.get("order_id")) == str(entry_order_id)), {})
+        since = int(_fp.order_ts(entry) or entry_ts)
+        ours, owners, own = app_order_ids(), order_owners(), {str(i) for i in own_ids}
+        hand, have = [], 0
+        for o in book:
+            oid, st = str(o.get("order_id") or ""), str(o.get("status") or "").upper()
+            if (str(o.get("tradingsymbol") or "") != sym or oid in own
+                    or str(o.get("transaction_type") or "").upper() != ("BUY" if short else "SELL")):
+                continue
+            q = int(o.get("filled_quantity") or (o.get("quantity") if st == "COMPLETE" else 0) or 0)
+            t = _fp.order_ts(o)
+            who, opens = owners.get(oid) or (None, False)
+            if _app_tag(o) or oid in fired or (oid in ours and (who != me or opens)):
+                if (who == me or (t is not None and t < since)
+                        or (st in ("REJECTED", "CANCELLED", "LAPSED") and not q)):
+                    continue
+                if opens or not (all_gone or (who and who not in held)):
+                    return no
+            elif st == "COMPLETE" and q > 0 and t is not None and t >= since and _nrml(o):
+                hand.append(o)
+                have += q
+        if have < gone:
+            return no
+        px, ids = _fp.pick_exit_fill(hand, symbol=sym, exit_side="BUY" if short else "SELL", want_qty=gone)
+        if not px:
+            return no
+        # An order for more than ours (Kite's own Exit closes the net position of all strategies) stays free: it is the
+        # proof for the others too, and after a restart it is found again as the user's order that it is.
+        if sum(int(o.get("filled_quantity") or o.get("quantity") or 0) for o in hand if str(o.get("order_id")) in ids) <= gone:
+            claim_orders(ids)
+            for i in ids:
+                note_order_owner(i, me, False)
+        return gone, px, ids
+    except Exception:
+        return no
+# ── TMA2_OWN_LOTS_20261225 END ──
