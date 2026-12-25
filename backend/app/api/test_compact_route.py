@@ -1,5 +1,5 @@
 # backend/app/api/test_compact_route.py
-# ── COMPACT_CANDLES_20261225 ── TC-CMP-0017…0021
+# ── COMPACT_CANDLES_20261225 ── TC-CMP-0017…0021, 0028
 # The routes behind "Make history smaller" on Backtest → Backfill: the list of files,
 # what a start refuses, a real conversion of a small file, the stop, giving room back.
 # Hermetic: HOME is a temp folder; no network.
@@ -89,6 +89,7 @@ check("TC-CMP-0017", names == ["backtest.db", "corpus/RELIANCE.db"] and f0["form
       and f0["free_gb"] > 0 and not st["running"] and st["blocked_by"] is None,
       "the status lists the main history and each stock file with format, candles, size after and room needed; a file without candles is left out", st)
 
+cov0 = R.coverage("NIFTY")                                  # ── COMPACT_EDGES_20261225 ──
 print("What a start refuses")
 check("TC-CMP-0018", refused(R.compact_start, R.CompactRequest(file="../../etc/passwd"))[0] == 400 and refused(R.compact_start, R.CompactRequest(file="corpus/NOPE.db"))[0] == 400,
       "a file that is not one of the listed history files is refused")
@@ -117,6 +118,9 @@ check("TC-CMP-0019", rows(MAIN) == before and R.compact_status()["files"][0]["fo
       "after the run the main history is in the smaller format with every candle identical; the other file is untouched")
 d = refused(R.compact_start, R.CompactRequest(file="backtest.db"))
 check("TC-CMP-0019", d[0] == 400 and "already" in d[1], "a file that is already smaller is refused", d)
+cov1 = R.coverage("NIFTY")
+check("TC-CMP-0028", cov0 == cov1 and cov0.get("available") is True and cov0["candles"] == 3000 and cov0["date_from"] <= cov0["date_to"] and "error" not in cov0,
+      "the date range the Backtest page offers (first day, last day, candles, full-chain date) is the same before and after the conversion", (cov0, cov1))
 inv = R._scan_corpus_db(MAIN)
 check("TC-CMP-0019", len(inv) == 1 and inv[0]["rows"] == 3000 and inv[0]["kind"] == "OPTIONS" and inv[0]["date_from"] == R._scan_corpus_db(STOCK)[0]["date_from"] and inv[0]["underlying"] == "NIFTY",
       "the data list of the page reads a smaller file as it reads a usual one", inv)

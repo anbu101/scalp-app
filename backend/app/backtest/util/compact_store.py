@@ -507,6 +507,70 @@ def shrink(db_path: str) -> Dict:
     return {"shrunk_only": True, "before_gb": round(before, 2), "after_gb": round(os.path.getsize(db_path) / 1e9, 2)}
 
 
+# ── COMPACT_EDGES_20261225 ── first / last / how many ──────────────────────
+# SQLite answers MIN(ts) or MAX(ts) from one index step on a table, but not through the
+# compact view (it would read every candle: 36 s on the main history). These ask the
+# groups and the candles' own indexes instead; on the usual format they run the plain
+# statement the callers ran before.
+
+def _edge_where(underlying, instrument_type, expiry, g=""):
+    w, a = [], []
+    for col, val in (("underlying", underlying), ("instrument_type", instrument_type), ("expiry", expiry)):
+        if val is not None:
+            w.append(f"{g}{col}=?"); a.append(val)
+    return w, a
+
+
+def edge_ts(conn, fn: str, underlying=None, instrument_type=None, expiry=None, min_token=None):
+    """MIN or MAX ts of the candles of an underlying / type / expiry (any may be left out),
+    optionally only contracts whose token is min_token or higher. None when there are none."""
+    fn = "MAX" if str(fn).upper() == "MAX" else "MIN"
+    if not is_compact(conn):
+        w, a = _edge_where(underlying, instrument_type, expiry)
+        if min_token is not None:
+            w.append("instrument_token>=?"); a.append(int(min_token))
+        return conn.execute(f"SELECT {fn}(ts) FROM {NAME}" + (" WHERE " + " AND ".join(w) if w else ""), a).fetchone()[0]
+    w, a = _edge_where(underlying, instrument_type, expiry, "g.")
+    if min_token is None:
+        sql = (f"SELECT {fn}((SELECT {fn}(c.ts) FROM {CANDLES} c WHERE c.grp_id = g.grp_id)) FROM {GROUPS} g"
+               + (" WHERE " + " AND ".join(w) if w else ""))
+    else:
+        w.append("k.instrument_token>=?"); a.append(int(min_token))
+        sql = (f"SELECT {fn}((SELECT {fn}(c.ts) FROM {CANDLES} c WHERE c.contract_id = k.contract_id)) "
+               f"FROM {CONTRACTS} k JOIN {GROUPS} g ON g.grp_id = k.grp_id WHERE " + " AND ".join(w))
+    return conn.execute(sql, a).fetchone()[0]
+
+
+def expiries(conn, underlying: str) -> list:
+    """The expiry dates an underlying has candles for, in order ('' — spot — left out)."""
+    if not is_compact(conn):
+        return [r[0] for r in conn.execute(f"SELECT DISTINCT expiry FROM {NAME} WHERE underlying=? "
+                                           "AND expiry<>'' ORDER BY expiry", (underlying,))]
+    return [r[0] for r in conn.execute(
+        f"SELECT DISTINCT g.expiry FROM {GROUPS} g WHERE g.underlying=? AND g.expiry<>'' AND EXISTS "
+        f"(SELECT 1 FROM {CANDLES} c WHERE c.grp_id = g.grp_id) ORDER BY g.expiry", (underlying,))]
+
+
+def max_expiry(conn, underlying: str, below=None):
+    """The latest expiry with candles (before `below` when given), or None."""
+    if not is_compact(conn):
+        if below is None:
+            return conn.execute(f"SELECT MAX(expiry) FROM {NAME} WHERE underlying=? AND expiry>''", (underlying,)).fetchone()[0]
+        return conn.execute(f"SELECT MAX(expiry) FROM {NAME} WHERE underlying=? AND expiry>'' AND expiry<?",
+                            (underlying, below)).fetchone()[0]
+    xs = [e for e in expiries(conn, underlying) if below is None or e < below]
+    return xs[-1] if xs else None
+
+
+def span(conn, underlying: str) -> tuple:
+    """(first ts, last ts, candles) of an underlying."""
+    if not is_compact(conn):
+        return tuple(conn.execute(f"SELECT MIN(ts), MAX(ts), COUNT(*) FROM {NAME} WHERE underlying = ?", (underlying,)).fetchone())
+    n = conn.execute(f"SELECT COUNT(*) FROM {GROUPS} g JOIN {CANDLES} c ON c.grp_id = g.grp_id WHERE g.underlying = ?",
+                     (underlying,)).fetchone()[0]
+    return (edge_ts(conn, "MIN", underlying), edge_ts(conn, "MAX", underlying), n)
+
+
 # ───────────────────────── whole-history reads ─────────────────────────
 # Through the view these would look up every candle's contract name, which they do not need.
 

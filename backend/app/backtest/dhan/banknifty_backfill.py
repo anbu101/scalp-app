@@ -479,16 +479,13 @@ def expiry_label_check(db_path: str) -> Dict:
     try:
         top = conn.execute("SELECT MAX(ts) FROM backtest_candles_1m WHERE underlying=? "
                            "AND instrument_type='SPOT'", (UNDERLYING,)).fetchone()[0]
-        exps = [r[0] for r in conn.execute(
-            "SELECT DISTINCT expiry FROM backtest_candles_1m WHERE underlying=? "
-            "AND expiry<>'' ORDER BY expiry", (UNDERLYING,))]
+        exps = _cs.expiries(conn, UNDERLYING)                # ── COMPACT_EDGES_20261225 ──
         last_day = _ist_day(top) if top else None
         checked, suspect = 0, []
         for exp in exps:
             if last_day is None or date.fromisoformat(exp) >= last_day:
                 continue                              # still trading, or no spot to judge by
-            t1 = conn.execute("SELECT MAX(ts) FROM backtest_candles_1m WHERE underlying=? "
-                              "AND expiry=?", (UNDERLYING, exp)).fetchone()[0]
+            t1 = _cs.edge_ts(conn, "MAX", UNDERLYING, expiry=exp)
             if t1 is None:
                 continue
             checked += 1

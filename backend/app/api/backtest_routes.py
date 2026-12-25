@@ -1691,16 +1691,11 @@ def _full_chain_to(c, db, underlying: str):
             return _FULL_CHAIN_CACHE[key]
         out, hi = None, None
         for _ in range(60):
-            if hi is None:
-                e = c.execute("SELECT MAX(expiry) FROM backtest_candles_1m WHERE underlying=? AND expiry>''",
-                              (underlying,)).fetchone()[0]
-            else:
-                e = c.execute("SELECT MAX(expiry) FROM backtest_candles_1m WHERE underlying=? AND expiry>'' "
-                              "AND expiry<?", (underlying, hi)).fetchone()[0]
+            from app.backtest.util import compact_store as _cs
+            e = _cs.max_expiry(c, underlying, hi)             # ── COMPACT_EDGES_20261225 ──
             if not e:
                 break
-            t = c.execute("SELECT MAX(ts) FROM backtest_candles_1m WHERE underlying=? AND expiry=? "
-                          "AND instrument_token>=?", (underlying, e, 9_000_000_000)).fetchone()[0]
+            t = _cs.edge_ts(c, "MAX", underlying, expiry=e, min_token=9_000_000_000)
             if t:
                 out = int(t)
                 break
@@ -1723,10 +1718,8 @@ def coverage(underlying: str = "NIFTY"):
         return {"available": False}
     try:
         c = sqlite3.connect(str(db))
-        row = c.execute(
-            "SELECT MIN(ts), MAX(ts), COUNT(*) FROM backtest_candles_1m WHERE underlying = ?",
-            (underlying,),
-        ).fetchone()
+        from app.backtest.util import compact_store as _cs
+        row = _cs.span(c, underlying)                         # ── COMPACT_EDGES_20261225 ──
         fc = _full_chain_to(c, db, underlying)   # ── DATA_RECORDER_20261029 ──
         c.close()
         if not row or row[0] is None:

@@ -111,9 +111,9 @@ def _partial_days(conns, d_to=None) -> list:
     # as if whole; it is partial too.
     # ── RECORDED_PACK_FAST_20261212 ── one indexed probe per calendar day instead of a DISTINCT scan
     for p in conns:
-        _last = max([r[0] for r in (p.execute("SELECT MAX(ts) FROM backtest_candles_1m WHERE underlying='NIFTY' "
-                                              "AND instrument_type=?", (k,)).fetchone() for k in ("CE", "PE"))
-                     if r[0] is not None] or [0])
+        # ── COMPACT_EDGES_20261225 ── one index step in either format (36 s each through the compact view)
+        from app.backtest.util import compact_store as _cs
+        _last = max([t for t in (_cs.edge_ts(p, "MAX", "NIFTY", k) for k in ("CE", "PE")) if t is not None] or [0])
         if d_to is not None:
             _last = min(_last, _ist_day_start(_date.fromisoformat(str(d_to)[:10]).isoformat()))
         _x = _RD.CUTOVER

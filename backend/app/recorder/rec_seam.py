@@ -106,8 +106,8 @@ def chain_shape(main) -> dict:
     out = {}
     c = sqlite3.connect(f"file:{main}?mode=ro", uri=True, timeout=60)
     try:
-        last = c.execute("SELECT MAX(ts) FROM backtest_candles_1m WHERE underlying='NIFTY' AND instrument_type='CE' "
-                         "AND instrument_token >= ?", (RD.DHAN_TOKEN_FLOOR,)).fetchone()[0]
+        from app.backtest.util import compact_store as _cs      # ── COMPACT_EDGES_20261225 ──
+        last = _cs.edge_ts(c, "MAX", "NIFTY", "CE", min_token=RD.DHAN_TOKEN_FLOOR)
         if last:
             out["dhan"] = shape(c, "instrument_token >= ? AND ts >= ?", (RD.DHAN_TOKEN_FLOOR, int(last) - 30 * 86400))
     finally:

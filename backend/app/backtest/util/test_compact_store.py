@@ -1,5 +1,5 @@
 # backend/app/backtest/util/test_compact_store.py
-# ── COMPACT_CANDLES_20261225 ── TC-CMP-0001…0016
+# ── COMPACT_CANDLES_20261225 ── TC-CMP-0001…0016, 0027
 # The smaller way to keep 1-minute candles. A history is built in the usual format, a twin
 # of it is converted, and then everything the app does to candles (reads, every kind of
 # write, the repair tools) is done to both and compared candle for candle.
@@ -312,6 +312,38 @@ check("TC-CMP-0010", CS.inventory_rows(ca) == CS.inventory_rows(cb) and [r[1] fo
       "the data list (candles, days, first and last minute) is the same from both formats", CS.inventory_rows(cb))
 check("TC-CMP-0010", CS.max_rowid(ca) == CS.max_rowid(cb) == N and CS.count(ca) == CS.count(cb) == N and CS.has_candles(cb) and CS.is_compact(cb)
       and not CS.is_compact(ca) and not CS.has_candles(sqlite3.connect(":memory:")), "the highest row number, the count and the format are told for either format")
+# ── COMPACT_EDGES_20261225 ── first / last / how many, without reading every candle
+def brute(c, fn, w="1", a=()):
+    return c.execute(f"SELECT {fn}(ts) FROM backtest_candles_1m WHERE {w}", a).fetchone()[0]
+toks = sorted(r[0] for r in ca.execute("SELECT DISTINCT instrument_token FROM backtest_candles_1m WHERE instrument_type='CE'"))
+mid = toks[len(toks) // 2]
+exps_ = [r[0] for r in ca.execute("SELECT DISTINCT expiry FROM backtest_candles_1m WHERE underlying='NIFTY' AND expiry<>'' ORDER BY 1")]
+asks = [(fn, kw, w, a) for fn in ("MIN", "MAX") for kw, w, a in (
+    ({}, "1", ()), ({"underlying": "NIFTY"}, "underlying=?", ("NIFTY",)),
+    ({"underlying": "NIFTY", "instrument_type": "CE"}, "underlying=? AND instrument_type=?", ("NIFTY", "CE")),
+    ({"underlying": "NIFTY", "instrument_type": "SPOT"}, "underlying=? AND instrument_type=?", ("NIFTY", "SPOT")),
+    ({"underlying": "NIFTY", "expiry": exps_[0]}, "underlying=? AND expiry=?", ("NIFTY", exps_[0])),
+    ({"underlying": "NIFTY", "instrument_type": "CE", "min_token": mid}, "underlying=? AND instrument_type=? AND instrument_token>=?", ("NIFTY", "CE", mid)),
+    ({"underlying": "NIFTY", "expiry": exps_[-1], "min_token": mid}, "underlying=? AND expiry=? AND instrument_token>=?", ("NIFTY", exps_[-1], mid)),
+    ({"underlying": "NOPE"}, "underlying=?", ("NOPE",)),
+    ({"underlying": "NIFTY", "instrument_type": "CE", "min_token": 10 ** 15}, "instrument_token>=?", (10 ** 15,)))]
+wrong = [(fn, kw) for fn, kw, w, a in asks if not (CS.edge_ts(ca, fn, **kw) == CS.edge_ts(cb, fn, **kw) == brute(ca, fn, w, a))]
+check("TC-CMP-0027", not wrong and len(asks) == 18 and CS.edge_ts(cb, "MAX", "NOPE") is None,
+      "the first and last minute of an underlying, a type, an expiry or a token range are the same from both formats, and nothing when there is none", wrong)
+check("TC-CMP-0027", CS.expiries(ca, "NIFTY") == CS.expiries(cb, "NIFTY") == exps_ and len(exps_) >= 1 and CS.expiries(cb, "NOPE") == []
+      and CS.max_expiry(ca, "NIFTY") == CS.max_expiry(cb, "NIFTY") == exps_[-1]
+      and CS.max_expiry(ca, "NIFTY", exps_[0]) == CS.max_expiry(cb, "NIFTY", exps_[0]) is None
+      and CS.max_expiry(ca, "NIFTY", "9999") == CS.max_expiry(cb, "NIFTY", "9999") == exps_[-1],
+      "the expiry dates, and the latest one before a date, are the same from both formats", (CS.expiries(cb, "NIFTY"), exps_))
+check("TC-CMP-0027", CS.span(ca, "NIFTY") == CS.span(cb, "NIFTY") == (brute(ca, "MIN"), brute(ca, "MAX"), N) and CS.span(cb, "NOPE") == CS.span(ca, "NOPE") == (None, None, 0),
+      "first minute, last minute and candle count of an underlying are the same from both formats", (CS.span(ca, "NIFTY"), CS.span(cb, "NIFTY")))
+seen_sql = []
+cb.set_trace_callback(seen_sql.append)
+CS.edge_ts(cb, "MAX", "NIFTY", "CE"); CS.edge_ts(cb, "MAX", "NIFTY", "CE", min_token=mid); CS.expiries(cb, "NIFTY")
+cb.set_trace_callback(None)
+plans = [" | ".join(r[3] for r in cb.execute("EXPLAIN QUERY PLAN " + q)) for q in seen_sql if q.lstrip().upper().startswith("SELECT") and "bt_c1m" in q]
+check("TC-CMP-0027", len(plans) == 3 and not any("SCAN c" in x for x in plans) and all("SEARCH c USING" in x for x in plans),
+      "on the smaller format each of these is answered by index steps, never by reading every candle", plans)
 ca.close()
 cb.close()
 
