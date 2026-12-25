@@ -16,6 +16,18 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "backend"))
 TMP = tempfile.mkdtemp(prefix="uitest_home_")
 os.environ["HOME"] = TMP
+# ── DISK_UITEST_20261225 ── (DEF-269) the throw-away HOME goes when the server ends — normal exit
+# or SIGTERM — so a UI test run leaves nothing in the temp folder (134 of them, 1.5 GB, on 25 Dec).
+# SCALP_KEEP_TMP=1 keeps it for a look.
+if os.environ.get("SCALP_KEEP_TMP") != "1":
+    import atexit
+    import shutil
+    import signal
+    atexit.register(shutil.rmtree, TMP, ignore_errors=True)
+    try:
+        signal.signal(signal.SIGTERM, lambda *_a: sys.exit(0))
+    except ValueError:                      # imported off the main thread: atexit alone
+        pass
 os.environ.setdefault("SCALP_TEST_MODE", "1")
 
 from fastapi import FastAPI, Request                                  # noqa: E402

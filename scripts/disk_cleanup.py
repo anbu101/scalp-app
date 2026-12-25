@@ -35,7 +35,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCAN_DIRS = ("backend/app", "scripts")
+SCAN_DIRS = ("backend/app", "scripts", "frontend")   # DISK_UITEST_20261225: frontend/uitest/ui_server.py names "uitest_home_"
 SKIP_DIRS = {".git", "node_modules", "venv", ".venv", "__pycache__", "build", "dist", "target", ".claude"}
 # prefixes no source line spells out (the guard's own, pytest's, the parity pack's f-string)
 FIXED_PREFIXES = ("scalp-test-home-", "scalp-suite-home-", "run_suites_home_", "parity_", "pytest-of-")

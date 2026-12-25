@@ -187,6 +187,44 @@ check("TC-DISK-0008", "main() sweeps before making the suites' HOME",
       src.index("sweep_stale_temp(quiet)") < src.index('tempfile.mkdtemp(prefix="run_suites_home_")'))
 check("TC-DISK-0008", "run_suites imports no repo module for it (stdlib only)", "import disk_cleanup" not in src)
 
+print("TC-DISK-0009 — UI-test temp folders: prefix known to the sweep, and the UI server cleans up after itself")
+touch(repo / "frontend" / "uitest" / "srv.py", text='import tempfile\nT = tempfile.mkdtemp(prefix="uitest_home_")\n')
+touch(repo / "frontend" / "node_modules" / "m" / "x.py", text='tempfile.mkdtemp(prefix="nm_only_")\n')
+pf9 = dc.repo_prefixes(str(repo))
+check("TC-DISK-0009", "the prefix in frontend/uitest is read", "uitest_home_" in pf9, pf9)
+check("TC-DISK-0009", "frontend/node_modules is not read", "nm_only_" not in pf9, pf9)
+tmp9 = ROOT / "tmp9"
+stale_ui = touch(tmp9 / "uitest_home_ab12cd34" / "app.db", 30)
+fresh_ui = touch(tmp9 / "uitest_home_ef56gh78" / "app.db", 1)
+got9 = {os.path.basename(p) for p, _ in dc.temp_leftovers(str(tmp9), pf9, age_hours=24)}
+check("TC-DISK-0009", "a stale uitest_home_ folder is listed, a fresh one kept",
+      got9 == {"uitest_home_ab12cd34"}, got9)
+import signal as _sg
+import subprocess as _sp
+ui_dir = Path(rs.ROOT) / "frontend"
+env9 = dict(os.environ, TMPDIR=str(tmp9), PYTHONPATH=str(Path(rs.ROOT) / "backend"), HOME=str(ROOT / "h9"))
+(ROOT / "h9").mkdir(exist_ok=True)
+code = ("import sys; sys.path.insert(0, 'uitest'); import ui_server as U; print('TMP=' + U.TMP, flush=True); "
+        "import time; time.sleep(float(sys.argv[1]))")
+py = rs.python_for_backend()
+r = _sp.run([py, "-c", code, "0"], cwd=str(ui_dir), env=env9, capture_output=True, text=True, timeout=120)
+tmp_a = next((ln[4:] for ln in r.stdout.splitlines() if ln.startswith("TMP=")), "")
+if not tmp_a:
+    print("  skip TC-DISK-0009 ui_server not importable here:", r.stderr.strip()[-200:])
+else:
+    check("TC-DISK-0009", "normal exit removes the server's HOME", not os.path.exists(tmp_a), tmp_a)
+    p = _sp.Popen([py, "-c", code, "60"], cwd=str(ui_dir), env=env9, stdout=_sp.PIPE, text=True)
+    line = p.stdout.readline().strip()
+    tmp_b = line[4:] if line.startswith("TMP=") else ""
+    check("TC-DISK-0009", "the HOME exists while the server runs", bool(tmp_b) and os.path.isdir(tmp_b), line)
+    p.send_signal(_sg.SIGTERM)
+    p.wait(timeout=30)
+    check("TC-DISK-0009", "SIGTERM removes the server's HOME", not os.path.exists(tmp_b), tmp_b)
+    env9["SCALP_KEEP_TMP"] = "1"
+    r = _sp.run([py, "-c", code, "0"], cwd=str(ui_dir), env=env9, capture_output=True, text=True, timeout=120)
+    tmp_c = next((ln[4:] for ln in r.stdout.splitlines() if ln.startswith("TMP=")), "")
+    check("TC-DISK-0009", "SCALP_KEEP_TMP=1 keeps it", bool(tmp_c) and os.path.isdir(tmp_c), tmp_c)
+
 shutil.rmtree(ROOT, ignore_errors=True)
 print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")
 if FAILS:
