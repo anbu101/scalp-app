@@ -104,6 +104,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Tuple
+from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 IST = timezone(timedelta(hours=5, minutes=30))
 LOT_SIZE = 65            # NIFTY
@@ -506,16 +507,7 @@ def _run_ha_backtest_impl(
 
     # Sim days that have NIFTY option data in range.
     lo_all, hi_all = _day_bounds(date_from)[0], _day_bounds(date_to)[1]
-    rows = cur.execute(
-        """
-        SELECT DISTINCT date(ts,'unixepoch','+5 hours','+30 minutes') AS d
-        FROM backtest_candles_1m
-        WHERE underlying = ? AND instrument_type IN ('CE','PE')
-          AND ts >= ? AND ts < ?
-        ORDER BY d
-        """,
-        (underlying, lo_all, hi_all),
-    ).fetchall()
+    rows = _cs.option_day_rows(cur, underlying, lo_all, hi_all)   # ── COMPACT_CANDLES_20261225 ── the same days, in either format
     sim_days = [date.fromisoformat(r["d"]) for r in rows]
     if not sim_days:
         conn.close()

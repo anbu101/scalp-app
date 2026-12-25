@@ -18,6 +18,7 @@ sys.path.insert(0, str(HERE.parent.parent.parent))     # backend/
 from app.backtest.dhan import banknifty_backfill as B  # noqa: E402
 from app.backtest.dhan.dhan_client import DhanDataError, RollingSeries  # noqa: E402
 from app.backtest.util import banknifty_expiry as X    # noqa: E402
+from app.backtest.util import compact_store as CS     # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
 TMP = tempfile.mkdtemp(prefix="bnf_backfill_test_")
@@ -92,8 +93,8 @@ def q(path, sql, args=()):
 
 def spot_days(path, days):
     c = B._open(path)
-    c.executemany(B._UPSERT, [(B.SPOT_TOKEN, ts_of(d, 15, 29), "BANKNIFTY", B.SPOT_SYMBOL, "SPOT", 0, "",
-                               50010.0, 50010.0, 50010.0, 50010.0, 0, 0) for d in days])
+    CS.upsert(c, B._UPSERT, [(B.SPOT_TOKEN, ts_of(d, 15, 29), "BANKNIFTY", B.SPOT_SYMBOL, "SPOT", 0, "",
+                             50010.0, 50010.0, 50010.0, 50010.0, 0, 0) for d in days], on_conflict="replace")
     c.commit()
     c.close()
 
@@ -149,6 +150,7 @@ n = q(p, "SELECT COUNT(*), COUNT(DISTINCT tradingsymbol), MIN(strike), MAX(strik
 check("TC-BNF-0010", n[0] == 5 * 3 * 5 * 2 * 2 and (n[2], n[3]) == (49800.0, 50200.0) and r1["rows_upserted"] == n[0] and r1["days_covered"] == 5,
       "every candle of every strike is stored once, with Dhan's strike", (n, r1["rows_upserted"]))
 row = q(p, "SELECT underlying, open, high, low, close, volume, oi, instrument_token FROM backtest_candles_1m WHERE tradingsymbol='BANKNIFTY24JUN50100CE' AND ts=?", (ts_of(D(2024, 6, 10), 9, 16),))
+check("TC-BNF-0010", CS.is_compact(sqlite3.connect(p)), "a new BankNifty file is created in the smaller format")
 check("TC-BNF-0010", row and row[0][:7] == ("BANKNIFTY", 201.0, 202.0, 200.0, 201.0, 10, 5) and row[0][7] >= 9_000_000_000,
       "a stored candle keeps open, high, low, close, volume and open interest", row)
 
@@ -232,9 +234,9 @@ p6 = db("j")
 c = B._open(p6)
 def put(exp, day, hh, mm, strike, typ, close):
     s = sym(D.fromisoformat(exp), strike, typ, True)
-    c.execute(B._UPSERT, (B._surrogate_token(s), ts_of(day, hh, mm), "BANKNIFTY", s, typ, float(strike), exp, close, close, close, close, 0, 0))
+    CS.upsert(c, B._UPSERT, [(B._surrogate_token(s), ts_of(day, hh, mm), "BANKNIFTY", s, typ, float(strike), exp, close, close, close, close, 0, 0)], on_conflict="replace")
 for d in weekdays(D(2025, 9, 1), D(2025, 11, 28)):
-    c.execute(B._UPSERT, (B.SPOT_TOKEN, ts_of(d, 15, 29), "BANKNIFTY", B.SPOT_SYMBOL, "SPOT", 0, "", 54430.0, 54430.0, 54430.0, 54430.0, 0, 0))
+    CS.upsert(c, B._UPSERT, [(B.SPOT_TOKEN, ts_of(d, 15, 29), "BANKNIFTY", B.SPOT_SYMBOL, "SPOT", 0, "", 54430.0, 54430.0, 54430.0, 54430.0, 0, 0)], on_conflict="replace")
 put("2025-09-30", D(2025, 9, 30), 15, 29, 54400, "CE", 31.0)      # worth its 30 points of intrinsic value: fits
 put("2025-09-30", D(2025, 9, 30), 15, 29, 54400, "PE", 0.5)
 put("2025-10-28", D(2025, 10, 28), 15, 29, 54400, "CE", 420.0)    # a month of time value on its "last" day: wrong name
@@ -304,9 +306,9 @@ check("TC-BNF-0018", "not guessing" in said and "token" in said2 and "Connection
 five = B.plan(D(2021, 12, 26), D(2026, 12, 25))
 late = B.plan(D(2025, 1, 1), D(2026, 12, 25))
 wide = B.plan(D(2025, 1, 1), D(2026, 12, 25), atm_window=50)
-check("TC-BNF-0018", 4500 < five["requests"] < 5500 and 4 < five["est_gb"] < 9 and late["requests"] == wide["requests"]
+check("TC-BNF-0018", 4500 < five["requests"] < 5500 and 1 < five["est_gb"] < 3 and late["requests"] == wide["requests"]
       and B.plan(D(2025, 1, 1), D(2026, 12, 25), do_monthly=False, do_spot=False)["requests"] == 0,
-      "the size of a run: five years is about 5,000 requests and 4 to 9 GB; no weekly after Nov 2024; never more than ten strikes a side", (five, late))
+      "the size of a run: five years is about 5,000 requests and 1 to 3 GB in the smaller format; no weekly after Nov 2024; never more than ten strikes a side", (five, late))
 
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\n{OK[0]} passed, {len(FAILS)} failed" + (f": {', '.join(sorted(set(FAILS)))}" if FAILS else ""))

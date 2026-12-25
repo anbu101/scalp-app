@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
 from app.event_bus.audit_logger import write_audit_log
+from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 _IST = timezone(timedelta(hours=5, minutes=30))
 _lock = threading.Lock()
@@ -113,6 +114,8 @@ def _scan_days(c: sqlite3.Connection, underlying: str) -> List[str]:
 def _probe_days(c: sqlite3.Connection, underlying: str) -> List[str]:
     """IST dates with ≥1 CE or PE candle for `underlying` — same set as
     _scan_days, via per-day index seeks between the first and last print."""
+    if _cs.is_compact(c):      # ── COMPACT_CANDLES_20261225 ── the same dates, from the compact store's own index
+        return _cs.option_days(c, underlying)
     lo = hi = None
     for typ in ("CE", "PE"):
         # separate MIN and MAX: SQLite only turns a LONE min()/max() into a

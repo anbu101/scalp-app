@@ -32,6 +32,7 @@ from app.event_bus.audit_logger import write_audit_log
 from app.backtest.dhan.dhan_client import DhanDataClient, RollingSeries
 from app.backtest.engine.expiry_calendar import expected_expiry_for_day
 from app.backtest.util.nifty_symbol import build_nifty_symbol, is_monthly_expiry
+from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -208,8 +209,7 @@ def _write_series(cur, series: RollingSeries, type_code: str,
             "DELETE FROM backtest_candles_1m WHERE tradingsymbol = ? AND ts = ?",
             (symbol, ts),
         )
-        cur.execute(
-            """
+        _cs.upsert(cur.connection, """
             INSERT INTO backtest_candles_1m
               (instrument_token, ts, underlying, tradingsymbol, instrument_type,
                strike, expiry, open, high, low, close, volume, oi)
@@ -220,9 +220,8 @@ def _write_series(cur, series: RollingSeries, type_code: str,
                tradingsymbol=excluded.tradingsymbol, strike=excluded.strike,
                expiry=excluded.expiry, instrument_type=excluded.instrument_type
             """,
-            (token, ts, "NIFTY", symbol, type_code, float(strike),
-             expiry.isoformat(), float(o), float(h), float(lo), float(c), vol, oi),
-        )
+            [(token, ts, "NIFTY", symbol, type_code, float(strike),
+             expiry.isoformat(), float(o), float(h), float(lo), float(c), vol, oi)], on_conflict="replace")
         written += 1
         days_seen.add(d.isoformat())
         expiries_seen.add(expiry.isoformat())

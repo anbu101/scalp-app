@@ -105,6 +105,8 @@ def ensure_expiry_era_labels(db_path: Optional[str] = None,
 
         cutoff = _cutoff_ts()
         total_groups = total_rows = 0
+        from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
+        _compact = _cs.is_compact(conn)
         for t in tables:
             groups = cur.execute(f"""
                 SELECT DISTINCT date(ts,'unixepoch','+5 hours','+30 minutes'),
@@ -131,11 +133,15 @@ def ensure_expiry_era_labels(db_path: Optional[str] = None,
                         f"SELECT COUNT(*) FROM {t} WHERE tradingsymbol=? "
                         f"AND ts>=? AND ts<?", (sym, lo, hi)).fetchone()[0]
                 else:
+                    # ── COMPACT_CANDLES_20261225 ── in the smaller format the candles sit behind a view,
+                    # and an UPDATE on a view reports no row count: count them first
+                    seen = (cur.execute(f"SELECT COUNT(*) FROM {t} WHERE tradingsymbol=? AND ts>=? AND ts<?",
+                                        (sym, lo, hi)).fetchone()[0] if _compact else None)
                     cur.execute(
                         f"UPDATE {t} SET expiry=?, tradingsymbol=? "
                         f"WHERE tradingsymbol=? AND ts>=? AND ts<?",
                         (want.isoformat(), new_sym, sym, lo, hi))
-                    n = cur.rowcount
+                    n = cur.rowcount if seen is None else seen
                     conn.commit()          # resumable: per-group durability
                 total_rows += n
                 total_groups += 1

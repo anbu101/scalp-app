@@ -27,6 +27,7 @@ from app.backtest.dhan.scrip_master import (
     monthly_expiries_in_range,
 )
 from app.backtest.util.bnf_symbol import build_banknifty_symbol
+from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 IST = timezone(timedelta(hours=5, minutes=30))
 _SURROGATE_BASE = 9_000_000_000
@@ -215,8 +216,7 @@ def _write_opt_series(cur, series: RollingSeries, expiry: date, strike: int,
             "DELETE FROM backtest_candles_1m WHERE tradingsymbol = ? AND ts = ?",
             (symbol, ts),
         )
-        cur.execute(
-            """
+        _cs.upsert(cur.connection, """
             INSERT INTO backtest_candles_1m
               (instrument_token, ts, underlying, tradingsymbol, instrument_type,
                strike, expiry, open, high, low, close, volume, oi)
@@ -226,9 +226,8 @@ def _write_opt_series(cur, series: RollingSeries, expiry: date, strike: int,
                close=excluded.close, volume=excluded.volume, oi=excluded.oi,
                expiry=excluded.expiry, instrument_type=excluded.instrument_type
             """,
-            (token, ts, underlying, symbol, side, float(strike),
-             expiry.isoformat(), float(o), float(h), float(lo), float(c), vol, oi),
-        )
+            [(token, ts, underlying, symbol, side, float(strike),
+             expiry.isoformat(), float(o), float(h), float(lo), float(c), vol, oi)], on_conflict="replace")
         written += 1
         days_seen.add(datetime.fromtimestamp(ts, IST).date().isoformat())
     return written

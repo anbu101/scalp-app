@@ -50,6 +50,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
+from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 FENCE = "CORPUS_FRAME_REPAIR_20260828"
 
@@ -489,8 +490,7 @@ def resync_sanitizer(db: str) -> Dict:
         ).fetchone()
         if not row:
             return out
-        max_rid = conn.execute(
-            "SELECT COALESCE(MAX(rowid),0) FROM backtest_candles_1m").fetchone()[0]
+        max_rid = _cs.max_rowid(conn)
         out.update(watermark=row[0], max_rowid=max_rid,
                    was_stale=row[0] > max_rid)
         if out["was_stale"]:

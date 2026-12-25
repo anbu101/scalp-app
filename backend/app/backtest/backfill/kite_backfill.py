@@ -50,6 +50,7 @@ from app.backtest.backfill.token_universe import (
     DEFAULT_LOOKBACK_DAYS,
     DEFAULT_FORWARD_BUFFER_DAYS,
 )
+from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 # --------------------------------------------------------------------------
 # Tunables
@@ -172,7 +173,7 @@ def _write_candles(conn: sqlite3.Connection, tok: BackfillToken, rows: list) -> 
             int(r.get("volume") or 0), int(r.get("oi") or 0),
         ))
     if payload:
-        conn.executemany(_UPSERT, payload)
+        _cs.upsert(conn, _UPSERT, payload, on_conflict="update")
         conn.commit()
     return len(payload)
 

@@ -982,19 +982,10 @@ def _scan_corpus_db(path) -> list:
     import sqlite3 as _sq
     conn = _sq.connect(f"file:{path}?mode=ro", uri=True, timeout=15)
     try:
-        cur = conn.execute("""
-            SELECT underlying,
-                   CASE WHEN instrument_type = 'SPOT' THEN 'SPOT'
-                        WHEN instrument_type IN ('CE','PE') THEN 'OPTIONS'
-                        ELSE instrument_type END AS kind,
-                   COUNT(*),
-                   COUNT(DISTINCT date(ts,'unixepoch','+5 hours','+30 minutes')),
-                   MIN(ts), MAX(ts)
-            FROM backtest_candles_1m
-            GROUP BY underlying, kind
-            ORDER BY underlying, kind""")
+        # ── COMPACT_CANDLES_20261225 ── the same six figures from either format (the usual statement is unchanged)
+        from app.backtest.util import compact_store as _cs
         out = []
-        for u, kind, rows, days, t0, t1 in cur.fetchall():
+        for u, kind, rows, days, t0, t1 in _cs.inventory_rows(conn):
             from datetime import datetime as _dt, timezone as _tz, timedelta as _td
             ist = _tz(_td(hours=5, minutes=30))
             out.append({"underlying": u, "kind": kind, "rows": rows,
@@ -1315,6 +1306,132 @@ def banknifty_backfill_cancel():
     _BNF_BF["cancel"] = True
     return {"status": "cancelling"}
 # ── BNF_BACKFILL_20261225 END ──
+
+
+# ── COMPACT_CANDLES_20261225 BEGIN ── Backtest → Backfill: make a history file smaller.
+# The file keeps every candle, value for value, in about a third of the room (compact_store.py).
+# The copy and the check run beside the old table; the old table goes only when every candle
+# was found identical. A stop or a failure before that leaves the file exactly as it was.
+class CompactRequest(BaseModel):
+    file: str            # "backtest.db" or "corpus/<NAME>.db"
+    reclaim: bool = False    # True: only give already-freed room back to the disk
+
+
+_COMPACT = {"running": False, "progress": None, "result": None, "error": None,
+            "started_at": None, "cancel": False, "file": None}
+
+
+def _compact_files() -> list:
+    from app.utils.app_paths import APP_HOME
+    base = APP_HOME / "backtest"
+    out = [("backtest.db", base / "backtest.db")]
+    if (base / "corpus").exists():
+        out += [(f"corpus/{p.name}", p) for p in sorted((base / "corpus").glob("*.db"))]
+    return [(n, p) for n, p in out if p.exists()]
+
+
+def _compact_blocker() -> Optional[str]:
+    """What is running that also writes to the history, in the words the page shows."""
+    for name, st in (("a backtest", _JOBS.run), ("a backfill", _JOBS.backfill), ("the Dhan backfill", _JOBS.dhan),
+                     ("the spot backfill", _JOBS.spot), ("the stock backfill", _JOBS.stock_bf),
+                     ("the futures backfill", _JOBS.dhan_fut), ("the BankNifty options backfill", _JOBS.bnf_opt),
+                     ("the BankNifty backfill", _BNF_BF)):
+        if st.get("running"):
+            return name
+    return None
+
+
+@router.get("/compact/status")
+def compact_status():
+    from app.backtest.util import compact_store as _cs
+    files = []
+    for name, p in _compact_files():
+        try:
+            r = _cs.size_report(str(p))
+        except Exception as e:
+            r = {"error": str(e)[:200]}
+        if r.get("format") or r.get("error"):
+            files.append({"file": name, "format": r.get("format"), "size_gb": r.get("size_gb"),
+                          "candles": r.get("candles"), "est_after_gb": r.get("est_after_gb"),
+                          "need_gb": r.get("need_copy_gb"), "need_shrink_gb": r.get("need_free_gb"),
+                          "free_gb": r.get("free_gb"), "reclaim_gb": r.get("reclaim_gb"),
+                          "reclaim_need_gb": r.get("shrink_need_gb"), "error": r.get("error")})
+    with _JOBS.lock:
+        j = dict(_COMPACT)
+    prog = j["progress"] or {}
+    planned = prog.get("planned") or 0
+    step = {"copy": 0.0, "check": 0.45, "swap": 0.8, "shrink": 0.8}.get(prog.get("phase"), 0.0)
+    part = {"copy": 0.45, "check": 0.35}.get(prog.get("phase"), 0.0)
+    pct = round(100 * (step + part * (prog.get("done", 0) / planned if planned else 0)), 1) if j["running"] else None
+    return {"files": files, "running": j["running"], "file": j["file"], "progress": j["progress"], "pct": pct,
+            "result": j["result"], "error": j["error"], "blocked_by": _compact_blocker()}
+
+
+@router.post("/compact/start")
+def compact_start(req: CompactRequest):
+    from app.backtest.util import compact_store as _cs
+    path = dict(_compact_files()).get(req.file)
+    if path is None:
+        raise HTTPException(status_code=400, detail="No such history file")
+    rep = _cs.size_report(str(path))
+    if rep["format"] is None:
+        raise HTTPException(status_code=400, detail="This file has no candles in it")
+    if req.reclaim:
+        if rep["free_gb"] < rep["shrink_need_gb"]:
+            raise HTTPException(status_code=400, detail=(
+                f"Not enough room: {rep['free_gb']} GB is free and this needs about {rep['shrink_need_gb']} GB while it runs."))
+    elif rep["format"] == "compact":
+        raise HTTPException(status_code=400, detail="This file is already in the smaller format")
+    elif rep["free_gb"] < rep["need_copy_gb"]:
+        raise HTTPException(status_code=400, detail=(
+            f"Not enough room: {rep['free_gb']} GB is free and this needs about {rep['need_copy_gb']} GB while it runs."))
+    with _JOBS.lock:
+        if _COMPACT["running"]:
+            raise HTTPException(status_code=409, detail="A history file is already being made smaller")
+        busy = _compact_blocker()
+        if busy:
+            raise HTTPException(status_code=409, detail=f"Wait until {busy} has finished, then press the button again")
+        _COMPACT.update({"running": True, "progress": {"phase": "shrink" if req.reclaim else "copy", "done": 0, "planned": rep["candles"]},
+                         "result": None, "error": None, "started_at": time.time(), "cancel": False, "file": req.file})
+
+    def _work():
+        def _prog(p):
+            with _JOBS.lock:
+                _COMPACT["progress"] = p
+        try:
+            res = (_cs.shrink(str(path)) if req.reclaim else
+                   _cs.convert(str(path), progress_cb=_prog, cancel_cb=lambda: _COMPACT["cancel"]))
+            with _JOBS.lock:
+                if res.get("cancelled"):
+                    _COMPACT["error"] = "cancelled"
+                else:
+                    _COMPACT["result"] = res
+            write_audit_log(f"[BACKTEST_API][COMPACT] {req.file}: {res}")
+        except _cs.CompactError as e:
+            with _JOBS.lock:
+                _COMPACT["error"] = str(e)
+            write_audit_log(f"[BACKTEST_API][COMPACT_REFUSED] {req.file}: {e}")
+        except Exception as e:
+            with _JOBS.lock:
+                _COMPACT["error"] = f"It stopped on an error ({e!r}). The old candles are removed only after every one " \
+                                    "was checked, so look at the file's format above before pressing again."
+            write_audit_log(f"[BACKTEST_API][COMPACT_ERR] {req.file}: {e!r}")
+        finally:
+            with _JOBS.lock:
+                _COMPACT["running"] = False
+
+    threading.Thread(target=_work, name="compact-candles", daemon=True).start()
+    return {"status": "started", "file": req.file}
+
+
+@router.post("/compact/cancel")
+def compact_cancel():
+    with _JOBS.lock:
+        if not _COMPACT["running"]:
+            return {"status": "not_running"}
+        _COMPACT["cancel"] = True
+    return {"status": "cancelling"}
+# ── COMPACT_CANDLES_20261225 END ──
 
 
 @router.post("/dhan/backfill/cancel")

@@ -35,6 +35,7 @@ from typing import Callable, Dict, List, Optional
 import requests
 
 from app.event_bus.audit_logger import write_audit_log
+from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 IST = timezone(timedelta(hours=5, minutes=30))
 _URL = "https://api.dhan.co/v2/charts/intraday"
@@ -215,7 +216,7 @@ def backfill_nifty_spot(
             raw_n = len(data.get("timestamp") or [])
             dupes_total += raw_n - len(batch)
             if batch:
-                conn.executemany(_UPSERT, list(batch.values()))
+                _cs.upsert(conn, _UPSERT, list(batch.values()), on_conflict="replace")
                 conn.commit()
             rows_total += len(batch)
             if progress_cb:

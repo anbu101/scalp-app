@@ -43,6 +43,7 @@ import sqlite3
 import uuid
 from datetime import date, datetime, timedelta
 from typing import Callable, Dict, List, Optional
+from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 try:
     from app.backtest.ic3.ic3_engine import (
@@ -209,12 +210,7 @@ def run_ic3_backtest(*, db_path: str, strategy_id: str = STRATEGY_ID,
     try:
         lo = _day_start_epoch(date_from - timedelta(days=20))
         hi = _day_start_epoch(date_to) + 86400
-        rows = cur.execute(
-            """SELECT DISTINCT date(ts,'unixepoch','+5 hours','+30 minutes') AS d
-               FROM backtest_candles_1m
-               WHERE underlying = ? AND instrument_type IN ('CE','PE')
-                 AND ts >= ? AND ts < ? ORDER BY d""",
-            (underlying, lo, hi)).fetchall()
+        rows = _cs.option_day_rows(cur, underlying, lo, hi)   # ── COMPACT_CANDLES_20261225 ── the same days, in either format
         corpus_days = [date.fromisoformat(r[0]) for r in rows]
         sim_days = [x for x in corpus_days if date_from <= x <= date_to]
         if not sim_days:

@@ -62,6 +62,7 @@ from app.backtest.dhan.scrip_master import download_master_text
 from app.backtest.engine.expiry_calendar import (
     expected_stock_monthly_expiry_for_day,
 )
+from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 IST = timezone(timedelta(hours=5, minutes=30))
 _INTRADAY_URL = "https://api.dhan.co/v2/charts/intraday"
@@ -126,7 +127,7 @@ CREATE INDEX IF NOT EXISTS idx_bt1m_under_type_ts
 
 
 def _ensure_candles_schema(conn: sqlite3.Connection) -> None:
-    conn.executescript(_CANDLES_DDL)
+    _cs.ensure_schema(conn, _CANDLES_DDL)
     conn.commit()
 
 
@@ -322,7 +323,7 @@ def backfill_stock_spot(*, db_path: str, client_id: str, access_token: str,
                             float(c[j]), int(v[j] or 0), 0)
             dupes_total += len(ts) - len(batch)
             if batch:
-                conn.executemany(upsert, list(batch.values()))
+                _cs.upsert(conn, upsert, list(batch.values()), on_conflict="replace")
                 conn.commit()
             rows_total += len(batch)
             if progress_cb:
@@ -425,8 +426,7 @@ def _write_stock_series(cur, series: RollingSeries, *, underlying: str,
         oi = int(series.oi[i]) if i < len(series.oi) and series.oi[i] else 0
         cur.execute("DELETE FROM backtest_candles_1m "
                     "WHERE tradingsymbol = ? AND ts = ?", (symbol, ts))
-        cur.execute(
-            """INSERT INTO backtest_candles_1m
+        _cs.upsert(cur.connection, """INSERT INTO backtest_candles_1m
                  (instrument_token, ts, underlying, tradingsymbol,
                   instrument_type, strike, expiry, open, high, low, close,
                   volume, oi)
@@ -437,9 +437,9 @@ def _write_stock_series(cur, series: RollingSeries, *, underlying: str,
                   oi=excluded.oi, tradingsymbol=excluded.tradingsymbol,
                   strike=excluded.strike, expiry=excluded.expiry,
                   instrument_type=excluded.instrument_type""",
-            (token, ts, underlying, symbol, type_code, float(strike),
+            [(token, ts, underlying, symbol, type_code, float(strike),
              expiry.isoformat(), float(o), float(h), float(lo), float(c),
-             vol, oi))
+             vol, oi)], on_conflict="replace")
         written += 1
         days_seen.add(d.isoformat())
         expiries_seen.add(expiry.isoformat())

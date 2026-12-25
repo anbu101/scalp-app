@@ -50,6 +50,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from typing import Dict, Optional
+from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 SANITIZER_VERSION = 1
 META_TABLE = "corpus_sanitizer_meta"
@@ -124,15 +125,12 @@ def ensure_corpus_sane(db_path: str, *, dry_run: bool = False) -> Dict:
         conn.row_factory = sqlite3.Row
         c = conn.cursor()
         # main table may not exist yet on a fresh install — nothing to do
-        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
-                         "AND name='backtest_candles_1m'").fetchone():
+        if not _cs.has_candles(conn):
             report["reason"] = "no corpus table"
             return report
         _ensure_tables(c)
         meta = c.execute(f"SELECT * FROM {META_TABLE} WHERE id=1").fetchone()
-        max_rid = c.execute(
-            "SELECT COALESCE(MAX(rowid),0) FROM backtest_candles_1m"
-        ).fetchone()[0]
+        max_rid = _cs.max_rowid(conn)
 
         if meta is not None and meta["sanitizer_version"] == SANITIZER_VERSION \
                 and meta["rowid_watermark"] >= max_rid:
@@ -211,9 +209,7 @@ def ensure_corpus_sane(db_path: str, *, dry_run: bool = False) -> Dict:
         # top of the table would land BELOW a pre-deletion watermark and
         # silently skip scanning (caught by the incremental regression
         # test). Post-deletion max guarantees fresh inserts exceed it.
-        max_rid = c.execute(
-            "SELECT COALESCE(MAX(rowid),0) FROM backtest_candles_1m"
-        ).fetchone()[0]
+        max_rid = _cs.max_rowid(conn)
         prev_total = meta["rows_quarantined_total"] if meta is not None else 0
         c.execute(f"""INSERT INTO {META_TABLE}
                       (id, sanitizer_version, rowid_watermark, last_run_ts,

@@ -241,7 +241,7 @@ def connect(path=None) -> sqlite3.Connection:
 
 def _has_candles(conn: sqlite3.Connection, schema: str) -> bool:
     try:
-        return bool(conn.execute(f"SELECT 1 FROM {schema}.sqlite_master WHERE type='table' "
+        return bool(conn.execute(f"SELECT 1 FROM {schema}.sqlite_master WHERE type IN ('table','view') "
                                  "AND name='backtest_candles_1m'").fetchone())
     except Exception:
         return False

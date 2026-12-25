@@ -92,7 +92,7 @@ free["gb"] = 3.2
 p = R.banknifty_backfill_plan(date_from="2021-12-26", date_to="2026-12-25")
 free["gb"] = 50.0
 p2 = R.banknifty_backfill_plan(date_from="2021-12-26", date_to="2026-12-25")
-check("TC-BNF-0021", p["free_gb"] == 3.2 and p["enough"] is False and p2["enough"] is True and p["requests"] > 4000 and p["est_gb"] > 3 and p["min_free_gb"] == 1.5,
+check("TC-BNF-0021", p["free_gb"] == 3.2 and p["enough"] is False and p2["enough"] is True and p["requests"] > 4000 and p["est_gb"] > 1 and p["min_free_gb"] == 1.5,
       "the plan gives requests, the estimated size and the free disk, and says when the disk is too small", (p, p2))
 
 print("A run")

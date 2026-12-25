@@ -48,6 +48,7 @@ from app.backtest.util.banknifty_expiry import (
     LAST_WEEKLY_EXPIRY, build_banknifty_option_symbol, is_monthly_expiry,
     monthly_expiry_for_day, shift_to_trading_day, weekly_expiry_for_day,
 )
+from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 IST = timezone(timedelta(hours=5, minutes=30))
 UNDERLYING = "BANKNIFTY"
@@ -56,7 +57,7 @@ SPOT_TOKEN = 260105                         # Kite's NIFTY BANK index token
 SPOT_SYMBOL = "BANKNIFTYSPOT"
 MAX_ATM_WINDOW = 10                         # ATM+11 comes back empty
 MIN_FREE_GB = 1.5                           # never fill the disk
-GB_PER_MILLION_ROWS = 0.22                  # DIXON.db: 12.1M rows = 2.57 GB
+GB_PER_MILLION_ROWS = 0.07                  # the smaller format, measured on 27.7M NIFTY candles (the usual one: 0.20)
 _INTRADAY_URL = "https://api.dhan.co/v2/charts/intraday"
 _SESSION_FROM_HM = "09:15:00"
 _SESSION_TO_HM = "15:45:00"
@@ -137,7 +138,9 @@ def _open(db_path: str) -> sqlite3.Connection:
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=60)
     conn.execute("PRAGMA journal_mode=WAL")
-    conn.executescript(_DDL)
+    if not _cs.has_candles(conn):          # ── COMPACT_CANDLES_20261225 ── a new file starts in the smaller format
+        _cs.create_compact(conn)
+    _cs.ensure_schema(conn, _DDL)
     conn.commit()
     return conn
 
@@ -289,7 +292,7 @@ def backfill_spot(*, db_path: str, client_id: str, access_token: str,
                             int(v[j] or 0), 0)
             dupes += len(ts) - len(batch)
             if batch:
-                conn.executemany(_UPSERT, list(batch.values()))
+                _cs.upsert(conn, _UPSERT, list(batch.values()), on_conflict="replace")
                 conn.commit()
             rows += len(batch)
             if progress_cb:
@@ -450,7 +453,7 @@ def backfill_options(*, db_path: str, client: DhanDataClient, date_from: date,
                     batch = _series_rows(series, type_code, labellers[flag], days_seen,
                                          expiries_seen) if series else []
                     if batch:
-                        conn.executemany(_UPSERT, batch)
+                        _cs.upsert(conn, _UPSERT, batch, on_conflict="replace")
                         rows += len(batch)
                     else:
                         empty += 1

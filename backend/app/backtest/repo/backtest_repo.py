@@ -20,6 +20,7 @@ from typing import List, Optional
 
 from app.utils.app_paths import APP_HOME
 from app.event_bus.audit_logger import write_audit_log
+from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 
 def _db_path() -> Path:
@@ -165,7 +166,7 @@ def _heal_tp_not_null(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE backtest_trades RENAME TO backtest_trades_legacy;")
         # Recreate with current schema (sl + tp nullable + hedge columns), via the
         # full schema script (CREATE IF NOT EXISTS makes the fresh table).
-        conn.executescript(_schema_sql())
+        _cs.ensure_schema(conn, _schema_sql())
         # Copy the intersection of columns from the legacy table.
         legacy_cols = {c[1] for c in
                        conn.execute("PRAGMA table_info(backtest_trades_legacy)").fetchall()}
@@ -189,7 +190,7 @@ def _connect() -> sqlite3.Connection:
     c = sqlite3.connect(str(_db_path()))
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA journal_mode=WAL;")
-    c.executescript(_schema_sql())   # creates tables if absent (won't add cols)
+    _cs.ensure_schema(c, _schema_sql())   # creates tables if absent (won't add cols)
     _self_heal_columns(c)            # ADD any new columns to pre-existing tables
     _heal_tp_not_null(c)             # rebuild backtest_trades if tp is legacy NOT NULL
     # ── NULL_RUN_PURGE ── remove ghost rows minted by the aborted-run bug

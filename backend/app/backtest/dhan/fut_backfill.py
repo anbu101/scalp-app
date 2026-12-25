@@ -29,6 +29,7 @@ from app.backtest.dhan.dhan_client import DhanDataClient, RollingSeries
 from app.backtest.dhan.scrip_master import (
     FutContract, download_master_text, parse_index_futures, front_month_windows,
 )
+from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 IST = timezone(timedelta(hours=5, minutes=30))
 _SURROGATE_BASE = 9_000_000_000
@@ -179,8 +180,7 @@ def _write_fut_series(cur, series: RollingSeries, expiry: date,
             "DELETE FROM backtest_candles_1m WHERE tradingsymbol = ? AND ts = ?",
             (CONTINUOUS_SYMBOL, ts),
         )
-        cur.execute(
-            """
+        _cs.upsert(cur.connection, """
             INSERT INTO backtest_candles_1m
               (instrument_token, ts, underlying, tradingsymbol, instrument_type,
                strike, expiry, open, high, low, close, volume, oi)
@@ -190,9 +190,8 @@ def _write_fut_series(cur, series: RollingSeries, expiry: date,
                close=excluded.close, volume=excluded.volume, oi=excluded.oi,
                expiry=excluded.expiry
             """,
-            (token, ts, underlying, CONTINUOUS_SYMBOL, "FUT",
-             0.0, expiry.isoformat(), float(o), float(h), float(lo), float(c), vol, oi),
-        )
+            [(token, ts, underlying, CONTINUOUS_SYMBOL, "FUT",
+             0.0, expiry.isoformat(), float(o), float(h), float(lo), float(c), vol, oi)], on_conflict="replace")
         written += 1
         days_seen.add(datetime.fromtimestamp(ts, IST).date().isoformat())
     return written
