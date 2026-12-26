@@ -14,6 +14,7 @@
 #                                     ── OPEN_GUARD_20261217 ── (DEF-194) TC-GATE-0095…0098 (CL-27); 0038/0040 count 27 items
 #                                     ── EXEC_PUBLIC_ONLY_20261217 ── (DEF-207) TC-GATE-0099…0104 (CL-28); 0038/0040 count 28 items
 #                                     ── FLEET_BOOK_GUARD_20261218 ── (DEF-222) TC-GATE-0105…0108 (CL-29); 0038/0040 count 29 items
+#                                     ── VET_TMP_TESTS_20261226 ── (DEF-303) TC-GATE-0109…0110 (CL-30); 0038/0040 count 30 items
 #
 # Checks of the diff-triggered checklist (scripts/checklist/items.py) and the commit gate
 # (scripts/hooks/reliability_checklist.py) in throw-away git repos — never this repo's index.
@@ -373,8 +374,8 @@ git(d, "commit", "-qm", "c1", "--no-verify")
 rc, out = cli("--range", "HEAD~1..HEAD")
 chk("TC-GATE-0037", "--range A..B replays a past commit", rc == 1 and "CL-02 fail" in out, out)
 rc, out = cli("--list")
-chk("TC-GATE-0038", "--list shows 29 items, each with trigger, check and incidents",
-    "29 items" in out and out.count("incidents:") == 29 and out.count("trigger:") == 29, out[:300])
+chk("TC-GATE-0038", "--list shows 30 items, each with trigger, check and incidents",
+    "30 items" in out and out.count("incidents:") == 30 and out.count("trigger:") == 30, out[:300])
 commit(d, "x")
 rc, out = cli("--report")
 chk("TC-GATE-0039", "--report summarises the log", rc == 0 and "commits logged" in out, out)
@@ -622,12 +623,30 @@ chk("TC-GATE-0108", "CL-29: a test, the execution layer and a commented order do
     and status_of(fin4, "CL-29") == "fail", (fin, fin2, fin3, fin4))
 shutil.rmtree(d, ignore_errors=True)
 
+# ── VET_TMP_TESTS_20261226 ── CL-30: a test takes its own temp folder, never a fixed /tmp path (DEF-303) ──
+d = repo()
+rc, out, fin = one(d, "backend/app/backtest/vet/test_vet_x.py",
+                   'import os\nIST=19800; DB="/tmp/vet_roll.db"\nlog = f"/tmp/soak_{1}.log"\n')
+chk("TC-GATE-0109", "CL-30: a test that writes to a fixed /tmp file fails on each such line, naming DEF-303",
+    status_of(fin, "CL-30") == "fail" and "DEF-303" in out and "test_vet_x.py:2" in out and "test_vet_x.py:3" in out,
+    (fin, out[-700:]))
+rc, out, fin = one(d, "backend/app/backtest/vet/test_vet_y.py",
+                   'import os\nimport tempfile\n_TMPD = tempfile.mkdtemp(prefix="vet_y_")\n'
+                   'DB = os.path.join(_TMPD, "y.db")\n# was "/tmp/y.db"\nname = "/tmpfile"\n')
+rc2, out2, fin2 = one(d, "backend/app/backtest/vet/vet_tool.py", 'DB = "/tmp/vet_tool.db"\n')
+rc3, out3, fin3 = one(d, "frontend/scripts/test_z.mjs", "const p = '/private/tmp/z.json'\n")
+chk("TC-GATE-0110", "CL-30: a tempfile folder, a commented /tmp path and '/tmpfile' do not trigger it; app code is "
+    "not a test; a .mjs test with /private/tmp fails",
+    status_of(fin, "CL-30") is None and status_of(fin2, "CL-30") is None and status_of(fin3, "CL-30") == "fail",
+    (fin, fin2, fin3, out3[-500:]))
+shutil.rmtree(d, ignore_errors=True)
+
 # ── items.py itself ──────────────────────────────────────────────────
 ns = {}
 exec(compile(open(ITEMS).read(), ITEMS, "exec"), ns)
 ids = [i["id"] for i in ns["ITEMS"]]
-chk("TC-GATE-0040", "items: unique ids CL-01…CL-29, kind auto|ack, every item names its incidents",
-    ids == [f"CL-{n:02d}" for n in range(1, 30)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
+chk("TC-GATE-0040", "items: unique ids CL-01…CL-30, kind auto|ack, every item names its incidents",
+    ids == [f"CL-{n:02d}" for n in range(1, 31)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
                                                          and i["trigger"] and i["check"] for i in ns["ITEMS"]), ids)
 
 print("\n" + ("ALL RELIABILITY CHECKLIST CHECKS PASSED" if F == 0 else f"{F} FAILURES"))

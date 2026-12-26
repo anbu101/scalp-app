@@ -14,6 +14,7 @@
 #                              ── OPEN_GUARD_20261217 ── CL-27 (DEF-194…DEF-206)
 #                              ── EXEC_PUBLIC_ONLY_20261217 ── CL-28 (DEF-207)
 #                              ── FLEET_BOOK_GUARD_20261218 ── CL-29 (DEF-222)
+#                              ── VET_TMP_TESTS_20261226 ── CL-30 (DEF-303)
 #
 # The reliability checklist. Each item has
 #   trigger  — something you can read from the staged diff (paths + added lines)
@@ -797,6 +798,20 @@ def cl28(ctx):
                        f"a forward on ExecutionRouter (execution/test_execution_router_contract.py)")
     return bool(out), out, (f"{scanned} strategy file(s) scanned" if out else "")
 
+# ── CL-30 a test takes its own temp folder, never a fixed /tmp path ── VET_TMP_TESTS_20261226 ── (DEF-303)
+FIXED_TMP = re.compile(r"""['"`](?:/private)?/tmp(?:/|['"`])""")
+
+
+def cl30(ctx):
+    hits = added(ctx, lambda p: is_test(p) and p.endswith((".py", ".mjs", ".js", ".jsx", ".sh")), FIXED_TMP)
+    return bool(hits), [f"{p}:{n}: a fixed /tmp path in a test — two runs at the same time share the file and "
+                        f"spoil each other (DEF-303: the weekly run and another session's run deleted each other's "
+                        f"VET corpus, 'disk I/O error'). Take a folder from tempfile.mkdtemp (Python) or "
+                        f"fs.mkdtempSync(path.join(os.tmpdir(), …)) (JS); run_suites.py points TMPDIR at its "
+                        f"throw-away HOME, which it removes"
+                        for p, n, _t in hits], (hits_note(hits) if hits else "")
+
+
 ITEMS = [
     dict(id="CL-01", kind="auto", title="No hard-coded credentials", fn=cl01,
          trigger="an added line assigns a 16+ character literal to a key / secret / token / password name",
@@ -958,4 +973,13 @@ ITEMS = [
                    "trade book, the Fleet Monitor's Timeline and Telegram trades channel never showed it; "
                    "tsg_v2_manager._land rang only the in-app bell for the noon buy, the bank re-entry and the "
                    "adjustment buy, since v12.0.75)"),
+    dict(id="CL-30", kind="auto", title="A test takes its own temp folder, never a fixed /tmp path", fn=cl30,
+         trigger="an added line in a test file (test_*.py / .mjs / .js / .jsx / .sh, tests/, uitest/) quotes a "
+                 "path in /tmp or /private/tmp",
+         check="fails, naming the line: the file goes in a tempfile.mkdtemp / fs.mkdtempSync folder of the run's "
+               "own, so two runs at the same time never share it",
+         incidents="DEF-303 (25 Dec 2026: the weekly regression run and another Claude session ran the VET "
+                   "backtest suites at once; test_vet_hedge_leg.py failed with 'disk I/O error' and "
+                   "test_vet_roll_coverage.py with KeyError 'diag_vet', because both built their corpus in "
+                   "/tmp/vet_hedge_test.db and /tmp/vet_roll.db; four more VET tests had the same pattern)"),
 ]

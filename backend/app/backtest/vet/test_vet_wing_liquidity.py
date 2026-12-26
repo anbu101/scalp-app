@@ -114,7 +114,15 @@ def run(db, **kw):
 
 
 # ══ PART 1 — sporadic cheap prints, real wings DO exist ══════════════════
-DB1 = "/tmp/vet_wing_sporadic.db"
+# ── VET_TMP_TESTS_20261226 ── (DEF-303) the test corpus lives in a temp folder of this run's own, never a
+# fixed /tmp path: two runs at once (the weekly run beside another session) deleted each other's
+# file on 25 Dec 2026. The folder is removed when the test ends.
+import atexit as _atexit
+import shutil as _shutil
+import tempfile as _tempfile
+_TMPD = _tempfile.mkdtemp(prefix="vet_wing_")
+_atexit.register(_shutil.rmtree, _TMPD, True)
+DB1 = os.path.join(_TMPD, "vet_wing_sporadic.db")
 print(f"PART 1 corpus: {build(DB1, 1500, 0.15, SPORADIC)} rows "
       f"(cheap wings print 1 minute in {SPORADIC})")
 naked = run(DB1)
@@ -131,7 +139,7 @@ chk("every hedged trade carries a wing",
 chk("REAL wings are preferred when they exist", d1["hedge_real"] > 0)
 
 # ══ PART 2 — narrow band, NO real wing can ever be cheap enough ══════════
-DB2 = "/tmp/vet_wing_narrow.db"
+DB2 = os.path.join(_TMPD, "vet_wing_narrow.db")
 print(f"\nPART 2 corpus: {build(DB2, 300, 12.0, 0)} rows "
       f"(cheapest listed option ~₹12, cap ₹5)")
 naked2 = run(DB2)

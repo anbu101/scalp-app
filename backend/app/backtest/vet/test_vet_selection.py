@@ -15,7 +15,15 @@ try:
 except ImportError:
     from backtest_vet_runner import run_vet_backtest
 IST = 19800
-DB = "/tmp/vet_sel_test.db"
+# ── VET_TMP_TESTS_20261226 ── (DEF-303) the test corpus lives in a temp folder of this run's own, never a
+# fixed /tmp path: two runs at once (the weekly run beside another session) deleted each other's
+# file on 25 Dec 2026. The folder is removed when the test ends.
+import atexit as _atexit
+import shutil as _shutil
+import tempfile as _tempfile
+_TMPD = _tempfile.mkdtemp(prefix="vet_sel_test_")
+_atexit.register(_shutil.rmtree, _TMPD, True)
+DB = os.path.join(_TMPD, "vet_sel_test.db")
 
 WARM = [date(2026, 8, 6), date(2026, 8, 7)]
 RANGE = [date(2026, 8, 10), date(2026, 8, 11), date(2026, 8, 12),

@@ -5,7 +5,15 @@
 import os, sqlite3, sys
 from datetime import date, datetime, timedelta
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..')))
-IST=19800; DB="/tmp/vet_roll.db"
+# ── VET_TMP_TESTS_20261226 ── (DEF-303) the test corpus lives in a temp folder of this run's own, never a
+# fixed /tmp path: two runs at once (the weekly run beside another session) deleted each other's
+# file on 25 Dec 2026. The folder is removed when the test ends.
+import atexit as _atexit
+import shutil as _shutil
+import tempfile as _tempfile
+_TMPD = _tempfile.mkdtemp(prefix="vet_roll_")
+_atexit.register(_shutil.rmtree, _TMPD, True)
+IST=19800; DB=os.path.join(_TMPD, "vet_roll.db")
 DDL="""CREATE TABLE backtest_candles_1m(instrument_token INTEGER,ts INTEGER,underlying TEXT,
 tradingsymbol TEXT,instrument_type TEXT,strike REAL,expiry TEXT,open REAL,high REAL,low REAL,
 close REAL,volume INTEGER,oi INTEGER,PRIMARY KEY(instrument_token,ts));
