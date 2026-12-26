@@ -9,7 +9,12 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { colors, spacing, typography } from "../../tokens";
-import { fmtTime, fmtWhen } from "../../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
+import { fmtDay, fmtTime, fmtWhen } from "../../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
+import { Segmented, useAsk } from "../../components/kit/ui";   // ── REC_SWITCH_20261226 ──
+import { REC_OFF_ASK, recAlert, recCanSwitch, recLine, recMissed, recTone } from "./recorderText";
+
+const F = { fmtDay, fmtTime, fmtWhen };
+const TONE = { good: "var(--c-success)", warn: "var(--c-warning)", off: "var(--c-text-secondary)", wait: "var(--c-text-secondary)" };
 
 const GRADE = {
   clean: { c: "var(--c-success)", t: "clean" },
@@ -35,6 +40,7 @@ export default function RecorderPanel({ Card, btn, inputStyle }) {
   const [msg, setMsg] = useState("");
   const [seam, setSeam] = useState(null);           // ── SEAM_CHECK_20261031 ──
   const [seamBusy, setSeamBusy] = useState(false);
+  const { ask, dialog } = useAsk();                 // ── REC_SWITCH_20261226 ──
 
   const load = useCallback(async () => {
     try { setSt(await api("/api/recorder/status?days=10")); setErr(""); }
@@ -58,6 +64,20 @@ export default function RecorderPanel({ Card, btn, inputStyle }) {
     try { await api("/api/recorder/pull", "POST", {}); setMsg("Pass started — the table refreshes as it lands."); setTimeout(load, 5000); }
     catch (e) { setMsg(`Not started: ${e.message}`); } finally { setBusy(false); }
   };
+  /* ── REC_SWITCH_20261226 ── the switch: off asks first (a day not recorded cannot be downloaded whole again) */
+  const setOn = async (want) => {
+    if (busy || !st?.health || want === (st.health.on ? "on" : "off")) return;
+    if (want === "off" && !(await ask(REC_OFF_ASK))) return;
+    setBusy(true); setMsg("");
+    try {
+      await api("/api/recorder/settings", "POST", { enabled: want === "on" });
+      setMsg(want === "on" ? "Recording is on. The first look runs within a minute." : "Recording is off.");
+      await load();
+    } catch (e) { setMsg(`Not changed: ${e.message}`); } finally { setBusy(false); }
+  };
+  const h = st?.health;
+  const tone = recTone(h), missed = recMissed(h, F);
+
   const saveFolder = async () => {
     setBusy(true); setMsg("");
     try { await api("/api/recorder/settings", "POST", { backup_dir: folder.trim() }); setEdit(false); setMsg("Backup folder saved."); await load(); }
@@ -71,15 +91,29 @@ export default function RecorderPanel({ Card, btn, inputStyle }) {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: spacing.md, flexWrap: "wrap", marginBottom: spacing.sm }}>
         <div style={{ ...typography.label, color: colors.text.muted }}>Own data recorder (Kite · NIFTY)</div>
         <div style={{ display: "flex", gap: spacing.sm }}>
-          <button style={btn("default")} onClick={load} disabled={busy}>Refresh</button>
+          <button style={btn("default")} onClick={load} disabled={busy}>Check again</button>
           <button style={btn("default")} onClick={pull} disabled={busy || st?.busy}>{st?.busy ? "Recording…" : "Pull now"}</button>
         </div>
       </div>
       <div style={{ fontSize: 13, color: colors.text.secondary, lineHeight: 1.5, marginBottom: spacing.md }}>
         Exchange 1m candles from Kite for NIFTY spot and every strike within ±10 steps of the day's range, for the current-week,
         next-week and monthly expiries — pulled every 30 min from 09:45, finalised at 15:40 (15:32 on expiry day). Stored beside
-        backtest.db; Dhan data is never touched. Backtests do not read it yet.
+        backtest.db; Dhan data is never touched. A backtest uses a recorded day once the seam check below has passed.
       </div>
+      {/* ── REC_SWITCH_20261226 ── is it recording, the switch, the days missed */}
+      {h && (
+        <div data-testid="rec-check" data-state={h.state} style={{ display: "flex", alignItems: "center", gap: `${spacing.sm}px ${spacing.md}px`, flexWrap: "wrap",
+              padding: `${spacing.sm}px ${spacing.md}px`, marginBottom: spacing.md, borderRadius: 10, background: colors.bg.tertiary }}>
+          <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 5, background: TONE[tone], flexShrink: 0 }} />
+          <span data-testid="rec-line" style={{ flex: "1 1 320px", minWidth: 0, fontSize: 13, lineHeight: 1.5, color: colors.text.primary }}>{recLine(h, F)}</span>
+          {recCanSwitch(h) && <Segmented label="Recording" options={[["on", "On"], ["off", "Off"]]} value={h.on ? "on" : "off"} onChange={setOn} />}
+        </div>
+      )}
+      {missed && (
+        <div data-testid="rec-missed" style={{ fontSize: 12.5, lineHeight: 1.5, color: colors.warning, marginBottom: spacing.md }}>
+          {missed} {recAlert(h, F)}
+        </div>
+      )}
       {err && <div style={{ fontSize: 12, color: colors.loss, marginBottom: spacing.sm }}>{err}</div>}
       {st?.last_error && <div style={{ fontSize: 12, color: colors.warning, marginBottom: spacing.sm }}>Last pass stopped: {st.last_error}</div>}
 
@@ -176,6 +210,7 @@ export default function RecorderPanel({ Card, btn, inputStyle }) {
       </div>
       {st?.db_path && <div style={{ marginTop: spacing.sm, fontSize: 11.5, color: colors.text.muted }}>DB: <span style={{ fontFamily: "monospace" }}>{st.db_path}</span>{st.size_mb != null ? ` · ${st.size_mb} MB` : ""}{st.session_config_days ? ` · strategy configs saved for ${st.session_config_days} day${st.session_config_days > 1 ? "s" : ""}` : ""}</div>}
       {msg && <div style={{ marginTop: spacing.sm, fontSize: 12, color: msg.startsWith("Not") ? colors.loss : colors.text.secondary }}>{msg}</div>}
+      {dialog}
     </Card>
   );
 }

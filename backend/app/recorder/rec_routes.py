@@ -28,7 +28,8 @@ def status(days: int = 15):
     out = {"ok": True, "fence": RD.FENCE, "db_path": str(p), "exists": p.exists(),
            "cutover": RD.CUTOVER.isoformat(), "busy": RJ.busy(), "last_pass": RJ.STATE.last_pass,
            "last_error": RJ.STATE.last_error, "backup_dir": str(folder), "backup_off_machine": off,
-           "keep": int(RJ.load_settings().get("keep") or RJ.BACKUP_KEEP_DEFAULT), "enabled": RJ.enabled(), "days": []}
+           "keep": int(RJ.load_settings().get("keep") or RJ.BACKUP_KEEP_DEFAULT), "enabled": RJ.enabled(), "days": [],
+           "health": RJ.health()}                # ── REC_SWITCH_20261226 ── is it recording, who decides, the days missed
     if not p.exists():
         return out
     wal = p.with_name(p.name + "-wal")
@@ -73,9 +74,13 @@ def settings(req: SettingsReq):
         if not 1 <= int(req.keep) <= 30:
             raise HTTPException(400, "keep must be 1–30")
         new["keep"] = int(req.keep)
-    if req.enabled is not None:
-        new["enabled"] = bool(req.enabled)
-    return {"ok": True, "settings": RJ.save_settings(new)}
+    out = RJ.save_settings(new)
+    if req.enabled is not None:                  # ── REC_SWITCH_20261226 ── the switch on Backtest → Backfill
+        try:
+            out = RJ.set_enabled(bool(req.enabled))
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+    return {"ok": True, "settings": out, "health": RJ.health()}
 
 
 class PullReq(BaseModel):

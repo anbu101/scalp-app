@@ -490,7 +490,7 @@ RJ.is_admin = lambda: True
 spawned = []
 RJ._spawn = (lambda f, *a, **k: spawned.append(f) or True)
 RJ.recorder_driver_job()
-check("admin: the driver hands the pass to the worker", spawned == [RJ.run_pass], spawned)
+check("admin: the driver hands the pass to the worker", spawned == [RJ._driver_pass], spawned)   # REC_SWITCH_20261226: the pass, then the look for missed days
 # caffeinate (macOS path, faked)
 started = []
 
