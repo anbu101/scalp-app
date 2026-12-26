@@ -62,6 +62,10 @@ Answers come from `payoff_fixture.py`: made-up positions put through the real ma
 
     PYTHONPATH=../backend python3 uitest/test_ui_fib.py         # 23 checks; its own port, so it may run while Scalp is open
 
+## BB_V3 Beacon on the Backtest page (BB3_BACKTEST_20261226)
+
+    PYTHONPATH=../backend python3 uitest/test_ui_bb3.py         # its own port, so it may run while Scalp is open
+
 ## Stop button and account loss limit (ACCOUNT_GUARD_20261224)
 
     PYTHONPATH=../backend python3 uitest/test_ui_stop_trading.py  # 125 checks: three layouts, two themes, 1440 and 390 px; its own port, so it may run while Scalp is open

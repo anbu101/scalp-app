@@ -1,0 +1,314 @@
+# backend/app/backtest/bb3/beacon_sim.py
+#
+# ── BB3_BACKTEST_20261226 ── (TD-370) BB_V3 "Beacon": the day-by-day simulation over loaded data.
+"""BB_V3 "Beacon" backtest simulation (no database, no app state).
+
+Input: a list of sessions, each a dict
+    date (datetime.date), epoch (00:00 IST of the day, seconds),
+    spot  {minute: (o, h, l, c)}             BankNifty index, 09:15..15:29
+    expiry 'YYYY-MM-DD'                       the current monthly contract of the day
+    opt   {(strike, 'CE'|'PE'): {minute: (o, h, l, c, volume)}}   that contract's candles
+Sessions with fewer than 300 index candles are left out by the caller (they do not count for the
+day levels either). A session with no option candles still counts for the index levels.
+
+Fills, as the study priced them: a decision at the close of minute m buys at the close of the next
+minute in which the option traded (m + 1 .. m + 5); a planned exit at minute q sells at the close of
+the first traded minute from q (up to 4 later, else up to 15 later, else the value modelled from the
+nearest strike that traded). A resting stop fills at the stop, or at the minute's open when it opened
+through it. "live" = the price of the moment instead: buy at the open of minute m + 1, sell at the
+open of the minute after the exit candle.
+"""
+import math
+from datetime import date
+
+from app.engine.bb_v3 import beacon_core as core
+from app.engine.bb_v3.beacon_core import NB, mm
+
+MIN_CANDLES = 300              # a session with fewer index candles is left out (and does not count for the levels)
+
+
+def _traded(c):
+    return c is not None and (c[4] or 0) > 0 and c[3] is not None and math.isfinite(c[3])
+
+
+class Chain:
+    def __init__(self, s):
+        self.s = s; self.opt = s.get("opt") or {}
+
+    def has(self, K, side):
+        return (K, side) in self.opt
+
+    def cell(self, K, side, q):
+        a = self.opt.get((K, side))
+        return a.get(q) if a else None
+
+    def px(self, K, side, m, fwd=4):
+        a = self.opt.get((K, side))
+        if not a:
+            return None
+        for q in range(m, min(m + fwd + 1, NB)):
+            c = a.get(q)
+            if _traded(c):
+                return float(c[3])
+        return None
+
+    def open_px(self, K, side, m, fwd=15):
+        a = self.opt.get((K, side))
+        if not a:
+            return None, None
+        for q in range(m, min(m + fwd + 1, NB)):
+            c = a.get(q)
+            if c is not None and (c[4] or 0) > 0 and c[0] is not None and math.isfinite(c[0]):
+                return float(c[0]), (None if q == m else "late")
+        return None, None
+
+    def quote(self, side, m):
+        def f(K):
+            c = self.cell(K, side, m)
+            if not _traded(c):
+                return None
+            return float(c[3]), float(c[4] or 0)
+        return f
+
+
+def _bs(S, K, T, v, call):
+    if T <= 0 or v <= 0:
+        return max(0.0, (S - K) if call else (K - S))
+    d1 = (math.log(S / K) + .5 * v * v * T) / (v * math.sqrt(T)); d2 = d1 - v * math.sqrt(T)
+    n = lambda x: .5 * (1 + math.erf(x / math.sqrt(2)))
+    return S * n(d1) - K * n(d2) if call else K * n(-d2) - S * n(-d1)
+
+
+def modelled(ch, spot_c, K, side, q):
+    """Value of a strike that did not trade around minute q: the volatility of the nearest strike
+    that did trade there (the study's rule)."""
+    s = ch.s; S = float(spot_c[q]); call = side == "CE"
+    T = max((date.fromisoformat(s["expiry"]) - s["date"]).days + (NB - q) / NB, .02) / 365
+    near = []
+    for (k, sd) in ch.opt:
+        if sd != side:
+            continue
+        p0 = ch.px(k, side, q, fwd=2)
+        if p0 is not None and p0 > max(0.0, (S - k) if call else (k - S)) + 1:
+            near.append((abs(k - K), k, p0))
+    if not near:
+        return max(.05, (S - K) if call else (K - S))
+    _, k0, p0 = min(near)
+    lo, hi = .02, 2.0
+    v = (lo + hi) / 2
+    for _ in range(50):
+        v = (lo + hi) / 2
+        if _bs(S, k0, T, v, call) > p0:
+            hi = v
+        else:
+            lo = v
+    return max(.05, _bs(S, K, T, v, call))
+
+
+def exit_px(ch, spot_c, K, side, q):
+    b = ch.px(K, side, q)
+    if b is not None:
+        return b, None
+    b = ch.px(K, side, q, fwd=15)
+    if b is not None:
+        return b, "late"
+    return modelled(ch, spot_c, K, side, q), "modelled"
+
+
+def _open_exit(ch, spot_c, K, side, q):
+    b, how = ch.open_px(K, side, q)
+    if b is not None:
+        return b, how
+    return exit_px(ch, spot_c, K, side, q)
+
+
+def walk(ch, spot_c, K, side, mi, mo, stop_frac, slow, slow_dir, eod, live=False, worst=False):
+    """Hold strike K bought at minute mi until the planned exit mo, the stop, or the slow exit.
+    slow_dir(q) -> True / False / None: the n-minute spot candle completed at minute q closed above
+    its SuperTrend. -> (entry, exit, exit minute, reason, how) or None."""
+    if live:
+        c = ch.cell(K, side, mi)
+        if c is None or not (c[4] or 0) > 0 or c[0] is None or not math.isfinite(c[0]):
+            return None
+        px = float(c[0])
+    else:
+        px = ch.px(K, side, mi)
+    if px is None:
+        return None
+    XP = _open_exit if live else exit_px
+    h = core.Hold(px, stop_frac, slow, plan_exit=mo, eod=eod)
+    res = None
+    for q in range(mi + (0 if live else 1), NB):
+        c = ch.cell(K, side, q)
+        cnd = (c[0], c[1], c[2], c[3]) if _traded(c) else None
+        if live and q == mi:
+            if cnd is not None and h.stop is not None and cnd[2] <= h.stop and cnd[3] < px:
+                res = (h.stop, q, "stop", None); break
+            continue
+        r = h.step(q, cnd)
+        if r is None and slow and (q + 1) % slow[1] == 0:
+            r = h.slow_bar(q, slow_dir(q))
+        if r is not None:
+            why, price, qx = r
+            if price is not None:
+                res = (price, qx, why, None)
+            else:
+                b, fb = XP(ch, spot_c, K, side, qx); res = (b, qx, why, fb)
+            break
+    if res is None:
+        b, fb = XP(ch, spot_c, K, side, mo); res = (b, mo, "time", fb)
+    b, qx, why, fb = res
+    if worst:
+        c = ch.cell(K, side, mi)
+        if c is not None and (c[4] or 0) > 0:
+            px = float(c[1])
+        c = ch.cell(K, side, qx)
+        if why != "stop" and c is not None and (c[4] or 0) > 0:
+            b = float(c[2])
+    return px, b, qx, why, fb
+
+
+def run(sessions, cfg=None, slip=2.0, qty=300, charges=None, late=0, live=False, worst=False,
+        start=None, end=None, progress=None, cancelled=None):
+    """-> dict(trades=[...], skipped={reason: count}, days=n, cancelled=bool).
+    cfg: the core's (nested) settings. charges(entry, exit, qty) -> rupees. Trades open on sessions
+    from start to end; sessions before start only warm the indicators up, and the session after end
+    only closes a weekend call."""
+    cfg = core.merged(cfg)
+    days = [core.clean_day(s["spot"]) for s in sessions]
+    keep = [i for i, d in enumerate(days) if d is not None and d["n"] >= MIN_CANDLES]
+    sessions = [sessions[i] for i in keep]; days = [days[i] for i in keep]
+    lv = core.day_levels(days)
+    eod = mm(cfg["eod"])
+    N = len(sessions)
+    skipped = {}
+
+    def skip(why):
+        skipped[why] = skipped.get(why, 0) + 1
+
+    def ts(i, m):
+        return sessions[i]["epoch"] + (555 + m) * 60
+
+    def mk(i, j, K, off, a, b, fb, m_in, m_out, leg, side, why):
+        bi, so = a + slip, max(.05, b - slip)
+        chg = float(charges(bi, so, qty)) if charges else 0.0
+        return {"day": sessions[i]["date"], "exit_day": sessions[j]["date"], "entry_ts": ts(i, m_in),
+                "exit_ts": ts(j, m_out), "raw_in": a, "raw_out": b, "entry_price": bi, "exit_price": so,
+                "strike": K, "off": off, "charges": chg, "gross": (so - bi) * qty,
+                "net": (so - bi) * qty - chg, "fallback": fb, "leg": leg, "side": side, "why": why,
+                "expiry": sessions[i]["expiry"], "qty": qty,
+                "idx_in": days[i]["c"][min(m_in, NB - 1)], "idx_out": days[j]["c"][min(m_out, NB - 1)]}
+
+    # indicators first (index only), then the sessions one by one, so at most two option chains are in memory
+    lanes = []
+    for lane, side, leg in (("calls", "CE", "call"), ("puts", "PE", "put")):
+        p = cfg[lane]
+        if not p.get("on"):
+            continue
+        n = int(p["n"])
+        ser = core.Series(n)
+        for d in days:
+            ser.add_day(d)
+        ind = ser.lane(int(p["bb_len"]), float(p["bb_k"]), int(p["rsi_len"]), int(p["st_len"]), float(p["st_mult"]))
+        slow = sser = sst = None
+        if side == "PE" and p.get("slow_arm_pct"):
+            sn = int(p["slow_n"]); slow = (float(p["slow_arm_pct"]) / 100.0, sn)
+            sser = core.Series(sn)
+            for d in days:
+                sser.add_day(d)
+            sst = sser.st_only(int(p["slow_st_len"]), float(p["slow_st_mult"]))
+        stop_frac = (float(p["stop_pct"]) / 100.0) if p.get("stop_pct") else None
+        lanes.append((p, side, leg, n, ser, ind, slow, sser, sst, stop_frac))
+    w = cfg["weekend"]
+    em = mm(cfg["eod"]); bm = mm(w["buy"]); sm = mm(w["sell"])
+    cache = {}
+
+    def chain(i):
+        if i not in cache:
+            for k in [k for k in cache if k < i - 1]:
+                del cache[k]
+            o = sessions[i].get("opt")
+            cache[i] = Chain(dict(sessions[i], opt=(o() if callable(o) else o) or {}))
+        return cache[i]
+
+    cand = []
+    stopped = False
+    for i in range(N):
+        if cancelled and cancelled():
+            stopped = True
+            break
+        if progress:
+            progress(i, N)
+        if (start and sessions[i]["date"] < start) or (end and sessions[i]["date"] > end):
+            continue
+        for p, side, leg, n, ser, ind, slow, sser, sst, stop_frac in lanes:
+            sigs = core.lane_day(ind, ser.start[i], NB // n, n, side, lv[i], p, eod)
+            if not sigs:
+                continue
+            if side == "PE" and not core.put_day_ok(cfg, lv[i]):
+                continue
+            ch = chain(i)
+            if not ch.opt:
+                skip("no option candles"); continue
+            sdir = None
+            if slow:
+                k0 = sser.start[i]
+
+                def sdir(q, k0=k0, sst=sst, sn=slow[1]):
+                    bb = (q + 1) // sn - 1
+                    if bb < 0:
+                        return None
+                    st = sst["st"][k0 + bb]; c = sst["c"][k0 + bb]
+                    return None if st != st else c > st
+            for sg in sigs:
+                a, b = sg["sig"], sg["exit"]
+                k = core.pick_strike(days[i]["c"][a], side, ch.quote(side, a), float(p["cap"]), cfg["pick"])
+                if k is None:
+                    skip("no option under the price ceiling with volume"); continue
+                K, off = k
+                mi = a + 1 + late; mo = min(b + 1 + late, NB - 1)
+                wk = walk(ch, days[i]["c"], K, side, mi, mo, stop_frac, slow, sdir, eod, live=live, worst=worst)
+                if wk is None:
+                    skip("option not traded after the signal"); continue
+                px, bx, qx, why, fb = wk
+                t = mk(i, i, K, off, px, bx, fb, mi, qx, leg, side, why)
+                t["shadow"] = core.guarded(cfg, a); t["sigm"] = a
+                cand.append(t)
+        if w.get("on") and i + 1 < N:
+            gap = (sessions[i + 1]["date"] - sessions[i]["date"]).days
+            exp_change = sessions[i].get("expiry") != sessions[i + 1].get("expiry")
+            if core.weekend_ok(cfg, days[i], lv[i], gap, exp_change):
+                ch, ch2 = chain(i), chain(i + 1)
+                if not ch.opt or not ch2.opt:
+                    skip("weekend call: no option candles"); continue
+                k = core.pick_strike(days[i]["c"][em], "CE", ch.quote("CE", em), float(w["cap"]), cfg["pick"])
+                if k is None:
+                    skip("weekend call: no option under the price ceiling"); continue
+                K, off = k
+                mi = bm + late
+                px = ch.px(K, "CE", mi)
+                if px is None or not ch2.has(K, "CE"):
+                    skip("weekend call: not traded"); continue
+                q, fb = exit_px(ch2, days[i + 1]["c"], K, "CE", sm + late)
+                if worst:
+                    c = ch.cell(K, "CE", mi)
+                    if c is not None and (c[4] or 0) > 0:
+                        px = float(c[1])
+                    c = ch2.cell(K, "CE", sm + late)
+                    if c is not None and (c[4] or 0) > 0:
+                        q = float(c[2])
+                t = mk(i, i + 1, K, off, px, q, fb, mi, sm + late, "weekend", "CE", "time")
+                t["shadow"] = False; t["sigm"] = em
+                cand.append(t)
+    cand.sort(key=lambda t: t["entry_ts"])
+    book = core.Book(cfg); res = []
+    for t in cand:
+        if t["shadow"]:
+            continue
+        if not book.free(t["entry_ts"]):
+            continue
+        if not book.allowed(t["leg"], t["day"]):
+            continue
+        res.append(t); book.opened(t["exit_ts"]); book.closed(t["leg"], t["day"], t["net"])
+    return {"trades": res, "skipped": skipped, "days": N, "cancelled": stopped,
+            "watched": sum(1 for t in cand if t["shadow"])}

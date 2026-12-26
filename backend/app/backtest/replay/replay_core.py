@@ -372,7 +372,9 @@ def build_replay_for(run: dict, trade_id: int) -> dict:
     if under_src and under_src.get("underlying"):
         underlying = under_src["underlying"]
 
-    corpus = Corpus(corpus_db_path(underlying), underlying)
+    _own = (under_src or {}).get("corpus")       # ── BB3_BACKTEST_20261226 ── BB_V3: the download beside backtest.db
+    _own = Path(runs_db_path()).parent / "corpus" / f"{_own}.db" if _own else None
+    corpus = Corpus(str(_own) if _own and _own.exists() else corpus_db_path(underlying), underlying)
     # ── TRADE_REPLAY_STREAM_20261017 ── the live replay shadows the corpus table
     # on THIS read-only connection with a TEMP view that adds the forming bars
     # (never written anywhere); every reader below then sees them unchanged.

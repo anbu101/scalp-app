@@ -34,6 +34,8 @@ import { fmtIcSl } from "./backtest/paramFormat";
 import { tsgBankLotFromSaved, tsgBankText, tsgBankFieldLabel } from "./backtest/tsgBankPerLot";   // ── TSG2_BANK_PER_LOT_20261219 ──
 import { FibForm, FibPoints, loadFibForm, saveFibForm } from "./backtest/FibBacktest";   // ── FIB_V1_20261224 ──
 import { fibConfigOf, fibDescribe, fibPointsByRule, fibPointsByYear, isFibConfig } from "./backtest/fibConfig";   // ── FIB_V1_20261224 ──
+import { BeaconForm, BeaconLegs, loadBb3Form, saveBb3Form } from "./backtest/BeaconBacktest";   // ── BB3_BACKTEST_20261226 ──
+import { bb3ConfigOf, bb3Describe, isBb3Config } from "./backtest/beaconConfig";   // ── BB3_BACKTEST_20261226 ──
 import { emcFormFromSaved } from "../strategies/emc/emcFormDefaults";   // ── EMC_FORM_EDE_20261215 ──
 import { count, fmtMoney, fmtPrice, fmtStamp, fmtUntil } from "../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
 import { Money } from "../components/kit/ui";
@@ -521,6 +523,10 @@ export function describeConfig(cfg) {
     if (cfg.lots) add("Lots", cfg.lots);
     if (cfg.skip_expiry_day) add("Expiry", "skipped");
     if (dteMultChip(cfg)) add("DTE lots", dteMultChip(cfg));
+    return out;
+  }
+  if (isBb3Config(cfg)) {   // ── BB3_BACKTEST_20261226 ──
+    bb3Describe(cfg).forEach(([k, v]) => add(k, v));
     return out;
   }
   if (isFibConfig(cfg)) {   // ── FIB_V1_20261224 ──
@@ -1011,7 +1017,7 @@ function csvEscape(v) {
 // the strategy diag block, the run's OWN date range in the file name), one
 // file per run. Used by the Queue and Compare Runs tabs (per row + selected).
 const runDiagOf = (s) => s?.diag_brk || s?.diag_stfc
-  || s?.diag_emc || s?.diag_vet || s?.diag_tma2 || s?.diag_ic3 || s?.diag_fib;   // ── FIB_V1_20261224 ──   // ── IC3_BACKTEST_20261205 ──
+  || s?.diag_emc || s?.diag_vet || s?.diag_tma2 || s?.diag_ic3 || s?.diag_fib || s?.diag_bb3;   // ── BB3_BACKTEST_20261226 ──   // ── FIB_V1_20261224 ──   // ── IC3_BACKTEST_20261205 ──
 export async function downloadRunCsvFiles(apiCall, runIds, onProgress) {
   const safe = (x) => String(x || "").replace(/[^0-9A-Za-z_-]/g, "");
   const ids = [...new Set((runIds || []).filter(Boolean))];
@@ -1336,7 +1342,7 @@ export default function Backtest() {
   const [strategyId, setStrategyId] = useState(
      // ── WICK_PST_V1_REMOVAL ── WICK_V1 / PST_V1 dropped; a stale saved id
      // now falls through to SCALP_V1 instead of selecting a dead strategy.
-     ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "TSG_V1", "TSG_V2", "TMA_V1", "TMA_V2", "VET_V1", "BRK_V1", "ORB_V1", "STFC_V1", "EMC_V1", "IC_V3", "IC_V4", "FIB_V1"].includes(saved.strategyId) /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 removed: stale saved selection falls back to SCALP_V1 */ ? saved.strategyId : "SCALP_V1"
+     ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2", "TSG_V1", "TSG_V2", "TMA_V1", "TMA_V2", "VET_V1", "BRK_V1", "ORB_V1", "STFC_V1", "EMC_V1", "IC_V3", "IC_V4", "FIB_V1", "BB_V3" /* ── BB3_BACKTEST_20261226 ── */].includes(saved.strategyId) /* ── VAP_BT_UI_HIDE_20260827 ── VAP_V1 removed: stale saved selection falls back to SCALP_V1 */ ? saved.strategyId : "SCALP_V1"
   );
   const isHedge = strategyId === "SCALP_V3";
   const isV3 = strategyId === "SCALP_V3";   // ── V3_RISK_LIMITS ──
@@ -1878,6 +1884,11 @@ export default function Backtest() {
   const [fib, setFib] = useState(loadFibForm);
   useEffect(() => { saveFibForm(fib); }, [fib]);
   // ── FIB_V1_20261224 ── END
+  // ── BB3_BACKTEST_20261226 ── BEGIN: BB_V3 "Beacon", one state object, the config itself (buildConfig dep: bb3)
+  const isBB3 = strategyId === "BB_V3";
+  const [bb3, setBb3] = useState(loadBb3Form);
+  useEffect(() => { saveBb3Form(bb3); }, [bb3]);
+  // ── BB3_BACKTEST_20261226 ── END
   const [orbOrbMin, setOrbOrbMin] = useState(orbSaved.orbMin ?? 90);
   const [orbTrigger, setOrbTrigger] = useState(orbSaved.trigger ?? "high");
   const [orbPremMax, setOrbPremMax] = useState(orbSaved.premMax ?? 200);
@@ -2213,6 +2224,7 @@ export default function Backtest() {
       };
     }
     if (sid === "FIB_V1") return fibConfigOf(fib);   // ── FIB_V1_20261224 ──
+    if (sid === "BB_V3") return bb3ConfigOf(bb3);   // ── BB3_BACKTEST_20261226 ──
     if (sid === "IC_V3") {
       // ── IC3_BACKTEST_20261205 ── entry_days + check_time = describeConfig key
       const leg = (id, opt, cap, lots, sl) => ({ id, action: "SELL", opt_type: opt,
@@ -2688,6 +2700,7 @@ export default function Backtest() {
       icEntryTime, icExitTime, icLegs, icWingMode, icSkewMult,
       ic3,   // ── IC3_BACKTEST_20261205 ── stale-closure rule
       fib,   // ── FIB_V1_20261224 ──
+      bb3,   // ── BB3_BACKTEST_20261226 ──
       icNextOpenTime, icExpiryExitTime, icAdjustOn, icAdjustDelay, icAdjust, icAdjustOnly,   // ── IC_V2 ──
       icWorkers, icMinEntryIv, icShortTpSkipExp, icAdjFill, icExpiryContract, icHedgeFlat, icOpenDrop, icSecond, icRsi,   // ── IC4_ICEFIELD_20261211 ──  ── IC2_HEDGE_FLAT_20261117 ── ── IC2_EXPIRY_NEXT_20261103 ── ── IC_PARALLEL / IC_MIN_ENTRY_IV / IC2_SHORT_TP_SKIP_EXP_20261015 / IC_ADJ_FILL_OPEN_20261101 ── stale-closure rule: buildConfig reads them, so they land here
       tsgAdjCe, tsgAdjPe, tsgAdjAfterIv, tsgAdjAfterSl, tsgAdjTrailArm, tsgAdjTrailGb, tsgAdjSlFrom, tsgEd2,   // ── TSG_V2_20261216 ── stale-closure rule ── TSG_V2_ED11_20261216 ── ── TSG_V2_ED2_20261217 ──
@@ -2721,6 +2734,7 @@ export default function Backtest() {
   // so saved/queued/swept configs without compounding are unchanged.
   const buildConfig = useCallback((sid) => {
     const base = buildConfigBase(sid);
+    if (sid === "BB_V3") return base;   // ── BB3_BACKTEST_20261226 ── fixed lots: Beacon takes no lot compounding
     const step = Math.floor(Number(compStep)) || 0, add = Math.floor(Number(compAdd)) || 0;
     // ── LOT_COMP_MAX_20260924 ── cap only when set; scale_rs only when OFF
     // (absent = true), so a default form still emits exactly the two keys.
@@ -2982,7 +2996,7 @@ export default function Backtest() {
     try {
       await apiCall("/api/backtest/run/start", {
         method: "POST",
-        body: JSON.stringify({ strategy_id: strategyId, underlying: "NIFTY", date_from: dateFrom, date_to: dateTo, config_override }),
+        body: JSON.stringify({ strategy_id: strategyId, underlying: strategyId === "BB_V3" ? "BANKNIFTY" : "NIFTY" /* ── BB3_BACKTEST_20261226 ── */, date_from: dateFrom, date_to: dateTo, config_override }),
       });
       setResultStrategy(strategyId);
       // ── RUN_PARAMS_DISPLAY ── show the fresh run's params immediately —
@@ -3130,7 +3144,9 @@ export default function Backtest() {
       <h1 style={{ margin: 0, fontSize: 26, fontWeight: 700 }}>Backtest</h1>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12, marginBottom: 16 }}>
         <p style={{ margin: "4px 0 0", flex: "1 1 320px", fontSize: 12, color: colors.text.muted }}>
-            { isFIB   /* ── FIB_V1_20261224 ── */
+            { isBB3   /* ── BB3_BACKTEST_20261226 ── */
+            ? `BB_V3 · BANKNIFTY · MONTHLY OPTIONS BOUGHT ON BANKNIFTY INDEX SIGNALS · One trade at a time, calls and puts close by ${bb3.eod_square_off}${bb3.weekend_on ? ", the weekend call the next morning" : ""}.`
+            : isFIB   /* ── FIB_V1_20261224 ── */
             ? `FIB_V1 · NIFTY · OPENING-CANDLE FIBONACCI BREAKOUT · Backtest only. ${fib.extra_rules?.length ? `${fib.extra_rules.length + 1} rules in one run` /* ── FIB_RULES_20261225 ── */ : "One trade at a time"}, every trade closes ${fib.extra_rules?.length ? "the same day" : `at ${fib.eod_square_off}`}.`
             : isIC3   /* ── IC3_BACKTEST_20261205 ── */
             ? `IC_V3 · NIFTY · SHORT STRANGLE${Number(ic3.wingMax) > 0 ? ` + ₹${ic3.wingMax} WINGS` : ""} (backtest only) · sell CE ≤₹${ic3.ceCap} + PE ≤₹${ic3.peCap} at ${ic3.entryTime} on the first ${ic3.entryDays} trading day${Number(ic3.entryDays) === 1 ? "" : "s"} after expiry · SL +${ic3.ceSl}${ic3.slMode === "pts" ? " pts" : "%"}${Number(ic3.trailPct) > 0 ? ` (→ entry after −${ic3.trailPct}%)` : ""} · ${ic3.checkTime} daily: close ${Number(ic3.lossBuf) > 0 ? `a leg more than ${ic3.lossBuf}% above its entry` : "every leg in loss"}${Number(ic3.reentryDays) > 0 ? ` · a side lost on day 1 is sold again on day${Number(ic3.reentryDays) > 2 ? `s 2–${ic3.reentryDays}` : " 2"}` : ""} · expiry day: close all at ${ic3.expiryExitTime}`   /* ── IC3_HEDGED_20261213 ── */
@@ -3440,6 +3456,7 @@ export default function Backtest() {
           { id: "ORB_V1", label: "ORB V1", sub: "ORB breakout" },   // ── ORB_V1_UI_20260903 ──
           { id: "STFC_V1", label: "STFC V1", sub: "SuperTrend flip-confirm" },   // ── STFC_OPT_20260913 ──
           { id: "FIB_V1", label: "FIB V1", sub: "Fibonacci breakout" },   // ── FIB_V1_20261224 ── backtest only
+          { id: "BB_V3", label: "BB V3", sub: "BankNifty Bollinger + RSI" },   // ── BB3_BACKTEST_20261226 ──
           { id: "EMC_V1", label: "EMC V1", sub: "EMA 7/20 spot→option" },   // ── EMC_FORM_EDE_20261215 ──   // ── EMC_V1_20261011 ──
         ].map((o) => {
           const active = strategyId === o.id;
@@ -3470,13 +3487,13 @@ export default function Backtest() {
               full-width sub-section at the bottom of this grid */}
           {/* ── IC_V1 ── hidden for IC (and TSG): the premium caps live PER
               LEG in the grid below; a shared band here would be a dead knob */}
-          {!isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isVET && !isBRK && !isORB && !isSTFC && !isEMC && !isFIB && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
+          {!isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isVET && !isBRK && !isORB && !isSTFC && !isEMC && !isFIB && !isBB3 && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
             <>
               <Field label="Premium min"><input type="number" style={inputStyle} value={premiumMin} onChange={(e) => setPremiumMin(e.target.value)} /></Field>
               <Field label="Premium max"><input type="number" style={inputStyle} value={premiumMax} onChange={(e) => setPremiumMax(e.target.value)} /></Field>
             </>
           )}
-          {!isV5 && !isHA && !isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isVET && !isBRK && !isORB && !isSTFC && !isEMC && !isFIB && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
+          {!isV5 && !isHA && !isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isVET && !isBRK && !isORB && !isSTFC && !isEMC && !isFIB && !isBB3 && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
             <>
               <Field label="Risk:Reward"><input type="number" step="0.1" style={inputStyle} value={rr} onChange={(e) => setRr(e.target.value)} /></Field>
               <Field label="Min SL pts"><input type="number" style={inputStyle} value={minSl} onChange={(e) => setMinSl(e.target.value)} /></Field>
@@ -4988,6 +5005,7 @@ export default function Backtest() {
             /* ── EMC_V1_20261011 END ── */
           )}
           {isFIB && <FibForm form={fib} setForm={setFib} Field={Field} inputStyle={inputStyle} sectionLabel={tmaSecLabel} />}   {/* ── FIB_V1_20261224 ── */}
+          {isBB3 && <BeaconForm form={bb3} setForm={setBb3} Field={Field} inputStyle={inputStyle} sectionLabel={tmaSecLabel} />}   {/* ── BB3_BACKTEST_20261226 ── */}
           {isIC3 && (
             /* ── IC3_BACKTEST_20261205 BEGIN ── IC_V3 ("Ionic"), backtest only */
             <div style={{ gridColumn: "1 / -1", marginTop: 8 }}>
@@ -5241,7 +5259,7 @@ export default function Backtest() {
               ONLY strategies that don't. Historical note: these were once
               wrongly wrapped in isWick, and the hidden fields kept feeding
               stale localStorage values into every other config. */}
-          {!isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isVET && !isBRK && !isORB && !isSTFC && !isEMC && !isFIB && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
+          {!isIC && !isIC3 && !isTSG && !isTMA && !isTMA2 && !isVET && !isBRK && !isORB && !isSTFC && !isEMC && !isFIB && !isBB3 && (   // ── STFC_OPT_20260913 ── ── FVG_V1_20260916 ── ── EMC_V1_20261011 ──
             <>
               <Field label="Session start"><input type="text" style={inputStyle} value={sessStart} onChange={(e) => setSessStart(e.target.value)} /></Field>
               <Field label="Session end"><input type="text" style={inputStyle} value={sessEnd} onChange={(e) => setSessEnd(e.target.value)} /></Field>
@@ -5254,7 +5272,7 @@ export default function Backtest() {
               below the strategy's own parameters so it is never mixed into
               them. Two modes — calendar step (blank step or lots = off) and
               equity-based (lots follow realised P&L ÷ capital per lot). */}
-          <div style={{ gridColumn: "1 / -1", marginTop: 8, paddingTop: 10, borderTop: `1px solid ${colors.border.dark}` }}>
+          <div style={{ gridColumn: "1 / -1", marginTop: 8, paddingTop: 10, borderTop: `1px solid ${colors.border.dark}`, display: isBB3 ? "none" : undefined /* ── BB3_BACKTEST_20261226 ── */ }}>
             <div style={{ ...tmaSecLabel, marginTop: 0 }}>Lot compounding <span style={{ textTransform: "none", letterSpacing: 0, fontWeight: 400 }}>· all strategies · {compMode === "equity" ? "equity-based sizing" : "blank = off"}</span></div>
             <div style={tmaSecRow}>
               <Field label="Mode">
@@ -5472,6 +5490,7 @@ export default function Backtest() {
               </div>
 
               {resultStrategy === "FIB_V1" && <FibPoints trades={trades} config={resultConfig} Card={Card} />}   {/* ── FIB_V1_20261224 ── */}
+              {resultStrategy === "BB_V3" && <BeaconLegs trades={trades} Card={Card} />}   {/* ── BB3_BACKTEST_20261226 ── */}
               <Card>
                 <div style={{ overflowX: "auto" }}>
                   <table style={{ width: "100%", borderCollapse: "collapse", ...typography.bodyMedium }}>

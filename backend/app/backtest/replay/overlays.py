@@ -59,6 +59,7 @@ def _ro_source(conn):
 UNDERLYING_SOURCE = {
     "BB_V1": {"underlying": "BANKNIFTY", "symbol": "BANKNIFTYFUT"},
     "BB_V2": {"underlying": "BANKNIFTY", "symbol": "BANKNIFTYFUT"},
+    "BB_V3": {"underlying": "BANKNIFTY", "corpus": "BANKNIFTY"},   # ── BB3_BACKTEST_20261226 ── index spot, from corpus/BANKNIFTY.db
 }
 
 
@@ -926,7 +927,17 @@ def ent_text(cfg) -> str:
     return f"{e:g} (CE side) / {round(1 - e, 3):g} (PE side)"
 
 
+# BB_V3 "Beacon" — ── BB3_BACKTEST_20261226 ── the trade on its BankNifty days; the stop is on the option
+def _bb3(ctx) -> dict:
+    c = ctx.cfg
+    leg = str(ctx.legs[0].get("condition") or "").split(" · ")[0] or "Trade"
+    return {"sl_basis": "premium", "tp_basis": "premium",
+            "parity": {"tier": "levels", "detail": "entry, exit and stop; the bands, RSI and SuperTrend are not drawn"},
+            "config_brief": f"Beacon · {leg} · {c.get('candle_min', 2)}m candles, Bollinger {c.get('bb_len', 20)}, one trade at a time"}
+
+
 REGISTRY = {
+    "BB_V3": _bb3,   # ── BB3_BACKTEST_20261226 ──
     "FIB_V1": _fib,   # ── FIB_V1_20261224 ──
     "TMA_V1": lambda c: _tma(c, False),
     "TMA_V2": lambda c: _tma(c, True),

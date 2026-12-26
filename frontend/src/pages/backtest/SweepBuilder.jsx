@@ -30,6 +30,7 @@ import {   // ── VET_FG_SWEEP_20261207 ── flip-guard window axes (TD-164
   fmtFgWindow, fmtFgStart, fmtFgEnd, dropBadFgCombos,
 } from "./vetFlipGuardSweep";
 import { FIB_AXES } from "./fibConfig";   // ── FIB_V1_20261224 ──
+import { BB3_AXES } from "./beaconConfig";   // ── BB3_BACKTEST_20261226 ──
 
 const OAT_MAX = 12;
 const GRID_MAX = 30;
@@ -918,6 +919,7 @@ const AXES = [
     hint: "BOTH, CE, PE", parse: (tok) => { const v = tok.trim().toUpperCase(); return ["BOTH", "CE", "PE"].includes(v) ? { v } : { err: `"${tok}" must be BOTH, CE or PE` }; },
     apply: (c, v) => { c.direction = v; }, fmt: (v) => v },
   ...FIB_AXES,   // ── FIB_V1_20261224 ── every setting of the form
+  ...BB3_AXES,   // ── BB3_BACKTEST_20261226 ── every setting of the Beacon form
 ];
 /* ── SWEEP_AXES END ── */
 
@@ -1058,7 +1060,7 @@ export default function SweepBuilder({
         await apiCall("/api/backtest/queue/enqueue", {
           method: "POST",
           body: JSON.stringify({
-            strategy_id: strategyId, underlying: "NIFTY",
+            strategy_id: strategyId, underlying: strategyId === "BB_V3" ? "BANKNIFTY" : "NIFTY" /* ── BB3_BACKTEST_20261226 ── */,
             date_from: dateFrom, date_to: dateTo,
             config_override: cfg,
             label: `${SWEEP_PREFIX}${sweepName} · ${comboLabel(overrides)}`,
