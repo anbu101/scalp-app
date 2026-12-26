@@ -280,7 +280,7 @@ with sync_playwright() as p:
     shot(pg, "words-admin-1440")
     check("TC-UIAL-0119", [(x["title"], x["text"], x["button"]) for x in r[1:]] == [
               ("Iron Condor V2: not enough margin", "₹1,23,200 needed, ₹98,500 available. No order was sent.", "Open Iron Condor V2"),
-              ("Orders cannot reach Zerodha", "The static IP server does not answer. The app is trying to restart it. Check your open positions in Kite.", "Open Connections"),
+              ("Orders cannot reach Zerodha", "The static IP server did not answer twice in a row. The app keeps checking and tries to repair it if it stays silent. Check your open positions in Kite.", "Open Connections"),
               ("VET V1: order rejected", "Zerodha did not take the order. No position was opened.", "Open VET V1")]
           and r[3]["raw"] == f"{SYM} order REJECTED 251117000123456", "an admin reads a plain sentence with the strategy's name, one button where something can be done, and the app's own text small below", r)
     pg.click("text=Open VET V1")

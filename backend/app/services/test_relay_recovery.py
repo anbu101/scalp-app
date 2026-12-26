@@ -33,6 +33,8 @@ class Clock:
     def time(self):
         return self.t
 
+    monotonic = time                  # ── RELAY_CALM_20261226 ── this computer never sleeps here
+
     def sleep(self, s):
         self.t += s
 

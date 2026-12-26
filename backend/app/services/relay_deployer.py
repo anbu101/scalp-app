@@ -9,6 +9,7 @@ clicks "Deploy Relay" in the Connections UI.
 No manual steps needed on the OCI side after this runs.
 """
 
+import errno
 import io
 import textwrap
 import os
@@ -501,7 +502,75 @@ def _invalidate_relay_cache():
 _HEALTH_TIMEOUT_S = 5   # generous — survives OCI jitter without false positives
 
 
+# ── RELAY_CALM_20261226 BEGIN ── (DEF-328, TD-374)
+# One slow answer on a busy Wi-Fi raised "Orders cannot reach Zerodha". Now a
+# failure counts only when a second check fails too, and two cases are told
+# apart from a server that is down:
+#   * the computer has just woken up (a Mac wakes for seconds at a time in its
+#     sleep, without a network): not judged for _WAKE_QUIET_S;
+#   * the computer itself has no network: said after _NO_NET_CHECKS in a row,
+#     with its own words (RELAY_NETWORK).
+# Orders do not look at any of this: each one tries the relay itself.
+_RECHECK_AFTER_S = 5
+_WAKE_QUIET_S    = 60
+_NO_NET_CHECKS   = 3
+_NO_NET_ERRNOS   = frozenset(getattr(errno, n) for n in ("ENETDOWN", "ENETUNREACH", "EADDRNOTAVAIL"))
+
+_no_net_urls  = set()    # relays whose last check failed because this computer has no network
+_no_net_count = 0
+_net_said     = False    # the alert that is on names this computer's network, not the server
+_clock_offset = None     # wall clock minus monotonic clock, which stands still while a Mac or Linux computer sleeps
+_woke_at      = None     # monotonic time
+
+
+def _is_no_network(e) -> bool:
+    """True when the error says that this computer has no network. Looks through the wrapped errors."""
+    seen, todo = set(), [e]
+    while todo:
+        x = todo.pop()
+        if not isinstance(x, BaseException) or id(x) in seen:
+            continue
+        seen.add(id(x))
+        if isinstance(x, OSError) and x.errno in _NO_NET_ERRNOS:
+            return True
+        todo += [x.__cause__, x.__context__, getattr(x, "reason", None), *x.args]
+    return False
+
+
+def _just_woke() -> bool:
+    """True within _WAKE_QUIET_S of the computer waking up. On Windows both clocks run on in sleep: see _nap."""
+    global _clock_offset, _woke_at
+    mono = time.monotonic()
+    offset = time.time() - mono
+    if _clock_offset is not None and offset - _clock_offset > 5:
+        _woke_at = mono
+    _clock_offset = offset
+    return _woke_at is not None and mono - _woke_at < _WAKE_QUIET_S
+
+
+def _nap(seconds):
+    """time.sleep that notices when the computer slept in it, on Windows too."""
+    global _woke_at
+    t0 = time.monotonic()
+    time.sleep(seconds)
+    if time.monotonic() - t0 > seconds + 20:
+        _woke_at = time.monotonic()
+
+
 def _check_relay_health_with_retry(url: str) -> bool:
+    if _check_relay_health_once(url):
+        return True
+    if is_alert_active(_RELAY_DOWN_KEY) and not _net_said:
+        return False                 # already said: one check at a time, the repair is not held up
+    _nap(_RECHECK_AFTER_S)
+    if not _check_relay_health_once(url):
+        return False
+    write_audit_log("[RELAY] Health check: no answer at first, the second check is fine")
+    return True
+
+
+def _check_relay_health_once(url: str) -> bool:
+    _no_net_urls.discard(url)
     try:
         resp = _session.get(f"{url}/health", timeout=_HEALTH_TIMEOUT_S)
         if resp.status_code == 200:
@@ -513,8 +582,8 @@ def _check_relay_health_with_retry(url: str) -> bool:
         if resp.status_code == 503:
             write_audit_log("[RELAY] Health check — relay returned 503 (overloaded)")
     except Exception as e:
-        import time
-
+        if _is_no_network(e):
+            _no_net_urls.add(url)
         now = time.time()
         last = _last_unreachable_log.get(url, 0)
 
@@ -522,6 +591,7 @@ def _check_relay_health_with_retry(url: str) -> bool:
             write_audit_log(f"[RELAY] Health check failed: {e}")
             _last_unreachable_log[url] = now
     return False
+# ── RELAY_CALM_20261226 END ──
 
 
 # --------------------------------------------------
@@ -704,10 +774,19 @@ def _relay_monitor_loop():
             _run_one_relay_check()
         except Exception as e:
             write_audit_log(f"[RELAY_MONITOR][ERROR] {e}")
-        time.sleep(MONITOR_INTERVAL_S)
+        _nap(MONITOR_INTERVAL_S)     # ── RELAY_CALM_20261226 ──
+
+
+def _relay_enabled_now() -> bool:       # ── RELAY_CALM_20261226 ──
+    try:
+        return bool(json.loads(RELAY_CONFIG_PATH.read_text()).get("enabled"))
+    except Exception:
+        return True                  # unreadable just now: judge as before
 
 
 def _run_one_relay_check():
+    global _relay_fail_count, _last_recovery_ts, _no_net_count, _net_said
+
     if not RELAY_CONFIG_PATH.exists():
         return
 
@@ -717,15 +796,18 @@ def _run_one_relay_check():
         return
 
     if not cfg.get("enabled"):
+        # ── RELAY_CALM_20261226 ── switched off: nothing of the last outage may mute the next one
+        clear_alert_once(_RELAY_DOWN_KEY)
+        _net_said, _no_net_count, _relay_fail_count = False, 0, 0
         return
 
     relays = cfg.get("relays", [])
     if not relays:
         return
 
-    global _relay_fail_count, _last_recovery_ts
-
     any_active = False
+    failed = []                      # ── RELAY_CALM_20261226 ──
+    _just_woke()                     # a sleep since the last check is noticed before this one
 
     # 🔥 PRIORITIZE PRIMARY FIRST
     primary = None
@@ -747,21 +829,34 @@ def _run_one_relay_check():
         host = relay.get("host", url)
 
         is_active = _check_relay_health_with_retry(url)
-        _handle_health_result(is_active, host)
+        if not is_active:            # ── RELAY_CALM_20261226 ── judged below
+            failed.append((url, host))
+            continue
+        _handle_health_result(True, host)
+        any_active = True
+        _last_unreachable_log.pop(host, None)  # reset when recovered
 
-        import time
-
-        if is_active:
-            any_active = True
-            _last_unreachable_log.pop(host, None)  # reset when recovered
-        else:
-            now = time.time()
-            last = _last_unreachable_log.get(host, 0)
-
-            # 🔥 log only once every 30 seconds
-            if now - last > 30:
-                write_audit_log(f"[RELAY_MONITOR] {host} unreachable")
-                _last_unreachable_log[host] = now
+    # ── RELAY_CALM_20261226 BEGIN ──
+    if failed and not _relay_enabled_now():
+        return                       # switched off while this round was checking
+    if failed and _just_woke():
+        write_audit_log("[RELAY_MONITOR] no answer right after this computer woke up — not judged yet")
+        failed = []
+        if not any_active:
+            return
+    no_net = bool(failed) and not any_active and all(u in _no_net_urls for u, _ in failed)
+    _no_net_count = _no_net_count + 1 if no_net else 0
+    if no_net and _no_net_count < _NO_NET_CHECKS:
+        write_audit_log(f"[RELAY_MONITOR] this computer has no network ({_no_net_count} of {_NO_NET_CHECKS} checks)")
+        return
+    for url, host in reversed(failed):   # the primary last: it looks whether a backup is still there
+        _handle_health_result(False, host)
+        now = time.time()
+        # 🔥 log only once every 30 seconds
+        if now - _last_unreachable_log.get(host, 0) > 30:
+            write_audit_log(f"[RELAY_MONITOR] {host} unreachable")
+            _last_unreachable_log[host] = now
+    # ── RELAY_CALM_20261226 END ──
 
     if any_active:
         _relay_fail_count = 0
@@ -774,6 +869,7 @@ def _run_one_relay_check():
                 severity="info",
             )
             clear_alert_once(_RELAY_DOWN_KEY)
+        _net_said = False            # ── RELAY_CALM_20261226 ──
         return
 
     # ALL relays failed
@@ -783,14 +879,31 @@ def _run_one_relay_check():
     # 🔔 In-app alert — edge-triggered: fires ONCE when all relays first go
     # down, then suppressed (this runs every 30s) until a relay recovers in the
     # any_active branch above, which clears the key and re-arms it.
-    record_alert_once(
-        _RELAY_DOWN_KEY,
-        "RELAY_DOWN",
-        "All order relays are DOWN — live orders cannot reach the broker. "
-        "Auto-recovery is attempting to restart the relay; a direct fallback "
-        "may apply. Verify any open positions.",
-        severity="error",
-    )
+    if no_net:                       # ── RELAY_CALM_20261226 ──
+        # the words "order relays are DOWN" are what the Fleet Monitor knows the cause by
+        if record_alert_once(
+            _RELAY_DOWN_KEY,
+            "RELAY_NETWORK",
+            "This computer has no network, so all order relays are DOWN for it — live orders "
+            "cannot reach the broker. Verify any open positions.",
+            severity="error",
+        ):
+            _net_said = True
+    else:
+        if _net_said:                # the network is back, the server is not: say that too
+            _net_said = False
+            clear_alert_once(_RELAY_DOWN_KEY)
+            _send_relay_telegram("🚨 <b>ALL RELAYS DOWN</b>\n\n"
+                                 "This computer's network is back, but the relay does not answer.\n\n"
+                                 "Orders WILL FAIL. Check immediately.")
+        record_alert_once(
+            _RELAY_DOWN_KEY,
+            "RELAY_DOWN",
+            "All order relays are DOWN — live orders cannot reach the broker. "
+            "Two checks in a row had no answer. The app keeps checking and tries "
+            "to repair the relay if it stays silent. Verify any open positions.",
+            severity="error",
+        )
 
     if _relay_fail_count >= _MAX_FAIL_BEFORE_RECOVERY:
         write_audit_log("[RELAY_MONITOR] Triggering recovery for ALL relays")
@@ -869,6 +982,8 @@ def disable_relay():
         _active_relay = None
     # Clear any active relay-down alert so a re-enable starts clean.
     clear_alert_once(_RELAY_DOWN_KEY)
+    global _net_said                 # ── RELAY_CALM_20261226 ──
+    _net_said = False
 
 
 # --------------------------------------------------
