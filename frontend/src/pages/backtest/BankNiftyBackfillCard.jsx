@@ -7,7 +7,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { colors, spacing, typography } from "../../tokens";
 
-import { bnfErrorText, bnfNum as num, bnfProgressLabel } from "./bnfBackfillText";
+import { bnfErrorText, bnfNum as num, bnfPlanTime, bnfProgressLabel } from "./bnfBackfillText";
 
 const isoDay = (d) => d.toISOString().slice(0, 10);
 
@@ -116,7 +116,7 @@ export default function BankNiftyBackfillCard({ Card, Field, ProgressBar, btn, i
       )}
       {plan && !running && (
         <div style={{ marginTop: spacing.sm, fontSize: 12, color: plan.enough ? colors.text.muted : colors.warning }} data-testid="bnf-plan">
-          A first run of this range: about {num(plan.requests)} requests and about {plan.est_gb} GB (an estimate). Free on this disk: {plan.free_gb} GB.
+          A first run of this range: about {num(plan.requests)} requests and about {plan.est_gb} GB{bnfPlanTime(plan)} (an estimate). Free on this disk: {plan.free_gb} GB.
           {plan.enough ? "" : ` That is not enough room: it stops by itself when ${plan.min_free_gb} GB is left and keeps what it has. Choose a shorter range, or free some space first.`}
         </div>
       )}

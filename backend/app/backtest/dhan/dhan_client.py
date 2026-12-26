@@ -12,7 +12,8 @@
 #         instrument OPTIDX, expiryFlag WEEK|MONTH, expiryCode>=1 (1-BASED!),
 #         strike "ATM"|"ATM±N", drvOptionType CALL|PUT,
 #         requiredData [open,high,low,close,volume,strike,spot,oi,iv],
-#         fromDate,toDate (<=30 days span; toDate non-inclusive)
+#         fromDate,toDate (BNF_TWO_DAY_20261226, seen on 25 Dec 2026: toDate at most ONE day
+#         after fromDate and it is included; a longer range is refused with DH-905)
 #   ROLLING model: for each day in range, returns that day's ATM-relative option
 #   for the front (expiryCode-th) weekly/monthly expiry AS OF that day. The
 #   series rolls identity at each expiry. We reconstruct each day's true expiry
@@ -50,7 +51,8 @@ _ERROR_HINTS = {
     "811": "Invalid expiry date",
     "812": "Invalid date format (use YYYY-MM-DD)",
     "813": "Invalid securityId",
-    "DH-905": "Input exception — bad/missing parameter (note: expiryCode is 1-based)",
+    # BNF_TWO_DAY_20261226 (DEF-309): the usual cause is the date range, not the expiry code
+    "DH-905": "Input exception — bad or missing parameter (expired options: at most two days a request; expiryCode starts at 1)",
 }
 
 
@@ -142,7 +144,7 @@ class DhanDataClient:
         strike: str,               # "ATM" | "ATM+N" | "ATM-N"
         option_type: str,          # "CALL" | "PUT"
         from_date: str,            # YYYY-MM-DD
-        to_date: str,              # YYYY-MM-DD (non-inclusive)
+        to_date: str,              # YYYY-MM-DD (included; at most one day after from_date)
         security_id: int = NIFTY_SECURITY_ID,
         interval: str = "1",
         instrument: str = "OPTIDX",   # ── OPTSTK_BACKFILL ── "OPTSTK" for stock

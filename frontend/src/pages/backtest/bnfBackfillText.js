@@ -19,6 +19,13 @@ export function bnfTimeLeft(s) {
   return `about ${(s / 3600).toFixed(1)} hours left`;
 }
 
+/* BNF_TWO_DAY_20261226: Dhan gives two days of option candles a request, so a long range takes hours; say so before the start */
+export function bnfPlanTime(plan) {
+  const h = Number((plan && plan.est_hours) || 0);
+  if (h < 0.1) return "";
+  return h < 1 ? `, about ${Math.round(h * 60)} minutes` : `, about ${h} hours`;
+}
+
 export function bnfProgressLabel(p, eta) {
   if (!p || !p.phase) return "starting…";
   if (p.phase === "check") return "checking the expiry dates…";

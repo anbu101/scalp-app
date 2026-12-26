@@ -25,6 +25,22 @@
 #
 # A run can be stopped, or die with the 24-hour token, and be started again:
 # finished pieces are remembered in bnf_backfill_done and skipped.
+#
+# ── BNF_TWO_DAY_20261226 ── what the first real run (25 Dec 2026) showed:
+#   * OPTIONS  Dhan answers at most TWO days of expired-option candles a
+#     request (its page says one). A longer range is refused with DH-905, so
+#     the 25-day pieces never stored a candle (DEF-309). Pieces are two days
+#     now; if Dhan refuses two, the run goes on day by day.
+#   * SPOT     Dhan stamps a 1m candle at its START, but leaves out the candle
+#     that starts at the from-time. Asked from 09:15:00, the first day of an
+#     answer began at 09:16, the stamp test read that as "stamped at the
+#     close" and every candle was stored a minute early (DEF-310); the first
+#     day of each piece also lost its 09:15 candle (DEF-311). Spot is asked
+#     from before the open now, each piece starts a few days early, and the
+#     stamp test reads a day that is not the first day of the answer.
+#   * HOW FAR BACK  Asked on 25 Dec 2026, Dhan had BankNifty option candles
+#     from 4 Aug 2021 on and none before (ten dates back to Jan 2020 came back
+#     empty). The index before 21 Sep 2021 has holes: most days start at 09:59.
 
 from __future__ import annotations
 
@@ -59,10 +75,13 @@ MAX_ATM_WINDOW = 10                         # ATM+11 comes back empty
 MIN_FREE_GB = 1.5                           # never fill the disk
 GB_PER_MILLION_ROWS = 0.07                  # the smaller format, measured on 27.7M NIFTY candles (the usual one: 0.20)
 _INTRADAY_URL = "https://api.dhan.co/v2/charts/intraday"
-_SESSION_FROM_HM = "09:15:00"
+_SESSION_FROM_HM = "09:00:00"                # BNF_TWO_DAY_20261226: before the open, Dhan leaves out the candle AT the from-time
 _SESSION_TO_HM = "15:45:00"
+_SESSION_OPEN_MIN = 9 * 60 + 15             # nothing before 09:15 is a spot candle
 _SPOT_CHUNK_DAYS = 14
-_OPT_CHUNK_DAYS = 25
+_SPOT_LEAD_DAYS = 5                         # a spot piece is asked from a few days early: its own first day is then never the answer's first
+_OPT_CHUNK_DAYS = 2                         # BNF_TWO_DAY_20261226: Dhan answers two days of expired options a request, no more (DEF-309)
+_SECONDS_PER_REQUEST = 0.65                 # measured on the first real run, 25 Dec 2026
 _GRID_ANCHOR = date(2020, 1, 1)             # fixed grid, so a second run asks for the same pieces
 _SURROGATE_BASE = 9_000_000_000
 _DEAD_CODES = ("806", "807", "808", "809", "810", "DH-901", "DH-902")
@@ -152,16 +171,24 @@ def _offsets(n: int) -> List[str]:
     return out
 
 
+def _weekdays(a: date, b: date) -> List[date]:
+    return [a + timedelta(days=n) for n in range((b - a).days + 1)
+            if (a + timedelta(days=n)).weekday() < 5]
+
+
 def _opt_chunks(d0: date, d1: date) -> List[Tuple[date, date]]:
-    """25-day pieces on a fixed grid, cut to d0..d1, newest first (the monthly
-    era of today is the part people want first)."""
+    """Two-day pieces on a fixed grid, cut to d0..d1, newest first (the monthly
+    era of today is the part people want first). A piece that is all weekend
+    is left out: there is nothing to ask for."""
     k = (d0 - _GRID_ANCHOR).days // _OPT_CHUNK_DAYS
     out = []
     while True:
         start = _GRID_ANCHOR + timedelta(days=k * _OPT_CHUNK_DAYS)
         if start > d1:
             break
-        out.append((max(start, d0), min(start + timedelta(days=_OPT_CHUNK_DAYS - 1), d1)))
+        a, b = max(start, d0), min(start + timedelta(days=_OPT_CHUNK_DAYS - 1), d1)
+        if _weekdays(a, b):
+            out.append((a, b))
         k += 1
     return out[::-1]
 
@@ -189,7 +216,8 @@ def plan(date_from: date, date_to: date, *, do_spot: bool = True,
         requests_n += len(_opt_chunks(date_from, wk_to)) * series
         rows += _tdays(date_from, wk_to) * 375 * series * 0.78   # a monthly week is the same contract
     return {"requests": int(requests_n), "rows": int(rows),
-            "est_gb": round(rows / 1e6 * GB_PER_MILLION_ROWS, 1)}
+            "est_gb": round(rows / 1e6 * GB_PER_MILLION_ROWS, 1),
+            "est_hours": round(requests_n * _SECONDS_PER_REQUEST / 3600.0, 1)}
 
 
 # ── SPOT ────────────────────────────────────────────────────────────────────
@@ -238,24 +266,34 @@ def _dead_text(code: str) -> str:
 
 def detect_stamp_offset(client_id: str, token: str, today: Optional[date] = None) -> int:
     """0 when Dhan stamps a 1m bar at its start (09:15), -60 when at its close
-    (09:16). Anything else: refuse rather than guess."""
-    d = (today or date.today()) - timedelta(days=1)
-    for _ in range(10):
-        data = _fetch_index(client_id, token, f"{d} {_SESSION_FROM_HM}",
-                            f"{d} {_SESSION_TO_HM}")
-        ts = data.get("timestamp") or []
-        if ts:
-            first = datetime.fromtimestamp(int(ts[0]), IST)
-            hm = first.hour * 60 + first.minute
-            if hm == 9 * 60 + 15:
+    (09:16). Anything else: refuse rather than guess.
+
+    BNF_TWO_DAY_20261226 (DEF-310): the first day of an answer says nothing,
+    because Dhan leaves out the candle that starts at the from-time. So the
+    test asks for ten days and reads the days AFTER the first one."""
+    end = (today or date.today()) - timedelta(days=1)
+    for _ in range(4):
+        start = end - timedelta(days=9)
+        data = _fetch_index(client_id, token, f"{start} {_SESSION_FROM_HM}",
+                            f"{end} {_SESSION_TO_HM}")
+        first_of: Dict[date, int] = {}
+        for t in data.get("timestamp") or []:
+            at = datetime.fromtimestamp(int(t), IST)
+            hm = at.hour * 60 + at.minute
+            if hm >= _SESSION_OPEN_MIN and hm < first_of.get(at.date(), 24 * 60):
+                first_of[at.date()] = hm
+        later = [first_of[d] for d in sorted(first_of)[1:]]
+        if later:
+            hm = max(set(later), key=later.count)          # the usual first minute of a day
+            if hm == _SESSION_OPEN_MIN:
                 return 0
-            if hm == 9 * 60 + 16:
+            if hm == _SESSION_OPEN_MIN + 1:
                 return -60
             raise BankNiftyBackfillError(
-                f"Dhan's first spot candle of {d} is stamped {first:%H:%M}, not "
+                f"Dhan's first spot candle of a day is stamped {hm // 60:02d}:{hm % 60:02d}, not "
                 "09:15 or 09:16; not guessing how to place it.")
-        d -= timedelta(days=1)
-    raise BankNiftyBackfillError("Dhan returned no BANKNIFTY spot candles for the last ten days.")
+        end = start - timedelta(days=1)
+    raise BankNiftyBackfillError("Dhan returned no BANKNIFTY spot candles for the last forty days.")
 
 
 def backfill_spot(*, db_path: str, client_id: str, access_token: str,
@@ -271,28 +309,48 @@ def backfill_spot(*, db_path: str, client_id: str, access_token: str,
         chunks.append((cs, ce))
         cs = ce + timedelta(days=1)
     conn = _open(db_path)
-    rows = calls = dupes = 0
+    rows = calls = dupes = early = 0
     cancelled = False
     try:
         for i, (cfrom, cto) in enumerate(chunks, start=1):
             if cancel_cb and cancel_cb():
                 cancelled = True
                 break
+            # BNF_TWO_DAY_20261226 (DEF-311): asked from a few days early and from before the
+            # open, so the 09:15 candle of the piece's own first day is in the answer.
+            lead = cfrom - timedelta(days=_SPOT_LEAD_DAYS)
             data = _fetch_index(client_id, access_token,
-                                f"{cfrom} {_SESSION_FROM_HM}", f"{cto} {_SESSION_TO_HM}")
+                                f"{lead} {_SESSION_FROM_HM}", f"{cto} {_SESSION_TO_HM}")
             calls += 1
             ts = data.get("timestamp") or []
             o, h, lo, c = (data.get(k) or [] for k in ("open", "high", "low", "close"))
             v = data.get("volume") or [0] * len(ts)
             batch: Dict[int, tuple] = {}
+            seen = 0
             for j in range(len(ts)):                 # the last copy of a doubled stamp wins
                 t = int(ts[j]) + offset
+                at = datetime.fromtimestamp(t, IST)
+                if at.date() < cfrom or at.hour * 60 + at.minute < _SESSION_OPEN_MIN:
+                    continue                         # the lead days, and anything before the open
+                seen += 1
                 batch[t] = (SPOT_TOKEN, t, UNDERLYING, SPOT_SYMBOL, "SPOT", 0, "",
                             float(o[j]), float(h[j]), float(lo[j]), float(c[j]),
                             int(v[j] or 0), 0)
-            dupes += len(ts) - len(batch)
+            dupes += seen - len(batch)
             if batch:
                 _cs.upsert(conn, _UPSERT, list(batch.values()), on_conflict="replace")
+                # A file written before this fix holds each day a minute early: 09:14 … 15:28.
+                # The candles just stored are right from 09:15 on; the stray one before goes.
+                days = sorted({_ist_day(t) for t in batch})
+                lo_ts = int(datetime(days[0].year, days[0].month, days[0].day, tzinfo=IST).timestamp())
+                hi_ts = int(datetime(days[-1].year, days[-1].month, days[-1].day, tzinfo=IST).timestamp()) + 86400
+                where = ("FROM backtest_candles_1m WHERE underlying=? AND instrument_type='SPOT' "
+                         "AND ts>=? AND ts<? AND ((ts + 19800) % 86400) < ?")
+                args = (UNDERLYING, lo_ts, hi_ts, _SESSION_OPEN_MIN * 60)
+                n_early = conn.execute("SELECT COUNT(*) " + where, args).fetchone()[0]
+                if n_early:
+                    conn.execute("DELETE " + where, args)
+                    early += n_early
                 conn.commit()
             rows += len(batch)
             if progress_cb:
@@ -303,7 +361,8 @@ def backfill_spot(*, db_path: str, client_id: str, access_token: str,
     finally:
         conn.close()
     return {"requests": calls, "rows_upserted": rows, "dupes_collapsed": dupes,
-            "stamp_offset": offset, "cancelled": cancelled or None}
+            "stamp_offset": offset, "early_candles_removed": early,
+            "cancelled": cancelled or None}
 
 
 # ── OPTIONS ─────────────────────────────────────────────────────────────────
@@ -366,6 +425,65 @@ def _series_rows(series, type_code: str, lab: _Labeller, days_seen: set,
     return list(out.values())
 
 
+def _still_to_fetch(conn: sqlite3.Connection, flag: str, cfrom: date, cto: date,
+                    off: str, type_code: str) -> List[date]:
+    """The weekdays of the piece no earlier run has stored. BNF_TWO_DAY_20261226:
+    a day counts as stored when it lies inside ANY remembered piece of this
+    strike and side, so pieces cut another way by an earlier run are not
+    downloaded twice."""
+    missing: List[date] = []
+    for d in _weekdays(cfrom, cto):
+        iso = d.isoformat()
+        row = conn.execute(
+            "SELECT 1 FROM bnf_backfill_done WHERE flag=? AND strike=? AND side=? "
+            "AND d_from<=? AND d_to>=? LIMIT 1", (flag, off, type_code, iso, iso)).fetchone()
+        if row is None:
+            missing.append(d)
+    return missing
+
+
+def _shut_days(conn: sqlite3.Connection, flag: str, cfrom: date, cto: date) -> set:
+    """The weekdays of the piece on which an earlier run found no candle at the
+    money (a holiday, or nothing listed then): no strike is asked for those."""
+    out = set()
+    for d in _weekdays(cfrom, cto):
+        iso = d.isoformat()
+        row = conn.execute(
+            "SELECT 1 FROM bnf_backfill_done WHERE flag=? AND strike='ATM' AND side='CE' "
+            "AND d_from<=? AND d_to>=? AND atm_rows=0 LIMIT 1", (flag, iso, iso)).fetchone()
+        if row is not None:
+            out.add(d)
+    return out
+
+
+def _fetch_piece(client: DhanDataClient, state: dict, flag: str, off: str, dhan_side: str,
+                 rfrom: date, rto: date) -> Tuple[list, int]:
+    """The candles of rfrom..rto as a list of answers, and how many requests it
+    took. One request for the two days; when Dhan refuses that with DH-905 the
+    days are asked one by one, and so is the rest of the run."""
+    def ask(a: date, b: date):
+        try:
+            return client.fetch_rolling_option(
+                expiry_flag=flag, expiry_code=1, strike=off, option_type=dhan_side,
+                from_date=a.isoformat(), to_date=b.isoformat(),
+                security_id=BANKNIFTY_INDEX_SECURITY_ID, instrument="OPTIDX")
+        except Exception as e:
+            if "DH-907" in str(e):                    # "no data present"
+                return None
+            raise
+    if rfrom != rto and not state.get("one_day"):
+        try:
+            return [ask(rfrom, rto)], 1
+        except Exception as e:
+            if "DH-905" not in str(e):
+                raise
+        got = [ask(d, d) for d in _weekdays(rfrom, rto)]   # refused again: the error goes up
+        state["one_day"] = True
+        return got, 1 + len(got)
+    got = [ask(d, d) for d in _weekdays(rfrom, rto)]
+    return got, len(got)
+
+
 def backfill_options(*, db_path: str, client: DhanDataClient, date_from: date,
                      date_to: date, do_monthly: bool = True, do_weekly: bool = True,
                      atm_window: int = MAX_ATM_WINDOW,
@@ -389,6 +507,7 @@ def backfill_options(*, db_path: str, client: DhanDataClient, date_from: date,
     done = calls = rows = skipped = empty = 0
     errors: List[str] = []
     in_a_row = 0
+    fetch_state: dict = {}                    # BNF_TWO_DAY_20261226: "one_day" once Dhan has refused two days
     days_seen: set = set()
     expiries_seen: set = set()
     report = lambda **extra: {"requests": calls, "rows_upserted": rows,
@@ -404,7 +523,7 @@ def backfill_options(*, db_path: str, client: DhanDataClient, date_from: date,
                     f"Stopped: the disk is down to {free_gb(db_path):.1f} GB free. What was "
                     "downloaded is kept. Free some space and press Backfill again: it goes "
                     "on where it stopped.")
-            window_shut = False
+            shut = _shut_days(conn, flag, cfrom, cto)
             for off in offs:                          # ATM first
                 for dhan_side, type_code in sides:
                     if cancel_cb and cancel_cb():
@@ -415,51 +534,47 @@ def backfill_options(*, db_path: str, client: DhanDataClient, date_from: date,
                         progress_cb({"phase": "options", "done": done, "planned": planned,
                                      "rows": rows, "chunk": f"{cfrom}..{cto}",
                                      "series": "monthly" if flag == "MONTH" else "weekly"})
-                    if window_shut:
+                    # BNF_TWO_DAY_20261226: only the days no earlier run has stored are asked
+                    # for, and none of the days that were empty at the money
+                    missing = [d for d in _still_to_fetch(conn, flag, cfrom, cto, off, type_code)
+                               if d not in shut]
+                    if not missing:
+                        whole_piece_shut = all(d in shut for d in _weekdays(cfrom, cto))
+                        if not whole_piece_shut or (off == "ATM" and type_code == "CE"):
+                            skipped += 1              # a piece with no candles counts once
                         continue
-                    key = (flag, cfrom.isoformat(), cto.isoformat(), off, type_code)
-                    had = conn.execute(
-                        "SELECT atm_rows FROM bnf_backfill_done WHERE flag=? AND d_from=? "
-                        "AND d_to=? AND strike=? AND side=?", key).fetchone()
-                    if had is not None:
-                        skipped += 1
-                        if off == "ATM" and type_code == "CE" and had[0] == 0:
-                            window_shut = True
-                        continue
+                    rfrom, rto = missing[0], missing[-1]
+                    key = (flag, rfrom.isoformat(), rto.isoformat(), off, type_code)
                     try:
-                        series = client.fetch_rolling_option(
-                            expiry_flag=flag, expiry_code=1, strike=off,
-                            option_type=dhan_side, from_date=cfrom.isoformat(),
-                            to_date=cto.isoformat(),
-                            security_id=BANKNIFTY_INDEX_SECURITY_ID, instrument="OPTIDX")
-                        calls += 1
+                        answers, n_asked = _fetch_piece(client, fetch_state, flag, off, dhan_side,
+                                                        rfrom, rto)
+                        calls += n_asked
                         in_a_row = 0
                     except Exception as e:
                         text = str(e)
                         dead = next((c for c in _DEAD_CODES if f"error {c}" in text), None)
                         if dead:
                             raise BankNiftyBackfillError(_dead_text(dead))
-                        if "DH-907" in text:           # "no data present"
-                            series = None
-                            calls += 1
-                        else:
-                            errors.append(f"{flag} {cfrom}..{cto} {off} {type_code}: {text[:160]}")
-                            in_a_row += 1
-                            if in_a_row >= _MAX_ERRORS_IN_A_ROW:
-                                raise BankNiftyBackfillError(
-                                    f"Stopped after {in_a_row} failed requests in a row. "
-                                    f"Last: {text[:200]}")
-                            continue
-                    batch = _series_rows(series, type_code, labellers[flag], days_seen,
-                                         expiries_seen) if series else []
+                        errors.append(f"{flag} {rfrom}..{rto} {off} {type_code}: {text[:160]}")
+                        in_a_row += 1
+                        if in_a_row >= _MAX_ERRORS_IN_A_ROW:
+                            raise BankNiftyBackfillError(
+                                f"Stopped after {in_a_row} failed requests in a row. "
+                                f"Last: {text[:200]}")
+                        continue
+                    batch: List[tuple] = []
+                    for series in answers:
+                        if series:
+                            batch += _series_rows(series, type_code, labellers[flag], days_seen,
+                                                  expiries_seen)
                     if batch:
                         _cs.upsert(conn, _UPSERT, batch, on_conflict="replace")
                         rows += len(batch)
                     else:
                         empty += 1
                         if off == "ATM" and type_code == "CE":
-                            window_shut = True        # market shut, or nothing listed then
-                    if cto < today:                   # a piece that can still grow is asked again
+                            shut.update(_weekdays(rfrom, rto))   # market shut, or nothing listed then
+                    if rto < today:                   # a piece that can still grow is asked again
                         conn.execute("INSERT OR REPLACE INTO bnf_backfill_done VALUES (?,?,?,?,?,?)",
                                      key + (len(batch),))
             conn.commit()

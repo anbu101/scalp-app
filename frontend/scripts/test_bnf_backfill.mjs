@@ -22,6 +22,12 @@ tc("TC-BNF-0025", "the progress line says what is being fetched, how far it is a
   ok(l.startsWith("weekly options · 1,200 of 4,914 requests · 12,34,567 candles") && l.endsWith("about 2.0 hours left"), l);
   eq([V.bnfTimeLeft(null), V.bnfTimeLeft(600), V.bnfTimeLeft(5400)], ["", "about 10 min left", "about 1.5 hours left"]);
 });
+tc("TC-BNF-0039", "before the start the card says about how long a first run of the range takes (BNF_TWO_DAY_20261226)", () => {
+  eq([V.bnfPlanTime({ est_hours: 9.4 }), V.bnfPlanTime({ est_hours: 0.5 }), V.bnfPlanTime({ est_hours: 0 }), V.bnfPlanTime({}), V.bnfPlanTime(null)],
+     [", about 9.4 hours", ", about 30 minutes", "", "", ""]);
+  const card = readFileSync(join(SRC, "pages/backtest/BankNiftyBackfillCard.jsx"), "utf8");
+  ok(card.includes("GB{bnfPlanTime(plan)} (an estimate)"));
+});
 tc("TC-BNF-0025", "the Backfill page shows the card, with the Dhan credentials state, and refreshes the data list when it ends", () => {
   const page = readFileSync(join(SRC, "pages/Backtest.jsx"), "utf8");
   ok(page.includes('import BankNiftyBackfillCard from "./backtest/BankNiftyBackfillCard";'));

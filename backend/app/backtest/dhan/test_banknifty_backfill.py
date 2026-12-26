@@ -1,11 +1,14 @@
 # backend/app/backtest/dhan/test_banknifty_backfill.py
 # ── BNF_BACKFILL_20261225 ── (TD-354) TC-BNF-0001…0018
+# ── BNF_TWO_DAY_20261226 ── (TD-365) TC-BNF-0033…0038: the fakes now behave as Dhan did on the
+# first real run (25 Dec 2026): no more than two days of option candles a request, and no spot
+# candle that starts at the from-time.
 # The BANKNIFTY backfill: expiry dates of five years, the names of the contracts,
 # spot and option candles into a corpus db, going on after a stop, and the check
 # that finds a wrongly named expiry. Dhan is a fake here: no network, no token.
 #
 #   cd backend && python3 app/backtest/dhan/test_banknifty_backfill.py
-# A range is fetched in 25-day pieces on a fixed grid; 10-14 Jun 2024 is cut at 13 Jun, so it is two pieces.
+# A range is fetched in two-day pieces on a fixed grid; 10-14 Jun 2024 is three pieces: Mon-Tue, Wed-Thu, Fri.
 import shutil
 import sqlite3
 import sys
@@ -49,11 +52,13 @@ def weekdays(a, b, shut=()):
 
 class FakeDhan:
     """Stands in for DhanDataClient.fetch_rolling_option: 3 candles a weekday,
-    strike = 50,000 + 100 x offset, like Dhan (toDate is given back too)."""
+    strike = 50,000 + 100 x offset, like Dhan (toDate is given back too).
+    Like Dhan, it refuses a range whose toDate is more than max_span days after
+    its fromDate (1 on 25 Dec 2026; Dhan's page says 0)."""
 
-    def __init__(self, shut=(), dead_after=None, empty_before=None, fail=()):
+    def __init__(self, shut=(), dead_after=None, empty_before=None, fail=(), max_span=1):
         self.calls, self.shut, self.dead_after = [], set(shut), dead_after
-        self.empty_before, self.fail = empty_before, set(fail)
+        self.empty_before, self.fail, self.max_span = empty_before, set(fail), max_span
 
     def fetch_rolling_option(self, **kw):
         self.calls.append(kw)
@@ -62,6 +67,8 @@ class FakeDhan:
         if kw["strike"] in self.fail:
             raise DhanDataError("Dhan error DH-905: Input exception")
         a, b = D.fromisoformat(kw["from_date"]), D.fromisoformat(kw["to_date"])
+        if (b - a).days > self.max_span:
+            raise DhanDataError("Dhan error DH-905: Input exception — bad or missing parameter")
         off = 0 if kw["strike"] == "ATM" else int(kw["strike"][3:])
         rows = []
         for d in weekdays(a, b, self.shut):
@@ -139,7 +146,7 @@ c1 = FakeDhan()
 r1 = run_opts(p, c1, D(2024, 6, 10), D(2024, 6, 14), atm_window=2)
 body = c1.calls[0]
 check("TC-BNF-0008", body["security_id"] == 25 and body["instrument"] == "OPTIDX" and body["expiry_code"] == 1
-      and {k["expiry_flag"] for k in c1.calls} == {"MONTH", "WEEK"} and len(c1.calls) == 2 * 2 * 5 * 2 and r1["requests"] == 40,
+      and {k["expiry_flag"] for k in c1.calls} == {"MONTH", "WEEK"} and len(c1.calls) == 2 * 3 * 5 * 2 and r1["requests"] == 60,
       "it asks Dhan with index id 25, for the front monthly and the front weekly, every strike and both sides", (body, len(c1.calls)))
 got = dict(q(p, "SELECT tradingsymbol, expiry FROM backtest_candles_1m WHERE ts=? AND strike=50000 AND instrument_type='CE'", (ts_of(D(2024, 6, 12)),)))
 check("TC-BNF-0009", got == {"BANKNIFTY24JUN50000CE": "2024-06-26", "BANKNIFTY2461250000CE": "2024-06-12"},
@@ -157,14 +164,14 @@ check("TC-BNF-0010", row and row[0][:7] == ("BANKNIFTY", 201.0, 202.0, 200.0, 20
 print("Going on after a stop")
 c2 = FakeDhan()
 r2 = run_opts(p, c2, D(2024, 6, 10), D(2024, 6, 14), atm_window=2)
-check("TC-BNF-0011", len(c2.calls) == 0 and r2["pieces_skipped_done"] == 40 and r2["rows_upserted"] == 0,
+check("TC-BNF-0011", len(c2.calls) == 0 and r2["pieces_skipped_done"] == 60 and r2["rows_upserted"] == 0,
       "a second run of the same range asks Dhan for nothing", (len(c2.calls), r2))
 p2 = db("b")
 c3 = FakeDhan()
 run_opts(p2, c3, D(2026, 12, 21), D(2026, 12, 25), today=D(2026, 12, 25), atm_window=0, do_weekly=False)
 c4 = FakeDhan()
 run_opts(p2, c4, D(2026, 12, 21), D(2026, 12, 25), today=D(2026, 12, 25), atm_window=0, do_weekly=False)
-check("TC-BNF-0011", len(c3.calls) == 4 and len(c4.calls) == 2, "a piece that reaches today is asked again, because the day is not over; the one before it is not", (len(c3.calls), len(c4.calls)))
+check("TC-BNF-0011", len(c3.calls) == 6 and len(c4.calls) == 2, "a piece that reaches today is asked again, because the day is not over; the one before it is not", (len(c3.calls), len(c4.calls)))
 p3 = db("c")
 c5 = FakeDhan(dead_after=7)
 try:
@@ -173,12 +180,12 @@ try:
 except B.BankNiftyBackfillError as e:
     said = str(e)
 kept = q(p3, "SELECT COUNT(*) FROM backtest_candles_1m")[0][0]
-check("TC-BNF-0012", "token" in said and "Connections" in said and "goes on where it stopped" in said and kept == 7 * 6,
+check("TC-BNF-0012", "token" in said and "Connections" in said and "goes on where it stopped" in said and kept == 7 * 3,
       "an expired token stops the run with plain words and keeps what was stored", (said, kept))
 c6 = FakeDhan()
 r6 = run_opts(p3, c6, D(2024, 6, 10), D(2024, 6, 14), atm_window=2)
 total = q(p3, "SELECT COUNT(*) FROM backtest_candles_1m")[0][0]
-check("TC-BNF-0012", len(c6.calls) == 33 and r6["pieces_skipped_done"] == 7 and total == 300, "the next run fetches only the 33 pieces that are missing", (len(c6.calls), total))
+check("TC-BNF-0012", len(c6.calls) == 53 and r6["pieces_skipped_done"] == 7 and total == 300, "the next run fetches only the 53 pieces that are missing", (len(c6.calls), total))
 
 print("Empty days, errors, the disk")
 p4 = db("d")
@@ -186,11 +193,11 @@ c7 = FakeDhan(empty_before=D(2024, 7, 1))
 r7 = run_opts(p4, c7, D(2024, 6, 10), D(2024, 6, 14), atm_window=10, do_weekly=False)
 c8 = FakeDhan(empty_before=D(2024, 7, 1))
 run_opts(p4, c8, D(2024, 6, 10), D(2024, 6, 14), atm_window=10, do_weekly=False)
-check("TC-BNF-0013", len(c7.calls) == 2 and r7["rows_upserted"] == 0 and len(c8.calls) == 0,
+check("TC-BNF-0013", len(c7.calls) == 3 and r7["rows_upserted"] == 0 and len(c8.calls) == 0,
       "when the ATM call of a piece has no candles the other 41 requests of that piece are not made, now or on the next run", (len(c7.calls), len(c8.calls)))
 c9 = FakeDhan(fail={"ATM+1"})
 r9 = run_opts(db("e"), c9, D(2024, 6, 10), D(2024, 6, 14), atm_window=1, do_weekly=False)
-check("TC-BNF-0014", len(r9["errors"]) == 4 and r9["rows_upserted"] == 4 * 15 and "ATM+1" in r9["errors"][0],
+check("TC-BNF-0014", len(r9["errors"]) == 6 and r9["rows_upserted"] == 4 * 15 and "ATM+1" in r9["errors"][0],
       "a request Dhan refuses is listed and the rest is still stored", r9["errors"])
 try:
     run_opts(db("f"), FakeDhan(fail={"ATM"} | {f"ATM+{i}" for i in range(1, 11)} | {f"ATM-{i}" for i in range(1, 11)}), D(2024, 6, 10), D(2024, 6, 14))
@@ -218,7 +225,7 @@ def _cancel():
     flag["n"] += 1
     return flag["n"] > 6
 rc = run_opts(db("h"), FakeDhan(), D(2024, 6, 10), D(2024, 6, 14), atm_window=2, cancel_cb=_cancel)
-check("TC-BNF-0015", rc.get("cancelled") is True and rc["rows_upserted"] == 6 * 6, "Cancel stops it and keeps what was stored", rc)
+check("TC-BNF-0015", rc.get("cancelled") is True and rc["rows_upserted"] == 6 * 3, "Cancel stops it and keeps what was stored", rc)
 
 print("Holidays and the check of the expiry dates")
 p5 = db("i")
@@ -306,9 +313,117 @@ check("TC-BNF-0018", "not guessing" in said and "token" in said2 and "Connection
 five = B.plan(D(2021, 12, 26), D(2026, 12, 25))
 late = B.plan(D(2025, 1, 1), D(2026, 12, 25))
 wide = B.plan(D(2025, 1, 1), D(2026, 12, 25), atm_window=50)
-check("TC-BNF-0018", 4500 < five["requests"] < 5500 and 1 < five["est_gb"] < 3 and late["requests"] == wide["requests"]
+check("TC-BNF-0018", 45000 < five["requests"] < 60000 and 1 < five["est_gb"] < 3 and 7 < five["est_hours"] < 12 and late["requests"] == wide["requests"]
       and B.plan(D(2025, 1, 1), D(2026, 12, 25), do_monthly=False, do_spot=False)["requests"] == 0,
-      "the size of a run: five years is about 5,000 requests and 1 to 3 GB in the smaller format; no weekly after Nov 2024; never more than ten strikes a side", (five, late))
+      "the size of a run: five years is about 52,000 requests, about 9 hours and 1 to 3 GB in the smaller format; no weekly after Nov 2024; never more than ten strikes a side", (five, late))
+
+print("What the first real run showed (25 Dec 2026)")
+span = lambda k: (D.fromisoformat(k["to_date"]) - D.fromisoformat(k["from_date"])).days   # noqa: E731
+try:
+    FakeDhan().fetch_rolling_option(strike="ATM", from_date="2024-06-10", to_date="2024-06-12")
+    said = ""
+except DhanDataError as e:
+    said = str(e)
+check("TC-BNF-0033", "DH-905" in said and max(span(k) for k in c1.calls) == 1 and min(span(k) for k in c1.calls) == 0
+      and B._opt_chunks(D(2024, 6, 15), D(2024, 6, 16)) == [],
+      "no request asks Dhan for more than two days of option candles (a longer range is refused), and a weekend is not asked for at all", (said, sorted({span(k) for k in c1.calls})))
+p8 = db("n")
+c10 = FakeDhan(max_span=0)
+r10 = run_opts(p8, c10, D(2024, 6, 10), D(2024, 6, 14), atm_window=0, do_weekly=False)
+n10 = q(p8, "SELECT COUNT(*), COUNT(DISTINCT date(ts,'unixepoch','+330 minutes')) FROM backtest_candles_1m")[0]
+check("TC-BNF-0034", r10["errors"] == [] and n10 == (5 * 3 * 2, 5) and sum(1 for k in c10.calls if span(k) == 1) == 1,
+      "if Dhan allows one day a request only, the run goes on day by day: every candle is stored, and two days are asked for just once", (r10, n10, [span(k) for k in c10.calls]))
+c11 = FakeDhan()
+run_opts(p8, c11, D(2024, 6, 10), D(2024, 6, 14), atm_window=0, do_weekly=False)
+check("TC-BNF-0034", len(c11.calls) == 0, "what a day-by-day run stored is remembered: the next run asks for nothing", len(c11.calls))
+p9 = db("o")
+c = B._open(p9)
+for side in ("CE", "PE"):                              # as a run cut by trading days left it: Tue 18 + Wed 19 Jun in one piece
+    c.execute("INSERT OR REPLACE INTO bnf_backfill_done VALUES (?,?,?,?,?,?)", ("MONTH", "2024-06-18", "2024-06-19", "ATM", side, 6))
+c.commit()
+c.close()
+c12 = FakeDhan()
+r12 = run_opts(p9, c12, D(2024, 6, 17), D(2024, 6, 20), atm_window=0, do_weekly=False)
+asked = sorted((k["from_date"], k["to_date"]) for k in c12.calls)
+check("TC-BNF-0035", asked == [("2024-06-17", "2024-06-17")] * 2 + [("2024-06-20", "2024-06-20")] * 2 and r12["rows_upserted"] == 2 * 2 * 3,
+      "days an earlier run stored in pieces cut another way are not downloaded again: only the missing days are asked for", asked)
+c13 = FakeDhan()
+run_opts(p9, c13, D(2024, 6, 17), D(2024, 6, 20), atm_window=0, do_weekly=False)
+check("TC-BNF-0035", len(c13.calls) == 0, "and after that the whole range is remembered", len(c13.calls))
+p10 = db("t")
+c = B._open(p10)
+for off in ("ATM", "ATM+1", "ATM-1"):                  # Thu 26 Dec 2024 stored by an earlier run, Christmas beside it not asked yet
+    for side in ("CE", "PE"):
+        c.execute("INSERT OR REPLACE INTO bnf_backfill_done VALUES (?,?,?,?,?,?)", ("MONTH", "2024-12-26", "2024-12-26", off, side, 3))
+c.commit()
+c.close()
+c14 = FakeDhan(shut={D(2024, 12, 25)})
+run_opts(p10, c14, D(2024, 12, 25), D(2024, 12, 26), atm_window=1, do_weekly=False)
+c15 = FakeDhan(shut={D(2024, 12, 25)})
+run_opts(p10, c15, D(2024, 12, 25), D(2024, 12, 26), atm_window=1, do_weekly=False)
+check("TC-BNF-0035", [(k["from_date"], k["strike"], k["option_type"]) for k in c14.calls] == [("2024-12-25", "ATM", "CALL")] and len(c15.calls) == 0,
+      "a holiday beside a stored day costs one request, not one for every strike, and is remembered", [(k["from_date"], k["strike"]) for k in c14.calls])
+
+
+class RealPost:
+    """Dhan's index candles as they came on 25 Dec 2026: stamped at the START of
+    the minute, a value before the open now and then, and the candle that starts
+    at the from-time (or, with drop_first, the first candle of every answer) left out."""
+
+    def __init__(self, drop_first=False):
+        self.drop_first, self.bodies = drop_first, []
+
+    def __call__(self, url, json=None, headers=None, timeout=None):
+        self.bodies.append(json)
+        outer = self
+
+        class R:
+            status_code = 200
+            text = ""
+
+            def json(self):
+                a = datetime.strptime(json["fromDate"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=IST)
+                b = datetime.strptime(json["toDate"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=IST)
+                rows = []
+                for d in weekdays(a.date(), b.date()):
+                    for hh, mm in ((9, 7), (9, 15), (9, 16), (15, 29)):
+                        t = ts_of(d, hh, mm)
+                        if a.timestamp() < t <= b.timestamp():          # the candle AT the from-time is not sent
+                            rows.append((t, d.day * 100.0 + hh * 60 + mm))
+                if outer.drop_first and rows:
+                    first_day = datetime.fromtimestamp(rows[0][0], IST).date()
+                    rows = [r for r in rows if r[0] != ts_of(first_day, 9, 15)]
+                ts = [r[0] for r in rows]
+                px = [r[1] for r in rows]
+                return {"timestamp": ts, "open": px, "high": px, "low": px, "close": px, "volume": [0] * len(ts)}
+        return R()
+
+
+for name, fake in (("p", RealPost()), ("r", RealPost(drop_first=True))):
+    pk = db(name)
+    B.requests.post = fake
+    rs = B.backfill_spot(db_path=pk, client_id="c", access_token="t", date_from=D(2024, 6, 10), date_to=D(2024, 6, 12), today=D(2024, 6, 14), pause_s=0)
+    got = q(pk, "SELECT ts, close FROM backtest_candles_1m ORDER BY ts")
+    want = [(ts_of(d, hh, mm), d.day * 100.0 + hh * 60 + mm) for d in (D(2024, 6, 10), D(2024, 6, 11), D(2024, 6, 12)) for hh, mm in ((9, 15), (9, 16), (15, 29))]
+    check("TC-BNF-0036", rs["stamp_offset"] == 0 and got == want and fake.bodies[-1]["fromDate"] == "2024-06-05 09:00:00",
+          "spot: a candle is stored at the minute Dhan stamps it, the 09:15 candle of every day is there (also on the first day of a piece), nothing before 09:15"
+          + (" - even if Dhan drops the first candle of each answer" if fake.drop_first else ""), (rs, got[:4]))
+pq = db("s")
+c = B._open(pq)
+for d in (D(2024, 6, 10), D(2024, 6, 11)):            # as v12.0.121 stored it: every candle one minute early
+    CS.upsert(c, B._UPSERT, [(B.SPOT_TOKEN, ts_of(d, hh, mm) - 60, "BANKNIFTY", B.SPOT_SYMBOL, "SPOT", 0, "", v, v, v, v, 0, 0)
+                             for hh, mm, v in ((9, 15, d.day * 100.0 + 555), (9, 16, d.day * 100.0 + 556), (15, 29, d.day * 100.0 + 929))], on_conflict="replace")
+c.commit()
+c.close()
+B.requests.post = RealPost()
+rs = B.backfill_spot(db_path=pq, client_id="c", access_token="t", date_from=D(2024, 6, 10), date_to=D(2024, 6, 11), today=D(2024, 6, 14), pause_s=0)
+got = q(pq, "SELECT ts, close FROM backtest_candles_1m ORDER BY ts")
+want = [ts_of(d, hh, mm) for d in (D(2024, 6, 10), D(2024, 6, 11)) for hh, mm in ((9, 15), (9, 16), (15, 28), (15, 29))]
+B.requests.post = real_post
+check("TC-BNF-0037", rs["early_candles_removed"] == 2 and [g[0] for g in got] == want and got[0][1] == 10 * 100.0 + 555 and got[1][1] == 10 * 100.0 + 556,
+      "spot stored a minute early by the first version is put right by running it again: the 09:14 candle goes and 09:15 holds the 09:15 price", (rs, got))
+from app.backtest.dhan.dhan_client import _ERROR_HINTS  # noqa: E402
+check("TC-BNF-0038", "two days" in _ERROR_HINTS["DH-905"], "a DH-905 refusal names the usual cause, the date range, not only the expiry code", _ERROR_HINTS["DH-905"])
 
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\n{OK[0]} passed, {len(FAILS)} failed" + (f": {', '.join(sorted(set(FAILS)))}" if FAILS else ""))
