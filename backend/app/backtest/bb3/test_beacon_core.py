@@ -134,5 +134,42 @@ check("TC-BB3-0014", "two-minute candles: bar b is minutes 2b and 2b + 1 (high, 
       ser.start == [0, 187] and len(ser.c) == 197 and ser.h[0] == 102.0 and ser.l[0] == 99.0 and ser.c[0] == 101.5 and ser.c[186] == 100.5 + 373,
       (ser.start, len(ser.c), ser.h[0], ser.c[0]))
 
+# ── BB3_DEEP_EXIT_20261226 ── (DEF-323) an exit price the history does not hold. A made-up minute: the index at 45,000, the future
+# 150 above it, every option worth its Black-Scholes value on the FUTURE at 16% a year, strikes 44,000 to 46,000 stored.
+from datetime import date                                                # noqa: E402
+
+from app.backtest.bb3 import beacon_sim as SIM                           # noqa: E402
+
+IDX, FUT, YRS = 45000.0, 45150.0, (20 + (375 - 100) / 375) / 365
+true = lambda k, side: SIM._bs(FUT, k, YRS, .16, side == "CE")           # noqa: E731
+
+
+def chain(strikes=range(44000, 46001, 100), sides=("CE", "PE"), traded=lambda k, side: True):
+    opt = {(k, sd): {100: (true(k, sd),) * 4 + ((500 if traded(k, sd) else 0),)} for k in strikes for sd in sides}
+    return SIM.Chain({"date": date(2024, 3, 7), "expiry": "2024-03-27", "opt": opt})
+
+
+IX = [IDX] * 375
+deep = [(k, sd, SIM.exit_px(chain(), IX, k, sd, 100)) for k, sd in ((47500, "PE"), (49000, "PE"), (42500, "CE"), (41000, "CE"))]
+check("TC-BB3-0015", "a deep option without a stored price is worked out from the future: within Rs 1 of its true value, put and call; the old rule, from the index, was 100 or more off",
+      all(how == "modelled" and abs(v - true(k, sd)) < 1 for k, sd, (v, how) in deep)
+      and abs(max(0, 49000 - IDX) - true(49000, "PE")) > 100, [(k, sd, round(v, 2), round(true(k, sd), 2)) for k, sd, (v, how) in deep])
+
+bad = chain(traded=lambda k, sd: k != 44900)
+for sd, px in (("CE", 900.0), ("PE", 1.0)):                              # an old price nobody traded at: volume 0
+    bad.opt[(44900, sd)] = {100: (px,) * 4 + (0,)}
+odd = chain()
+odd.opt[(45100, "CE")] = {100: (true(45100, "CE") + 400,) * 4 + (500,)}  # one wild print
+check("TC-BB3-0016", "the future is the middle value of the strikes near the money: a candle nobody traded at does not count, one wild print does not move it, and two pairs are not enough",
+      abs(SIM.future(bad, IDX, 100) - FUT) < .01 and abs(SIM.future(odd, IDX, 100) - FUT) < .01
+      and SIM.future(chain(strikes=(45000, 45100)), IDX, 100) is None, (SIM.future(bad, IDX, 100), SIM.future(odd, IDX, 100)))
+
+one = chain(sides=("PE",))
+v0 = SIM.modelled(one, IX, 47500, "PE", 100)
+none = SIM.modelled(chain(strikes=()), IX, 47500, "PE", 100)
+real = SIM.exit_px(chain(strikes=range(44000, 47600, 100)), IX, 47500, "PE", 100)
+check("TC-BB3-0017", "without calls to compare with, the study's rule is used, from the index; with no option at all the plain difference; a stored price is always taken as it is",
+      2490 < v0 < 2700 and none == 2500 and real == (true(47500, "PE"), None), (v0, none, real))
+
 print(f"{'FAILED ' + ' '.join(FAILS) if FAILS else 'all passed'}")
 sys.exit(1 if FAILS else 0)

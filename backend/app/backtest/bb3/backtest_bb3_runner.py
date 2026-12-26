@@ -12,7 +12,8 @@
 #       WRONG_CONTRACT_DAYS the stored candles are another contract (DEF-315): no trade, the index still counts.
 #   R3  Fills as in the study: buy at the close of the next minute the option traded (signal + 1 .. + 5);
 #       sell at the close of the first traded minute from the exit minute (up to 4 later, else up to 15
-#       later = "late", else modelled from the nearest strike that traded = "estimated", marked Amb).
+#       later = "late", else worked out from the future, the calls and the puts of that minute = "estimated",
+#       marked Amb; ── BB3_DEEP_EXIT_20261226 ── before 26 Dec 2026 from the index, which was too high, DEF-323).
 #       A resting stop fills at the stop, or at the minute's open when it opened through it.
 #   R4  slippage_rs is charged against the trade on both fills (study: Rs 2 a unit).
 #   R5  The indicators run on across sessions: the run reads WARMUP_DAYS calendar days before date_from

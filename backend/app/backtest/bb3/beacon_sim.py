@@ -13,13 +13,14 @@ day levels either). A session with no option candles still counts for the index 
 
 Fills, as the study priced them: a decision at the close of minute m buys at the close of the next
 minute in which the option traded (m + 1 .. m + 5); a planned exit at minute q sells at the close of
-the first traded minute from q (up to 4 later, else up to 15 later, else the value modelled from the
-nearest strike that traded). A resting stop fills at the stop, or at the minute's open when it opened
+the first traded minute from q (up to 4 later, else up to 15 later, else a value worked out from the
+other prices of that minute, see modelled()). A resting stop fills at the stop, or at the minute's open when it opened
 through it. "live" = the price of the moment instead: buy at the open of minute m + 1, sell at the
 open of the minute after the exit candle.
 """
 import math
 from datetime import date
+from statistics import median
 
 from app.engine.bb_v3 import beacon_core as core
 from app.engine.bb_v3.beacon_core import NB, mm
@@ -79,11 +80,47 @@ def _bs(S, K, T, v, call):
     return S * n(d1) - K * n(d2) if call else K * n(-d2) - S * n(-d1)
 
 
+def _vol(S, k, T, call, price, lo=.02, hi=2.0):
+    """The volatility at which a strike is worth this price."""
+    v = (lo + hi) / 2
+    for _ in range(50):
+        v = (lo + hi) / 2
+        if _bs(S, k, T, v, call) > price:
+            hi = v
+        else:
+            lo = v
+    return v
+
+
+def future(ch, S, q):
+    """── BB3_DEEP_EXIT_20261226 ── (DEF-323) What the options of this expiry are priced on: strike + call - put, the
+    middle value of the strikes within 300 points of the index where both traded in minute q. None below three."""
+    v = []
+    for (k, sd) in ch.opt:
+        if sd == "CE" and abs(k - S) <= 300:
+            a, b = ch.cell(k, "CE", q), ch.cell(k, "PE", q)
+            if _traded(a) and _traded(b):
+                v.append(k + float(a[3]) - float(b[3]))
+    return median(v) if len(v) >= 3 else None
+
+
 def modelled(ch, spot_c, K, side, q):
-    """Value of a strike that did not trade around minute q: the volatility of the nearest strike
-    that did trade there (the study's rule)."""
+    """Value of a strike that has no candle around minute q (a winner more than ten strikes in the money has left
+    Dhan's history).
+    ── BB3_DEEP_EXIT_20261226 ── (DEF-323) From the future, by put-call parity: a put is worth strike - future + the call at
+    that strike (a call the mirror), and that far option takes the volatility of the nearest one of its side that
+    traded. On 11,572 known prices this is closer than the study's rule, which priced the strike from the index and
+    came out too high, most on puts. The study's rule (volatility of the nearest strike of the same side, on the index)
+    stays for a minute without three call-and-put pairs near the money."""
     s = ch.s; S = float(spot_c[q]); call = side == "CE"
     T = max((date.fromisoformat(s["expiry"]) - s["date"]).days + (NB - q) / NB, .02) / 365
+    fut = future(ch, S, q)
+    if fut is not None:
+        far = [(abs(k - K), k, float(c[3])) for k, c in ((k, ch.cell(k, "PE" if call else "CE", q))
+                                                         for (k, sd) in ch.opt if sd != side) if _traded(c)]
+        _, k0, p0 = min(far)                              # never empty: future() found pairs
+        v = _vol(fut, k0, T, not call, p0, .01, 3.0)
+        return max(.05, ((fut - K) if call else (K - fut)) + _bs(fut, K, T, v, not call))
     near = []
     for (k, sd) in ch.opt:
         if sd != side:
@@ -94,15 +131,7 @@ def modelled(ch, spot_c, K, side, q):
     if not near:
         return max(.05, (S - K) if call else (K - S))
     _, k0, p0 = min(near)
-    lo, hi = .02, 2.0
-    v = (lo + hi) / 2
-    for _ in range(50):
-        v = (lo + hi) / 2
-        if _bs(S, k0, T, v, call) > p0:
-            hi = v
-        else:
-            lo = v
-    return max(.05, _bs(S, K, T, v, call))
+    return max(.05, _bs(S, K, T, _vol(S, k0, T, call, p0), call))
 
 
 def exit_px(ch, spot_c, K, side, q):
