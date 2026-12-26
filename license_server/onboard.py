@@ -16,7 +16,10 @@
 # State lives in licenses.db (table onboard_jobs); a failed step stops the run with its reason, "Retry step"
 # resumes there (done steps are not repeated). The auth key is never stored: a retry makes a new one.
 # Later, per licence: check (the checks again), reinvite (a new share invite), remove_vps (delete the invite,
-# take the machine out of the fleet). Test hooks: LICSRV_SSH_BIN, LICSRV_TS_API, LICSRV_INSTALLER_URL and the
+# take the machine out of the fleet).
+# ── LICENSE_EDIT_USER_20261226 ── (DEF-324) Edit can correct the user's name (rename) and the share email (set_share_email: the old
+# invite is withdrawn, a new one goes out). The server name stays: it is part of the user's Kite redirect URL.
+# Test hooks: LICSRV_SSH_BIN, LICSRV_TS_API, LICSRV_INSTALLER_URL and the
 # module-level _tcp_open / _http_status / _sleep.
 from __future__ import annotations
 
@@ -379,6 +382,7 @@ def jobs() -> Dict[str, Dict[str, Any]]:
                           "hostname": (st.get("vps") or {}).get("hostname") if st.get("vps") else None,
                           "ip": (st.get("vps") or {}).get("ip") if st.get("vps") else None,
                           "removed": bool(st.get("removed")), "updated": st.get("updated"),
+                          "share_email": (st.get("vps") or {}).get("share_email") or "",   # ── LICENSE_EDIT_USER_20261226 ──
                           "invite": bool((st.get("facts") or {}).get("invite"))}
     return out
 
@@ -582,7 +586,7 @@ def welcome_sheet(st: Dict[str, Any], lic: Optional[Dict[str, Any]] = None) -> D
     lines = [f"Hi {name}, welcome to Scalp Terminal.", ""]
     if v:
         lines += ["YOUR SERVER",
-                  f"- App: http://{host}:{APP_PORT}" + (f"  (full name http://{dns}:{APP_PORT})" if dns else ""),
+                  f"- App: http://{dns or host}:{APP_PORT}",   # ── LICENSE_EDIT_USER_20261226 ── (DEF-325) a shared machine opens only by its full name
                   "- Install Tailscale on your phone and laptop (tailscale.com/download), sign in with the same email as below,",
                   ("  and accept the share invite sent to " + (inv.get("email") or v.get("share_email") or "your email")
                    + (f" ({inv['url']})" if inv.get("url") else "")),
@@ -608,8 +612,7 @@ def welcome_sheet(st: Dict[str, Any], lic: Optional[Dict[str, Any]] = None) -> D
                    for sid, r in strategies)
     body = f"<h1>Welcome to Scalp Terminal</h1><p class=sub>for {esc(st.get('label') or lic.get('label') or '')} · {esc(time.strftime('%d %b %Y'))}</p>"
     if v:
-        body += (f"<h2>Your server</h2><table><tr><th>App</th><td><code>http://{esc(host)}:{APP_PORT}</code>"
-                 + (f"<br><small>full name <code>http://{esc(dns)}:{APP_PORT}</code></small>" if dns else "") + "</td></tr>"
+        body += (f"<h2>Your server</h2><table><tr><th>App</th><td><code>http://{esc(dns or host)}:{APP_PORT}</code></td></tr>"
                  f"<tr><th>Tailscale</th><td>Install it on your phone and laptop (tailscale.com/download), sign in, and accept the share invite sent to "
                  f"<b>{esc(inv.get('email') or v.get('share_email') or 'your email')}</b>"
                  + (f"<br><small><a href=\"{esc(inv['url'])}\">{esc(inv['url'])}</a></small>" if inv.get("url") else "") + "</td></tr>"
@@ -698,6 +701,69 @@ def retry(key: str) -> Dict[str, Any]:
         st["steps"][s] = {"status": "pending", "note": "", "at": None}
     _launch(st)
     return st
+
+
+# ── LICENSE_EDIT_USER_20261226 BEGIN ── (DEF-324) corrections after the setup
+def check_idle(key: str) -> None:
+    """A running setup holds the job in memory and would write the old values back: wait for it."""
+    with _lock:
+        if key in _threads:
+            raise ValueError("a setup run is in progress — wait for it")
+
+
+def rename(key: str, label: str) -> None:
+    """The user's new name on the setup and its welcome sheet (the licence row is the caller's)."""
+    st = job(key)
+    if not st or st.get("label") == label:
+        return
+    st["label"] = label
+    if st.get("welcome"):
+        st["welcome"] = welcome_sheet(st)
+    _save(st)
+
+
+def set_share_email(key: str, email: str) -> Dict[str, Any]:
+    """Share the server with another address. Tailscale takes access away when an invite is withdrawn, accepted or
+    not, so the old one goes first; if that fails nothing changes and the page says so. Before the setup has
+    reached Tailscale settings the address is only stored: that step sends the invite."""
+    email = (email or "").strip()
+    if not EMAIL_RE.match(email):
+        raise ValueError("the share email does not look like an email address")
+    check_idle(key)
+    st = job(key)
+    if not st:
+        raise ValueError("no setup for this licence")
+    if not st.get("vps"):
+        raise ValueError("this user has no VPS")
+    if st.get("removed"):
+        raise ValueError("this VPS was removed")
+    sent = st["steps"]["ts_settings"]["status"] != "done" or (st["facts"].get("invite") or {}).get("id")
+    if sent and email.lower() == str(st["vps"].get("share_email") or "").lower():
+        return st
+    old = (st["facts"].get("invite") or {}).get("id")
+    if old:
+        try:
+            ts_delete_invite(old)
+        except RuntimeError as e:
+            if "HTTP 404" not in str(e):   # 404 = already withdrawn in the Tailscale console
+                raise RuntimeError(f"the old invite could not be withdrawn, so nothing was changed ({e})")
+        st["facts"].pop("invite", None)
+    st["vps"]["share_email"] = email
+    failed = None
+    if st["steps"]["ts_settings"]["status"] == "done":
+        try:
+            st["facts"]["invite"] = ts_invite(st["facts"]["device_id"], email)
+            st["steps"]["ts_settings"]["note"] = f"key expiry off; shared with {email} (invite emailed)"
+        except RuntimeError as e:
+            failed = str(e)
+            st["steps"]["ts_settings"]["note"] = f"key expiry off; NOT shared with {email} yet — press Re-send invite"
+    if st.get("welcome"):
+        st["welcome"] = welcome_sheet(st)
+    _save(st)
+    if failed:
+        raise RuntimeError(f"the email is saved but the new invite was not sent — press Re-send invite ({failed})")
+    return st
+# ── LICENSE_EDIT_USER_20261226 END ──
 
 
 def action(key: str, what: str) -> Dict[str, Any]:

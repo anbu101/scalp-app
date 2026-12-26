@@ -275,6 +275,12 @@
         <select id="fUi" style="width:100%"><option>standard</option><option>admin</option></select>
       </div>
     </div>
+    <!-- ── LICENSE_EDIT_USER_20261226 ── (DEF-324) shown in Edit for a user with a VPS -->
+    <div id="fShareWrap" style="display:none">
+      <label>Tailscale email the server is shared with</label>
+      <input id="fShareEmail" type="email" style="width:100%" placeholder="the email they sign in to Tailscale with">
+      <div class="vpsNote" style="margin-top:2px">A new address gets its own invite. The old one loses access.</div>
+    </div>
     <label>Notes</label>
     <input id="fNotes" style="width:100%" placeholder="optional">
     <!-- ── VPS_ONBOARD_20261215 ── (TD-231) the VPS box: unticked = the licence and a welcome sheet only -->
@@ -758,6 +764,7 @@ function openCreate() {
   document.getElementById("fDaysWrap").style.display = "";
   document.getElementById("fExpWrap").style.display = "none";
   document.getElementById("fUiWrap").style.display = "none";
+  document.getElementById("fShareWrap").style.display = "none";   /* ── LICENSE_EDIT_USER_20261226 ── */
   document.getElementById("keyResult").style.display = "none";
   document.getElementById("formErr").textContent = "";
   buildChips(["SCALP_V1"]);
@@ -765,6 +772,22 @@ function openCreate() {
   document.getElementById("form").style.display = "flex";
 }
 
+/* ── LICENSE_EDIT_USER_20261226 BEGIN ── (DEF-324) the name and the Tailscale share email can be corrected in Edit */
+let editShare = null;
+function shareOf(key) {
+  const j = onbJobs[key];
+  return j && j.vps && !j.removed ? (j.share_email || "") : null;
+}
+/* the changed share email, "" when it is as it was; undefined = stop here (the message is in errEl, or it was not confirmed) */
+function shareChange(errEl) {
+  if (editShare === null) return "";
+  const v = document.getElementById("fShareEmail").value.trim();
+  if (v.toLowerCase() === editShare.toLowerCase()) return "";
+  if (!v) { errEl.textContent = "The Tailscale email cannot be emptied. To take access away, use Remove VPS."; return undefined; }
+  if (editShare && !confirm(`Share the server with ${v} instead of ${editShare}?\n\n${editShare} loses access now, and ${v} is sent an invite.`)) return undefined;
+  return v;
+}
+/* ── LICENSE_EDIT_USER_20261226 END ── */
 function openEdit(key) {
   const l = licenses.find(x => x.key === key);
   if (!l) return;
@@ -790,6 +813,9 @@ function openEdit(key) {
   document.getElementById("formErr").textContent = "";
   buildChips(l.entitlements?.strategies || []);
   onbHide();   /* ── VPS_ONBOARD_20261215 ── the VPS box is for new users only */
+  editShare = shareOf(key);   /* ── LICENSE_EDIT_USER_20261226 ── null = no VPS to share */
+  document.getElementById("fShareWrap").style.display = editShare === null ? "none" : "";
+  document.getElementById("fShareEmail").value = editShare || "";
   document.getElementById("form").style.display = "flex";
 }
 function closeForm(){ document.getElementById("form").style.display="none"; loadLicenses(); }
@@ -826,6 +852,10 @@ async function submitForm() {
       loadLicenses();
       onbAfterCreate(d.license.key);
     } else {
+      const label = document.getElementById("fLabel").value.trim();   /* ── LICENSE_EDIT_USER_20261226 ── */
+      if (!label) { errEl.textContent = "Label is required."; return; }
+      const share = shareChange(errEl);
+      if (share === undefined) return;
       const editMaxLots = document.getElementById("fMaxLots").value.trim();   /* ── MAX_LOTS ── */
       const body = {
         key: editingKey,
@@ -837,9 +867,15 @@ async function submitForm() {
         phone: document.getElementById("fPhone").value.trim(),   /* ── CONTACT_INFO ── empty clears */
         email: document.getElementById("fEmail").value.trim(),
         ...(editMaxLots ? { max_lots: Number(editMaxLots) } : {}),
+        ...(label !== (licenses.find(x => x.key === editingKey) || {}).label ? { label } : {}),
       };
       await call("/admin/update", body);
-      toast("Saved ✓");
+      let invited = "";
+      if (share) {
+        try { const st = await call("/admin/onboard/" + encodeURIComponent(editingKey) + "/share_email", { value: share }); if (((st || {}).facts || {}).invite) invited = share; }
+        catch (e) { errEl.textContent = "The rest is saved. Tailscale email: " + e.message; loadLicenses(); return; }
+      }
+      toast(invited ? "Saved ✓ Invite sent to " + invited : "Saved ✓");
       document.getElementById("form").style.display = "none";
       loadLicenses();
     }

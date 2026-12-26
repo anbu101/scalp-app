@@ -1,6 +1,7 @@
 # license_server/test_onboard.py
 # ── VPS_ONBOARD_20261215 ── (TD-231) TC-LICONB-0001…0014
 # ── ONBOARD_NAMES_20261215 ── server names never clash, support contact typed once: TC-LICONB-0018…0021
+# ── LICENSE_EDIT_USER_20261226 ── (DEF-324, DEF-325) name and share email corrected later: TC-LICONB-0022…0025
 # "+ New user" on the License Admin page: the licence plus, optionally, a VPS the droplet sets up step by step
 # (onboard.py). Everything outside this process is faked: the Tailscale API and the Fleet Monitor are local
 # http.servers that record what they receive, ssh is a small script that answers like the installer and the
@@ -46,6 +47,7 @@ TS_SEEN, MON_SEEN = [], []
 TS_JOINED = []   # ONBOARD_NAMES: machines appear on the fake tailnet only once an auth key was made
 MON_STATE = {"fail_path": None, "reported": True}
 INV = [0]
+TS_FAIL = {}   # LICENSE_EDIT_USER_20261226: method → status the invite calls answer with
 
 
 def _reply(h, code, out):
@@ -74,6 +76,8 @@ class TS(BaseHTTPRequestHandler):
                                                    "name": "scalp-ravi.tail1234.ts.net."}] if TS_JOINED else []})
         if method == "POST" and p == "/api/v2/device/n1/key":
             return _reply(self, 200, {})
+        if TS_FAIL.get(method) and "device-invites" in p:   # LICENSE_EDIT_USER_20261226
+            return _reply(self, TS_FAIL[method], {"message": "refused"})
         if method == "POST" and p == "/api/v2/device/n1/device-invites":
             INV[0] += 1
             k = INV[0]
@@ -341,8 +345,8 @@ chk = {c["name"]: c["ok"] for c in st["facts"]["checks"]}
 w = st["welcome"]["text"]
 check("TC-LICONB-0010 the checks pass (app running and answering, version, 47321 only over Tailscale and closed from the "
       "internet, the Kite callback answers, backup timer on, a first backup reached the droplet); the welcome sheet names "
-      "the app address, the Kite redirect URL and IP to whitelist, the invite, the strategies as set and the support contact",
-      all(chk.values()) and len(chk) == 8 and "http://scalp-ravi:47321" in w
+      "the app address (its full name: a shared machine does not open by the short one), the Kite redirect URL and IP to whitelist, the invite, the strategies as set and the support contact",
+      all(chk.values()) and len(chk) == 8 and "- App: http://scalp-ravi.tail1234.ts.net:47321\n" in w and "http://scalp-ravi:47321" not in w
       and "Redirect URL: https://scalp-ravi.tail1234.ts.net/zerodha/callback" in w and "IP whitelist: 203.0.113.10" in w
       and "invite/x1" in w and "IC_V4: PAPER, 2 lot(s)" in w and "Support: Anbu · Telegram @anbu" in w
       and "<code>203.0.113.10</code>" in st["welcome"]["html"], (chk, w))
@@ -421,7 +425,72 @@ check("TC-LICONB-0013 Check runs only the checks and the sheet again: the app po
       and st4["steps"]["install"]["status"] == "done" and st5["status"] == "failed"
       and "interrupted" in st5["steps"]["checks"]["note"], (st4["steps"]["checks"], st5["steps"]["checks"]))
 
+# ── 0022…0025 LICENSE_EDIT_USER_20261226: the name and the share email, corrected after the setup ──
+def upd(**kw):
+    return status_of(lambda: server.admin_update(server.UpdateRequest(key=KEY, **kw), A))
+
+
+def share(key, email):
+    return status_of(lambda: server.admin_onboard_share_email(key, server.OnboardText(value=email), A))
+
+
+u1 = upd(label="  Arjun Rao ")
+j1 = db.onboard_get(KEY)
+u2 = upd(notes="moved")
+u3, u4 = upd(label="   "), upd(label="")
+check("TC-LICONB-0022 Edit changes the user's name on the licence, the setup and the welcome sheet; saving without a name "
+      "leaves it as it is; an empty name → 400; the server name and Kite redirect URL stay",
+      u1[0] == 200 and db.get_license(KEY)["label"] == "Arjun Rao" and j1["label"] == "Arjun Rao"
+      and j1["welcome"]["text"].startswith("Hi Arjun Rao,") and "for Arjun Rao" in j1["welcome"]["html"]
+      and u2[0] == 200 and db.get_license(KEY)["notes"] == "moved" and u3[0] == u4[0] == 400
+      and j1["vps"]["hostname"] == "scalp-ravi" and "https://scalp-ravi.tail1234.ts.net/zerodha/callback" in j1["welcome"]["text"],
+      (u1, u3, j1["welcome"]["text"]))
+with onboard._lock:
+    onboard._threads[KEY] = threading.current_thread()
+busy = [upd(label="Someone", notes="lost?"), share(KEY, "b@example.com"), upd(notes="fine")]
+with onboard._lock:
+    onboard._threads.pop(KEY)
+check("TC-LICONB-0023 while a setup run is in progress a new name or share email is refused (400, 'in progress') and nothing "
+      "is saved; an edit without them still goes through",
+      [b[0] for b in busy] == [400, 400, 200] and "in progress" in busy[0][1] and db.get_license(KEY)["label"] == "Arjun Rao"
+      and db.get_license(KEY)["notes"] == "fine" and db.onboard_get(KEY)["vps"]["share_email"] == "ravi@example.com", busy)
+TS_SEEN.clear()
+s_same = share(KEY, "Ravi@example.com")
+n_same = len(TS_SEEN)
+TS_FAIL["DELETE"] = 500
+s_del = share(KEY, "arjun@example.com")
+kept = db.onboard_get(KEY)
+TS_FAIL.clear()
+TS_FAIL["POST"] = 500
+s_post = share(KEY, "arjun@example.com")
+half = db.onboard_get(KEY)
+TS_FAIL.clear()
+TS_SEEN.clear()
+s_again = share(KEY, "arjun@example.com")
+full = db.onboard_get(KEY)
+TS_SEEN2 = list(TS_SEEN)
+TS_FAIL["DELETE"] = 404
+s_gone = share(KEY, "third@example.com")
+TS_FAIL.clear()
+s_bad, s_novps = share(KEY, "not-an-email"), share(o2["license"]["key"], "a@example.com")
+s_noauth = status_of(lambda: server.admin_onboard_share_email(KEY, server.OnboardText(value="a@example.com"), None))
+check("TC-LICONB-0024 a new share email withdraws the old invite and then sends one to the new address, which the welcome "
+      "sheet and the jobs list show; the same address does nothing; an invite already gone (404) is no obstacle; a bad "
+      "address or a user without a VPS → 400, no secret → 401",
+      s_same[0] == 200 and n_same == 0 and s_again[0] == 200 and full["vps"]["share_email"] == "arjun@example.com"
+      and [s["body"] for s in TS_SEEN2] == [[{"multiUse": False, "allowExitNode": False, "email": "arjun@example.com"}]]
+      and "arjun@example.com" in full["welcome"]["text"] and "ravi@example.com" not in full["welcome"]["text"]
+      and s_gone[0] == 200 and server.admin_onboard_jobs(A)["jobs"][KEY]["share_email"] == "third@example.com"
+      and s_bad[0] == s_novps[0] == 400 and s_noauth[0] == 401, (s_same, n_same, s_again, s_gone, s_bad, s_novps, s_noauth))
+check("TC-LICONB-0025 when the old invite cannot be withdrawn nothing changes and no new one is sent (502); when only the new "
+      "invite fails the address is saved, the answer says to press Re-send invite, and saving it again sends the invite",
+      s_del[0] == 502 and "nothing was changed" in s_del[1] and kept["vps"]["share_email"] == "ravi@example.com"
+      and kept["facts"]["invite"]["id"] == "inv1" and s_post[0] == 502 and "Re-send invite" in s_post[1]
+      and half["vps"]["share_email"] == "arjun@example.com" and not half["facts"].get("invite")
+      and "NOT shared" in half["steps"]["ts_settings"]["note"] and full["facts"]["invite"]["id"], (s_del, s_post, half["facts"]))
+
 # ── 0014 Re-send invite, Remove VPS, the jobs list ───────────────────
+cur = db.onboard_get(KEY)["facts"]["invite"]["id"]
 TS_SEEN.clear()
 MON_SEEN.clear()
 server.admin_onboard_action(KEY, server.OnboardAction(action="reinvite"), A)
@@ -434,8 +503,8 @@ s_again = status_of(lambda: server.admin_onboard_retry(KEY, A))
 check("TC-LICONB-0014 Re-send invite deletes the old share invite and sends a new one; Remove VPS deletes the invite and takes "
       "the machine out of the fleet, keeps the licence and says to cancel the server at Hostinger; the jobs list shows each "
       "licence's run; an unknown action → 400 and a removed VPS cannot be retried",
-      [s["path"] for s in TS_SEEN[:2]] == ["/api/v2/device-invites/inv1", "/api/v2/device/n1/device-invites"]
-      and after_inv["id"] == "inv2" and any(s["method"] == "DELETE" and s["path"].endswith("/inv2") for s in TS_SEEN)
+      [s["path"] for s in TS_SEEN[:2]] == [f"/api/v2/device-invites/{cur}", "/api/v2/device/n1/device-invites"]
+      and after_inv["id"] != cur and any(s["method"] == "DELETE" and s["path"].endswith("/" + after_inv["id"]) for s in TS_SEEN)
       and any(m["body"] == {"membership": "out"} for m in MON_SEEN) and st6["status"] == "removed"
       and "Hostinger" in st6["facts"]["removed_note"] and db.get_license(KEY) is not None
       and jl[KEY]["removed"] and jl[o2["license"]["key"]]["vps"] is False and s_unk[0] == 400 and s_again[0] == 400,

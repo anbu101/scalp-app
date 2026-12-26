@@ -285,6 +285,7 @@ def update_license(
     notes: str | None = None,
     phone: str | None = None,    # ── CONTACT_INFO ── None = untouched
     email: str | None = None,    # ── CONTACT_INFO ── None = untouched
+    label: str | None = None,    # ── LICENSE_EDIT_USER_20261226 ── (DEF-324) the user's name; None = untouched
 ) -> dict | None:
     """Update an existing license in place. Entitlement changes reach the
     app's token at its next heartbeat (<=6h); strategy launch changes apply
@@ -313,17 +314,18 @@ def update_license(
     new_notes = lic["notes"] if notes is None else notes
     new_phone = lic.get("phone") if phone is None else phone      # ── CONTACT_INFO ──
     new_email = lic.get("email") if email is None else email      # ── CONTACT_INFO ──
+    new_label = lic["label"] if label is None else label
 
     with _conn() as c:
         c.execute(
             """
             UPDATE licenses
                SET tier = ?, entitlements_json = ?, expires_at = ?, notes = ?,
-                   phone = ?, email = ?
+                   phone = ?, email = ?, label = ?
              WHERE key = ?
             """,
             (new_tier, json.dumps(ent), new_expires, new_notes,
-             new_phone or "", new_email or "", key),
+             new_phone or "", new_email or "", new_label, key),
         )
     return get_license(key)
 

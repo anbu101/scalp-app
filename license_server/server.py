@@ -191,6 +191,7 @@ class UpdateRequest(StrictModel):
     notes: str | None = None
     phone: str | None = Field(default=None, max_length=32)    # ── CONTACT_INFO ── None = untouched
     email: str | None = Field(default=None, max_length=128)   # ── CONTACT_INFO ── None = untouched
+    label: str | None = Field(default=None, max_length=120)   # ── LICENSE_EDIT_USER_20261226 ── (DEF-324) the user's name; None = untouched
     # config_overrides removed — role-level now (see /admin/global_overrides)
 
 
@@ -738,6 +739,15 @@ def admin_update(req: UpdateRequest, x_admin_secret: str | None = Header(default
     if req.ui_level is not None and req.ui_level not in ("admin", "standard"):
         raise HTTPException(status_code=400, detail="ui_level must be 'admin' or 'standard'")
     _validate_contact(req.phone, req.email)   # ── CONTACT_INFO ──
+    label = None   # ── LICENSE_EDIT_USER_20261226 ── checked before anything is written
+    if req.label is not None:
+        label = req.label.strip()
+        if not label:
+            raise HTTPException(status_code=400, detail="the name cannot be empty")
+        try:
+            onboard.check_idle(_onb_key(req.key))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     patch = {}
     if req.strategies is not None:
         patch["strategies"] = req.strategies
@@ -756,11 +766,14 @@ def admin_update(req: UpdateRequest, x_admin_secret: str | None = Header(default
             notes=req.notes,
             phone=req.phone.strip() if req.phone is not None else None,   # ── CONTACT_INFO ──
             email=req.email.strip() if req.email is not None else None,   # ── CONTACT_INFO ──
+            label=label,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if lic is None:
         raise HTTPException(status_code=404, detail="key not found")
+    if label is not None:
+        onboard.rename(lic["key"], label)
     return {"status": "ok", "license": lic}
 
 
@@ -1007,6 +1020,18 @@ def admin_onboard_action(key: str, req: OnboardAction, x_admin_secret: str | Non
         raise HTTPException(400, "unknown action")
     try:
         return onboard.action(_onb_key(key), req.action)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(502, str(e))
+
+
+# ── LICENSE_EDIT_USER_20261226 ── (DEF-324) the Tailscale email of a server already set up
+@app.post("/admin/onboard/{key}/share_email")
+def admin_onboard_share_email(key: str, req: OnboardText, x_admin_secret: str | None = Header(default=None)):
+    _require_admin(x_admin_secret)
+    try:
+        return onboard.set_share_email(_onb_key(key), req.value)
     except ValueError as e:
         raise HTTPException(400, str(e))
     except RuntimeError as e:
