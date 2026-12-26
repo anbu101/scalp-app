@@ -783,6 +783,26 @@ DEFAULT_STRATEGY_CONFIGS = {
         "expiry_entry_cutoff": "13:15",   # expiry day: no new entries from 13:15
     },
     # ── EMC_V1_LIVE_20261011 END ──
+    # ── BB3_PAPER_20261226 ── BEGIN — BB_V3 "Beacon" (TD-370): the BB3 study's candidate L, the backtest runner's own defaults
+    # (engine/bb_v3/beacon_core.FLAT_DEFAULTS; test_beacon_engine checks they agree). Only mode and lots change in
+    # Settings. PAPER only: the engine refuses LIVE until its paper weeks are done.
+    "BB_V3": {
+        "trade_execution_mode": "PAPER",
+        "candle_min": 2, "bb_len": 20, "rsi_len": 14, "max_signals": 10,
+        "call_on": True, "call_bb_k": 1.5, "call_rsi": 70.0, "call_st_len": 7, "call_st_mult": 2.0,
+        "call_from": "09:15", "call_until": "15:10", "call_cap": 800.0, "call_stop_pct": 15.0, "call_max_losing": 2,
+        "put_on": True, "put_bb_k": 2.0, "put_rsi": 25.0, "put_st_len": 10, "put_st_mult": 2.0,
+        "put_from": "09:15", "put_until": "12:30", "put_cap": 800.0, "put_stop_pct": 10.0, "put_max_losing": 0,
+        "put_gap_filter": True, "put_gap_max": 0.0,
+        "put_slow_arm_pct": 20.0, "put_slow_min": 10, "put_slow_st_len": 10, "put_slow_st_mult": 3.0,
+        "guard_on": True, "guard_from": "10:00", "guard_until": "11:15",
+        "weekend_on": True, "weekend_up": 0.4, "weekend_quiet": 0.2, "weekend_cap": 500.0, "weekend_gap_days": 2,
+        "weekend_buy": "15:21", "weekend_sell": "09:20",
+        "itm_steps": 10, "min_volume": 300,
+        "eod_square_off": "15:20",
+        "lots": 10, "lot_size": 0,        # 0 = the contract's own lot (30)
+    },
+    # ── BB3_PAPER_20261226 ── END
     # ── VET_V1 BEGIN ──
     # ── VET_SELL_SEAL_20261016 ── Defaults are the ONE sealed configuration
     # of Bible Edition 2: NIFTY Sell Positional + Wing — SELL, carried

@@ -83,7 +83,7 @@ import { LiveChartCard, MeterCard } from "./replay/ReplayHost";   // ── PHON
 import ClosedRecentFor, { SELF_RENDERING } from "./ClosedRecentFor.jsx";   // ── CLOSED_RECENT_FLEET_20260921 ── ── DASH_MODERN_20260925 ── SELF_RENDERING
 // Fixed display order — MUST match the Settings page rail order so the two
 // pages list strategies identically. (Was previously live-first sorted.)
-const ACTIVE_STRATEGY_IDS = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "TSG_V1", "TSG_V2", "BB_V1", "BB_V2", "HA_V1", "TMA_V1", "TMA_V2", "VET_V1", "BRK_V1", "ORB_V1", "EMC_V1"];   // ── EMC_V1_LIVE_20261011 ── EMC_V1 appended
+const ACTIVE_STRATEGY_IDS = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "TSG_V1", "TSG_V2", "BB_V1", "BB_V2", "HA_V1", "TMA_V1", "TMA_V2", "VET_V1", "BRK_V1", "ORB_V1", "EMC_V1", "BB_V3"];   // ── BB3_PAPER_20261226 ── BB_V3 appended   // ── EMC_V1_LIVE_20261011 ── EMC_V1 appended
 const MAX_PANELS = ACTIVE_STRATEGY_IDS.length;   // ── BRK_V1 hotfix 2026-09-02 ── DERIVED, never hardcoded again: a literal cap silently DROPPED the newest strategy twice (PST_HEDGE at cap 9, BRK_V1 at cap 14). The slice's input is built from this same list, so deriving makes a drop structurally impossible.
 
 // PERSIST_FOCUS BEGIN — localStorage key for the last user-picked strategy.
@@ -97,7 +97,7 @@ export const META = Object.fromEntries(Object.entries({
   IC_V2: "Iron Condor V2", IC_V4: "Iron Condor V4", TSG_V1: "Time Strangle", TSG_V2: "Time Strangle V2",
   BB_V1: "BB V1", BB_V2: "BB V2", HA_V1: "Heikin Ashi", TMA_V1: "TMA V1",
   TMA_V2: "TMA V2", VET_V1: "VET V1", ORB_V1: "ORB V1", BRK_V1: "BRK V1",
-  EMC_V1: "EMC V1",
+  EMC_V1: "EMC V1", BB_V3: "BB V3",   // ── BB3_PAPER_20261226 ──
 }).map(([id, name]) => [id, { name, accent: stratColor(id) }]));
 
 const C = {
@@ -386,6 +386,7 @@ export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rai
       {hasModel(effectiveFocus) ? null : box(renderPanel(effectiveFocus, ltpMap))}
     </PanelHost>
   );
+  const oneHere = one || effectiveFocus === "BB_V3";   // ── BB3_PAPER_20261226 ── Beacon has no old panel: the one panel on every device
 
   if (isMobile) {
     return (
@@ -417,10 +418,10 @@ export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rai
           style={{ width: "100%", animation: "hostFocusIn 0.32s cubic-bezier(0.22,1,0.36,1)" }}
         >
           {outsider ? (<>{meter && <MeterCard strategyId={outsider} />}{outsiderNote}<RecentSlot mode={recent} strategyId={outsider} /></>) : (<>   {/* ── TRADE_REPLAY_LVB_20261030 ── ── PHONE_METER_20261117 ── */}
-          {!one && <KillSwitch strategyId={effectiveFocus} />}
+          {!oneHere && <KillSwitch strategyId={effectiveFocus} />}
           {/* ── PHONE_METER_20261117 ── phones get the Entry/Exit meter alone (admin, Dashboard only; the Live chart stays desktop) */}
           {meter && <MeterCard strategyId={effectiveFocus} />}
-          {one ? onePanel((chart) => chart) : renderPanel(effectiveFocus, ltpMap)}   {/* ── UI_ONE_LOOK_20261225 ── */}
+          {oneHere ? onePanel((chart) => chart) : renderPanel(effectiveFocus, ltpMap)}   {/* ── UI_ONE_LOOK_20261225 ── */}
           <RecentSlot mode={recent} strategyId={effectiveFocus} />   {/* ── CLOSED_RECENT_FLEET_20260921 ── ── DASH_MODERN_20260925 ── */}
           </>)}
         </div>
@@ -470,7 +471,7 @@ export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rai
           <RecentSlot mode={recent} strategyId={outsider} />   {/* ── RECENT_ABOVE_CHART_20261118 ── */}
           <LiveChartCard strategyId={outsider} />
         </>) : (<>
-        {one ? onePanel((chart) => <PanelBox id={effectiveFocus}>{chart}</PanelBox>) : (<>   {/* ── UI_ONE_LOOK_20261225 ── */}
+        {oneHere ? onePanel((chart) => <PanelBox id={effectiveFocus}>{chart}</PanelBox>) : (<>   {/* ── UI_ONE_LOOK_20261225 ── */}
         <KillSwitch strategyId={effectiveFocus} />
         <PanelBox id={effectiveFocus}>{renderPanel(effectiveFocus, ltpMap)}</PanelBox>   {/* ── HOST_PANEL_FIT_20260921 ── */}
         </>)}

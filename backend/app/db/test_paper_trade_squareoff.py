@@ -111,7 +111,7 @@ def test_ps5_exempt_set_locked():
     # strategies that carry overnight; the five-strategy set is intended (Anbu, 26 Nov).
     # ── IC4_ICEFIELD_20261211 ── Icefield (IC_V4) carries overnight like Icarus.
     # ── TSG_V2_20261216 ── Tigris 2 runs its own 15:29 exit, as TSG_V1 its own.
-    assert SQ.OVERNIGHT_EXEMPT_STRATEGIES == ("IC_V2", "IC_V4", "TSG_V1", "TSG_V2", "TMA_V2", "VET_V1", "TMA_V1")
+    assert SQ.OVERNIGHT_EXEMPT_STRATEGIES == ("IC_V2", "IC_V4", "TSG_V1", "TSG_V2", "TMA_V2", "VET_V1", "TMA_V1", "BB_V3")   # ── BB3_PAPER_20261226 ── Beacon holds its weekend call overnight; its own 15:23 job is the backstop
 
 
 if __name__ == "__main__":

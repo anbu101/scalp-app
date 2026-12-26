@@ -201,6 +201,13 @@ const DEFAULT_EMC_CONFIG = {
   dte_lot_mult: {},
 };
 // ── EMC_V1_LIVE_20261011 END ──
+// ── BB3_PAPER_20261226 ── BEGIN ── BB_V3 "Beacon": fixed rules (the BB3 study's L); only mode (OFF or PAPER for now) and lots change
+// here, every other key survives saves untouched (the form starts from the loaded config).
+const DEFAULT_BB3_CONFIG = {
+  trade_execution_mode: "PAPER",
+  lots: 10,
+};
+// ── BB3_PAPER_20261226 ── END
 
 // ── VET_V1 BEGIN ──
 // Mirrors backend strategy_loader defaults — ── VET_SELL_SEAL_20261016 ── the
@@ -719,6 +726,10 @@ function AdminSettings() {
   const [railOthersOpen, setRailOthersOpen] = useState(() => { try { return localStorage.getItem("scalp.settings.othersOpen") === "1"; } catch { return false; } });
   const [emcStatus, setEmcStatus] = useState("");
   const [emcSaving, setEmcSaving] = useState(false);
+  // ── BB3_PAPER_20261226 ──
+  const [bb3Config, setBb3Config] = useState(null);
+  const [bb3Status, setBb3Status] = useState("");
+  const [bb3Saving, setBb3Saving] = useState(false);
   // ── EMC_V1_LIVE_20261011 END ──
   // ── VET_V1 BEGIN ──
   const [vetConfig, setVetConfig] = useState(null);
@@ -754,7 +765,7 @@ function AdminSettings() {
   }
   function retryFailed() {
     const load = { SCALP_V1: loadScalp, SCALP_V3: loadScalpV3, SCALP_V5: loadScalpV5, BB_V1: loadBB, BB_V2: loadBBV2, HA_V1: loadHA,
-      TMA_V1: loadTMA, TMA_V2: loadTMA2, VET_V1: loadVET, ORB_V1: loadORB, EMC_V1: loadEMC, BRK_V1: loadBRK, TSG_V1: loadTSG, TSG_V2: loadTSG2 };
+      TMA_V1: loadTMA, TMA_V2: loadTMA2, VET_V1: loadVET, ORB_V1: loadORB, EMC_V1: loadEMC, BB_V3: loadBB3, BRK_V1: loadBRK, TSG_V1: loadTSG, TSG_V2: loadTSG2 };
     return Promise.all(Object.keys(loadFailed).filter((sid) => loadFailed[sid]).map((sid) => (load[sid] || (() => loadIC(sid)))()));
   }
   // ── AUDIT_FIXES_20261224 END ──
@@ -774,7 +785,7 @@ function AdminSettings() {
   }
   const saver = useSaver(saveOne);
   // ── UI_SAY_IT_20261225 END ──
-  useEffect(() => { loadScalp(); loadBB(); loadBBV2(); loadHA(); loadScalpV3(); loadScalpV5(); IC_SIDS.forEach(loadIC); loadTMA(); loadTMA2(); loadTSG(); loadTSG2(); loadVET(); loadBRK(); loadORB(); loadEMC(); }, []);   // ── EMC_V1_LIVE_20261011 ── loadEMC   // ← TSG_V1, TMA_V2, VET_V1, BRK_V1 added
+  useEffect(() => { loadScalp(); loadBB(); loadBBV2(); loadHA(); loadScalpV3(); loadScalpV5(); IC_SIDS.forEach(loadIC); loadTMA(); loadTMA2(); loadTSG(); loadTSG2(); loadVET(); loadBRK(); loadORB(); loadEMC(); loadBB3(); }, []);   // ── EMC_V1_LIVE_20261011 ── loadEMC   // ← TSG_V1, TMA_V2, VET_V1, BRK_V1 added
 
   // ── SCALP_V1 load / update / save ──────────
   async function loadScalp() {
@@ -1070,6 +1081,24 @@ function AdminSettings() {
     } finally { setEmcSaving(false); }
   }
   // ── EMC_V1_LIVE_20261011 END ──
+  // ── BB3_PAPER_20261226 ── BEGIN ── load / update / save (fixed rules: mode, lots).
+  async function loadBB3() {
+    try {
+      const d = await fetchSettings("BB_V3");
+      setBb3Config(markSaved("BB_V3", { ...DEFAULT_BB3_CONFIG, ...d }));
+    } catch { setBb3Config({ ...DEFAULT_BB3_CONFIG }); }
+  }
+  const updateBB3 = (k, v) => setBb3Config((c) => ({ ...c, [k]: v }));
+  async function saveBB3() {
+    setBb3Saving(true);
+    try {
+      await saveStrategyConfig("BB_V3", bb3Config);
+      setBb3Status("success"); setTimeout(() => setBb3Status(""), 3000);
+    } catch {
+      setBb3Status("error");   setTimeout(() => setBb3Status(""), 3000);
+    } finally { setBb3Saving(false); }
+  }
+  // ── BB3_PAPER_20261226 ── END
   // ── VET_V1 BEGIN ── load / update / save. Saved payload merged OVER
   // defaults so backend-only frozen keys (signal_tf, range_len, EMA pair,
   // warmup_sessions, wing_mode) survive every save untouched.
@@ -1231,7 +1260,7 @@ function AdminSettings() {
   // ── RENDER_GUARD ── every config dereferenced below (mode list, save
   // map, panels) must be non-null here, or the page crashes on first
   // paint before the loaders resolve. Adding a strategy = adding it here.
-  if (!scalpConfig || !bbConfig || !bbV2Config || !haConfig || !scalpV3Config || !scalpV5Config || !icConfigs.IC_V1 || !icConfigs.IC_V2 || !icConfigs.IC_V4 || !tmaConfig || !tma2Config || !tsgConfig || !tsg2Config || !vetConfig || !brkConfig || !orbConfig || !emcConfig) {   /* ── EMC_V1_LIVE_20261011 ── emcConfig in the first-paint gate */   // ← TSG_V1, TMA_V2, BRK_V1, ORB_V1 added — ── ORB_BOOTFIX_20260904 ── a config missing from this gate crashes Settings on first paint (orbConfig was null at render)
+  if (!scalpConfig || !bbConfig || !bbV2Config || !haConfig || !scalpV3Config || !scalpV5Config || !icConfigs.IC_V1 || !icConfigs.IC_V2 || !icConfigs.IC_V4 || !tmaConfig || !tma2Config || !tsgConfig || !tsg2Config || !vetConfig || !brkConfig || !orbConfig || !emcConfig || !bb3Config) {   /* ── EMC_V1_LIVE_20261011 ── emcConfig in the first-paint gate */   // ← TSG_V1, TMA_V2, BRK_V1, ORB_V1 added — ── ORB_BOOTFIX_20260904 ── a config missing from this gate crashes Settings on first paint (orbConfig was null at render)
     return (
       <div style={{ padding: 28, background: colors.bg.page, color: colors.text.primary, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>   {/* ── THEME_KOLAM_P2_20260906 ── */}
         <span style={{ fontSize: 13, color: colors.text.muted }}>Loading settings…</span>
@@ -1326,6 +1355,7 @@ function AdminSettings() {
     { id: "VET_V1",   mode: vetConfig.trade_execution_mode },   // ── VET_V1 ──
     { id: "ORB_V1",   mode: orbConfig.trade_execution_mode },   // ── ORB_V1 ──
     { id: "EMC_V1",   mode: emcConfig.trade_execution_mode },   // ── EMC_V1_LIVE_20261011 ──
+    { id: "BB_V3",    mode: bb3Config.trade_execution_mode },   // ── BB3_PAPER_20261226 ──
     { id: "BRK_V1",   mode: brkConfig.trade_execution_mode },   // ── BRK_V1 ──
     { id: "TSG_V1",   mode: tsgConfig.trade_execution_mode },   // ── TSG_V1 ──
     { id: "TSG_V2",   mode: tsg2Config.trade_execution_mode },   // ── TSG_V2_20261216 ──
@@ -1376,6 +1406,7 @@ function AdminSettings() {
     VET_V1:   { mode: vetConfig.trade_execution_mode,     onSave: saveVET,     saving: vetSaving,     status: vetStatus },   // ── VET_V1 ──
     ORB_V1:   { mode: orbConfig.trade_execution_mode,     onSave: saveORB,     saving: orbSaving,     status: orbStatus },   // ── ORB_V1 ──
     EMC_V1:   { mode: emcConfig.trade_execution_mode,     onSave: saveEMC,     saving: emcSaving,     status: emcStatus },   // ── EMC_V1_LIVE_20261011 ──
+    BB_V3:    { mode: bb3Config.trade_execution_mode,     onSave: saveBB3,     saving: bb3Saving,     status: bb3Status },   // ── BB3_PAPER_20261226 ──
     BRK_V1:   { mode: brkConfig.trade_execution_mode,     onSave: saveBRK,     saving: brkSaving,     status: brkStatus },   // ── BRK_V1 ──
     TSG_V1:   { mode: tsgConfig.trade_execution_mode,     onSave: saveTSG,     saving: tsgSaving,     status: tsgStatus },   // ── TSG_V1 ──
     TSG_V2:   { mode: tsg2Config.trade_execution_mode,    onSave: saveTSG2,    saving: tsg2Saving,    status: tsg2Status },   // ── TSG_V2_20261216 ──
@@ -2193,6 +2224,32 @@ function AdminSettings() {
                 <Note>More: EMC_V1_Ember_Bible_EdE_20261212.pdf. The first edition: EMC_V1_Strategy_Bible_20261011.pdf.</Note>
               </More>
               {/* ── EMC_V1_LIVE_20261011 END ── */}
+            </>);
+      case "BB_V3": return (<>
+              {/* ── BB3_PAPER_20261226 ── BEGIN ── Beacon: fixed rules; PAPER only until its paper weeks are done. */}
+              <Group title="Mode and size" top>
+                <Field label="Mode" helper="OFF: no new trades. PAPER: practice. LIVE comes after its paper weeks, at one lot. Counts from the next trade.">
+                  <ModeToggle value={bb3Config.trade_execution_mode} modes={["OFF", "PAPER"]} onChange={(v) => updateBB3("trade_execution_mode", v)} />
+                </Field>
+                {between}
+                <Field label="Lots" helper="1 lot = 30 BankNifty units. Counts from the next trade.">
+                  <Input type="number" min="1" value={bb3Config.lots}
+                    onChange={(e) => updateBB3("lots", Number(e.target.value) || 1)}
+                    style={{ maxWidth: 120 }} />
+                </Field>
+                <Note>Fixed rules, see the BB3 Bible. The app watches the exits: keep it running.</Note>
+              </Group>
+              <More key={id} {...more} title="Fixed rules">
+                <Note>Calls: a 2-minute BankNifty candle closes above its upper Bollinger band (20, 1.5) and above R1 with RSI 14 over 70, from 09:15 to 15:10. It sells when a candle closes under SuperTrend (7, 2). After two losing calls, no more calls that day.</Note>
+                <Note>Puts: the mirror, under the lower band (20, 2) and S1 with RSI under 25, only on a day that opened at or under the last close, not after 12:30. It sells when a candle closes above SuperTrend (10, 2). Once a put has closed 20% over its buying price, it sells on a 10-minute SuperTrend (10, 3) instead.</Note>
+                <Note>Signals from 10:00 to 11:15 are watched, not traded. One trade at a time. Stops: 15% under the buy for a call, 10% for a put, looked at every 2 seconds. Everything bought in the day is sold by 15:20.</Note>
+                <Note>The option: the current monthly BankNifty contract, from 10 strikes in the money outward, the first at ₹800 or less that traded 300 units in the signal minute.</Note>
+                <Note>The weekend call: on the last session before a break of two days or more, when BankNifty is up 0.4 of its usual day range since the open and rose no more than 0.2 of it in the last hour, it buys a call of ₹500 or less at 15:21 and sells it at 09:20 of the next session.</Note>
+                <Note>Backtest on the app's own runner, October 2021 to December 2026 at 10 lots: ₹78.4 lakh after ₹2 slippage a leg and charges. The study: about ₹15 lakh a year, the worst fall ₹1.74 lakh, 6 losing months of 61.</Note>
+                <Note>PAPER only for now: LIVE comes after a few weeks of paper trades that match the backtest, and then at one lot. Mode and lots count from the next trade. While the app is closed nothing watches the trade.</Note>
+                <Note>More: BB3_Beacon_Bible_Ed3_20261226.pdf.</Note>
+              </More>
+              {/* ── BB3_PAPER_20261226 ── END */}
             </>);
       case "VET_V1": return (<>
               {/* ── VET_V1 BEGIN ── One runtime; ONE sealed config (Bible Edition 2,
@@ -3349,6 +3406,7 @@ function AdminSettings() {
     TMA_V2:   [tma2Config, setTma2Config],
     ORB_V1:   [orbConfig, setOrbConfig],
     EMC_V1:   [emcConfig, setEmcConfig],
+    BB_V3:    [bb3Config, setBb3Config],   // ── BB3_PAPER_20261226 ──
     VET_V1:   [vetConfig, setVetConfig],
     BRK_V1:   [brkConfig, setBrkConfig],
     TSG_V1:   [tsgConfig, setTsgConfig],

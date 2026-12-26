@@ -49,7 +49,7 @@ const label = {
    Fixed app order: SCALP_V1..V5, BB_V1, BB_V2, HA_V1. */
 const STRATEGY_OPTIONS = [   // ── UI_ONE_LOOK_20261225 ── the names come from displayNames.js
   "SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "BB_V1", "BB_V2", "HA_V1",
-  "TMA_V1", "TMA_V2", "VET_V1", "ORB_V1", "EMC_V1", "BRK_V1", "TSG_V1", "TSG_V2",
+  "TMA_V1", "TMA_V2", "VET_V1", "ORB_V1", "EMC_V1", "BRK_V1", "TSG_V1", "TSG_V2", "BB_V3" /* ── BB3_PAPER_20261226 ── */,
 ].map((value) => ({ value, title: stratName(value, true) }));
 
 /* The FOUR collapsed notification types. */

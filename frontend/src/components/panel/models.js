@@ -3,18 +3,18 @@
 //   { id, mode, book (LIVE | PAPER of the open trade), open, kind, lots, qty, pnl, pnlWord, notes [{ tone, title, text }], facts [[label, text, tone]],
 //     known (false = the strategy has not said whether it holds a trade), bars [{ key, left, end, pct, tone, note, zero, from }], legs [parts.js leg()], watching [{ name, now }], waiting, done, details [[label, text]], close }
 // The admin's view is asked for with c.admin; without it a model holds no stop, target, distance, reason or time rule, whatever the answer carried.
-import { breaker, ember, harbor, outrider, scala, scenic, scribe } from "./modelsBought";
+import { beacon, breaker, ember, harbor, outrider, scala, scenic, scribe } from "./modelsBought";
 import { condor, spread, strangle, velvet } from "./modelsSold";
 import { OFF, bookNotes, entryOf, modeOf, note, rowOf } from "./parts";
 import { fmtTime, fmtWhen } from "../kit/format";
 import { BY_HAND } from "./words";
 
 const ADAPTER = { IC_V1: condor, IC_V2: condor, IC_V4: condor, TSG_V1: strangle, TSG_V2: strangle, TMA_V1: spread, TMA_V2: spread, VET_V1: velvet, ORB_V1: outrider, EMC_V1: ember, BRK_V1: breaker,
-  SCALP_V1: scala, SCALP_V3: scenic, SCALP_V5: scribe, HA_V1: harbor };
+  SCALP_V1: scala, SCALP_V3: scenic, SCALP_V5: scribe, HA_V1: harbor, BB_V3: beacon /* ── BB3_PAPER_20261226 ── */ };
 /** Bobbin and Baobab keep their own panel: it is a chart. */
 export const hasModel = (id) => !!ADAPTER[id];
 /** where a route closes one trade and leaves the strategy on */
-export const HAS_CLOSE = new Set(["IC_V1", "IC_V2", "IC_V4", "TSG_V1", "TSG_V2", "ORB_V1", "EMC_V1", "BRK_V1"]);
+export const HAS_CLOSE = new Set(["IC_V1", "IC_V2", "IC_V4", "TSG_V1", "TSG_V2", "ORB_V1", "EMC_V1", "BRK_V1", "BB_V3"]);   // ── BB3_PAPER_20261226 ── BB_V3
 
 const ORDER = { red: 0, amber: 1, quiet: 2 };
 /** A LIVE trade of a strategy that is on PAPER or off: without a close route of its own the app has no button for it, and says what to do instead. */

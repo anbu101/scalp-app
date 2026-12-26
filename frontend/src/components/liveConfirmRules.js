@@ -26,6 +26,7 @@ const ADJ = [["adjust.L1.lots", "Adjustment buy L1"], ["adjust.L2.lots", "Adjust
 const LOTS = {
   SCALP_V1: ONE, SCALP_V3: ONE, SCALP_V5: ONE, HA_V1: ONE, VET_V1: ONE, BRK_V1: ONE,
   BB_V1: [["lots", "Lots"]], ORB_V1: [["lots", "Lots"]], EMC_V1: [["lots", "Lots"]],
+  BB_V3: [["lots", "Lots"]],
   BB_V2: [["ce_lots", "CE"], ["pe_lots", "PE"]],
   TSG_V1: TSG, TSG_V2: TSG,
   TMA_V1: [["c1.sell.lots", "Sell leg"], ["c1.buy.lots", "Hedge leg"]],

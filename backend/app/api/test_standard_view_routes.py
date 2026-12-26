@@ -81,7 +81,7 @@ def paper(sid, gid, cls, sym, direction, ent, ext, reason):
                   g, 50.0, None if g is None else g - 50.0, gid, cls))
 
 
-for _sid, _gid, _why in (("ORB_V1", "ORB", "TARGET"), ("EMC_V1", "EMC", "SL"), ("BRK_V1", "09:25", "OCO_SL")):
+for _sid, _gid, _why in (("ORB_V1", "ORB", "TARGET"), ("EMC_V1", "EMC", "SL"), ("BRK_V1", "09:25", "OCO_SL"), ("BB_V3", "BB3", "SL")):   # ── BB3_PAPER_20261226 ──
     paper(_sid, _gid, "", CE, "LONG", 170.0, 150.0, _why)
     paper(_sid, _gid, "", PE, "LONG", 175.0, None, None)
 for _cls, _sym, _d, _e, _x, _why in (("CE", CE, "SHORT", 80.0, 40.0, "NEXT_OPEN"), ("PE", PE, "SHORT", 75.0, 105.0, "SL"),
@@ -148,6 +148,25 @@ _emc_eng = NS(last_poll_ts=NOW - 2, phase=lambda: "SETUP_PENDING", expiry_rules=
               last_cross=(612, 1), diag={"no_contract": 1}, dte=2, dte_tag="base",
               core=NS(day_entries=1, day_losses=1, halted=False, setup={"side": "CE", "c": {"sym": CE, "price": 187.0}, "k": 612}))
 EMC_RT.get_emc_manager, EMC_RT.get_emc_engine = (lambda: _emc), (lambda: _emc_eng)
+
+# ── BB3_PAPER_20261226 ── Beacon (TD-370): a call held, a closed one in the book, the day's levels and signals
+import app.api.bb3_state_routes as BB3S                                                # noqa: E402
+import app.engine.bb_v3.beacon_runtime as BB3_RT                                       # noqa: E402
+from datetime import date as _date                                                     # noqa: E402
+_bb3 = NS(mode=lambda: "PAPER", day_stats={"entries": 2, "exits": {"SL": 1}, "refused": None},
+          cfg=lambda: {"candle_min": 2, "call_bb_k": 1.5, "call_rsi": 70.0, "call_st_len": 7, "call_stop_pct": 15.0, "put_until": "12:30",
+                       "guard_from": "10:00", "guard_until": "11:15", "weekend_buy": "15:21", "weekend_sell": "09:20", "eod_square_off": "15:20",
+                       "lots": 10},
+          pos=NS(symbol=CE, side="CE", mode="PAPER", entry_px=170.0, qty=650, lots=10, sl=144.5, entry_ts=NOW - 900, mark=181.5,
+                 row_id="r3", leg="call", carried=False), close_trade=lambda reason=None, ltp=None: 1)
+_bb3_live = NS(losing={"call": 1, "put": 0, "weekend": 0}, seen=[(625, "call 10:25: signal in the watch-only window, watched")],
+               cfg={"guard": {"on": True, "start": "10:00", "end": "11:15"}}, hold={"armed": False},
+               lanes=[{"leg": "call", "sigs": [{"sig": 625, "exit": 650}, {"sig": 702, "exit": None}]}],
+               levels=lambda: {"r1": 23500.0, "s1": 23300.0, "atr": 210.0, "gap": 0.12})
+_bb3_eng = NS(last_poll_ts=NOW - 2, phase=lambda: "IN_POSITION", ready=True, refused=None, spot={"close": 23415.0, "ts": NOW - 60},
+              expiry=_date(2026, 11, 24), next_day=_date(2026, 11, 18), day=_date(2026, 11, 17), diag={"no_contract": 1},
+              picks=[{"at": "11:42", "leg": "call", "strike": 23400, "asked": 2}], live=_bb3_live)
+BB3_RT.get_bb3_manager, BB3_RT.get_bb3_engine = (lambda: _bb3), (lambda: _bb3_eng)
 
 # Breaker
 _sess = lambda tag: NS(spec=NS(tag=tag), ce_sym=CE, pe_sym=PE, sel_prints={"CE": 171.0, "PE": 168.0}, entered=True, done=False)  # noqa: E731
@@ -292,6 +311,12 @@ ROUTES = [
      "expiry_rules ema last_cross gap_cross setup dte dte_tag losses halted diag sl tp spot sl_price tp_price",
      {"running": True, "mode": "PAPER", "position.symbol": PE, "position.entry": 175.0, "position.mark": 181.5, "position.qty": 650,
       "trades.0.symbol": ANY, "trades.0.net_pnl": ANY}),
+    ("TC-UIRUL-0046", "Beacon", "bb3_state_routes.py", "/state", BB3S.bb3_state,   # ── BB3_PAPER_20261226 ──
+     "candle_min call_bb_k call_rsi call_st_len call_stop_pct put_until guard_from guard_until weekend_buy weekend_sell eod_square_off "
+     "sl leg row_id signals seen picks levels diag losing armed refused next_session spot entries exits",
+     {"running": True, "mode": "PAPER", "phase": "IN_POSITION", "position.symbol": CE, "position.side": "CE", "position.entry": 170.0,
+      "position.qty": 650, "position.lots": 10, "position.mark": 181.5, "position.entry_ts": ANY, "cfg.lots": 10,
+      "trades.0.symbol": ANY, "trades.0.net_pnl": ANY}),
     ("TC-UIRUL-0004", "Breaker", "brk_v1_state_routes.py", "/state", BRK.brk_state_route,
      "sessions sel_prints day_results status tag sl tp gtt_id",
      {"running": True, "position.symbol": PE, "position.side": "PE", "position.entry": 175.0, "position.mode": "LIVE", "position.qty": 650,
@@ -378,7 +403,7 @@ RULE_KEYS = set("""sl tp sl_price tp_price sl_spot sl_pct tp_pct sl_pts tp_pts s
  adjust_only min_price max_price selected_at last_bar engine manager entry_candle_ts trend""".split())
 RULE_TEXT = re.compile(r"\b(sl|tp|stop|target|trail\w*|mtc|eod|flip|signal\w*|wings?|kick\w*|adj\w*|noon|bank|ema\w*|breakout|rsi|supertrend"
                        r"|dte\w*|premium|bible|sealed|gtt|oco\w*|xover|next_open|iv_sl|spot|intraday|positional)\b|\.pdf|_sl\b|_tp\b|(^|\s)\d{1,2}:\d{2}($|\s)", re.I)
-ID_TEXT = re.compile(r"(?<![a-z])(orb|emc|brk|vet|tmak?|tsg|scalp|stfc|fib|ic)(?![a-z])", re.I)
+ID_TEXT = re.compile(r"(?<![a-z])(orb|emc|brk|vet|tmak?|tsg|scalp|stfc|fib|ic|bb\d)(?![a-z])", re.I)
 
 
 def walk(v, path=""):
@@ -532,7 +557,7 @@ def main():
 
     print("── square off")
     OFF = [("Outrider", ORB.orb_square_off), ("Ember", EMC.emc_square_off), ("Breaker", BRK.brk_square_off_route),
-           ("Icarus", lambda: IC.post_ic_square_off("IC_V2")), ("Tigris", TSG1.tsg_v1_square_off), ("Tigris 2", TSG2.tsg_v2_square_off)]
+           ("Icarus", lambda: IC.post_ic_square_off("IC_V2")), ("Tigris", TSG1.tsg_v1_square_off), ("Tigris 2", TSG2.tsg_v2_square_off), ("Beacon", BB3S.bb3_square_off)]   # ── BB3_PAPER_20261226 ──
     check("TC-UIRUL-0019 Square off works for every licence", all(as_(lv, fn).get("ok") is True and as_(lv, fn).get("closed", 0) >= 1
                                                                   for _, fn in OFF for lv in ("admin", "standard", "unreadable")))
 
@@ -542,6 +567,7 @@ def main():
 
 
     _orb.kill_all = _emc.kill_all = _brk.close_trade = _ic.force_square_off_all = _ts.square_off_all = _boom
+    _bb3.close_trade = _boom   # ── BB3_PAPER_20261226 ──
     bad_s = {n: as_("standard", fn) for n, fn in OFF}
     bad_a = {n: as_("admin", fn) for n, fn in OFF}
     check("TC-UIRUL-0019 when it fails a standard user gets a sentence and where to look, not the engine's words",

@@ -53,9 +53,9 @@ const fields = (o, path = "") => Object.entries(o).flatMap(([k, v]) => {
 const other = (v) => (typeof v === "boolean" ? !v : typeof v === "number" ? v + 1 : Array.isArray(v) ? v.slice(1)
   : v && typeof v === "object" ? { ...v, 3: 2 } : `${v ?? ""}x`);
 
-tc("TC-UISET-0001", "All 17 forms with a Save button are covered here, so a new strategy cannot be left out", () => {
+tc("TC-UISET-0001", "All 18 forms with a Save button are covered here, so a new strategy cannot be left out", () => {
   eq(Object.keys(FORMS).sort(), withSave, "forms");
-  eq(withSave.length, 17, "number of forms");
+  eq(withSave.length, 18, "number of forms");
 });
 
 tc("TC-UISET-0002", "A form nobody touched is not changed, also when every number in it is written as text", () => {

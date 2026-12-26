@@ -93,6 +93,11 @@ try:   # ── EMC_V1_LIVE_20261011 ── isolated: an EMC import failure must
 except Exception as _emc_imp_err:   # pragma: no cover
     emc_state_router = None
     print(f"[SYSTEM] EMC_V1 state routes unavailable: {_emc_imp_err!r}")
+try:   # ── BB3_PAPER_20261226 ── isolated: a BB_V3 import failure must never stop the app booting
+    from app.api.bb3_state_routes import router as bb3_state_router
+except Exception as _bb3_imp_err:   # pragma: no cover
+    bb3_state_router = None
+    print(f"[SYSTEM] BB_V3 state routes unavailable: {_bb3_imp_err!r}")
 from app.api.vet_state_routes import router as vet_state_router       # ← NEW (VET_V1)
 from app.api.closed_recent_routes import router as closed_recent_router   # ── CLOSED_RECENT_FLEET_20260921 ──
 from app.api.fleet_today_routes import router as fleet_today_router, fleet_mtm_sample_job   # ── DASH_MODERN_20260925 ──
@@ -334,6 +339,8 @@ app.include_router(tma2_state_router)
 app.include_router(orb_state_router)
 if emc_state_router is not None:   # ── EMC_V1_LIVE_20261011 ──
     app.include_router(emc_state_router)
+if bb3_state_router is not None:   # ── BB3_PAPER_20261226 ──
+    app.include_router(bb3_state_router)
 app.include_router(vet_state_router)
 app.include_router(closed_recent_router)   # ── CLOSED_RECENT_FLEET_20260921 ──
 app.include_router(fleet_today_router)   # ── DASH_MODERN_20260925 ── GET /api/fleet/today
@@ -1044,6 +1051,17 @@ async def _run_heavy_startup():
         except Exception as _emc_job_err:
             write_audit_log(f"[SYSTEM] EMC_V1 EOD backstop NOT scheduled: {_emc_job_err!r}")
         # ── EMC_V1_LIVE_20261011 END ──
+        # ── BB3_PAPER_20261226 ── BEGIN — 15:23 backstop under Beacon's own square-off (15:20 / 15:21; the engine's own backstop from
+        # 15:22). It keeps the weekend call. Lazy import: a BB_V3 import error never blocks the scheduler.
+        try:
+            from app.jobs.bb3_live_eod import bb3_live_eod_job
+            scheduler.add_job(
+                bb3_live_eod_job, trigger="cron", hour=15, minute=23,
+                id="bb_v3_eod_backstop", replace_existing=True,
+                day_of_week="mon-fri", timezone="Asia/Kolkata")
+        except Exception as _bb3_job_err:
+            write_audit_log(f"[SYSTEM] BB_V3 EOD backstop NOT scheduled: {_bb3_job_err!r}")
+        # ── BB3_PAPER_20261226 ── END
         # Fix 1: daily dated NFO instrument snapshot (Mon–Fri, 09:05 IST). Builds
         # ~/.scalp-app/state/instruments_history/NFO_YYYY-MM-DD.csv so future
         # backtests can resolve expired weeklies' tokens. Idempotent per day.
@@ -1375,6 +1393,15 @@ async def _run_heavy_startup():
             _supervise(asyncio.create_task(emc_v1_runtime(zerodha_manager)), "emc_v1_runtime")
             write_audit_log("[SYSTEM] EMC_V1 standalone runtime launched")
     # ── EMC_V1_LIVE_20261011 END ──
+    # ── BB3_PAPER_20261226 ── BEGIN — BB_V3 "Beacon" (TD-370): BankNifty monthly options on BankNifty index signals, PAPER only. Own
+    # _boot_guard + lazy import: a Beacon failure never aborts the others.
+    with _boot_guard("launch BB_V3"):
+        if STRATEGIES.get("BB_V3", {}).get("enabled", False) and \
+                license_state.license_allows_strategy("BB_V3"):
+            from app.engine.bb_v3.beacon_runtime import bb_v3_runtime
+            _supervise(asyncio.create_task(bb_v3_runtime(zerodha_manager)), "bb_v3_runtime")
+            write_audit_log("[SYSTEM] BB_V3 standalone runtime launched")
+    # ── BB3_PAPER_20261226 ── END
     # ── STRAT_PRUNE_20261216 ── LVB_V1 "Tripwire" and TVX_V1 "TV Alerts" removed (Dec 2026).
 
     # --------------------------------------------------

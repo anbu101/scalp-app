@@ -42,6 +42,7 @@ const ORDERED_IDS = [
   "ORB_V1",   // ── ORB_V1 ──
   "BRK_V1",   // ── BRK_V1 ── (added 2026-09-02)
   "EMC_V1",   // ── EMC_V1_LIVE_20261011 ──
+  "BB_V3",    // ── BB3_PAPER_20261226 ──
 ];
 
 /* Mirror of backend LOTS_PATHS grouped into user-facing fields. A field
@@ -65,6 +66,7 @@ const LOTS_FIELDS = {
   ORB_V1:    [{ label: "Number of Lots", helper: "For every trade it takes.", paths: ["lots"] }],   // ── ORB_V1 ──
   EMC_V1:    [{ label: "Number of Lots", helper: "For every trade it takes.", paths: ["lots"] }],   // ── EMC_V1_LIVE_20261011 ──
   BRK_V1:    [{ label: "Number of Lots", helper: "For every trade it takes. 1 lot = 65 units.", paths: ["quantity.lots"] }],   // ── BRK_V1 ──
+  BB_V3:     [{ label: "Number of Lots", helper: "For every trade it takes. 1 lot = 30 BankNifty units.", paths: ["lots"] }],   // ── BB3_PAPER_20261226 ──
   // ── IC_SPLIT ── IC_V1 (legacy EOD) has NO adjustment legs, so its lots
   // field must NOT write adjust.* paths — the backend whitelist rejects
   // them for this id and a silent partial save is worse than an error.
@@ -273,7 +275,7 @@ function StrategyDetail({ id, shown, busy, maxLots, canLive, askSave, forms, onS
         ) : (<>
         {/* ── AUDIT_FIXES_20261224 END ── */}
         <Field label="Mode" helper="OFF: no new trades. PAPER: practice. LIVE: real orders. PAPER + LIVE: both. Counts from the next trade.">
-          <ModeToggle value={mode} onChange={setMode} />
+          <ModeToggle value={mode} onChange={setMode} modes={id === "BB_V3" ? ["OFF", "PAPER"] : undefined} />   {/* ── BB3_PAPER_20261226 ── Beacon is PAPER only for now */}
         </Field>
         {/* ── UI_SAY_IT_20261225 ── the server saves PAPER then (config_routes._whitelist_merge); it did so without a word */}
         {!canLive && isLiveMode(mode) && (

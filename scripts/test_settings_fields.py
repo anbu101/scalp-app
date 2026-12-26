@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_support_schema as G   # noqa: E402
 
-G.MODE_ONLY = set()   # here all 17 forms count
+G.MODE_ONLY = set()   # here all 18 forms count
 FIELDS = {
     "SCALP_V1": """
         atm_skew_filter.enabled bool
@@ -127,6 +127,9 @@ FIELDS = {
         dte_lot_mult json
         lots number 1//
         trade_execution_mode mode""",
+    "BB_V3": """
+        lots number 1//
+        trade_execution_mode mode""",   # ── BB3_PAPER_20261226 ──
     "VET_V1": """
         atm_offset number
         atm_offset_by_dte json
@@ -450,7 +453,7 @@ want = {sid: {x.strip() for x in t.strip().splitlines()} for sid, t in FIELDS.it
 got = {sid: controls(g) for sid, g in schema.items()}
 diff = {sid: {"gone": sorted(want.get(sid, set()) - got.get(sid, set())), "new": sorted(got.get(sid, set()) - want.get(sid, set()))}
         for sid in {*want, *got} if want.get(sid) != got.get(sid)}
-check("TC-UISET-0067", diff, f"every control of the 17 forms still writes the same setting with the same limits and choices ({sum(map(len, want.values()))})")
+check("TC-UISET-0067", diff, f"every control of the 18 forms still writes the same setting with the same limits and choices ({sum(map(len, want.values()))})")
 
 bad = []
 for sid, groups in schema.items():

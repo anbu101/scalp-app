@@ -36,8 +36,8 @@ CHROME = os.environ.get("CHROME") or (MAC if os.path.exists(MAC) else "/usr/bin/
 SHOTS = sys.argv[sys.argv.index("--shots") + 1] if "--shots" in sys.argv else None
 APP_SET = U.app_settings_api.SETTINGS_FILE
 APP_SET.parent.mkdir(parents=True, exist_ok=True)
-IDS = ("SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA_V2", "VET_V1", "ORB_V1", "EMC_V1", "BRK_V1", "TSG_V1", "TSG_V2", "BB_V1", "BB_V2", "HA_V1")
-CODE = ("Scala", "Scenic", "Scribe", "Indica", "Icarus", "Icefield", "Tomahawk", "Timberwolf", "Velvet", "Outrider", "Ember", "Breaker", "Tigris", "Tigris 2", "Bobbin", "Baobab", "Harbor")
+IDS = ("SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA_V2", "VET_V1", "ORB_V1", "EMC_V1", "BRK_V1", "TSG_V1", "TSG_V2", "BB_V1", "BB_V2", "HA_V1", "BB_V3")   # ── BB3_PAPER_20261226 ──
+CODE = ("Scala", "Scenic", "Scribe", "Indica", "Icarus", "Icefield", "Tomahawk", "Timberwolf", "Velvet", "Outrider", "Ember", "Breaker", "Tigris", "Tigris 2", "Bobbin", "Baobab", "Harbor", "Beacon")
 FOLD, SAVE = "[data-testid=more-settings]", "[data-testid=form-save]:visible"
 NEVER = re.compile(r"\b(config|sealed|parity|fail(s|ed)? (closed|open)|ships off|naked|MTM|EOD|basket)\b|>|[\u2600-\u27bf\U0001f300-\U0001faff]", re.I)   # words of the workshop, emoji
 OK_SIGNS = str.maketrans("", "", "✓⚠")
@@ -135,7 +135,7 @@ with sync_playwright() as p:
         if top["up"][:1] != ["Mode"] or "Account" not in top["up"][:3] or not any(re.search("lots", x, re.I) or x == "grid:legs" for x in top["up"]) \
                 or top["open"] or (want and top["said"] != want):
             bad[sid] = top
-    check("TC-UISET-0062", not bad, "every one of the 17 forms: mode, account and lots stand on top, the rest is in a closed fold that says how many settings it holds", bad)
+    check("TC-UISET-0062", not bad, "every one of the 18 forms: mode, account and lots stand on top, the rest is in a closed fold that says how many settings it holds", bad)
     pg.context.close()
 
     print("The fold opens by itself")
@@ -213,7 +213,7 @@ with sync_playwright() as p:
                 bad[f"{name} {w}"] = (got, named, NEVER.findall(text.translate(OK_SIGNS)))
         shot(pg, f"standard-{w}-dark")
         pg.context.close()
-    check("TC-UISET-0069", not bad, "a standard user: the same rows for each of the 17, by code name only, nothing too wide, too small or folded", bad)
+    check("TC-UISET-0069", not bad, "a standard user: the same rows for each of the 18, by code name only, nothing too wide, too small or folded", bad)
     b.close()
 
 print(f"\n{N[0] - len(fails)}/{N[0]} checks passed" + (f"; FAILED: {', '.join(fails)}" if fails else ""))

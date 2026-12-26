@@ -238,6 +238,17 @@ STRATEGIES = {
         "slots": [],
     },
     # ── EMC_V1_LIVE_20261011 END ──
+    # ── BB3_PAPER_20261226 ── BEGIN — BB_V3 "Beacon" (TD-370): BankNifty monthly options bought on BankNifty index signals, the
+    # BB3 study's candidate L. Own runtime (engine/bb_v3), REST only (no new KiteTicker), PAPER only until its paper
+    # weeks are done. Admin licences only (license_server ADMIN_ONLY).
+    "BB_V3": {
+        "enabled": True,
+        "broker": "ZERODHA",
+        "timeframe": "1m",          # decisions at 1m closes of the BankNifty index (2m and 10m candles made from them)
+        "timeframe_sec": 60,
+        "slots": [],
+    },
+    # ── BB3_PAPER_20261226 ── END
     # ── VET_V1 BEGIN ──
     # ==================================================
     # VET_V1 — Vivek Equity Tool: dual-EMA(10/20) + SMA(40)±ATR×0.618

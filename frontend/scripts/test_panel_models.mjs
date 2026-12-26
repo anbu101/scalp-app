@@ -4,7 +4,7 @@
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clone, ts, NOW, icLeg, icState, CONDOR, REPAIR, tsgLeg, STRANGLE, tsgState, tsg2, TMA2, VET, row, ORB, EMC, BRK, S1, S5, HA, LTP, ROWS, ALL, setting, std } from "./panel_answers.mjs";
+import { clone, ts, NOW, icLeg, icState, CONDOR, REPAIR, tsgLeg, STRANGLE, tsgState, tsg2, TMA2, VET, row, ORB, EMC, BB3, BRK, S1, S5, HA, LTP, ROWS, ALL, setting, std } from "./panel_answers.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url)), FRONT = join(HERE, ".."), PANEL = join(FRONT, "src/components/panel");
 const { buildSync } = createRequire(join(FRONT, "package.json"))("esbuild");
 const built = buildSync({ stdin: { contents: `export * from "./models"; export * as W from "./words";`, resolveDir: PANEL, loader: "js" }, bundle: true, write: false, format: "esm" });
@@ -14,7 +14,7 @@ let pass = 0, fail = 0;
 const line = (ok, id, name, why) => { if (ok) { pass++; console.log(`  PASS  ${id} ${name}`); } else { fail++; console.log(`  FAIL  ${id} ${name}  [${why}]`); } };
 const eq = (id, name, got, want) => { const a = JSON.stringify(got), b = JSON.stringify(want); line(a === b, id, name, `got ${a}, want ${b}`); };
 
-const NAMES = { IC_V2: "Icarus", TSG_V1: "Tigris", TSG_V2: "Tigris 2", TMA_V2: "Timberwolf", VET_V1: "Velvet", ORB_V1: "Outrider", EMC_V1: "Ember", BRK_V1: "Breaker" };
+const NAMES = { IC_V2: "Icarus", TSG_V1: "Tigris", TSG_V2: "Tigris 2", TMA_V2: "Timberwolf", VET_V1: "Velvet", ORB_V1: "Outrider", EMC_V1: "Ember", BRK_V1: "Breaker", BB_V3: "Beacon" };
 const ctx = (id, o = {}) => ({ admin: true, name: NAMES[id] || id, ltp: LTP, now: NOW, rows: ROWS, mode: id === "TMA_V2" || id === "BRK_V1" ? "LIVE" : "PAPER", ...o });
 const admin = (id, a = ALL[id], o = {}) => modelOf(id, clone(a), ctx(id, o));
 const user = (id, a = ALL[id], o = {}) => modelOf(id, std(id, clone(a)), ctx(id, { admin: false, ...o }));
@@ -225,5 +225,38 @@ const today = (id, book, o) => ({ rows: [{ id, book, state: "OPEN", closed_trade
   eq("TC-UIPAN-0076", "how a leg ended, in words; a standard user learns only what gives no rule away", [ends.map((r) => W.endedWords(r, true)), ends.map((r) => W.endedWords(r, false)).filter(Boolean)],
     [["closed by you", "closed by you", "closed at the broker", "entry not completed", "stop at the entry price", "stop hit", "stop hit", "stop hit", "target reached", "target reached", "profit booked", "trailing stop", "signal changed", "closed at the open", "end of day", "time limit", "expiry", "", ""], ["closed by you", "closed by you", "closed at the broker", "entry not completed"]]);
 }
+/* ── ── BB3_PAPER_20261226 ── (TD-370) Beacon: one BankNifty monthly option at a time, PAPER only for now ── */
+{
+  const B = (o = {}) => ({ ...clone(BB3), ...o }), m = admin("BB_V3", B()), u = user("BB_V3", B()), flat = (o) => B({ position: null, phase: "WAITING", ...o });
+  eq("TC-BB3-0100", "Beacon (admin): the open call, its P&L, how far it is up, the stop's loss and the day's closed figure after charges; its own close button",
+    [hasModel("BB_V3"), cut(m.pnl), m.lots, m.qty, m.mode, m.book, m.legs.map((l) => [l.name, l.stopText]), m.bars.map((b) => [b.left, b.end]), m.facts, say(m), m.close.trade],
+    [true, 17610, 10, 300, "PAPER", "PAPER", [["Bought 57,900 CE", "631.13"]], [["Bought at 742.50, now 801.20", "+7.9%"]],
+     [["In a trade since", "11:43"], ["If the stop is hit", "−₹33,411", "bad"], ["Closed today, after charges", "−₹31,262", "bad"]], [], true]);
+  const w = (o, a = true) => (a ? admin : user)("BB_V3", flat(o)).waiting;
+  eq("TC-BB3-0101", "Beacon waiting: the day's R1 and S1 for the admin; before the open, reading its history, done, refused; the others read only that it waits",
+    [w({}), w({ levels: null }), w({ phase: "PRE_OPEN" }), w({ phase: "BOOTING", ready: false }), w({ phase: "DONE" }), w({ phase: "REFUSED", refused: "NO_WARMUP: no index warm-up by 15:00" }),
+     w({}, false), w({ phase: "BOOTING", ready: false }, false), w({ phase: "PRE_OPEN" }, false)],
+    ["Waiting for a 2-minute BankNifty close over 58,290.40 (a call) or under 57,810.15 (a put), with its band and RSI", "Waiting for the first BankNifty candles", "Waiting for the market to open",
+     "Reading the BankNifty price history", "Done for today", "No trades today",
+     "Waiting for the next entry", "Not ready yet: no new trades until its prices are loaded", "Waiting for the next entry"]);
+  eq("TC-BB3-0102", "Beacon details for the admin: its rules from its settings, today's signals and trades, the next session",
+    [detail(m, "Signals today"), detail(m, "Trades today"), detail(m, "Ended today"), detail(m, "Next session"), detail(m, "Watch only"), detail(m, "Limits"), detail(m, "BankNifty"),
+     /over its upper band \(20, 1\.5\) and over R1 with RSI 14 over 70, 09:15 to 15:10; out on SuperTrend \(7, 2\)/.test(detail(m, "Rule")), /under 25, 09:15 to 12:30, only on a day that opened at or under the last close/.test(detail(m, "Rule")),
+     /the first at most ₹800 for a call, ₹800 for a put, that traded 300 in the signal minute; stop 15% for a call, 10% for a put/.test(detail(m, "Option")),
+     /a call of at most ₹500 at 15:21, sold at 09:20 of the next session/.test(detail(m, "Weekend call")), detail(admin("BB_V3", B({ cfg: { ...BB3.cfg, weekend_on: false, guard_on: false } })), "Weekend call") ?? null],
+    ["call 10:20 (watched only), out 10:48; call 11:42", "2; at a loss: 1 call, 0 puts", "1 stop", "2026-11-18, a break of 1 day", "signals from 10:00 to 11:15 are watched, not traded",
+     "one trade at a time; no more calls after 2 losing calls", "58,412.35 at 13:05; R1 58,290.40, S1 57,810.15, usual day range 612.50", true, true, true, true, null]);
+  const wk = B({ phase: "HOLDING_OVERNIGHT", position: { ...BB3.position, leg: "weekend" } }), armed = B({ position: { ...BB3.position, side: "PE", symbol: "BANKNIFTY26NOV58800PE", leg: "put" }, day: { ...BB3.day, armed: true } });
+  eq("TC-BB3-0103", "Beacon notes for the admin: the weekend call is held overnight, a put's slow exit is armed; neither for others; a refused day is a safety pause for everybody, its reason only in the admin's details",
+    [say(admin("BB_V3", wk)), say(admin("BB_V3", armed)), say(user("BB_V3", wk)), say(user("BB_V3", armed)), say(admin("BB_V3", B({ phase: "REFUSED", refused: "NO_WARMUP: no index warm-up" }))), say(user("BB_V3", B({ phase: "REFUSED", refused: "NO_WARMUP: no index warm-up" })))],
+    [["quiet: The weekend call: held overnight, sold at 09:20 of the next session."], ["quiet: Slow exit armed: it now leaves on a 10-minute SuperTrend, or at 15:20."], [], [],
+     ["amber: Paused by a safety check: no new trades today. The open trade still closes by itself."], ["amber: Paused by a safety check: no new trades today. The open trade still closes by itself."]]);
+  const vals = (o) => (Array.isArray(o) ? o.flatMap(vals) : o && typeof o === "object" ? Object.values(o).flatMap(vals) : typeof o === "string" ? [o] : []);
+  const said = [u, user("BB_V3", wk), user("BB_V3", armed), user("BB_V3", flat({})), user("BB_V3", B({ phase: "REFUSED", refused: "NO_WARMUP: no index warm-up" }))].flatMap(vals).join(" | ");
+  const leak = ["631", "58,290", "57,810", "612", "15:20", "15:21", "09:20", "10:20", "11:42", "SuperTrend", "RSI", "band", "stop", "arget", "eekend", "watch", "R1", "S1", "monthly", "₹800", "NO_WARMUP", "warm-up"].filter((r) => said.includes(r));
+  eq("TC-BB3-0104", "Beacon (standard licence): the trade, its P&L and the day's closed figure, but no stop, level, signal, time rule or leg, whatever the answer carried",
+    [cut(u.pnl), u.legs.map((l) => [l.name, l.stopText, l.stop ?? null]), u.facts, u.details, u.close.trade, leak], [17610, [["Bought 57,900 CE", "", null]], [["In a trade since", "11:43"], ["Closed today, after charges", "−₹31,262", "bad"]], [], true, []]);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

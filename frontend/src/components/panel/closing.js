@@ -18,7 +18,7 @@ const bare = (path) => async () => {
 };
 const CLOSE = {
   IC_V1: () => squareOffIC("IC_V1"), IC_V2: () => squareOffIC("IC_V2"), IC_V4: () => squareOffIC("IC_V4"), TSG_V1: squareOffTSGV1, TSG_V2: squareOffTSGV2,
-  ORB_V1: bare("/api/orb_v1/square_off"), EMC_V1: bare("/api/emc_v1/square_off"), BRK_V1: bare("/api/brk/square_off"),
+  ORB_V1: bare("/api/orb_v1/square_off"), EMC_V1: bare("/api/emc_v1/square_off"), BB_V3: bare("/api/bb_v3/square_off") /* ── BB3_PAPER_20261226 ── */, BRK_V1: bare("/api/brk/square_off"),
 };
 export const canClose = (id) => !!CLOSE[id];
 

@@ -849,6 +849,10 @@ for sid in SCH.SCHEMA:
     for cfg in ({}, {"trade_execution_mode": "LIVE", "legs": [{"id": "L1", "action": "SELL", "opt_type": "CE", "premium_max": 12.5},
                                                               {"id": "L2", "action": "BUY", "opt_type": "PE"}],
                      "quantity": {"lots": 2.0}, "exits": {"sl": 100}, "dte_lot_mult": {"0": 0}}):
+        offered = [m for g in SCH.SCHEMA[sid] for it in g["items"] for c in it.get("ctls") or [] if c.get("ctl") == "mode" for m in c.get("options") or []]
+        if sid == "BB_V3" and cfg:                             # ── ── BB3_PAPER_20261226 ── ── Beacon has no LIVE yet: its form offers OFF and PAPER
+            assert offered == ["OFF", "PAPER"], offered
+            cfg = {**cfg, "trade_execution_mode": "PAPER"}
         html = pages._mirror(sid, cfg, "", "/x", "trade_execution_mode", ["OFF", "PAPER", "LIVE", "PAPER_LIVE"])
         groups, values, sfx = app_fleet._form(SCH.SCHEMA[sid], cfg)
         web_paths = list(dict.fromkeys(re.findall(r'name="f\.([^"]+)"', html)))

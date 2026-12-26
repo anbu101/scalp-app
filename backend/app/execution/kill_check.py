@@ -24,7 +24,7 @@ from typing import Dict, List, Optional
 
 from app.execution import order_notes as ON
 
-ONE_LEG = ("SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "BB_V1", "BB_V2", "ORB_V1", "EMC_V1", "BRK_V1")
+ONE_LEG = ("SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "BB_V1", "BB_V2", "ORB_V1", "EMC_V1", "BRK_V1", "BB_V3")   # ── BB3_PAPER_20261226 ── BB_V3
 # A short and its hedge. The short is bought back first, and stays in the book until the hedge is sold too.
 PAIR = ("TMA_V1", "TMA_V2", "VET_V1")
 # What KILL waits for, in this order, and how long at most. "order": an order without an end. "calls": its threads are

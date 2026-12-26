@@ -43,7 +43,7 @@ router = APIRouter()
 
 # ── TSG_V2_20261216 ── TSG_V2 after TSG_V1
 ORDER = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "TSG_V1", "TSG_V2", "BB_V1", "BB_V2", "HA_V1",
-         "TMA_V1", "TMA_V2", "VET_V1", "ORB_V1", "BRK_V1", "EMC_V1"]
+         "TMA_V1", "TMA_V2", "VET_V1", "ORB_V1", "BRK_V1", "EMC_V1", "BB_V3"]   # ── BB3_PAPER_20261226 ──
 MODES = ("OFF", "PAPER", "LIVE")
 IST = timezone(timedelta(hours=5, minutes=30))
 DESKTOP_REDIRECT = "http://127.0.0.1:47321/zerodha/callback"

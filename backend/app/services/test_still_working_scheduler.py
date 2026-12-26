@@ -242,7 +242,9 @@ def late(watcher, slept_from, wake_day, wake, run_for=200):
     minute = set(MINUTE_JOBS) | {"fleet_mtm_sampler", "margin_log_sampler", "scalpv5_eod_watchdog", "broker_session_watch",
                                  SW.HEART_ID}
     ran = sorted(j for j, _t in a.ran[n:] if j not in minute)
-    lag = [ts("2026-12-" + t[:2], t[3:]) - ts(wake_day, wake) for j, t in a.ran[n:] if j in CLOSING]
+    # ── BB3_PAPER_20261226 ── a close due after the wake (Beacon's 15:23 after a 15:20 wake) is counted from its own time, not the wake
+    lag = [ts("2026-12-" + t[:2], t[3:]) - max(ts(wake_day, wake), ts("2026-12-" + t[:2], f"{int(JOBS[j]['hour']):02d}:{int(JOBS[j]['minute']):02d}"))
+           for j, t in a.ran[n:] if j in CLOSING]
     return ran, sorted(j for j, _ in a.missed if j not in minute), max(lag, default=0), list(OUT)
 
 
@@ -398,6 +400,8 @@ from app.config.strategy_display import codename                            # no
 from app.jobs import (brk_live_eod, broker_session_watch, emc_live_eod, ic_live_eod, orb_live_eod,        # noqa: E402
                       scalp_live_eod, scalp_v3_live_eod, scalpv5_live_eod, tma2_live_eod, tma_live_eod, tsg_live_eod,
                       vet_live_eod)
+from app.jobs import bb3_live_eod                                             # noqa: E402  ── BB3_PAPER_20261226 ──
+from app.engine.bb_v3 import beacon_runtime as B3R                            # noqa: E402  ── BB3_PAPER_20261226 ──
 from app.recon import recon_core as RC                                      # noqa: E402
 from app.utils import market_hours as MH                                    # noqa: E402
 
@@ -428,7 +432,7 @@ def install(m):
     """The jobs find `m` instead of a manager; the trade tables they fall back to fail with it."""
     for mod, names in ((TSR, ("get_tsg_manager", "get_tsg2_manager")), (T1L, ("get_manager",)), (T2L, ("get_manager",)),
                        (VTL, ("get_manager",)), (BRR, ("get_brk_manager",)), (EMR, ("get_emc_manager",)),
-                       (ORR, ("get_orb_manager",)), (V5L, ("get_manager",)), (scalp_v3_live_eod, ("get_manager",)),
+                       (ORR, ("get_orb_manager",)), (B3R, ("get_bb3_manager",)), (V5L, ("get_manager",)), (scalp_v3_live_eod, ("get_manager",)),
                        (T1C, ("TMARepo",)), (T2C, ("TMA2Repo",)), (VTC, ("VetRepo",)), (DBS, ("get_conn",))):
         for n in names:
             setattr(mod, n, lambda: m)
@@ -450,7 +454,7 @@ REAL = {"scalp_v1_live_eod_squareoff": scalp_live_eod.scalp_live_eod_job,
         "tsg_v2_live_eod_squareoff": tsg_live_eod.tsg_v2_live_eod_job, "tma_live_eod_squareoff": tma_live_eod.tma_live_eod_job,
         "tma2_live_eod_squareoff": tma2_live_eod.tma2_live_eod_job, "vet_live_eod_squareoff": vet_live_eod.vet_live_eod_job,
         "brk_live_eod_squareoff": brk_live_eod.brk_live_eod_job, "emc_v1_eod_backstop": emc_live_eod.emc_live_eod_job,
-        "orb_v1_eod_backstop": orb_live_eod.orb_live_eod_job, "ic_morning_squareoff": on_clock(ic_live_eod.ic_morning_job),
+        "orb_v1_eod_backstop": orb_live_eod.orb_live_eod_job, "bb_v3_eod_backstop": bb3_live_eod.bb3_live_eod_job, "ic_morning_squareoff": on_clock(ic_live_eod.ic_morning_job),
         "broker_recon_poll": RC.recon_job, "broker_session_watch": broker_session_watch.broker_session_watch_job}
 IN_ENGINE = {"bb_live_eod_squareoff", "bb_v2_live_eod_squareoff", "ha_live_eod_squareoff"}      # caught there, only logged
 LOG = []

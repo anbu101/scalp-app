@@ -1143,7 +1143,7 @@ def t_own_gtts():
     finally:
         DB.DB_PATH, DB._local = real
     check("TC-ACCG-0293 after a restart KILL finds the number of each strategy's stop where that strategy keeps it, of its open LIVE trades only",
-          fine == dict.fromkeys(KC.ONE_LEG, 1) and got == {"SCALP_V1": [], "SCALP_V3": [(PE, "3a")], "SCALP_V5": [(PE, "5a")], "HA_V1": [(PE, "71")], "BB_V1": [(PE, "91"), (PE, "92")], "BB_V2": [], "ORB_V1": [], "EMC_V1": [], "BRK_V1": [(PE, "80")]}, got)
+          fine == dict.fromkeys(KC.ONE_LEG, 1) and got == {"SCALP_V1": [], "SCALP_V3": [(PE, "3a")], "SCALP_V5": [(PE, "5a")], "HA_V1": [(PE, "71")], "BB_V1": [(PE, "91"), (PE, "92")], "BB_V2": [], "ORB_V1": [], "EMC_V1": [], "BRK_V1": [(PE, "80")], "BB_V3": []}, got)   # ── BB3_PAPER_20261226 ──
 
 
 def t_restart():

@@ -3,7 +3,7 @@
 //   node frontend/scripts/test_panel_close.mjs
 // These buttons place real orders. The REAL components and the REAL old panels, bundled with esbuild, in jsdom against a fake app backend that
 // writes down what was sent: exactly one call per confirmed press, byte for byte the call of the old panel, and nothing before the question is answered.
-import { ALL, CONDOR, LTP, NOW, VET, clone, icState, std } from "./panel_answers.mjs";
+import { ALL, BB3, CONDOR, LTP, NOW, VET, clone, icState, std } from "./panel_answers.mjs";
 import { W, answer, app, done, load, ok, page as draw, same, size, sleep, tc, text, until } from "./panel_dom.mjs";
 
 const M = load(`
@@ -36,8 +36,8 @@ async function page(what, props, routes, fn, fast) {
   M.closing.forget();
   await draw(M, () => M.show(what, props), routes, (h) => fn({ ...h, again: (more) => h.again(M.show(what, { ...props, ...more })), reopen: () => h.reopen(M.show(what, props)) }), fast);
 }
-const NAMES = { IC_V1: "Indica", IC_V2: "Icarus", IC_V4: "Icefield", TSG_V1: "Tigris", TSG_V2: "Tigris 2", ORB_V1: "Outrider", EMC_V1: "Ember", BRK_V1: "Breaker", VET_V1: "Velvet", TMA_V2: "Timberwolf" };
-const dataOf = (id, o = {}) => { const a = clone(ALL[id] || ALL.IC_V2); return { ...a, ...o }; };
+const NAMES = { IC_V1: "Indica", IC_V2: "Icarus", IC_V4: "Icefield", TSG_V1: "Tigris", TSG_V2: "Tigris 2", ORB_V1: "Outrider", EMC_V1: "Ember", BB_V3: "Beacon", BRK_V1: "Breaker", VET_V1: "Velvet", TMA_V2: "Timberwolf" };
+const dataOf = (id, o = {}) => { const a = clone(ALL[id] || (id === "BB_V3" ? BB3 : ALL.IC_V2)); return { ...a, ...o }; };
 const model = (id, o = {}, c = {}) => M.modelOf(id, dataOf(id, o), { admin: true, name: NAMES[id], ltp: LTP, now: NOW, mode: "LIVE", ...c });
 const props = (id, o = {}, c = {}) => ({ id, name: NAMES[id], admin: true, m: model(id, o, c) });
 const flat = (id) => (id.startsWith("IC") ? { ...icState([], { latched_today: true }) } : { position: null, trades: [] });
@@ -69,14 +69,17 @@ await tc("TC-UIPAN-0102", "a press only asks: what is open in words with its P&L
 });
 
 await tc("TC-UIPAN-0103", "\"Close this trade\" sends exactly what the old panel's button sends, once, for every strategy that has the button", async () => {
-  for (const id of WITH) {
-    const data = dataOf(id), route = Object.fromEntries(["ic/" + id, "tsg_v1", "tsg_v2", "orb_v1", "emc_v1", "brk"].flatMap((p) => [[`GET /api/${p}/state`, () => answer(data)], [`POST /api/${p}/square_off`, () => answer({ ok: true, closed: 4 })]]));
+  let emberSent = null;
+  for (const id of [...WITH].sort((a, b) => (a === "BB_V3") - (b === "BB_V3"))) {
+    const data = dataOf(id), route = Object.fromEntries(["ic/" + id, "tsg_v1", "tsg_v2", "orb_v1", "emc_v1", "bb_v3", "brk"].flatMap((p) => [[`GET /api/${p}/state`, () => answer(data)], [`POST /api/${p}/square_off`, () => answer({ ok: true, closed: 4 })]]));
     let old = null;
-    await page("old", { id, ltp: LTP }, route, async () => {
+    if (id === "BB_V3") old = emberSent.map((c) => JSON.parse(JSON.stringify(c).replaceAll("emc_v1", "bb_v3")));   // ── ── BB3_PAPER_20261226 ── ── it has no old panel: Ember's call, at its own address
+    else await page("old", { id, ltp: LTP }, route, async () => {
       const tap = () => [...document.querySelectorAll("#it button")].find((b) => /square.off/i.test(b.textContent));
       await until(tap, `${id}: the old button`); tap().click(); await sleep(10); tap().click();
-      await until(() => app.sent.length, `${id}: the old call`); await sleep(20); old = app.sent.slice();
+      await until(() => app.sent.length, `${id}: the old call`); await sleep(20); old = app.sent.slice(); if (id === "EMC_V1") emberSent = old;
     });
+    ok(old?.length === 1 && (id !== "BB_V3" || JSON.stringify(old).includes("/api/bb_v3/square_off")), `${id}: what it is compared with`);
     await page("panel", props(id), { ...route, ...NOT(id) }, async () => {
       await until(() => button("Close this trade"), `${id}: the button`); button("Close this trade").click(); await until(dialog, `${id}: the question`);
       inDialog("Close this trade").click(); await until(result, `${id}: what happened`); await sleep(20);

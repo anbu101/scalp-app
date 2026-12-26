@@ -156,7 +156,7 @@ RULES: Dict[str, _Rule] = {
     "VET_V1": _Rule(_OPEN, 15 * 60 + 28, 240, (*_SPOT, 180), "always"),
     "ORB_V1": _Rule(_OPEN, 13 * 60 + 30, 180, (_OPEN, 13 * 60 + 30, 180)),
     # these two report prices only while they hold a trade
-    **{sid: _Rule(_OPEN, 15 * 60 + 30, 180, (_OPEN, 15 * 60 + 30, 180)) for sid in ("BRK_V1", "EMC_V1")},
+    **{sid: _Rule(_OPEN, 15 * 60 + 30, 180, (_OPEN, 15 * 60 + 30, 180)) for sid in ("BRK_V1", "EMC_V1", "BB_V3")},
 }
 
 
@@ -234,6 +234,8 @@ def _should_be_flat(sid: str) -> bool:
                 and not (cfg.get("weekend_kicker") or {}).get("enabled"))
     if sid == "VET_V1":
         return bool(cfg.get("eod_square", True))
+    if sid == "BB_V3":   # ── BB3_PAPER_20261226 ── Beacon's weekend call is held over a break on purpose
+        return not cfg.get("weekend_on", True)
     return True
 
 
@@ -344,7 +346,7 @@ CLOSING_JOBS: Dict[str, Tuple[str, ...]] = {
     "ic_live_eod_squareoff": CONDORS, "tsg_v1_live_eod_squareoff": ("TSG_V1",),
     "tsg_v2_live_eod_squareoff": ("TSG_V2",), "tma_live_eod_squareoff": ("TMA_V1",),
     "tma2_live_eod_squareoff": ("TMA_V2",), "vet_live_eod_squareoff": ("VET_V1",),
-    "brk_live_eod_squareoff": ("BRK_V1",), "emc_v1_eod_backstop": ("EMC_V1",), "orb_v1_eod_backstop": ("ORB_V1",),
+    "brk_live_eod_squareoff": ("BRK_V1",), "emc_v1_eod_backstop": ("EMC_V1",), "bb_v3_eod_backstop": ("BB_V3",), "orb_v1_eod_backstop": ("ORB_V1",),
     "ic_morning_squareoff": CONDORS,
 }
 MORNING_JOB = "ic_morning_squareoff"

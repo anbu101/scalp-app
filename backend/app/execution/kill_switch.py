@@ -117,6 +117,7 @@ KILL_STRATEGIES = [
     "BRK_V1",   # ── BRK_V1 ── adapter registered by brk_runtime at boot
     "TSG_V1",   # LD7: adapter registered by tsg_runtime at boot,
     "TSG_V2",   # ── TSG_V2_20261216 ── adapter registered by tsg_v2_runtime at boot
+    "BB_V3",    # ── BB3_PAPER_20261226 ── adapter registered by beacon_runtime at boot
 ]
 
 _LOCKS: Dict[str, threading.Lock] = {sid: threading.Lock() for sid in KILL_STRATEGIES}
@@ -355,6 +356,7 @@ _VERIFIERS: Dict[str, Callable[[], int]] = {
     "EMC_V1":   _v_pos("app.engine.emc.emc_runtime", "EMC_V1"),
     "TSG_V1":   _v_tsg,
     "TSG_V2":   _v_tsg2,   # ── TSG_V2_20261216 ──
+    "BB_V3":    _v_pos("app.engine.bb_v3.beacon_runtime", "BB_V3"),   # ── BB3_PAPER_20261226 ──
     # ── STRAT_PRUNE_20261216 ── LVB_V1 and GC_V1 verifiers gone with the strategies
 }
 

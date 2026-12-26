@@ -38,6 +38,7 @@ STRATS = [
     ("VET_V1", dict(eng=["engine/vet"], key="vet", core=True)),
     # other live / paper strategies
     ("EMC_V1", dict(eng=["engine/emc"], key="emc")),
+    ("BB_V3",  dict(eng=["engine/bb_v3"], key="bb3")),   # ── BB3_PAPER_20261226 ──
     ("ORB_V1", dict(eng=["engine/orb"], key="orb")),
     ("BRK_V1", dict(eng=["engine/brk"], key="brk")),
     ("HA_V1",  dict(eng=["engine/ha_options"], key="ha")),

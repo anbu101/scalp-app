@@ -30,7 +30,7 @@ import { choosePanel, panelChoice } from "./panel/choice";   // ── UI_ONE_LO
 
 const STRATEGIES = [   // ── UI_ONE_LOOK_20261225 ── names and colours come from displayNames.js
   "BB_V1", "BB_V2", "HA_V1", "IC_V1", "IC_V2", "IC_V4", "SCALP_V1", "SCALP_V3", "SCALP_V5",
-  "TMA_V1", "TMA_V2", "VET_V1", "ORB_V1", "EMC_V1", "BRK_V1", "TSG_V1", "TSG_V2",
+  "TMA_V1", "TMA_V2", "VET_V1", "ORB_V1", "EMC_V1", "BRK_V1", "TSG_V1", "TSG_V2", "BB_V3" /* ── BB3_PAPER_20261226 ── */,
 ].map((id) => ({ id, name: stratName(id, true), accent: stratColor(id) }));
 
 function Toggle({ checked, onChange, disabled, size = "md", mixed = false, testid }) {   // ── SETTINGS_OTHERS_20261117 ── mixed: knob centred

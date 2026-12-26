@@ -145,7 +145,14 @@ def walk(ch, spot_c, K, side, mi, mo, stop_frac, slow, slow_dir, eod, live=False
             if cnd is not None and h.stop is not None and cnd[2] <= h.stop and cnd[3] < px:
                 res = (h.stop, q, "stop", None); break
             continue
-        r = h.step(q, cnd)
+        r = None
+        if live:   # ── BB3_PAPER_20261226 ── a sale at the open of q comes before a stop met later in q (the live engine's order)
+            if not h.armed and h.plan_exit is not None and q >= h.plan_exit:
+                r = ("time", None, h.plan_exit)
+            elif h.armed and h.eod is not None and q >= h.eod:
+                r = ("time", None, h.eod)
+        if r is None:
+            r = h.step(q, cnd)
         if r is None and slow and (q + 1) % slow[1] == 0:
             r = h.slow_bar(q, slow_dir(q))
         if r is not None:

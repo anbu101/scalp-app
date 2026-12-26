@@ -25,7 +25,7 @@ const spread = (k) => [[5000, async () => { const [t, status] = await Promise.al
 const READS = {
   IC_V1: state("/api/ic/IC_V1/state", 5000), IC_V2: state("/api/ic/IC_V2/state", 5000), IC_V4: state("/api/ic/IC_V4/state", 5000),
   TSG_V1: state("/api/tsg_v1/state", 4000), TSG_V2: state("/api/tsg_v2/state", 4000), TMA_V1: spread("tma"), TMA_V2: spread("tma2"),
-  VET_V1: state("/api/vet/state", 4000), ORB_V1: state("/api/orb_v1/state", 4000), EMC_V1: state("/api/emc_v1/state", 4000), BRK_V1: state("/api/brk/state", 4000),
+  VET_V1: state("/api/vet/state", 4000), ORB_V1: state("/api/orb_v1/state", 4000), EMC_V1: state("/api/emc_v1/state", 4000), BB_V3: state("/api/bb_v3/state", 4000) /* ── BB3_PAPER_20261226 ── */, BRK_V1: state("/api/brk/state", 4000),
   SCALP_V1: [[3000, async () => ({ slots: (await get("/api/scalp_v1/state")) || {} }), true], [3000, async () => ({ selection: await get("/selection/current?strategy_id=SCALP_V1") })], config("SCALP_V1"),
     [15000, async () => ({ side: (await get("/api/trade_side_mode?strategy_id=SCALP_V1"))?.mode || "BOTH" })]],
   SCALP_V3: [[3000, async () => ({ state: await get("/api/scalp_v3/state") }), true], config("SCALP_V3")], SCALP_V5: [[3000, async () => ({ state: await get("/api/scalp_v5/state") }), true], config("SCALP_V5")],

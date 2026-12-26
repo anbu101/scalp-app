@@ -2,7 +2,7 @@
 // The strategies that hold one contract at a time (Outrider, Ember, Breaker, Scenic, Scribe) or one on each side (Scala, which sells, and
 // Harbor). Each takes its routes' own answers and gives the model of models.js.
 import { num, pointsWords, priceKey, strikeWords } from "./words";
-import { fmtPrice, fmtTime, toMs } from "../kit/format";
+import { fmtMoney, fmtPrice, fmtTime, toMs } from "../kit/format";
 import { NOT_RUNNING, OFF, bookNotes, changeBar, closedFact, count, counted, dayStart, entryOf, highFact, inOrder, kindOf, leg, modeOf, note, ownExits, premiumBar, rowOf, silent, sinceFact, sizeOf,
   stopFact, targetBar, tick, totalOf, unguarded, unwatched } from "./parts";
 
@@ -77,6 +77,38 @@ export function ember(id, d, c) {
       ["Trades today", `${day.entries ?? 0}, ${day.losses ?? 0} at a loss${cap ? ` (stops after ${cap})` : ""}`], ["Ended today", words(day.exits, endWord)], d.dte_tag && d.dte_tag !== "base" && ["Days to expiry", `${d.dte ?? "?"} (${d.dte_tag})`],
       d.heartbeat_ts && ["Last check", fmtTime(d.heartbeat_ts, { seconds: true })], bad && ["Why no trades", d.refused || "a cross of NIFTY changed afterwards"],
       ["Edition", num(cfg.arm_hyst_pct) > 0 || cfg.rearm_after_tp ? "E (12 Dec 2026), EMC_V1_Ember_Bible_EdE_20261212.pdf" : "sealed 11 Oct 2026, EMC_V1_Strategy_Bible_20261011.pdf"],
+    ] });
+}
+
+/* ── Beacon ── GET /api/bb_v3/state: one BankNifty monthly option at a time, PAPER only for now (BB3_PAPER_20261226, TD-370) */
+const BEACON_ENDS = { SL: "stop", XOVER: "SuperTrend", SLOW: "slow exit", EOD: "end of day", WEEKEND: "morning sale", KILL: "by you", MANUAL: "by you", STALE: "app closed" };
+const LEG_WORD = { call: "call", put: "put", weekend: "weekend call" };
+export function beacon(id, d, c) {
+  const p = d.position, a = c.admin, cfg = d.cfg || {}, day = d.day || {}, mode = modeOf(d.running ? d.mode : c.mode), net = (t) => (t.net_pnl != null ? t.net_pnl : gross(t)), done = closedRows(d.trades, net), ph = d.phase, lv = d.levels;
+  const l = p && leg(c, { symbol: p.symbol, cp: p.side, qty: p.qty, entry: p.entry, now: tick(c, p.symbol) ?? p.mark, stop: p.sl }), money = (v) => fmtMoney(v, { sign: false });
+  const bad = (!!d.refused && ph === "REFUSED") || ph === "PAUSED", eod = cfg.eod_square_off || "15:20", n = cfg.candle_min ?? 2, losing = day.losing || {};
+  const wait = bad ? "No trades today" : d.ready === false && !a ? "Not ready yet: no new trades until its prices are loaded" : !a ? "Waiting for the next entry"
+    : { PRE_OPEN: "Waiting for the market to open", BOOTING: "Reading the BankNifty price history", DONE: "Done for today" }[ph]
+    || (lv ? `Waiting for a ${n}-minute BankNifty close over ${fmtPrice(lv.r1)} (a call) or under ${fmtPrice(lv.s1)} (a put), with its band and RSI` : "Waiting for the first BankNifty candles");
+  const sigs = (d.signals || []).map((s) => `${LEG_WORD[s.leg] || s.leg} ${s.at}${s.watched ? " (watched only)" : ""}${s.exit ? `, out ${s.exit}` : ""}`).join("; ");
+  const seen = (d.seen || []).slice(-3).map((s) => s.text).join("; ");
+  return oneContract(id, d, c, { p, l, mode, done, after: true, since: p?.entry_ts, waiting: wait, bars: p ? [boughtBar(c, l, null)] : [],
+    notes: () => [bad && note("amber", "Paused by a safety check: no new trades today.", p ? "The open trade still closes by itself." : ""),
+      a && p?.leg === "weekend" && note("quiet", `The weekend call: held overnight, sold at ${cfg.weekend_sell || "09:20"} of the next session.`),
+      a && p && day.armed && note("quiet", `Slow exit armed: it now leaves on a ${cfg.put_slow_min ?? 10}-minute SuperTrend, or at ${eod}.`)],
+    details: [
+      ["Rule", `calls: a ${n}-minute BankNifty candle closes over its upper band (${cfg.bb_len ?? 20}, ${cfg.call_bb_k ?? 1.5}) and over R1 with RSI ${cfg.rsi_len ?? 14} over ${cfg.call_rsi ?? 70}, ${cfg.call_from || "09:15"} to ${cfg.call_until || "15:10"}; out on SuperTrend (${cfg.call_st_len ?? 7}, ${cfg.call_st_mult ?? 2}). Puts: the mirror under the lower band (${cfg.bb_len ?? 20}, ${cfg.put_bb_k ?? 2}) and S1 with RSI under ${cfg.put_rsi ?? 25}, ${cfg.put_from || "09:15"} to ${cfg.put_until || "12:30"}${cfg.put_gap_filter === false ? "" : ", only on a day that opened at or under the last close"}; out on SuperTrend (${cfg.put_st_len ?? 10}, ${cfg.put_st_mult ?? 2}). Out by ${eod}`],
+      ["Option", `the current monthly contract${d.expiry ? ` (${d.expiry})` : ""}, from ${cfg.itm_steps ?? 10} strikes in the money outward: the first at most ${money(cfg.call_cap ?? 800)} for a call, ${money(cfg.put_cap ?? 800)} for a put, that traded ${cfg.min_volume ?? 300} in the signal minute; stop ${cfg.call_stop_pct ?? 15}% for a call, ${cfg.put_stop_pct ?? 10}% for a put, looked at every 2 seconds`],
+      num(cfg.put_slow_arm_pct) > 0 && ["Slow exit", `once a put closes ${cfg.put_slow_arm_pct}% over its buy, out on a ${cfg.put_slow_min ?? 10}-minute SuperTrend (${cfg.put_slow_st_len ?? 10}, ${cfg.put_slow_st_mult ?? 3}) instead`],
+      cfg.guard_on !== false && ["Watch only", `signals from ${cfg.guard_from || "10:00"} to ${cfg.guard_until || "11:15"} are watched, not traded`],
+      cfg.weekend_on !== false && ["Weekend call", `before a break of ${cfg.weekend_gap_days ?? 2} days or more, when BankNifty is up ${cfg.weekend_up ?? 0.4} day ranges since the open and rose no more than ${cfg.weekend_quiet ?? 0.2} of one in the last hour: a call of at most ${money(cfg.weekend_cap ?? 500)} at ${cfg.weekend_buy || "15:21"}, sold at ${cfg.weekend_sell || "09:20"} of the next session`],
+      ["Limits", `one trade at a time; ${num(cfg.call_max_losing) ? `no more calls after ${count(cfg.call_max_losing, "losing call")}` : "no limit on losing calls"}${num(cfg.put_max_losing) ? `, no more puts after ${count(cfg.put_max_losing, "losing put")}` : ""}`],
+      ["BankNifty", `${d.spot ? `${fmtPrice(d.spot.close)} at ${fmtTime(d.spot.ts)}` : "no candle yet"}${lv ? `; R1 ${fmtPrice(lv.r1)}, S1 ${fmtPrice(lv.s1)}, usual day range ${fmtPrice(lv.atr)}` : ""}`],
+      ["Signals today", sigs || "none"], seen && ["Last seen", seen],
+      ["Trades today", `${day.entries ?? 0}; at a loss: ${count(losing.call ?? 0, "call")}, ${count(losing.put ?? 0, "put")}`], ["Ended today", words(day.exits, (k) => BEACON_ENDS[k] || endWord(k))],
+      d.next_session && ["Next session", `${d.next_session.date}, a break of ${count(d.next_session.break_days, "day")}`],
+      d.heartbeat_ts && ["Last check", fmtTime(d.heartbeat_ts, { seconds: true })], bad && ["Why no trades", d.refused || "a safety check"],
+      ["Edition", "1 (26 Dec 2026): the BB3 study's candidate L; PAPER until its paper weeks are done. More: BB3_Beacon_Bible_Ed3_20261226.pdf"],
     ] });
 }
 

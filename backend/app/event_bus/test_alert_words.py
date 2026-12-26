@@ -45,7 +45,7 @@ def one(evt, admin=True):
 
 # ───────────────────────────── every alert in the source ─────────────────────────────
 APP = Path(AW.__file__).resolve().parents[1]
-RAISE = {"record_alert", "record_alert_once", "_alert", "_alert_once", "_bell", "_refuse", "_close_failed", "_tell", "_page", "_wk_page"}
+RAISE = {"record_alert", "record_alert_once", "_alert", "_alert_once", "alert_once", "_bell", "_refuse", "_close_failed", "_tell", "_page", "_wk_page"}
 CODE = re.compile(r"(?!LIVE$|PAPER$)[A-Z][A-Z0-9]*(_[A-Z0-9]+)+|WARMUP|FROZEN")
 is_code = lambda t: bool(CODE.fullmatch(t)) and t not in STRATEGY_DISPLAY
 called = lambda c: c.func.id if isinstance(c.func, ast.Name) else getattr(c.func, "attr", "")

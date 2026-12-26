@@ -112,6 +112,9 @@ _k("stop_chasing", "warning", "{N}: stop is being filled", "The stop of {sym} wa
    std=("{N}: closing now", "The app is closing {sym} at the current price."))
 
 # ── closing ──
+# ── ── BB3_PAPER_20261226 ── ── Beacon: a sale that was due while the app was closed; a mode it does not have yet
+_k("late_exit", "warning", "{N}: late sale after the restart", "The exit of {sym} came while the app was not running. The app sells it now.")
+_k("paper_only", "warning", "{N}: Paper only for now", "It does not trade live yet, so it opens nothing. Set its mode to Paper in Settings.", SET)
 _k("closed_there", "warning", "{N}: already closed at Zerodha", "{sym} was already closed there. The app sent no second order.")
 _k("part_there", "warning", "{N}: partly closed at Zerodha", "A part of {sym} was already closed there. The app closes only the rest.")
 _k("fired_there", "warning", "{N}: closing at Zerodha", "The waiting order (GTT) for {sym} was triggered first, so the app sent no second order. It takes the result from Zerodha.")
@@ -313,6 +316,7 @@ MIXED = {
     "TSG_PARTIAL_STUCK": "untracked", "VET_LIVE_ORDER": "unsure", "ROW_FAIL": "paper_unsaved", "RECONCILE_NEEDED": "other",
     "IC_ORPHAN_GTT": "old_stop", "TMA_ORPHAN_GTT": "old_stop", "IC_EXIT_STUCK": "stuck", "SELL_FAIL": "untracked",
     "EOD_SQUAREOFF": "eod", "EOD_BACKSTOP": "eod_late", "EOD_WATCHDOG": "paper_late", "IC_KILL": "kill_left", "TMA_CLOSED_IN_KITE": "closed_there", "KILL_SWITCH": "kill_left",
+    "LATE_EXIT": "late_exit", "WEEKEND_EXIT": "carry_done", "LIVE_REFUSED": "paper_only",
     "RISK_DAY_BLOCK": "loss_day", "IC_MODE_DEGRADED": "cfg", "VET_MODE": "mode_now", "EXEC_CONTRACT": "cannot",
     "TMA_NO_EXECUTOR": "cannot", "EXPIRED_SETTLE": "expired", "RESUME_FAIL": "sess_lost", "TSG_EVENT": "note",
     "STILL_WORKING": "working", "STILL_WORKING_OK": "working_ok",
