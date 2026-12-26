@@ -123,13 +123,15 @@ def _drop_special_spot(pack: str, days: List[str]) -> None:
 
 
 def build_pack(d: date, main_path=None, warm_days: int = WARM_DAYS, d_from: Optional[date] = None,
-               skip_opt_days=()) -> Tuple[str, dict]:
+               skip_opt_days=(), rec_skip_opt_days=()) -> Tuple[str, dict]:
     """── RECORDED_PACK_COPY_20261212 ── (DEF-161) the copy runs inside SQLite
     (INSERT … SELECT from the read-only corpus, then the recorder rows it lacks,
     checked against the pack) and the other indexes are built once after it, instead of fetching every row into Python
     and inserting it into an indexed table (45 s for Sep–Oct 2026). Option rows of
     `skip_opt_days` (ISO days) are never copied — recorded-data backtests leave the
-    partial days out here instead of deleting them afterwards (75 s)."""
+    partial days out here instead of deleting them afterwards (75 s).
+    ── DAY_SOURCE_20261226 ── the recorder's option rows of `rec_skip_opt_days` are not
+    copied either: those days are read from the download alone (one source a day)."""
     from app.recorder import rec_db as RD
     main = Path(str(main_path)) if main_path else RD.main_db_path()
     fd, pack = tempfile.mkstemp(prefix=f"parity_{d.isoformat()}_", suffix=".db")
@@ -145,6 +147,8 @@ def build_pack(d: date, main_path=None, warm_days: int = WARM_DAYS, d_from: Opti
         fs = day_start(d_from) if d_from else ds
         skip = sorted({(day_start(date.fromisoformat(str(x)[:10])) + 19800) // 86400 for x in (skip_opt_days or ())})
         skip_sql = (" AND ((ts + 19800) / 86400) NOT IN (" + ",".join(str(int(n)) for n in skip) + ")") if skip else ""
+        rskip = sorted({(day_start(date.fromisoformat(str(x)[:10])) + 19800) // 86400 for x in (rec_skip_opt_days or ())})
+        rskip_sql = (" AND ((ts + 19800) / 86400) NOT IN (" + ",".join(str(int(n)) for n in rskip) + ")") if rskip else ""
         src = RD.open_union_ro(main, "NIFTY")
         try:
             src.execute("ATTACH DATABASE ? AS pk", (pack,))
@@ -165,7 +169,7 @@ def build_pack(d: date, main_path=None, warm_days: int = WARM_DAYS, d_from: Opti
             src.commit()
             if has_rec:
                 src.execute("CREATE INDEX IF NOT EXISTS pk.idx_bt1m_sym_ts ON backtest_candles_1m (tradingsymbol, ts)")
-                for w, a in (spot_w, opt_w):
+                for w, a in (spot_w, (opt_w[0] + rskip_sql, opt_w[1])):
                     src.execute(ins + "rec.backtest_candles_1m r " + w.replace("WHERE ", "WHERE NOT EXISTS (SELECT 1 FROM "
                                 "pk.backtest_candles_1m m WHERE m.tradingsymbol = r.tradingsymbol AND m.ts = r.ts) AND ", 1), a)
                 src.commit()

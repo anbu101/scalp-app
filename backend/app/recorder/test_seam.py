@@ -542,6 +542,123 @@ if os.path.isdir(_FE):
           and "const config_override = buildConfig(strategyId);" in _bt and "Queued runs too." in _bt
           and "runProg.stage" in _bt and "prog.stage" in _bq)
 
+print("── 12. DAY_SOURCE_20261226: a day the recorder did not grade clean runs from the download when that holds the whole day")
+from app.backtest.util import day_source as _DS                 # noqa: E402
+_DS.WHOLE_SIDE = 12                      # the synthetic history holds 13 calls and 13 puts a day (a real downloaded day: 22 to 31)
+_set_cutover("2025-02-24")
+_seam(True)
+_c = RD.connect()
+_c.execute("DELETE FROM day_status")
+for _d, _q in (("2025-02-24", "clean"), ("2025-02-25", "partial"), ("2025-02-26", "clean"), ("2025-02-27", "clean")):
+    _c.execute("INSERT OR REPLACE INTO day_status (day, quality) VALUES (?, ?)", (_d, _q))
+_c.commit()
+_c.close()
+_p0, _p1 = PCX.day_start(date(2025, 2, 25)), PCX.day_start(date(2025, 2, 25)) + 86400
+_FL = RD.DHAN_TOKEN_FLOOR
+
+
+def _retoken(delta, where="", args=()):
+    _m = sqlite3.connect(str(MAIN))
+    _m.execute("UPDATE backtest_candles_1m SET instrument_token = instrument_token + ? WHERE underlying='NIFTY' "
+               f"AND instrument_type IN ('CE','PE') AND ts>=? AND ts<? {where}", (delta, _p0, _p1) + tuple(args))
+    _m.commit()
+    _m.close()
+
+
+def _run12():
+    with audit_muted():
+        _r = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 24), dt=date(2025, 2, 27),
+                                   config=plain, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
+    _join_prep()
+    return _r
+
+
+def _on25(r_):
+    return sorted((t.get("entry_ts") if isinstance(t, dict) else t.entry_ts) for t in r_["trades"] if _d25(t) == "2025-02-25")
+
+
+_b = _run12()
+check("TC-DSRC-0020 before any download the partial day is left out, as it always was",
+      _b["summary"].get("recorded_skipped_days") == ["2025-02-25"] and _b["summary"].get("downloaded_days") == [] and not _on25(_b)
+      and _b["summary"].get("recorded_blocks") == [["2025-02-24", "2025-02-24"], ["2025-02-26", "2025-02-27"]],
+      (_b["summary"].get("recorded_skipped_days"), _b["summary"].get("downloaded_days"), _b["summary"].get("recorded_blocks")))
+with audit_muted():
+    _full = QW._dispatch_run_impl(strategy_id="EMC_V1", underlying="NIFTY", df=date(2025, 2, 24), dt=date(2025, 2, 27),
+                                  config={**plain, "data_source": "dhan"}, progress_cb=lambda *a, **k: None, cancel_cb=lambda: False)
+_retoken(_FL)                                                    # the day's chain is now a downloaded one
+_a = _run12()
+check("TC-DSRC-0021 with the whole day downloaded, the partial day is no longer left out: it trades, and the run is one stretch again",
+      _a["summary"].get("recorded_skipped_days") == [] and _a["summary"].get("downloaded_days") == ["2025-02-25"] and len(_on25(_a)) > 0
+      and _a["summary"].get("recorded_blocks") == [["2025-02-24", "2025-02-27"]],
+      (_a["summary"].get("recorded_skipped_days"), _a["summary"].get("downloaded_days"), _a["summary"].get("recorded_blocks"), len(_on25(_a))))
+check("TC-DSRC-0021 …and its trades on that day are those of a run on the downloaded history alone",
+      _on25(_a) == _on25(_full) and len(_a["trades"]) == len(_full["trades"]), (_on25(_a), _on25(_full), len(_a["trades"]), len(_full["trades"])))
+check("TC-DSRC-0022 the Run tab stops listing that day as left out and names it as read from the download",
+      "2025-02-25" not in BRT._recorded_info()["partial_days"] and BRT._recorded_info()["downloaded_days"] == ["2025-02-25"],
+      BRT._recorded_info())
+# the recorder's own candles of such a day are not mixed in; a recorded day beside it keeps them
+_rc = RD.connect()
+_mk = lambda _day, _sym: (555000 + _day, PCX.day_start(date(2025, 2, _day)) + 9 * 3600 + 20 * 60, "NIFTY", _sym, "CE", 99999.0, "2025-02-27",   # noqa: E731
+                          5.0, 5.0, 5.0, 5.0, 0, 0)
+_rc.execute(_ins, _mk(25, "NIFTYMARK25"))
+_rc.execute(_ins, _mk(26, "NIFTYMARK26"))
+_rc.execute("CREATE TABLE IF NOT EXISTS capture_import (day TEXT NOT NULL, tradingsymbol TEXT NOT NULL, instrument_token INTEGER NOT NULL, "
+            "rows INTEGER NOT NULL, first_ts INTEGER NOT NULL, last_ts INTEGER NOT NULL, source TEXT NOT NULL, imported_at INTEGER NOT NULL, "
+            "PRIMARY KEY (day, tradingsymbol))")
+_rc.execute("INSERT OR REPLACE INTO capture_import VALUES ('2025-02-25', 'NIFTYMARK25', 555025, 1, 0, 0, 't', 0)")
+_rc.execute("INSERT OR REPLACE INTO capture_import VALUES ('2025-02-26', 'NIFTYMARK26', 555026, 1, 0, 0, 't', 0)")
+_rc.commit()
+_rc.close()
+_dh = []
+_sk = QW._source_partial_days(date(2025, 2, 27), _dh, date(2025, 2, 24))
+_pp = QW._PackPrep(date(2025, 2, 24), date(2025, 2, 27)).start()
+_pack12 = _pp.wait(lambda: None, lambda: False)
+_pc = sqlite3.connect(_pack12)
+_marks = {r[0] for r in _pc.execute("SELECT tradingsymbol FROM backtest_candles_1m WHERE tradingsymbol LIKE 'NIFTYMARK%'")}
+_n25 = _pc.execute("SELECT COUNT(DISTINCT tradingsymbol) FROM backtest_candles_1m WHERE instrument_type IN ('CE','PE') AND ts>=? AND ts<?", (_p0, _p1)).fetchone()[0]
+_pc.close()
+_vunk, _pdh = set(_pp.vunk), list(_pp.dhan_days)
+_pp.close()
+check("TC-DSRC-0023 a day read from the download takes none of the recorder's option candles; the recorded day beside it keeps its own",
+      _sk == [] and _dh == ["2025-02-25"] == _pdh and _marks == {"NIFTYMARK26"} and _n25 == 26, (_sk, _dh, _marks, _n25))
+check("TC-DSRC-0024 volume checks apply on a day read from the download (it has real volume); they stay off for a recorded day's imported contracts",
+      _vunk == {("NIFTYMARK26", "2025-02-26")}, _vunk)
+_pkb, _ = _bp(date(2025, 2, 27), d_from=date(2025, 2, 24))
+_pcb = sqlite3.connect(_pkb)
+_marks_b = {r[0] for r in _pcb.execute("SELECT tradingsymbol FROM backtest_candles_1m WHERE tradingsymbol LIKE 'NIFTYMARK%'")}
+_pcb.close()
+os.unlink(_pkb)
+check("TC-DSRC-0023 …a pack built without the list (the live-against-backtest check of one day) copies as before",
+      _marks_b == {"NIFTYMARK25", "NIFTYMARK26"}, _marks_b)
+# a thin download is not used
+_keep = [r[0] for r in sqlite3.connect(str(MAIN)).execute(
+    "SELECT DISTINCT tradingsymbol FROM backtest_candles_1m WHERE instrument_type IN ('CE','PE') AND ts>=? AND ts<? ORDER BY 1 LIMIT 3", (_p0, _p1))]
+_retoken(-_FL, "AND tradingsymbol NOT IN (?,?,?)", _keep)
+_t = _run12()
+check("TC-DSRC-0025 a download that left only a few contracts on the day is not used: the day stays left out",
+      _t["summary"].get("recorded_skipped_days") == ["2025-02-25"] and _t["summary"].get("downloaded_days") == [] and not _on25(_t),
+      (_t["summary"].get("recorded_skipped_days"), _t["summary"].get("downloaded_days")))
+_retoken(_FL, "AND tradingsymbol NOT IN (?,?,?)", _keep)          # whole again
+# a day the recorder never graded (after it stops recording): used when the download is whole
+_real_cut = RD.CUTOVER
+RD.CUTOVER = date(2025, 2, 24)
+try:
+    _c = RD.connect()
+    _c.execute("DELETE FROM day_status WHERE day='2025-02-25'")
+    _c.commit()
+    _c.close()
+    _u = _run12()
+    _retoken(-_FL)                                               # the same day with a chain that is not a downloaded one
+    _v = _run12()
+finally:
+    RD.CUTOVER = _real_cut
+check("TC-DSRC-0026 a day the recorder never graded runs from the download when that holds the whole day",
+      _u["summary"].get("recorded_skipped_days") == [] and _u["summary"].get("downloaded_days") == ["2025-02-25"] and _on25(_u) == _on25(_full),
+      (_u["summary"].get("recorded_skipped_days"), _u["summary"].get("downloaded_days")))
+check("TC-DSRC-0026 …and stays left out when it holds option candles that are neither recorded clean nor a whole download (DEF-155)",
+      _v["summary"].get("recorded_skipped_days") == ["2025-02-25"] and not _on25(_v), _v["summary"].get("recorded_skipped_days"))
+_DS.WHOLE_SIDE = 15
+
 print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")
 if FAILS:
     print("FAILED:", FAILS)

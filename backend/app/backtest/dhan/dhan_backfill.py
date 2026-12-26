@@ -25,8 +25,9 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from datetime import date, datetime, timedelta, timezone
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from app.event_bus.audit_logger import write_audit_log
 from app.backtest.dhan.dhan_client import DhanDataClient, RollingSeries
@@ -53,21 +54,88 @@ def _ist_day(epoch: int) -> date:
     return datetime.fromtimestamp(epoch, IST).date()
 
 
-def _chunks(d0: date, d1: date, span_days: int = 25):
-    """Yield (from,to) <=span_days windows; to is non-inclusive per Dhan."""
-    cur = d0
-    while cur <= d1:
-        end = min(cur + timedelta(days=span_days), d1 + timedelta(days=1))
-        yield cur, end
-        cur = end
-
-
 def _offsets(n: int) -> List[str]:
     out = ["ATM"]
     for i in range(1, n + 1):
         out.append(f"ATM+{i}")
         out.append(f"ATM-{i}")
     return out
+
+
+# ── DAY_SOURCE_20261226 ── what the BankNifty download on real Dhan showed (25–26 Dec
+# 2026, DEF-309): the expired-options request answers at most TWO days (from and to one
+# day apart, both included; from = to gives one day) and refuses a longer range with
+# DH-905. The 25-day windows this download used until now therefore store nothing today. It now:
+#   * asks only for the weekdays that are still missing: a day whose chain is already
+#     whole in the history is not asked again (so a stopped run simply goes on), and a
+#     day in `skip_days` (recorded on this machine) is never asked for;
+#   * asks two neighbouring days in one request, a lone day alone; if Dhan refuses two
+#     days it goes on day by day;
+#   * asks the at-the-money call first: no candles means the market was shut, and the
+#     other 41 requests of the piece are not made;
+#   * writes a piece only when every strike and side of it has arrived, in one step, so
+#     a failed or cancelled piece leaves no thin day behind (util/day_source.py counts
+#     on that when it decides whether a day can be used);
+#   * tries a request three times before it gives the piece up, stops after three
+#     failed pieces in a row, and stops at once when Dhan refuses the login.
+_RETRIES = 3
+_RETRY_WAIT_S = (2.0, 6.0)
+_MAX_FAILED_IN_A_ROW = 3
+_AUTH_ERRORS = ("Dhan error 806", "Dhan error 807", "Dhan error 808", "Dhan error 809", "Dhan error 810")
+_sleep = time.sleep
+
+
+def _weekdays(d0: date, d1: date) -> List[date]:
+    return [d0 + timedelta(days=n) for n in range((d1 - d0).days + 1)
+            if (d0 + timedelta(days=n)).weekday() < 5]
+
+
+def _pieces(days: List[date]) -> List[Tuple[date, date]]:
+    """Two neighbouring calendar days go together; any other day alone."""
+    out, i = [], 0
+    while i < len(days):
+        if i + 1 < len(days) and (days[i + 1] - days[i]).days == 1:
+            out.append((days[i], days[i + 1]))
+            i += 2
+        else:
+            out.append((days[i], days[i]))
+            i += 1
+    return out
+
+
+def _ask(client, off: str, dhan_side: str, a: date, b: date):
+    """One request, tried up to three times. None when Dhan has no candles for it."""
+    last = None
+    for n in range(_RETRIES):
+        try:
+            return client.fetch_rolling_option(
+                expiry_flag="WEEK", expiry_code=1, strike=off, option_type=dhan_side,
+                from_date=a.isoformat(), to_date=b.isoformat())
+        except Exception as e:
+            text = str(e)
+            if "DH-907" in text:                       # "no data present"
+                return None
+            if "DH-905" in text or any(x in text for x in _AUTH_ERRORS):
+                raise                                  # asking again will not help
+            last = e
+            if n + 1 < _RETRIES:
+                _sleep(_RETRY_WAIT_S[min(n, len(_RETRY_WAIT_S) - 1)])
+    raise last
+
+
+def _fetch_piece(client, state: dict, off: str, dhan_side: str, a: date, b: date) -> Tuple[list, int]:
+    """The answers for a..b (a list, one per request) and how many requests it took."""
+    if a != b and not state.get("one_day"):
+        try:
+            return [_ask(client, off, dhan_side, a, b)], 1
+        except Exception as e:
+            if "DH-905" not in str(e):
+                raise
+        got = [_ask(client, off, dhan_side, d, d) for d in (a, b)]     # refused again: the error goes up
+        state["one_day"] = True
+        return got, 3
+    days = [a] if a == b else [a, b]
+    return [_ask(client, off, dhan_side, d, d) for d in days], len(days)
 
 
 def backfill_nifty_dhan(
@@ -79,79 +147,104 @@ def backfill_nifty_dhan(
     atm_window: int = 10,           # ATM±10 (Dhan's max for index near expiry)
     progress_cb: Optional[Callable[[dict], None]] = None,
     cancel_cb: Optional[Callable[[], bool]] = None,
+    skip_days: Optional[Iterable[str]] = None,   # ISO days never asked for (recorded on this machine)
+    refetch: bool = False,                       # True: also ask for days whose chain is already whole
 ) -> Dict:
     """Backfill NIFTY weekly option candles from Dhan into backtest_candles_1m.
 
-    Returns a report: {requests, rows_upserted, days_covered, expiries, errors}.
+    Returns a report: {requests, rows_upserted, days_covered, expiries, errors} and, since
+    DAY_SOURCE_20261226, days_asked / days_already / days_recorded / days_closed /
+    days_failed / stopped.
     """
+    from app.backtest.util import day_source as _DS
     offsets = _offsets(atm_window)
     sides = [("CALL", "CE"), ("PUT", "PE")]
+    order = [(off, ds, tc) for off in offsets for (ds, tc) in sides]       # the at-the-money call is first
     total_calls = 0
     rows_upserted = 0
     errors: List[str] = []
-    expiries_seen = set()
-    days_seen = set()
+    expiries_seen: set = set()
+    days_seen: set = set()
+    days_closed: List[str] = []
+    days_failed: List[str] = []
+    stopped: Optional[str] = None
+    cancelled = False
 
     conn = sqlite3.connect(db_path, timeout=30)
-    conn.execute("PRAGMA journal_mode=WAL;")
-    cur = conn.cursor()
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        cur = conn.cursor()
+        skip = {str(x)[:10] for x in (skip_days or ())}
+        wanted = _weekdays(date_from, date_to)
+        recorded = [d for d in wanted if d.isoformat() in skip]
+        rest = [d for d in wanted if d.isoformat() not in skip]
+        already = [] if refetch else [d for d in rest if _DS.dhan_chain_whole(conn, d.isoformat())]
+        have = set(already)
+        todo = [d for d in rest if d not in have]
+        pieces = _pieces(todo)
+        planned = len(pieces) * len(order)
+        done = 0
+        state: dict = {}
+        failed_in_a_row = 0
 
-    # Plan calls: per chunk × per offset × per side. expiryCode=1 (front weekly).
-    chunk_list = list(_chunks(date_from, date_to))
-    planned = len(chunk_list) * len(offsets) * len(sides)
-    done = 0
-
-    UPSERT = """
-        INSERT INTO backtest_candles_1m
-          (instrument_token, ts, underlying, tradingsymbol, instrument_type,
-           strike, expiry, open, high, low, close, volume, oi)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(instrument_token, ts) DO UPDATE SET
-           open=excluded.open, high=excluded.high, low=excluded.low,
-           close=excluded.close, volume=excluded.volume, oi=excluded.oi,
-           tradingsymbol=excluded.tradingsymbol, strike=excluded.strike,
-           expiry=excluded.expiry, instrument_type=excluded.instrument_type
-    """
-
-    for (cfrom, cto) in chunk_list:
-        # Determine WEEK vs MONTH per the front expiry of the chunk's first day.
-        # The rolling series rolls daily, so we always request WEEK with code 1 to
-        # follow the front weekly; monthly expiries are themselves weeklies in the
-        # WEEK series (the last Tue of a month), so WEEK code 1 still returns the
-        # correct front contract on those days. (We classify per-DAY at write time
-        # via expected_expiry_for_day + is_monthly_expiry for the symbol.)
-        for off in offsets:
-            for (dhan_side, type_code) in sides:
+        for n_piece, (a, b) in enumerate(pieces, start=1):
+            label = a.isoformat() if a == b else f"{a}..{b}"
+            piece_days = [a.isoformat()] if a == b else [a.isoformat(), b.isoformat()]
+            got: List[Tuple[str, RollingSeries]] = []
+            closed = False
+            why = None
+            for n_req, (off, dhan_side, type_code) in enumerate(order):
                 if cancel_cb and cancel_cb():
-                    conn.commit(); conn.close()
-                    return {"cancelled": True, "requests": total_calls,
-                            "rows_upserted": rows_upserted,
-                            "days_covered": len(days_seen),
-                            "expiries": sorted(expiries_seen), "errors": errors}
+                    cancelled = True
+                    break
                 done += 1
                 if progress_cb and (done % 5 == 0 or done == planned):
-                    progress_cb({"done": done, "planned": planned,
-                                 "chunk": f"{cfrom}..{cto}", "offset": off,
-                                 "side": type_code, "rows": rows_upserted})
+                    progress_cb({"done": done, "planned": planned, "chunk": label, "offset": off,
+                                 "side": type_code, "rows": rows_upserted,
+                                 "piece": n_piece, "pieces": len(pieces)})
                 try:
-                    series = client.fetch_rolling_option(
-                        expiry_flag="WEEK", expiry_code=1, strike=off,
-                        option_type=dhan_side,
-                        from_date=cfrom.isoformat(), to_date=cto.isoformat(),
-                    )
-                    total_calls += 1
+                    answers, n = _fetch_piece(client, state, off, dhan_side, a, b)
+                    total_calls += n
                 except Exception as e:
-                    errors.append(f"{cfrom}..{cto} {off} {type_code}: {e}")
-                    continue
-                if not series:
-                    continue
-
-                rows_upserted += _write_series(
-                    cur, series, type_code, days_seen, expiries_seen)
-        conn.commit()  # commit per chunk
-
-    conn.commit()
-    conn.close()
+                    text = str(e)
+                    if any(x in text for x in _AUTH_ERRORS):
+                        raise
+                    if "DH-905" in text:
+                        text = ("Dhan refused the request for one day (DH-905). Dhan may have changed what it "
+                                "accepts; nothing was stored for this piece. " + text)
+                    why = f"{label} {off} {type_code}: {text}"
+                    break
+                answers = [s_ for s_ in answers if s_]
+                if n_req == 0 and not answers:
+                    closed = True                       # no at-the-money call: the market was shut
+                    break
+                got.extend((type_code, s_) for s_ in answers)
+            if cancelled:
+                break                                   # nothing of this piece was written
+            done = n_piece * len(order)
+            if why:
+                errors.append(why)
+                days_failed.extend(piece_days)
+                failed_in_a_row += 1
+                if failed_in_a_row >= _MAX_FAILED_IN_A_ROW:
+                    stopped = (f"stopped after {_MAX_FAILED_IN_A_ROW} pieces in a row failed; the days before are "
+                               "stored, run it again later for the rest")
+                    break
+                continue
+            failed_in_a_row = 0
+            if closed:
+                days_closed.extend(piece_days)
+                continue
+            for type_code, series in got:               # the whole piece, one commit
+                rows_upserted += _write_series(cur, series, type_code, days_seen, expiries_seen)
+            conn.commit()
+            days_closed.extend(d for d in piece_days if d not in days_seen)
+    finally:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        conn.close()
 
     report = {
         "requests": total_calls,
@@ -159,10 +252,21 @@ def backfill_nifty_dhan(
         "days_covered": len(days_seen),
         "expiries": sorted(expiries_seen),
         "errors": errors,
+        "days_asked": len(todo),
+        "days_already": len(already),
+        "days_recorded": len(recorded),
+        "days_closed": sorted(set(days_closed)),
+        "days_failed": sorted(set(days_failed)),
+        "stopped": stopped,
     }
+    if cancelled:
+        report["cancelled"] = True
+        return report
     write_audit_log(
         f"[DHAN_BACKFILL] done: {total_calls} calls, {rows_upserted} rows, "
-        f"{len(days_seen)} days, {len(expiries_seen)} expiries, {len(errors)} errors"
+        f"{len(days_seen)} days, {len(expiries_seen)} expiries, {len(errors)} errors, "
+        f"{len(already)} days already stored, {len(recorded)} recorded days left alone"
+        + (f" — {stopped}" if stopped else "")
     )
     return report
 

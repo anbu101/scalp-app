@@ -30,7 +30,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from datetime import date, datetime, timedelta, timezone
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional
 
 import requests
 
@@ -118,12 +118,23 @@ def _fetch(client_id: str, access_token: str, interval: str,
 #
 # 15:45 (not 15:40) for the same reason the live warmups use it: harmless
 # padding that tolerates stamp-anchoring differences at the boundary.
-_SESSION_FROM_HM = "09:15:00"
+_SESSION_FROM_HM = "09:00:00"     # ── DAY_SOURCE_20261226 ── before the open: Dhan leaves out the candle AT the from-time
 _SESSION_TO_HM   = "15:45:00"
 # ── CAS_2026 END ────────────────────────────────────────────────────────────
 
+# ── DAY_SOURCE_20261226 ── what the BankNifty index download on real Dhan showed
+# (25 Dec 2026, DEF-310, DEF-311): Dhan stamps a 1m candle at its START but leaves out
+# the candle that starts at the from-time. Asked from 09:15:00, the first day of an
+# answer began at 09:16; the stamp test read that as "stamped at the close" and every
+# candle was stored a minute early, and the first day of each piece lost its 09:15
+# candle. This download is built the same way, so it now asks from before the open and
+# a few days early, reads the stamp from a day that is not the first of the answer, and
+# stores nothing before 09:15 or before the piece's own first day.
+_SESSION_OPEN_MIN = 9 * 60 + 15
+_LEAD_DAYS = 5
 
-def detect_stamp_offset(client_id: str, access_token: str) -> int:
+
+def detect_stamp_offset(client_id: str, access_token: str, today: Optional[date] = None) -> int:
     """Empirical stamp semantics, probed at the SAME interval we store.
 
     ── SPOT_STAMP_FIX 20260818 ────────────────────────────────────────────
@@ -140,34 +151,56 @@ def detect_stamp_offset(client_id: str, access_token: str) -> int:
     NOW: probe at "1" and test the 1m stamps directly — 09:15 → START
     (offset 0), 09:16 → CLOSE (offset -60). No cross-interval inference.
     """
-    d = date.today() - timedelta(days=1)
-    for _ in range(10):
+    # ── DAY_SOURCE_20261226 ── (DEF-310) the first day of an answer says nothing (Dhan
+    # leaves out the candle at the from-time): ten days are asked and the days AFTER the
+    # first one are read.
+    end = (today or date.today()) - timedelta(days=1)
+    for _ in range(4):
+        start = end - timedelta(days=9)
         data = _fetch(client_id, access_token, "1",
-                      f"{d} {_SESSION_FROM_HM}", f"{d} {_SESSION_TO_HM}")
-        ts1 = data.get("timestamp") or []
-        if ts1:
-            first = datetime.fromtimestamp(int(ts1[0]), IST)
-            hm = first.hour * 60 + first.minute
-            if hm == 9 * 60 + 15:
+                      f"{start} {_SESSION_FROM_HM}", f"{end} {_SESSION_TO_HM}")
+        first_of: Dict[date, int] = {}
+        for t in data.get("timestamp") or []:
+            at = datetime.fromtimestamp(int(t), IST)
+            hm = at.hour * 60 + at.minute
+            if hm >= _SESSION_OPEN_MIN and hm < first_of.get(at.date(), 24 * 60):
+                first_of[at.date()] = hm
+        later = [first_of[d] for d in sorted(first_of)[1:]]
+        if later:
+            hm = max(set(later), key=later.count)        # the usual first minute of a day
+            if hm == _SESSION_OPEN_MIN:
                 return 0            # START-anchored: store as-is
-            if hm == 9 * 60 + 16:
+            if hm == _SESSION_OPEN_MIN + 1:
                 return -60          # CLOSE-anchored: shift back to START
             raise DhanSpotError(
-                f"unexpected first 1m stamp {first:%H:%M} IST — stamp "
+                f"unexpected first 1m stamp {hm // 60:02d}:{hm % 60:02d} IST — stamp "
                 f"semantics changed; refusing to guess an offset")
-        d -= timedelta(days=1)
+        end = start - timedelta(days=1)
     raise DhanSpotError("no recent 1m data — token/securityId problem?")
 
 
-def _normalize_batch(data: dict, offset: int) -> Dict[int, tuple]:
+def _normalize_batch(data: dict, offset: int, first_day: Optional[date] = None,
+                     skip_days: Optional[set] = None, seen: Optional[list] = None) -> Dict[int, tuple]:
     """Columnar Dhan arrays → {normalized_ts: corpus_row}. In-batch dedupe,
-    LAST occurrence wins (vendor duplicate-stamp days observed)."""
+    LAST occurrence wins (vendor duplicate-stamp days observed).
+    ── DAY_SOURCE_20261226 ── candles before 09:15, before `first_day` (the lead days) or
+    on a day in `skip_days` (ISO) are left out; `seen` counts the candles that were kept
+    before the dedupe."""
     ts = data.get("timestamp") or []
     o, h, l, c = (data.get(k) or [] for k in ("open", "high", "low", "close"))
     v = data.get("volume") or [0] * len(ts)
     out: Dict[int, tuple] = {}
     for i in range(len(ts)):
         t = int(ts[i]) + offset
+        at = datetime.fromtimestamp(t, IST)
+        if at.hour * 60 + at.minute < _SESSION_OPEN_MIN:
+            continue
+        if first_day is not None and at.date() < first_day:
+            continue
+        if skip_days and at.date().isoformat() in skip_days:
+            continue
+        if seen is not None:
+            seen[0] += 1
         out[t] = (SPOT_TOKEN, t, "NIFTY", SPOT_SYMBOL, "SPOT", 0, "",
                   float(o[i]), float(h[i]), float(l[i]), float(c[i]),
                   int(v[i] or 0), 0)
@@ -183,11 +216,13 @@ def backfill_nifty_spot(
     date_to: date,
     progress_cb: Optional[Callable[[dict], None]] = None,
     cancel_cb: Optional[Callable[[], bool]] = None,
+    skip_days: Optional[Iterable[str]] = None,   # ── DAY_SOURCE_20261226 ── ISO days left as they are
 ) -> Dict:
     """Chunked, idempotent, resumable. Returns a report the UI renders:
     {requests, rows_upserted, dupes_collapsed, stamp_offset, years,
-     thin_days, first_candle_ist, cancelled?}."""
+     thin_days, first_candle_ist, cancelled?, days_kept}."""
     offset = detect_stamp_offset(client_id, access_token)
+    skip = {str(x)[:10] for x in (skip_days or ())}
     write_audit_log(f"[BACKTEST][SPOT] stamp offset {offset}s "
                     f"({'close' if offset else 'start'}-anchored vendor stamps)")
 
@@ -209,12 +244,15 @@ def backfill_nifty_spot(
             if cancel_cb and cancel_cb():
                 cancelled = True
                 break
+            # ── DAY_SOURCE_20261226 ── (DEF-311) asked from a few days early and from before
+            # the open, so the 09:15 candle of the piece's own first day is in the answer
+            lead = cfrom - timedelta(days=_LEAD_DAYS)
             data = _fetch(client_id, access_token, "1",
-                          f"{cfrom} {_SESSION_FROM_HM}", f"{cto} {_SESSION_TO_HM}")
+                          f"{lead} {_SESSION_FROM_HM}", f"{cto} {_SESSION_TO_HM}")
             calls += 1
-            batch = _normalize_batch(data, offset)
-            raw_n = len(data.get("timestamp") or [])
-            dupes_total += raw_n - len(batch)
+            seen = [0]
+            batch = _normalize_batch(data, offset, cfrom, skip, seen)
+            dupes_total += seen[0] - len(batch)
             if batch:
                 _cs.upsert(conn, _UPSERT, list(batch.values()), on_conflict="replace")
                 conn.commit()

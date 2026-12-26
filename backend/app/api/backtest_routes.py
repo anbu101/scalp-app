@@ -99,6 +99,7 @@ class DhanBackfillRequest(BaseModel):
     date_from: str            # YYYY-MM-DD
     date_to: str              # YYYY-MM-DD
     atm_window: int = 10
+    refetch: bool = False     # ── DAY_SOURCE_20261226 ── True: also days already stored or recorded here
 
 class DhanFutBackfillRequest(BaseModel):
     underlying: str = "BANKNIFTY"
@@ -834,6 +835,26 @@ def dhan_status():
 class DhanSpotBackfillRequest(BaseModel):
     date_from: str
     date_to: str
+    refetch: bool = False     # ── DAY_SOURCE_20261226 ── True: also recorder-era days that already hold spot
+
+
+def _spot_days_to_keep(db, df, dt, refetch: bool = False) -> set:
+    """── DAY_SOURCE_20261226 ── from the recorder's first day on, a day that already holds
+    a whole day of spot candles (in backtest.db or in the recorder) keeps them: results of
+    runs over days recorded here do not move when later months are downloaded. Earlier
+    days are downloaded again as before (that is how a bad day is repaired)."""
+    if refetch:
+        return set()
+    try:
+        from app.recorder import rec_db as _RD
+        from app.backtest.util import day_source as _DS
+        from app.backtest.queue_worker import _recorded_cutover
+        lo = max(df, _recorded_cutover(_RD))
+        if lo > dt:
+            return set()
+        return _DS.spot_days_held([p for p in (db, _RD.db_path()) if _Path(str(p)).exists()], lo.isoformat(), dt.isoformat())
+    except Exception:
+        return set()
 
 
 @router.post("/dhan/spot/start")
@@ -871,6 +892,7 @@ def dhan_spot_start(req: DhanSpotBackfillRequest):
                 access_token=creds["access_token"],
                 date_from=df, date_to=dt, progress_cb=_cb,
                 cancel_cb=lambda: _JOBS.spot.get("cancel", False),
+                skip_days=_spot_days_to_keep(db, df, dt, req.refetch),
             )
             _JOBS.spot["result"] = report
             if report.get("cancelled"):
@@ -944,11 +966,16 @@ def dhan_backfill_start(req: DhanBackfillRequest):
                 if _JOBS.dhan.get("cancel"):
                     raise _JobCancelled("dhan backfill cancelled by user")
 
+            # ── DAY_SOURCE_20261226 ── a day this machine recorded whole keeps its recorded
+            # candles (the download is not asked for it); a day already stored is not asked again
+            from app.backtest.util import day_source as _DS
             report = backfill_nifty_dhan(
                 db_path=str(db), client=client,
                 date_from=df, date_to=dt, atm_window=int(req.atm_window),
                 progress_cb=_cb,
                 cancel_cb=lambda: _JOBS.dhan.get("cancel", False),
+                skip_days=None if req.refetch else _DS.recorded_clean_days(),
+                refetch=bool(req.refetch),
             )
             _JOBS.dhan["result"] = report
             if report.get("errors"):
@@ -1677,8 +1704,23 @@ def _recorded_info() -> dict:
                 partial = [r[0] for r in c.execute("SELECT day FROM day_status WHERE COALESCE(quality,'') <> 'clean' ORDER BY day")]
             finally:
                 c.close()
+        # ── DAY_SOURCE_20261226 ── a partial day with a whole downloaded chain is read from
+        # the download, so it is no longer a skipped day
+        downloaded = []
+        if partial and _RD.main_db_path().exists():
+            try:
+                from app.backtest.util import day_source as _DS
+                m = _DS.open_ro(_RD.main_db_path())
+                try:
+                    downloaded = _DS.dhan_whole_days(m, partial)
+                finally:
+                    m.close()
+                partial = [d for d in partial if d not in set(downloaded)]
+            except Exception:
+                downloaded = []
         return {"seam_ok": bool(sc and sc.get("ok")), "seam_checked_at": (sc or {}).get("checked_at"),
-                "recorded_from": first, "partial_days": partial}
+                "recorded_from": first, "partial_days": partial, "downloaded_days": downloaded,
+                "recorder_from": _recorder_first_day()}
     except Exception:
         return {"seam_ok": False, "recorded_from": None}
 
@@ -1707,6 +1749,32 @@ def _full_chain_to(c, db, underlying: str):
         return None
 
 
+def _recorder_first_day():
+    """The recorder's first day on this machine (ISO), None without a recorder."""
+    try:
+        from app.recorder import rec_db as _RD
+        from app.backtest.queue_worker import _recorded_cutover
+        return _recorded_cutover(_RD).isoformat() if _RD.db_path().exists() else None
+    except Exception:
+        return None
+
+
+def _dhan_era_end(fc_day):
+    """── DAY_SOURCE_20261226 ── "Dhan up to": on a machine with a recorder the day-by-day
+    choice starts at the recorder's first day, so a later download does not move this
+    date (and a run that ends after it keeps saying where its days come from)."""
+    if not fc_day:
+        return fc_day
+    try:
+        from datetime import timedelta as _td
+        cut = _recorder_first_day()
+        if cut:
+            return min(fc_day, (date.fromisoformat(cut) - _td(days=1)).isoformat())
+    except Exception:
+        pass
+    return fc_day
+
+
 @router.get("/coverage")
 def coverage(underlying: str = "NIFTY"):
     """Min/max candle dates available for the underlying, so the UI can default
@@ -1729,7 +1797,8 @@ def coverage(underlying: str = "NIFTY"):
         def d(e): return (datetime(1970, 1, 1) + timedelta(seconds=e + IST)).strftime("%Y-%m-%d")
         return {"available": True, "date_from": d(row[0]), "date_to": d(row[1]),
                 "candles": row[2],
-                "full_chain_to": d(fc) if fc else None,   # ── DATA_RECORDER_20261029 ──
+                "full_chain_to": _dhan_era_end(d(fc) if fc else None),   # ── DATA_RECORDER_20261029 ──
+                "downloaded_to": d(fc) if fc else None,     # ── DAY_SOURCE_20261226 ── the last downloaded option day
                 **_recorded_info()}                        # ── RECORDED_SOURCE_20261031 ──
     except Exception as e:
         return {"available": False, "error": str(e)}

@@ -3248,7 +3248,7 @@ export default function Backtest() {
               <div style={{ ...typography.label, color: colors.text.muted, marginBottom: 4 }}>Dhan backfill (expired weeklies)</div>
               <div style={{ fontSize: 12, color: colors.text.secondary }}>
                 {dhanStatus?.creds_set
-                  ? <>Fills the exact per-week NIFTY contracts Kite can't return. ATM±10. Client <b>{dhanStatus.client_id}</b>.</>
+                  ? <>Fills the exact per-week NIFTY contracts Kite can't return. ATM±10. A day that is already stored, or that this computer recorded whole, is left as it is, so a stopped download simply goes on. Client <b>{dhanStatus.client_id}</b>.</>
                   : "Add Dhan credentials in Connections to enable expired-options backfill."}
               </div>
             </div>
@@ -3269,6 +3269,11 @@ export default function Backtest() {
           {!dhanRunning && dhanStatus?.result && !dhanError && (
             <div style={{ marginTop: spacing.md, fontSize: 12, color: colors.profit }}>
               Done · {dhanStatus.result.rows_upserted?.toLocaleString("en-IN")} rows · {dhanStatus.result.days_covered} days · {dhanStatus.result.expiries?.length || 0} expiries · {dhanStatus.result.requests} requests
+              {dhanStatus.result.days_already ? ` · ${dhanStatus.result.days_already} ${dhanStatus.result.days_already === 1 ? "day was" : "days were"} already stored` : ""}
+              {dhanStatus.result.days_recorded ? ` · ${dhanStatus.result.days_recorded} recorded ${dhanStatus.result.days_recorded === 1 ? "day left as it is" : "days left as they are"}` : ""}
+              {dhanStatus.result.days_closed?.length ? ` · ${dhanStatus.result.days_closed.length} ${dhanStatus.result.days_closed.length === 1 ? "day" : "days"} the market was shut` : ""}
+              {dhanStatus.result.days_failed?.length ? ` · ${dhanStatus.result.days_failed.length} ${dhanStatus.result.days_failed.length === 1 ? "day not stored (run it again for it)" : "days not stored (run it again for them)"}` : ""}
+              {dhanStatus.result.stopped ? ` · ${dhanStatus.result.stopped}` : ""}
               {dhanStatus.result.errors?.length ? ` · ${dhanStatus.result.errors.length} call errors` : ""}
             </div>
           )}
@@ -3284,7 +3289,7 @@ export default function Backtest() {
               <div>
                 <div style={{ ...typography.label, color: colors.text.muted, marginBottom: 4 }}>NIFTY spot backfill (index 1m)</div>
                 <div style={{ fontSize: 12, color: colors.text.secondary }}>
-                  Index candles for spot-signal strategies (pivots / SMA / SuperTrend). Uses the date range above. Safe to re-run — it only tops up.
+                  Index candles for spot-signal strategies (pivots / SMA / SuperTrend). Uses the date range above. Safe to re-run — it only tops up. From 1 Sep 2026 a day that already holds its spot candles keeps them.
                 </div>
               </div>
               <div style={{ display: "flex", gap: spacing.sm, alignItems: "center" }}>
@@ -5324,6 +5329,7 @@ export default function Backtest() {
         {coverage?.full_chain_to && dateTo && dateTo > coverage.full_chain_to && (() => {
           const recOk = coverage.seam_ok && !["SCALP_V1", "SCALP_V3"].includes(strategyId);
           const sk = (coverage.partial_days || []).filter((d) => (!dateFrom || d >= dateFrom) && (!dateTo || d <= dateTo));   /* ── RECORDED_SKIP_PARTIAL_20261031 ── */
+          const dl = (coverage.downloaded_days || []).filter((d) => (!dateFrom || d >= dateFrom) && (!dateTo || d <= dateTo));   /* ── DAY_SOURCE_20261226 ── */
           return (
             <div role="status" style={{ marginTop: spacing.lg, padding: `${spacing.sm}px ${spacing.md}px`, borderRadius: 8,
                                         background: recOk ? colors.bg.tertiary : colors.warningBg,
@@ -5331,7 +5337,7 @@ export default function Backtest() {
                                         display: "flex", gap: spacing.md, alignItems: "center", flexWrap: "wrap" }}>
               <span style={{ flex: "1 1 320px" }}>
                 {recOk
-                  ? <>Data: <b>Dhan</b> up to {coverage.full_chain_to}, then <b>recorded (Kite)</b>{coverage.recorded_from ? <>, full chain from {coverage.recorded_from}</> : null}. Queued runs too.{sk.length ? <> Skipped (partly recorded): {sk.map((d) => d.slice(5)).join(", ")}.</> : null}</>
+                  ? <>Data: <b>Dhan</b> up to {coverage.full_chain_to}. After that, day by day: <b>recorded (Kite)</b> where this computer recorded the whole day{coverage.recorded_from ? <> (from {coverage.recorded_from})</> : null}, otherwise the <b>Dhan download</b> when it holds the day. Queued runs too.{dl.length ? <> From the download: {dl.map((d) => d.slice(5)).join(", ")}.</> : null}{sk.length ? <> Left out (neither holds the whole day): {sk.map((d) => d.slice(5)).join(", ")}.</> : null}</>
                   : coverage.seam_ok
                   ? <>{strategyId === "SCALP_V3" ? "SCALP V3" : "SCALP V1"} reads Dhan data only: its option chain ends on <b>{coverage.full_chain_to}</b>.</>
                   : <>The Dhan option chain ends on <b>{coverage.full_chain_to}</b>. Later sessions need the recorder's data — run the seam check on Backtest → Backfill first.</>}

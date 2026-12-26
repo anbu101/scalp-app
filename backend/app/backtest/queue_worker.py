@@ -124,18 +124,38 @@ def _partial_days(conns, d_to=None) -> list:
     return sorted(set(bad))
 
 
-def _source_partial_days(d_to) -> list:
+def _source_partial_days(d_to, dhan_out=None, d_from=None) -> list:
     """── RECORDED_PACK_COPY_20261212 ── (DEF-161) the partial days, read before the
     pack is built (from the recorder and backtest.db, each read-only and on its own
-    indexes), so build_pack never copies their option rows."""
+    indexes), so build_pack never copies their option rows.
+    ── DAY_SOURCE_20261226 ── a day the recorder did not grade clean is no longer left
+    out when backtest.db holds a whole downloaded chain for it (util/day_source.py):
+    such a day is not returned, and is added to `dhan_out` so the pack takes its option
+    candles from the download alone. Days before `d_from`'s warm-up are not looked at."""
     import sqlite3 as _sq
     from app.recorder import rec_db as _RD
-    conns = []
+    conns, main = [], None
     try:
         for path in (_RD.db_path(), _RD.main_db_path()):
             if path.exists():
                 conns.append(_sq.connect(f"file:{path}?mode=ro", uri=True, timeout=30))
-        return _partial_days(conns, d_to)
+                if path == _RD.main_db_path():
+                    main = conns[-1]
+        bad = _partial_days(conns, d_to)
+        if main is not None and bad:
+            try:
+                from datetime import date as _date, timedelta as _td
+                from app.backtest.util import day_source as _DS
+                from app.parity.parity_core import OPT_WARM_DAYS as _OW
+                lo = (_date.fromisoformat(str(d_from)[:10]) - _td(days=_OW + 1)).isoformat() if d_from else ""
+                whole = set(_DS.dhan_whole_days(main, [d for d in bad if d >= lo]))
+            except Exception:
+                whole = set()                        # fail-closed: the day stays left out
+            if whole:
+                if dhan_out is not None:
+                    dhan_out.extend(sorted(whole))
+                bad = [d for d in bad if d not in whole]
+        return bad
     finally:
         for c in conns:
             c.close()
@@ -296,6 +316,7 @@ class _PackPrep:
         self.pack = None
         self.err = None
         self.skipped: list = []
+        self.dhan_days: list = []                                 # ── DAY_SOURCE_20261226 ──
         self.vunk = frozenset()
         self._lock = threading.Lock()
         self._closed = False
@@ -312,9 +333,11 @@ class _PackPrep:
         pack = None
         try:
             from app.parity.parity_core import build_pack
-            self.skipped = _source_partial_days(self.d1)          # ── RECORDED_SKIP_PARTIAL_20261031 ──
+            dh: list = []
+            self.skipped = _source_partial_days(self.d1, dh, self.r0)   # ── RECORDED_SKIP_PARTIAL_20261031 ──
+            self.dhan_days = dh                                   # ── DAY_SOURCE_20261226 ── days read from the download
             # ── RECORDED_PACK_COPY_20261212 ── (DEF-161) partial days are never copied
-            pack, _info = build_pack(self.d1, d_from=self.r0, skip_opt_days=self.skipped)
+            pack, _info = build_pack(self.d1, d_from=self.r0, skip_opt_days=self.skipped, rec_skip_opt_days=dh)
             with self._lock:
                 if self._closed:
                     return
@@ -322,7 +345,8 @@ class _PackPrep:
             from app.backtest.tools.corpus_sanitizer import ensure_corpus_sane
             ensure_corpus_sane(pack)                              # fail-open, like CandleSource's own call
             # ── VOL_UNKNOWN_20261212 ── (DEF-160)
-            self.vunk = _capture_contract_days(self.r0, self.d1)
+            # ── DAY_SOURCE_20261226 ── a day read from the download has real volume
+            self.vunk = frozenset(x for x in _capture_contract_days(self.r0, self.d1) if x[1] not in set(dh))
         except BaseException as e:                                # noqa: BLE001 — handed to wait()
             self.err = e
         finally:
@@ -392,7 +416,7 @@ def _dispatch_recorded(*, strategy_id, underlying, df, dt, config, progress_cb, 
         if not (sc and sc.get("ok")):
             return {"trades": [], "summary": {}, "aborted": True,
                     "reason": "recorded data needs a passed seam check first (Backtest → Backfill → Run seam check)"}
-    results, dhan_seg, blocks, skipped = [], None, [], []
+    results, dhan_seg, blocks, skipped, dhan_days = [], None, [], [], []
     vunk = frozenset()                              # ── VOL_UNKNOWN_20261212 ──
     # ── DHAN_RECORDED_SPAN_20261212 ── lot sizing runs on through the parts: calendar
     # tiers off the whole run's start (also for sharded runners, via the config), and
@@ -447,6 +471,7 @@ def _dispatch_recorded(*, strategy_id, underlying, df, dt, config, progress_cb, 
         if pack is not None:
             from app.backtest.repo import trading_calendar as _TC
             skipped = list(prep.skipped)
+            dhan_days = [x for x in prep.dhan_days if r0.isoformat() <= x <= d1.isoformat()]   # ── DAY_SOURCE_20261226 ──
             tok = DB_OVERRIDE.set(pack)
             ctok = _TC.CAL_OVERRIDE.set(session_calendar(r0, d1))
             try:
@@ -487,6 +512,7 @@ def _dispatch_recorded(*, strategy_id, underlying, df, dt, config, progress_cb, 
                 r_["config"] = {k: v for k, v in r_["config"].items() if k != _LC.KEY_ANCHOR}
     if isinstance(res.get("summary"), dict):
         res["summary"]["recorded_skipped_days"] = skipped
+        res["summary"]["downloaded_days"] = dhan_days      # ── DAY_SOURCE_20261226 ── recorder-era days read from the download
         res["summary"]["recorded_blocks"] = [[b0.isoformat(), b1.isoformat()] for b0, b1 in blocks]
         # ── VOL_UNKNOWN_20261212 ── (DEF-160) how many contract-days ran without a volume check
         res["summary"]["volume_unknown_contract_days"] = len(vunk)

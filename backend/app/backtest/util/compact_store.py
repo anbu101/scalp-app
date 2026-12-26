@@ -571,6 +571,37 @@ def span(conn, underlying: str) -> tuple:
     return (edge_ts(conn, "MIN", underlying), edge_ts(conn, "MAX", underlying), n)
 
 
+# ── DAY_SOURCE_20261226 ── how many contracts a day holds
+def day_contracts(conn, underlying: str, lo: int, hi: int, min_token=None) -> dict:
+    """{'CE': n, 'PE': n}: the option contracts of an underlying with at least one candle in
+    [lo, hi), optionally only those whose token is min_token or higher (the downloaded ones).
+    Compact: the groups whose expiry is near the day, then their candles' own (grp_id, ts)
+    index, so a day costs a few milliseconds however long the history is."""
+    out = {"CE": 0, "PE": 0}
+    if not is_compact(conn):
+        sql = (f"SELECT instrument_type, COUNT(DISTINCT tradingsymbol) FROM {NAME} WHERE underlying=? "
+               "AND instrument_type IN ('CE','PE') AND ts>=? AND ts<?")
+        a = [underlying, int(lo), int(hi)]
+        if min_token is not None:
+            sql += " AND instrument_token>=?"; a.append(int(min_token))
+        rows = conn.execute(sql + " GROUP BY instrument_type", a).fetchall()
+    else:
+        from datetime import datetime, timedelta, timezone
+        day = datetime.fromtimestamp(int(lo) + 19800, timezone.utc).date()
+        a = [underlying, (day - timedelta(days=7)).isoformat(), (day + timedelta(days=100)).isoformat(), int(lo), int(hi)]
+        tok = ""
+        if min_token is not None:
+            tok = " AND k.instrument_token>=?"; a.append(int(min_token))
+        rows = conn.execute(
+            f"SELECT g.instrument_type, COUNT(DISTINCT c.contract_id) FROM {GROUPS} g "
+            f"CROSS JOIN {CANDLES} c ON c.grp_id = g.grp_id CROSS JOIN {CONTRACTS} k ON k.contract_id = c.contract_id "
+            "WHERE g.underlying=? AND g.instrument_type IN ('CE','PE') AND g.expiry>=? AND g.expiry<=? "
+            f"AND c.ts>=? AND c.ts<?{tok} GROUP BY g.instrument_type", a).fetchall()
+    for t, n in rows:
+        out[str(t)] = int(n or 0)
+    return out
+
+
 # ───────────────────────── whole-history reads ─────────────────────────
 # Through the view these would look up every candle's contract name, which they do not need.
 

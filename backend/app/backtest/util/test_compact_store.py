@@ -1,5 +1,5 @@
 # backend/app/backtest/util/test_compact_store.py
-# ── COMPACT_CANDLES_20261225 ── TC-CMP-0001…0016, 0027
+# ── COMPACT_CANDLES_20261225 ── TC-CMP-0001…0016, 0027, 0029
 # The smaller way to keep 1-minute candles. A history is built in the usual format, a twin
 # of it is converted, and then everything the app does to candles (reads, every kind of
 # write, the repair tools) is done to both and compared candle for candle.
@@ -337,6 +337,26 @@ check("TC-CMP-0027", CS.expiries(ca, "NIFTY") == CS.expiries(cb, "NIFTY") == exp
       "the expiry dates, and the latest one before a date, are the same from both formats", (CS.expiries(cb, "NIFTY"), exps_))
 check("TC-CMP-0027", CS.span(ca, "NIFTY") == CS.span(cb, "NIFTY") == (brute(ca, "MIN"), brute(ca, "MAX"), N) and CS.span(cb, "NOPE") == CS.span(ca, "NOPE") == (None, None, 0),
       "first minute, last minute and candle count of an underlying are the same from both formats", (CS.span(ca, "NIFTY"), CS.span(cb, "NIFTY")))
+# ── DAY_SOURCE_20261226 ── how many contracts a day holds
+def brute_day(c, lo, hi, tok=None):
+    out = {"CE": 0, "PE": 0}
+    out.update(dict(c.execute("SELECT instrument_type, COUNT(DISTINCT tradingsymbol) FROM backtest_candles_1m WHERE underlying='NIFTY' "
+                              "AND instrument_type IN ('CE','PE') AND ts>=? AND ts<?" + (" AND instrument_token>=?" if tok is not None else "")
+                              + " GROUP BY 1", (lo, hi) + ((tok,) if tok is not None else ()))))
+    return out
+day_asks = [(ts_of(d, 0, 0), ts_of(d, 0, 0) + 86400, tok) for d in DAYS + [DAYS[0] - timedelta(days=3)] for tok in (None, mid, 10 ** 15)]
+wrong = [x for x in day_asks if not (CS.day_contracts(ca, "NIFTY", x[0], x[1], x[2]) == CS.day_contracts(cb, "NIFTY", x[0], x[1], x[2]) == brute_day(ca, *x))]
+some = CS.day_contracts(cb, "NIFTY", day_asks[0][0], day_asks[0][1])
+part = CS.day_contracts(cb, "NIFTY", day_asks[1][0], day_asks[1][1], mid)
+day_sql = []
+cb.set_trace_callback(day_sql.append)
+CS.day_contracts(cb, "NIFTY", day_asks[0][0], day_asks[0][1], mid)
+cb.set_trace_callback(None)
+day_plan = " | ".join(r[3] for q_ in day_sql if "bt_c1m" in q_ for r in cb.execute("EXPLAIN QUERY PLAN " + q_))
+check("TC-CMP-0029", not wrong and len(day_asks) == 18 and some["CE"] > 0 and some["PE"] > 0 and 0 < part["CE"] < some["CE"]
+      and CS.day_contracts(cb, "NOPE", day_asks[0][0], day_asks[0][1]) == {"CE": 0, "PE": 0},
+      "how many calls and puts a day holds, for all contracts or only those from a token upward, is the same from both formats", (wrong, some, part))
+check("TC-CMP-0029", "SEARCH c USING" in day_plan and "SCAN c" not in day_plan, "on the smaller format the day's contracts are found through the candles' own index, not by reading every candle", day_plan)
 seen_sql = []
 cb.set_trace_callback(seen_sql.append)
 CS.edge_ts(cb, "MAX", "NIFTY", "CE"); CS.edge_ts(cb, "MAX", "NIFTY", "CE", min_token=mid); CS.expiries(cb, "NIFTY")
