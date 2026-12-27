@@ -1,5 +1,6 @@
 # backend/app/backtest/dhan/test_sensex_backfill.py
 # ── SENSEX_BACKFILL_20261227 ── (TD-375) TC-SNX-0001…0015
+# ── EXPIRY_CHECK_SETTLE_20261227 ── (TD-383, DEF-334) TC-SNX-0034
 # The SENSEX download: the expiry days BSE used since May 2023, the names of the
 # contracts, index and weekly option candles into corpus/SENSEX.db, and that the
 # BankNifty download still asks Dhan exactly as before. Dhan is a fake here: no
@@ -275,6 +276,40 @@ lc = S.expiry_label_check(p6)
 why = {s["expiry"]: s["why"] for s in lc["suspect"]}
 check("TC-SNX-0015", lc["checked"] == 3 and sorted(why) == ["2025-09-02", "2025-09-11"] and "time value" in why["2025-09-02"] and "candles end on 2025-09-09" in why["2025-09-11"],
       "the check passes a contract that ends at its intrinsic value and lists one named for the wrong day", lc)
+
+# ── EXPIRY_CHECK_SETTLE_20261227 ── (TD-383, DEF-334) TC-SNX-0034: the figures of Thu 19 Mar 2026 on Anbu's first full run.
+# The index stood near 74,210 for most of the last half hour and ran up to 74,504 in the last five minutes.
+p7 = db("i")
+c = B._open(p7)
+def last_half_hour(day, flat, end):
+    px = [flat] * 25 + list(end)
+    CS.upsert(c, B._UPSERT, [(S.SPOT_TOKEN, ts_of(day, 15, m), "SENSEX", S.SPOT_SYMBOL, "SPOT", 0, "", v, v, v, v, 0, 0) for m, v in enumerate(px)], on_conflict="replace")
+for d in (D(2026, 3, 19), D(2026, 3, 26)):
+    last_half_hour(d, 74210.0, (74300.0, 74380.0, 74440.0, 74480.0, 74504.3))
+last_half_hour(D(2026, 3, 12), 80360.0, (80300.0, 80220.0, 80140.0, 80060.0, 80004.0))   # falls 356 points at the end
+last_half_hour(D(2026, 3, 27), 74500.0, (74500.0,) * 5)       # a later day, so all three contracts count as expired
+put("2026-03-12", D(2026, 3, 12), 80000, "CE", 4.5)         # priced on the LAST price, as on 3 Sep 2026: fits 80,004, not the average 80,324
+put("2026-03-12", D(2026, 3, 12), 80000, "PE", 0.5)
+put("2026-03-12", D(2026, 3, 12), 80300, "CE", 0.05)
+put("2026-03-12", D(2026, 3, 12), 80300, "PE", 296.0)
+put("2026-03-19", D(2026, 3, 19), 74500, "CE", 0.05)        # what the market paid at 15:29: settled near 74,245, not at 74,504
+put("2026-03-19", D(2026, 3, 19), 74500, "PE", 291.75)
+put("2026-03-19", D(2026, 3, 19), 74200, "CE", 45.0)
+put("2026-03-19", D(2026, 3, 19), 74200, "PE", 0.1)
+put("2026-03-26", D(2026, 3, 26), 74200, "CE", 420.0)       # named a week early: a week of time value left, with the same late move
+put("2026-03-26", D(2026, 3, 26), 74200, "PE", 380.0)
+put("2026-03-26", D(2026, 3, 26), 74500, "CE", 290.0)
+put("2026-03-26", D(2026, 3, 26), 74500, "PE", 540.0)
+c.commit()
+c.close()
+lc = S.expiry_label_check(p7)
+why = {s["expiry"]: s["why"] for s in lc["suspect"]}
+check("TC-SNX-0034", lc["checked"] == 3 and "2026-03-19" not in why,
+      "an index that runs 290 points in the last five minutes of an expiry day does not get a rightly named contract flagged when its prices fit the last half hour's average", lc)
+check("TC-SNX-0034", "2026-03-12" not in why,
+      "nor when its prices fit the last index price and the average is 320 points away (as from August 2026)", lc)
+check("TC-SNX-0034", sorted(why) == ["2026-03-26"] and "time value" in why["2026-03-26"],
+      "a contract named a week early is still flagged on a day with the same late move", lc)
 
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\n{OK[0]} passed, {len(FAILS)} failed" + (f": {', '.join(sorted(set(FAILS)))}" if FAILS else ""))

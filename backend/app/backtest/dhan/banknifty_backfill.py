@@ -97,6 +97,7 @@ OUTAGE_WAIT_S = 30 * 60                     # how long a run waits for Dhan to a
 _OUTAGE_STEP_CAP_S = 120.0                  # one step counts at most this: a machine that slept has not waited
 _sleep, _now = time.sleep, time.monotonic   # the tests put their own clock here
 LABEL_CHECK_MAX_PCT = 0.25                  # time value at the last minute, % of spot
+_SETTLE_WINDOW_S = 30 * 60                  # EXPIRY_CHECK_SETTLE_20261227: the half hour whose average an expiring option was priced on until July 2026
 
 
 @dataclass(frozen=True)
@@ -756,7 +757,19 @@ def backfill_options(*, db_path: str, client: DhanDataClient, date_from: date,
 def expiry_label_check(db_path: str, spec: IndexSpec = BANKNIFTY) -> Dict:
     """Every contract that has expired should, in the last minutes of its last
     day, be worth about its intrinsic value at the money. `suspect` lists the
-    ones that are not, or whose candles end before the day they are named for."""
+    ones that are not, or whose candles end before the day they are named for.
+
+    EXPIRY_CHECK_SETTLE_20261227 (DEF-334): the value is measured twice, against
+    the last index price and against the average of the index over the last
+    half hour of that day, and the smaller of the two counts. In the stored
+    SENSEX and BANKNIFTY history the last-minute prices of an expiry day fit
+    the half hour's average up to July 2026 and the last price from August
+    2026 on. Measured against the last price alone, a rightly named contract
+    looked as if it had time value left whenever the index moved a few hundred
+    points in the last minutes (SENSEX 25 Mar 2025 and 19 Mar 2026 on the
+    first full run); against the average alone, four days of Aug to Oct 2026
+    would. A contract named for the wrong day has days of time value left and
+    fails both."""
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30)
     try:
         top = conn.execute("SELECT MAX(ts) FROM backtest_candles_1m WHERE underlying=? "
@@ -779,17 +792,23 @@ def expiry_label_check(db_path: str, spec: IndexSpec = BANKNIFTY) -> Dict:
                 "AND ts<=? AND ts>? ORDER BY ts DESC LIMIT 1", (spec.underlying, t1, t1 - 900)).fetchone()
             if not sp or not sp[0]:
                 continue
+            avg = conn.execute(
+                "SELECT AVG(close) FROM backtest_candles_1m WHERE underlying=? AND instrument_type='SPOT' "
+                "AND ts<=? AND ts>?", (spec.underlying, t1, t1 - _SETTLE_WINDOW_S)).fetchone()[0]
             last: Dict[Tuple[float, str], float] = {}
             for strike, typ, close in conn.execute(
                     "SELECT strike, instrument_type, close FROM backtest_candles_1m "
                     "WHERE underlying=? AND expiry=? AND ts>? AND ts<=? ORDER BY ts",
                     (spec.underlying, exp, t1 - 300, t1)):
                 last[(strike, typ)] = close
-            both = sorted((abs(k - sp[0]), k) for (k, t) in last if t == "CE" and (k, "PE") in last)
-            if not both:
+            pairs = [k for (k, t) in last if t == "CE" and (k, "PE") in last]
+            if not pairs:
                 continue
-            k = both[0][1]
-            pct = 100.0 * (last[(k, "CE")] + last[(k, "PE")] - abs(sp[0] - k)) / sp[0]
+            left = []                                 # time value left at the strike nearest each price, % of spot
+            for ref in (sp[0], avg or sp[0]):
+                k = min(pairs, key=lambda x: abs(x - ref))
+                left.append(100.0 * (last[(k, "CE")] + last[(k, "PE")] - abs(ref - k)) / sp[0])
+            pct = min(left)
             if pct > LABEL_CHECK_MAX_PCT:
                 suspect.append({"expiry": exp, "why": f"still {pct:.2f}% of spot in time value "
                                                       "at its last minute"})

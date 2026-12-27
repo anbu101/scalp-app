@@ -1,5 +1,6 @@
 # backend/app/backtest/dhan/test_banknifty_backfill.py
 # ── BNF_BACKFILL_20261225 ── (TD-354) TC-BNF-0001…0018
+# ── EXPIRY_CHECK_SETTLE_20261227 ── (TD-383, DEF-334) TC-BNF-0050
 # ── BNF_TWO_DAY_20261226 ── (TD-365) TC-BNF-0033…0038: the fakes now behave as Dhan did on the
 # first real run (25 Dec 2026): no more than two days of option candles a request, and no spot
 # candle that starts at the from-time.
@@ -257,6 +258,32 @@ lc = B.expiry_label_check(p6)
 why = {s["expiry"]: s["why"] for s in lc["suspect"]}
 check("TC-BNF-0017", lc["checked"] == 3 and sorted(why) == ["2025-10-28", "2025-11-25"] and "time value" in why["2025-10-28"] and "candles end on 2025-11-20" in why["2025-11-25"],
       "the check passes a contract that ends at its intrinsic value and lists one that still has time value, or ends early", lc)
+
+# ── EXPIRY_CHECK_SETTLE_20261227 ── (TD-383, DEF-334) TC-BNF-0050: BankNifty drops 250 points in the last five minutes of an expiry day
+p6b = db("j2")
+c = B._open(p6b)
+def half_hour(day, flat, end):
+    px = [flat] * 25 + list(end)
+    CS.upsert(c, B._UPSERT, [(B.SPOT_TOKEN, ts_of(day, 15, m), "BANKNIFTY", B.SPOT_SYMBOL, "SPOT", 0, "", v, v, v, v, 0, 0) for m, v in enumerate(px)], on_conflict="replace")
+for d in (D(2025, 8, 26), D(2025, 9, 30), D(2025, 10, 28)):
+    half_hour(d, 54430.0, (54380.0, 54320.0, 54260.0, 54210.0, 54180.0))
+put("2025-08-26", D(2025, 8, 26), 15, 29, 54200, "CE", 0.5)       # priced on the last price 54,180: fits too
+put("2025-08-26", D(2025, 8, 26), 15, 29, 54200, "PE", 20.5)
+put("2025-08-26", D(2025, 8, 26), 15, 29, 54400, "CE", 0.05)
+put("2025-08-26", D(2025, 8, 26), 15, 29, 54400, "PE", 221.0)
+half_hour(D(2025, 10, 29), 54200.0, (54200.0,) * 5)           # a later day, so both contracts count as expired
+put("2025-09-30", D(2025, 9, 30), 15, 29, 54200, "CE", 204.0)     # settled near 54,403, the half hour's average: fits
+put("2025-09-30", D(2025, 9, 30), 15, 29, 54200, "PE", 0.2)
+put("2025-09-30", D(2025, 9, 30), 15, 29, 54400, "CE", 4.0)
+put("2025-09-30", D(2025, 9, 30), 15, 29, 54400, "PE", 0.6)
+put("2025-10-28", D(2025, 10, 28), 15, 29, 54400, "CE", 420.0)    # a month of time value on its "last" day: wrong name
+put("2025-10-28", D(2025, 10, 28), 15, 29, 54400, "PE", 380.0)
+c.commit()
+c.close()
+lc = B.expiry_label_check(p6b)
+why = {s["expiry"]: s["why"] for s in lc["suspect"]}
+check("TC-BNF-0050", lc["checked"] == 3 and sorted(why) == ["2025-10-28"] and "time value" in why["2025-10-28"],
+      "a 250-point drop in the last five minutes of an expiry day does not get a rightly named contract flagged, whether its prices fit the half hour's average or the last price; a wrongly named one still is", lc)
 
 print("Spot and the size of a run")
 
