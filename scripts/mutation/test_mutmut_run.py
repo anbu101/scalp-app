@@ -221,14 +221,14 @@ chk("TC-MUT-0012", "sweep deletes entries older than the age (a folder with its 
     n == 2 and left == ["new_dir"], (n, left))
 chk("TC-MUT-0012", "sweep with age 0 empties it; a missing folder is 0, no error",
     R.sweep_tmp(tm, 0) == 1 and os.listdir(tm) == [] and R.sweep_tmp(os.path.join(work, "nope"), 0) == 0)
-chk("TC-MUT-0012", "sweep age: 900 s, or longer than the slowest suite may run (10 x 100 s + 120)",
+chk("TC-MUT-0012", "sweep age: 900 s, or longer than the slowest suite may run (3 x 10 x 100 s + 120)",
     R.sweep_age_s(ws3) == 900.0 and R.sweep_age_s(work) == 900.0, R.sweep_age_s(ws3))
 with open(os.path.join(ws3, "tests", "suites.json")) as f:
     sj2 = json.load(f)
 sj2["suites"][0]["secs"] = 100
 with open(os.path.join(ws3, "tests", "suites.json"), "w") as f:
     json.dump(sj2, f)
-chk("TC-MUT-0012", "…a 100 s suite makes it 1120 s", R.sweep_age_s(ws3) == 1120.0, R.sweep_age_s(ws3))
+chk("TC-MUT-0012", "…a 100 s suite makes it 3120 s", R.sweep_age_s(ws3) == 3120.0, R.sweep_age_s(ws3))
 
 
 class _U:
@@ -297,6 +297,18 @@ chk("TC-MUT-0015", "a suite that fails once is retried once in the clean and sta
     "mutant or the forced-fail check (fails, no retry)",
     _r["clean"][:2] == (True, True) and _r["stats"][:2] == (True, True)
     and _r["app.pkg.mod.x_f__mutmut_1"][:2] == (False, False) and _r["fail"][:2] == (False, False), _r)
+# ── KILL_GAP_TESTS_20261227 ── (DEF-332)
+_lim = {}
+for name in ("", "stats", "app.pkg.mod.x_f__mutmut_1"):
+    pr = subprocess.run([sys.executable, "-c", "import sys;sys.path.insert(0,%r);import test_mut_suites as S\n"
+                         "S.run_suite=lambda rel,kind,limit_s:print('limit',limit_s) or 0\n"
+                         "f=getattr(S.test_suite,'__wrapped__',S.test_suite)\nf('a','script',1.0);f('a','script',100.0)"
+                         % os.path.join(ws, "tests")], capture_output=True, text=True, timeout=60,
+                        env=dict(os.environ, MUTANT_UNDER_TEST=name))
+    _lim[name or "clean"] = pr.stdout.split()[1::2] or pr.stderr[-300:]
+chk("TC-MUT-0031", "a suite's time limit is 180 s or 10 x its own time with a mutant, and three times that in the clean and "
+    "stats passes, where only a busy Mac can make it late",
+    _lim == {"clean": ["540.0", "3000.0"], "stats": ["540.0", "3000.0"], "app.pkg.mod.x_f__mutmut_1": ["180.0", "1000.0"]}, _lim)
 shutil.rmtree(os.path.dirname(_lg), ignore_errors=True)
 shutil.rmtree(_sw, ignore_errors=True)
 

@@ -17,6 +17,7 @@
 # and is killed after max(180 s, 10 × its clean run time) [WEEKLY_JOBS_PRIORITY_20261206: was 60 s] — a mutant that makes
 # an exit loop spin (sleeps, never returns) fails its suite in a minute or two,
 # not after mutmut's own whole-test-set timeout.
+# With no mutant active there is no such loop, only a busy Mac: three times that. [KILL_GAP_TESTS_20261227]
 import importlib.abc
 import importlib.util
 import json
@@ -178,12 +179,18 @@ def _no_mutant_active() -> bool:
     return name in ("", "stats")
 
 
+# ── KILL_GAP_TESTS_20261227 ── (DEF-332) on 27 Dec a busy disk made a 100 s suite run past 1,000 s in the clean pass,
+# twice, and broker_truth went unscored
+def suite_limit_s(secs) -> float:
+    return max(180.0, 10.0 * secs) * (3 if _no_mutant_active() else 1)
+
+
 @pytest.mark.parametrize("rel,kind,secs", [(s["path"], s["kind"], s.get("secs", 30.0)) for s in CFG["suites"]],
                          ids=[s["path"].replace("/", "__") for s in CFG["suites"]])
 def test_suite(rel, kind, secs):
-    rc = run_suite(rel, kind, limit_s=max(180.0, 10.0 * secs))
+    rc = run_suite(rel, kind, limit_s=suite_limit_s(secs))
     if rc != 0 and _no_mutant_active():
         print(f"[MUT_FLAKY_RETRY_20261126] {rel}: exited {rc} with no mutant active (clean / stats pass) "
               f"— running it once more", flush=True)
-        rc = run_suite(rel, kind, limit_s=max(180.0, 10.0 * secs))
+        rc = run_suite(rel, kind, limit_s=suite_limit_s(secs))
     assert rc == 0, f"{rel} exited {rc}"
