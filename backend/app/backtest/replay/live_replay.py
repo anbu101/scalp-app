@@ -529,10 +529,12 @@ def _write(c, ident: tuple, rows: list, days: set, today: date) -> int:
                float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]),
                int(r.get("volume") or 0), int(r.get("oi") or 0))
         (ups if d == today else ins).append(rec)
+    # ── REC_COMPACT_20261227 ── through the recorder's own writer: its file may be in the smaller format
+    from app.recorder.rec_db import write_candles
     if ins:
-        c.executemany(_INS, ins)
+        write_candles(c, ins, "ignore")
     if ups:
-        c.executemany(_UPS, ups)
+        write_candles(c, ups, "update")
     c.commit()
     return len(ins) + len(ups)
 

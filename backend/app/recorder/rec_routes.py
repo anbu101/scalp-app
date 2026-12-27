@@ -32,6 +32,11 @@ def status(days: int = 15):
            "health": RJ.health()}                # ── REC_SWITCH_20261226 ── is it recording, who decides, the days missed
     if not p.exists():
         return out
+    try:                                         # ── REC_COMPACT_20261227 ── usual or smaller format, and the note of the change
+        from app.recorder import rec_compact as RC
+        out["storage"] = RC.status(p)
+    except Exception:
+        out["storage"] = None
     wal = p.with_name(p.name + "-wal")
     out["size_mb"] = round((p.stat().st_size + (wal.stat().st_size if wal.exists() else 0)) / 1e6, 1)
     conn = RD.connect(p)

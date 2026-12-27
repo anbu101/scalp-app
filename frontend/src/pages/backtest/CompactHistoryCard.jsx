@@ -3,6 +3,7 @@
    One row per history file with its size now, its size after, and a button.
    The backend copies, checks every candle value for value, and only then removes
    the old copy; a stop before that leaves the file exactly as it was.
+   ── REC_COMPACT_20261227 ── (TD-378) the recorder's own file is a row too: six steps, a copy kept first.
    Card / ProgressBar / btn / apiCall come from Backtest.jsx. */
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { colors, spacing, typography } from "../../tokens";
@@ -91,12 +92,12 @@ export default function CompactHistoryCard({ Card, ProgressBar, btn, apiCall, bu
                 </span>
               )}
               {mine && (
-                <button style={btn("danger")} onClick={cancel} disabled={cancelling || st?.progress?.phase === "swap" || st?.progress?.phase === "shrink"} data-testid="compact-cancel">{cancelling ? "Stopping…" : "Stop"}</button>
+                <button style={btn("danger")} onClick={cancel} disabled={cancelling || ["swap", "shrink", "days"].includes(st?.progress?.phase)} data-testid="compact-cancel">{cancelling ? "Stopping…" : "Stop"}</button>
               )}
             </div>
           );
         })}
-        {running && <ProgressBar pct={st?.pct} label={`${cmpFileName(st.file)} · ${cmpProgressLabel(st?.progress)}`} />}
+        {running && <ProgressBar pct={st?.pct} label={`${cmpFileName(st.file)} · ${cmpProgressLabel(st?.progress, st.file)}`} />}
         {!running && st?.result && !error && (
           <div style={{ marginTop: spacing.md, fontSize: 12, color: colors.profit }} data-testid="compact-done">{cmpFileName(st.file)}: {cmpDoneText(st.result)}</div>
         )}

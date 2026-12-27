@@ -23,6 +23,15 @@
 #                     timestamped (deduplicated by hash).
 #   meta            — schema version, cutover, one-time migration records.
 #
+# ── REC_COMPACT_20261227 ── (TD-378) TWO FORMATS, ONE NAME
+#   The candles are kept in the usual format (the table above, about 210 bytes a
+#   candle with its four indexes) or in the smaller one of "Make history smaller"
+#   (backtest/util/compact_store.py: a VIEW named backtest_candles_1m with the same
+#   columns over bt_groups / bt_contracts / bt_c1m, about 70 bytes a candle). A new
+#   recorder file starts in the smaller format; an older one is changed once, by
+#   recorder/rec_compact.py, after a copy of it was kept. Readers need no change.
+#   Writers go through write_candles(): SQLite cannot UPSERT a view.
+#
 # READING BOTH
 #   open_union_ro(main) → a read-only connection on backtest.db with the
 #   recorder ATTACHed and a TEMP VIEW named backtest_candles_1m over
@@ -188,12 +197,27 @@ def db_path_for(main_path) -> Path:
 # ─────────────────────────────────────────────────────────────────────
 _SCHEMA_DONE: set = set()      # ── PARITY_CAPTURE_20261029 ── schema written once per file per process:
                                # a write on every connect contends with the pass's own writes
+import threading as _threading
+_HEAL_LOCK = _threading.RLock()
+
+
+# ── REC_COMPACT_20261227 ── the format of a file that has no candles yet. "usual" only for the suites that
+# need an older file (test_rec_usual_format.py runs the recorder suites that way: SCALP_REC_NEW_FORMAT=usual).
+import os as _os
+NEW_FILE_FORMAT = "usual" if _os.environ.get("SCALP_REC_NEW_FORMAT", "").strip().lower() == "usual" else "compact"
 
 
 def ensure_schema(conn: sqlite3.Connection, key: Optional[str] = None) -> None:
     if key and key in _SCHEMA_DONE:
         return
-    conn.executescript(_SCHEMA)
+    # ── REC_COMPACT_20261227 ── a file with no candles yet starts in the smaller format;
+    # on a file in that format the three indexes on the candle table are left out
+    # (SQLite refuses an index on a view, and the smaller format has its own).
+    from app.backtest.util import compact_store as _cs
+    with _HEAL_LOCK:
+        if NEW_FILE_FORMAT == "compact" and _cs.kind(conn) is None:
+            _cs.create_compact(conn)
+        _cs.ensure_schema(conn, _SCHEMA)
     now = int(datetime.now(timezone.utc).timestamp())
     conn.execute("INSERT OR IGNORE INTO meta (key, value, updated_at) VALUES ('schema_version', ?, ?)",
                  (str(SCHEMA_VERSION), now))
@@ -202,10 +226,6 @@ def ensure_schema(conn: sqlite3.Connection, key: Optional[str] = None) -> None:
     conn.commit()
     if key:
         _SCHEMA_DONE.add(key)
-
-
-import threading as _threading
-_HEAL_LOCK = _threading.Lock()
 
 
 def _heal(p: Path) -> None:
@@ -343,6 +363,37 @@ def corpus_minutes(conn: sqlite3.Connection, sym: str, lo: int, hi: int) -> set:
         "SELECT ts FROM bt.backtest_candles_1m WHERE tradingsymbol=? AND ts>=? AND ts<?", (sym, lo, hi))}
 
 
+# ── REC_COMPACT_20261227 ── every writer of recorder candles comes through here
+_INS_SQL = (f"INSERT INTO main.backtest_candles_1m ({COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+WRITE_SQL = {
+    "update": _INS_SQL + (" ON CONFLICT(instrument_token, ts) DO UPDATE SET open=excluded.open, high=excluded.high, "
+                          "low=excluded.low, close=excluded.close, volume=excluded.volume, oi=excluded.oi"),
+    "ignore": _INS_SQL.replace("INSERT INTO", "INSERT OR IGNORE INTO"),
+}
+
+
+def write_candles(conn: sqlite3.Connection, rows, on_conflict: str = "update") -> int:
+    """Write candle rows (the 13 columns of COLS, in that order) into the recorder
+    (`main` of connect() / open_fill()), whichever format the file is in. A candle that
+    is already there (same instrument_token and minute) gets the new prices, volume and
+    open interest ('update': Kite is the source of truth) or is left as it is ('ignore').
+    Does not commit. Returns the rows handed in."""
+    from app.backtest.util import compact_store as _cs
+    rows = rows if isinstance(rows, list) else list(rows)
+    return _cs.upsert(conn, WRITE_SQL[on_conflict], rows, on_conflict=on_conflict)
+
+
+def delete_candles(conn: sqlite3.Connection, where: str, args=()) -> int:
+    """DELETE FROM the recorder's candles WHERE …; returns how many went (a DELETE through
+    the smaller format's view reports 0, so they are counted first there)."""
+    from app.backtest.util import compact_store as _cs
+    if not _cs.is_compact(conn):
+        return conn.execute(f"DELETE FROM main.backtest_candles_1m WHERE {where}", args).rowcount
+    n = conn.execute(f"SELECT COUNT(*) FROM main.backtest_candles_1m WHERE {where}", args).fetchone()[0]
+    conn.execute(f"DELETE FROM main.backtest_candles_1m WHERE {where}", args)
+    return int(n)
+
+
 def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
     conn.execute("INSERT INTO meta (key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET "
                  "value=excluded.value, updated_at=excluded.updated_at",
@@ -385,6 +436,8 @@ def move_post_cutover_options(main_path, rec_path=None) -> dict:
         n_src = conn.execute(f"SELECT COUNT(*) FROM bt.backtest_candles_1m WHERE {_MOVE_WHERE}", args).fetchone()[0]
         if n_src == 0:
             return {"ok": True, "moved": 0, "already": get_meta(conn, "moved_post_cutover_options")}
+        # ── REC_COMPACT_20261227 ── INSERT OR IGNORE … SELECT goes through the smaller format's
+        # view as well (its INSTEAD OF trigger takes the statement's OR IGNORE)
         conn.execute(f"INSERT OR IGNORE INTO main.backtest_candles_1m ({COLS}) "
                      f"SELECT {COLS} FROM bt.backtest_candles_1m WHERE {_MOVE_WHERE}", args)
         conn.commit()

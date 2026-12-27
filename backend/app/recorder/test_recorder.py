@@ -113,14 +113,20 @@ other = Path(TMP) / "x" / "backtest.db"
 check("any other corpus path pairs with a recorder BESIDE it (suites never touch the real one)",
       RD.db_path_for(other) == Path(TMP) / "x" / "recorder" / "NIFTY.db")
 c = RD.connect()
-tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+# ── REC_COMPACT_20261227 ── a new file is in the smaller format (candles = a view over three tables) unless
+# SCALP_REC_NEW_FORMAT=usual asks for the older one; both hold the same columns under the same name
+USUAL = RD.NEW_FILE_FORMAT == "usual"
+tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
 check("schema: candles + band + day_status + pull_log + session_config + meta",
       tables >= {"backtest_candles_1m", "band", "day_status", "pull_log", "session_config", "meta"}, tables)
 cols = [r[1] for r in c.execute("PRAGMA table_info(backtest_candles_1m)")]
-check("candle table has exactly the corpus columns, in order", ", ".join(cols) == RD.COLS, cols)
+check("candle table has exactly the corpus columns, in order", ", ".join(cols[:13]) == RD.COLS
+      and cols[13:] == ([] if USUAL else ["rowid"]), cols)
 check("meta: schema version + cutover", RD.get_meta(c, "cutover") == "2026-09-01" and RD.get_meta(c, "schema_version") == "1")
-idx = {r[1] for r in c.execute("PRAGMA index_list(backtest_candles_1m)")}
-check("corpus indexes present", {"idx_bt1m_sym_ts", "idx_bt1m_under_exp_ts", "idx_bt1m_under_type_ts"} <= idx, idx)
+idx = {r[1] for r in c.execute("PRAGMA index_list(backtest_candles_1m)")} if USUAL else \
+    {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+check("corpus indexes present", ({"idx_bt1m_sym_ts", "idx_bt1m_under_exp_ts", "idx_bt1m_under_type_ts"} if USUAL else
+                                 {"sqlite_autoindex_bt_c1m_1", "idx_btc1m_grp_ts", "idx_btc_sym"}) <= idx, idx)
 c.close()
 
 print("── 2. band rules")

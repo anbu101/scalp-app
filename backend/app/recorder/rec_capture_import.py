@@ -349,8 +349,7 @@ def import_day(conn, d: date, *, dry_run: bool = False, now: Optional[int] = Non
         conn.commit()
     conn.execute("BEGIN IMMEDIATE")
     try:
-        conn.executemany(f"INSERT OR IGNORE INTO main.backtest_candles_1m ({RD.COLS}) "
-                         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        RD.write_candles(conn, rows, "ignore")             # ── REC_COMPACT_20261227 ── either format
         conn.executemany("INSERT OR REPLACE INTO capture_import (day, tradingsymbol, instrument_token, rows, first_ts, "
                          "last_ts, source, imported_at) VALUES (?,?,?,?,?,?,?,?)", log)
         quality, gnotes, nums = grade(conn, d)
@@ -435,8 +434,8 @@ def remove(rec_path=None) -> dict:
             n = 0
             for day, sym, tok, first, last in conn.execute(
                     "SELECT day, tradingsymbol, instrument_token, first_ts, last_ts FROM capture_import").fetchall():
-                n += conn.execute("DELETE FROM main.backtest_candles_1m WHERE instrument_token=? AND tradingsymbol=? "
-                                  "AND ts BETWEEN ? AND ?", (tok, sym, first, last)).rowcount
+                n += RD.delete_candles(conn, "instrument_token=? AND tradingsymbol=? AND ts BETWEEN ? AND ?",   # ── REC_COMPACT_20261227 ──
+                                       (tok, sym, first, last))
             days = conn.execute("SELECT day, prev_status FROM capture_import_days").fetchall()
             for day, prev in days:
                 if prev:

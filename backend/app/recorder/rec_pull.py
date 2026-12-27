@@ -256,9 +256,7 @@ def _epoch(r) -> Optional[int]:
         return None
 
 
-_UPS = (f"INSERT INTO main.backtest_candles_1m ({RD.COLS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
-        "ON CONFLICT(instrument_token, ts) DO UPDATE SET open=excluded.open, high=excluded.high, "
-        "low=excluded.low, close=excluded.close, volume=excluded.volume, oi=excluded.oi")
+_UPS = RD.WRITE_SQL["update"]         # ── REC_COMPACT_20261227 ── written through RD.write_candles (either format)
 
 
 def write_rows(conn, inst: dict, rows: list, d: date, upto_ts: int) -> int:
@@ -277,7 +275,7 @@ def write_rows(conn, inst: dict, rows: list, d: date, upto_ts: int) -> int:
         except Exception:
             continue
     if recs:
-        conn.executemany(_UPS, recs)
+        RD.write_candles(conn, recs)                       # ── REC_COMPACT_20261227 ──
         conn.commit()
     return len(recs)
 
@@ -461,7 +459,7 @@ def pull_special_spot(conn, kite, d: date, *, now: Optional[int] = None) -> dict
         except Exception:
             continue
     if recs:
-        conn.executemany(_UPS, recs)
+        RD.write_candles(conn, recs)                       # ── REC_COMPACT_20261227 ──
     tss = [x[1] for x in recs]
     conn.execute("INSERT OR REPLACE INTO special_sessions (day, probed_at, minutes, first_ts, last_ts) "
                  "VALUES (?,?,?,?,?)", (d.isoformat(), now, len(recs), min(tss) if tss else None,

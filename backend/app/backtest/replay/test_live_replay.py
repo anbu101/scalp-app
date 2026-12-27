@@ -300,7 +300,8 @@ check("…but it does hold the 10 Feb afternoon the corpus lacked",
       _rc.execute("SELECT COUNT(*) FROM backtest_candles_1m WHERE instrument_type='SPOT' AND ts>=? AND ts<?",
                   (ts_of(D10, 12, 0), ts_of(D10, 23, 0))).fetchone()[0] > 100)
 check("the recorder carries its own schema (band / day_status / session_config / meta)",
-      {r[0] for r in _rc.execute("SELECT name FROM sqlite_master WHERE type='table'")} >=
+      # ── REC_COMPACT_20261227 ── a new recorder file is in the smaller format: its candles are a view of that name
+      {r[0] for r in _rc.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")} >=
       {"backtest_candles_1m", "band", "day_status", "pull_log", "session_config", "meta"})
 _rc.close()
 

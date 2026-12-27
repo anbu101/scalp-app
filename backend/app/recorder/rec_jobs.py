@@ -18,6 +18,8 @@
 #   outside 09:00–15:45  catch-up: up to 3 past sessions (last 14 days, never
 #            before the 2026-09-01 cutover) that have no final pull yet
 #   after the final pull  one consistent backup copy of NIFTY.db per day
+#   when no recording is due  (REC_COMPACT_20261227) a file in the usual format is changed,
+#            once, to the smaller one (rec_compact.py)
 #
 # Admin licence only (fail-closed while the licence loads). Never raises.
 
@@ -435,6 +437,12 @@ def run_pass(now: Optional[int] = None, *, kite_factory=None, force_day: Optiona
 
 
 def _spawn(target, *args, **kw) -> bool:
+    try:                                         # ── REC_COMPACT_20261227 ── the file is being changed to the smaller
+        from app.recorder import rec_compact as RC   # format (the card's button): no pass beside it, the next minute will do
+        if RC.STATE["running"]:
+            return False
+    except Exception:
+        pass
     with STATE.lock:
         if STATE.worker is not None and STATE.worker.is_alive():
             return False
@@ -714,5 +722,9 @@ def watch_missed(now: Optional[int] = None, *, notify=None) -> dict:
 
 
 def _driver_pass() -> None:
+    # ── REC_COMPACT_20261227 ── (TD-378) the last step runs on this same worker, so never beside a pass: an
+    # older file is changed to the smaller format once, when no recording is due (rec_compact.py). Needs no Kite.
     run_pass()
     watch_missed()
+    from app.recorder import rec_compact as RC
+    RC.auto()

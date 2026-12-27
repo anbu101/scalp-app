@@ -1457,7 +1457,7 @@ def sensex_backfill_cancel():
 # The copy and the check run beside the old table; the old table goes only when every candle
 # was found identical. A stop or a failure before that leaves the file exactly as it was.
 class CompactRequest(BaseModel):
-    file: str            # "backtest.db" or "corpus/<NAME>.db"
+    file: str            # "backtest.db", "corpus/<NAME>.db" or (REC_COMPACT_20261227) "recorder/NIFTY.db"
     reclaim: bool = False    # True: only give already-freed room back to the disk
 
 
@@ -1471,7 +1471,25 @@ def _compact_files() -> list:
     out = [("backtest.db", base / "backtest.db")]
     if (base / "corpus").exists():
         out += [(f"corpus/{p.name}", p) for p in sorted((base / "corpus").glob("*.db"))]
+    out.append((_REC_FILE, base / "recorder" / "NIFTY.db"))   # ── REC_COMPACT_20261227 ── (TD-378) the recorder's file
     return [(n, p) for n, p in out if p.exists()]
+
+
+_REC_FILE = "recorder/NIFTY.db"
+
+
+def _rec_compact_row(r: dict, p) -> dict:
+    """── REC_COMPACT_20261227 ── what the recorder's row adds: the room for the copy that is kept
+    first, why the button must wait (the market is open), and one sentence about the change."""
+    from app.recorder import rec_compact as _RC
+    out = {}
+    if r.get("format") == "usual":
+        need = _RC.room_needed_gb(p, r, _RC.backup_folder())
+        out.update(need_gb=need, need_shrink_gb=need, wait=_RC.blocker())
+        if _RC.STATE["running"] and not _COMPACT["running"]:
+            out["wait"] = "The recorder is making this file smaller by itself right now."
+    out["note"] = _RC.note(r.get("format"), p)
+    return out
 
 
 def _compact_blocker() -> Optional[str]:
@@ -1483,7 +1501,37 @@ def _compact_blocker() -> Optional[str]:
                      ("the Sensex backfill", _SENSEX_BF)):   # ── SENSEX_BACKFILL_20261227 ──
         if st.get("running"):
             return name
+    try:                                   # ── REC_COMPACT_20261227 ── the recorder changing its own file by itself
+        from app.recorder import rec_compact as _RC
+        if _RC.STATE["running"] and not _COMPACT["running"]:
+            return "the change of the recorder's file"
+    except Exception:
+        pass
     return None
+
+
+def _rec_other_work() -> Optional[str]:
+    """── REC_COMPACT_20261227 ── what the recorder's own change waits for: a backtest (also one from
+    the queue), a backfill, or another history file being made smaller."""
+    if _COMPACT["running"]:
+        return "a history file being made smaller"
+    busy = _compact_blocker()              # a backtest or any backfill (the recorder's own change is not running here)
+    if busy:
+        return busy
+    try:
+        from app.backtest import queue_worker as _qw
+        if _qw.STATE.active:
+            return "a queued backtest"
+    except Exception:
+        pass
+    return None
+
+
+try:
+    from app.recorder import rec_compact as _rec_compact_mod
+    _rec_compact_mod.OTHER_WORK = _rec_other_work
+except Exception:                          # a build without the recorder
+    pass
 
 
 @router.get("/compact/status")
@@ -1501,12 +1549,22 @@ def compact_status():
                           "need_gb": r.get("need_copy_gb"), "need_shrink_gb": r.get("need_free_gb"),
                           "free_gb": r.get("free_gb"), "reclaim_gb": r.get("reclaim_gb"),
                           "reclaim_need_gb": r.get("shrink_need_gb"), "error": r.get("error")})
+            if name == _REC_FILE and not r.get("error"):          # ── REC_COMPACT_20261227 ──
+                try:
+                    files[-1].update(_rec_compact_row(r, p))
+                except Exception:
+                    pass
     with _JOBS.lock:
         j = dict(_COMPACT)
     prog = j["progress"] or {}
     planned = prog.get("planned") or 0
-    step = {"copy": 0.0, "check": 0.45, "swap": 0.8, "shrink": 0.8}.get(prog.get("phase"), 0.0)
-    part = {"copy": 0.45, "check": 0.35}.get(prog.get("phase"), 0.0)
+    # ── REC_COMPACT_20261227 ── the recorder's file has two steps more: "backup" (the copy kept first and
+    # its day sums) and "days" (every day compared with that copy)
+    rec = j.get("file") == _REC_FILE
+    step = ({"backup": 0.0, "copy": 0.15, "check": 0.5, "swap": 0.75, "shrink": 0.75, "days": 0.9} if rec else
+            {"copy": 0.0, "check": 0.45, "swap": 0.8, "shrink": 0.8}).get(prog.get("phase"), 0.0)
+    part = ({"backup": 0.15, "copy": 0.35, "check": 0.25, "days": 0.1} if rec else
+            {"copy": 0.45, "check": 0.35}).get(prog.get("phase"), 0.0)
     pct = round(100 * (step + part * (prog.get("done", 0) / planned if planned else 0)), 1) if j["running"] else None
     return {"files": files, "running": j["running"], "file": j["file"], "progress": j["progress"], "pct": pct,
             "result": j["result"], "error": j["error"], "blocked_by": _compact_blocker()}
@@ -1530,6 +1588,19 @@ def compact_start(req: CompactRequest):
     elif rep["free_gb"] < rep["need_copy_gb"]:
         raise HTTPException(status_code=400, detail=(
             f"Not enough room: {rep['free_gb']} GB is free and this needs about {rep['need_copy_gb']} GB while it runs."))
+    if req.file == _REC_FILE:                                     # ── REC_COMPACT_20261227 ──
+        from app.recorder import rec_compact as _RC
+        if _RC.STATE["running"]:
+            raise HTTPException(status_code=409, detail="The recorder's file is already being made smaller")
+        wait = _RC.blocker()
+        if wait:
+            raise HTTPException(status_code=409, detail=wait)
+        if not req.reclaim:
+            need = _RC.room_needed_gb(path, rep, _RC.backup_folder())
+            if rep["free_gb"] < need:
+                raise HTTPException(status_code=400, detail=(
+                    f"Not enough room: {rep['free_gb']} GB is free and this needs about {need} GB while it runs "
+                    "(a copy of the file as it is now is kept first)."))
     with _JOBS.lock:
         if _COMPACT["running"]:
             raise HTTPException(status_code=409, detail="A history file is already being made smaller")
@@ -1544,8 +1615,12 @@ def compact_start(req: CompactRequest):
             with _JOBS.lock:
                 _COMPACT["progress"] = p
         try:
-            res = (_cs.shrink(str(path)) if req.reclaim else
-                   _cs.convert(str(path), progress_cb=_prog, cancel_cb=lambda: _COMPACT["cancel"]))
+            if req.file == _REC_FILE and not req.reclaim:        # ── REC_COMPACT_20261227 ── copy kept first, days checked after
+                from app.recorder import rec_compact as _RC
+                res = _RC.make_smaller(path, progress_cb=_prog, cancel_cb=lambda: _COMPACT["cancel"])
+            else:
+                res = (_cs.shrink(str(path)) if req.reclaim else
+                       _cs.convert(str(path), progress_cb=_prog, cancel_cb=lambda: _COMPACT["cancel"]))
             with _JOBS.lock:
                 if res.get("cancelled"):
                     _COMPACT["error"] = "cancelled"
