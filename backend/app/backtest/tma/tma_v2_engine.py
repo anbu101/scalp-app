@@ -536,3 +536,67 @@ def kicker_exit(candles: List[Tuple[int, float]], sell_ts: int) -> Optional[Tupl
         return int(sell_ts), float(before[-1][1])
     return int(candles[0][0]), float(candles[0][1])
 # ── TMA2_WEEKEND_KICKER_20261214 END ──
+
+
+# ── TMA2_EXPIRY_GAP_20261227 BEGIN ── expiry-day gap rule G (TD-388, the Dec 2026 stop study,
+# round 3). On the contract's expiry day, when NIFTY's 09:15 open is more than gap_pct % away from
+# the previous session's close, up or down, no NEW entry that day; a position already open is
+# untouched. Why: on expiry day a trade has hours, not days, to get ahead of its stop, and the
+# first trend after a gapped open often turns within the day (Timberwolf Bible, section 16).
+# Pure helpers shared by the backtest runner and the live manager / signal engine (parity).
+EG_DEFAULT_PCT = 0.25
+EG_MAX_DAYS = 5          # previous session further back than this: a day is missing → unknown
+
+
+def parse_expiry_gap(cfg: Optional[Dict], mode: str = "SELL") -> float:
+    """cfg["expiry_gap"] = {enabled, gap_pct} → the limit in %. 0.0 = off: absent, disabled,
+    BUY mode (studied on the short spread only), or a value that cannot be used (not 0 < v < 100)."""
+    eg = (cfg or {}).get("expiry_gap")
+    if str(mode).upper() != "SELL" or not isinstance(eg, dict) or not eg.get("enabled"):
+        return 0.0
+    try:
+        v = float(eg.get("gap_pct", EG_DEFAULT_PCT))
+    except (TypeError, ValueError):
+        return 0.0
+    return v if 0 < v < 100 else 0.0
+
+
+def prev_close_of(sessions, today_start: Optional[int] = None) -> Optional[float]:
+    """The previous session's close: the close of its last 1m candle stamped 09:15–15:29. Rows
+    outside the session (the stored history has some, live Kite minute data has none) are left
+    out. sessions = [(spot_1m, day_start), ...] oldest first: the runner's warmup_sessions, the
+    live engine's warm-up. A session with no candle in 09:15–15:29 (a muhurat evening) is passed
+    over. None when that session's last candle is before 15:25 (a partial day) or the session is
+    more than EG_MAX_DAYS before today_start (a missing day): the rule then does not apply."""
+    for sp, ds in reversed(list(sessions or [])):
+        ds = int(ds)
+        if today_start is not None and int(today_start) - ds > EG_MAX_DAYS * 86400:
+            return None
+        lo, hi = ds + 555 * 60, ds + 929 * 60
+        last = None
+        for c in sp or []:
+            t = int(c["ts"])
+            if lo <= t <= hi and (last is None or t >= int(last["ts"])):
+                last = c
+        if last is None:
+            continue
+        return float(last["close"]) if int(last["ts"]) >= ds + 925 * 60 else None
+    return None
+
+
+def expiry_gap_pct_of(day_open, prev_close) -> Optional[float]:
+    """(09:15 open − previous close) / previous close × 100, rounded to 4 places (so exactly
+    0.25 % is 0.25). None when either price is missing."""
+    try:
+        o, p = float(day_open), float(prev_close)
+    except (TypeError, ValueError):
+        return None
+    if not (o > 0 and p > 0):
+        return None
+    return round((o - p) / p * 100.0, 4)
+
+
+def expiry_gap_blocks(gap_pct: Optional[float], limit: float) -> bool:
+    """G: the rule is on, the gap is known and it is MORE than limit %, up or down."""
+    return limit > 0 and gap_pct is not None and abs(gap_pct) > limit
+# ── TMA2_EXPIRY_GAP_20261227 END ──

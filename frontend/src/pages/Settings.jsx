@@ -153,6 +153,7 @@ const DEFAULT_TMA2_CONFIG = {
   max_extension_pct: 0.8,
   trend_rules: { enabled: true, weak_open_pct: 0.15, xover_hold_pct: 20, expiry_strike_step: 1 },   // ── TMA2_TREND_RULES_20261211 ──
   weekend_kicker: { enabled: true, premium_max: 120 },   // ── TMA2_WEEKEND_KICKER_20261214 ── (TD-216)
+  expiry_gap: { enabled: false, gap_pct: 0.25 },   // ── TMA2_EXPIRY_GAP_20261227 ── (TD-388) OFF by default
   quantity: { lot_size: 65 },
   s1: {
     main:  { premium_max: 200, lots: 10, sl_pct: 12, tp_pct: 5, sl_unit: "PCT", tp_unit: "ABS" },
@@ -168,6 +169,14 @@ function tma2KickerError(c) {
   if (!k.enabled) return "";
   const p = Number(k.premium_max);
   if (!(p >= 1 && p <= 1000)) return "Prem ≤ ₹ must be 1–1000";
+  return "";
+}
+// ── TMA2_EXPIRY_GAP_20261227 ── expiry-day gap rule (TD-388)
+function tma2GapError(c) {
+  const g = c?.expiry_gap || {};
+  if (!g.enabled) return "";
+  const v = Number(g.gap_pct);
+  if (!(v > 0 && v <= 3)) return "Gap % must be above 0 and at most 3";
   return "";
 }
 function tma2TrendRulesError(c) {
@@ -1015,6 +1024,7 @@ function AdminSettings() {
         quantity: { ...DEFAULT_TMA2_CONFIG.quantity, ...(d?.quantity || {}) },
         trend_rules: { ...DEFAULT_TMA2_CONFIG.trend_rules, ...(d?.trend_rules || {}) },   // ── TMA2_TREND_RULES_20261211 ──
         weekend_kicker: { ...DEFAULT_TMA2_CONFIG.weekend_kicker, ...(d?.weekend_kicker || {}) },   // ── TMA2_WEEKEND_KICKER_20261214 ──
+        expiry_gap: { ...DEFAULT_TMA2_CONFIG.expiry_gap, ...(d?.expiry_gap || {}) },   // ── TMA2_EXPIRY_GAP_20261227 ──
         s1: {
           ...DEFAULT_TMA2_CONFIG.s1, ...(d?.s1 || {}),
           main:  { ...DEFAULT_TMA2_CONFIG.s1.main,  ...(d?.s1?.main  || {}) },
@@ -1029,7 +1039,7 @@ function AdminSettings() {
     setTma2Config(u);
   }
   async function saveTMA2() {
-    if (tma2TrendRulesError(tma2Config) || tma2KickerError(tma2Config)) { setTma2Status("error"); setTimeout(() => setTma2Status(""), 3000); return; }   // ── TMA2_TREND_RULES_20261211 ──
+    if (tma2TrendRulesError(tma2Config) || tma2KickerError(tma2Config) || tma2GapError(tma2Config)) { setTma2Status("error"); setTimeout(() => setTma2Status(""), 3000); return; }   // ── TMA2_TREND_RULES_20261211 ──
     setTma2Saving(true);
     try {
       await saveStrategyConfig("TMA_V2", tma2Config);
@@ -2584,6 +2594,25 @@ function AdminSettings() {
                 </Field>
               </Group>
 
+              {/* ── TMA2_EXPIRY_GAP_20261227 ── expiry-day gap rule (TD-388). Why and the study's figures: Timberwolf Bible, section 16. */}
+              <Group title="Expiry-day gap">
+                <Field label="Expiry-day gap" helper="On expiry day only: no new trade when NIFTY opens more than this % away from the last close, up or down. A trade already open is kept." error={tma2GapError(tma2Config) ? `${tma2GapError(tma2Config)}. Not saved.` : ""}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <Select value={tma2Config.expiry_gap?.enabled ? "ON" : "OFF"}
+                      onChange={(e) => updateTMA2(["expiry_gap", "enabled"], e.target.value === "ON")}
+                      style={{ maxWidth: 90 }}>
+                      <option value="OFF">Off</option>
+                      <option value="ON">On</option>
+                    </Select>
+                    <span style={{ fontSize: 13, color: colors.text.secondary }}>Gap %</span>
+                    <Input type="number" min="0" max="3" step="0.05" value={tma2Config.expiry_gap?.gap_pct ?? 0.25}
+                      disabled={!tma2Config.expiry_gap?.enabled}
+                      onChange={(e) => updateTMA2(["expiry_gap", "gap_pct"], Math.max(0, Number(e.target.value)))}
+                      style={{ maxWidth: 70 }} />
+                  </div>
+                </Field>
+              </Group>
+
               <Group title="Sizes and orders">
                 <Field label="Lot Size" helper="Units in one lot, set by NSE. Change it only when NSE does.">
                   <Input type="number" min="1" value={tma2Config.quantity.lot_size}
@@ -3432,7 +3461,7 @@ function AdminSettings() {
     saver.clear();
   }
   // why a form refuses to save itself (the same checks as in its save function)
-  const formError = (sid) => (sid === "BB_V1" ? splitErr : sid === "TMA_V2" ? tma2TrendRulesError(tma2Config) || tma2KickerError(tma2Config)
+  const formError = (sid) => (sid === "BB_V1" ? splitErr : sid === "TMA_V2" ? tma2TrendRulesError(tma2Config) || tma2KickerError(tma2Config) || tma2GapError(tma2Config)
     : sid === "VET_V1" ? vetFlipGuardError(vetConfig) || vetOffsetDteError(vetConfig) : null);
   /** One strategy: the form's own checks, the LIVE question, a picked account, then the form's own save. Answers null when it was saved,
       else the reason. Up to the yes nothing is sent, and after it the account goes first: nothing goes LIVE on the account it was to leave. */

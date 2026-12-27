@@ -127,6 +127,13 @@ except ImportError:
     from tma_v2_engine import (WK_COND, WK_REASON, is_friday,  # type: ignore
                                parse_weekend_kicker)
 
+try:   # ── TMA2_EXPIRY_GAP_20261227 ── the backtest's rule G (parity)
+    from app.backtest.tma.tma_v2_engine import (expiry_gap_blocks, expiry_gap_pct_of,
+                                                parse_expiry_gap)
+except ImportError:
+    from tma_v2_engine import (expiry_gap_blocks, expiry_gap_pct_of,  # type: ignore
+                               parse_expiry_gap)
+
 # ── TMA_TG_NOTIFY ── best-effort trade notifications (never break trading)
 try:
     from app.api.telegram_api import (notify_critical, notify_manual_exit,
@@ -352,6 +359,7 @@ class TMA2TradeManager:
             "buy_lots": int(buy.get("lots", 0) or 0),     # ── FAIL_CLOSED_LOTS ──
             "max_tpd": int(s1.get("max_trades_per_day", 0) or 0),
             "tr": _trend_rules(cfg),   # ── TMA2_TREND_RULES_20261211 ──
+            "gap": parse_expiry_gap(cfg, "SELL"),   # ── TMA2_EXPIRY_GAP_20261227 ── live is SELL-spread only
         }
         self.exit_min = hm_to_min(cfg.get("exit_time", "15:25"), self.exit_min)
         return snap
@@ -372,6 +380,17 @@ class TMA2TradeManager:
         return datetime.utcfromtimestamp(ist_day_start(ts)
                                          + 5 * 3600 + 30 * 60 + 60
                                          ).strftime("%Y-%m-%d")
+
+    # ── TMA2_EXPIRY_GAP_20261227 ── today is the traded contract's expiry day. The chain
+    # holds one expiry (expected_expiry_for_day: the backtest's want_expiry), as rule E reads it.
+    def _expiry_today(self, chain, ts: int) -> bool:
+        try:
+            for side in ("CE", "PE"):
+                for s in chain.symbols(side) or []:
+                    return str((chain.meta(s) or {}).get("expiry") or "") == self._today_iso(ts)
+        except Exception:
+            return False
+        return False
 
     # ── ENTRY — signal → pending (two-phase) ─────────────────────────
     def on_signal(self, sig: dict, chain) -> None:
@@ -397,6 +416,21 @@ class TMA2TradeManager:
             self.diag["skipped_config"] += 1
             self._sig_log(ts, sig, "skipped_mode_off (no new entries)")
             return
+        # ── TMA2_EXPIRY_GAP_20261227 ── G (before W and busy, as the backtest): on expiry
+        # day, a 09:15 open more than the limit away from the previous close → no new entry.
+        # Open positions are never touched here. Unknown open / close → taken, as W.
+        _gl = float(snap.get("gap") or 0)
+        if _gl > 0 and self._expiry_today(chain, ts):
+            _gp = expiry_gap_pct_of(sig.get("day_open"), sig.get("prev_close"))
+            if _gp is None:
+                write_audit_log(f"[{self._sid}][EXPIRY_GAP] check skipped — no 09:15 open or "
+                                f"previous close for today (signal taken as usual)")
+            elif expiry_gap_blocks(_gp, _gl):
+                self.diag["skipped_expiry_gap"] = self.diag.get("skipped_expiry_gap", 0) + 1
+                self._sig_log(ts, sig, f"skipped_expiry_gap (expiry day: 09:15 open "
+                                       f"{float(sig['day_open']):.2f} is {_gp:+.2f}% from the previous "
+                                       f"close {float(sig['prev_close']):.2f}, more than {_gl:g}%)")
+                return
         # ── TMA2_TREND_RULES_20261211 ── W (before busy, as the backtest)
         _tr = snap.get("tr") or {}
         if _tr.get("weak", 0) > 0 and sig.get("side") == "CE":

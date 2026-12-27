@@ -1722,12 +1722,12 @@ ic126 = s126[s126.index('name="strategy" value="IC_V4"'):]
 _hid = re.search(r'<div class="mfield ind" data-when=\'([^\']*)\' hidden><div class="ml"><b>Exit Time</b>', ic126)
 js126 = admin.get(re.search(r'src="(/static/app\.js[^"]*)"', s126).group(1)).text
 check("TC-MONSRV-0126 one strategy on the Settings tab shows exactly the fields the app's Settings page shows, in the app's order "
-      "(Ionic: 25 of the page's 26 Field tags — the Icarus-only Exit Time is not drawn; Timberwolf: 13), nothing else — no 'Other "
+      "(Ionic: 25 of the page's 26 Field tags — the Icarus-only Exit Time is not drawn; Timberwolf: 14 since the expiry-day gap row, TMA2_EXPIRY_GAP_20261227), nothing else — no 'Other "
       "settings in the file' fold; the app's yes/no boxes (Margin Guard, Adjust on Stop, Close Hedges When Flat) sit in their "
       "groups; Mode is the app's segmented toggle; a field the app hides (legacy Exit Time while Exit Mode is NEXT_OPEN) is hidden "
       "with its rule on data-when; a field the app greys out (Delay (s) while Adjust on Stop is off) is disabled with its rule on "
       "data-dis (a disabled field is not posted, so Save leaves it as it is); app.js re-judges both rules on every change",
-      _page_labels(s126, "IC_V4") == _lab("IC_V4") and len(_lab("IC_V4")) == 25 and _page_labels(s126b, "TMA_V2") == _lab("TMA_V2") and len(_lab("TMA_V2")) == 13
+      _page_labels(s126, "IC_V4") == _lab("IC_V4") and len(_lab("IC_V4")) == 25 and _page_labels(s126b, "TMA_V2") == _lab("TMA_V2") and len(_lab("TMA_V2")) == 14
       and "Other settings in the file" not in s126 and "Other settings in the file" not in s126b
       and 'name="f.margin_guard"' in ic126 and 'name="f.adjust_on_sl"' in ic126 and 'name="f.hedge_close_when_flat"' in ic126
       and '<label class="segb PAPER"><input type="radio" name="f.trade_execution_mode" value="PAPER" checked>' in ic126

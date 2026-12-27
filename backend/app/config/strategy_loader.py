@@ -938,6 +938,11 @@ DEFAULT_STRATEGY_CONFIGS = {
         # buy_time / sell_time are the study's values (not on the Settings page).
         "weekend_kicker": {"enabled": True, "premium_max": 120,
                            "buy_time": "15:16", "sell_time": "09:20"},
+        # ── TMA2_EXPIRY_GAP_20261227 ── expiry-day gap rule G (TD-388): on the contract's
+        # expiry day, no new entry when NIFTY opens more than gap_pct % from the previous
+        # session's close, up or down; a position already open is kept. OFF by default
+        # (Anbu, 27 Dec 2026): the built rule adds only Rs 0.74 L over 2020-26 at 10 lots.
+        "expiry_gap": {"enabled": False, "gap_pct": 0.25},
 
         "quantity": {
             "lot_size": 65

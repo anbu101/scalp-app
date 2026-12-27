@@ -138,6 +138,14 @@
 #   the close of the sell_time candle of the next session (reason KICK_TIME).
 #   The spread's own rows are unchanged. Diag: weekend_kicker, kick_bought,
 #   kick_skipped_loss, kick_no_strike, kick_nofill.
+#
+# ── TMA2_EXPIRY_GAP_20261227 ── (TD-388) cfg["expiry_gap"] = {enabled, gap_pct 0.25}; SELL only;
+#   absent / off = byte-identical to before. On the contract's expiry day (want_expiry == d), when
+#   |09:15 open − previous session's close| / close > gap_pct %, no NEW entry that day; positions
+#   already open (the carry loop above the entry loop) are untouched. Previous close = the last
+#   spot candle stamped 09:15–15:29 of the newest prior session that has one (prev_close_of, as
+#   live). Open or close unknown → not blocked, counted. Diag: expiry_gap, expiry_gap_days,
+#   expiry_gap_skips, expiry_gap_unknown.
 
 from __future__ import annotations
 
@@ -166,6 +174,8 @@ try:
     from app.backtest.tma.tma_v1_engine import monitor_carried_day   # ── TMA_CARRY_OPEN_TP_20261211 ── (DEF-150)
     from app.backtest.tma.tma_v2_engine import (   # ── TMA2_WEEKEND_KICKER_20261214 ──
         WK_COND, WK_REASON, is_friday, kicker_exit, kicker_spread_in_loss, parse_weekend_kicker)
+    from app.backtest.tma.tma_v2_engine import (   # ── TMA2_EXPIRY_GAP_20261227 ──
+        parse_expiry_gap, prev_close_of, expiry_gap_pct_of, expiry_gap_blocks)
     from app.backtest.pst.pst_indicators import aggregate
     from app.backtest.ic.ic_v1_engine import select_strike
     from app.backtest.ic import ic_synth_wing as SW
@@ -182,6 +192,8 @@ except ImportError:  # standalone tests
     from tma_v1_engine import monitor_carried_day  # type: ignore   # ── TMA_CARRY_OPEN_TP_20261211 ──
     from tma_v2_engine import (  # type: ignore   # ── TMA2_WEEKEND_KICKER_20261214 ──
         WK_COND, WK_REASON, is_friday, kicker_exit, kicker_spread_in_loss, parse_weekend_kicker)
+    from tma_v2_engine import (  # type: ignore   # ── TMA2_EXPIRY_GAP_20261227 ──
+        parse_expiry_gap, prev_close_of, expiry_gap_pct_of, expiry_gap_blocks)
     from pst_indicators import aggregate  # type: ignore
     from ic_v1_engine import select_strike  # type: ignore
     import ic_synth_wing as SW  # type: ignore
@@ -382,6 +394,7 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
                 "reason": f"TMA_V2 {_wk['error']}",
                 "trades": [], "summary": _empty_summary(),
                 "config": cfg, "strategy_id": strategy_id}
+    tr_gap = parse_expiry_gap(cfg, mode)   # ── TMA2_EXPIRY_GAP_20261227 ── G (header). 0 = off
 
     tf_min = int(cfg.get("tf_minutes", TF_MIN) or TF_MIN)
     tf_s = tf_min * 60
@@ -506,6 +519,9 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
     diag["sl_streak_cooldown"] = (f"{sl_streak_k}SL/{sl_cd_days}d"
                                   if sl_streak_k > 0 else "OFF")
     diag["max_loss_per_trade"] = max_loss_rs if max_loss_rs > 0 else "OFF"
+    if tr_gap > 0:                                       # ── TMA2_EXPIRY_GAP_20261227 ── keys only when on
+        diag["expiry_gap"] = f"expiry day |gap| > {tr_gap:g}%"
+        diag["expiry_gap_days"] = diag["expiry_gap_skips"] = diag["expiry_gap_unknown"] = 0
     if _wk["on"]:                                        # ── TMA2_WEEKEND_KICKER_20261214 ── keys only when on
         diag["weekend_kicker"] = (f"Fri <= {_wk['cap']:g} buy {_wk['buy_min'] // 60:02d}:{_wk['buy_min'] % 60:02d}"
                                   f" sell {_wk['sell_min'] // 60:02d}:{_wk['sell_min'] % 60:02d}")
@@ -991,8 +1007,21 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
         # ── TMA2_TREND_RULES_20261211 ── W: from the 1m spot, not the 5m bar —
         # a 09:15 bucket with stray off-minute rows is dropped as incomplete
         _day_open = day_open_of(spot, 0, session0)
+        # ── TMA2_EXPIRY_GAP_20261227 ── G: expiry day + a 09:15 open more than tr_gap % from the
+        # previous session's close → no new entry today (carries above already ran)
+        _gap_block = False
+        if tr_gap > 0 and want_expiry == d.isoformat():
+            _gp = expiry_gap_pct_of(_day_open, prev_close_of(warmup_sessions, day_start))
+            if _gp is None:
+                diag["expiry_gap_unknown"] += 1
+            elif expiry_gap_blocks(_gp, tr_gap):
+                _gap_block = True
+                diag["expiry_gap_days"] += 1
         for sig in sorted(sig_res["signals"], key=lambda x: x["ts"]):
             slot = "S1"
+            if _gap_block:   # ── TMA2_EXPIRY_GAP_20261227 ──
+                diag["expiry_gap_skips"] += 1
+                continue
             if weak_open_blocks(sig["side"], sig["spot"], _day_open, tr_weak):
                 diag["weak_open_skips"] = diag.get("weak_open_skips", 0) + 1
                 continue
@@ -1148,6 +1177,8 @@ def _impl(*, db_path, strategy_id, underlying, date_from, date_to,
         f"extMinBlk {diag['blocked_extension_min']} "
         f"slopeBlk {diag['blocked_slope']} "
         f"warmupBlk {diag['blocked_warmup']} "
-        f"sessBlk {diag['blocked_session']}")
+        f"sessBlk {diag['blocked_session']}"
+        + (f" expGap {tr_gap:g}% days {diag['expiry_gap_days']} skip {diag['expiry_gap_skips']} "   # ── TMA2_EXPIRY_GAP_20261227 ──
+           f"unk {diag['expiry_gap_unknown']}" if tr_gap > 0 else ""))
     return {"run_id": str(uuid.uuid4()), "summary": summary,
             "trades": trades, "config": cfg, "strategy_id": strategy_id}

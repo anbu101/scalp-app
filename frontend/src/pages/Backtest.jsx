@@ -1598,6 +1598,9 @@ export default function Backtest() {
   const [tma2MtmCut, setTma2MtmCut] = useState(tma2Saved.mtmCut ?? true);   // ── NEG_MTM_EOD_CUT ── ── TMA2_CUT_DEFAULT_20261215 ── ON unless saved
   const [tma2Rules, setTma2Rules] = useState({ ...TMA2_TREND_RULES_SUGGESTED, ...(tma2Saved.rules || {}) });   // ── TMA2_DEFAULTS_TR_20261211 ── first run: Suggested   // ── TMA2_TREND_RULES_20261211 ──
   const [tma2Kick, setTma2Kick] = useState({ enabled: true, premium_max: 120, ...(tma2Saved.kick || {}) });   // ── TMA2_WEEKEND_KICKER_20261214 ── (TD-216)
+  const [tma2Gap, setTma2Gap] = useState({ enabled: false, gap_pct: 0.25, ...(tma2Saved.gap || {}) });   // ── TMA2_EXPIRY_GAP_20261227 ── (TD-388) OFF unless saved on
+  const tma2GapOk = (g) => Number(g.gap_pct) > 0 && Number(g.gap_pct) <= 3;   // the Settings rule: a % the backend would read as off is never sent as on
+  const tma2GapBad = tma2Gap.enabled && tma2Mode === "SELL" && !tma2GapOk(tma2Gap);
   const [tma2SessStart, setTma2SessStart] = useState(tma2Saved.sessStart ?? "09:15");
   const [tma2SessEnd, setTma2SessEnd] = useState(tma2Saved.sessEnd ?? "15:10");   // ── TMA2_DEFAULTS_TR_20261211 ──
   const [tma2ExitTime, setTma2ExitTime] = useState(tma2Saved.exitTime ?? "15:25");
@@ -1628,8 +1631,8 @@ export default function Backtest() {
     finally { setTma2MarginBusy(false); }
   }, [tma2Main, tma2Hedge]);
   useEffect(() => {
-    try { localStorage.setItem(TMA2_LS_KEY, JSON.stringify({ mode: tma2Mode, xover: tma2Xover, xoverRef: tma2XoverRef, refCustom: tma2RefCustom, maxExt: tma2MaxExt, minExt: tma2MinExt, slopeGate: tma2SlopeGate, streakK: tma2StreakK, cdDays: tma2CdDays, maxLoss: tma2MaxLoss, slipPts: tma2SlipPts, slipPct: tma2SlipPct, entryFill: tma2EntryFill, dteMult: tma2DteMult, tradeMode: tma2TradeMode, mtmCut: tma2MtmCut, rules: tma2Rules, kick: tma2Kick, sessStart: tma2SessStart, sessEnd: tma2SessEnd, exitTime: tma2ExitTime, main: tma2Main, hedge: tma2Hedge, maxDay: tma2MaxDay, wingMode: tma2WingMode, slUnit: tma2SlUnit, tpUnit: tma2TpUnit })); } catch { /* ignore */ }
-  }, [tma2Mode, tma2Xover, tma2XoverRef, tma2RefCustom, tma2MaxExt, tma2MinExt, tma2SlopeGate, tma2StreakK, tma2CdDays, tma2MaxLoss, tma2SlipPts, tma2SlipPct, tma2EntryFill, tma2DteMult, tma2TradeMode, tma2MtmCut, tma2Rules, tma2Kick, tma2SessStart, tma2SessEnd, tma2ExitTime, tma2Main, tma2Hedge, tma2MaxDay, tma2WingMode, tma2SlUnit, tma2TpUnit]);
+    try { localStorage.setItem(TMA2_LS_KEY, JSON.stringify({ mode: tma2Mode, xover: tma2Xover, xoverRef: tma2XoverRef, refCustom: tma2RefCustom, maxExt: tma2MaxExt, minExt: tma2MinExt, slopeGate: tma2SlopeGate, streakK: tma2StreakK, cdDays: tma2CdDays, maxLoss: tma2MaxLoss, slipPts: tma2SlipPts, slipPct: tma2SlipPct, entryFill: tma2EntryFill, dteMult: tma2DteMult, tradeMode: tma2TradeMode, mtmCut: tma2MtmCut, rules: tma2Rules, kick: tma2Kick, gap: tma2Gap, sessStart: tma2SessStart, sessEnd: tma2SessEnd, exitTime: tma2ExitTime, main: tma2Main, hedge: tma2Hedge, maxDay: tma2MaxDay, wingMode: tma2WingMode, slUnit: tma2SlUnit, tpUnit: tma2TpUnit })); } catch { /* ignore */ }
+  }, [tma2Mode, tma2Xover, tma2XoverRef, tma2RefCustom, tma2MaxExt, tma2MinExt, tma2SlopeGate, tma2StreakK, tma2CdDays, tma2MaxLoss, tma2SlipPts, tma2SlipPct, tma2EntryFill, tma2DteMult, tma2TradeMode, tma2MtmCut, tma2Rules, tma2Kick, tma2Gap, tma2SessStart, tma2SessEnd, tma2ExitTime, tma2Main, tma2Hedge, tma2MaxDay, tma2WingMode, tma2SlUnit, tma2TpUnit]);
   const setTma2Leg = useCallback((leg, key, val) => {
     (leg === "main" ? setTma2Main : setTma2Hedge)((c) => ({ ...c, [key]: val }));
   }, []);
@@ -2432,6 +2435,8 @@ export default function Backtest() {
         ...(tma2Rules.enabled && tma2Mode === "SELL" ? { trend_rules: { enabled: true, weak_open_pct: Number(tma2Rules.weak_open_pct) || 0, xover_hold_pct: Number(tma2Rules.xover_hold_pct) || 0, expiry_strike_step: Math.max(0, Math.round(Number(tma2Rules.expiry_strike_step) || 0)) } } : {}),
         // ── TMA2_WEEKEND_KICKER_20261214 ── key only when on (SELL + POSITIONAL): an off run keeps its original shape
         ...(tma2Kick.enabled && tma2Mode === "SELL" && tma2TradeMode === "POSITIONAL" ? { weekend_kicker: { enabled: true, premium_max: Number(tma2Kick.premium_max) || 0 } } : {}),
+        // ── TMA2_EXPIRY_GAP_20261227 ── key only when on (SELL): an off run keeps its original shape
+        ...(tma2Gap.enabled && tma2Mode === "SELL" && Number(tma2Gap.gap_pct) > 0 && Number(tma2Gap.gap_pct) <= 3 ? { expiry_gap: { enabled: true, gap_pct: Number(tma2Gap.gap_pct) } } : {}),
         session_start: tma2SessStart,
         session_end: tma2SessEnd,
         exit_time: tma2ExitTime,
@@ -2708,7 +2713,7 @@ export default function Backtest() {
       tsgBankLot, tsgBankMode, tsgBankMax, tsgBankCutoff, tsgDteMult,   // ── TSG_BANK_20260911 / DTE_LOT_MULT_20260911 ── stale-closure rule
       tsgEntryTime, tsgExitTime, tsgMtmTarget, tsgMtmSlLot, tsgMtmSlBasis, tsgMtmCheck, tsgHardMult, tsgIvSlPct, tsgIvSlDelta, tsgIvKeepHedge, tsgMinEntryIv, tsgTrailArm, tsgTrailGb, tsgWorkers, tsgLegs, tsgSkewMult, tsgShortSkewMult,   // ── TSG_V1 / TSG_MTM_SL / TSG_MTM_BASIS_20260821 / TSG_IV_SL(+DELTA) / TSG_IV12 / TSG_IV13 / TSG_TRAIL / TSG_PARALLEL ──
       tmaTradeMode, tmaMtmCut, tmaSessStart, tmaWarmupDays, tmaSessEnd, tmaExitTime, tmaSell, tmaBuy, tmaMaxDay, tmaWingMode, tmaSlUnit, tmaTpUnit,   // ── TMA_V1 / TMA1_WARMUP_CFG ──
-      tma2Mode, tma2Xover, tma2XoverRef, tma2RefCustom, tma2MaxExt, tma2MinExt, tma2SlopeGate, tma2StreakK, tma2CdDays, tma2MaxLoss, tma2SlipPts, tma2SlipPct, tma2EntryFill, tma2DteMult, tma2TradeMode, tma2MtmCut, tma2Rules, tma2Kick, tma2SessStart, tma2SessEnd, tma2ExitTime, tma2Main, tma2Hedge, tma2MaxDay, tma2WingMode, tma2SlUnit, tma2TpUnit,   // ── TMA_V2 ──
+      tma2Mode, tma2Xover, tma2XoverRef, tma2RefCustom, tma2MaxExt, tma2MinExt, tma2SlopeGate, tma2StreakK, tma2CdDays, tma2MaxLoss, tma2SlipPts, tma2SlipPct, tma2EntryFill, tma2DteMult, tma2TradeMode, tma2MtmCut, tma2Rules, tma2Kick, tma2Gap, tma2SessStart, tma2SessEnd, tma2ExitTime, tma2Main, tma2Hedge, tma2MaxDay, tma2WingMode, tma2SlUnit, tma2TpUnit,   // ── TMA_V2 ── ── TMA2_EXPIRY_GAP_20261227 ──
       vapMode, vapSigPrem, vapMinPrem, vapSelTime, vapBothSides, vapArmFirst, vapBuffer, vapSlMode, vapSlPct, vapAtrPeriod, vapAtrMult, vapMaxSl, vapTpMode, vapRr, vapTpPct, vapSessStart, vapSessEnd, vapExitTime, vapMain, vapHedge, vapMaxDay, vapWingMode, vapGrace, vapGraceDis,
       vapEmaPeriod, vapEmaBasis, vapVolMult, vapVolLookback,
       vetTf, vetEma1, vetEma2, vetTrendLen, vetRangeLen, vetDir, vetWarmup, vetStartState, vetUnderlying, vetLotSize, vetLots, vetLegAction, vetHedgeMax, vetStrikeSel, vetAtmOffset, vetAtmOffsetPct, vetPremPctMin, vetPremPctMax, vetMaxDte, vetPremMin, vetPremMax, vetMinVol, vetRollover, vetRollTime, vetMinDte, vetSlPct, vetTpPct, vetEodSquare, vetExitTime, vetEntryCutoff, vetMaxTrades, vetDayCap, vetReenterForced, vetReenterSltp, vetDteMult, vetAtmOffsetDte,   // ── VET_DTE_LOTS_20261005 ── stale-closure rule · ── VET_STRIKE_DTE_20261210 ──
@@ -3998,6 +4003,18 @@ export default function Backtest() {
                     </select>
                     <input type="number" step="5" min="1" style={{ ...inputStyle, width: 62 }} value={tma2Kick.premium_max} disabled={!tma2Kick.enabled} onChange={(e) => setTma2Kick({ ...tma2Kick, premium_max: Number(e.target.value) })} title="Prem ≤ ₹ — the kicker is the highest-priced option of the other side at or under this (study: 120)" />
                     {tma2Kick.enabled && (tma2Mode !== "SELL" || tma2TradeMode !== "POSITIONAL") && <span style={{ fontSize: 11, color: colors.text.tertiary }}>SELL + Positional only</span>}
+                  </div>
+                </Field>
+                {/* ── TMA2_EXPIRY_GAP_20261227 ── expiry-day gap rule (TD-388) */}
+                <Field label="Expiry-day gap">
+                  <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                    <select style={{ ...inputStyle, width: 70 }} value={tma2Gap.enabled ? "ON" : "OFF"} onChange={(e) => setTma2Gap({ ...tma2Gap, enabled: e.target.value === "ON" })}
+                      title="SELL mode only. On the contract's expiry day, no new entry when NIFTY's 09:15 open is more than Gap % from the previous session's close (its last candle 09:15–15:29), up or down. A position already open is kept. Backtest 1 Jan 2020 – 26 Dec 2026, 10 lots: ₹94.35 L / DD 2.82 L against 93.61 / 2.82 off (₹0.50 slippage: 81.82 / 3.15 against 79.82 / 3.60); 0.20, 0.30 and 0.40 % do worse. Off by default. Diag: expiry_gap_days, expiry_gap_skips, expiry_gap_unknown.">
+                      <option value="OFF">OFF</option><option value="ON">ON</option>
+                    </select>
+                    <input type="number" step="0.05" min="0" max="3" style={{ ...inputStyle, width: 62 }} value={tma2Gap.gap_pct} disabled={!tma2Gap.enabled} onChange={(e) => setTma2Gap({ ...tma2Gap, gap_pct: Number(e.target.value) })} title="Gap % from the previous close (study: 0.25)" />
+                    {tma2Gap.enabled && tma2Mode !== "SELL" && <span style={{ fontSize: 11, color: colors.text.tertiary }}>SELL only</span>}
+                    {tma2GapBad && <span style={{ fontSize: 11, color: colors.loss }}>Gap % must be above 0 and at most 3</span>}
                   </div>
                 </Field>
                 <div style={{ alignSelf: "flex-end", fontSize: 11, color: colors.text.tertiary, paddingBottom: 8, maxWidth: 440, lineHeight: 1.45 }}>
@@ -5374,7 +5391,8 @@ export default function Backtest() {
           );
         })()}
         <div style={{ marginTop: spacing.lg, display: "flex", gap: spacing.md, alignItems: "center" }}>
-          <button style={btn("primary")} disabled={runRunning || !dateFrom || !dateTo} onClick={startRun}>
+          {/* ── TMA2_EXPIRY_GAP_20261227 ── a Timberwolf run waits while its expiry-day Gap % is not usable */}
+          <button style={btn("primary")} disabled={runRunning || !dateFrom || !dateTo || (strategyId === "TMA_V2" && tma2GapBad)} onClick={startRun}>
             {runRunning ? "Running…" : "Run backtest"}
           </button>
           {runRunning && (

@@ -153,6 +153,8 @@ FIELDS = {
     "TMA_V2": """
         cut_neg_mtm_eod select false|true
         exit_time text
+        expiry_gap.enabled select false|true
+        expiry_gap.gap_pct number 0/3/0.05
         margin_guard bool
         max_extension_pct number 0//0.05
         quantity.lot_size number 1//

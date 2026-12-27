@@ -548,6 +548,10 @@
     "cut_neg_mtm_eod": true,
     "ema144_slope_gate": true,
     "exit_time": "15:15",
+    "expiry_gap": {
+      "enabled": false,
+      "gap_pct": 0.25
+    },
     "margin_guard": false,
     "max_extension_pct": 0.8,
     "quantity": {
