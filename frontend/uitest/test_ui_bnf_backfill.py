@@ -112,8 +112,10 @@ def main():
               "the Backfill tab has a BankNifty card with one button; it opens on the last five years", (frm, text[:200]))
         pg.locator("[data-testid=bnf-plan]").wait_for()
         plan = pg.locator("[data-testid=bnf-plan]").inner_text()
-        m = re.search(r"about ([\d,]+) requests and about ([\d.]+) GB .*Free on this disk: 3.2 GB", plan)
-        check("TC-BNF-0027", bool(m) and int(m[1].replace(",", "")) > 4000 and float(m[2]) > 3 and "not enough room" in plan and "1.5 GB is left" in plan,
+        m = re.search(r"about ([\d,]+) requests and about ([\d.]+) GB\b.*Free on this disk: 3\.2 GB", plan)   # "… GB, about 9.4 hours (an estimate). Free …"
+        # ── BNF_UITEST_GB_20261227 ── (DEF-330) no fixed size: the smaller history format made five years about 2 GB. Too small
+        # means what the card decides: the estimate leaves less than the 1.5 GB floor of the 3.2 GB that are free.
+        check("TC-BNF-0027", bool(m) and int(m[1].replace(",", "")) > 4000 and 0 < STATE["free"] - float(m[2]) < B.MIN_FREE_GB and "not enough room" in plan and "1.5 GB is left" in plan,
               "five years on a disk with 3.2 GB free: the card gives requests and size, and says the disk is too small", plan)
         shot(pg, "bnf-card-too-small")
         pg.locator("[data-testid=bnf-from]").fill(str(date.today() - timedelta(days=30)))

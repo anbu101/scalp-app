@@ -432,7 +432,7 @@ Not suites (left out): `backend/app/test_selector.py` (a scratch print of pick_s
 | `frontend/uitest/test_ui_alerts.py` | ui | d8df8ee4d466 | TC-UIAL-0101…0130, TC-UIAL-0140…0146 |
 | `frontend/uitest/test_ui_backup.py` | ui | dc369bf025bc | TC-BKUP-0050…0056 |
 | `frontend/uitest/test_ui_bb3.py` | ui | 740e29b576d2 | TC-BB3-0050…0058 |
-| `frontend/uitest/test_ui_bnf_backfill.py` | ui | e7e49cfabc24 | TC-BNF-0026…0032 |
+| `frontend/uitest/test_ui_bnf_backfill.py` | ui | d3ad0a40d767 | TC-BNF-0026…0032 |
 | `frontend/uitest/test_ui_calm.py` | ui | e89ac72b181b | TC-CALM-0001…0023, TC-CALM-0034…0046 |
 | `frontend/uitest/test_ui_car.py` | ui | 4e313869c615 | TC-CAR-0001…0014 |
 | `frontend/uitest/test_ui_chart_card.py` | ui | 34c471a97826 | TC-CHRT-0001…0009 |
