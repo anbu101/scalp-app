@@ -26,10 +26,19 @@ export function bnfPlanTime(plan) {
   return h < 1 ? `, about ${Math.round(h * 60)} minutes` : `, about ${h} hours`;
 }
 
+/* BACKFILL_OUTAGE_20261227: while Dhan cannot be reached the run waits and asks again; say so in place of the time left */
+export function bnfWaiting(p) {
+  if (!p || p.waiting_s == null) return "";
+  const min = Math.floor(Number(p.waiting_s) / 60);
+  const max = Math.round(Number(p.wait_max_s || 0) / 60);
+  if (min < 1) return "Dhan not reachable: trying again";
+  return `Dhan not reachable for ${min}${max ? ` of ${max}` : ""} min: still trying`;
+}
+
 export function bnfProgressLabel(p, eta) {
   if (!p || !p.phase) return "starting…";
   if (p.phase === "check") return "checking the expiry dates…";
   const what = p.phase === "spot" ? "spot" : `${p.series || ""} options`;
-  const left = bnfTimeLeft(eta);
+  const left = bnfWaiting(p) || bnfTimeLeft(eta);
   return `${what} · ${num(p.done)} of ${num(p.planned)} requests · ${num(p.rows)} candles · ${p.chunk || ""}${left ? ` · ${left}` : ""}`;
 }

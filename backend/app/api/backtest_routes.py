@@ -1326,11 +1326,27 @@ def banknifty_backfill_start(req: BankNiftyBackfillRequest):
     return {"status": "started"}
 
 
+def _backfill_eta(prog, started_at):
+    """BACKFILL_OUTAGE_20261227 (DEF-333): the time left of a BankNifty or Sensex
+    download. `done` also counts the pieces an earlier run had stored, which take
+    no time, so after a restart elapsed × remaining/done said "a minute" with
+    hours to go. The options phase reports `asked`, the pieces this run put to
+    Dhan: the time one of those took, times the pieces still ahead. The time
+    spent waiting for Dhan to be reachable (`waited_s`) is left out."""
+    elapsed, eta, pct = _eta(prog, started_at, "done", "planned")
+    if not prog or prog.get("asked") is None:
+        return elapsed, eta, pct                  # the index phase: every piece is asked
+    asked = prog.get("asked") or 0
+    left = max(0, (prog.get("planned") or 0) - (prog.get("done") or 0))
+    busy = max(0.0, elapsed - (prog.get("waited_s") or 0))
+    return elapsed, (busy / asked * left if asked > 0 else None), pct
+
+
 @router.get("/banknifty-backfill/status")
 def banknifty_backfill_status():
     j = _BNF_BF
     prog = j.get("progress") or {}
-    elapsed, eta, pct = _eta(prog, j.get("started_at"), "done", "planned")
+    elapsed, eta, pct = _backfill_eta(prog, j.get("started_at"))   # ── BACKFILL_OUTAGE_20261227 ──
     return {"running": j["running"], "progress": prog,
             "pct": round(pct, 1) if prog.get("planned") else None,
             "eta_s": round(eta) if (eta is not None and j["running"]) else None,
@@ -1436,7 +1452,7 @@ def sensex_backfill_start(req: SensexBackfillRequest):
 def sensex_backfill_status():
     j = _SENSEX_BF
     prog = j.get("progress") or {}
-    elapsed, eta, pct = _eta(prog, j.get("started_at"), "done", "planned")
+    elapsed, eta, pct = _backfill_eta(prog, j.get("started_at"))   # ── BACKFILL_OUTAGE_20261227 ──
     return {"running": j["running"], "progress": prog,
             "pct": round(pct, 1) if prog.get("planned") else None,
             "eta_s": round(eta) if (eta is not None and j["running"]) else None,

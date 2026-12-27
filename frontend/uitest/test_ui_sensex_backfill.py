@@ -2,6 +2,7 @@
 test_ui_sensex_backfill.py — SENSEX_BACKFILL_20261227 (TD-375): the Sensex card on Backtest → Backfill. Real browser, BUILT
 frontend, the REAL /api/backtest routes; Dhan and the download itself are fakes (no network, no token). Like
 test_ui_bnf_backfill.py it may run while Scalp is open: the page is served on a port of its own.
+BACKFILL_OUTAGE_20261227 (TD-381): TC-SNX-0033, the progress line while Dhan cannot be reached.
 
     cd frontend && CI=false npm run build
     PYTHONPATH=../backend python3 uitest/test_ui_sensex_backfill.py [--shots FOLDER, or SHOTS=FOLDER]   [CHROME=/path/to/chrome]
@@ -32,7 +33,9 @@ def fake_run(**kw):
     STATE["asked"].append(kw)
     kw["progress_cb"]({"phase": "spot", "done": 2, "planned": 4, "rows": 1500, "chunk": "2026-12-01..2026-12-14"})
     time.sleep(1.6)
-    kw["progress_cb"]({"phase": "options", "done": 30, "planned": 84, "rows": 123456, "chunk": "2026-12-21..2026-12-22", "series": "weekly"})
+    # BACKFILL_OUTAGE_20261227 (TD-381): in "wait" mode Dhan has not been reachable for 200 seconds
+    wait = {"asked": 30, "waited_s": 200, "waiting_s": 200, "wait_max_s": 1800} if STATE["mode"] == "wait" else {}
+    kw["progress_cb"]({"phase": "options", "done": 30, "planned": 84, "rows": 123456, "chunk": "2026-12-21..2026-12-22", "series": "weekly", **wait})
     for _ in range(40 if STATE["mode"] == "slow" else 16):
         time.sleep(0.1)
         if kw["cancel_cb"]():
@@ -203,6 +206,18 @@ def main():
             check("TC-SNX-0031", over == [] and small == [] and pg.errors == [],
                   f"{w} px, {theme}: the card stays inside the page, no letters under 11 px, no script error", (over[:5], small[:5], pg.errors))
             shot(pg, f"sensex-card-{w}-{theme}")
+            # BACKFILL_OUTAGE_20261227 (TD-381): the longest progress line there is, at every width
+            STATE["mode"] = "wait"
+            start(pg).click()
+            has(pg, "weekly options · 30 of 84 requests · 1,23,456 candles · 2026-12-21\\.\\.2026-12-22 · Dhan not reachable for 3 of 30 min: still trying")
+            line = card(pg).inner_text()
+            over, small = pg.evaluate(OVER, CARD), pg.evaluate(SMALL, CARD)
+            check("TC-SNX-0033", over == [] and small == [] and "left" not in line.split("Dhan not reachable")[1][:60] and card(pg).get_by_role("button", name="Cancel").count() == 1,
+                  f"{w} px, {theme}: while Dhan cannot be reached the card says so and for how long, in place of the time left; the line stays inside the page and Cancel is there",
+                  (over[:5], small[:5], line[-200:]))
+            shot(pg, f"sensex-card-waiting-{w}-{theme}")
+            pg.locator("[data-testid=sensex-done]").wait_for(timeout=15000)
+            STATE["mode"] = "ok"
             pg.context.close()
         b.close()
     print(f"\n{N[0] - len(fails)} passed, {len(fails)} failed" + (f": {', '.join(sorted(set(fails)))}" if fails else ""))

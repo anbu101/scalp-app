@@ -92,6 +92,10 @@ _GRID_ANCHOR = date(2020, 1, 1)             # fixed grid, so a second run asks f
 _SURROGATE_BASE = 9_000_000_000
 _DEAD_CODES = ("806", "807", "808", "809", "810", "DH-901", "DH-902")
 _MAX_ERRORS_IN_A_ROW = 10
+# ── BACKFILL_OUTAGE_20261227 ── (TD-381) a few minutes without internet no longer end a run of hours
+OUTAGE_WAIT_S = 30 * 60                     # how long a run waits for Dhan to answer again before it stops
+_OUTAGE_STEP_CAP_S = 120.0                  # one step counts at most this: a machine that slept has not waited
+_sleep, _now = time.sleep, time.monotonic   # the tests put their own clock here
 LABEL_CHECK_MAX_PCT = 0.25                  # time value at the last minute, % of spot
 
 
@@ -258,6 +262,90 @@ def plan(date_from: date, date_to: date, *, do_spot: bool = True,
             "est_hours": round(requests_n * _SECONDS_PER_REQUEST / 3600.0, 1)}
 
 
+# ── BACKFILL_OUTAGE_20261227 BEGIN ── waiting for Dhan to be reachable again (TD-381)
+class _Unreachable(BankNiftyBackfillError):
+    """The request got no answer at all: no internet, no name lookup, a timeout."""
+
+
+class _WaitCancelled(Exception):
+    """Cancel was pressed while the run was waiting."""
+
+
+def _unreachable(e: Exception) -> bool:
+    return isinstance(e, _Unreachable) or "network error" in str(e)   # dhan_client's words for "no answer"
+
+
+class _Outage:
+    """Asks Dhan again while it cannot be reached: after 5, 10 and 20 seconds, then
+    every 30, for OUTAGE_WAIT_S in all. Nothing is skipped meanwhile, so the run
+    goes on at the same piece. `waited_s` is every wait of the run together,
+    `waiting_s` the one going on now (None while Dhan answers)."""
+
+    def __init__(self, spec: "IndexSpec", cancel_cb: Optional[Callable[[], bool]] = None,
+                 tell: Optional[Callable[[], None]] = None):
+        self.spec, self.cancel_cb, self.tell = spec, cancel_cb, tell
+        self.waited_s = 0.0
+        self.waiting_s: Optional[float] = None
+
+    def ride(self, call, *args):
+        tries = 0
+        while True:
+            mark = _now()
+            try:
+                got = call(*args)
+            except Exception as e:
+                if not _unreachable(e):
+                    self.waiting_s = None
+                    raise
+                if tries == 0:
+                    self.waiting_s = 0.0
+                    write_audit_log(f"[BACKTEST][{self.spec.audit_tag}] Dhan cannot be reached; asking again "
+                                    f"for up to {OUTAGE_WAIT_S // 60} min: {str(e)[:160]}")
+                self._count(mark)
+                if self.waiting_s >= OUTAGE_WAIT_S:
+                    self.waiting_s = None
+                    raise BankNiftyBackfillError(
+                        f"Stopped: Dhan could not be reached for {OUTAGE_WAIT_S // 60} minutes "
+                        "(is the internet down?). What was downloaded is kept. Press Backfill "
+                        f"again when it is back: it goes on where it stopped. Last: {str(e)[:200]}")
+                self._pause(min(30.0, 5.0 * 2 ** min(tries, 3)))
+                tries += 1
+                continue
+            if tries:
+                write_audit_log(f"[BACKTEST][{self.spec.audit_tag}] Dhan answers again after "
+                                f"{int(self.waiting_s or 0)} s; going on at the same piece")
+                self.waiting_s = None
+                if self.tell:
+                    self.tell()
+            return got
+
+    def _count(self, mark: float) -> None:
+        step = min(max(0.0, _now() - mark), _OUTAGE_STEP_CAP_S)
+        self.waited_s += step
+        self.waiting_s = (self.waiting_s or 0.0) + step
+
+    def _pause(self, seconds: float) -> None:
+        left = seconds
+        while left > 0:
+            if self.cancel_cb and self.cancel_cb():
+                self.waiting_s = None
+                raise _WaitCancelled()
+            if self.tell:
+                self.tell()
+            mark = _now()
+            _sleep(min(1.0, left))
+            self._count(mark)
+            left -= 1.0
+
+    def progress(self) -> dict:
+        """What a progress line adds about the waits."""
+        out = {"waited_s": int(self.waited_s)}
+        if self.waiting_s is not None:
+            out.update(waiting_s=int(self.waiting_s), wait_max_s=OUTAGE_WAIT_S)
+        return out
+# ── BACKFILL_OUTAGE_20261227 END ──
+
+
 # ── SPOT ────────────────────────────────────────────────────────────────────
 
 def _fetch_index(client_id: str, token: str, dfrom: str, dto: str,
@@ -281,7 +369,7 @@ def _fetch_index(client_id: str, token: str, dfrom: str, dto: str,
                 return {}
             last_err = f"HTTP {r.status_code}: {body}"
             if r.status_code in (429, 500, 502, 503) and attempt < 2:
-                time.sleep(3.0 * (attempt + 1))
+                _sleep(3.0 * (attempt + 1))
                 continue
             raise BankNiftyBackfillError(f"Dhan refused the spot request: {last_err}")
         except BankNiftyBackfillError:
@@ -289,9 +377,9 @@ def _fetch_index(client_id: str, token: str, dfrom: str, dto: str,
         except Exception as e:
             last_err = str(e)
             if attempt < 2:
-                time.sleep(3.0 * (attempt + 1))
+                _sleep(3.0 * (attempt + 1))
                 continue
-    raise BankNiftyBackfillError(f"Could not reach Dhan: {last_err}")
+    raise _Unreachable(f"Could not reach Dhan: {last_err}")   # BACKFILL_OUTAGE_20261227: a running download waits for it
 
 
 def _dead_text(code: str) -> str:
@@ -352,6 +440,14 @@ def backfill_spot(*, db_path: str, client_id: str, access_token: str,
     conn = _open(db_path)
     rows = calls = dupes = early = late = 0
     cancelled = False
+    pos = {"i": 0, "chunk": ""}
+
+    def _say() -> None:                              # BACKFILL_OUTAGE_20261227: also sent while waiting
+        if progress_cb:
+            progress_cb({"phase": "spot", "done": pos["i"], "planned": len(chunks),
+                         "rows": rows, "chunk": pos["chunk"], **outage.progress()})
+
+    outage = _Outage(spec, cancel_cb, _say)
     try:
         for i, (cfrom, cto) in enumerate(chunks, start=1):
             if cancel_cb and cancel_cb():
@@ -360,8 +456,13 @@ def backfill_spot(*, db_path: str, client_id: str, access_token: str,
             # BNF_TWO_DAY_20261226 (DEF-311): asked from a few days early and from before the
             # open, so the 09:15 candle of the piece's own first day is in the answer.
             lead = cfrom - timedelta(days=_SPOT_LEAD_DAYS)
-            data = _fetch_index(client_id, access_token,
-                                f"{lead} {_SESSION_FROM_HM}", f"{cto} {_SESSION_TO_HM}", spec)
+            pos["chunk"] = f"{cfrom}..{cto}"
+            try:
+                data = outage.ride(_fetch_index, client_id, access_token,
+                                   f"{lead} {_SESSION_FROM_HM}", f"{cto} {_SESSION_TO_HM}", spec)
+            except _WaitCancelled:
+                cancelled = True
+                break
             calls += 1
             ts = data.get("timestamp") or []
             o, h, lo, c = (data.get(k) or [] for k in ("open", "high", "low", "close"))
@@ -397,16 +498,16 @@ def backfill_spot(*, db_path: str, client_id: str, access_token: str,
                     early += n_early
                 conn.commit()
             rows += len(batch)
-            if progress_cb:
-                progress_cb({"phase": "spot", "done": i, "planned": len(chunks),
-                             "rows": rows, "chunk": f"{cfrom}..{cto}"})
+            pos["i"] = i
+            _say()
             if pause_s:
                 time.sleep(pause_s)
     finally:
         conn.close()
     return {"requests": calls, "rows_upserted": rows, "dupes_collapsed": dupes,
             "stamp_offset": offset, "early_candles_removed": early,
-            "after_close_left_out": late, "cancelled": cancelled or None}
+            "after_close_left_out": late, "cancelled": cancelled or None,
+            "waited_s": int(outage.waited_s)}
 
 
 # ── OPTIONS ─────────────────────────────────────────────────────────────────
@@ -552,6 +653,17 @@ def backfill_options(*, db_path: str, client: DhanDataClient, date_from: date,
     trading_days, last_known = _trading_days(conn, spec)
     labellers = {f: _Labeller(f, trading_days, last_known, spec) for f in ("MONTH", "WEEK")}
     done = calls = rows = skipped = empty = 0
+    asked = 0                                 # BACKFILL_OUTAGE_20261227 (DEF-333): the pieces this run put to Dhan; the time left is worked out from these
+    at = {"flag": "", "chunk": ""}
+
+    def _say() -> None:                       # also sent while waiting for Dhan
+        if progress_cb:
+            progress_cb({"phase": "options", "done": done, "planned": planned,
+                         "rows": rows, "chunk": at["chunk"],
+                         "series": "monthly" if at["flag"] == "MONTH" else "weekly",
+                         "asked": asked, **outage.progress()})
+
+    outage = _Outage(spec, cancel_cb, _say)
     errors: List[str] = []
     in_a_row = 0
     fetch_state: dict = {}                    # BNF_TWO_DAY_20261226: "one_day" once Dhan has refused two days
@@ -562,7 +674,7 @@ def backfill_options(*, db_path: str, client: DhanDataClient, date_from: date,
                               "days_covered": len(days_seen),
                               "expiries": sorted(expiries_seen), "errors": errors,
                               "holiday_shift": "on" if trading_days else "off (no spot days)",
-                              **extra}
+                              "waited_s": int(outage.waited_s), **extra}
     try:
         for flag, cfrom, cto in jobs:
             if free_gb(db_path) < MIN_FREE_GB:
@@ -577,10 +689,9 @@ def backfill_options(*, db_path: str, client: DhanDataClient, date_from: date,
                         conn.commit()
                         return report(cancelled=True)
                     done += 1
-                    if progress_cb and (done % 5 == 0 or done == planned):
-                        progress_cb({"phase": "options", "done": done, "planned": planned,
-                                     "rows": rows, "chunk": f"{cfrom}..{cto}",
-                                     "series": "monthly" if flag == "MONTH" else "weekly"})
+                    at.update(flag=flag, chunk=f"{cfrom}..{cto}")
+                    if done % 5 == 0 or done == planned:
+                        _say()
                     # BNF_TWO_DAY_20261226: only the days no earlier run has stored are asked
                     # for, and none of the days that were empty at the money
                     missing = [d for d in _still_to_fetch(conn, flag, cfrom, cto, off, type_code)
@@ -593,11 +704,20 @@ def backfill_options(*, db_path: str, client: DhanDataClient, date_from: date,
                     rfrom, rto = missing[0], missing[-1]
                     key = (flag, rfrom.isoformat(), rto.isoformat(), off, type_code)
                     try:
-                        answers, n_asked = _fetch_piece(client, fetch_state, flag, off, dhan_side,
-                                                        rfrom, rto, spec)
+                        # BACKFILL_OUTAGE_20261227: while Dhan cannot be reached this piece is asked
+                        # again; it is not counted as a failed request and not passed over
+                        answers, n_asked = outage.ride(_fetch_piece, client, fetch_state, flag, off,
+                                                       dhan_side, rfrom, rto, spec)
                         calls += n_asked
+                        asked += 1
                         in_a_row = 0
+                    except _WaitCancelled:
+                        conn.commit()
+                        return report(cancelled=True)
+                    except BankNiftyBackfillError:
+                        raise                         # the wait ran out: stop, do not go on to the next piece
                     except Exception as e:
+                        asked += 1
                         text = str(e)
                         dead = next((c for c in _DEAD_CODES if f"error {c}" in text), None)
                         if dead:
