@@ -19,6 +19,8 @@
 #   series rolls identity at each expiry. We reconstruct each day's true expiry
 #   = front Tuesday for that day (expected_expiry_for_day) and synthesize the
 #   Zerodha symbol ourselves.
+#   SENSEX_BACKFILL_20261227 (seen on 27 Dec 2026): exchangeSegment BSE_FNO with
+#   securityId 51 gives the SENSEX options the same way (weekly from May 2023).
 #
 # KEY GOTCHA (cost us hours): expiryCode is 1-BASED. expiryCode 0 → DH-905.
 
@@ -149,6 +151,7 @@ class DhanDataClient:
         interval: str = "1",
         instrument: str = "OPTIDX",   # ── OPTSTK_BACKFILL ── "OPTSTK" for stock
                                       # options; default preserves NIFTY behavior
+        exchange_segment: str = "NSE_FNO",   # ── SENSEX_BACKFILL_20261227 ── "BSE_FNO" for SENSEX
     ) -> Optional[RollingSeries]:
         if expiry_code < 1:
             raise ValueError("expiry_code is 1-based; minimum is 1 (0 → DH-905)")
@@ -158,7 +161,7 @@ class DhanDataClient:
             raise ValueError("option_type must be CALL or PUT")
 
         body = {
-            "exchangeSegment": "NSE_FNO",
+            "exchangeSegment": exchange_segment,   # ── SENSEX_BACKFILL_20261227 ──
             "interval": interval,
             "securityId": security_id,
             "instrument": instrument,   # ── OPTSTK_BACKFILL ──

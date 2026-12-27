@@ -29,6 +29,7 @@ import TradeReplay from "../components/replay/TradeReplay";   // ── TRADE_RE
 import RecorderPanel from "./backtest/RecorderPanel";   // ── CHECKS_LAYOUT_20261029 ──
 import ParityPanel from "./backtest/ParityPanel";   // ── PARITY_V1_20261030 ──
 import BankNiftyBackfillCard from "./backtest/BankNiftyBackfillCard";   // ── BNF_BACKFILL_20261225 ──
+import SensexBackfillCard from "./backtest/SensexBackfillCard";   // ── SENSEX_BACKFILL_20261227 ──
 import CompactHistoryCard from "./backtest/CompactHistoryCard";   // ── COMPACT_CANDLES_20261225 ──
 import { fmtIcSl } from "./backtest/paramFormat";
 import { tsgBankLotFromSaved, tsgBankText, tsgBankFieldLabel } from "./backtest/tsgBankPerLot";   // ── TSG2_BANK_PER_LOT_20261219 ──
@@ -3391,6 +3392,10 @@ export default function Backtest() {
 
         {/* ── BNF_BACKFILL_20261225 ── BANKNIFTY spot + expired options → corpus/BANKNIFTY.db ── */}
         <BankNiftyBackfillCard Card={Card} Field={Field} ProgressBar={ProgressBar} btn={btn} inputStyle={inputStyle} apiCall={apiCall}
+          credsSet={!!dhanStatus?.creds_set} busy={dhanRunning || spotRunning || stockRunning} onDone={loadInventory} />
+
+        {/* ── SENSEX_BACKFILL_20261227 ── SENSEX index + expired weekly options → corpus/SENSEX.db ── */}
+        <SensexBackfillCard Card={Card} Field={Field} ProgressBar={ProgressBar} inputStyle={inputStyle} apiCall={apiCall}
           credsSet={!!dhanStatus?.creds_set} busy={dhanRunning || spotRunning || stockRunning} onDone={loadInventory} />
 
         {/* ── COMPACT_CANDLES_20261225 ── the same candles in about a third of the room ── */}

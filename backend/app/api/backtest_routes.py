@@ -1346,6 +1346,112 @@ def banknifty_backfill_cancel():
 # ── BNF_BACKFILL_20261225 END ──
 
 
+# ── SENSEX_BACKFILL_20261227 BEGIN ── SENSEX index 1m + expired weekly options (from
+# May 2023) → corpus/SENSEX.db, from Dhan with BSE_FNO and the index id 51 (TD-375).
+# The same job contract as the BankNifty card above. DATA-ONLY.
+class SensexBackfillRequest(BaseModel):
+    date_from: str
+    date_to: str
+    atm_window: int = 10
+    do_spot: bool = True
+    do_weekly: bool = True
+
+
+_SENSEX_BF = {"running": False, "progress": None, "result": None, "error": None,
+              "started_at": None, "cancel": False}
+
+
+def _sensex_bf_db():
+    from app.utils.app_paths import APP_HOME
+    return APP_HOME / "backtest" / "corpus" / "SENSEX.db"
+
+
+@router.get("/sensex-backfill/plan")
+def sensex_backfill_plan(date_from: str, date_to: str, do_spot: bool = True,
+                         do_weekly: bool = True, atm_window: int = 10):
+    """Requests and disk a fresh run of this range needs, and the free disk."""
+    from app.backtest.dhan import sensex_backfill as _sx
+    df, dt = _bnf_bf_dates(date_from, date_to)
+    p = _sx.plan(df, dt, do_spot=do_spot, do_weekly=do_weekly, atm_window=atm_window)
+    free = round(_sx.free_gb(str(_sensex_bf_db())), 1)
+    return {**p, "free_gb": free, "min_free_gb": _sx.MIN_FREE_GB,
+            "enough": free - p["est_gb"] >= _sx.MIN_FREE_GB,
+            "weekly_from": _sx.FIRST_WEEKLY_DAY.isoformat()}
+
+
+@router.post("/sensex-backfill/start")
+def sensex_backfill_start(req: SensexBackfillRequest):
+    creds = _load_dhan_creds()
+    if not creds:
+        raise HTTPException(400, "Dhan credentials not set — add them in Connections")
+    df, dt = _bnf_bf_dates(req.date_from, req.date_to)
+    if not (req.do_spot or req.do_weekly):
+        raise HTTPException(400, "Nothing to do — tick index or weekly options")
+    from app.backtest.dhan import sensex_backfill as _sx
+    db = _sensex_bf_db()
+    if _sx.free_gb(str(db)) < _sx.MIN_FREE_GB:
+        raise HTTPException(400, f"Only {_sx.free_gb(str(db)):.1f} GB is free on the disk; "
+                                 f"this needs at least {_sx.MIN_FREE_GB} GB free to start")
+    with _JOBS.lock:
+        if _SENSEX_BF["running"]:
+            raise HTTPException(409, "A Sensex backfill is already running")
+        _SENSEX_BF.update(running=True, progress=None, result=None, error=None,
+                          started_at=time.time(), cancel=False)
+
+    def _worker():
+        try:
+            def _cb(p):
+                if p.get("phase") != (_SENSEX_BF.get("progress") or {}).get("phase"):
+                    _SENSEX_BF["started_at"] = time.time()   # time left is per phase
+                _SENSEX_BF["progress"] = p
+                if _SENSEX_BF.get("cancel"):
+                    raise _JobCancelled("sensex backfill cancelled by user")
+
+            report = _sx.run_sensex_backfill(
+                db_path=str(db), client_id=creds["client_id"],
+                access_token=creds["access_token"], date_from=df, date_to=dt,
+                do_spot=req.do_spot, do_weekly=req.do_weekly,
+                atm_window=int(req.atm_window), progress_cb=_cb,
+                cancel_cb=lambda: _SENSEX_BF.get("cancel", False))
+            if report.get("cancelled"):
+                raise _JobCancelled("cancelled")
+            _SENSEX_BF["result"] = report
+        except _JobCancelled:
+            write_audit_log("[BACKTEST_API][SENSEX_BACKFILL] cancelled")
+            _SENSEX_BF["error"] = "cancelled"
+        except Exception as e:
+            import traceback
+            write_audit_log(f"[BACKTEST_API][SENSEX_BACKFILL] error: {e!r}\n"
+                            f"{traceback.format_exc()}")
+            _SENSEX_BF["error"] = str(e)
+        finally:
+            _SENSEX_BF["running"] = False
+            _SENSEX_BF["cancel"] = False
+
+    threading.Thread(target=_worker, daemon=True, name="sensex-backfill").start()
+    return {"status": "started"}
+
+
+@router.get("/sensex-backfill/status")
+def sensex_backfill_status():
+    j = _SENSEX_BF
+    prog = j.get("progress") or {}
+    elapsed, eta, pct = _eta(prog, j.get("started_at"), "done", "planned")
+    return {"running": j["running"], "progress": prog,
+            "pct": round(pct, 1) if prog.get("planned") else None,
+            "eta_s": round(eta) if (eta is not None and j["running"]) else None,
+            "result": j.get("result"), "error": j.get("error")}
+
+
+@router.post("/sensex-backfill/cancel")
+def sensex_backfill_cancel():
+    if not _SENSEX_BF["running"]:
+        return {"status": "not_running"}
+    _SENSEX_BF["cancel"] = True
+    return {"status": "cancelling"}
+# ── SENSEX_BACKFILL_20261227 END ──
+
+
 # ── COMPACT_CANDLES_20261225 BEGIN ── Backtest → Backfill: make a history file smaller.
 # The file keeps every candle, value for value, in about a third of the room (compact_store.py).
 # The copy and the check run beside the old table; the old table goes only when every candle
@@ -1373,7 +1479,8 @@ def _compact_blocker() -> Optional[str]:
     for name, st in (("a backtest", _JOBS.run), ("a backfill", _JOBS.backfill), ("the Dhan backfill", _JOBS.dhan),
                      ("the spot backfill", _JOBS.spot), ("the stock backfill", _JOBS.stock_bf),
                      ("the futures backfill", _JOBS.dhan_fut), ("the BankNifty options backfill", _JOBS.bnf_opt),
-                     ("the BankNifty backfill", _BNF_BF)):
+                     ("the BankNifty backfill", _BNF_BF),
+                     ("the Sensex backfill", _SENSEX_BF)):   # ── SENSEX_BACKFILL_20261227 ──
         if st.get("running"):
             return name
     return None

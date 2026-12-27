@@ -41,12 +41,18 @@
 #   * HOW FAR BACK  Asked on 25 Dec 2026, Dhan had BankNifty option candles
 #     from 4 Aug 2021 on and none before (ten dates back to Jan 2020 came back
 #     empty). The index before 21 Sep 2021 has holes: most days start at 09:59.
+#
+# ── SENSEX_BACKFILL_20261227 ── the same download for another index (TD-375).
+# What differs between one index and the next is held in an IndexSpec; every
+# function takes one and stands on BANKNIFTY when none is given, so nothing
+# changes for BankNifty. SENSEX is in sensex_backfill.py.
 
 from __future__ import annotations
 
 import shutil
 import sqlite3
 import time
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -87,6 +93,31 @@ _SURROGATE_BASE = 9_000_000_000
 _DEAD_CODES = ("806", "807", "808", "809", "810", "DH-901", "DH-902")
 _MAX_ERRORS_IN_A_ROW = 10
 LABEL_CHECK_MAX_PCT = 0.25                  # time value at the last minute, % of spot
+
+
+@dataclass(frozen=True)
+class IndexSpec:
+    """SENSEX_BACKFILL_20261227: what differs between one index and the next."""
+    underlying: str
+    index_id: int                               # Dhan's id of the index
+    spot_token: int
+    spot_symbol: str
+    fno_segment: str                            # Dhan's name of the exchange its options trade on
+    weekly_for_day: Callable[[date], Optional[date]]
+    is_monthly: Callable[[date], bool]
+    symbol: Callable[..., str]
+    monthly_for_day: Optional[Callable[[date], date]] = None   # None: no monthly series is downloaded
+    weekly_from: Optional[date] = None          # weekly candles are asked for from this day ...
+    weekly_to: Optional[date] = None            # ... to this day
+    spot_close_min: Optional[int] = None        # index candles from this minute of the day on are left out
+    audit_tag: str = "BNF_BACKFILL"
+
+
+BANKNIFTY = IndexSpec(
+    underlying=UNDERLYING, index_id=BANKNIFTY_INDEX_SECURITY_ID, spot_token=SPOT_TOKEN,
+    spot_symbol=SPOT_SYMBOL, fno_segment="NSE_FNO", weekly_for_day=weekly_expiry_for_day,
+    is_monthly=is_monthly_expiry, symbol=build_banknifty_option_symbol,
+    monthly_for_day=monthly_expiry_for_day, weekly_to=LAST_WEEKLY_EXPIRY)
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS backtest_candles_1m (
@@ -193,9 +224,15 @@ def _opt_chunks(d0: date, d1: date) -> List[Tuple[date, date]]:
     return out[::-1]
 
 
+def _weekly_range(spec: IndexSpec, date_from: date, date_to: date) -> Tuple[date, date]:
+    """The part of the range in which the index had weekly contracts."""
+    return (max(date_from, spec.weekly_from) if spec.weekly_from else date_from,
+            min(date_to, spec.weekly_to) if spec.weekly_to else date_to)
+
+
 def plan(date_from: date, date_to: date, *, do_spot: bool = True,
          do_monthly: bool = True, do_weekly: bool = True,
-         atm_window: int = MAX_ATM_WINDOW) -> Dict:
+         atm_window: int = MAX_ATM_WINDOW, spec: IndexSpec = BANKNIFTY) -> Dict:
     """What a fresh run of this range asks for and about how much disk it
     takes. The size is an estimate from the stock corpus (rows x 0.22 GB per
     million), not a measurement."""
@@ -208,13 +245,14 @@ def plan(date_from: date, date_to: date, *, do_spot: bool = True,
     if do_spot:
         requests_n += -(-((date_to - date_from).days + 1) // _SPOT_CHUNK_DAYS)
         rows += _tdays(date_from, date_to) * 375
-    if do_monthly:
+    if do_monthly and spec.monthly_for_day:
         requests_n += len(_opt_chunks(date_from, date_to)) * series
         rows += _tdays(date_from, date_to) * 375 * series
-    wk_to = min(date_to, LAST_WEEKLY_EXPIRY)
-    if do_weekly and wk_to >= date_from:
-        requests_n += len(_opt_chunks(date_from, wk_to)) * series
-        rows += _tdays(date_from, wk_to) * 375 * series * 0.78   # a monthly week is the same contract
+    wk_from, wk_to = _weekly_range(spec, date_from, date_to)
+    if do_weekly and wk_to >= wk_from:
+        shared = 0.78 if spec.monthly_for_day else 1.0           # a monthly week is the same contract
+        requests_n += len(_opt_chunks(wk_from, wk_to)) * series
+        rows += _tdays(wk_from, wk_to) * 375 * series * shared
     return {"requests": int(requests_n), "rows": int(rows),
             "est_gb": round(rows / 1e6 * GB_PER_MILLION_ROWS, 1),
             "est_hours": round(requests_n * _SECONDS_PER_REQUEST / 3600.0, 1)}
@@ -222,8 +260,9 @@ def plan(date_from: date, date_to: date, *, do_spot: bool = True,
 
 # ── SPOT ────────────────────────────────────────────────────────────────────
 
-def _fetch_index(client_id: str, token: str, dfrom: str, dto: str) -> dict:
-    payload = {"securityId": str(BANKNIFTY_INDEX_SECURITY_ID),
+def _fetch_index(client_id: str, token: str, dfrom: str, dto: str,
+                 spec: IndexSpec = BANKNIFTY) -> dict:
+    payload = {"securityId": str(spec.index_id),
                "exchangeSegment": "IDX_I", "instrument": "INDEX",
                "interval": "1", "oi": False, "fromDate": dfrom, "toDate": dto}
     headers = {"Content-Type": "application/json", "Accept": "application/json",
@@ -264,7 +303,8 @@ def _dead_text(code: str) -> str:
             "it goes on where it stopped.")
 
 
-def detect_stamp_offset(client_id: str, token: str, today: Optional[date] = None) -> int:
+def detect_stamp_offset(client_id: str, token: str, today: Optional[date] = None,
+                        spec: IndexSpec = BANKNIFTY) -> int:
     """0 when Dhan stamps a 1m bar at its start (09:15), -60 when at its close
     (09:16). Anything else: refuse rather than guess.
 
@@ -275,7 +315,7 @@ def detect_stamp_offset(client_id: str, token: str, today: Optional[date] = None
     for _ in range(4):
         start = end - timedelta(days=9)
         data = _fetch_index(client_id, token, f"{start} {_SESSION_FROM_HM}",
-                            f"{end} {_SESSION_TO_HM}")
+                            f"{end} {_SESSION_TO_HM}", spec)
         first_of: Dict[date, int] = {}
         for t in data.get("timestamp") or []:
             at = datetime.fromtimestamp(int(t), IST)
@@ -293,15 +333,16 @@ def detect_stamp_offset(client_id: str, token: str, today: Optional[date] = None
                 f"Dhan's first spot candle of a day is stamped {hm // 60:02d}:{hm % 60:02d}, not "
                 "09:15 or 09:16; not guessing how to place it.")
         end = start - timedelta(days=1)
-    raise BankNiftyBackfillError("Dhan returned no BANKNIFTY spot candles for the last forty days.")
+    raise BankNiftyBackfillError(f"Dhan returned no {spec.underlying} spot candles for the last forty days.")
 
 
 def backfill_spot(*, db_path: str, client_id: str, access_token: str,
                   date_from: date, date_to: date,
                   progress_cb: Optional[Callable[[dict], None]] = None,
                   cancel_cb: Optional[Callable[[], bool]] = None,
-                  today: Optional[date] = None, pause_s: float = 0.4) -> Dict:
-    offset = detect_stamp_offset(client_id, access_token, today)
+                  today: Optional[date] = None, pause_s: float = 0.4,
+                  spec: IndexSpec = BANKNIFTY) -> Dict:
+    offset = detect_stamp_offset(client_id, access_token, today, spec)
     chunks: List[Tuple[date, date]] = []
     cs = date_from
     while cs <= date_to:
@@ -309,7 +350,7 @@ def backfill_spot(*, db_path: str, client_id: str, access_token: str,
         chunks.append((cs, ce))
         cs = ce + timedelta(days=1)
     conn = _open(db_path)
-    rows = calls = dupes = early = 0
+    rows = calls = dupes = early = late = 0
     cancelled = False
     try:
         for i, (cfrom, cto) in enumerate(chunks, start=1):
@@ -320,7 +361,7 @@ def backfill_spot(*, db_path: str, client_id: str, access_token: str,
             # open, so the 09:15 candle of the piece's own first day is in the answer.
             lead = cfrom - timedelta(days=_SPOT_LEAD_DAYS)
             data = _fetch_index(client_id, access_token,
-                                f"{lead} {_SESSION_FROM_HM}", f"{cto} {_SESSION_TO_HM}")
+                                f"{lead} {_SESSION_FROM_HM}", f"{cto} {_SESSION_TO_HM}", spec)
             calls += 1
             ts = data.get("timestamp") or []
             o, h, lo, c = (data.get(k) or [] for k in ("open", "high", "low", "close"))
@@ -332,8 +373,11 @@ def backfill_spot(*, db_path: str, client_id: str, access_token: str,
                 at = datetime.fromtimestamp(t, IST)
                 if at.date() < cfrom or at.hour * 60 + at.minute < _SESSION_OPEN_MIN:
                     continue                         # the lead days, and anything before the open
+                if spec.spot_close_min is not None and at.hour * 60 + at.minute >= spec.spot_close_min:
+                    late += 1                        # SENSEX_BACKFILL_20261227: Dhan's 2021 SENSEX days run on to 17:54
+                    continue
                 seen += 1
-                batch[t] = (SPOT_TOKEN, t, UNDERLYING, SPOT_SYMBOL, "SPOT", 0, "",
+                batch[t] = (spec.spot_token, t, spec.underlying, spec.spot_symbol, "SPOT", 0, "",
                             float(o[j]), float(h[j]), float(lo[j]), float(c[j]),
                             int(v[j] or 0), 0)
             dupes += seen - len(batch)
@@ -346,7 +390,7 @@ def backfill_spot(*, db_path: str, client_id: str, access_token: str,
                 hi_ts = int(datetime(days[-1].year, days[-1].month, days[-1].day, tzinfo=IST).timestamp()) + 86400
                 where = ("FROM backtest_candles_1m WHERE underlying=? AND instrument_type='SPOT' "
                          "AND ts>=? AND ts<? AND ((ts + 19800) % 86400) < ?")
-                args = (UNDERLYING, lo_ts, hi_ts, _SESSION_OPEN_MIN * 60)
+                args = (spec.underlying, lo_ts, hi_ts, _SESSION_OPEN_MIN * 60)
                 n_early = conn.execute("SELECT COUNT(*) " + where, args).fetchone()[0]
                 if n_early:
                     conn.execute("DELETE " + where, args)
@@ -362,33 +406,35 @@ def backfill_spot(*, db_path: str, client_id: str, access_token: str,
         conn.close()
     return {"requests": calls, "rows_upserted": rows, "dupes_collapsed": dupes,
             "stamp_offset": offset, "early_candles_removed": early,
-            "cancelled": cancelled or None}
+            "after_close_left_out": late, "cancelled": cancelled or None}
 
 
 # ── OPTIONS ─────────────────────────────────────────────────────────────────
 
-def _trading_days(conn: sqlite3.Connection) -> Tuple[frozenset, Optional[date]]:
+def _trading_days(conn: sqlite3.Connection,
+                  spec: IndexSpec = BANKNIFTY) -> Tuple[frozenset, Optional[date]]:
     days = [r[0] for r in conn.execute(
         "SELECT DISTINCT date(ts,'unixepoch','+330 minutes') FROM backtest_candles_1m "
-        "WHERE underlying=? AND instrument_type='SPOT'", (UNDERLYING,)) if r[0]]
+        "WHERE underlying=? AND instrument_type='SPOT'", (spec.underlying,)) if r[0]]
     return frozenset(days), (date.fromisoformat(max(days)) if days else None)
 
 
 class _Labeller:
     """day → (expiry, is_monthly) for one series kind, remembered per day."""
 
-    def __init__(self, flag: str, trading_days: frozenset, last_known: Optional[date]):
-        self._flag, self._days, self._last = flag, trading_days, last_known
+    def __init__(self, flag: str, trading_days: frozenset, last_known: Optional[date],
+                 spec: IndexSpec = BANKNIFTY):
+        self._flag, self._days, self._last, self.spec = flag, trading_days, last_known, spec
         self._memo: Dict[date, Optional[Tuple[date, bool]]] = {}
 
     def of(self, day: date) -> Optional[Tuple[date, bool]]:
         if day not in self._memo:
-            nominal = (monthly_expiry_for_day(day) if self._flag == "MONTH"
-                       else weekly_expiry_for_day(day))
+            nominal = (self.spec.monthly_for_day(day) if self._flag == "MONTH"
+                       else self.spec.weekly_for_day(day))
             if nominal is None:
                 self._memo[day] = None
             else:
-                monthly = True if self._flag == "MONTH" else is_monthly_expiry(nominal)
+                monthly = True if self._flag == "MONTH" else self.spec.is_monthly(nominal)
                 self._memo[day] = (shift_to_trading_day(nominal, day, self._days, self._last),
                                    monthly)
         return self._memo[day]
@@ -410,7 +456,7 @@ def _series_rows(series, type_code: str, lab: _Labeller, days_seen: set,
         if got is None:
             continue
         expiry, monthly = got
-        symbol = build_banknifty_option_symbol(expiry, strike, type_code, monthly)
+        symbol = lab.spec.symbol(expiry, strike, type_code, monthly)
         token = _surrogate_token(symbol)
         c = float(series.close[i])
         o = float(series.open[i]) if i < len(series.open) else c
@@ -418,7 +464,7 @@ def _series_rows(series, type_code: str, lab: _Labeller, days_seen: set,
         lo = float(series.low[i]) if i < len(series.low) else c
         vol = int(series.volume[i]) if i < len(series.volume) and series.volume[i] else 0
         oi = int(series.oi[i]) if i < len(series.oi) and series.oi[i] else 0
-        out[(token, ts)] = (token, ts, UNDERLYING, symbol, type_code, float(strike),
+        out[(token, ts)] = (token, ts, lab.spec.underlying, symbol, type_code, float(strike),
                             expiry.isoformat(), o, h, lo, c, vol, oi)
         days_seen.add(d.isoformat())
         expiries_seen.add(expiry.isoformat())
@@ -457,16 +503,17 @@ def _shut_days(conn: sqlite3.Connection, flag: str, cfrom: date, cto: date) -> s
 
 
 def _fetch_piece(client: DhanDataClient, state: dict, flag: str, off: str, dhan_side: str,
-                 rfrom: date, rto: date) -> Tuple[list, int]:
+                 rfrom: date, rto: date, spec: IndexSpec = BANKNIFTY) -> Tuple[list, int]:
     """The candles of rfrom..rto as a list of answers, and how many requests it
     took. One request for the two days; when Dhan refuses that with DH-905 the
     days are asked one by one, and so is the rest of the run."""
     def ask(a: date, b: date):
+        where = {} if spec.fno_segment == "NSE_FNO" else {"exchange_segment": spec.fno_segment}
         try:
             return client.fetch_rolling_option(
                 expiry_flag=flag, expiry_code=1, strike=off, option_type=dhan_side,
                 from_date=a.isoformat(), to_date=b.isoformat(),
-                security_id=BANKNIFTY_INDEX_SECURITY_ID, instrument="OPTIDX")
+                security_id=spec.index_id, instrument="OPTIDX", **where)
         except Exception as e:
             if "DH-907" in str(e):                    # "no data present"
                 return None
@@ -489,21 +536,21 @@ def backfill_options(*, db_path: str, client: DhanDataClient, date_from: date,
                      atm_window: int = MAX_ATM_WINDOW,
                      progress_cb: Optional[Callable[[dict], None]] = None,
                      cancel_cb: Optional[Callable[[], bool]] = None,
-                     today: Optional[date] = None) -> Dict:
+                     today: Optional[date] = None, spec: IndexSpec = BANKNIFTY) -> Dict:
     today = today or datetime.now(IST).date()
     offs = _offsets(max(0, min(int(atm_window), MAX_ATM_WINDOW)))
     sides = [("CALL", "CE"), ("PUT", "PE")]
     jobs: List[Tuple[str, date, date]] = []
-    if do_monthly:
+    if do_monthly and spec.monthly_for_day:
         jobs += [("MONTH", a, b) for a, b in _opt_chunks(date_from, date_to)]
-    wk_to = min(date_to, LAST_WEEKLY_EXPIRY)
-    if do_weekly and wk_to >= date_from:
-        jobs += [("WEEK", a, b) for a, b in _opt_chunks(date_from, wk_to)]
+    wk_from, wk_to = _weekly_range(spec, date_from, date_to)
+    if do_weekly and wk_to >= wk_from:
+        jobs += [("WEEK", a, b) for a, b in _opt_chunks(wk_from, wk_to)]
     planned = len(jobs) * len(offs) * len(sides)
 
     conn = _open(db_path)
-    trading_days, last_known = _trading_days(conn)
-    labellers = {f: _Labeller(f, trading_days, last_known) for f in ("MONTH", "WEEK")}
+    trading_days, last_known = _trading_days(conn, spec)
+    labellers = {f: _Labeller(f, trading_days, last_known, spec) for f in ("MONTH", "WEEK")}
     done = calls = rows = skipped = empty = 0
     errors: List[str] = []
     in_a_row = 0
@@ -547,7 +594,7 @@ def backfill_options(*, db_path: str, client: DhanDataClient, date_from: date,
                     key = (flag, rfrom.isoformat(), rto.isoformat(), off, type_code)
                     try:
                         answers, n_asked = _fetch_piece(client, fetch_state, flag, off, dhan_side,
-                                                        rfrom, rto)
+                                                        rfrom, rto, spec)
                         calls += n_asked
                         in_a_row = 0
                     except Exception as e:
@@ -586,21 +633,21 @@ def backfill_options(*, db_path: str, client: DhanDataClient, date_from: date,
 
 # ── CHECK ───────────────────────────────────────────────────────────────────
 
-def expiry_label_check(db_path: str) -> Dict:
+def expiry_label_check(db_path: str, spec: IndexSpec = BANKNIFTY) -> Dict:
     """Every contract that has expired should, in the last minutes of its last
     day, be worth about its intrinsic value at the money. `suspect` lists the
     ones that are not, or whose candles end before the day they are named for."""
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30)
     try:
         top = conn.execute("SELECT MAX(ts) FROM backtest_candles_1m WHERE underlying=? "
-                           "AND instrument_type='SPOT'", (UNDERLYING,)).fetchone()[0]
-        exps = _cs.expiries(conn, UNDERLYING)                # ── COMPACT_EDGES_20261225 ──
+                           "AND instrument_type='SPOT'", (spec.underlying,)).fetchone()[0]
+        exps = _cs.expiries(conn, spec.underlying)                # ── COMPACT_EDGES_20261225 ──
         last_day = _ist_day(top) if top else None
         checked, suspect = 0, []
         for exp in exps:
             if last_day is None or date.fromisoformat(exp) >= last_day:
                 continue                              # still trading, or no spot to judge by
-            t1 = _cs.edge_ts(conn, "MAX", UNDERLYING, expiry=exp)
+            t1 = _cs.edge_ts(conn, "MAX", spec.underlying, expiry=exp)
             if t1 is None:
                 continue
             checked += 1
@@ -609,14 +656,14 @@ def expiry_label_check(db_path: str) -> Dict:
                 continue
             sp = conn.execute(
                 "SELECT close FROM backtest_candles_1m WHERE underlying=? AND instrument_type='SPOT' "
-                "AND ts<=? AND ts>? ORDER BY ts DESC LIMIT 1", (UNDERLYING, t1, t1 - 900)).fetchone()
+                "AND ts<=? AND ts>? ORDER BY ts DESC LIMIT 1", (spec.underlying, t1, t1 - 900)).fetchone()
             if not sp or not sp[0]:
                 continue
             last: Dict[Tuple[float, str], float] = {}
             for strike, typ, close in conn.execute(
                     "SELECT strike, instrument_type, close FROM backtest_candles_1m "
                     "WHERE underlying=? AND expiry=? AND ts>? AND ts<=? ORDER BY ts",
-                    (UNDERLYING, exp, t1 - 300, t1)):
+                    (spec.underlying, exp, t1 - 300, t1)):
                 last[(strike, typ)] = close
             both = sorted((abs(k - sp[0]), k) for (k, t) in last if t == "CE" and (k, "PE") in last)
             if not both:
@@ -633,44 +680,47 @@ def expiry_label_check(db_path: str) -> Dict:
 
 # ── THE WHOLE RUN ───────────────────────────────────────────────────────────
 
-def run_banknifty_backfill(*, db_path: str, client_id: str, access_token: str,
-                           date_from: date, date_to: date, do_spot: bool = True,
-                           do_monthly: bool = True, do_weekly: bool = True,
-                           atm_window: int = MAX_ATM_WINDOW,
-                           progress_cb: Optional[Callable[[dict], None]] = None,
-                           cancel_cb: Optional[Callable[[], bool]] = None,
-                           client: Optional[DhanDataClient] = None,
-                           today: Optional[date] = None) -> Dict:
+def run_index_backfill(*, db_path: str, client_id: str, access_token: str,
+                       date_from: date, date_to: date, do_spot: bool = True,
+                       do_monthly: bool = True, do_weekly: bool = True,
+                       atm_window: int = MAX_ATM_WINDOW,
+                       progress_cb: Optional[Callable[[dict], None]] = None,
+                       cancel_cb: Optional[Callable[[], bool]] = None,
+                       client: Optional[DhanDataClient] = None,
+                       today: Optional[date] = None, spec: IndexSpec = BANKNIFTY) -> Dict:
     if free_gb(db_path) < MIN_FREE_GB:
         raise BankNiftyBackfillError(
             f"Only {free_gb(db_path):.1f} GB is free on the disk; this needs at least "
             f"{MIN_FREE_GB} GB free to start.")
-    report: Dict = {"underlying": UNDERLYING, "db": db_path}
+    report: Dict = {"underlying": spec.underlying, "db": db_path}
     if do_spot:
         report["spot"] = backfill_spot(
             db_path=db_path, client_id=client_id, access_token=access_token,
             date_from=date_from, date_to=date_to, progress_cb=progress_cb,
-            cancel_cb=cancel_cb, today=today)
+            cancel_cb=cancel_cb, today=today, spec=spec)
         if report["spot"].get("cancelled"):
             report["cancelled"] = True
             return report
-    if do_monthly or do_weekly:
+    if (do_monthly and spec.monthly_for_day) or do_weekly:
         client = client or DhanDataClient(client_id, access_token, throttle_s=0.25)
         report["options"] = backfill_options(
             db_path=db_path, client=client, date_from=date_from, date_to=date_to,
             do_monthly=do_monthly, do_weekly=do_weekly, atm_window=atm_window,
-            progress_cb=progress_cb, cancel_cb=cancel_cb, today=today)
+            progress_cb=progress_cb, cancel_cb=cancel_cb, today=today, spec=spec)
         if report["options"].get("cancelled"):
             report["cancelled"] = True
             return report
         if progress_cb:
             progress_cb({"phase": "check"})
-        report["label_check"] = expiry_label_check(db_path)
+        report["label_check"] = expiry_label_check(db_path, spec)
     o = report.get("options") or {}
     write_audit_log(
-        f"[BACKTEST][BNF_BACKFILL] {date_from}→{date_to}: spot "
+        f"[BACKTEST][{spec.audit_tag}] {date_from}→{date_to}: spot "
         f"{(report.get('spot') or {}).get('rows_upserted', 0)} rows, options "
         f"{o.get('rows_upserted', 0)} rows / {o.get('requests', 0)} requests / "
         f"{len(o.get('errors') or [])} errors, "
         f"{len((report.get('label_check') or {}).get('suspect') or [])} suspect expiries")
     return report
+
+
+run_banknifty_backfill = run_index_backfill      # the name the BankNifty card's route starts
