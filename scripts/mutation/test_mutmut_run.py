@@ -46,6 +46,12 @@ chk("TC-MUT-0001", "named suites offered; CI SKIP/KNOWN_FAIL and app/tools never
 chk("TC-MUT-0001", "real-credential suite tools/test_zerodha_executor.py is out of every module",
     all("app/tools/test_zerodha_executor.py" not in v for v in offered.values()))
 
+# ── MUT_ALERT_WORDS_20261227 ── (DEF-326)
+AW = "app/event_bus/test_alert_words.py"
+chk("TC-MUT-0030", "the suite that reads every alert in the source is there, and is offered to no module",
+    os.path.exists(os.path.join(R.BACKEND, AW)) and AW in bad and all(AW not in v for v in offered.values()),
+    [m for m, v in offered.items() if AW in v])
+
 # 0002 work-folder guard
 home = tempfile.mkdtemp()
 cases = {os.path.join(R.ROOT, "x"): True, os.path.join(home, ".scalp-app", "m"): True,

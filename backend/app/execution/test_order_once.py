@@ -336,6 +336,18 @@ def t_gtt_equal_slices():
             bad.append(f"{name}: second={second} err={err!r} armed={[g['id'] for g in K.get_gtts()]} pages={len(PAGES)}")
     check("TC-PAUSE-0028 …with no other relay: the second one is reported as failed (the app retries), and the "
           "first slice's GTT is left armed, not cancelled as a late double", not bad, "; ".join(bad))
+    # ── MUT_ALERT_WORDS_20261227 ── (DEF-327) the lookup must go on past the first slice's GTT
+    bad = []
+    for name, place in (("two-sided", oco), ("stop only", stop)):
+        ex = setup(("A", "B"))
+        first, _ = place(ex)
+        MODE["http://A"] = "timeout_after_send"            # the second slice's GTT is there, its answer is lost
+        second, err = place(ex)
+        ids = [str(g["id"]) for g in K.get_gtts()]
+        if not (len(ids) == 2 and ids[0] == str(first) and ids[1] == str(second) and not PAGES):
+            bad.append(f"{name}: first={first} second={second} armed={ids} pages={len(PAGES)} err={err!r}")
+    check("TC-PAUSE-0042 second of two equal slices is at the broker, only its answer is lost: it is found behind the "
+          "first one and NOT sent again (two GTTs armed, not three)", not bad, "; ".join(bad))
 
 
 def t_gtt_oco_lookup_is_exact():

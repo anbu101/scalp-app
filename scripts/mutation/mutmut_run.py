@@ -105,6 +105,9 @@ NEVER = {
     "app/tests/test_zerodha_historical.py": "calls Kite (live probe)",
     "app/tests/test_strategy_entry.py": "needs the Mac's recorded candles",
     "app/dev/test_paper_eod.py": "runs against the Mac's app.db",
+    # ── MUT_ALERT_WORDS_20261227 ── (DEF-326) it failed before the first mutant: two modules went unscored
+    "app/event_bus/test_alert_words.py": "reads the alert texts in the source; mutmut's copy of a module holds "
+                                         "every mutant at once, so it finds made-up ones",
 }
 
 

@@ -266,6 +266,7 @@ def test_0295_missing_method_is_a_clear_error(meth):
 # ════════════════════════════════════════════════════════════════════════════
 @pytest.mark.parametrize("meth,args", [("get_gtts_or_none", ()), ("gtt_last_state", ("901",)),
                                        ("get_gtt_status", ("901",)), ("get_open_positions_or_none", ()),
+                                       ("get_positions_raw_or_none", ()),      # ── MUT_ALERT_WORDS_20261227 ── (TD-373)
                                        ("modify_order", ("O1", 12.5)), ("fresh_sell_entry_limit", (S,)),
                                        ("fresh_buy_entry_limit", (S,))])
 def test_0296_missing_reads_none(meth, args):
