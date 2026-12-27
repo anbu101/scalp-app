@@ -43,12 +43,26 @@
 #   R2 INTERLEAVE ESCALATION: >= 3 R1 flags in one (symbol, day) means
 #      the series is a mixture, not a series with bad ticks — quarantine
 #      the ENTIRE symbol-day and report it as NEEDS_REINGEST.
+#   R3 MOCK_SESSION ── MOCK_DAYS_20261227 ── (DEF-329, TD-377): a Saturday
+#      on which the exchange ran a test session with made-up prices (NIFTY
+#      7 Aug 2021: 15,580 to 17,887 after a close of 16,238). Strategies that
+#      take their days from the index candles (Velvet, Timberwolf) read it as
+#      a trading day. All the underlying has on that day goes. A fixed list,
+#      not "every weekend": the exchange really traded on eight weekend days
+#      since 2020, and two of those have no option candles either. It is
+#      looked up on EVERY call, ahead of the stamp (a few ms, an index seek a
+#      day), so it needs no full rescan and a later download cannot bring the
+#      days back. (corpus/BANKNIFTY.db has nine such Saturdays and a Sensex
+#      download may bring some too; Beacon, the only reader, leaves every
+#      weekend out by itself. List them here before a strategy takes its days
+#      from such a file.)
 # ══════════════════════════════════════════════════════════════════════
 
 from __future__ import annotations
 
 import sqlite3
 import time
+from datetime import datetime
 from typing import Dict, Optional
 from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
@@ -59,6 +73,11 @@ QUAR_TABLE = "backtest_candles_1m_quarantine"
 RATIO = 5.0          # spike must exceed BOTH neighbors by this factor
 ABS_FLOOR = 20.0     # ...and by at least this many rupees
 INTERLEAVE_MIN = 3   # R1 flags in one symbol-day that escalate to R2
+# ── MOCK_DAYS_20261227 ── R3: (underlying, day) of the exchange's test sessions
+MOCK_DAYS = (("NIFTY", "2021-08-07"), ("NIFTY", "2021-11-13"))
+
+_COLS = ("underlying,tradingsymbol,instrument_type,strike,expiry,"
+         "ts,open,high,low,close,volume,oi")
 
 _SPIKES_SQL = """
 WITH x AS (
@@ -108,6 +127,42 @@ def _ensure_tables(c: sqlite3.Connection) -> None:
         reason TEXT, sanitizer_version INTEGER, quarantined_at INTEGER)""")
 
 
+def _take_out_mock_days(conn: sqlite3.Connection, now: int, dry_run: bool) -> int:
+    """── MOCK_DAYS_20261227 ── R3. Returns the candles found on the listed days.
+    Looks first and writes only when there are any, so a backtest never waits
+    here for a download that is writing. Commits by itself: a failure in the
+    scan that may follow must not put the days back."""
+    where = ("underlying=? AND instrument_type IN ('SPOT','FUT','CE','PE') "
+             "AND ts>=? AND ts<?")
+    found = []
+    for und, day in MOCK_DAYS:
+        lo = int(datetime.fromisoformat(day + "T00:00:00+05:30").timestamp())
+        a = (und, lo, lo + 86400)
+        n = conn.execute(f"SELECT COUNT(*) FROM backtest_candles_1m WHERE {where}",
+                         a).fetchone()[0]
+        if not n:
+            continue
+        found.append((f"{und} {day}", n))
+        if not dry_run:
+            conn.execute(
+                f"INSERT INTO {QUAR_TABLE}({_COLS},reason,sanitizer_version,"
+                f"quarantined_at) SELECT {_COLS},'MOCK_SESSION',?,? "
+                f"FROM backtest_candles_1m WHERE {where}",
+                (SANITIZER_VERSION, now, *a))
+            conn.execute(f"DELETE FROM backtest_candles_1m WHERE {where}", a)
+    total = sum(n for _d, n in found)
+    if found and not dry_run:
+        # the watermark follows when these were the newest rows (freed rowids
+        # are used again, see the stamp below)
+        conn.execute(f"UPDATE {META_TABLE} SET rows_quarantined_total="
+                     "rows_quarantined_total+?, rowid_watermark="
+                     "MIN(rowid_watermark, ?)", (total, _cs.max_rowid(conn)))
+        conn.commit()
+        _audit("[CORPUS_SANITIZER] exchange test sessions taken out of the "
+               "history: " + ", ".join(f"{d} ({n} candles)" for d, n in found))
+    return total
+
+
 def ensure_corpus_sane(db_path: str, *, dry_run: bool = False) -> Dict:
     """Idempotent, version-stamped corpus check. Cheap no-op when the DB is
     already stamped at SANITIZER_VERSION with no rows past the watermark.
@@ -129,6 +184,8 @@ def ensure_corpus_sane(db_path: str, *, dry_run: bool = False) -> Dict:
             report["reason"] = "no corpus table"
             return report
         _ensure_tables(c)
+        mock = _take_out_mock_days(conn, int(t0), dry_run)   # ── MOCK_DAYS_20261227 ──
+        report["quarantined_rows"] = mock
         meta = c.execute(f"SELECT * FROM {META_TABLE} WHERE id=1").fetchone()
         max_rid = _cs.max_rowid(conn)
 
@@ -166,7 +223,7 @@ def ensure_corpus_sane(db_path: str, *, dry_run: bool = False) -> Dict:
                    if len(v) < INTERLEAVE_MIN for r in v]
 
         if dry_run:
-            report["quarantined_rows"] = len(r1_rids) + sum(
+            report["quarantined_rows"] += len(r1_rids) + sum(
                 c.execute("SELECT COUNT(*) FROM backtest_candles_1m WHERE "
                           "tradingsymbol=? AND date(ts,'unixepoch',"
                           "'+5 hours','+30 minutes')=?", (s, d)).fetchone()[0]
@@ -174,8 +231,7 @@ def ensure_corpus_sane(db_path: str, *, dry_run: bool = False) -> Dict:
             conn.rollback()
             return report
 
-        cols = ("underlying,tradingsymbol,instrument_type,strike,expiry,"
-                "ts,open,high,low,close,volume,oi")
+        cols = _COLS
         moved = 0
         # R1 singles
         if r1_rids:
@@ -202,7 +258,7 @@ def ensure_corpus_sane(db_path: str, *, dry_run: bool = False) -> Dict:
                 "DELETE FROM backtest_candles_1m WHERE tradingsymbol=? AND "
                 "date(ts,'unixepoch','+5 hours','+30 minutes')=?", (s, d))
             moved += n
-        report["quarantined_rows"] = moved
+        report["quarantined_rows"] += moved
 
         # Stamp the watermark from the POST-deletion max rowid: SQLite
         # reuses freed rowids, so rows ingested after a quarantine of the
@@ -210,7 +266,7 @@ def ensure_corpus_sane(db_path: str, *, dry_run: bool = False) -> Dict:
         # silently skip scanning (caught by the incremental regression
         # test). Post-deletion max guarantees fresh inserts exceed it.
         max_rid = _cs.max_rowid(conn)
-        prev_total = meta["rows_quarantined_total"] if meta is not None else 0
+        prev_total = meta["rows_quarantined_total"] if meta is not None else mock
         c.execute(f"""INSERT INTO {META_TABLE}
                       (id, sanitizer_version, rowid_watermark, last_run_ts,
                        rows_quarantined_total)

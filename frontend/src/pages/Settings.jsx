@@ -2415,13 +2415,13 @@ function AdminSettings() {
                     style={{ maxWidth: 90 }} />
                 </Field>
               </Group>
-              {/* ── VET_SELL_SEAL_20261016 ── one sealed config · ── VET_ED31_20261213 ── Edition 3.1 text */}
+              {/* ── VET_SELL_SEAL_20261016 ── one sealed config · ── VET_ED31_20261213 ── Edition 3.1 text · ── MOCK_DAYS_20261227 ── figures without the two test Saturdays (DEF-329), data to 24 Dec 2026 */}
               <Group title="The tested setup">
                 <Note><b>Edition 3.1, the default.</b> Sells and keeps overnight, with a wing of ₹4 or less. Trend length 36. ATM offset −1, by days to expiry 0:0 and 4+:−3.
                   Opening flip guard 09:25 to 11:00. Two entries a day at most, no new trade from 14:30. No stop, no target, no daily stop.</Note>
-                <Note>Study from 1 January 2020 to 11 December 2026 at 10 lots: profit ₹113.5 lakh, deepest drop ₹4.46 lakh. Plan for about ₹6 lakh.</Note>
+                <Note>Backtest from 1 January 2020 to 24 December 2026 at 10 lots: profit ₹110.1 lakh, deepest drop ₹5.85 lakh, reached in December 2026. Plan for more than that.</Note>
                 <Note>Since 22 December 2026 also a minimum premium of ₹30, to hold the risk down: the study's result is about the same with and without it.</Note>
-                <Note>The same years with Edition 3 (no limit on entries, new trades until 15:00): ₹129.2 lakh, deepest drop ₹7.19 lakh. Edition 2: ₹91.8 lakh, ₹6.69 lakh.</Note>
+                <Note>The same years with Edition 3 (no limit on entries, new trades until 15:00): ₹126.0 lakh, deepest drop ₹8.59 lakh. Edition 2: ₹91.3 lakh, ₹6.69 lakh.</Note>
                 <Note>About half the wings of the study had a worked-out price. In LIVE it buys only real ones, so with ₹4 it trades less often than the backtest.</Note>
                 <Note>No longer used: NIFTY Buy A, NIFTY Buy B, DIXON Monthly Buy. More: VET_V1_Strategy_Bible_Ed3 PDF; the Edition 3.1 table is in the QA Register (TD-207, 13 December 2026).</Note>
               </Group>
