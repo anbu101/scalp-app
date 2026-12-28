@@ -469,6 +469,24 @@ check("forming minute = 13:04", lv.get("forming_ts") == F, lv.get("forming_ts"))
 check("leg forming bar = sampled o/h/l/c", r["legs_bars"][CE][-1] == [F, 80.0, 82.0, 79.0, 81.0], r["legs_bars"][CE][-1:])
 check("spot forming bar = sampled o/h/l/c", r["spot"]["bars"][-1] == [F, 23400.0, 23410.0, 23395.0, 23405.0], r["spot"]["bars"][-1:])
 check("forming bar never written to the corpus", not corpus_rows("tradingsymbol=? AND ts>=?", (CE, F)))
+# ── LIVE_CHART_FIX_20261228 ── (DEF-371) the same on a history that was made smaller (COMPACT_CANDLES): its candles are a view with one column more
+from app.backtest.util import compact_store as _CS   # noqa: E402
+_small = str(Path(DB).with_name("made_smaller.db"))
+with sqlite3.connect(DB) as _a, sqlite3.connect(_small) as _b:
+    _a.backup(_b)
+_a.close(); _b.close()   # noqa: E702
+_CS.convert(_small)
+_paths = LR.RC.runs_db_path
+RC.runs_db_path = lambda: _small
+try:
+    r2 = rep("trades", "tma2_trades:1", live=True, fill=False)
+finally:
+    RC.runs_db_path = _paths
+_c = sqlite3.connect(_small)
+_was = _CS.is_compact(_c); _c.close()   # noqa: E702
+check("TC-RPLV-0001 a history that was made smaller: the candle of the running minute is drawn as before, contract and index, and no note about it",
+      _was and r2.get("ok") and r2["legs_bars"][CE][-1:] == [[F, 80.0, 82.0, 79.0, 81.0]] and r2["spot"]["bars"][-1:] == [[F, 23400.0, 23410.0, 23395.0, 23405.0]]
+      and not [n for n in r2["notes"] if "forming bar" in n], (_was, r2.get("error"), (r2.get("legs_bars") or {}).get(CE, [])[-1:], r2.get("notes")))
 check("Kite fill wrote the closed 13:03 minute", bool(corpus_rows("tradingsymbol=? AND ts=?", (CE, ts_of(D25, 13, 3)))))
 check("…and nothing at/after the forming minute even though Kite served it",
       not corpus_rows("instrument_type='SPOT' AND ts>=? AND ts<?", (F, ts_of(D25, 23, 0))))

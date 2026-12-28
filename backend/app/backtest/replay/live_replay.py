@@ -822,12 +822,13 @@ def _hook_for(rows: List[tuple], errs: List[str]):
             return
         try:
             c = corpus.c
-            c.execute("CREATE TEMP TABLE IF NOT EXISTS rp_forming AS SELECT * FROM main.backtest_candles_1m WHERE 0")
+            from app.recorder.rec_db import union_select, COLS as _RC_COLS
+            # ── LIVE_CHART_FIX_20261228 ── (DEF-371) by name: a history that was made smaller is a view with one column more (rowid)
+            c.execute(f"CREATE TEMP TABLE IF NOT EXISTS rp_forming AS SELECT {_RC_COLS} FROM main.backtest_candles_1m WHERE 0")
             c.execute("DELETE FROM temp.rp_forming")
             c.executemany("INSERT INTO temp.rp_forming VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
             # ── DATA_RECORDER_20261029 ── the view keeps the recorder (when the
             # Corpus attached it) and adds the forming rows on top.
-            from app.recorder.rec_db import union_select, COLS as _RC_COLS
             base = union_select(c)
             c.execute("DROP VIEW IF EXISTS temp.backtest_candles_1m")
             c.execute("CREATE TEMP VIEW backtest_candles_1m AS " + base +
@@ -1035,6 +1036,12 @@ def _sensex(sid: str) -> Optional[str]:
     return "SENSEX" if (OV.UNDERLYING_SOURCE.get(sid) or {}).get("underlying") == "SENSEX" else None
 
 
+def _drawn(sid: str, underlying: str) -> str:
+    """── LIVE_CHART_FIX_20261228 ── (DEF-370) The index this strategy's chart is drawn on: Beacon's is BankNifty, although its Settings name none."""
+    from app.backtest.replay import overlays as OV
+    return str((OV.UNDERLYING_SOURCE.get(sid) or {}).get("underlying") or underlying)
+
+
 def _index_file(underlying: str) -> str:
     main = RC.runs_db_path()
     own = Path(main).parent / "corpus" / "SENSEX.db"
@@ -1101,7 +1108,7 @@ def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict
            "date_from": None, "date_to": None, "trades": [ghost], "groups": [[ghost]], "window_until_ts": end_ts}
     info: Dict[str, dict] = {}
     errs: List[str] = []
-    if live_now and underlying != "SENSEX":   # ── SNX_V1_20261228 ── SPOT_IDENT is NIFTY's price, never drawn on a Sensex chart
+    if live_now and _drawn(sid, underlying) == "NIFTY":   # ── LIVE_CHART_FIX_20261228 ── SPOT_IDENT is NIFTY's price, never drawn on a Sensex or a BankNifty chart
         _TRACKER.touch([SPOT_IDENT])
         f_rows, info = _forming(path, {SPOT_IDENT: {}}, now)
         run["corpus_hook"] = _hook_for(f_rows, errs)

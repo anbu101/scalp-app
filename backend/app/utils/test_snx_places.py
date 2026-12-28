@@ -335,6 +335,7 @@ try:
 
     candles(BT_DB, "NIFTY", "NIFTYSPOT", 26000.0, (22, 23, 24))
     candles(BT_DB.parent / "corpus" / "SENSEX.db", "SENSEX", "SENSEXSPOT", 85000.0, (23, 24))
+    candles(BT_DB.parent / "corpus" / "BANKNIFTY.db", "BANKNIFTY", "BANKNIFTYSPOT", 62000.0, (23, 24))
     asked = []
 
     class ChartKite:
@@ -370,6 +371,12 @@ try:
         ok = isinstance(w, dict) and w.get("ok")
         check("TC-SNXP-0039", "… and a NIFTY strategy's chart still shows NIFTY with its live price", ok and w["live"]["spot_ltp"] == 26111.0 and {round(b[4]) for b in w["spot"]["bars"]} >= {26001},
               w if not ok else w.get("live"))
+        w = tried(LR.build_watch, "BB_V3", fill=False, live=True)   # ── LIVE_CHART_FIX_20261228 ── (DEF-370)
+        ok = isinstance(w, dict) and w.get("ok")
+        closes = {round(b[4]) for b in w["spot"]["bars"]} if ok else set()
+        check("TC-SNXP-0043", "… and Beacon's chart without a trade shows BankNifty candles, without NIFTY's price on them",
+              ok and closes == {62001} and w["live"]["spot_ltp"] is None and not [o for o in w["spot"]["overlays"] if o.get("kind") == "live"],
+              w if not ok else (closes, w.get("live")))
     finally:
         RC.runs_db_path, LR._now_ts, LR._kite, LR._read_ltp, LR._TRACKER_THREAD, LR._sessions, LR.live_session = keep
 
