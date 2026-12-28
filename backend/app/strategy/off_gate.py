@@ -119,9 +119,12 @@ def in_use(sid: str) -> bool:
 
 
 # ───────────────────────────── the gate ─────────────────────────────
-def _bell(sid: str, msg: str) -> None:
+def _bell(sid: str, msg: str, late: bool = False) -> None:        # its words for the bell: event_bus/alert_words.py
     from app.event_bus.inapp_events import record_alert
-    record_alert("STRATEGY_ON", msg, severity="info", strategy_id=sid)
+    if late:
+        record_alert("STRATEGY_ON_NEXT", msg, severity="info", strategy_id=sid)
+    else:
+        record_alert("STRATEGY_ON", msg, severity="info", strategy_id=sid)
 
 
 def _forget_contracts(sid: str) -> None:
@@ -134,8 +137,10 @@ def _say_on(sid: str, day_loop: bool) -> None:
     from app.config.strategy_display import codename
     from app.utils import day_cycle as DC
     late = day_loop and not (DC._is_trading_day_safe(DC.ist_today()) and DC.ARM_START_MIN <= DC.ist_now_min() < DC.BOOT_CUTOFF_MIN)
-    _bell(sid, f"{codename(sid)} is switched on. " + ("It starts on the next trading morning at 08:30." if late else
-                                                     "It is starting now and is ready in about a minute."))
+    if late:
+        _bell(sid, f"{codename(sid)} is switched on. It starts on the next trading morning at 08:30.", True)
+    else:
+        _bell(sid, f"{codename(sid)} is switched on. It is starting now and is ready in about a minute.")
 
 
 async def wait_until_in_use(sid: str, *, day_loop: bool = False, tell: bool = True) -> bool:

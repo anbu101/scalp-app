@@ -187,6 +187,8 @@ _k("cfg", "error", "{N}: settings could not be read", "It sends no real orders u
 _k("cfg_day", "error", "{N}: no trade today", "Its settings could not be read or used. Check them in Settings.", SET)
 _k("mode_live", "warning", "{N} is now Live", "The next trade sends a real order.")
 _k("mode_now", "info", "{N}: mode changed", "It applies from the next trade.")
+_k("on_now", "info", "{N}: switched on", "It is starting now and is ready in about a minute.")      # ── OFF_REST_20261228 ──
+_k("on_next", "info", "{N}: switched on", "It starts on the next trading morning at 08:30.")
 _k("paper_twin", "warning", "{N}: a paper trade is still open", "The app closes it as soon as it has a price. No real order is involved.")
 _k("paper_twin_ok", "info", "{N}: old paper trade closed", "Paper only. No real order was sent.")
 _k("account_now", "info", "{N}: account changed", "New trades go to {account}.")
@@ -307,7 +309,7 @@ for _kind, _codes in {
     "untracked": "TMA_UNWIND_FAIL", "untracked_more": "TSG_ORPHAN_POSITION TSG_UNKNOWN_ROWS IC_ORPHAN_LIVE",
     "unsure": "TMA_ENTRY_UNRESOLVED TMA2_ENTRY_UNRESOLVED TMA2_KICKER_UNRESOLVED TMA2_KICKER_ERR TSG_ENTRY_ORDER_UNRESOLVED "
               "TSG_ENTRY_UNKNOWN IC_EXIT_FILL_REFUSED SNX_ORDER_OPEN SNX_NOTE_BAD",
-    "mismatch": "TMA_RECON_MISMATCH SNX_NOT_THERE", "sold_twice": "SNX_SOLD_TWICE", "open_order": "SNX_SECOND_SALE", "sale_out": "SNX_SALE_OUT",      # ── SNX_LIVE_SAFE_20261228 ──
+    "mismatch": "TMA_RECON_MISMATCH SNX_NOT_THERE", "sold_twice": "SNX_SOLD_TWICE", "open_order": "SNX_SECOND_SALE", "sale_out": "SNX_SALE_OUT", "on_now": "STRATEGY_ON", "on_next": "STRATEGY_ON_NEXT",      # ── SNX_LIVE_SAFE_20261228 ──
     "short_now": "SNX_SHORT",
     "partial": "PARTIAL_FILL V3_PARTIAL_FILL V5_PARTIAL_FILL",
     "more_groups": "TMA_MULTI_GROUP RESUME_DOUBLE", "row_unsaved": "LIVE_ROW_FAIL TMA2_KICKER_DB", "paper_unsaved": "PAPER_ROW_FAIL",

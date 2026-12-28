@@ -161,7 +161,7 @@ DC.ist_now_min, DC.ist_today, DC._POLL_S = (lambda: CLOCK["min"]), (lambda: CLOC
 DC._is_trading_day_safe = lambda d: True
 if G:
     G.POLL_S = 0.05
-    G._bell = lambda sid, msg: BELL.append((sid, msg))
+    REAL_BELL, G._bell = G._bell, lambda sid, msg, late=False: BELL.append((sid, msg))
 SF.POLL_WAKE_S = 0.05
 LOOPS = {"SCALP_V1": lambda: V1.selection_loop("SCALP_V1", BROKER), "SCALP_V3": lambda: V3.scalp_v3_selection_loop(BROKER),
          "SCALP_V5": lambda: V5.scalpv5_selection_loop(BROKER), "BB_V1": lambda: BB1.start_bb_runtime(BROKER),
@@ -367,6 +367,16 @@ play(["TMA_V2"], late)
 CLOCK["day"] = date(2026, 12, 29)
 check("TC-OFFR-0007", "Timberwolf switched on at 15:05 does not start any more that day; it does the next morning", [x[0] for x in EV] == ["evening", "build", "socket"], EV)
 check("TC-OFFR-0007", "… and the bell says that", len(BELL) == 1 and "next trading morning" in BELL[0][1], BELL)
+
+if G:
+    import app.event_bus.inapp_events as IE                         # noqa: E402
+    from app.event_bus import alert_words as AW                     # noqa: E402
+    IE._events.clear()
+    REAL_BELL("SCALP_V3", "Scenic is switched on. It is starting now and is ready in about a minute.")
+    REAL_BELL("TMA_V2", "Timberwolf is switched on. It starts on the next trading morning at 08:30.", True)
+    read = [[AW.words(e, admin, e["strategy_id"])[k] for k in ("title", "text")] for e in list(IE._events) for admin in (True, False)]
+    check("TC-OFFR-0017", "what the bell shows, to an admin and to a standard user: the strategy is switched on, and when it starts",
+          len(read) == 4 and ["Scenic" in t or "Timberwolf" in t for t, _ in read] == [True] * 4 and all(t.endswith(": switched on") for t, _ in read) and all("starting now" in x for _, x in read[:2]) and all("next trading morning" in x for _, x in read[2:]), read)
 
 fresh(SCALP_V3="PAPER")
 
