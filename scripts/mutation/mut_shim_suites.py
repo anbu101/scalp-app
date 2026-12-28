@@ -24,8 +24,10 @@ import json
 import os
 import runpy
 import select
+import shutil
 import signal
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -101,7 +103,31 @@ def _child(rel, kind, root):
         return _exit_code(e)
 
 
+# ── MUT_TMP_EXITS_20261228 ── (DEF-380) every suite leaves temp folders behind, and the run's sweeper may only delete
+# what is older than the longest a suite may run: 2 h 9 min for broker_truth, so on 27 Dec its run held 442,000
+# folders, 10 GB, and they stayed when it was stopped. Each suite's fork now gets a temp folder of its own, named
+# after THIS process (s<pid>_…), and it is removed the moment the fork ends or is killed. If this process is killed
+# first, the sweeper sees that the pid in the name is gone and removes the folder within the minute.
+def _suite_tmp():
+    base = os.environ.get("TMPDIR") or ""
+    if not os.path.isdir(base):
+        return None
+    try:
+        return tempfile.mkdtemp(prefix=f"s{os.getpid()}_", dir=base)
+    except OSError:
+        return None
+
+
 def run_suite(rel, kind, root=ROOT, limit_s=None):
+    own_tmp = _suite_tmp()
+    try:
+        return _run_suite(rel, kind, root, limit_s, own_tmp)
+    finally:
+        if own_tmp:
+            shutil.rmtree(own_tmp, ignore_errors=True)
+
+
+def _run_suite(rel, kind, root, limit_s, own_tmp):
     st = _mutmut_state()
     seen = set(st._stats) if st is not None else set()
     r, w = os.pipe()
@@ -110,6 +136,9 @@ def run_suite(rel, kind, root=ROOT, limit_s=None):
     pid = os.fork()
     if pid == 0:                                    # ── the suite's own process
         os.close(r)
+        if own_tmp:                                  # MUT_TMP_EXITS_20261228
+            os.environ.update(TMPDIR=own_tmp, TMP=own_tmp, TEMP=own_tmp)
+            tempfile.tempdir = None
         threading.Thread(target=_orphan_watch, args=(os.getppid(),), daemon=True).start()
         rc = 1
         try:

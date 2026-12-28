@@ -146,6 +146,41 @@ def backups(root=ROOT, days=30, now=None):
     return out
 
 
+def mutation_tmp(work=None):
+    """[(path, bytes)] of what the weekly mutation run left in <work>/tmp/<module> (default ~/scalp-mutation),
+    for the modules no run is on: a run holds a lock on its folder. [MUT_TMP_EXITS_20261228, DEF-380]"""
+    import fcntl
+    base = os.path.join(work or os.path.expanduser("~/scalp-mutation"), "tmp")
+    out = []
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return out
+    held = []
+    for name in names:
+        d = os.path.join(base, name)
+        if os.path.islink(d) or not os.path.isdir(d):
+            continue
+        try:
+            fd = os.open(d, os.O_RDONLY)
+        except OSError:
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            held.append(name)
+            continue
+        finally:
+            os.close(fd)
+        try:
+            out += [(os.path.join(d, n), _tree(os.path.join(d, n))[0]) for n in os.listdir(d)]
+        except OSError:
+            pass
+    if held:                                       # a run is going: the shared folder may be its own
+        out = [(p, s) for p, s in out if os.path.basename(os.path.dirname(p)) != "_shared"]
+    return out
+
+
 def build_output(root=ROOT):
     """[(path, bytes)] of the regenerable build output that exists."""
     out = []
@@ -213,7 +248,8 @@ def main(argv):
         print(f"{n} stale temp leftover(s), {mb} MB")
         return 0
     groups = [("stale temp leftovers (older than %g h)" % age, temp_leftovers(None, repo_prefixes(root), age)),
-              ("apply-script backups (older than %g days)" % bak_days, backups(root, bak_days))]
+              ("apply-script backups (older than %g days)" % bak_days, backups(root, bak_days)),
+              ("mutation run temp leftovers (no run on the module)", mutation_tmp())]
     if build:
         groups.append(("regenerable build output", build_output(root)))
     total = 0

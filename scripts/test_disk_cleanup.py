@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# scripts/test_disk_cleanup.py — ── DISK_HYGIENE_20261212 ── (TD-206, DEF-163) TC-DISK-0001…0008
+# scripts/test_disk_cleanup.py — ── DISK_HYGIENE_20261212 ── (TD-206, DEF-163) TC-DISK-0001…0008 · MUT_TMP_EXITS_20261228: TC-DISK-0010
 #
 # scripts/disk_cleanup.py takes back what the project leaves on the disk, and
 # only that; scripts/run_suites.py gives every suite a TMPDIR of its own and
@@ -224,6 +224,24 @@ else:
     r = _sp.run([py, "-c", code, "0"], cwd=str(ui_dir), env=env9, capture_output=True, text=True, timeout=120)
     tmp_c = next((ln[4:] for ln in r.stdout.splitlines() if ln.startswith("TMP=")), "")
     check("TC-DISK-0009", "SCALP_KEEP_TMP=1 keeps it", bool(tmp_c) and os.path.isdir(tmp_c), tmp_c)
+
+# ── MUT_TMP_EXITS_20261228 ── (DEF-380) TC-DISK-0010
+import fcntl as _fc  # noqa: E402
+mw = ROOT / "scalp-mutation"
+touch(mw / "tmp" / "broker_truth" / "vet_mp_bt_x" / "pack.db", text="x" * 5000)
+touch(mw / "tmp" / "broker_truth" / "GTT_KILL_y" / "f", text="x" * 100)
+touch(mw / "tmp" / "kill_switch" / "in_use" / "f", text="x" * 100)
+touch(mw / "tmp" / "_shared" / "pre_z" / "f", text="x" * 100)
+got = {os.path.relpath(p, mw / "tmp"): s for p, s in dc.mutation_tmp(str(mw))}
+_h = os.open(str(mw / "tmp" / "kill_switch"), os.O_RDONLY)
+_fc.flock(_h, _fc.LOCK_EX | _fc.LOCK_NB)
+got2 = sorted(os.path.relpath(p, mw / "tmp") for p, s in dc.mutation_tmp(str(mw)))
+os.close(_h)
+check("TC-DISK-0010", "the mutation run's temp leftovers are listed with their sizes; with a run on one module, that "
+      "module's folder and the shared one are left out; no such folder is an empty list",
+      sorted(got) == ["_shared/pre_z", "broker_truth/GTT_KILL_y", "broker_truth/vet_mp_bt_x", "kill_switch/in_use"]
+      and got["broker_truth/vet_mp_bt_x"] >= 5000 and got2 == ["broker_truth/GTT_KILL_y", "broker_truth/vet_mp_bt_x"]
+      and dc.mutation_tmp(str(ROOT / "nope")) == [], (got, got2))
 
 shutil.rmtree(ROOT, ignore_errors=True)
 print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # scripts/mutation/test_weekly.py — ── WEEKLY_MUTATION_20261128 ── (TD-133) TC-MUT-0016…0022
 # ── WEEKLY_RESUME_20261220 ── (TD-307 / DEF-226) TC-MUT-0023…0029: the resumable run (tick)
+# ── MUT_TMP_EXITS_20261228 ── (DEF-380) TC-MUT-0040, 0041: temp leftovers swept first; a busy module is waited for
 #
 # Checks the weekly mutation job without mutmut: reading SUMMARY.md and
 # survivors.txt, the comparison with last week, a whole run with a fake runner
@@ -323,6 +324,70 @@ chk("TC-MUT-0029", "a tick while another is running does nothing", rc == 0 and c
 W.set_done_slot(to, 0)
 rc = T(SAT10 + 60)
 chk("TC-MUT-0029", "the lock is the process's: once that process ends the next tick runs", rc == 0 and len(calls()) == 2)
+
+# ── MUT_TMP_EXITS_20261228 ── (DEF-380) TC-MUT-0040, 0041
+fake3 = os.path.join(TMP, "fake_runner3.py")
+with open(fake3, "w") as f:
+    f.write("import json, os, sys\n"
+            "a = sys.argv[1:]\n"
+            "w = a[a.index('--work') + 1]\n"
+            "mod = a[a.index('--work') - 1]\n"
+            "seen = {d: sorted(os.listdir(os.path.join(w, 'tmp', d))) for d in sorted(os.listdir(os.path.join(w, 'tmp')))}\n"
+            "cf = os.path.join(os.path.dirname(w), 'calls3.json')\n"
+            "calls = json.load(open(cf)) if os.path.exists(cf) else []\n"
+            "calls.append([a, seen])\n"
+            "json.dump(calls, open(cf, 'w'))\n"
+            "if os.environ.get('FAKE_BUSY') == mod:\n    sys.exit(75)\n"
+            "sp = os.path.join(w, 'state.json')\n"
+            "state = json.load(open(sp)) if os.path.exists(sp) else {}\n"
+            "state[mod] = {'status': 'done'}\n"
+            "os.makedirs(os.path.join(w, mod), exist_ok=True)\n"
+            "json.dump(state, open(sp, 'w'))\n"
+            "open(os.path.join(w, 'SUMMARY.md'), 'w').write(open(os.environ['FAKE_SUMMARY']).read())\n")
+
+
+def T3(now):
+    return W.tick(tw, to, 12, 6, 10, 0, runner=fake3, modules=MODS, now_fn=lambda: now)
+
+
+def calls3():
+    cf = os.path.join(TMP, "calls3.json")
+    return json.load(open(cf)) if os.path.exists(cf) else []
+
+
+reset_tick()
+for d in ("broker_truth", "exit_order_driver", "_shared"):
+    os.makedirs(os.path.join(tw, "tmp", d, "vet_mp_bt_left", "deep"))
+    open(os.path.join(tw, "tmp", d, "left_file"), "w").close()
+os.makedirs(os.path.join(tw, "tmp", "kill_switch", "in_use"))
+held = os.open(os.path.join(tw, "tmp", "kill_switch"), os.O_RDONLY)     # a run by hand is on this module
+fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+rc = T3(SAT10 + 300)
+c3 = calls3()
+chk("TC-MUT-0040", "the weekly job first empties the temp folders a killed run left (10 GB on 27 Dec): the first module "
+    "already finds its own and the other module's folder empty. A folder that a run going by hand holds is not "
+    "touched, nor the shared one while that run goes",
+    rc == 0 and len(c3) == 2 and c3[0][1] == {"_shared": ["left_file", "vet_mp_bt_left"], "broker_truth": [],
+                                               "exit_order_driver": [], "kill_switch": ["in_use"]}, (rc, c3))
+os.close(held)
+reset_tick()
+if os.path.exists(os.path.join(TMP, "calls3.json")):
+    os.remove(os.path.join(TMP, "calls3.json"))
+os.makedirs(os.path.join(tw, "tmp"))
+os.environ["FAKE_BUSY"] = "broker_truth"
+rc = T3(SAT10 + 300)
+p1, n1 = pend(), len(calls3())
+runs1 = [d for d in os.listdir(to) if W.RUN_DIR.fullmatch(d)]
+del os.environ["FAKE_BUSY"]
+rc2 = T3(SAT10 + 2100)
+c3 = calls3()
+chk("TC-MUT-0041", "another run is on the module the weekly job wants (the runner says so, exit 75): the job waits, "
+    "nothing counts as a failed go and no report is written; the next tick starts the module afresh and finishes "
+    "the week",
+    rc == 0 and n1 == 1 and runs1 == [] and p1 and p1["mods"]["broker_truth"]["tries"] == 0
+    and p1["mods"]["broker_truth"]["begun"] is False and p1["mods"]["broker_truth"]["status"].startswith("waiting")
+    and rc2 == 0 and len(c3) == 3 and c3[1][0][0] == "--fresh" and pend() is None and W.done_slot(to) == SAT10,
+    (rc, n1, runs1, p1, rc2, [c[0] for c in c3]))
 
 # ── TC-MUT-0022 standard library only ────────────────────────────────
 tree = ast.parse(open(os.path.join(HERE, "weekly.py"), encoding="utf-8").read())

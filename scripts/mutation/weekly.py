@@ -39,7 +39,9 @@
 # (Mon–Fri 08:45–15:45 local): a module gets --budget-min up to the next open and
 # pauses there; the first tick after the close resumes it. Every slot ends in a
 # snapshot: complete, or INCOMPLETE once a module has failed MAX_TRIES times or the
-# next week's slot arrives. On battery the start banner says to plug in (a closed
+# next week's slot arrives. MUT_TMP_EXITS_20261228 (DEF-380): every tick that has work first empties the temp
+# folders under <work>/tmp that no run holds (what a kill or a power cut left), and a module that another run
+# is on is waited for, not tried again. On battery the start banner says to plug in (a closed
 # lid sleeps a Mac on battery whatever caffeinate says; the run then waits).
 # Stdlib only.
 import fcntl
@@ -422,9 +424,24 @@ def power_source():
     return "battery" if "Battery Power" in r else "ac" if "AC Power" in r else ""
 
 
+BUSY_RC = 75                                       # mutmut_run.BUSY_RC: another run of that module is going
+
+
+def sweep_idle_tmp(work):
+    """MUT_TMP_EXITS_20261228: empty the temp folders in <work>/tmp that no run holds. → entries removed."""
+    try:
+        spec = importlib.util.spec_from_file_location("mutmut_run_sweep", RUNNER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return int(mod.sweep_idle_tmp(work))
+    except Exception as e:                         # never a reason not to run
+        print(f"temp folders not swept: {e!r}")
+        return 0
+
+
 def run_modules(work, out, p, runner, python, now_fn):
     """Run the slot's modules still to do, one at a time; a module that fails is tried
-    again (resuming) up to MAX_TRIES goes in all. → 'finished' | 'market'."""
+    again (resuming) up to MAX_TRIES goes in all. → 'finished' | 'market' | 'busy'."""
     for mod, m in p["mods"].items():
         while m["status"] not in ("done", "gave up"):
             if m["tries"] >= MAX_TRIES:
@@ -441,6 +458,10 @@ def run_modules(work, out, p, runner, python, now_fn):
             _jsave(pending_path(out), p)
             rc = subprocess.run([python, runner] + (["--fresh"] if fresh else []) + [mod, "--work", work,
                                 "--budget-min", str(int(budget))], cwd=ROOT).returncode
+            if rc == BUSY_RC:                         # MUT_TMP_EXITS_20261228: not a go at all
+                m.update(tries=m["tries"] - 1, begun=not fresh, status="waiting (another run of it is going)")
+                _jsave(pending_path(out), p)
+                return "busy"
             st = str(((_jload(os.path.join(work, "state.json"), {}) or {}).get(mod) or {}).get("status", "missing"))
             if st.startswith("paused (budget)"):      # stopped for the market: not a failed go
                 m.update(tries=m["tries"] - 1, status="paused (market hours)")
@@ -487,8 +508,15 @@ def tick(work, out, keep, weekday, hour, minute, notify_end=False, runner=RUNNER
         else:
             print("carrying on the unfinished weekly run: "
                   + ", ".join(f"{m} {v['status']}" for m, v in p["mods"].items()))
-        if run_modules(work, out, p, runner, python, now_fn) == "market":
+        n = sweep_idle_tmp(work)
+        if n:
+            print(f"removed {n} temp leftover(s) of an earlier run from {os.path.join(work, 'tmp')}")
+        how = run_modules(work, out, p, runner, python, now_fn)
+        if how == "market":
             print("paused for market hours — the first tick after the close carries on")
+            return 0
+        if how == "busy":
+            print("another mutation run is on the next module — the next tick tries again")
             return 0
         return _finish(work, out, keep, p, notify_end)
     finally:

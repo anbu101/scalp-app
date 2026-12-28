@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # scripts/mutation/mutmut_run.py — ── MUTMUT_20261117 ── (TD-043) · MUT_SKIP_LOGS_20261122 (DEF-083)
-#   · MUT_TMP_SWEEP_20261122 (DEF-085)
+#   · MUT_TMP_SWEEP_20261122 (DEF-085) · MUT_TMP_EXITS_20261228 (DEF-380)
 #
 # Weekend mutation testing (mutmut 3) of the safety-critical backend modules.
 # Offline, resumable, and it never touches the live app: every module runs in
@@ -27,6 +27,7 @@
 # Stdlib only (runs on the system python3; mutmut lives in <work>/.venv).
 import argparse
 import ast
+import fcntl
 import hashlib
 import json
 import os
@@ -36,6 +37,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -204,6 +206,113 @@ def unsafe_work_dir(work, home=None):
 # run pauses (resumable) when the disk falls below LOW_DISK_GB free.
 LOW_DISK_GB = 2.0
 SWEEP_EVERY_S = 30.0
+# ── MUT_TMP_EXITS_20261228 ── (DEF-380, TD-399) "older than the longest suite may run" became 2 h 9 min for
+# broker_truth on 27 Dec (KILL_GAP_TESTS tripled it), so a run in good health held 442,000 temp folders, 10 GB;
+# that run was then stopped with no chance to clean up (state.json still said "running") and the 10 GB stayed.
+#   · each suite now has its own temp folder, removed when the suite ends (mut_shim_suites.py); the sweeper also
+#     removes at once a suite folder whose process is gone, and stops the run (resumable) over TMP_CAP_GB
+#   · the folder is emptied on every way out of run_module: done, failed clean pass, exception, budget, Ctrl-C,
+#     SIGTERM / SIGHUP (Stopped) — and mutmut is stopped with it, never left running without a sweeper
+#   · a run empties its own module's folder first (what a kill -9 or a power cut left), and holds a lock on the
+#     folder while it runs, so nothing else empties it under a live run: sweep_idle_tmp, which the weekly driver
+#     calls at the start of every tick, skips a locked folder; a second run of the same module is refused (BUSY_RC)
+TMP_CAP_GB = 4.0
+BUSY_RC = 75
+SUITE_TMP = re.compile(r"s(\d+)_")                  # mut_shim_suites._suite_tmp: s<pid of the suite's parent>_…
+
+
+class Stopped(BaseException):
+    """SIGTERM or SIGHUP reached the runner (a logout, a restart, a kill): stop mutmut, clean up, leave."""
+
+
+def _on_signal(signum, _frame):
+    raise Stopped(signum)
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:                                # not ours to signal: it is there
+        return True
+    return True
+
+
+def lock_tmp(work, mod):
+    """A lock on <work>/tmp/<mod> for as long as the returned fd is open (it goes with the process, however that
+    ends). None when another process holds it, or the folder cannot be opened."""
+    try:
+        fd = os.open(tmp_dir(work, mod), os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def sweep_idle_tmp(work):
+    """Empty every <work>/tmp/<module> that no run holds (and the shared one when no run is going at all).
+    Returns how many entries went. Never raises."""
+    base, n, busy = os.path.join(work, "tmp"), 0, False
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return 0
+    for name in names:
+        d = os.path.join(base, name)
+        if name == "_shared" or os.path.islink(d) or not os.path.isdir(d):
+            continue
+        fd = lock_tmp(work, name)
+        if fd is None:
+            busy = True
+            continue
+        try:
+            n += sweep_tmp(d, 0)
+        finally:
+            os.close(fd)
+    if not busy:
+        n += sweep_tmp(os.path.join(base, "_shared"), 0)
+    return n
+
+
+def tmp_over(d, cap_gb):
+    """True as soon as what `d` holds on the disk passes cap_gb (it stops counting there). Never raises."""
+    cap, total, stack = cap_gb * 2**30, 0, [d]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(e.path)
+                        else:
+                            total += e.stat(follow_symlinks=False).st_blocks * 512
+                    except OSError:
+                        continue
+                    if total > cap:
+                        return True
+        except OSError:
+            continue
+    return False
+
+
+def stop_group(p, grace=120):
+    """Ctrl-C to mutmut and everything it started; a kill if that takes longer than `grace` seconds, or at once
+    if this process is signalled again while it waits."""
+    for sig, wait in ((signal.SIGINT, grace), (signal.SIGKILL, 30)):
+        try:
+            os.killpg(p.pid, sig)
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=wait)
+            return
+        except BaseException:                      # too slow, or a second signal: no more patience
+            continue
 
 
 def tmp_dir(work, mod=None):
@@ -216,8 +325,9 @@ def tmp_dir(work, mod=None):
 
 
 def sweep_tmp(d, max_age_s, now=None):
-    """Delete entries of `d` last touched more than max_age_s ago (all with max_age_s=0). Returns
-    how many were deleted. Never raises."""
+    """Delete entries of `d` last touched more than max_age_s ago (all with max_age_s=0), and at any age a
+    suite's own folder (s<pid>_…) whose process is gone [MUT_TMP_EXITS_20261228]. Returns how many were
+    deleted. Never raises."""
     now = time.time() if now is None else now
     n = 0
     try:
@@ -228,7 +338,9 @@ def sweep_tmp(d, max_age_s, now=None):
         p = os.path.join(d, name)
         try:
             if max_age_s and now - os.lstat(p).st_mtime <= max_age_s:
-                continue
+                own = SUITE_TMP.match(name)
+                if not own or pid_alive(int(own.group(1))):
+                    continue
             if os.path.isdir(p) and not os.path.islink(p):
                 shutil.rmtree(p, ignore_errors=True)
             else:
@@ -467,6 +579,11 @@ def build_workspace(work, mod, fresh=False):
                     "timeout_multiplier = 3.0\ntimeout_constant = 30.0\n")
         with open(stamp_f, "w", encoding="utf-8") as f:
             json.dump(stamp, f)
+    for src, dst in (("mut_shim_suites.py", "test_mut_suites.py"), ("mut_shim_conftest.py", "conftest.py")):
+        for td in (os.path.join(ws, "tests"), os.path.join(ws, "mutants", "tests")):   # MUT_TMP_EXITS_20261228: a
+            if os.path.isdir(td) and sha(os.path.join(HERE, src)) != (               # resumed run gets today's shim
+                    sha(os.path.join(td, dst)) if os.path.exists(os.path.join(td, dst)) else ""):
+                shutil.copy2(os.path.join(HERE, src), os.path.join(td, dst))
     freed = prune_skipped(ws)
     if freed:                            # printed, not a note: a note restarts the module's state
         print(f"{mod}: removed {freed / 2**20:.1f} MB of copied app logs (results kept)", flush=True)
@@ -486,10 +603,19 @@ def preflight(work, ws, rel, kind, timeout=600):
         env["PYTHONPATH"] = ws + os.pathsep + "."
     else:
         cmd, cwd = [py, path], ws
+    own = None                                     # MUT_TMP_EXITS_20261228: gone when the suite ends, however
+    try:
+        own = tempfile.mkdtemp(prefix="pre_", dir=env["TMPDIR"])
+        env.update(TMPDIR=own, TMP=own, TEMP=own)
+    except OSError:
+        pass
     try:
         r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return f"preflight timeout {timeout}s"
+    finally:
+        if own:
+            shutil.rmtree(own, ignore_errors=True)
     return "" if r.returncode == 0 else f"fails unmutated (exit {r.returncode})"
 
 
@@ -563,11 +689,31 @@ def survivor_line(ws, rel, diff):
 
 
 def run_module(work, mod, jobs, budget_min, fresh, state):
+    """One module's run. Returns BUSY_RC when another run of this module is going, else None. The module's temp
+    folder is emptied before and after, whatever happens in between [MUT_TMP_EXITS_20261228]."""
+    lock = lock_tmp(work, mod)
+    if lock is None:
+        print(f"{mod}: another run of this module is going in {work} — left alone", flush=True)
+        return BUSY_RC
+    tmp = tmp_dir(work, mod)
+    try:
+        n = sweep_tmp(tmp, 0)                      # what a run that was killed outright left behind
+        if n:
+            print(f"{mod}: removed {n} temp leftover(s) of an earlier run", flush=True)
+        _run_module(work, mod, jobs, budget_min, fresh, state, tmp)
+    finally:
+        sweep_tmp(tmp, 0)
+        sweep_tmp(tmp_dir(work), 0)                # preflight leftovers
+        os.close(lock)
+    return None
+
+
+def _run_module(work, mod, jobs, budget_min, fresh, state, tmp):
     mm = mutmut_bin(work)
     ws, note = build_workspace(work, mod, fresh)
     sweep_tmp(tmp_dir(work), 0)                    # preflight leftovers
     env = clean_env(work, mod=mod)
-    tmp, age = env["TMPDIR"], sweep_age_s(ws)
+    age = sweep_age_s(ws)
     st = state.setdefault(mod, {})
     if note:
         st.clear()
@@ -581,21 +727,29 @@ def run_module(work, mod, jobs, budget_min, fresh, state):
         log_start = log.tell()                     # ── MUT_FLAKY_RETRY_20261126 ── this run's part of the log
         p = subprocess.Popen([mm, "run", "--max-children", str(jobs)], cwd=ws, env=env, stdout=log,
                              stderr=subprocess.STDOUT, start_new_session=True)
-        low = []
+        low, big = [], []
         stop = threading.Event()
+
+        def _pause(why):
+            log.write(f"\n==== {FENCE} {why} — pausing\n")
+            log.flush()
+            try:
+                os.killpg(p.pid, signal.SIGINT)
+            except OSError:
+                pass
 
         def _sweeper():
             while not stop.wait(SWEEP_EVERY_S):
                 sweep_tmp(tmp, age)
+                if low or big:
+                    continue
                 gb = free_gb(work)
-                if gb is not None and gb < LOW_DISK_GB and not low:
+                if gb is not None and gb < LOW_DISK_GB:
                     low.append(gb)
-                    log.write(f"\n==== {FENCE} disk low ({gb:.1f} GB free) — pausing\n")
-                    log.flush()
-                    try:
-                        os.killpg(p.pid, signal.SIGINT)
-                    except OSError:
-                        pass
+                    _pause(f"disk low ({gb:.1f} GB free)")
+                elif tmp_over(tmp, TMP_CAP_GB):    # MUT_TMP_EXITS_20261228: never again 10 GB of it
+                    big.append(TMP_CAP_GB)
+                    _pause(f"temp folder over {TMP_CAP_GB:g} GB")
         threading.Thread(target=_sweeper, daemon=True, name="mut-tmp-sweep").start()
         try:
             p.wait(timeout=budget_min * 60 if budget_min else None)
@@ -603,19 +757,21 @@ def run_module(work, mod, jobs, budget_min, fresh, state):
             if low:
                 st["status"] = (f"paused (disk low: {low[0]:.1f} GB free) — free space, then rerun "
                                 "to resume")
+            if big:
+                st["status"] = f"paused (temp folder over {big[0]:g} GB) — rerun to resume"
         except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGINT)
-            try:
-                p.wait(timeout=120)
-            except subprocess.TimeoutExpired:
-                os.killpg(p.pid, signal.SIGKILL)
-                p.wait()
+            stop_group(p)
             st["status"] = "paused (budget) — rerun to resume"
-        except KeyboardInterrupt:
-            os.killpg(p.pid, signal.SIGINT)
-            p.wait()
-            st["status"] = "paused (Ctrl-C) — rerun to resume"
+        except (KeyboardInterrupt, Stopped) as e:
+            stop_group(p, 120 if isinstance(e, KeyboardInterrupt) else 10)
+            st["status"] = ("paused (Ctrl-C)" if isinstance(e, KeyboardInterrupt) else "stopped (signal)") \
+                + " — rerun to resume"
             st["seconds"] = st.get("seconds", 0) + (time.time() - t0)
+            save_state(work, state)
+            raise
+        except BaseException:                      # anything else: mutmut never runs on without its sweeper
+            stop_group(p, 10)
+            st["status"] = "stopped (runner error) — rerun to resume"
             save_state(work, state)
             raise
         finally:
@@ -625,9 +781,8 @@ def run_module(work, mod, jobs, budget_min, fresh, state):
     clean_failed = clean_test_failed(os.path.join(ws, "mutmut.log"), log_start)   # ── MUT_FLAKY_RETRY_20261126 ──
     if clean_failed:
         st["status"] = CLEAN_FAIL_STATUS
+    save_state(work, state)                        # before the survivors: a failure there keeps the status
     write_survivors(ws, mod, mm, env, clean_failed=clean_failed)
-    sweep_tmp(tmp, 0)
-    save_state(work, state)
 
 
 def load_state(work):
@@ -675,26 +830,41 @@ def main(argv=None):
         setup(work, a.python)
         return 0
     state = load_state(work)
+    rc = 0
     if not a.summary:
         if not mutmut_bin(work):
             print(f"no mutmut in {work}/.venv — run once (online): python3 {sys.argv[0]} --setup",
                   file=sys.stderr)
             return 2
         if platform.system() == "Darwin" and shutil.which("caffeinate") and not os.environ.get("MUT_CAFFEINATED"):
-            os.environ["MUT_CAFFEINATED"] = "1"            # keep the Mac awake for the run
-            os.execvp("caffeinate", ["caffeinate", "-i", sys.executable, os.path.abspath(__file__)]
-                      + (argv if argv is not None else sys.argv[1:]))
+            # keep the Mac awake for the run. MUT_TMP_EXITS_20261228: a helper that leaves with this process, where
+            # this process used to become caffeinate's child — a SIGTERM then reached caffeinate alone, and the
+            # runner and mutmut ran on
+            os.environ["MUT_CAFFEINATED"] = "1"
+            try:
+                subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
+        if threading.current_thread() is threading.main_thread():
+            for sig in (signal.SIGTERM, signal.SIGHUP):
+                signal.signal(sig, _on_signal)
         for mod in a.modules or ORDER:
             try:
-                run_module(work, mod, a.j, a.budget_min, a.fresh, state)
+                if run_module(work, mod, a.j, a.budget_min, a.fresh, state) == BUSY_RC:
+                    rc = BUSY_RC
             except KeyboardInterrupt:
+                break
+            except Stopped as e:
+                print(f"{mod}: stopped by signal {e.args[0]} — temp folder emptied, rerun to resume", flush=True)
+                rc = 128 + int(e.args[0])
                 break
     t = table(state, work)
     with open(os.path.join(work, "SUMMARY.md"), "w", encoding="utf-8") as f:
         f.write(f"# Mutation summary ({FENCE}) {time.strftime('%Y-%m-%d %H:%M')} — repo {git_head()[:10]}\n\n"
                 + t + "\n")
     print(t)
-    return 0
+    return rc
 
 
 if __name__ == "__main__":
