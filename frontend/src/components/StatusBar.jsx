@@ -223,12 +223,13 @@ export default function StatusBar({ health = {} }) {
     ? SUCCESS
     : PRIMARY;
 
-  // ── UI_FIT_20261225 ── (TD-357) one line in every window. What goes when it is too narrow, in this order: 1 "IST" · 2 the app version (it is
-  // also under Settings) · 3 the time to the close and "at Zerodha" · 4 the clock · 5 a broker that is signed in · 6 Closed and Open, today's total stays.
+  // ── UI_FIT_20261225 ── (TD-357) one line in every window. What goes when it is too narrow, in this order: 1 "IST" · 2 "at Zerodha", LIVE stays
+  // (── UI_CHECK2_20261228 ── DEF-374: with two brokers it pushed the version out at 1100 px; there it now leaves only beside a computer's name) · 3 the app version (it is also under Settings) · 4 the time to
+  // the close · 5 the clock · 6 a broker that is signed in · 7 Closed and Open, today's total stays.
   // The licence shows only when it ends within two weeks.
   const licence = expDays != null && expDays <= 14 ? (expDays < 0 ? "ended" : expDays === 0 ? "ends today" : `ends in ${expDays} day${expDays === 1 ? "" : "s"}`) : null;
   const bar = useRef(null);
-  const step = useFit(bar, 0, 6, [window.innerWidth, ...parts.map((p) => p.word), licence, appVersion, computer, atBroker(health), mktLabel].join("|"));
+  const step = useFit(bar, 0, 7, [window.innerWidth, ...parts.map((p) => p.word), licence, appVersion, computer, atBroker(health), mktLabel].join("|"));
 
   return (
     <div data-testid="status-bar" ref={bar} style={{
@@ -247,14 +248,14 @@ export default function StatusBar({ health = {} }) {
     }}>
 
       {/* Left group — ── UI_SAY_IT_20261225 ── trading, then the brokers */}
-      {parts.filter((p, i) => i === 0 || step < 5 || p.tone !== "good").map((p) => <Seg key={p.word} dot color={TONE[p.tone]} value={p.word} />)}
+      {parts.filter((p, i) => i === 0 || step < 6 || p.tone !== "good").map((p) => <Seg key={p.word} dot color={TONE[p.tone]} value={p.word} />)}
 
       {/* ── UI_CHECK_20261228 ── (DEF-364) which computer this is: two of them open side by side looked the same. "IST", the version, the countdown and the broker leave before it is cut */}
-      {computer && <span data-testid="computer-name" title={computer} style={{ padding: "0 12px", maxWidth: 200, minWidth: 0, flexShrink: step < 5 ? 0 : 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+      {computer && <span data-testid="computer-name" title={computer} style={{ padding: "0 12px", maxWidth: 200, minWidth: step < 6 ? 0 : Math.min(76, 26 + computer.length * 7), flexShrink: step < 6 ? 0 : 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
         fontSize: 11, fontWeight: 600, color: TEXT, borderRight: `1px solid ${BORDER}` }}>{computer}</span>}
 
       {/* App version — desktop shell's, or the backend's in a browser (VPS) */}
-      {appVersion && step < 2 && (   /* ── UI_FIT_20261225 ── */
+      {appVersion && step < 3 && (   /* ── UI_FIT_20261225 ── */
         <div data-testid="bar-version" style={{
           display:      "flex",
           alignItems:   "center",
@@ -286,7 +287,7 @@ export default function StatusBar({ health = {} }) {
       <Seg dot color={mktColor} value={mktLabel} border={false} />
 
       {/* Countdown */}
-      {countdown && step < 3 && (
+      {countdown && step < 4 && (
         <Seg
           label={countdown.to === "close" ? "closes in" : "opens in"}
           value={formatCountdown(countdown.secs)}
@@ -298,16 +299,16 @@ export default function StatusBar({ health = {} }) {
 
       {/* Today's P&L — visible from every route   ── UI_CHECK_20261228 ── (DEF-359) the broker account's own figures: they need not be the Dashboard's, which are the app's trades */}
       <span data-testid="bar-whose" style={{ display: "flex", alignItems: "center", gap: 6, paddingLeft: 12, fontSize: 11, color: MUTED, whiteSpace: "nowrap" }}>
-        <ModeTag mode="LIVE" style={{ lineHeight: "15px", padding: "0 5px" }} />{step < 3 && atBroker(health)}
+        <ModeTag mode="LIVE" style={{ lineHeight: "15px", padding: "0 5px" }} />{step < 2 && atBroker(health)}
       </span>
-      {step < 6 && <PnLSeg label="Closed" value={totals.realised} />}   {/* ── UI_FIT_20261225 ── the Dashboard's words; were Realised, Unrealised, Total */}
-      {step < 6 && <PnLSeg label="Open"   value={totals.unrealised} />}
+      {step < 7 && <PnLSeg label="Closed" value={totals.realised} />}   {/* ── UI_FIT_20261225 ── the Dashboard's words; were Realised, Unrealised, Total */}
+      {step < 7 && <PnLSeg label="Open"   value={totals.unrealised} />}
       <PnLSeg label="Today"  value={totals.total} strong />
 
-      {step < 4 && <Divider />}
+      {step < 5 && <Divider />}
 
       {/* Right — IST clock */}
-      {step < 4 && <div style={{
+      {step < 5 && <div style={{
         whiteSpace: "nowrap",
         padding:   "0 14px",
         fontSize:  11,

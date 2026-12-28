@@ -83,6 +83,7 @@ All of them have a port of their own, so they may run while Scalp is open. `--sh
     PYTHONPATH=../backend python3 uitest/test_ui_unsaved.py        # Settings: nothing typed is lost without a word
     PYTHONPATH=../backend python3 uitest/test_ui_standard_view.py  # what a licence that is not the admin's can read: every page, every panel, every answer
     PYTHONPATH=../backend python3 uitest/test_ui_fit.py            # the header, the bottom bar and the phone at every width
+    PYTHONPATH=../backend python3 uitest/test_ui_check.py          # whose figures and which computer, the update notice, Today / Week / Month, every page once
     PYTHONPATH=../backend python3 uitest/test_ui_trades.py         # Trades (paper only) and Analytics (live only)
     PYTHONPATH=../backend python3 uitest/test_ui_one_look.py       # the stop dialog, the connection rows, the three admin tabs of Analytics
     PYTHONPATH=../backend python3 uitest/test_ui_panel.py          # the one strategy panel, its closing buttons, the choice New / Old

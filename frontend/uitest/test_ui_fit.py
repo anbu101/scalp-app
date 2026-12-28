@@ -283,4 +283,5 @@ def narrow(b):
     p.close()
 
 
-run(wide, states, more, phone, bell, closed, words, narrow)
+if __name__ == "__main__":
+    run(wide, states, more, phone, bell, closed, words, narrow)

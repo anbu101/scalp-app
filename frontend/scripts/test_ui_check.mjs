@@ -71,7 +71,8 @@ const positions = { known: true, totals: { realised: -1300, unrealised: 5200, to
 { const p = await draw("MobilePnLStrip", {}, { positions, health: { angelConfigured: true } }, 390);
   check("TC-UICHK-0003", "with Angel One set up it says: at your brokers", p.text().startsWith("LIVEat your brokers"), p.text()); p.done(); }
 // 2 a page left open over an update
-{ const p = await draw("ReloadNotice");
+{ Object.defineProperty(document, "hidden", { value: true, configurable: true });   // ── UI_CHECK2_20261228 ── (DEF-376) opened behind other pages, looked at only after the update
+  const p = await draw("ReloadNotice"); delete document.hidden;
   check("TC-UICHK-0004", "nothing is said while the version is the one the page was opened with", p.text() === "", p.text());
   SAYS["/system/version"] = {}; document.dispatchEvent(new W.Event("visibilitychange")); await wait();
   check("TC-UICHK-0004", "nor when the server does not say its version", p.text() === "", p.text());
@@ -86,7 +87,9 @@ const positions = { known: true, totals: { realised: -1300, unrealised: 5200, to
   check("TC-UICHK-0006", "today: no Today link, the three figures under the big one", !link("today") && !!p.q("[data-testid=calm-hero-split]"), p.text());
   await press(link("week"));
   check("TC-UICHK-0006", "week: what was counted and since when, in words", p.q("[data-testid=calm-hero-sentence]").textContent === "51 legs closed since Wed 23 Dec, after charges.", p.text());
-  check("TC-UICHK-0007", "and today's figure stays in sight on a Today link", /Today \+?₹3,900/.test(link("today")?.textContent || ""), link("today")?.textContent);
+  check("TC-UICHK-0007", "and a Today link stands there, on a phone without its figure", link("today")?.textContent.trim() === "Today", link("today")?.textContent);
+  { const wide = await draw("CalmHero", { totals: { LIVE: t }, nowMin: 690, dateLine: (l) => l }, {}, 1440); await press(wide.q("[data-period=week]"));
+    check("TC-UICHK-0007", "on a computer with it", /Today \+?₹3,900/.test(wide.q("[data-period=today]")?.textContent.replace(/\u00a0/g, " ") || ""), wide.text()); wide.done(); }
   await press(link("month"));
   check("TC-UICHK-0006", "month: one leg, since the 1st", p.q("[data-testid=calm-hero-sentence]").textContent === "1 leg closed since 1 Dec, after charges.", p.text());
   await press(link("today"));

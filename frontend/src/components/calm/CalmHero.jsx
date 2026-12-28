@@ -215,16 +215,19 @@ export default function CalmHero({ wait = null, totals, paths, nowMin, armed = 0
   // net in the big number (accent underline); clicking it again goes back to today.
   const dl = (links) => (typeof dateLine === "function" ? dateLine(links) : dateLine);
   const periodLinks = t ? (
-    <span data-testid="calm-period-links" style={{ display: "inline-flex", alignItems: "baseline", gap: `0 ${SP.md}px`, whiteSpace: "nowrap", flexWrap: compact ? "wrap" : undefined }}>
+    <span data-testid="calm-period-links" style={{ display: "inline-flex", alignItems: "baseline", gap: compact && !car ? `9px ${SP.sm}px` /* ── UI_CHECK2_20261228 ── a lakh in both fits 360 px; 9 = the two tap areas, should it break */ : `0 ${SP.md}px`, whiteSpace: "nowrap", flexWrap: compact ? "wrap" : undefined }}>
       {!compact && <span aria-hidden="true">·</span>}
       {[...(period === "today" ? [] : [["today", "Today"]]), ["week", "Week"], ["month", "Month"]].map(([id, label]) => {   /* ── UI_CHECK_20261228 ── (DEF-357) today, with its figure, while a period is shown */
         const on = period === id, v = value(t, id);
+        const finger = compact && !car, bare = finger && id === "today";   // ── UI_CHECK2_20261228 ── (DEF-375) on a phone the way back without its figure: with it the line broke in two
         return (
           <button key={id} type="button" data-period={id} aria-pressed={on} onClick={() => setPeriod(on ? "today" : id)}
             title={on || id === "today" ? "Back to today" : `Show ${label.toLowerCase()}'s net in the big number`}
-            style={{ background: "transparent", border: 0, borderBottom: `2px solid ${on ? C.accent : "transparent"}`, borderRadius: 0, padding: "0 0 1px", margin: 0,
+            style={{ background: "transparent", border: 0, borderRadius: 0, padding: finger ? "3px 0 12px" : 0, margin: finger ? "-3px 0 -6px" : 0,   /* ── UI_CHECK2_20261228 ── room for a finger, mostly below: 3 px above it the Stop button begins */
               font: "inherit", cursor: "pointer", color: on ? C.ink : C.muted }}>
-            {label} <b style={{ fontWeight: 600, ...T.num, color: tone(v) }}>{fmtInr(v)}</b>
+            <span style={{ display: "inline-block", borderBottom: `2px solid ${on ? C.accent : "transparent"}`, paddingBottom: 1 }}>
+              {label}{!bare && <> <b style={{ fontWeight: 600, ...T.num, color: tone(v) }}>{fmtInr(v)}</b></>}
+            </span>
           </button>
         );
       })}
@@ -261,7 +264,7 @@ export default function CalmHero({ wait = null, totals, paths, nowMin, armed = 0
                 ...(car ? { display: "flex", alignItems: "center", justifyContent: "space-between", gap: SP.sm } : null),   /* ── CAR_SCREEN_20261223 ── name and figure on one line */
                 background: b === heroBook ? C.surface : "transparent", border: `1px solid ${b === heroBook ? C.accent : C.line}`, boxShadow: b === heroBook ? `inset 0 0 0 1px ${C.accent}` : "none", color: C.ink }}>   {/* ── SELECT_ACCENT_20261117 ── */}
               <span style={{ display: "block", ...T.meta, color: C.muted }}>{BOOK_NAME[b]}</span>
-              <span style={{ ...T.body, fontWeight: 600, color: tone(totals[b].gross), ...T.num }}>{fmtInr(totals[b].gross)}</span>
+              <span style={{ ...T.body, fontWeight: 600, color: tone(value(totals[b], period)), ...T.num }}>{fmtInr(value(totals[b], period))}</span>   {/* ── UI_CHECK2_20261228 ── (DEF-377) of the chosen period, as on a computer; was always today's */}
             </button>
           ))}
         </div>

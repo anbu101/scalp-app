@@ -109,7 +109,7 @@ with sync_playwright() as p:
     wk = (pg.inner_text("[data-testid=calm-hero-figure]"), pg.inner_text("[data-testid=calm-hero-sentence]"))
     ACCENT = """(() => { const t = document.createElement('i'); t.style.color = 'var(--c-primary)'; document.body.appendChild(t);
       const a = getComputedStyle(t).color; t.remove(); const w = document.querySelector('[data-period=week]');
-      return { acc: a, line: getComputedStyle(w).borderBottomColor, pressed: w.getAttribute('aria-pressed') }; })()"""
+      return { acc: a, line: getComputedStyle(w.firstElementChild).borderBottomColor, pressed: w.getAttribute('aria-pressed') }; })()"""
     sel = pg.evaluate(ACCENT)
     today_link = pg.locator("[data-testid=calm-dateline] [data-period=today]").count() == 1   # ── UI_CHECK_20261228 ── (DEF-357) only while a period is shown
     pg.click("[data-testid=calm-dateline] [data-period=week]")

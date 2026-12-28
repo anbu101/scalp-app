@@ -133,15 +133,15 @@ ROWS = """() => [...document.querySelectorAll('[data-testid=bell-list] [data-ale
 POPS = "() => [...document.querySelectorAll('[data-testid=pop-up]')].map(e => e.innerText.replace(/\\s+/g, ' ').trim())"
 MORE = "() => { const e = document.querySelector('[data-testid=pop-ups-more]'); return e ? [...e.querySelectorAll('button')].map(b => b.innerText.trim()) : []; }"
 PLACE = """() => { const at = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }; const box = document.querySelector('[data-testid=pop-ups]');
-  const low = document.querySelector('[data-testid=phone-pnl]') || document.querySelector('[data-testid=car-bar]'); const text = document.querySelector('[data-testid=pop-up]').querySelector('div > div:nth-child(2)');
+  const low = document.querySelector('[data-testid=phone-whose]')?.parentElement || document.querySelector('[data-testid=car-bar]'); const text = document.querySelector('[data-testid=pop-up]').querySelector('div > div:nth-child(2)');
   return { box: at(box), bar: at(low)[1], over: document.documentElement.scrollWidth - document.documentElement.clientWidth, press: [...box.querySelectorAll('button')].flatMap(e => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }),
     lines: Math.round(text.lastElementChild.getBoundingClientRect().height / parseFloat(getComputedStyle(text.lastElementChild).lineHeight)) }; }"""
 # the buttons of an open question, and of a bar of the page, that a finger cannot reach: something else lies over them
 REACH = """(where) => { const q = [...document.querySelectorAll(where)].pop(), all = [...q.querySelectorAll('button')]; const free = (e) => { e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect();
   return [[r.left + r.width / 2, r.top + r.height / 2], [r.left + 3, r.top + 3], [r.right - 3, r.bottom - 3]].every(([x, y]) => q.contains(document.elementFromPoint(x, y))); };
   return [all.length, all.filter(e => !free(e)).map(e => e.innerText)]; }"""
-# as settings/UnsavedBar.jsx draws it: 92 px above the lower edge on a phone, 40 on a computer
-BAR = """() => { const e = document.createElement('div'); e.dataset.testid = 'unsaved-bar'; e.style.cssText = `position:fixed;left:12px;right:12px;bottom:${innerWidth < 768 ? 92 : 40}px;height:118px;z-index:50;display:flex;align-items:flex-end`;
+# as settings/UnsavedBar.jsx draws it: 108 px (── UI_CHECK2_20261228 ── the phone's line at the bottom is two lines high) above the lower edge on a phone, 40 on a computer
+BAR = """() => { const e = document.createElement('div'); e.dataset.testid = 'unsaved-bar'; e.style.cssText = `position:fixed;left:12px;right:12px;bottom:${innerWidth < 768 ? 108 : 40}px;height:118px;z-index:50;display:flex;align-items:flex-end`;
   e.innerHTML = '<button style="flex:1;height:44px">Undo</button><button style="flex:1;height:44px">Save</button>'; document.body.append(e); }"""
 badge = lambda pg: tuple(pg.evaluate(BADGE))
 rows = lambda pg: pg.evaluate(ROWS)
@@ -321,7 +321,7 @@ with sync_playwright() as p:
     pg.click("[data-testid=pop-up] button")
     licence(False)
     bell(pg)
-    until(pg, lambda: any("Breaker" in x["title"] for x in rows(pg)))
+    until(pg, lambda: all(x["raw"] == "" for x in rows(pg)))   # ── UI_CHECK2_20261228 ── an admin's title says "Breaker" too
     check("TC-UIAL-0125", len(rows(pg)) == 6 and all(x["raw"] == "" for x in rows(pg)) and pops(pg) == [], "another licence: the open list is written again in its words, and nothing pops up", rows(pg))
     check("TC-UIAL-0118", pg.errors == [], "no errors on the page", pg.errors[:3])
     ctx.close()
@@ -379,7 +379,7 @@ with sync_playwright() as p:
         m = pg.evaluate(PLACE)
         check("TC-UIAL-0141", m["box"][3] <= m["bar"] and m["box"][1] > 0 and m["box"][0] >= 0 and m["box"][2] <= w and m["over"] <= 0, f"{at_}: it stands inside the screen, above the P&L line and the tabs", m)
         if not car:
-            check("TC-UIAL-0141", m["box"][3] - m["box"][1] <= h / 3 and min(m["press"]) >= 44, f"{at_}: at most a third of the screen is covered, and its buttons are big enough for a finger", m)
+            check("TC-UIAL-0141", m["box"][3] - m["box"][1] <= h * (0.36 if w < 340 else 1 / 3) and min(m["press"]) >= 44, f"{at_}: at most a third of the screen is covered (a little more at 320 px, where the name takes a line of its own), and its buttons are big enough for a finger", m)
         pg.click("[data-testid=pop-up] button")
         pg.wait_for_timeout(200)
         check("TC-UIAL-0142", len(pops(pg)) == 1 and "24510" in pops(pg)[0] and more(pg)[0] == "1 more in the bell", f"{at_}: closed, the one before it comes", (pops(pg), more(pg)))

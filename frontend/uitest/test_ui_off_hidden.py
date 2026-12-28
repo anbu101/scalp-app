@@ -265,9 +265,9 @@ with sync_playwright() as p:
     pg.route("**/api/strategies/visibility", lambda r: r.fulfill(status=404, body="{}"))
     pg.route("**/api/fleet/today", lambda r: r.fulfill(json=FLEET))
     pg.goto(BASE, wait_until="domcontentloaded")
-    wait_for(lambda: "Scalp V1" in " ".join(c.inner_text() for c in pg.locator(".flb-chip").all()), 20)
+    wait_for(lambda: "SCALP V1" in " ".join(c.inner_text() for c in pg.locator(".flb-chip").all()), 20)   # ── UI_CHECK2_20261228 ── one name for a strategy: "Scala SCALP V1"
     names = " | ".join(c.inner_text() for c in pg.locator(".flb-chip").all())
-    check("TC-OFFH-0024", "Scalp V1" in names,
+    check("TC-OFFH-0024", "SCALP V1" in names,
           "older backend without the route → nothing hidden (fail-open): Scalp V1 chip shown")
     ctx.close()
 

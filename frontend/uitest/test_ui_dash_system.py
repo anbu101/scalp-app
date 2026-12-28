@@ -131,7 +131,7 @@ with sync_playwright() as p:
     rows = pg.locator(".flb-row")
     rows.nth(3).click()
     time.sleep(0.6)
-    check("TC-DSYS-0008", rows.nth(3).get_attribute("aria-current") == "true" and "time strangle" in pg.locator("[data-testid=today-strip]").inner_text().lower(),
+    check("TC-DSYS-0008", rows.nth(3).get_attribute("aria-current") == "true" and "tigris" in pg.locator("[data-testid=today-strip]").inner_text().lower(),   # ── UI_CHECK2_20261228 ── the code name
           "click a row → it is marked and the today strip follows it")
     pg.locator(".flb-chip").first.click()
     time.sleep(0.6)

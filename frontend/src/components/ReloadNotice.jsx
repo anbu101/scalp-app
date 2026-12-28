@@ -17,7 +17,7 @@ export default function ReloadNotice() {
     if (window.__TAURI__) return undefined;
     let alive = true;
     const look = async () => {
-      if (document.hidden) return;
+      if (document.hidden && opened) return;   // ── UI_CHECK2_20261228 ── (DEF-376) the first look also in a tab opened behind others: later it may be too late
       try {
         const v = (await getSystemVersion())?.current_version;
         if (!v || !alive) return;
@@ -32,5 +32,5 @@ export default function ReloadNotice() {
   }, []);
   if (!now || now === opened) return null;
   return <Notice data-testid="reload-notice" tone="info" compact={compact} title={`Scalp was updated to v${String(now).replace(/^v/, "")}.`} text="This page still shows the version before it."
-    action="Reload the page" onAction={() => window.location.reload()} style={{ margin: compact ? "10px 52px 10px 12px" : "10px 16px" }} />;
+    action="Reload the page" onAction={() => window.location.reload()} style={{ margin: compact ? "10px 12px" : "10px 16px" }} />;
 }
