@@ -1,8 +1,8 @@
 // frontend/src/components/panel/modelsBought.js — ── UI_ONE_LOOK_20261225 ── (TD-360, finding 29)
-// The strategies that hold one contract at a time (Outrider, Ember, Breaker, Scenic, Scribe) or one on each side (Scala, which sells, and
+// The strategies that hold one contract at a time (Outrider, Ember, Beacon, Sphinx, Breaker, Scenic, Scribe) or one on each side (Scala, which sells, and
 // Harbor). Each takes its routes' own answers and gives the model of models.js.
 import { num, pointsWords, priceKey, strikeWords } from "./words";
-import { fmtMoney, fmtPrice, fmtTime, toMs } from "../kit/format";
+import { fmtDay, fmtMoney, fmtPrice, fmtTime, toMs } from "../kit/format";
 import { NOT_RUNNING, OFF, bookNotes, changeBar, closedFact, count, counted, dayStart, entryOf, highFact, inOrder, kindOf, leg, modeOf, note, ownExits, premiumBar, rowOf, silent, sinceFact, sizeOf,
   stopFact, targetBar, tick, totalOf, unguarded, unwatched } from "./parts";
 
@@ -109,6 +109,56 @@ export function beacon(id, d, c) {
       d.next_session && ["Next session", `${d.next_session.date}, a break of ${count(d.next_session.break_days, "day")}`],
       d.heartbeat_ts && ["Last check", fmtTime(d.heartbeat_ts, { seconds: true })], bad && ["Why no trades", d.refused || "a safety check"],
       ["Edition", "1 (26 Dec 2026): the BB3 study's candidate L; PAPER until its paper weeks are done. More: BB3_Beacon_Bible_Ed3_20261226.pdf"],
+    ] });
+}
+
+/* ── Sphinx ── GET /api/snx/state: one Sensex weekly option at a time, three kinds of trade (SNX_V1_20261228, TD-390) */
+const SPHINX_LEG = { evening: "Evening trade", morning: "Morning breakout", break: "Range break" };
+const SPHINX_ENDS = { SL: "stop", TP: "target", TIME: "time exit", NEXT_MORNING: "09:16 sale", MAKE_ROOM: "sold for the evening trade", EOD: "square-off", KILL: "by you", MANUAL: "by you", STALE: "app closed", BROKER_FLAT: "closed at the broker" };
+const SPHINX_SIDE = { 0: "call", 1: "put", CE: "call", PE: "put", call: "call", put: "put" };
+const lower = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+/** "range break, a call, at 10:35, 10:39; evening trade, a put, at 15:14": the signals of one kind and side stand together */
+const signalWords = (list) => { const by = new Map(); for (const s of list) { const k = `${lower(SPHINX_LEG[s.leg] || String(s.leg))}${SPHINX_SIDE[s.side] ? `, a ${SPHINX_SIDE[s.side]},` : ""}`; by.set(k, [...(by.get(k) || []), s.at]); } return [...by].map(([k, at]) => `${k} at ${at.join(", ")}`).join("; "); };
+/** "+0.42" · "−0.08": a share of the usual day range, or the gauge */
+const signed = (v, dp = 2) => (num(v) === null ? "—" : `${num(v) > 0 ? "+" : ""}${fmtPrice(v, dp)}`);
+const INDEX3 = [["S", "Sensex"], ["N", "NIFTY"], ["B", "BankNifty"]];
+export function sphinx(id, d, c) {
+  const p = d.position, a = c.admin, cfg = d.cfg || {}, day = d.day || {}, mode = modeOf(d.running ? d.mode : c.mode), net = (t) => (t.net_pnl != null ? t.net_pnl : gross(t)), done = closedRows(d.trades, net), ph = d.phase, lv = d.levels;
+  const on = d.switches || { evening: cfg.evening_on !== false, morning: cfg.morning_on !== false, break: cfg.break_on !== false }, read = cfg.evening_read || "15:14", sold = cfg.evening_sell || "09:16", first = cfg.break_from || "09:35";
+  const target = p ? num(p.tp) : null, l = p && leg(c, { symbol: p.symbol, cp: p.side, qty: p.qty, entry: p.entry, now: tick(c, p.symbol) ?? p.mark, stop: p.sl });
+  const bad = (!!d.refused && ph === "REFUSED") || ph === "PAUSED", losing = day.losing || {}, most = num(cfg.max_losing) || 0, full = (k) => most > 0 && (losing[k] ?? 0) >= most, clock = fmtTime(c.now);
+  const g = d.gauge || {}, need = num(g.need) ?? num(cfg.break_gauge) ?? 1.25, X = num(g.value), e = d.evening || {}, mv = e.moves, big = cfg.evening_move ?? 0.25;
+  // what can still happen today, in the order of the clock
+  const looks = [on.morning && !full("morning") && clock < (cfg.morning_until || "13:30") && (lv && num(lv.r1) !== null ? `a Sensex candle over ${fmtPrice(lv.r1)} or under ${fmtPrice(lv.s1)}, with its band and RSI` : "a Sensex candle outside its band"),
+    on.break && !full("break") && clock < (cfg.break_until || "13:30") && (clock < first ? `the first break of the day's range, from ${first}` : "a break of the range that the option market agrees with")].filter(Boolean);
+  const noEvening = on.evening && !mv && e.why, later = on.evening && !noEvening && clock <= read ? `the evening reading at ${read}` : "";
+  const wait = bad ? "No trades today" : d.ready === false && !a ? "Not ready yet: no new trades until its prices are loaded" : !a ? "Waiting for the next entry"
+    : { PRE_OPEN: "Waiting for the market to open", BOOTING: "Reading the price history of Sensex, NIFTY and BankNifty", DONE: "Done for today" }[ph]
+    || (!on.evening && !on.morning && !on.break ? "All three trades are off in Settings" : looks.length ? `Waiting for ${looks.join(", or for ")}` : later ? `Waiting for ${later}` : noEvening && clock <= read ? `No evening trade today: ${e.why}` : "Done for today");
+  const took = signalWords((d.signals || []).filter((x) => x.taken !== false)), left = signalWords((d.signals || []).filter((x) => x.taken === false)), sigs = [took, left && `not bought: ${left}`].filter(Boolean).join("; ");
+  const seen = (d.seen || []).slice(-3).map((s) => `${s.at ? `${s.at} ` : ""}${s.text}`).join("; "), hist = g.history ? INDEX3.map(([k, n]) => `${n} ${g.history[k] ?? 0}`).join(", ") : "";
+  const share = (v) => `${signed(num(v) * 100, 2)}%`, said = e.said === "call" || e.said === "put" ? `it says ${e.said}` : e.said === "no" ? "it says no" : "";
+  return oneContract(id, d, c, { p, l, mode, done, after: true, since: p?.entry_ts, waiting: wait, bars: p ? [boughtBar(c, l, target)] : [],
+    notes: (book) => [bad && note("amber", "Paused by a safety check: no new trades today.", p ? "The open trade still closes by itself." : ""), p && book === "LIVE" && ownExits(),
+      a && p?.leg === "evening" && note("quiet", `Evening trade: held overnight, sold at ${sold} of the next session. It has no stop.`),
+      a && p?.leg === "morning" && note("quiet", `Morning breakout: out at its stop, at its target, or at ${cfg.morning_out || "15:01"}.`),
+      a && p?.leg === "break" && note("quiet", `Range break: out at its stop, or at ${cfg.break_out || "15:11"}.`),
+      a && !p && d.running && !bad && g.note && on.break && !full("break") && clock >= first && clock < (cfg.break_until || "13:30") && note("quiet", `Range break has to wait: ${g.note}.`)],
+    details: [
+      ["Gauge", X === null ? `no reading yet${g.note ? `: ${g.note}` : ""}${on.break ? ` (the first break counts from ${first})` : ""}` : `${signed(X)}${g.at ? ` at ${g.at}` : ""}: a range break needs ${signed(need)} for a call, ${signed(-need)} for a put${num(g.missed) ? `; ${count(g.missed, "minute")} without prices today` : ""}${g.note ? `; no newer reading: ${g.note}` : ""}`],
+      ["Evening reading", mv ? `${INDEX3.map(([k, n]) => `${n} ${signed(mv[k])}`).join(", ")} day ranges since the open, ${signed(e.mean)} on average (needs ${big} the same way)${num(e.now) !== null && num(e.usual) !== null ? `; options priced ${share(e.now)} from the index, ${share(e.usual)} usually` : ""}${said ? `; ${said}` : ""}${e.why ? `: ${e.why}` : ""}` : `${on.evening ? `taken at ${read}` : "the evening trade is off"}${e.why ? `: ${e.why}` : ""}`],
+      ["Evening trade", `${on.evening ? "" : "off in Settings. "}At ${read}, when Sensex, NIFTY and BankNifty all moved the same way since the open, ${big} usual day ranges or more on average, and the options are not already priced for more of it than usual: a call or a put, sold at ${sold} of the next session. Only when that session still has the same weekly contract`],
+      ["Morning breakout", `${on.morning ? "" : "off in Settings. "}Until ${cfg.morning_until || "13:30"}, when a 3, 4, 5 or 6-minute Sensex candle closes outside its band (${cfg.bb_len ?? 20}, ${cfg.bb_mult ?? 2}) and beyond R1 or S1, with RSI ${cfg.rsi_len ?? 14} over ${cfg.rsi_high ?? 70} or under ${cfg.rsi_low ?? 30}, the first time in ${cfg.morning_quiet ?? 30} minutes, and that level is within ${cfg.morning_near ?? 0.45} day ranges of the last close; stop ${cfg.morning_stop_pct ?? 12}%, target ${cfg.morning_target_pct ?? 75}%, out by ${cfg.morning_out || "15:01"}`],
+      ["Range break", `${on.break ? "" : "off in Settings. "}From ${first} to ${cfg.break_until || "13:30"}, when Sensex leaves the range of its first 20 minutes or of its last ${cfg.break_lookback ?? 40}, and the gauge agrees; stop ${cfg.break_stop_pct ?? 25}%, out by ${cfg.break_out || "15:11"}`],
+      ["Option", `the weekly Sensex contract${d.expiry ? ` of ${fmtDay(d.expiry, { now: c.now })}` : ""}, from ${cfg.itm_steps ?? 10} strikes in the money outward: the first that traded ${cfg.min_units ?? 200} units in the signal minute and costs at most ${cfg.evening_cap_pct ?? 0.5}% of Sensex in the evening, ${cfg.morning_cap_pct ?? 0.875}% during the day; stop and target looked at every 2 seconds`],
+      ["Limits", `one trade at a time; an option still held is sold first when the evening trade comes${most ? `; no more morning breakouts after ${count(most, "losing one", "losing ones")} of a day, and the same for range breaks` : ""}`],
+      ["Sensex", `${d.spot ? `${fmtPrice(d.spot.close)} at ${fmtTime(d.spot.ts)}` : "no candle yet"}${lv && num(lv.r1) !== null ? `; R1 ${fmtPrice(lv.r1)}, S1 ${fmtPrice(lv.s1)}${num(lv.atr) === null ? "" : `, usual day range ${fmtPrice(lv.atr)}`}` : ""}`],
+      ["Signals today", sigs || "none"], seen && ["Last seen", seen],
+      ["Trades today", `${day.entries ?? 0}; at a loss: ${count(losing.morning ?? 0, "morning breakout")}, ${count(losing.break ?? 0, "range break")}`], ["Ended today", words(day.exits, (k) => SPHINX_ENDS[k] || endWord(k))],
+      hist && ["Gauge history", `sessions it is read against: ${hist}`],
+      d.next_session && ["Next session", `${fmtDay(d.next_session.date, { now: c.now })}${d.next_session.break_days > 1 ? `, a break of ${count(d.next_session.break_days, "day")}` : ""}`],
+      d.heartbeat_ts && ["Last check", fmtTime(d.heartbeat_ts, { seconds: true })], bad && ["Why no trades", d.refused || "a safety check"],
+      ["Edition", "1 (28 Dec 2026): the Sensex study's version 5; on PAPER first. More: SNX_V1_Sphinx_Bible_Ed1_20261228.pdf"],
     ] });
 }
 

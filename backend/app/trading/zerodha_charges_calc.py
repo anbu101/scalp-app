@@ -9,7 +9,7 @@ Assumptions:
 - Options only (NOT futures, NOT equity)
 - Intraday or positional (charges identical for options)
 - Single completed trade = Entry + Exit
-- NSE (not BSE)
+- NSE unless the caller says exchange="BSE" (Sensex options)
 
 All values in INR.
 
@@ -44,6 +44,7 @@ from dataclasses import dataclass
 BROKERAGE_ROUND_TRIP = 40.0       # ₹20 entry + ₹20 exit
 STT_SELL_RATE        = 0.0015     # 0.15% of sell-leg premium (post 01-Apr-2026)
 EXCHANGE_RATE        = 0.0003553  # NSE options transaction charge, 0.03553% of premium turnover
+BSE_EXCHANGE_RATE    = 0.000325   # ── SNX_V1_20261228 ── BSE index options (SENSEX, BANKEX): 0.0325% of premium turnover
 SEBI_RATE            = 0.000001   # ₹10 / crore
 STAMP_RATE           = 0.00003    # 0.003% on buy premium
 GST_RATE             = 0.18       # 18% on (brokerage + exchange + SEBI)
@@ -83,9 +84,10 @@ def calculate_option_charges(
     exit_price: float,
     qty: int,
     direction: str = LONG,
+    exchange: str = "NSE",
 ) -> ZerodhaChargesResult:
     """
-    Zerodha-style charges for OPTION trades on NSE.
+    Zerodha-style charges for OPTION trades on NSE (default) or BSE.
 
     Args:
         entry_price : Price at which the option was first traded.
@@ -95,6 +97,8 @@ def calculate_option_charges(
         qty         : Quantity (lots × lot_size)
         direction   : "LONG"  -> option buyer  (STT on exit_price)
                       "SHORT" -> option seller (STT on entry_price)
+        exchange    : "NSE" (NFO) or "BSE" (BFO): only the transaction charge differs. From a trading symbol:
+                      **app.utils.fo_exchange.charge_kw(symbol)
 
     Returns:
         ZerodhaChargesResult with charges computed on turnover.
@@ -118,7 +122,7 @@ def calculate_option_charges(
     # Charges (LOCKED v4)
     brokerage        = BROKERAGE_ROUND_TRIP
     stt              = _round_stt(STT_SELL_RATE * stt_leg_value)
-    exchange_charges = EXCHANGE_RATE * turnover
+    exchange_charges = (BSE_EXCHANGE_RATE if exchange in ("BSE", "BFO") else EXCHANGE_RATE) * turnover   # ── SNX_V1_20261228 ──
     sebi_charges     = SEBI_RATE     * turnover
     stamp_duty       = STAMP_RATE    * buy_value
     gst              = GST_RATE * (brokerage + exchange_charges + sebi_charges)

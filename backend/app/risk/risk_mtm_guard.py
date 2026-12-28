@@ -194,8 +194,10 @@ def _resolve_ltp(symbol: str, executor=None) -> Optional[float]:
         try:
             data_kite = executor.broker_manager.get_data_kite()
             if data_kite:
-                quote = data_kite.ltp(f"NFO:{symbol}")
-                rest = quote.get(f"NFO:{symbol}", {}).get("last_price")
+                from app.utils.fo_exchange import quote_key   # ── SNX_V1_20261228 ── a Sensex option is on BFO
+                key = quote_key(symbol)
+                quote = data_kite.ltp(key)
+                rest = quote.get(key, {}).get("last_price")
                 if rest and rest > 0:
                     LTPStore.update(symbol, rest)
                     return float(rest)

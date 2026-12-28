@@ -1,0 +1,222 @@
+# backend/app/backtest/snx/sphinx_sim.py
+#
+# ── SNX_V1_20261228 ── (TD-390) SNX_V1 "Sphinx": the session-by-session simulation over the stored candles.
+"""Every signal comes from engine/snx_v1/sphinx_core.py; here are only the fills, the walk of one trade and the book.
+
+Fills, as the study priced them (its CLOSE rule):
+  * a signal at the close of minute m buys at the close of the first minute m + 1 .. m + 5 the option traded in; none = no trade
+  * from the minute after the fill on: a minute that opens at or under the stop sells at that open, one whose low touches
+    the stop sells at the stop; then a high that touches the target sells at the target (at the open when that is higher)
+  * a minute without a candle, more than 9.5 strikes in the money (outside the stored strikes): the target is met when the
+    worked-out price reaches it
+  * the timed sale at minute t: the close of the first minute t .. t + 15 the option traded in ("late" after t), else the
+    worked-out price at t ("modelled")
+  * slippage: a share of the index at the signal minute, against the trade on both fills; charges at BSE's rate.
+One position at a time: a signal while something is held is gone, one counts again from the minute after the sale on. Morning
+and break trades each stop for the day after so many of their own trades of that day lost money after charges.
+An evening trade never pushes out a held option here (the live engine makes room at 15:14); the option is long sold by then
+except on the few days it did not trade at its exit minute."""
+from __future__ import annotations
+
+from datetime import date
+from typing import Callable, Dict, List, Optional, Tuple
+
+import numpy as np
+
+from app.engine.snx_v1 import sphinx_core as core
+from app.engine.snx_v1 import sphinx_lines as SL
+from app.engine.snx_v1.sphinx_core import NB, mm
+
+BUY_WAIT, SELL_WAIT = 5, 15                # minutes a buy / a timed sale may wait for a candle
+DEEP = 9.5                                 # strikes in the money: further in, the store may have no candles
+EPS = 1e-6
+
+
+class Reader:
+    """The days' lines out of the store, kept in memory for as long as the gauge and the price check look back. Only days
+    worked out from the stored candles: what the running app saw itself (src "live") would make two machines differ."""
+
+    def __init__(self, store):
+        self.store, self._seen = store, {}
+
+    def get(self, ix, d):
+        k = (ix, d)
+        if k not in self._seen:
+            if len(self._seen) > 4 * core.USUAL_BACK * len(core.INDEXES):
+                for old in sorted(self._seen, key=lambda q: q[1])[:len(self._seen) // 2]:
+                    del self._seen[old]
+            x = self.store.get(ix, d)
+            self._seen[k] = x if x is not None and x["src"] == SL.HISTORY else None
+        return self._seen[k]
+
+
+def walk(opt, opt2, ix: np.ndarray, ix2: Optional[np.ndarray], m: int, side: int, strike: float, rules: dict) -> Optional[dict]:
+    """One option bought on a signal at minute m, up to its sale. opt2 / ix2 = the next session, where the evening trade is
+    sold (rules["stop"] and ["target"] are None then). -> raw prices, minutes, why; None = never traded after the signal."""
+    q1 = opt.option(strike, side)
+    fill = next((q for q in range(m + 1, min(NB, m + 1 + BUY_WAIT)) if q1.real[q]), None)
+    if fill is None:
+        return None
+    buy, out = float(q1.c[fill]), rules["out"]
+    t = {"m_in": fill, "raw_in": buy, "stop": buy * (1 - rules["stop"]) if rules["stop"] else None,
+         "target": buy * (1 + rules["target"]) if rules["target"] else None, "how": None}
+    over = opt2 is not None
+    if not over:
+        for q in range(fill + 1, out):
+            if q1.real[q]:
+                o, h, lo = float(q1.o[q]), float(q1.h[q]), float(q1.l[q])
+                if t["stop"] is not None and o <= t["stop"] + EPS:
+                    return {**t, "m_out": q, "raw_out": o, "why": "stop"}
+                if t["stop"] is not None and lo <= t["stop"] + EPS:
+                    return {**t, "m_out": q, "raw_out": t["stop"], "why": "stop"}
+                if t["target"] is not None and h >= t["target"] - EPS:
+                    return {**t, "m_out": q, "raw_out": max(t["target"], o), "why": "target"}
+            elif t["target"] is not None:
+                deep = (float(ix[q, 3]) - strike) * (1 if side == 0 else -1) / core.STEP["S"]
+                if deep > DEEP and core.worked_price(opt.strikes, opt.px, ix[:, 3], q, strike, side) >= t["target"]:
+                    return {**t, "m_out": q, "raw_out": t["target"], "why": "target", "how": "modelled"}
+    b, bx = (opt2, ix2) if over else (opt, ix)
+    q2 = b.option(strike, side)
+    for q in range(out, min(NB, out + SELL_WAIT + 1)):
+        if q2.real[q]:
+            return {**t, "m_out": q, "raw_out": float(q2.c[q]), "why": "time", "how": "late" if q > out else None}
+    return {**t, "m_out": out, "raw_out": core.worked_price(b.strikes, b.px, bx[:, 3], out, strike, side), "why": "time", "how": "modelled"}
+
+
+def evening_reading(src, lines, days: List[date], i: int, cfg: dict, left_of: Callable[[date, str], int]) -> dict:
+    """What the evening trade sees at 15:14 of session i: {"moves", "mean", "side", "now", "usual", "why"}; side None = no
+    trade, why = in words."""
+    d = days[i]
+    moves = {ix: core.evening_move(src.index_day(ix, d), src.usual(ix, d), cfg) for ix in core.INDEXES}
+    side, av = core.evening_side([moves[ix] for ix in core.INDEXES], cfg)
+    r = {"moves": moves, "mean": av, "side": side, "now": None, "usual": None, "why": None}
+    if side is None:
+        return r
+    e = src.expiry("S", d)
+    if i + 1 >= len(days):
+        return {**r, "side": None, "why": "evening: no session stored after this day"}
+    if src.expiry("S", days[i + 1]) != e:
+        return {**r, "side": None, "why": "evening: the contract ends before the next session"}
+    if not cfg["evening_price_check"]:
+        return r
+    x = lines.get("S", d)
+    if x is not None:
+        p = x["p"].copy()
+        p[mm(cfg["evening_read"]) + 1:] = np.nan          # nothing after the reading minute
+        r["now"] = core.price_now(p)
+        r["usual"] = core.price_usual(SL.late_prices(lines, days[:i], left_of), left_of(d, e))
+    if not core.price_ok(side, r["now"], r["usual"]):
+        return {**r, "side": None, "why": "evening: the options were already priced for it"}
+    return r
+
+
+def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_of: Callable[[str], int], slip_pct: float,
+        charges: Callable[[float, float, int], float], left_of: Callable[[date, str], int],
+        progress: Optional[Callable[[int, int, date, int], None]] = None, cancelled: Optional[Callable[[], bool]] = None) -> dict:
+    """-> {"trades", "skipped": {words: count}, "days", "days_traded", "cancelled", "built", "read", "signals": {leg: n}}.
+    src = sphinx_data.Stores with the index loaded; store = the LinesStore. Trades open on sessions from start to end; the
+    sessions before start are only read, the one after end only sells an evening option."""
+    days, rules = src.sessions, core.leg_rules(cfg)
+    lines, skipped, trades = Reader(store), {}, []
+    out = {"trades": trades, "skipped": skipped, "days": 0, "cancelled": False, "built": 0, "read": 0,
+           "signals": {leg: 0 for leg in core.LEGS}, "missing": {ix: 0 for ix in core.INDEXES}, "no_options": 0, "no_gauge": 0}
+    span = [i for i, d in enumerate(days) if max(start, first_day) <= d <= end]
+    out["days"] = len(span)
+    if not span:
+        return out
+
+    def skip(why):
+        skipped[why] = skipped.get(why, 0) + 1
+
+    def read(i):
+        for ix, how in SL.build_day(store, src, days[i]).items():
+            out["built"] += how == "built"
+            out["missing"][ix] += how not in ("built", "kept") and i >= span[0]
+        out["read"] += 1
+
+    # what the first day looks back on
+    back = range(max(0, span[0] - core.USUAL_BACK), span[0])
+    for i in back:
+        if cancelled and cancelled():
+            return {**out, "cancelled": True}
+        if progress:
+            progress(0, len(span), days[i], 0)
+        if days[i] >= first_day:
+            read(i)
+    A = [src.index_day("S", d) for d in days]
+    levels = [None] + [core.day_levels(a) for a in A[:-1]]
+    wanted = set(span)
+    marks = core.morning_marks(A, [lv if i in wanted else None for i, lv in enumerate(levels)], cfg) if rules["morning"]["on"] else None
+    chains: Dict[int, object] = {}
+
+    def options(i):
+        if i not in chains:
+            for k in [k for k in chains if k < i - 1]:
+                del chains[k]
+            chains[i] = src.options(days[i])
+        return chains[i]
+
+    free: Tuple[int, int] = (-1, -1)
+    for n, i in enumerate(span):
+        if cancelled and cancelled():
+            out["cancelled"] = True
+            break
+        d, lost = days[i], {leg: 0 for leg in core.LEGS}
+        if progress:
+            progress(n + 1, len(span), d, len(trades))
+        read(i)
+        x = lines.get("S", d)
+        if x is None:
+            out["no_options"] += 1
+            continue
+        S: List[Tuple[int, int, int, str, str]] = []      # minute, order inside the minute, side, leg, words
+        if rules["evening"]["on"]:
+            r = evening_reading(src, lines, days, i, cfg, left_of)
+            if r["why"]:
+                skip(r["why"])
+            if r["side"] is not None:
+                S.append((mm(cfg["evening_read"]), 0, r["side"], "evening", f"the three indexes moved {r['mean']:+.2f} usual ranges"))
+        if marks is not None and levels[i] is not None:
+            S += [(m, 1, s, "morning", "") for m, s in core.morning_signals(*marks[i], levels[i], src.usual("S", d), cfg)]
+        if rules["break"]["on"]:
+            X = core.gauge({ix: lines.get(ix, d) for ix in core.INDEXES}, SL.recent(lines, days[:i]))
+            if not np.isfinite(X[mm(cfg["break_from"]):mm(cfg["break_until"]) + 1]).any():
+                out["no_gauge"] += 1
+            S += [(m, 2, s, "break", f"gauge {X[m]:+.2f}") for m, s in core.break_signals(A[i], X, cfg)]
+        for m, _, side, leg, words in sorted(S):
+            out["signals"][leg] += 1
+            if (i, m) <= free:
+                skip("something was held already")
+                continue
+            if leg != "evening" and cfg["max_losing"] and lost[leg] >= cfg["max_losing"]:
+                skip(f"{leg}: {cfg['max_losing']} losing trades that day")
+                continue
+            opt, R = options(i), rules[leg]
+            if opt is None:                                # cannot be: the day has lines
+                continue
+            nxt = options(i + 1) if leg == "evening" else None
+            if leg == "evening" and nxt is None:
+                skip("evening: the next session has no option candles")
+                continue
+            spot = float(A[i][m, 3])
+            k = core.pick_strike(spot, side, R["cap"] * spot, opt.quote(side, m), cfg)
+            if k is None:
+                skip("no option under the price limit that traded enough")
+                continue
+            w = walk(opt, nxt, A[i], A[i + 1] if nxt is not None else None, m, side, k[0], R)
+            if w is None:
+                skip("the option did not trade after the signal")
+                continue
+            j = i + 1 if nxt is not None else i
+            slip, qty = slip_pct / 100.0 * spot, int(cfg["lots"]) * lot_of(opt.expiry)
+            bi, so = w["raw_in"] + slip, max(0.05, w["raw_out"] - slip)
+            chg = float(charges(bi, so, qty))
+            net = (so - bi) * qty - chg
+            trades.append({**w, "leg": leg, "side": side, "strike": k[0], "off": k[1], "day": d, "exit_day": days[j], "m_sig": m,
+                           "expiry": opt.expiry, "symbol": opt.option(k[0], side).symbol, "qty": qty, "entry_price": bi, "exit_price": so,
+                           "gross": (so - bi) * qty, "charges": chg, "net": net, "words": words,
+                           "idx_in": float(A[i][w["m_in"], 3]), "idx_out": float(A[j][w["m_out"], 3])})
+            free = (j, w["m_out"])
+            lost[leg] += net < 0
+    out["days_traded"] = len({t["day"] for t in trades})
+    return out

@@ -364,6 +364,8 @@ def _control(tag, seg):
         m = re.search(r'e\.target\.value === "([^"]+)"', onv)
         if m:   # a yes/no stored as a word: the option that means true
             c = {"ctl": "select", "options": [["true" if v == m.group(1) else "false", t] for v, t in opts], "vtype": "bool"}
+            if "=== false ?" in seg.split("onChange", 1)[0]:   # ── SNX_V1_20261228 ── on unless it says false
+                c["default"] = True
         else:
             c = {"ctl": "select", "options": [list(o) for o in opts]}
     elif tag in ("Input", 'input type="number"', 'input type="time"', 'input type="text"'):
@@ -432,6 +434,25 @@ def _field(block, start, sid):
     return f, end + len("</Field>")
 
 
+# ── SNX_V1_20261228 ── Fields the page draws from a short list written in the page, [["setting", "Label", "helper"], …].map(…):
+# written out here, one Field per line of the list, so each is bound like any other.
+MAPPED = re.compile(r'\{(\[\[".*?"\]\])\.map\(\(\[([\w, ]+)\]\) => \((.*?)\)\)\}', re.S)
+
+
+def _unroll(blk):
+    def one(m):
+        if "<Field" not in m.group(3):
+            return m.group(0)
+        out = []
+        for row in json.loads(m.group(1)):
+            t = re.sub(r"<Field key=\{\w+\} ", "<Field ", m.group(3))
+            for name, val in zip([n.strip() for n in m.group(2).split(",")], row):
+                t = re.sub(r"(?<=[{\[(])" + name + r"(?=[}\],)])", lambda _m, v=val: json.dumps(v, ensure_ascii=False), t)
+            out.append(t)
+        return "".join(out)
+    return MAPPED.sub(one, blk)
+
+
 def _blocks(src):
     start = src.index('      case "SCALP_V1": return (<>')
     end = src.index('      case "APP":', start)
@@ -466,6 +487,7 @@ def extract(src):
     carry = re.findall(r'"(\w+)"', src[src.index("const IC_CARRY_SIDS = ["): src.index("]", src.index("const IC_CARRY_SIDS = ["))])
     schema = {}
     for sids, blk in _blocks(src):
+        blk = _unroll(blk)   # ── SNX_V1_20261228 ──
         spans = _spans(blk)
         for sid in [x for x in sids if x not in MODE_ONLY]:
             groups, cur, pos = [], None, 0

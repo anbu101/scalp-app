@@ -10,6 +10,8 @@ import re
 import sys
 from pathlib import Path
 
+from gen_support_schema import _unroll   # ── SNX_V1_20261228 ── fields drawn from a list in the page, written out one by one
+
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "frontend" / "src" / "pages" / "Settings.jsx"
 DEST = ROOT / "monitor_server" / "support_labels.py"
@@ -30,6 +32,7 @@ def extract(src: str):
     call_re = re.compile(r'update[A-Za-z0-9]*\(\s*(?:[a-zA-Z]+,\s*)?(?:\[((?:"[^"]+"\s*,?\s*)+)\]|"([a-zA-Z0-9_]+)")')
     out = {}
     for cases, blk in blocks:
+        blk = _unroll(blk)   # ── SNX_V1_20261228 ──
         fields = list(field_re.finditer(blk))
         m = {}
         for i, f in enumerate(fields):

@@ -31,6 +31,8 @@ import {   // ── VET_FG_SWEEP_20261207 ── flip-guard window axes (TD-164
 } from "./vetFlipGuardSweep";
 import { FIB_AXES } from "./fibConfig";   // ── FIB_V1_20261224 ──
 import { BB3_AXES } from "./beaconConfig";   // ── BB3_BACKTEST_20261226 ──
+import { SNX_AXES } from "./sphinxConfig";   // ── SNX_V1_20261228 ──
+import { underlyingOf } from "./lotCompounding";   // ── SNX_V1_20261228 ──
 
 const OAT_MAX = 12;
 const GRID_MAX = 30;
@@ -920,6 +922,7 @@ const AXES = [
     apply: (c, v) => { c.direction = v; }, fmt: (v) => v },
   ...FIB_AXES,   // ── FIB_V1_20261224 ── every setting of the form
   ...BB3_AXES,   // ── BB3_BACKTEST_20261226 ── every setting of the Beacon form
+  ...SNX_AXES,   // ── SNX_V1_20261228 ── every setting of the Sphinx form
 ];
 /* ── SWEEP_AXES END ── */
 
@@ -1060,7 +1063,7 @@ export default function SweepBuilder({
         await apiCall("/api/backtest/queue/enqueue", {
           method: "POST",
           body: JSON.stringify({
-            strategy_id: strategyId, underlying: strategyId === "BB_V3" ? "BANKNIFTY" : "NIFTY" /* ── BB3_BACKTEST_20261226 ── */,
+            strategy_id: strategyId, underlying: underlyingOf(strategyId) /* ── BB3_BACKTEST_20261226 ── ── SNX_V1_20261228 ── */,
             date_from: dateFrom, date_to: dateTo,
             config_override: cfg,
             label: `${SWEEP_PREFIX}${sweepName} · ${comboLabel(overrides)}`,

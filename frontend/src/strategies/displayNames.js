@@ -63,6 +63,7 @@ export const STRATEGY_DISPLAY = {
   EMC_V1:    { real: "EMC V1",        code: "Ember",      sub: "NIFTY options", adminSub: "EMA 7/20 spot→option" },   // ── EMC_V1_20261011 ──
   FIB_V1:    { real: "FIB V1",        code: "Firebird",   sub: "NIFTY options", adminSub: "Fibonacci breakout" },   // ── FIB_V1_20261224 ── backtest only
   BB_V3:     { real: "BB V3",         code: "Beacon",     sub: "BANKNIFTY options", adminSub: "BankNifty Bollinger + RSI" },   // ── BB3_BACKTEST_20261226 ──
+  SNX_V1:    { real: "SNX V1",        code: "Sphinx",     sub: "SENSEX options", adminSub: "Sensex evening, morning, break" },   // ── SNX_V1_20261228 ── the first one on Sensex
   // ── STRAT_PRUNE_20261216 ── GC_V1 "Glacier", FVG_V1 "Fissure", LVB_V1 "Tripwire" removed from the app
   BRK_V1:    { real: "BRK V1",        code: "Breaker",    sub: "NIFTY options", adminSub: "09:25 \u20B9180 breakout" },   // ── BRK_V1 ──
 };
@@ -103,5 +104,6 @@ export const STRATEGY_COLOR = {
   IC_V2: "#6366f1", IC_V4: "#0ea5e9", TSG_V1: "#d946ef", TSG_V2: "#a855f7", TMA_V2: "#c084fc", VET_V1: "#f651a8", ORB_V1: "#22b8cf",
   BRK_V1: "#8b9bb4", EMC_V1: "#b08158", TMA_V1: "#7c3aed", BB_V1: "#2563eb", BB_V2: "#60a5fa", SCALP_V1: "#3a73a6", SCALP_V3: "#e58acf",
   SCALP_V5: "#0e7490", IC_V1: "#7b5f9e", HA_V1: "#64748b", IC_V3: "#8f96e8", FIB_V1: "#b49da6", STFC_V1: "#ad47ac", BB_V3: "#9c8f3b" /* ── BB3_BACKTEST_20261226 ── */,
+  SNX_V1: "#c4b087",   // ── SNX_V1_20261228 ── sand
 };
 export const stratColor = (id) => STRATEGY_COLOR[id] || "#94a3b8";

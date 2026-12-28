@@ -301,7 +301,7 @@ await page("analytics", "admin", weeks, async () => {
   await press(document.querySelector("[data-testid=strat-open]")); ASKED.length = 0;
   document.querySelector("[data-strat-box=EMC_V1]").click(); await settle(); document.querySelector("[data-strat-box=VET_V1]").click(); await settle();
   check("TC-UITRD-0048", "two chosen strategies are asked for one by one", ASKED.slice(-2).map((x) => new URLSearchParams(x.split("?")[1]).get("strategy_id")).join() === "EMC_V1,VET_V1" && /Before charges \+₹5,850/.test(document.querySelector("[data-testid=equity]").textContent), [ASKED, document.querySelector("[data-testid=equity]")?.textContent]);
-  check("TC-UITRD-0043", "Analytics: the list holds every strategy that can trade live, also those without a trade", document.querySelectorAll("[data-strat]").length === 18, [...document.querySelectorAll("[data-strat]")].map((x) => x.textContent));
+  check("TC-UITRD-0043", "Analytics: the list holds every strategy that can trade live, also those without a trade", document.querySelectorAll("[data-strat]").length === 19 && !!document.querySelector("[data-strat=SNX_V1]"), [...document.querySelectorAll("[data-strat]")].map((x) => x.textContent));
 });
 for (const [id, text] of [["overview", "No closed trades today"], ["breakdown", "No closed trades today"], ["monthly", "No closed trades today"]])
   await page("analytics", "admin", [], async () => { await tab(id); check("TC-UITRD-0055", `nothing closed: ${id} says so`, flat().includes(text) && !document.querySelector("[data-testid=equity], [data-testid=breakdown], [data-testid=monthly]"), flat().slice(0, 700)); });

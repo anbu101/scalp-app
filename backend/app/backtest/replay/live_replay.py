@@ -77,6 +77,7 @@ import threading
 import time
 from copy import deepcopy
 from datetime import date, datetime, timedelta
+from pathlib import Path   # ── SNX_V1_20261228 ──
 from typing import Dict, List, Optional, Tuple
 
 from app.backtest.replay import replay_core as RC
@@ -104,8 +105,9 @@ _TODAY_AT: Dict[str, float] = {}                  # instrument id → last today
 _KITE = {"k": None, "at": 0.0}
 _DUMP = {"by_sym": None, "at": 0.0}
 
-_WEEKLY = re.compile(r"^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$")
-_MONTHLY = re.compile(r"^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY)(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)"
+# ── SNX_V1_20261228 ── SENSEX: read as nothing before, so its trade was taken for a NIFTY one
+_WEEKLY = re.compile(r"^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY|SENSEX)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$")
+_MONTHLY = re.compile(r"^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY|SENSEX)(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)"
                       r"(\d+(?:\.\d+)?)(CE|PE)$")
 _MCODE = {"1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9, "O": 10, "N": 11, "D": 12}
 
@@ -316,9 +318,12 @@ def to_trade(r: dict, scope: str, meta: _Meta) -> Optional[dict]:
             stored = _num(r.get("charges"))
         if stored is None:
             try:
-                from app.backtest.charges.charges_model import calculate_option_charges
-                stored = calculate_option_charges(entry_price=entry, exit_price=exit_px, qty=qty,
-                                                  direction="SHORT" if short else "LONG").total_charges
+                from app.backtest.charges.charges_model import calculate_option_charges, charges_for_long_trade
+                from app.utils.fo_exchange import charge_kw
+                bse = {} if short else charge_kw(sym)   # ── SNX_V1_20261228 ── BSE's rate for a bought Sensex option (none is ever sold)
+                stored = (charges_for_long_trade(entry_price=entry, exit_price=exit_px, qty=qty, **bse) if bse else
+                          calculate_option_charges(entry_price=entry, exit_price=exit_px, qty=qty,
+                                                   direction="SHORT" if short else "LONG")).total_charges
             except Exception:
                 stored = 0.0
         charges = round(stored, 2)
@@ -552,6 +557,9 @@ def ensure_candles(legs: List[dict], underlying: str, *, prev_sessions: int = 0)
 
 
 def _fill(legs, underlying, notes, prev_sessions):
+    if (underlying or "").upper() == "SENSEX":   # ── SNX_V1_20261228 ── it has its own download; the recorder is NIFTY's
+        notes.append("the chart shows what the Sensex download holds (Backtest, Backfill); days after it are not drawn")
+        return
     path = RC.runs_db_path()
     today = _today()
     t0 = min(t["entry_ts"] for t in legs)
@@ -1018,12 +1026,24 @@ def find_keys(strategy: Optional[str] = None, symbol: Optional[str] = None, entr
 WATCH_FOCUS_MIN = 150           # default frame: the last 2½ hours
 
 
+# ── SNX_V1_20261228 ── Sphinx: its Settings name no index, and Sensex stands in a file of its own beside backtest.db
+def _sensex(sid: str) -> Optional[str]:
+    from app.backtest.replay import overlays as OV
+    return "SENSEX" if (OV.UNDERLYING_SOURCE.get(sid) or {}).get("underlying") == "SENSEX" else None
+
+
+def _index_file(underlying: str) -> str:
+    main = RC.runs_db_path()
+    own = Path(main).parent / "corpus" / "SENSEX.db"
+    return str(own) if underlying == "SENSEX" and own.exists() else main
+
+
 def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict:
     sid = canon_sid(strategy)
     if not sid:
         return {"ok": False, "error": "strategy required", "status": 400}
     cfg, cfg_note = live_cfg(sid)
-    underlying = str(cfg.get("underlying") or "NIFTY").upper()
+    underlying = str(cfg.get("underlying") or _sensex(sid) or "NIFTY").upper()   # ── SNX_V1_20261228 ── _sensex
     if underlying not in RC.INDEX_UNDERLYINGS:
         underlying = "NIFTY"
     cfg["underlying"] = underlying
@@ -1045,7 +1065,7 @@ def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict
                       "entry_ts": RC.day_start(D) + RC.SESSION_OPEN_MIN * 60,
                       "exit_ts": None if D == today else RC.day_start(D) + (RC.SESSION_CLOSE_MIN - 1) * 60}
         notes += ensure_candles([ghost_fill], underlying)
-    path = RC.runs_db_path()
+    path = _index_file(underlying)   # ── SNX_V1_20261228 ──
     try:
         c = _ro(path, underlying)   # ── DATA_RECORDER_20261029 ── corpus ∪ recorder
         try:
@@ -1078,7 +1098,7 @@ def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict
            "date_from": None, "date_to": None, "trades": [ghost], "groups": [[ghost]], "window_until_ts": end_ts}
     info: Dict[str, dict] = {}
     errs: List[str] = []
-    if live_now:
+    if live_now and underlying != "SENSEX":   # ── SNX_V1_20261228 ── SPOT_IDENT is NIFTY's price, never drawn on a Sensex chart
         _TRACKER.touch([SPOT_IDENT])
         f_rows, info = _forming(path, {SPOT_IDENT: {}}, now)
         run["corpus_hook"] = _hook_for(f_rows, errs)

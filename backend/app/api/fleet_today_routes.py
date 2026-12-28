@@ -57,7 +57,7 @@ router = APIRouter(tags=["fleet"])
 # Same order as StrategyHost.ACTIVE_STRATEGY_IDS (the Settings rail order).
 FLEET_IDS = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "TSG_V1", "TSG_V2", "BB_V1",
              "BB_V2", "HA_V1", "TMA_V1", "TMA_V2", "VET_V1", "BRK_V1", "ORB_V1",
-             "EMC_V1", "BB_V3"]   # ── BB3_PAPER_20261226 ── BB_V3   # ── EMC_V1_LIVE_20261011 ──   ── STRAT_PRUNE_20261216 ── LVB_V1 removed
+             "EMC_V1", "BB_V3", "SNX_V1"]   # ── SNX_V1_20261228 ── SNX_V1   # ── BB3_PAPER_20261226 ── BB_V3   # ── EMC_V1_LIVE_20261011 ──   ── STRAT_PRUNE_20261216 ── LVB_V1 removed
 PRIVATE_TABLES = {"TMA_V1": "tma_trades", "TMA_V2": "tma2_trades", "VET_V1": "vet_trades"}
 # Multi-leg strategies: one POSITION = the legs entered within BASKET_WINDOW_S
 # of each other (closed_recent's clustering), never one row per leg.
@@ -261,7 +261,8 @@ def _rest_quote(symbols: List[str]) -> Dict[str, tuple]:
         kite = zerodha_manager.get_data_kite() or zerodha_manager.get_trade_kite()
         if kite is None:
             return out
-        q = kite.quote([f"NFO:{s}" for s in symbols[:REST_MAX_SYMBOLS]]) or {}
+        from app.utils.fo_exchange import quote_key   # ── SNX_V1_20261228 ── a Sensex option is on BFO
+        q = kite.quote([quote_key(s) for s in symbols[:REST_MAX_SYMBOLS]]) or {}
         for k, v in q.items():
             sym = k.split(":", 1)[1] if ":" in k else k
             px = (v or {}).get("last_price")

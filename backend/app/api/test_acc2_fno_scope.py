@@ -50,6 +50,12 @@ class _AM:
 _mk("app.execution.executor_factory", _get_angel_executor=lambda: _AE(),
     get_angel_manager=lambda: _AM())
 
+# ── SNX_V1_20261228 ── the route asks this one which exchange an option is on: the real file, it imports nothing
+_mk("app.utils")
+_fx = importlib.util.spec_from_file_location("app.utils.fo_exchange", HERE.parent / "utils" / "fo_exchange.py")
+sys.modules["app.utils.fo_exchange"] = importlib.util.module_from_spec(_fx)
+_fx.loader.exec_module(sys.modules["app.utils.fo_exchange"])
+
 spec = importlib.util.spec_from_file_location("positions_routes",
                                               HERE / "positions_routes.py")
 PR = importlib.util.module_from_spec(spec); spec.loader.exec_module(PR)

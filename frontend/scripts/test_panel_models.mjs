@@ -4,7 +4,7 @@
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clone, ts, NOW, icLeg, icState, CONDOR, REPAIR, tsgLeg, STRANGLE, tsgState, tsg2, TMA2, VET, row, ORB, EMC, BB3, BRK, S1, S5, HA, LTP, ROWS, ALL, setting, std } from "./panel_answers.mjs";
+import { clone, ts, NOW, icLeg, icState, CONDOR, REPAIR, tsgLeg, STRANGLE, tsgState, tsg2, TMA2, VET, row, ORB, EMC, BB3, SNX, BRK, S1, S5, HA, LTP, ROWS, ALL, setting, std } from "./panel_answers.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url)), FRONT = join(HERE, ".."), PANEL = join(FRONT, "src/components/panel");
 const { buildSync } = createRequire(join(FRONT, "package.json"))("esbuild");
 const built = buildSync({ stdin: { contents: `export * from "./models"; export * as W from "./words";`, resolveDir: PANEL, loader: "js" }, bundle: true, write: false, format: "esm" });
@@ -14,7 +14,7 @@ let pass = 0, fail = 0;
 const line = (ok, id, name, why) => { if (ok) { pass++; console.log(`  PASS  ${id} ${name}`); } else { fail++; console.log(`  FAIL  ${id} ${name}  [${why}]`); } };
 const eq = (id, name, got, want) => { const a = JSON.stringify(got), b = JSON.stringify(want); line(a === b, id, name, `got ${a}, want ${b}`); };
 
-const NAMES = { IC_V2: "Icarus", TSG_V1: "Tigris", TSG_V2: "Tigris 2", TMA_V2: "Timberwolf", VET_V1: "Velvet", ORB_V1: "Outrider", EMC_V1: "Ember", BRK_V1: "Breaker", BB_V3: "Beacon" };
+const NAMES = { IC_V2: "Icarus", TSG_V1: "Tigris", TSG_V2: "Tigris 2", TMA_V2: "Timberwolf", VET_V1: "Velvet", ORB_V1: "Outrider", EMC_V1: "Ember", BRK_V1: "Breaker", BB_V3: "Beacon", SNX_V1: "Sphinx" };
 const ctx = (id, o = {}) => ({ admin: true, name: NAMES[id] || id, ltp: LTP, now: NOW, rows: ROWS, mode: id === "TMA_V2" || id === "BRK_V1" ? "LIVE" : "PAPER", ...o });
 const admin = (id, a = ALL[id], o = {}) => modelOf(id, clone(a), ctx(id, o));
 const user = (id, a = ALL[id], o = {}) => modelOf(id, std(id, clone(a)), ctx(id, { admin: false, ...o }));
@@ -256,6 +256,62 @@ const today = (id, book, o) => ({ rows: [{ id, book, state: "OPEN", closed_trade
   const leak = ["631", "58,290", "57,810", "612", "15:20", "15:21", "09:20", "10:20", "11:42", "SuperTrend", "RSI", "band", "stop", "arget", "eekend", "watch", "R1", "S1", "monthly", "₹800", "NO_WARMUP", "warm-up"].filter((r) => said.includes(r));
   eq("TC-BB3-0104", "Beacon (standard licence): the trade, its P&L and the day's closed figure, but no stop, level, signal, time rule or leg, whatever the answer carried",
     [cut(u.pnl), u.legs.map((l) => [l.name, l.stopText, l.stop ?? null]), u.facts, u.details, u.close.trade, leak], [17610, [["Bought 57,900 CE", "", null]], [["In a trade since", "11:43"], ["Closed today, after charges", "−₹31,262", "bad"]], [], true, []]);
+}
+/* ── SNX_V1_20261228 ── (TD-390) Sphinx: one Sensex weekly option at a time, three kinds of trade ── */
+{
+  const B = (o = {}) => ({ ...clone(SNX), ...o }), at = (h, m) => ({ now: ts(17, h, m) * 1000 }), a = (o, c) => admin("SNX_V1", B(o), c), u = (o, c) => user("SNX_V1", B(o), c), flat = (o) => ({ position: null, phase: "WAITING", trades: [], ...o });
+  const m = a();
+  eq("TC-SPHUI-0001", "Sphinx (admin): the open call, its P&L in Sensex units, the stop's loss, the day's closed figure after charges, which kind of trade it is; its own close button",
+    [hasModel("SNX_V1"), cut(m.pnl), m.lots, m.qty, m.mode, m.book, m.kind, m.legs.map((l) => [l.name, l.expiry, l.stopText]), m.bars.map((b) => [b.left, b.end]), m.facts, say(m), m.close.trade],
+    [true, 11300, 10, 200, "PAPER", "PAPER", "Bought call", [["Bought 84,300 CE", "19 Nov", "534.30"]], [["Bought at 712.40, now 768.90", "+7.9%"]],
+     [["In a trade since", "11:43"], ["If the stop is hit", "−₹35,620", "bad"], ["Closed today, after charges", "−₹17,094", "bad"]], ["quiet: Range break: out at its stop, or at 15:11."], true]);
+  const mor = { position: { ...SNX.position, leg: "morning", sl: 626.91, tp: 1246.7 } }, eve = { phase: "HOLDING_OVERNIGHT", position: { ...SNX.position, symbol: "SENSEX26N1984900PE", side: "PE", leg: "evening", sl: null, tp: null, entry: 402, mark: 450, carried: true } };
+  eq("TC-SPHUI-0002", "the morning breakout shows the way to its target, the evening trade says that it stays overnight without a stop; for others neither the kind nor the target",
+    [a(mor).bars.map((b) => [b.end, b.note]), say(a(mor)), a(eve).legs.map((l) => [l.name, l.stopText]), say(a(eve)), a(eve).bars.map((b) => b.end), say(u(mor)), say(u(eve)), u(mor).bars.map((b) => b.end)],
+    [[["Target 1,246.70", "11% of the way to the target"]], ["quiet: Morning breakout: out at its stop, at its target, or at 15:01."], [["Bought 84,900 PE", ""]], ["quiet: Evening trade: held overnight, sold at 09:16 of the next session. It has no stop."], ["+11.9%"], [], [], ["+7.9%"]]);
+  const w = (o, c) => a(flat(o), c).waiting, off = { evening: false, morning: false, break: false };
+  eq("TC-SPHUI-0003", "Sphinx waiting: what can still come today by the clock, the switches and the losing trades; before the open, reading its history, done, refused",
+    [w({}, at(9, 25)), w({}), w({}, at(14, 0)), w({}, at(15, 20)), w({ switches: { ...off, break: true } }), w({ switches: { ...off, evening: true } }), w({ switches: off }), w({ day: { ...SNX.day, losing: { morning: 2, break: 2 } } }), w({ levels: null }),
+     w({ phase: "PRE_OPEN" }), w({ phase: "BOOTING", ready: false }), w({ phase: "DONE" }), w({ phase: "REFUSED", refused: "NO_WARMUP: too few sessions" }),
+     w({ evening: { ...SNX.evening, why: "the contract ends before the next session" } }, at(14, 0)), w({ evening: { ...SNX.evening, why: "the contract ends before the next session" } }, at(10, 0))],
+    ["Waiting for a Sensex candle over 84,790.40 or under 83,980.15, with its band and RSI, or for the first break of the day's range, from 09:35", "Waiting for a Sensex candle over 84,790.40 or under 83,980.15, with its band and RSI, or for a break of the range that the option market agrees with",
+     "Waiting for the evening reading at 15:14", "Done for today", "Waiting for a break of the range that the option market agrees with", "Waiting for the evening reading at 15:14", "All three trades are off in Settings", "Waiting for the evening reading at 15:14",
+     "Waiting for a Sensex candle outside its band, or for a break of the range that the option market agrees with", "Waiting for the market to open", "Reading the price history of Sensex, NIFTY and BankNifty", "Done for today", "No trades today",
+     "No evening trade today: the contract ends before the next session", "Waiting for a Sensex candle over 84,790.40 or under 83,980.15, with its band and RSI, or for a break of the range that the option market agrees with"]);
+  eq("TC-SPHUI-0004", "the gauge in one line: its reading, when, what a trade needs and the minutes without prices; before the first one with the reason; without a trade a quiet line says why the range break has to wait, only from 09:35 to 13:30 and only with the switch on",
+    [detail(m, "Gauge"), detail(a({ gauge: { ...SNX.gauge, value: -0.4, missed: 0 } }), "Gauge"), detail(a({ gauge: { value: null, at: null, need: 1.25, minutes: 3, missed: 0, history: { S: 20, N: 20, B: 0 }, note: "starts at 09:21" } }), "Gauge"), detail(a({ gauge: null }), "Gauge"), detail(a({ gauge: { ...SNX.gauge, missed: 0, note: "Kite gives no option prices" } }), "Gauge"),
+     ...[[{}], [{}, at(9, 25)], [{ heartbeat_ts: ts(17, 14, 0) }, at(14, 0)], [{ switches: { ...SNX.switches, break: false } }]].map(([o, k]) => say(a(flat({ gauge: { ...SNX.gauge, value: null, note: "Kite sends no open interest for the options" }, ...o }), k))), detail(m, "Gauge history")],
+    ["+1.48 at 13:04: a range break needs +1.25 for a call, −1.25 for a put; 2 minutes without prices today", "−0.40 at 13:04: a range break needs +1.25 for a call, −1.25 for a put", "no reading yet: starts at 09:21 (the first break counts from 09:35)", "no reading yet (the first break counts from 09:35)",
+     "+1.48 at 13:04: a range break needs +1.25 for a call, −1.25 for a put; no newer reading: Kite gives no option prices", ["quiet: Range break has to wait: Kite sends no open interest for the options."], [], [], [], "sessions it is read against: Sensex 20, NIFTY 20, BankNifty 19"]);
+  const ev = (o) => detail(a({ evening: { ...SNX.evening, ...o } }), "Evening reading"), mv = { S: 0.42, N: 0.38, B: 0.31 };
+  eq("TC-SPHUI-0005", "the evening reading in one line: the three moves, the price of the options against usual, what it says and why; before 15:14, and with the trade switched off",
+    [ev({ moves: mv, mean: 0.37, now: 0.0005, usual: 0.0008, said: "call" }), ev({ moves: { ...mv, B: -0.1 }, mean: 0.233, said: "no", why: "the three indexes did not move the same way" }), ev({ moves: { ...mv, B: null }, mean: 0.4, said: "no", why: "the move of BankNifty is not known" }), ev({}),
+     ev({ why: "the contract ends before the next session" }), detail(a({ switches: { ...SNX.switches, evening: false } }), "Evening reading")],
+    ["Sensex +0.42, NIFTY +0.38, BankNifty +0.31 day ranges since the open, +0.37 on average (needs 0.25 the same way); options priced +0.05% from the index, +0.08% usually; it says call",
+     "Sensex +0.42, NIFTY +0.38, BankNifty −0.10 day ranges since the open, +0.23 on average (needs 0.25 the same way); it says no: the three indexes did not move the same way",
+     "Sensex +0.42, NIFTY +0.38, BankNifty — day ranges since the open, +0.40 on average (needs 0.25 the same way); it says no: the move of BankNifty is not known", "taken at 15:14", "taken at 15:14: the contract ends before the next session", "the evening trade is off"]);
+  eq("TC-SPHUI-0006", "Sphinx details for the admin: the three trades from its settings, the option, today's signals, ends in the words of the contract, what is switched off",
+    [detail(m, "Signals today"), detail(a({ signals: [["break", "PE", "10:12", false], ["break", "PE", "10:40", true], ["break", "PE", "10:51", false], ["morning", "CE", "11:02", false]].map(([leg, side, at, taken]) => ({ leg, side, at, exit: null, watched: false, taken })) }), "Signals today"), detail(a({ signals: [] }), "Signals today"), detail(m, "Last seen"), detail(m, "Trades today"), detail(m, "Ended today"), detail(a({ day: { ...SNX.day, exits: { TIME: 2, NEXT_MORNING: 1, MAKE_ROOM: 1, TP: 1, EOD: 1, KILL: 1, BROKER_FLAT: 1 } } }), "Ended today"), detail(m, "Sensex"), detail(m, "Limits"), detail(m, "Next session"),
+     /3, 4, 5 or 6-minute Sensex candle closes outside its band \(20, 2\) and beyond R1 or S1, with RSI 14 over 70 or under 30, the first time in 30 minutes, and that level is within 0\.45 day ranges of the last close; stop 12%, target 75%, out by 15:01/.test(detail(m, "Morning breakout")),
+     /From 09:35 to 13:30, when Sensex leaves the range of its first 20 minutes or of its last 40, and the gauge agrees; stop 25%, out by 15:11/.test(detail(m, "Range break")), /sold at 09:16 of the next session/.test(detail(m, "Evening trade")),
+     /the weekly Sensex contract of 19 Nov, from 10 strikes in the money outward: the first that traded 200 units in the signal minute and costs at most 0\.5% of Sensex in the evening, 0\.875% during the day/.test(detail(m, "Option")), detail(a({ switches: { ...SNX.switches, morning: false } }), "Morning breakout").startsWith("off in Settings. ")],
+    ["morning breakout, a call, at 09:31; range break, a call, at 11:42", "range break, a put, at 10:40; not bought: range break, a put, at 10:12, 10:51; morning breakout, a call, at 11:02", "none", "10:07 Range break up: the gauge is at +0.62, the options do not agree; 11:42 Range break, call: signal", "2; at a loss: 1 morning breakout, 0 range breaks", "1 stop", "2 time exit, 1 09:16 sale, 1 sold for the evening trade, 1 target, 1 square-off, 1 by you, 1 closed at the broker",
+     "84,912.35 at 13:05; R1 84,790.40, S1 83,980.15, usual day range 702.50", "one trade at a time; an option still held is sold first when the evening trade comes; no more morning breakouts after 2 losing ones of a day, and the same for range breaks", "18 Nov", true, true, true, true, true]);
+  const live = a({ mode: "LIVE", position: { ...SNX.position, mode: "LIVE" } }, { mode: "LIVE" });
+  eq("TC-SPHUI-0007", "a LIVE Sphinx says that no order at the broker guards the trade; a refused day is a safety pause for everybody, its reason only in the admin's details",
+    [live.book, say(live), say(a({ phase: "REFUSED", refused: "NO_WARMUP: too few sessions" }))[0], say(u({ phase: "REFUSED", refused: "NO_WARMUP: too few sessions" })), detail(a({ phase: "REFUSED", refused: "NO_WARMUP: too few sessions" }), "Why no trades")],
+    ["LIVE", ["quiet: No order at the broker guards this trade. Only the app closes it, so keep the app running.", "quiet: Range break: out at its stop, or at 15:11."], "amber: Paused by a safety check: no new trades today. The open trade still closes by itself.",
+     ["amber: Paused by a safety check: no new trades today. The open trade still closes by itself."], "NO_WARMUP: too few sessions"]);
+  const vals = (o) => (Array.isArray(o) ? o.flatMap(vals) : o && typeof o === "object" ? Object.values(o).flatMap(vals) : typeof o === "string" ? [o] : []), x = u();
+  const said = [x, u(mor), u(eve), u(flat({})), u(flat({ phase: "BOOTING", ready: false })), u({ phase: "REFUSED", refused: "NO_WARMUP: too few sessions" }), u(flat({ gauge: { ...SNX.gauge, note: "Kite sends no open interest for the options" } })), u(flat({ evening: { ...SNX.evening, why: "the contract ends before the next session" } }))].flatMap(vals).join(" | ");
+  const leak = ["534", "626", "1,246", "84,790", "83,980", "702", "15:14", "15:01", "15:11", "09:16", "11:42", "RSI", "band", "stop", "arget", "vening", "orning", "reak", "gauge", "Gauge", "R1", "S1", "weekly", "NO_WARMUP", "overnight", "1.48", "interest", "contract ends"].filter((r) => said.includes(r));
+  eq("TC-SPHUI-0008", "Sphinx (standard licence): the trade, its P&L and the day's closed figure, but no stop, level, gauge, kind of trade or time rule, whatever the answer carried",
+    [cut(x.pnl), x.legs.map((l) => [l.name, l.stopText, l.stop ?? null]), x.facts, x.details, x.close.trade, u(flat({})).waiting, leak], [11300, [["Bought 84,300 CE", "", null]], [["In a trade since", "11:43"], ["Closed today, after charges", "−₹17,094", "bad"]], [], true, "Waiting for the next entry", []]);
+  eq("TC-SPHUI-0009", "a Sensex contract is read from its name, also the last weekly of a month; 20 units a lot, 25 from the contract of 7 Jan 2027",
+    [["SENSEX26N1984300CE", 200], ["SENSEX26DEC85000PE", 200], ["SENSEX2710785000CE", 200], ["SENSEX27JAN85000CE", 250], ["SENSEX2710185000CE", 40], ["SENSEX26N1984300CE", 30], ["NIFTY26N2425450CE", 195], ["BANKNIFTY26NOV57900CE", 300]].map(([s, q]) => { const k = W.contract(s); return [k.root, k.strike, k.type, W.expiryWords(k.expiry), W.lotsOf(s, q)]; }),
+    [["SENSEX", 84300, "CE", "19 Nov", 10], ["SENSEX", 85000, "PE", "Dec", 10], ["SENSEX", 85000, "CE", "7 Jan", 8], ["SENSEX", 85000, "CE", "Jan", 10], ["SENSEX", 85000, "CE", "1 Jan", 2], ["SENSEX", 84300, "CE", "19 Nov", null], ["NIFTY", 25450, "CE", "24 Nov", 3], ["BANKNIFTY", 57900, "CE", "Nov", 10]]);
+  eq("TC-SPHUI-0010", "how a Sphinx trade ended, in words; a standard user learns only what gives no rule away", [["SL", "TP", "TIME", "NEXT_MORNING", "MAKE_ROOM", "EOD", "KILL", "STALE"].map((r) => W.endedWords(r, true)), ["SL", "TP", "TIME", "NEXT_MORNING", "MAKE_ROOM", "EOD", "KILL", "STALE"].map((r) => W.endedWords(r, false)).filter(Boolean)],
+    [["stop hit", "target reached", "time limit", "sold the next morning", "sold for the evening trade", "end of day", "closed by you", "closed by the app's check"], ["closed by you"]]);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

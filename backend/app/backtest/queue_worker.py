@@ -277,7 +277,7 @@ def _recorded_cutover(_RD):
 # A run now takes the recorded part by itself when its range reaches the recorder's
 # cutover: NIFTY, a recorder on this machine, a passed seam check, a runner that
 # reads the pack. data_source "recorded" / "dhan" in a config still decide.
-_NO_PACK = ("SCALP_V1", "SCALP_V3", "BB_V3")   # ── BB3_BACKTEST_20261226 ── BB_V3 reads the BankNifty download itself     # runners that open backtest.db themselves (no db_path)
+_NO_PACK = ("SCALP_V1", "SCALP_V3", "BB_V3", "SNX_V1")   # ── BB3_BACKTEST_20261226 ── BB_V3 reads the BankNifty download itself, ── SNX_V1_20261228 ── SNX_V1 all three and the recorder     # runners that open backtest.db themselves (no db_path)
 
 
 def recorded_wanted(strategy_id, underlying, dt, config) -> bool:
@@ -709,6 +709,14 @@ def _dispatch_run_impl(*, strategy_id, underlying, df, dt, config, progress_cb, 
         # Same arm in backtest_routes. The runner reads backtest/corpus/BANKNIFTY.db beside db.
         from app.backtest.bb3.backtest_bb3_runner import run_bb3_backtest
         return run_bb3_backtest(db_path=str(db), strategy_id=strategy_id, underlying=underlying,
+                                date_from=df, date_to=dt, config_override=(config or {}),
+                                progress_cb=progress_cb, cancel_cb=cancel_cb)
+
+    if strategy_id == "SNX_V1":
+        # ── SNX_V1_20261228 ── "Sphinx", Sensex weekly options, bought: evening, morning and break trades (TD-390).
+        # Same arm in backtest_routes. The runner reads corpus/SENSEX.db, corpus/BANKNIFTY.db and recorder/NIFTY.db beside db.
+        from app.backtest.snx.backtest_snx_runner import run_snx_backtest
+        return run_snx_backtest(db_path=str(db), strategy_id=strategy_id, underlying=underlying,
                                 date_from=df, date_to=dt, config_override=(config or {}),
                                 progress_cb=progress_cb, cancel_cb=cancel_cb)
 

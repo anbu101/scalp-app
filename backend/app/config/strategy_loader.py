@@ -803,6 +803,15 @@ DEFAULT_STRATEGY_CONFIGS = {
         "lots": 10, "lot_size": 0,        # 0 = the contract's own lot (30)
     },
     # ── BB3_PAPER_20261226 ── END
+    # ── SNX_V1_20261228 ── BEGIN — SNX_V1 "Sphinx" (TD-390): what Settings can change. The rules are fixed and are NOT here: they come
+    # from engine/snx_v1/sphinx_core.FLAT_DEFAULTS, for the backtest and the live engine alike (test_snx_places checks that
+    # every value below is the one there).
+    "SNX_V1": {
+        "trade_execution_mode": "PAPER",
+        "lots": 10, "lot_size": 0,        # 0 = the contract's own lot (20; 25 from the 7 Jan 2027 expiry)
+        "evening_on": True, "morning_on": True, "break_on": True,
+    },
+    # ── SNX_V1_20261228 ── END
     # ── VET_V1 BEGIN ──
     # ── VET_SELL_SEAL_20261016 ── Defaults are the ONE sealed configuration
     # of Bible Edition 2: NIFTY Sell Positional + Wing — SELL, carried

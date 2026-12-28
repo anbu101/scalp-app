@@ -115,6 +115,11 @@ _k("stop_chasing", "warning", "{N}: stop is being filled", "The stop of {sym} wa
 # ── ── BB3_PAPER_20261226 ── ── Beacon: a sale that was due while the app was closed; a mode it does not have yet
 _k("late_exit", "warning", "{N}: late sale after the restart", "The exit of {sym} came while the app was not running. The app sells it now.")
 _k("paper_only", "warning", "{N}: Paper only for now", "It does not trade live yet, so it opens nothing. Set its mode to Paper in Settings.", SET)
+# ── SNX_V1_20261228 ── Sphinx: one of its three trades has no prices to read; live: a part of the buy, a buy that nobody confirmed but that stands in the account
+_k("one_off", "warning", "{N}: one of its trades is off today", "The option prices it needs are not complete. The other trades go on, and it comes back by itself.",
+   std=("{N}: some prices are missing", "One part of the strategy waits for prices. The rest goes on."))
+_k("part_bought", "warning", "{N}: only part of the order filled", "The rest was cancelled. The app goes on with the part of {sym} that it has.")
+_k("taken_over", "error", "{N}: a buy was found at Zerodha", "Its order was never confirmed, but {sym} is in the account. The app watches it and will sell it. No more live trades today.")
 _k("closed_there", "warning", "{N}: already closed at Zerodha", "{sym} was already closed there. The app sent no second order.")
 _k("part_there", "warning", "{N}: partly closed at Zerodha", "A part of {sym} was already closed there. The app closes only the rest.")
 _k("fired_there", "warning", "{N}: closing at Zerodha", "The waiting order (GTT) for {sym} was triggered first, so the app sent no second order. It takes the result from Zerodha.")
@@ -280,7 +285,7 @@ for _kind, _codes in {
     "old_stop": "GTT_CANCEL_FAIL", "wait_stop": "TMA_GTT_STUCK", "login_stops": "IC_PREMARKET_GTT",
     "closed_there": "TMA_BUYBACK_SKIPPED IC_FLATTEN_SKIPPED BROKER_FLAT",
     "fired_there": "TMA_GTT_ALREADY_FIRED IC_GTT_ALREADY_FIRED",
-    "stuck": "TMA_EXIT_STUCK VET_EXIT_STUCK TSG_EXIT_STUCK IC_MORNING_STUCK TMA2_KICKER_STUCK",
+    "stuck": "TMA_EXIT_STUCK VET_EXIT_STUCK TSG_EXIT_STUCK IC_MORNING_STUCK TMA2_KICKER_STUCK SNX_EXIT_STUCK",   # ── SNX_V1_20261228 ── SNX_EXIT_STUCK
     "closing_slow": "GTT_STATUS_UNREADABLE BROKER_UNREADABLE", "close_book": "CLOSE_ROW_FAIL",
     "closed_now": "VET_EXIT_RECOVERED TSG_EXIT_RECOVERED", "went_on": "IC_SESSION_RESTORED",
     "kill_stop": "IC_KILL_ABORT",
@@ -288,7 +293,7 @@ for _kind, _codes in {
     "gain_day": "MAX_PROFIT", "gain_close": "MAX_PROFIT_SQUAREOFF V5_MAX_PROFIT",
     "cfg": "MODE_DEGRADED TSG_MODE_DEGRADED", "cfg_day": "CFG_MISSING CFG_REFUSED",
     "account_now": "ACCOUNT_SWITCHED", "account_wait": "ACCOUNT_SWITCH_PENDING", "naked": "VET_HEDGE_OFF",
-    "cannot": "NO_EXECUTOR TSG_NO_EXECUTOR TSG_EXEC_CONTRACT",
+    "cannot": "TSG_NO_EXECUTOR TSG_EXEC_CONTRACT",
     "carry_note": "IC_CARRY", "carry_old": "IC_CARRY_OVERDUE IC_CARRY_NOT_SQUARED_OFF IC_CARRY_RECONCILED IC_SESSION_ADOPTED",
     "carry_lost": "IC_CARRY_UNREADABLE IC_CARRY_STALE IC_CARRY_RESTORE_FAIL", "carry_save": "IC_CARRY_FAIL",
     "sess_lost": "IC_SESSION_UNREADABLE IC_SESSION_STALE IC_SESSION_RESTORE_FAIL",
@@ -317,6 +322,7 @@ MIXED = {
     "IC_ORPHAN_GTT": "old_stop", "TMA_ORPHAN_GTT": "old_stop", "IC_EXIT_STUCK": "stuck", "SELL_FAIL": "untracked",
     "EOD_SQUAREOFF": "eod", "EOD_BACKSTOP": "eod_late", "EOD_WATCHDOG": "paper_late", "IC_KILL": "kill_left", "TMA_CLOSED_IN_KITE": "closed_there", "KILL_SWITCH": "kill_left",
     "LATE_EXIT": "late_exit", "WEEKEND_EXIT": "carry_done", "LIVE_REFUSED": "paper_only",
+    "SNX_PART_FILL": "part_bought", "SNX_GAUGE_OFF": "one_off", "NO_EXECUTOR": "cannot",      # ── SNX_V1_20261228 ──
     "RISK_DAY_BLOCK": "loss_day", "IC_MODE_DEGRADED": "cfg", "VET_MODE": "mode_now", "EXEC_CONTRACT": "cannot",
     "TMA_NO_EXECUTOR": "cannot", "EXPIRED_SETTLE": "expired", "RESUME_FAIL": "sess_lost", "TSG_EVENT": "note",
     "STILL_WORKING": "working", "STILL_WORKING_OK": "working_ok",
@@ -326,6 +332,7 @@ MIXED = {
 _TEST = re.compile(r"^TEST[: ]|TEST CRITICAL ALERT|\(test send\)|\(simulated\)")
 TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     (r"Parity ·|Backtest trust", "report"),
+    (r"(day budget|losing-trade count) starts at 0", "budget"),      # ── SNX_V1_20261228 ── (DEF-342) Ember, Beacon, Sphinx: today's closed trades, not an open one
     # ── CLOSE_WORDS_20261225 (with HA_RESTART_20261225) ── (DEF-267, 295, 296, 300, 302) a LIVE trade that is being closed or watched again. First, because
     # these texts quote what the broker answered, and that can hold any word of the lines below.
     # Scenic and Scribe (scalp_common/live_exit.py)
@@ -353,6 +360,10 @@ TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     # Timberwolf
     (r"The app closes only the other \d+", "part_there"),
     # ── CLOSE_WORDS_20261225 END ──
+    # ── SNX_V1_20261228 ── Sphinx, live
+    (r"cannot be sold: the app has no order connection", "sell_yourself"), (r"units, the app \S+ It sells the ", "part_there"),
+    (r"units more than before: the app takes them", "taken_over"), (r"a late fill would be a position the app does not know", "unsure"),
+    (r"could NOT sell it yet, the engine tries", "stuck"), (r"^Range break is off today", "one_off"),
     # Zerodha, the computers, the account
     (r"overnight GTT", "login_stops"), (r"Kite session LOST", "signed_out"), (r"STILL NOT LOGGED IN", "login_late"), (r"[Nn]ot logged in yet", "login_first"),
     (r"Kite session ready|Kite logged in at", "signed_in"), (r"TRADING IS DISABLED", "paused"),

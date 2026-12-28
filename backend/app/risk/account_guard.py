@@ -64,6 +64,7 @@ from typing import Dict, List, Optional, Tuple
 
 from app.event_bus.audit_logger import write_audit_log
 from app.utils import market_hours as MH
+from app.utils.fo_exchange import quote_key   # ── SNX_V1_20261228 ──
 
 FENCE = "ACCOUNT_GUARD_20261224"
 
@@ -457,7 +458,7 @@ def _quote_closes(symbols: List[str]) -> Dict[str, float]:
         kite = zerodha_manager.get_data_kite() or zerodha_manager.get_trade_kite()
         if kite is None:
             return {}
-        q = kite.quote([f"NFO:{s}" for s in symbols]) or {}
+        q = kite.quote([quote_key(s) for s in symbols]) or {}   # ── SNX_V1_20261228 ── a Sensex option is on BFO
         out = {}
         for k, v in q.items():
             c = float(((v or {}).get("ohlc") or {}).get("close") or 0)
@@ -550,7 +551,7 @@ def _quote_now(symbols: List[str]) -> Dict[str, dict]:
     try:
         from app.api.zerodha_routes import zerodha_manager
         kite = zerodha_manager.get_data_kite() or zerodha_manager.get_trade_kite()
-        q = (kite.quote([f"NFO:{s}" for s in symbols]) or {}) if kite is not None else {}
+        q = (kite.quote([quote_key(s) for s in symbols]) or {}) if kite is not None else {}   # ── SNX_V1_20261228 ──
         out = {}
         for k, v in q.items():
             v = v or {}

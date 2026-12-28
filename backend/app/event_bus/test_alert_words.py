@@ -45,7 +45,8 @@ def one(evt, admin=True):
 
 # ───────────────────────────── every alert in the source ─────────────────────────────
 APP = Path(AW.__file__).resolve().parents[1]
-RAISE = {"record_alert", "record_alert_once", "_alert", "_alert_once", "alert_once", "_bell", "_refuse", "_close_failed", "_tell", "_page", "_wk_page"}
+RAISE = {"record_alert", "record_alert_once", "_alert", "_alert_once", "alert_once", "_bell", "_refuse", "_close_failed", "_tell", "_page", "_wk_page",
+         "_blind"}                                            # ── SNX_V1_20261228 ── Sphinx: what the day needs is not there yet
 CODE = re.compile(r"(?!LIVE$|PAPER$)[A-Z][A-Z0-9]*(_[A-Z0-9]+)+|WARMUP|FROZEN")
 is_code = lambda t: bool(CODE.fullmatch(t)) and t not in STRATEGY_DISPLAY
 called = lambda c: c.func.id if isinstance(c.func, ast.Name) else getattr(c.func, "attr", "")
@@ -190,6 +191,16 @@ BY_HAND = [
     ("STILL_WORKING", "The 15:40 end-of-day close of Velvet did not run. A live position is still open. Check Kite.", "close_missed"),
     ("STILL_WORKING", "Velvet cannot see prices since 10:42. Its stop loss cannot act until they are back. Check Kite.", "no_view"),
     ("DISK_LOW", "Storage running low: 1.7 GB free on the app data volume (under 2 GB). No impact yet.", "disk"),
+    # ── SNX_V1_20261228 ── Sphinx: one code with two meanings, told apart by the text
+    ("SNX_PART_FILL", "SENSEX26D3185000CE: only 120 units were bought, the rest of the order was cancelled. The app goes on with these.", "part_bought"),
+    ("SNX_PART_FILL", "SENSEX26D3185000CE: Zerodha shows 120 units, the app 200. It sells the 120 that are there; the others were closed outside the app.", "part_there"),
+    ("FILL_TIMEOUT", "SENSEX26D3185000CE: order 1 is not settled (status OPEN). Zerodha shows 200 units more than before: the app takes them as this trade and watches them. "
+                     "No more real buys today.", "taken_over"),
+    ("FILL_TIMEOUT", "SENSEX26D3185000CE: order 1 is not settled (status OPEN). The app has no trade from it and sends no second order. Look at Orders and Positions in Kite: "
+                     "a late fill would be a position the app does not know. No more real buys today.", "unsure"),
+    ("NO_EXECUTOR", "SENSEX26D3185000CE cannot be sold: the app has no order connection. Sell it in Kite.", "sell_yourself"),
+    ("NO_EXECUTOR", "SENSEX26D3185000CE: Live is on, but the app has no order connection — nothing bought", "cannot"),
+    ("EOD_BACKSTOP", "SENSEX26D3185000CE: the 15:23 check could NOT sell it yet, the engine tries again; look at Positions in Kite — the engine's own sale did not run; investigate", "stuck"),
 ]
 
 
@@ -415,6 +426,11 @@ check("TC-UIAL-0153 a part closed by hand is not told as the whole: the words sa
 
 print("── one button, where something can be done")
 act = lambda c, t, admin=True, **k: one(alert(c, t, **k), admin)["action"]
+# ── SNX_V1_20261228 ── (DEF-342)
+ERR = "OperationalError('database is locked')"
+check("TC-UIAL-0154 after a restart, today's closed trades that could not be read are told as that (Ember, Beacon, Sphinx), not as a position to close in Kite; an open trade that could not be read still is",
+      {AW.kind_of("RESUME_FAIL", t) for t in (f"{ERR} — the day's losing-trade count starts at 0", f"{ERR} — day budget starts at 0")} == {"budget"}
+      and {AW.kind_of("RESUME_FAIL", t) for t in (f"open rows could not be read: {ERR}", ERR)} == {"sess_lost"})
 check("TC-UIAL-0073 the button opens the strategy (an admin's by its id, a standard user's by its code name), the login, Connections or Settings",
       act("BUY_DEAD", "x", sid="VET_V1") == {"do": "strategy", "label": "Open VET V1", "id": "VET_V1"}
       and act("BUY_DEAD", "x", False, sid="VET_V1") == {"do": "strategy", "label": "Open Velvet", "name": "Velvet"}

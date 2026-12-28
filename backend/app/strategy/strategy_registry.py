@@ -249,6 +249,17 @@ STRATEGIES = {
         "slots": [],
     },
     # ── BB3_PAPER_20261226 ── END
+    # ── SNX_V1_20261228 ── BEGIN — SNX_V1 "Sphinx" (TD-390): Sensex weekly options bought on three signals (evening, morning, break),
+    # one position at a time. Own runtime (engine/snx_v1), REST only (no new KiteTicker). OFF / PAPER / LIVE, ships PAPER.
+    # Zerodha only (not in account_bindings.BINDABLE_STRATEGIES). Admin licences only (license_server ADMIN_ONLY).
+    "SNX_V1": {
+        "enabled": True,
+        "broker": "ZERODHA",
+        "timeframe": "1m",          # decisions at 1m closes of the Sensex, NIFTY and BankNifty indexes
+        "timeframe_sec": 60,
+        "slots": [],
+    },
+    # ── SNX_V1_20261228 ── END
     # ── VET_V1 BEGIN ──
     # ==================================================
     # VET_V1 — Vivek Equity Tool: dual-EMA(10/20) + SMA(40)±ATR×0.618

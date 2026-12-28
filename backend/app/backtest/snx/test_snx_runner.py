@@ -1,0 +1,664 @@
+#!/usr/bin/env python3
+# backend/app/backtest/snx/test_snx_runner.py — ── SNX_V1_20261228 ── TC-SPH-0030…0056
+#
+# SNX_V1 "Sphinx" with option prices, on a made-up market of three indexes and 40 sessions (fixture_snx.py). The same
+# trades are worked out a second time by study() below: the study's own program (TD-386, pk1), which reads the same files
+# with plain SQL and shares no code with the app. Then every price, charge and rupee of every trade again from the price
+# table, the settings, the kept option chains, the queue, the stored run, the chart, and the lists of the backtest.
+# Throw-away folder; no network; no broker.
+#
+#   python3 backend/app/backtest/snx/test_snx_runner.py
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from datetime import date, datetime
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="snx_test_"))
+os.environ["HOME"] = os.environ["USERPROFILE"] = str(TMP / "home")
+(TMP / "home").mkdir()
+for _v in ("SCALP_APP_HOME", "DB_PATH", "SCALP_DATA_DIR"):
+    os.environ.pop(_v, None)
+REPO = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(REPO / "backend"))
+
+import numpy as np                                                       # noqa: E402
+
+from app.backtest.charges.charges_model import calculate_option_charges, charges_for_long_trade, charges_for_short_trade   # noqa: E402
+from app.backtest.snx import backtest_snx_runner as RUN                  # noqa: E402
+from app.backtest.snx import fixture_snx as FX                           # noqa: E402
+from app.backtest.snx import sphinx_data as SD                           # noqa: E402
+from app.engine.snx_v1 import sphinx_core as core                        # noqa: E402
+from app.engine.snx_v1 import sphinx_lines as SL                         # noqa: E402
+
+FAILS = []
+
+
+def check(tc, name, ok, note=""):
+    print(f"  {'ok  ' if ok else 'FAIL'} {tc} {name}" + (f"  — {str(note)[:700]}" if note and not ok else ""))
+    if not ok:
+        FAILS.append(tc)
+
+
+BT = TMP / "bt"
+M = FX.market(BT)
+DB = M["db"]
+# the made-up market has its own early days, its own recorder start and its own wrong BankNifty contract
+SD.NIFTY_EARLY_DAYS, SD.RECORDER_FROM, SD.NOT_MONTHLY = M["early"], FX.REC_FROM, frozenset((FX.BAD_MONTHLY,))
+DAYS = [d for d in FX.sessions() if d != FX.SHORT]
+IST = FX.IST
+
+
+def run(a=0, b=-1, db=DB, **o):
+    r = RUN.run_snx_backtest(db_path=db, strategy_id="SNX_V1", underlying="SENSEX", date_from=DAYS[a], date_to=DAYS[b], config_override=o)
+    assert not r.get("aborted"), r.get("reason")
+    return r
+
+
+def at(ts):
+    z = datetime.fromtimestamp(ts, IST)
+    return z.date(), z.hour * 60 + z.minute - 555
+
+
+KEY = lambda t: (t.leg, t.entry_ts, t.exit_ts, t.tradingsymbol, t.exit_reason, t.net_pnl)     # noqa: E731
+
+
+# ── the study's program, shortened: rules4.md section by section, plain loops, its own reading of the files ──
+def study(folder, cfg_units=200):
+    folder, und = Path(folder), {"S": "SENSEX", "N": "NIFTY", "B": "BANKNIFTY"}
+    con = {k: sqlite3.connect(folder / f) for k, f in (("S", "corpus/SENSEX.db"), ("N", "backtest.db"), ("B", "corpus/BANKNIFTY.db"), ("R", "recorder/NIFTY.db"))}
+    step = {"S": 100, "N": 50, "B": 100}
+
+    def rows(c, name, typ, exp, d):
+        t0 = FX.t915(d)
+        return [(k, ty, (ts - t0) // 60, o, h, l, cl, v, oi) for k, ty, ts, o, h, l, cl, v, oi in con[c].execute(
+            "SELECT strike, instrument_type, ts, open, high, low, close, volume, oi FROM backtest_candles_1m WHERE underlying=? AND expiry=? AND ts>=? AND ts<? "
+            f"AND instrument_type IN ({typ}) ORDER BY ts", (und[name], exp, t0 - 60, t0 + 375 * 60))]
+
+    def index(ix, d):
+        by = {r[2]: r[3:7] for r in rows(ix, ix, "'SPOT'", "", d)}
+        if ix == "N" and d in (FX.EARLY, FX.EARLY_PRINT):
+            by = {m + 1: r for m, r in by.items()}                       # stamped a minute early
+        elif ix == "N":
+            by = {**{r[2]: r[3:7] for r in rows("R", "N", "'SPOT'", "", d)}, **by}
+        A, last = np.full((375, 4), np.nan), None
+        first = min(m for m in by if m >= 0)
+        for m in range(375):
+            if m in by:
+                A[m] = by[m]
+            else:
+                A[m] = by[first][0] if m < first else last
+            last = A[m, 3]
+        return A
+    days = [d for d in FX.sessions() if d != FX.SHORT]
+    IX = {ix: {d: index(ix, d) for d in days} for ix in "SNB"}
+    pos = {d: i for i, d in enumerate(days)}
+
+    def ur(ix, d):
+        w = days[max(0, pos[d] - 14):pos[d]]
+        return float(np.mean([IX[ix][x][:, 1].max() - IX[ix][x][:, 2].min() for x in w])) if len(w) == 14 else None
+
+    def chain(ix, d, full=False):
+        exp = FX.expiry(ix, d)
+        if ix == "B" and exp == FX.BAD_MONTHLY:
+            return None
+        R = [r for r in rows(ix, ix, "'CE','PE'", exp, d) if r[2] >= 0]
+        if ix == "N" and d >= FX.REC_FROM:
+            have = {r[:3] for r in R}
+            R += [r for r in rows("R", "N", "'CE','PE'", exp, d) if r[2] >= 0 and r[:3] not in have]
+        if not R:
+            return None
+        K = sorted({r[0] for r in R})
+        X = np.full((len(K), 2, 375, 6), np.nan)
+        for k, ty, m, *v in R:
+            X[K.index(k), 0 if ty == "CE" else 1, m] = v
+        return np.array(K), X
+
+    def carry(A):
+        out, last = A.copy(), np.full(A.shape[:-1], np.nan)
+        for m in range(A.shape[-1]):
+            last = np.where(np.isfinite(A[..., m]), A[..., m], last)
+            out[..., m] = last
+        return out
+
+    def raw(ix, d):
+        q, u = chain(ix, d), ur(ix, d)
+        if q is None or u is None:
+            return None
+        K, X = q
+        i_, st = IX[ix][d][:, 3], step[ix]
+        OI, LP, at_ = carry(np.where(X[..., 5] > 0, X[..., 5], np.nan)), carry(X[..., 3]), {float(k): i for i, k in enumerate(K)}
+        val, w = np.nan_to_num(X[..., 3] * np.nan_to_num(X[..., 4])), max(1, round(0.01 * i_[0] / st))
+        C, b, A, P, p = (np.full(375, np.nan) for _ in range(5))
+        for m in range(375):
+            a = st * round(i_[m] / st)
+            z = np.abs(K - a) <= w * st + 1e-6
+            oc, op = OI[z, 0, m], OI[z, 1, m]
+            if m >= 5 and np.isfinite(oc).any() and np.isfinite(op).any():
+                C[m] = (np.nansum(op - OI[z, 1, 5]) - np.nansum(oc - OI[z, 0, 5])) / (np.nansum(oc) + np.nansum(op))
+            i = at_.get(float(a))
+            if i is not None:
+                f = a + LP[i, 0, m] - LP[i, 1, m] - i_[m]
+                b[m], p[m] = f / u, f / i_[m]
+            z = np.abs(K - a) <= 10 * st + 1e-6
+            A[m], P[m] = val[z, 0, m].sum(), val[z, 1, m].sum()
+        b0 = np.nan_to_num(b)
+        g = np.array([b0[max(0, m - 2):m + 1].sum() / 3 - b0[:m + 1].sum() / (m + 1) for m in range(375)])
+        h = np.full(375, np.nan)
+        for m in range(375):
+            x, y = A[max(0, m - 29):m + 1].sum(), P[max(0, m - 29):m + 1].sum()
+            if x + y > 0:
+                h[m] = (x - y) / (x + y)
+        return C, g, h, p
+    GR = {ix: {d: v for d in days for v in [raw(ix, d)] if v is not None} for ix in "SNB"}
+
+    def norm(R, d):
+        out = np.full((3, 375), np.nan)
+        prev = [R[x] for x in days[max(0, pos[d] - 20):pos[d]] if x in R]
+        if d not in R or not prev:
+            return out
+        for j in range(3):
+            Z = np.array([q[j] for q in prev])
+            for m in range(375):
+                z = Z[np.isfinite(Z[:, m]), m]
+                if len(z) >= 8 and np.abs(z).mean() > 0 and (j < 2 or z.std() > 0):
+                    out[j, m] = (R[d][j][m] - z.mean()) / z.std() if j == 2 else R[d][j][m] / np.abs(z).mean()
+        return out
+
+    def mean3(a):
+        n = np.isfinite(a).sum(0)
+        return np.where(n > 0, np.nansum(a, 0) / np.maximum(n, 1), np.nan)
+
+    def gauge(d):
+        Q, clip = np.array([norm(GR[ix], d) for ix in "SNB"]), lambda v: np.clip(v, -2.5, 2.5)
+        c, g, h = clip(mean3(Q[:, 0])), mean3(clip(Q[:, 1])), clip(mean3(Q[:, 2]))
+        return np.where(np.isfinite(c), c - np.nan_to_num(g) - np.nan_to_num(h), np.nan)
+    UP, DN = {d: set() for d in days}, {d: set() for d in days}
+
+    def pivots(d):
+        y = IX["S"][days[pos[d] - 1]]
+        h, l, c = y[:, 1].max(), y[:, 2].min(), y[374, 3]
+        p = (h + l + c) / 3
+        return c, 2 * p - l, 2 * p - h
+    for n in (3, 4, 5, 6):
+        key = [(d, (j + 1) * n - 1) for d in days for j in range(375 // n)]
+        x = [IX["S"][d][m, 3] for d, m in key]
+        ag = al = 0.0
+        for i, (d, m) in enumerate(key):
+            if 1 <= i <= 14:
+                ag, al = ag + max(x[i] - x[i - 1], 0) / 14, al + max(x[i - 1] - x[i], 0) / 14
+            elif i > 14:
+                ag, al = (ag * 13 + max(x[i] - x[i - 1], 0)) / 14, (al * 13 + max(x[i - 1] - x[i], 0)) / 14
+            if i < 19 or pos[d] == 0:
+                continue
+            rsi, w = 100 - 100 / (1 + ag / al), np.array(x[i - 19:i + 1])
+            _, r1, s1 = pivots(d)
+            if x[i] > w.mean() + 2 * w.std() and x[i] > r1 and rsi > 70:
+                UP[d].add(m)
+            if x[i] < w.mean() - 2 * w.std() and x[i] < s1 and rsi < 30:
+                DN[d].add(m)
+
+    def real(o, i, s, m):
+        return np.isfinite(o["X"][i, s, m, 3]) and o["X"][i, s, m, 4] > 0
+
+    def options(d):
+        q = chain("S", d)
+        if q is None:
+            return None
+        K, X = q
+        a, b = np.fmin(X[..., 0], X[..., 3]), np.fmax(X[..., 0], X[..., 3])
+        lo, hi = (a > 20) & (X[..., 2] < 0.4 * a), (a > 20) & (X[..., 1] > 2.5 * b)
+        X[..., 2][lo], X[..., 1][hi] = 0.9 * a[lo], 1.1 * b[hi]
+        return {"d": d, "K": K, "X": X, "at": {float(k): i for i, k in enumerate(K)}}
+
+    def worked(o, m, k, s):
+        ix, f = IX["S"][o["d"]][:, 3], None
+        for q in range(m, max(-1, m - 6), -1):
+            three = sorted(range(len(o["K"])), key=lambda i: (abs(o["K"][i] - ix[q]), o["K"][i]))[:3]
+            v = [o["K"][i] + o["X"][i, 0, q, 3] - o["X"][i, 1, q, 3] for i in three if real(o, i, 0, q) and real(o, i, 1, q)]
+            if v:
+                f = float(np.median(v)) + ix[m] - ix[q]
+                break
+        f = ix[m] if f is None else f
+        v = f - k if s == 0 else k - f
+        if v > 0:
+            return v
+        n = [(abs(o["K"][i] - k), i) for i in range(len(o["K"])) if real(o, i, s, m)]
+        return max(.05, .5 * o["X"][min(n)[1], s, m, 3]) if n else .05
+    LEG = {"evening": (.005, None, None, 1), "morning": (.00875, .12, .75, 346), "break": (.00875, .25, None, 356)}
+
+    def trade(leg, o, m, s, nxt):
+        cap, sl, tg, out = LEG[leg]
+        ix = IX["S"][o["d"]][:, 3]
+        a, i = 100 * round(ix[m] / 100), None
+        for n in range(-10, 11):
+            j = o["at"].get(float(a + (1 if s == 0 else -1) * n * 100))
+            if j is not None and real(o, j, s, m) and o["X"][j, s, m, 4] >= cfg_units and o["X"][j, s, m, 3] <= cap * ix[m]:
+                i = j
+                break
+        if i is None:
+            return None
+        fm = next((q for q in range(m + 1, min(375, m + 6)) if real(o, i, s, q)), None)
+        if fm is None:
+            return None
+        k, buy, why, sale, sm = float(o["K"][i]), float(o["X"][i, s, fm, 3]), None, None, None
+        o2 = o if leg != "evening" else nxt
+        if leg != "evening":
+            stop, tgt = buy * (1 - sl), buy * (1 + tg) if tg else None
+            for q in range(fm + 1, out):
+                if real(o, i, s, q):
+                    op, h, l = o["X"][i, s, q, :3]
+                    if op <= stop + 1e-6:
+                        why, sm, sale = "SL", q, op
+                    elif l <= stop + 1e-6:
+                        why, sm, sale = "SL", q, stop
+                    elif tgt is not None and h >= tgt - 1e-6:
+                        why, sm, sale = "TP", q, max(tgt, op)
+                elif tgt is not None and (ix[q] - k if s == 0 else k - ix[q]) / 100 > 9.5 and worked(o, q, k, s) >= tgt:
+                    why, sm, sale = "TP", q, tgt
+                if why:
+                    break
+        elif nxt is None:
+            return None
+        if sale is None:
+            j, why = o2["at"].get(k), "NEXT_MORNING" if leg == "evening" else "TIME"
+            sm = next((q for q in range(out, min(375, out + 16)) if j is not None and real(o2, j, s, q)), None)
+            sale, sm = (float(o2["X"][j, s, sm, 3]), sm) if sm is not None else (worked(o2, out, k, s), out)
+        slip = 2 / 80000 * ix[m]
+        b, z, U = buy + slip, max(.05, sale - slip), 200
+        ex, se = .000325 * (b + z) * U, .000001 * (b + z) * U
+        net = U * (z - b) - (40 + .0015 * z * U + ex + se + .00003 * b * U + .18 * (40 + ex + se))
+        return (leg, str(o["d"]), m, s, k, buy, float(sale), str(o2["d"]), sm, net, fm, why)
+
+    def left(d):
+        return sum(1 for x in days if d < x <= date.fromisoformat(FX.expiry("S", d)))
+    T, free, late = [], ("", -1), {d: float(np.nanmean(v[3][344:375])) for d, v in GR["S"].items()}
+    for a, d in enumerate(days):
+        o, nd = options(d), days[a + 1] if a + 1 < len(days) else None
+        if o is None or d not in GR["S"]:
+            continue
+        S, u = [], ur("S", d)
+        mv = [(IX[ix][d][359, 3] - IX[ix][d][0, 0]) / ur(ix, d) for ix in "SNB"]
+        if (min(mv) > 0 or max(mv) < 0) and abs(sum(mv) / 3) >= .25 and nd and FX.expiry("S", nd) == FX.expiry("S", d):
+            y = [late[x] for x in days[max(0, a - 59):a] if x in late and left(x) == left(d)][-4:]
+            now, s = float(np.nanmean(GR["S"][d][3][330:360])), 0 if sum(mv) > 0 else 1
+            if len(y) < 2 or (now <= np.mean(y) if s == 0 else now >= np.mean(y)):
+                S.append((359, 0, s, "evening"))
+        c, r1, s1 = pivots(d)
+        for s, Z, ok in ((0, UP[d], r1 - c <= .45 * u), (1, DN[d], c - s1 <= .45 * u)):
+            S += [(m, 1, s, "morning") for m in Z if ok and m <= 255 and not any(m - 30 <= q <= m - 1 for q in Z)]
+        X, I_, was = gauge(d), IX["S"][d], (False,) * 4
+        for m in range(20, 256):
+            w = I_[max(0, m - 40):m]
+            now = (I_[m, 3] > I_[:20, 1].max(), I_[m, 3] > w[:, 1].max(), I_[m, 3] < I_[:20, 2].min(), I_[m, 3] < w[:, 2].min())
+            e = [p and not q for p, q in zip(now, was)]
+            was = now
+            S += [(m, 2, 0, "break")] if (e[0] or e[1]) and X[m] >= 1.25 else []
+            S += [(m, 2, 1, "break")] if (e[2] or e[3]) and X[m] <= -1.25 else []
+        lost = {}
+        nxt = options(nd) if nd else None
+        for m, _, s, leg in sorted(S):
+            if (str(d), m) <= free or (leg != "evening" and lost.get(leg, 0) >= 2):
+                continue
+            t = trade(leg, o, m, s, nxt)
+            if t is None:
+                continue
+            T.append(t)
+            free = (t[7], t[8])
+            lost[leg] = lost.get(leg, 0) + (t[9] < 0)
+    for c in con.values():
+        c.close()
+    return T
+
+
+print("── the study's program and the app's, trade by trade ──")
+base = run()
+T, dg = base["trades"], base["summary"]["diag_snx"]
+C = {n: sqlite3.connect(f"file:{BT / f}?mode=ro", uri=True) for n, f in (("S", "corpus/SENSEX.db"), ("N", "backtest.db"))}
+SPOT = {}                                                                # the Sensex closes, by plain SQL
+for ts, c in C["S"].execute("SELECT ts, close FROM backtest_candles_1m WHERE instrument_type='SPOT' ORDER BY ts"):
+    SPOT[at(ts)] = c
+
+
+def spot(d, m):
+    while (d, m) not in SPOT:
+        m -= 1
+    return SPOT[(d, m)]
+
+
+def sig_minute(t):
+    s = t.condition.split("signal ")[1][:5]
+    return int(s[:2]) * 60 + int(s[3:]) - 555
+
+
+ST = study(BT)
+mine = {}
+for t in T:
+    (d, bm), (d2, sm) = at(t.entry_ts), at(t.exit_ts)
+    m = sig_minute(t)
+    mine[(str(d), m, t.leg)] = (t, 0.0025 / 100 * spot(d, m), str(d2), sm, bm)
+diff = []
+for leg, d, m, s, k, buy, sale, d2, sm, net, bm, why in ST:
+    x = mine.pop((d, m, leg), None)
+    if x is None:
+        diff.append(("only the study", leg, d, m))
+        continue
+    t, slip, e2, esm, ebm = x
+    if not (t.instrument_type == ("CE", "PE")[s] and t.strike == k and abs(t.entry_price - buy - slip) < .011 and (abs(t.exit_price - sale + slip) < .011 or t.exit_price == .05)
+            and (e2, esm, ebm) == (d2, sm, bm) and t.exit_reason == why and abs(t.net_pnl - net) < .03):
+        diff.append((leg, d, m, (t.tradingsymbol, t.entry_price, t.exit_price, e2, esm, t.exit_reason, t.net_pnl), (s, k, buy, sale, d2, sm, why, net)))
+diff += [("only the app", *k) for k in mine]
+legs = {x: [t for t in T if t.leg == x] for x in core.LEGS}
+check("TC-SPH-0030", f"the {len(ST)} trades of the study's program on this market are the app's, one by one: signal minute, side, strike, buy and sale minute, both prices, why, net",
+      len(T) == len(ST) >= 30 and not diff and all(len(v) >= 4 for v in legs.values()) and {t.exit_reason for t in T} == {"SL", "TP", "TIME", "NEXT_MORNING"}
+      and {t.instrument_type for t in T} == {"CE", "PE"}, (len(T), len(ST), diff[:3]))
+
+
+print("── every trade again from the price table ──")
+
+
+def bar(sym, ts):
+    return C["S"].execute("SELECT open, high, low, close, volume FROM backtest_candles_1m WHERE tradingsymbol=? AND ts=?", (sym, ts)).fetchone()
+
+
+def fees(first, last, q, rate=.000325):
+    """The charges of a bought Sensex option, in and out."""
+    t = (first + last) * q
+    return round((40 + rate * t + .000001 * t) * 1.18 + .0015 * last * q + .00003 * first * q, 2)
+
+
+bad, repaired, worked_out = [], 0, 0
+for t in T:
+    (d, bm), (d2, sm), m = at(t.entry_ts), at(t.exit_ts), sig_minute(t)
+    slip = 0.0025 / 100 * spot(d, m)
+    b = bar(t.tradingsymbol, t.entry_ts)
+    x = bar(t.tradingsymbol, t.exit_ts)
+    stop = {"morning": .88, "break": .75}.get(t.leg)
+    ok = b[4] > 0 and abs(t.entry_price - b[3] - slip) < .011 and 1 <= bm - m <= 5 and (t.sl is None) == (t.leg == "evening") and (t.tp is None) == (t.leg != "morning")
+    ok = ok and (t.sl is None or abs(t.sl - b[3] * stop) < .011) and (t.tp is None or abs(t.tp - b[3] * 1.75) < .011)
+    if t.exit_reason == "SL":
+        ok = ok and abs(t.exit_price + slip - (x[0] if x[0] < b[3] * stop else b[3] * stop)) < .011 and x[4] > 0
+    elif t.exit_reason == "TP" and not t.ambiguous_fill:
+        ok = ok and abs(t.exit_price + slip - max(b[3] * 1.75, x[0])) < .011 and x[1] >= b[3] * 1.75 - .01
+    elif t.ambiguous_fill:
+        worked_out += 1
+        ok = ok and (x is None or x[4] == 0) and t.ambiguous
+    else:
+        ok = ok and abs(t.exit_price + slip - x[3]) < .011
+    gross = (t.exit_price - t.entry_price) * 200
+    pts = (spot(d2, sm) - spot(d, bm)) * (1 if t.instrument_type == "CE" else -1)
+    ok = (ok and t.direction == "BUY" and t.qty == 200 and abs(t.pnl - gross) < 2.1 and abs(t.charges - fees(t.entry_price, t.exit_price, 200)) < .021
+          and abs(t.net_pnl - (t.pnl - t.charges)) < .02 and abs(t.points - pts) < .021 and abs(t.entry_spot - spot(d, bm)) < .011 and t.hold_min == (t.exit_ts - t.entry_ts) // 60
+          and t.tradingsymbol.endswith(t.instrument_type) and t.expiry == FX.expiry("S", d))
+    if not ok:
+        bad.append((t.leg, t.tradingsymbol, str(d), bm, sm, t.exit_reason, t.entry_price, t.exit_price, b, x))
+check("TC-SPH-0031", f"each buy is the close of the first minute the option traded after its signal, each sale the stop, the target or the close of its minute, less 0.0025 % of the index each way; charges at 0.0325 % and the net again ({worked_out} sales worked out, marked so)",
+      not bad and worked_out == dg["exit_estimates"] == base["summary"]["ambiguous_fills"] > 0, bad[:3])
+
+
+def first_ok(t):
+    d, m = at(t.entry_ts)[0], sig_minute(t)
+    s = spot(d, m)
+    q = {int(k): (c, v) for k, c, v in C["S"].execute("SELECT strike, close, volume FROM backtest_candles_1m WHERE instrument_type=? AND expiry=? AND ts=?", (t.instrument_type, t.expiry, FX.t915(d) + m * 60))}
+    cap = s * (.005 if t.leg == "evening" else .00875)
+    for n in range(-10, 11):
+        k = int(100 * round(s / 100)) + (1 if t.instrument_type == "CE" else -1) * n * 100
+        if k in q and q[k][1] >= 200 and q[k][0] <= cap:
+            return k
+    return None
+
+
+wrong = [(t.tradingsymbol, first_ok(t)) for t in T if first_ok(t) != int(t.strike)]
+span = sorted((t.entry_ts, t.exit_ts) for t in T)
+check("TC-SPH-0032", "the option of every trade is the first from ten strikes in the money outwards that traded 200 units in the signal minute and costs at most 0.5 % (evening) or 0.875 % of the index; never two trades at once",
+      not wrong and all(b0 > a1 for (_, a1), (b0, _) in zip(span, span[1:])), wrong[:3])
+when = {"evening": [], "morning": [], "break": []}
+for t in T:
+    (d, bm), (d2, sm), m = at(t.entry_ts), at(t.exit_ts), sig_minute(t)
+    nd = DAYS[DAYS.index(d) + 1] if d != DAYS[-1] else None
+    when[t.leg].append({"evening": m == 359 and d2 == nd and 1 <= sm <= 16 and FX.expiry("S", d2) == t.expiry,
+                        "morning": m <= 255 and d2 == d and sm <= 361 and (t.exit_reason != "TIME" or sm >= 346),
+                        "break": 20 <= m <= 255 and d2 == d and sm <= 371 and (t.exit_reason != "TIME" or sm >= 356)}[t.leg])
+losing = all(sum(1 for q in T if q.leg == t.leg and at(q.entry_ts)[0] == at(t.entry_ts)[0] and q.entry_ts < t.entry_ts and q.net_pnl < 0) < 2 for t in legs["morning"] + legs["break"])
+check("TC-SPH-0033", "evening: read 15:14, sold 09:16 next session, never on the contract's last day; morning until 13:30, out 15:01; break 09:35 to 13:30, out 15:11; none after two losing ones of its kind that day",
+      all(all(v) for v in when.values()) and losing, when)
+
+
+print("── the stored candles and their repairs ──")
+src = SD.open_stores(DB)
+ses = src.load(FX.FIRST, FX.LAST)
+n0 = src.index_day("N", FX.EARLY)
+raw0 = C["N"].execute("SELECT open, high, low, close FROM backtest_candles_1m WHERE instrument_type='SPOT' AND ts=?", (FX.t915(FX.EARLY),)).fetchone()
+check("TC-SPH-0034", "a session needs 200 index candles (the short Saturday is left out, the full one is in); a NIFTY day stamped a minute early is moved, also when the 15:30 print stands at 15:29; a missing index minute carries the last close",
+      ses == DAYS and FX.SATURDAY in ses and FX.SHORT not in ses and src.moved == 2 and list(n0[1]) == list(raw0) and (n0[0] == raw0[0]).all()
+      and dg["days_moved"] == 2 and dg["days_total"] == len(DAYS) and (src.index_day("S", date(2024, 8, 12))[50] == src.index_day("S", date(2024, 8, 12))[49, 3]).all())
+K1, c1, v1, o1 = src.chain("N", date(2024, 8, 14), src.expiry("N", date(2024, 8, 14)))
+only = src.chain_of("N", date(2024, 8, 20))
+check("TC-SPH-0035", "NIFTY's gaps come from the recorder: single minutes, a week the download does not have, the index of the last days; the BankNifty contract that is not the monthly one is left out",
+      np.isfinite(c1).mean() > .5 and np.isfinite(c1[:, :, 3::7]).any() and only[0] == FX.REC_ONLY_EXPIRY and only[1].startswith("0+") and src.index_day("N", FX.LAST) is not None
+      and src.chain_of("B", date(2024, 7, 30)) == "not the monthly contract" and isinstance(src.chain_of("B", date(2024, 8, 1)), tuple) and dg["days_no_banknifty_chain"] == sum(d <= date(2024, 7, 31) for d in DAYS))
+src.close()
+
+fixed = TMP / "fixed"
+shutil.copytree(BT, fixed)
+(fixed / SL.FILE_NAME).unlink()
+q = sqlite3.connect(fixed / "backtest.db")
+for d in (FX.EARLY, FX.EARLY_PRINT):                                     # what TD-389 will do: every candle to its own minute
+    q.execute("UPDATE bt_c1m SET ts=ts+86400*900 WHERE grp_id=(SELECT grp_id FROM bt_groups WHERE instrument_type='SPOT') AND ts>=? AND ts<?", (FX.t915(d), FX.t915(d) + 375 * 60))
+    q.execute("UPDATE bt_c1m SET ts=ts-86400*900+60 WHERE grp_id=(SELECT grp_id FROM bt_groups WHERE instrument_type='SPOT') AND ts>?", (FX.t915(FX.LAST) + 86400 * 100,))
+q.commit(), q.close()
+again = run(db=str(fixed / "backtest.db"))
+check("TC-SPH-0036", "once the store has these days at their own minute nothing is moved a second time: the same trades",
+      again["summary"]["diag_snx"]["days_moved"] == 0 and [KEY(t) for t in again["trades"]] == [KEY(t) for t in T], again["summary"]["diag_snx"]["days_moved"])
+small = TMP / "small"
+FX.market(small, recorder_plain=False)
+sm_ = run(db=str(small / "backtest.db"))
+shutil.rmtree(small), shutil.rmtree(fixed)
+check("TC-SPH-0037", "the recorder's file in the smaller format gives the same trades", [KEY(t) for t in sm_["trades"]] == [KEY(t) for t in T])
+
+
+print("── the kept option chains ──")
+store = SL.LinesStore(BT / SL.FILE_NAME)
+have = {ix: store.days(ix) for ix in "SNB"}
+two = run()
+check("TC-SPH-0038", "the first run reads every chain once and keeps it beside the stores; the second reads none and gives the same trades",
+      dg["chains_read_now"] == sum(len(v) for v in have.values()) > 60 and two["summary"]["diag_snx"]["chains_read_now"] == 0 and [KEY(t) for t in two["trades"]] == [KEY(t) for t in T]
+      and have["S"][0] == DAYS[14] and have["S"][-1] == DAYS[-1])
+part = run(a=30)
+cutoff = FX.t915(DAYS[31])
+check("TC-SPH-0039", "a run that starts later reads the sessions before its start and trades as the whole run does from then on",
+      [KEY(t) for t in part["trades"] if t.entry_ts >= cutoff] == [KEY(t) for t in T if t.entry_ts >= cutoff] and all(t.entry_ts >= FX.t915(DAYS[30]) for t in part["trades"]) and part["trades"])
+
+fresh = SL.LinesStore(TMP / "hist" / "sphinx_lines.db")
+seen = []
+h1 = SL.ensure_history(fresh, DB, DAYS[-2], sessions=10, progress=lambda a, b: seen.append((a, b)))
+h2 = SL.ensure_history(fresh, DB, DAYS[-2].isoformat(), sessions=10)
+same = all(np.array_equal(fresh.get(ix, d)[k], store.get(ix, d)[k], equal_nan=True) for ix in "SNB" for d in fresh.days(ix) for k in "cghp")
+check("TC-SPH-0040", "the live engine's history: the last 10 sessions of all three indexes up to a day, the same lines as the backtest's; asked again it finds everything there",
+      h1["built"] == 30 and h1["why"] is None and h1["last"] == DAYS[-2].isoformat() and seen[-1] == (10, 10) and fresh.days("S") == DAYS[-11:-1] and h2["built"] == 0 and h2["kept"] == 30 and same, (h1, h2))
+d7 = DAYS[-5]
+wc = sqlite3.connect(BT / "corpus" / "SENSEX.db")
+one_row = wc.execute("SELECT rowid, contract_id, grp_id, ts, o, h, l, c, volume, oi FROM bt_c1m WHERE grp_id=(SELECT grp_id FROM bt_groups WHERE instrument_type='CE' AND expiry=?) AND ts>=? ORDER BY ts LIMIT 1", (FX.expiry("S", d7), FX.t915(d7))).fetchone()
+wc.execute("DELETE FROM bt_c1m WHERE rowid=?", (one_row[0],))
+wc.commit()
+h3 = SL.ensure_history(fresh, DB, DAYS[-2], sessions=10)
+wc.execute("INSERT INTO bt_c1m (rowid, contract_id, grp_id, ts, o, h, l, c, volume, oi) VALUES (?,?,?,?,?,?,?,?,?,?)", one_row)
+wc.commit(), wc.close()
+fresh.put("N", DAYS[-4], store.get("N", DAYS[-4]), expiry="x", src="live")
+fresh.drop("B", DAYS[-4])
+fresh.put("B", DAYS[-4], {k: np.zeros(375) for k in "cghp"}, expiry="x", src="live")
+h4 = SL.ensure_history(fresh, DB, DAYS[-2], sessions=10)
+check("TC-SPH-0041", "a day whose stored candles changed is read again, and only that one; what the app had only seen live is replaced from the store",
+      h3["built"] == 1 and h3["kept"] == 29 and h4["built"] == 2 and fresh.get("B", DAYS[-4])["src"] == "history" and fresh.get("N", DAYS[-4])["src"] == "history", (h3, h4))
+broken = TMP / "broken"
+(broken / "corpus").mkdir(parents=True)
+(broken / "corpus" / "SENSEX.db").write_bytes(b"no database" * 900)
+nothing = SL.ensure_history(fresh, str(TMP / "nowhere" / "backtest.db"), DAYS[-1])
+odd = SL.ensure_history(fresh, str(broken / "backtest.db"), DAYS[-1])
+stop_ = SL.ensure_history(fresh, DB, DAYS[-1], cancelled=lambda: True)
+early_ = SL.ensure_history(fresh, DB, date(2020, 1, 1))
+check("TC-SPH-0042", "it never raises: no stores on this machine, a damaged one, a day before all of them or a stop are said in words",
+      nothing["built"] == odd["built"] == 0 and "no Sensex" in nothing["why"] and odd["why"] and stop_["why"] == "stopped" and "no session" in early_["why"], (nothing, odd, stop_, early_))
+half = TMP / "half"
+(half / "corpus").mkdir(parents=True), (half / "recorder").mkdir()
+for f in ("backtest.db", "corpus/SENSEX.db", "corpus/BANKNIFTY.db", "recorder/NIFTY.db"):
+    shutil.copy(BT / f, half / f)
+wc = sqlite3.connect(half / "corpus" / "SENSEX.db")
+wc.execute("DELETE FROM bt_c1m WHERE ts>=?", (FX.t915(DAYS[-1]) + 226 * 60,))        # a download at 13:00 of the last day
+wc.commit(), wc.close()
+hs = SL.LinesStore(half / SL.FILE_NAME)
+odd_day = {k: np.full(375, 9.0) for k in "cghp"}                         # what the app might have seen: nothing like the candles
+for ix, d in (("S", DAYS[-1]), ("B", DAYS[16]), ("B", DAYS[17]), ("B", DAYS[18])):
+    hs.put(ix, d, odd_day, expiry="x", src="live")                      # (BankNifty has no monthly contract on those three days)
+h5 = SL.ensure_history(hs, str(half / "backtest.db"), DAYS[-1], sessions=1)
+pr = run(db=str(half / "backtest.db"))
+eve = FX.t915(DAYS[-2]) + 359 * 60
+check("TC-SPH-0056", "a stored day that stops at 13:00 is not read and takes no live day's place; days only the running app saw play no part in a backtest",
+      h5["missing"]["S"] == [DAYS[-1].isoformat()] and hs.get("S", DAYS[-1])["src"] == "live" and hs.get("B", DAYS[17])["src"] == "live" and pr["summary"]["diag_snx"]["days_no_options"] == 15
+      and [KEY(t) for t in pr["trades"]] == [KEY(t) for t in T if t.entry_ts < eve], (h5, pr["summary"]["diag_snx"], len(pr["trades"]), len([t for t in T if t.entry_ts < eve])))
+hs.close(), shutil.rmtree(half)
+fresh.close(), store.close()
+
+
+print("── settings ──")
+only_leg = {x: run(**{f"{y}_on": y == x for y in core.LEGS}) for x in core.LEGS}
+free_ = run(evening_price_check=False)
+check("TC-SPH-0043", "each trade can be switched off by itself; without the price check there are more evening trades",
+      all({t.leg for t in r["trades"]} == {x} for x, r in only_leg.items()) and len([t for t in free_["trades"] if t.leg == "evening"]) > len(legs["evening"])
+      and dg.get("skip: evening: the options were already priced for it", 0) > 0)
+tight = run(morning_stop_pct=0, morning_target_pct=0, break_stop_pct=0)
+none = run(min_units=10 ** 7)
+lots = run(lots=3, lot_size=50, slippage_pct=0)
+check("TC-SPH-0044", "no stop and no target: morning and break trades run to their time; nobody trades ten million units a minute: no trades and the run says why; lots and lot size are taken as given, slippage can be 0",
+      {t.exit_reason for t in tight["trades"]} == {"TIME", "NEXT_MORNING"} and all(t.sl is None and t.tp is None for t in tight["trades"]) and none["trades"] == []
+      and none["summary"]["diag_snx"].get("skip: no option under the price limit that traded enough", 0) > 0 and {t.qty for t in lots["trades"]} == {150}
+      and all(abs(t.entry_price - bar(t.tradingsymbol, t.entry_ts)[3]) < .006 for t in lots["trades"]))
+lot = RUN.lot_of(RUN.merge_cfg(None)[0])
+check("TC-SPH-0045", "a lot is 20 units, 25 from the expiry of 7 Jan 2027 on, or what the form says",
+      (lot("2026-12-31"), lot("2027-01-07"), lot("2027-06-24"), RUN.lot_of(RUN.merge_cfg({"lot_size": 10})[0])("2027-01-07")) == (20, 25, 25, 10))
+wrong_set = {
+    "all off": ({"evening_on": False, "morning_on": "off", "break_on": 0}, "Turn on at least one of the evening trade, the morning breakout and the range break"),
+    "lots": ({"lots": 0}, "Lots must be 1 or more"), "deep": ({"itm_steps": 11}, "At most 10 strikes in the money"),
+    "read": ({"evening_read": "14:30"}, "Evening trade: the reading time must be from 14:45 to 15:20"),
+    "until": ({"morning_until": "14:56"}, "Morning breakout: the last signal must be more than 5 minutes before the sale (15:01)"),
+    "break": ({"break_until": "15:06"}, "Range break: the last signal must be more than 5 minutes before the sale (15:11)"),
+    "stop": ({"break_stop_pct": 100}, "Range break: the stop must be under 100% (0 = no stop)"),
+    "time": ({"break_from": "9.35"}, "break_from must be a time from 09:15 to 15:29 like 09:45 (got '9.35')"),
+    "number": ({"evening_cap_pct": "much"}, "evening_cap_pct must be a number (got 'much')"),
+    "negative": ({"min_units": -1}, "min_units cannot be negative"), "rsi": ({"rsi_low": 75}, "Morning breakout: the RSI marks must be from 0 to 100, the low one under the high one"),
+}
+said = {k: RUN.merge_cfg(o)[1] for k, (o, _) in wrong_set.items()}
+check("TC-SPH-0046", "settings that cannot work are refused in words; the defaults pass and are the study's",
+      all(said[k] == w for k, (_, w) in wrong_set.items()) and RUN.merge_cfg(None) == ({**core.FLAT_DEFAULTS, "slippage_pct": 0.0025}, "")
+      and RUN.merge_cfg({"evening_on": "off", "lots": "7"})[0]["lots"] == 7, {k: v for k, v in said.items() if v != wrong_set[k][1]})
+
+
+print("── dates, stores, stopping ──")
+
+
+def words(db=DB, a=FX.FIRST, b=FX.LAST):
+    r = RUN.run_snx_backtest(db_path=db, strategy_id="SNX_V1", underlying="NIFTY", date_from=a, date_to=b)
+    return r.get("reason") if r.get("aborted") and r["trades"] == [] else None
+
+
+bare = TMP / "bare"
+(bare / "corpus").mkdir(parents=True)
+shutil.copy(BT / "corpus" / "SENSEX.db", bare / "corpus" / "SENSEX.db")
+w = [words(db=str(TMP / "nowhere" / "backtest.db")), words(db=str(bare / "backtest.db")), words(a=FX.LAST, b=FX.FIRST), words(a=date(2022, 1, 1), b=date(2023, 7, 31)), words(a=date(2024, 9, 1), b=date(2024, 9, 9))]
+early_start = RUN.run_snx_backtest(db_path=DB, strategy_id="SNX_V1", underlying="SENSEX", date_from="2021-10-01", date_to=FX.LAST.isoformat())
+check("TC-SPH-0047", "nothing stored, NIFTY and BankNifty missing, dates back to front, dates before 1 Aug 2023 or after the last session: each said in words; a start before 1 Aug 2023 begins there",
+      "No Sensex and no NIFTY and no BankNifty history" in w[0] and "No NIFTY and no BankNifty history" in w[1] and "Backfill" in w[1] and "before the start" in w[2] and "1 Aug 2023" in w[3]
+      and "2024-08-23" in w[4] and [KEY(t) for t in early_start["trades"]] == [KEY(t) for t in T] and early_start["summary"]["diag_snx"]["started"] == "2023-08-01", w)
+n, seen = [0], []
+
+
+def stop_soon():
+    n[0] += 1
+    return n[0] > 30
+
+
+cut = RUN.run_snx_backtest(db_path=DB, strategy_id="SNX_V1", underlying="SENSEX", date_from=DAYS[0], date_to=DAYS[-1], cancel_cb=stop_soon)
+RUN.run_snx_backtest(db_path=DB, strategy_id="SNX_V1", underlying="SENSEX", date_from=DAYS[20], date_to=DAYS[-1], progress_cb=seen.append)
+check("TC-SPH-0048", "a cancelled run stops with what it has; the progress counts the days of the range, the sessions read before the start as day 0",
+      0 < len(cut["trades"]) < len(T) and seen[0]["day"] == 0 and seen[-1] == {"day": len(DAYS) - 20, "total_days": len(DAYS) - 20, "date": DAYS[-1].isoformat(), "trades": seen[-1]["trades"]}, (len(cut["trades"]), seen[-1]))
+s = base["summary"]
+nets = [t.net_pnl for t in sorted(T, key=lambda t: (t.exit_ts, t.entry_ts))]
+eq = peak = dd = 0.0
+for x in nets:
+    eq += x
+    peak = max(peak, eq)
+    dd = max(dd, peak - eq)
+check("TC-SPH-0049", "the summary adds up: trades, wins, net, charges, the deepest fall, and the counters of the three trades",
+      s["total_trades"] == len(T) and abs(s["net_pnl"] - sum(nets)) < .05 and abs(s["max_drawdown"] - dd) < .05 and s["wins"] == sum(x > 0 for x in nets) and abs(s["total_charges"] - sum(t.charges for t in T)) < .05
+      and sum(dg.get(f"trades_{x}", 0) for x in core.LEGS) == len(T) and abs(sum(dg.get(f"net_{x}", 0) for x in core.LEGS) - s["net_pnl"]) < .1, (s, dg))
+left = RUN.left_of([date(2026, 12, 22), date(2026, 12, 23), date(2026, 12, 24)])
+check("TC-SPH-0050", "sessions left until the expiry: the stored sessions, after the last of them the exchange's calendar (25 Dec 2026 is a holiday)",
+      (left(date(2026, 12, 22), "2026-12-24"), left(date(2026, 12, 24), "2026-12-24"), left(date(2026, 12, 24), "2026-12-31"), left(date(2026, 12, 23), "2026-12-31")) == (2, 0, 4, 5))
+def_ = dict(entry_price=512.35, exit_price=640.1, qty=200)
+nse = charges_for_long_trade(**def_)
+bse = charges_for_long_trade(**def_, exchange="BSE")
+turn = (512.35 + 640.1) * 200
+check("TC-SPH-0051", "charges at BSE's rate differ from NSE's by the exchange part and its GST alone; everybody who does not ask gets NSE as before",
+      nse == charges_for_long_trade(**def_, exchange="NSE") == calculate_option_charges(**def_) and nse.exchange_charges == round(.0003553 * turn, 2) and bse.exchange_charges == round(.000325 * turn, 2)
+      and bse.total_charges == fees(512.35, 640.1, 200) and nse.total_charges == fees(512.35, 640.1, 200, .0003553) and bse.stt == nse.stt and bse.stamp_duty == nse.stamp_duty
+      and charges_for_short_trade(**def_).exchange_charges == nse.exchange_charges, (nse, bse))
+
+
+print("── the rest of the backtest ──")
+from app.backtest import queue_worker as Q                               # noqa: E402
+from app.backtest.repo import backtest_repo as R                         # noqa: E402
+tok = Q.DB_OVERRIDE.set(DB)
+try:
+    qr = Q._dispatch_run_impl(strategy_id="SNX_V1", underlying="NIFTY", df=DAYS[0], dt=DAYS[-1], config={}, progress_cb=None, cancel_cb=None)
+finally:
+    Q.DB_OVERRIDE.reset(tok)
+key_same = [KEY(t) for t in qr["trades"]] == [KEY(t) for t in T]
+qr["meta"] = {"strategy_id": "SNX_V1", "underlying": "SENSEX", "date_from": str(DAYS[0]), "date_to": str(DAYS[-1])}
+rid = R.persist_run(qr)
+back = R.get_run(rid)
+tr = back["trades"]
+check("TC-SPH-0052", "the queue gives the same trades (whatever underlying the page sends), and a stored run comes back with every trade",
+      key_same and "SNX_V1" in Q._NO_PACK and not Q.recorded_wanted("SNX_V1", "NIFTY", DAYS[-1], {}) and len(tr) == len(T) and sorted(t["condition"] for t in tr) == sorted(t.condition for t in T)
+      and abs(sum(t["net_pnl"] for t in tr) - s["net_pnl"]) < .1, (key_same, len(tr)))
+
+from app.backtest.replay import replay_core as RC                        # noqa: E402
+home_bt = Path(RC.runs_db_path()).parent
+(home_bt / "corpus").mkdir(exist_ok=True)
+shutil.copy(BT / "corpus" / "SENSEX.db", home_bt / "corpus" / "SENSEX.db")
+drawn = []
+for t in tr:
+    ch = RC.build_replay(rid, int(t["id"]))
+    ok = (ch.get("ok") and ch["spot"]["label"] == "SENSEX spot" and len(ch["spot"]["bars"]) >= 300 and ch["legs_bars"].get(t["tradingsymbol"])
+          and ch["config_brief"].startswith("Sphinx · " + t["condition"].split(" · ")[0]) and "one trade at a time" in ch["config_brief"]
+          and not [x for x in ch["notes"] if "no spot bars" in x or "no indicator builder" in x or "unavailable" in x])
+    drawn.append(ok or (t["tradingsymbol"], ch.get("error"), ch.get("notes"), (ch.get("spot") or {}).get("label"), ch.get("config_brief")))
+check("TC-SPH-0053", "the chart of every trade draws the Sensex index and the option from the Sensex download, and names Sphinx and the trade",
+      len(drawn) == len(T) and all(d is True for d in drawn), [d for d in drawn if d is not True][:3])
+
+text = lambda p: (REPO / p).read_text(encoding="utf-8")                  # noqa: E731
+lists = {"routes": text("backend/app/api/backtest_routes.py").count('"SNX_V1"') == 2, "refusal": "BB_V3, SNX_V1, IC_V4" in text("backend/app/api/backtest_routes.py"),
+         "queue": 'if strategy_id == "SNX_V1":' in text("backend/app/backtest/queue_worker.py"), "report": '"SNX_V1": "SNX",' in text("backend/app/backtest/report/report_engine.py"),
+         "chart": '"SNX_V1": _snx,' in text("backend/app/backtest/replay/overlays.py")}
+check("TC-SPH-0054", "the lists of the backtest name Sphinx: the Run button, the queue, the reports, the chart", all(lists.values()), lists)
+
+cfgjs = REPO / "frontend/src/pages/backtest/sphinxConfig.js"
+node = shutil.which("node") or next((p for p in ("/usr/local/bin/node", "/opt/homebrew/bin/node") if os.path.exists(p)), None)
+if node and cfgjs.exists() and "SNX_DEFAULTS" in text("frontend/src/pages/backtest/sphinxConfig.js"):
+    js = text("frontend/src/components/kit/format.js") + "\n" + "\n".join(x for x in text("frontend/src/pages/backtest/sphinxConfig.js").split("\n") if not x.startswith("import "))
+    (TMP / "b.mjs").write_text(js + "\nconsole.log(JSON.stringify(snxConfigOf(SNX_DEFAULTS)));\n", encoding="utf-8")
+    p = subprocess.run([node, str(TMP / "b.mjs")], capture_output=True, text=True)
+    form = json.loads(p.stdout) if p.returncode == 0 else {"node": p.stderr[-300:]}
+    mine_ = {k: (float(v) if isinstance(v, float) else v) for k, v in RUN.DEFAULTS.items()}
+    check("TC-SPH-0055", "the form's first values are the runner's defaults, field by field", form == mine_, {k: (form.get(k), mine_.get(k)) for k in {*form, *mine_} if form.get(k) != mine_.get(k)})
+else:
+    print("  skip TC-SPH-0055 (node or the form's settings file is not there)")
+
+for c in C.values():
+    c.close()
+shutil.rmtree(TMP, ignore_errors=True)
+print(f"\n{'ALL PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}")
+sys.exit(1 if FAILS else 0)

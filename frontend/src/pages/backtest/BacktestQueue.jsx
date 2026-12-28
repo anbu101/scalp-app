@@ -22,15 +22,16 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import SweepBuilder from "./SweepBuilder";   // ── SWEEP_BUILDER ──
 import { fgWindowLabel } from "./vetFlipGuardSweep";   // ── VET_FG_DISPLAY_20261207 ──
-import { lotCompChip } from "./lotCompounding";   // ── LOT_COMP_20260924 ──
+import { lotCompChip, underlyingOf /* ── SNX_V1_20261228 ── */ } from "./lotCompounding";   // ── LOT_COMP_20260924 ──
 import { fibParamSummary, isFibConfig } from "./fibConfig";   // ── FIB_V1_20261224 ──
 import { bb3ParamSummary, isBb3Config } from "./beaconConfig";   // ── BB3_BACKTEST_20261226 ──
+import { snxParamSummary, isSnxConfig } from "./sphinxConfig";   // ── SNX_V1_20261228 ──
 import { fmtIcSl, brkParamSummary, orvParamSummary, orbParamSummary, stfcParamSummary, emcParamSummary } from "./paramFormat";   // ── STRAT_PRUNE_20261216 ── cbo/fvg formatters gone   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── IC_IV_SL ── ── CBO_PARAMS_EXPORT_20260830 ──
 
 // ── WICK_PST_V1_REMOVAL ── WICK_V1 and PST_V1 are RETIRED (not launchable,
 // no runner) but their labels stay: finished jobs from before the removal are
 // still in the queue table and this map is display-only.
-const STRAT_LABEL = { SCALP_V1: "V1", BB_V3: "BB3" /* ── BB3_BACKTEST_20261226 ── */, SCALP_V3: "V3", SCALP_V5: "V5", HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V4: "IC4", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", TMA_V1: "TMA", TMA_V2: "TMA2", TSG_V1: "TSG", TSG_V2: "TSG2" /* ── TSG_V2_20261216 ── */, VET_V1: "VET", FIB_V1: "FIB" /* ── FIB_V1_20261224 ── */ };
+const STRAT_LABEL = { SCALP_V1: "V1", BB_V3: "BB3" /* ── BB3_BACKTEST_20261226 ── */, SNX_V1: "SNX" /* ── SNX_V1_20261228 ── */, SCALP_V3: "V3", SCALP_V5: "V5", HA_V1: "HA", HA_SELL: "HAS", WICK_V1: "WICK", IC_V1: "IC", IC_V2: "IC2", IC_V4: "IC4", IC_V3: "IC3" /* ── IC3_BACKTEST_20261205 ── */, PST_V1: "PST", PST_SELL: "PSTS", PST_HEDGE: "PSTH", TMA_V1: "TMA", TMA_V2: "TMA2", TSG_V1: "TSG", TSG_V2: "TSG2" /* ── TSG_V2_20261216 ── */, VET_V1: "VET", FIB_V1: "FIB" /* ── FIB_V1_20261224 ── */ };
 const STATUS_STYLE = (c, st) => ({
   pending:   { bg: c.bg.tertiary, fg: c.text.muted },
   running:   { bg: c.primaryBg,   fg: c.primary },
@@ -89,6 +90,7 @@ function paramLineBase(cfg) {
   // both_side_policy (ORV lacks the policy, CBO lacks orb_minutes).
   if (isFibConfig(cfg)) return fibParamSummary(cfg);   // ── FIB_V1_20261224 ──
   if (isBb3Config(cfg)) return bb3ParamSummary(cfg);   // ── BB3_BACKTEST_20261226 ──
+  if (isSnxConfig(cfg)) return snxParamSummary(cfg);   // ── SNX_V1_20261228 ──
   if (cfg.sel_prem_min != null && cfg.ema_slow != null) {   // ── EMC_V1_20261011 ── key: sel_prem_min + ema_slow
     return emcParamSummary(cfg);
   }
@@ -378,7 +380,7 @@ export default function BacktestQueue({
       await apiCall("/api/backtest/queue/enqueue", {
         method: "POST",
         body: JSON.stringify({
-          strategy_id: strategyId, underlying: strategyId === "BB_V3" ? "BANKNIFTY" : "NIFTY" /* ── BB3_BACKTEST_20261226 ── */,
+          strategy_id: strategyId, underlying: underlyingOf(strategyId) /* ── BB3_BACKTEST_20261226 ── ── SNX_V1_20261228 ── */,
           date_from: dateFrom, date_to: dateTo,
           config_override,
           label: `${STRAT_LABEL[strategyId] || strategyId} ${paramLine(config_override)}`,

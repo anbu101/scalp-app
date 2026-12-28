@@ -46,6 +46,13 @@ BINDABLE_STRATEGIES = (
     "BRK_V1",
 )
 
+# ── SNX_V1_20261228 ── (TD-390) Strategies that send real orders but always on Account 1 (Zerodha): Sphinx buys Sensex
+# options, and the Angel One executor knows NSE's contracts only (exchange "NFO", NIFTY and BankNifty in its contract list).
+# They cannot be bound (above), but they do get the same guarded executor as the others (executor_factory): the Stop
+# button, the loss limit, KILL and "contract held the other way" stop their entries too. Not in STRATEGY_SIDE below: no
+# other strategy trades Sensex contracts, so nothing can net against them.
+ZERODHA_ONLY_STRATEGIES = ("SNX_V1",)
+
 # Buy-side = net long options; Sell-side = net short options.
 # Used ONLY for the D8 warning — never to block.
 STRATEGY_SIDE = {

@@ -118,6 +118,7 @@ KILL_STRATEGIES = [
     "TSG_V1",   # LD7: adapter registered by tsg_runtime at boot,
     "TSG_V2",   # ── TSG_V2_20261216 ── adapter registered by tsg_v2_runtime at boot
     "BB_V3",    # ── BB3_PAPER_20261226 ── adapter registered by beacon_runtime at boot
+    "SNX_V1",   # ── SNX_V1_20261228 ── adapter registered by sphinx_runtime at boot
 ]
 
 _LOCKS: Dict[str, threading.Lock] = {sid: threading.Lock() for sid in KILL_STRATEGIES}
@@ -357,6 +358,7 @@ _VERIFIERS: Dict[str, Callable[[], int]] = {
     "TSG_V1":   _v_tsg,
     "TSG_V2":   _v_tsg2,   # ── TSG_V2_20261216 ──
     "BB_V3":    _v_pos("app.engine.bb_v3.beacon_runtime", "BB_V3"),   # ── BB3_PAPER_20261226 ──
+    "SNX_V1":   _v_pos("app.engine.snx_v1.sphinx_runtime", "SNX_V1"),   # ── SNX_V1_20261228 ──
     # ── STRAT_PRUNE_20261216 ── LVB_V1 and GC_V1 verifiers gone with the strategies
 }
 

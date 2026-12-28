@@ -98,6 +98,11 @@ try:   # ── BB3_PAPER_20261226 ── isolated: a BB_V3 import failure must 
 except Exception as _bb3_imp_err:   # pragma: no cover
     bb3_state_router = None
     print(f"[SYSTEM] BB_V3 state routes unavailable: {_bb3_imp_err!r}")
+try:   # ── SNX_V1_20261228 ── isolated: a SNX_V1 import failure must never stop the app booting
+    from app.api.snx_state_routes import router as snx_state_router
+except Exception as _snx_imp_err:   # pragma: no cover
+    snx_state_router = None
+    print(f"[SYSTEM] SNX_V1 state routes unavailable: {_snx_imp_err!r}")
 from app.api.vet_state_routes import router as vet_state_router       # ← NEW (VET_V1)
 from app.api.closed_recent_routes import router as closed_recent_router   # ── CLOSED_RECENT_FLEET_20260921 ──
 from app.api.fleet_today_routes import router as fleet_today_router, fleet_mtm_sample_job   # ── DASH_MODERN_20260925 ──
@@ -341,6 +346,8 @@ if emc_state_router is not None:   # ── EMC_V1_LIVE_20261011 ──
     app.include_router(emc_state_router)
 if bb3_state_router is not None:   # ── BB3_PAPER_20261226 ──
     app.include_router(bb3_state_router)
+if snx_state_router is not None:   # ── SNX_V1_20261228 ──
+    app.include_router(snx_state_router)
 app.include_router(vet_state_router)
 app.include_router(closed_recent_router)   # ── CLOSED_RECENT_FLEET_20260921 ──
 app.include_router(fleet_today_router)   # ── DASH_MODERN_20260925 ── GET /api/fleet/today
@@ -1062,6 +1069,17 @@ async def _run_heavy_startup():
         except Exception as _bb3_job_err:
             write_audit_log(f"[SYSTEM] BB_V3 EOD backstop NOT scheduled: {_bb3_job_err!r}")
         # ── BB3_PAPER_20261226 ── END
+        # ── SNX_V1_20261228 ── BEGIN — 15:23 backstop under Sphinx's own sales (morning 15:01, break 15:11; the engine's own backstop
+        # from 15:22). It keeps the evening trade. Lazy import: a SNX_V1 import error never blocks the scheduler.
+        try:
+            from app.jobs.snx_live_eod import snx_live_eod_job
+            scheduler.add_job(
+                snx_live_eod_job, trigger="cron", hour=15, minute=23,
+                id="snx_v1_eod_backstop", replace_existing=True,
+                day_of_week="mon-fri", timezone="Asia/Kolkata")
+        except Exception as _snx_job_err:
+            write_audit_log(f"[SYSTEM] SNX_V1 EOD backstop NOT scheduled: {_snx_job_err!r}")
+        # ── SNX_V1_20261228 ── END
         # Fix 1: daily dated NFO instrument snapshot (Mon–Fri, 09:05 IST). Builds
         # ~/.scalp-app/state/instruments_history/NFO_YYYY-MM-DD.csv so future
         # backtests can resolve expired weeklies' tokens. Idempotent per day.
@@ -1402,6 +1420,15 @@ async def _run_heavy_startup():
             _supervise(asyncio.create_task(bb_v3_runtime(zerodha_manager)), "bb_v3_runtime")
             write_audit_log("[SYSTEM] BB_V3 standalone runtime launched")
     # ── BB3_PAPER_20261226 ── END
+    # ── SNX_V1_20261228 ── BEGIN — SNX_V1 "Sphinx" (TD-390): Sensex weekly options, bought. Own _boot_guard + lazy import: a Sphinx
+    # failure never aborts the others.
+    with _boot_guard("launch SNX_V1"):
+        if STRATEGIES.get("SNX_V1", {}).get("enabled", False) and \
+                license_state.license_allows_strategy("SNX_V1"):
+            from app.engine.snx_v1.sphinx_runtime import snx_v1_runtime
+            _supervise(asyncio.create_task(snx_v1_runtime(zerodha_manager)), "snx_v1_runtime")
+            write_audit_log("[SYSTEM] SNX_V1 standalone runtime launched")
+    # ── SNX_V1_20261228 ── END
     # ── STRAT_PRUNE_20261216 ── LVB_V1 "Tripwire" and TVX_V1 "TV Alerts" removed (Dec 2026).
 
     # --------------------------------------------------

@@ -81,7 +81,8 @@ def paper(sid, gid, cls, sym, direction, ent, ext, reason):
                   g, 50.0, None if g is None else g - 50.0, gid, cls))
 
 
-for _sid, _gid, _why in (("ORB_V1", "ORB", "TARGET"), ("EMC_V1", "EMC", "SL"), ("BRK_V1", "09:25", "OCO_SL"), ("BB_V3", "BB3", "SL")):   # ── BB3_PAPER_20261226 ──
+for _sid, _gid, _why in (("ORB_V1", "ORB", "TARGET"), ("EMC_V1", "EMC", "SL"), ("BRK_V1", "09:25", "OCO_SL"), ("BB_V3", "BB3", "SL"),   # ── BB3_PAPER_20261226 ──
+                         ("SNX_V1", "SNX", "SL")):   # ── SNX_V1_20261228 ──
     paper(_sid, _gid, "", CE, "LONG", 170.0, 150.0, _why)
     paper(_sid, _gid, "", PE, "LONG", 175.0, None, None)
 for _cls, _sym, _d, _e, _x, _why in (("CE", CE, "SHORT", 80.0, 40.0, "NEXT_OPEN"), ("PE", PE, "SHORT", 75.0, 105.0, "SL"),
@@ -167,6 +168,22 @@ _bb3_eng = NS(last_poll_ts=NOW - 2, phase=lambda: "IN_POSITION", ready=True, ref
               expiry=_date(2026, 11, 24), next_day=_date(2026, 11, 18), day=_date(2026, 11, 17), diag={"no_contract": 1},
               picks=[{"at": "11:42", "leg": "call", "strike": 23400, "asked": 2}], live=_bb3_live)
 BB3_RT.get_bb3_manager, BB3_RT.get_bb3_engine = (lambda: _bb3), (lambda: _bb3_eng)
+
+# ── SNX_V1_20261228 ── Sphinx (TD-390): a morning put held, a closed trade in the book, a gauge and an evening reading
+import app.api.snx_state_routes as SNXS                                                # noqa: E402
+import app.engine.snx_v1.sphinx_runtime as SNX_RT                                      # noqa: E402
+_snx = NS(mode=lambda: "PAPER", day_stats={"entries": 2, "exits": {"SL": 1}, "refused": None},
+          cfg=lambda: {"trade_execution_mode": "PAPER", "lots": 10, "lot_size": 0, "evening_on": True, "morning_on": True, "break_on": False},
+          pos=NS(symbol=PE, side="PE", mode="PAPER", entry_px=175.0, qty=650, lots=10, sl=154.0, tp=306.25, entry_ts=NOW - 900, mark=181.5,
+                 row_id="r4", leg="morning", carried=False), close_trade=lambda reason=None, ltp=None: 181.5)
+_snx_live = NS(losing={"evening": 0, "morning": 1, "break": 0}, seen=[(98, "morning put 10:53: no option at the price")],
+               signals=[{"leg": "morning", "side": 1, "m": 98, "done": True}], lv={"r1": 85500.0, "s1": 84700.0}, ur={"S": 812.5},
+               evening={"moves": {"S": -0.4, "N": -0.31, "B": -0.35}, "mean": -0.353, "now": 0.0112, "usual": 0.0127, "said": "put", "why": None})
+_snx_eng = NS(last_poll_ts=NOW - 2, phase=lambda: "IN_POSITION", ready=True, refused=None, spot={"close": 85123.0, "ts": NOW - 60},
+              expiry=_date(2026, 11, 19), next_day=_date(2026, 11, 18), day=_date(2026, 11, 17), diag={"no_contract": 1},
+              picks=[{"at": "10:54", "leg": "morning", "strike": 85100, "asked": 2}], live=_snx_live, gauge_x=-1.62, gauge_at=97, answers=92, missed=1,
+              past={"S": [1] * 15, "N": [1] * 15, "B": [1] * 15}, gauge_note=lambda: None)
+SNX_RT.get_snx_manager, SNX_RT.get_snx_engine = (lambda: _snx), (lambda: _snx_eng)
 
 # Breaker
 _sess = lambda tag: NS(spec=NS(tag=tag), ce_sym=CE, pe_sym=PE, sel_prints={"CE": 171.0, "PE": 168.0}, entered=True, done=False)  # noqa: E731
@@ -317,6 +334,13 @@ ROUTES = [
      {"running": True, "mode": "PAPER", "phase": "IN_POSITION", "position.symbol": CE, "position.side": "CE", "position.entry": 170.0,
       "position.qty": 650, "position.lots": 10, "position.mark": 181.5, "position.entry_ts": ANY, "cfg.lots": 10,
       "trades.0.symbol": ANY, "trades.0.net_pnl": ANY}),
+    ("TC-UIRUL-0047", "Sphinx", "snx_state_routes.py", "/state", SNXS.snx_state,   # ── SNX_V1_20261228 ──
+     "bb_len bb_mult rsi_high rsi_low morning_stop_pct morning_target_pct morning_until morning_out break_stop_pct break_gauge break_out evening_read "
+     "evening_sell evening_on morning_on break_on sl tp leg row_id signals seen picks levels diag losing refused next_session spot entries exits "
+     "gauge evening switches sl_price tp_price",
+     {"running": True, "mode": "PAPER", "phase": "IN_POSITION", "position.symbol": PE, "position.side": "PE", "position.entry": 175.0,
+      "position.qty": 650, "position.lots": 10, "position.mark": 181.5, "position.entry_ts": ANY, "cfg.lots": 10,
+      "trades.0.symbol": ANY, "trades.0.net_pnl": ANY}),
     ("TC-UIRUL-0004", "Breaker", "brk_v1_state_routes.py", "/state", BRK.brk_state_route,
      "sessions sel_prints day_results status tag sl tp gtt_id",
      {"running": True, "position.symbol": PE, "position.side": "PE", "position.entry": 175.0, "position.mode": "LIVE", "position.qty": 650,
@@ -403,7 +427,7 @@ RULE_KEYS = set("""sl tp sl_price tp_price sl_spot sl_pct tp_pct sl_pts tp_pts s
  adjust_only min_price max_price selected_at last_bar engine manager entry_candle_ts trend""".split())
 RULE_TEXT = re.compile(r"\b(sl|tp|stop|target|trail\w*|mtc|eod|flip|signal\w*|wings?|kick\w*|adj\w*|noon|bank|ema\w*|breakout|rsi|supertrend"
                        r"|dte\w*|premium|bible|sealed|gtt|oco\w*|xover|next_open|iv_sl|spot|intraday|positional)\b|\.pdf|_sl\b|_tp\b|(^|\s)\d{1,2}:\d{2}($|\s)", re.I)
-ID_TEXT = re.compile(r"(?<![a-z])(orb|emc|brk|vet|tmak?|tsg|scalp|stfc|fib|ic|bb\d)(?![a-z])", re.I)
+ID_TEXT = re.compile(r"(?<![a-z])(orb|emc|brk|vet|tmak?|tsg|scalp|stfc|fib|snx|ic|bb\d)(?![a-z])", re.I)
 
 
 def walk(v, path=""):
@@ -557,7 +581,8 @@ def main():
 
     print("── square off")
     OFF = [("Outrider", ORB.orb_square_off), ("Ember", EMC.emc_square_off), ("Breaker", BRK.brk_square_off_route),
-           ("Icarus", lambda: IC.post_ic_square_off("IC_V2")), ("Tigris", TSG1.tsg_v1_square_off), ("Tigris 2", TSG2.tsg_v2_square_off), ("Beacon", BB3S.bb3_square_off)]   # ── BB3_PAPER_20261226 ──
+           ("Icarus", lambda: IC.post_ic_square_off("IC_V2")), ("Tigris", TSG1.tsg_v1_square_off), ("Tigris 2", TSG2.tsg_v2_square_off), ("Beacon", BB3S.bb3_square_off),   # ── BB3_PAPER_20261226 ──
+           ("Sphinx", SNXS.snx_square_off)]   # ── SNX_V1_20261228 ──
     check("TC-UIRUL-0019 Square off works for every licence", all(as_(lv, fn).get("ok") is True and as_(lv, fn).get("closed", 0) >= 1
                                                                   for _, fn in OFF for lv in ("admin", "standard", "unreadable")))
 
@@ -567,7 +592,7 @@ def main():
 
 
     _orb.kill_all = _emc.kill_all = _brk.close_trade = _ic.force_square_off_all = _ts.square_off_all = _boom
-    _bb3.close_trade = _boom   # ── BB3_PAPER_20261226 ──
+    _bb3.close_trade = _snx.close_trade = _boom   # ── BB3_PAPER_20261226 ──, ── SNX_V1_20261228 ──
     bad_s = {n: as_("standard", fn) for n, fn in OFF}
     bad_a = {n: as_("admin", fn) for n, fn in OFF}
     check("TC-UIRUL-0019 when it fails a standard user gets a sentence and where to look, not the engine's words",

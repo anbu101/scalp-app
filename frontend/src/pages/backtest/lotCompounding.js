@@ -52,10 +52,14 @@ export function scaleLots(n, mult) {
 //                       recomputed each day from trades closed before it
 // `summary` (optional) carries qty_max from persist_run, which is the run's
 // ACTUAL peak — used for the peak figure in both modes when present.
+/** ── SNX_V1_20261228 ── the index whose options a strategy trades: what a backtest is started and labelled with */
+export const underlyingOf = (strategyId) => ({ BB_V3: "BANKNIFTY", SNX_V1: "SENSEX" }[strategyId] || "NIFTY");
+
 export function lotSizeOf(cfg, strategyId, underlying) {
   const c = Number(cfg?.lot_size) || Number(cfg?.quantity?.lot_size) || 0;
   if (c > 0) return c;
   const u = String(underlying || cfg?.underlying || "").toUpperCase();
+  if (u === "SENSEX" || String(strategyId || "").startsWith("SNX")) return 20;   // ── SNX_V1_20261228 ── 25 from the contract of 7 Jan 2027
   if (u === "BANKNIFTY" || String(strategyId || "").startsWith("BB")) return 30;
   if (!u || u === "NIFTY") return 65;
   return null;   // stock underlying without a configured lot — unknown

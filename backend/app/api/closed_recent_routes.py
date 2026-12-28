@@ -84,12 +84,13 @@ def _short(sym: str) -> str:
     return f"{m.group(3)}{m.group(4)}" if m else str(sym or "")
 
 
-def _model_charges(is_short: bool, entry: float, exit_px: float, qty: int):
+def _model_charges(is_short: bool, entry: float, exit_px: float, qty: int, symbol: str = ""):
     try:
         from app.backtest.charges.charges_model import (
             charges_for_long_trade, charges_for_short_trade)
+        from app.utils.fo_exchange import charge_kw   # ── SNX_V1_20261228 ── BSE's rate for a bought Sensex option (none is ever sold)
         fn = charges_for_short_trade if is_short else charges_for_long_trade
-        cr = fn(entry_price=float(entry), exit_price=float(exit_px), qty=int(qty))
+        cr = fn(entry_price=float(entry), exit_price=float(exit_px), qty=int(qty), **({} if is_short else charge_kw(symbol)))
         return float(getattr(cr, "total_charges", 0.0) or 0.0), True
     except Exception:
         return 0.0, False
@@ -113,7 +114,7 @@ def _norm(d: dict, *, book: str, rid, open_: bool) -> dict:
             if d.get("total_charges") is not None and d.get("net_pnl") is not None:
                 charges, net = float(d["total_charges"]), float(d["net_pnl"])
             else:
-                charges, ok = _model_charges(short, ent, ext, qty)
+                charges, ok = _model_charges(short, ent, ext, qty, d.get("symbol"))
                 approx = not ok
                 net = gross - charges
     return {"id": f"{book}:{rid}", "book": book, "symbol": d.get("symbol") or "",

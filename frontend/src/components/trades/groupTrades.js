@@ -16,7 +16,9 @@ const TIGRIS = new Set(["TSG_V1", "TSG_V2"]);   // one group id per run of the a
 const INDEX_STOP = new Set(["ORB_V1"]);         // sl_price is a level of the index, not of the option
 const BOUGHT = new Set(["SCALP_V3", "SCALP_V5"]);
 const DONE = new Set(["CLOSED", "STALE", "EXITED", "CANCELLED", "CANCELED", "REJECTED", "DEAD", "FAILED", "SQUARED_OFF", "EXPIRED"]);
-const LOT = { NIFTY: 65, BANKNIFTY: 30 };
+const LOT = { NIFTY: 65, BANKNIFTY: 30, SENSEX: 20 };
+/** a Sensex contract is 20 units, and 25 from the one that expires on 7 Jan 2027 (a monthly name has no day: it ends its month) */
+const lotOf = (c) => (c.root === "SENSEX" && `${c.expiry}-31` >= "2027-01-07" ? 25 : LOT[c.root]);   // ── SNX_V1_20261228 ──
 
 const num = (v) => { const n = typeof v === "number" ? v : v == null || v === "" ? NaN : Number(v); return Number.isFinite(n) ? n : null; };
 const priceKey = (s) => String(s || "").replace(/\s+/g, "").toUpperCase();
@@ -24,8 +26,9 @@ const priceKey = (s) => String(s || "").replace(/\s+/g, "").toUpperCase();
 /* ── the contract, read from its name ── */
 const MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 const MON_CODE = { O: 10, N: 11, D: 12 };
-const WEEKLY = /^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$/;
-const MONTHLY = new RegExp(`^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY)(\\d{2})(${MON.join("|")})(\\d+(?:\\.\\d+)?)(CE|PE)$`);
+// ── SNX_V1_20261228 ── SENSEX: written like the others; its last weekly of a month has the monthly name (SENSEX26DEC85000CE)
+const WEEKLY = /^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY|SENSEX)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$/;
+const MONTHLY = new RegExp(`^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY|SENSEX)(\\d{2})(${MON.join("|")})(\\d+(?:\\.\\d+)?)(CE|PE)$`);
 const seen = new Map();                         // a contract's name is read once
 export function contract(symbol) {
   const s = priceKey(symbol);
@@ -38,7 +41,7 @@ function readContract(s) {
   if (m) { const mo = MON_CODE[m[3]] || Number(m[3]); return { root: m[1], strike: Number(m[5]), type: m[6], expiry: `20${m[2]}-${String(mo).padStart(2, "0")}-${m[4]}`, monthly: false }; }
   m = MONTHLY.exec(s);
   if (m) return { root: m[1], strike: Number(m[4]), type: m[5], expiry: `20${m[2]}-${String(MON.indexOf(m[3]) + 1).padStart(2, "0")}`, monthly: true };
-  return { root: s.includes("BANKNIFTY") ? "BANKNIFTY" : s.includes("NIFTY") ? "NIFTY" : "", strike: null, type: s.endsWith("CE") ? "CE" : s.endsWith("PE") ? "PE" : "", expiry: "", monthly: false };
+  return { root: s.includes("BANKNIFTY") ? "BANKNIFTY" : s.includes("NIFTY") ? "NIFTY" : s.includes("SENSEX") ? "SENSEX" : "", strike: null, type: s.endsWith("CE") ? "CE" : s.endsWith("PE") ? "PE" : "", expiry: "", monthly: false };
 }
 
 function isShort(r, sid, entry, sl, tp) {
@@ -53,7 +56,7 @@ function toLeg(r, range, n0) {
   const sid = canonSid(r.strategy_id || r.strategy_name), sym = r.symbol || r.tradingsymbol || "";
   const entry = num(r.entry_price), exit = num(r.exit_price), sl = num(r.sl_price), tp = num(r.tp_price), done = num(r.qty) || 0;
   const n = range.times ? range.times(r) || 1 : 1, qty = done * n;   // n: the lots simulated on the Trades page
-  const c = contract(sym), size = num(r.lot_size) || LOT[c.root] || 0, short = isShort(r, sid, entry || 0, sl || 0, tp || 0);
+  const c = contract(sym), size = num(r.lot_size) || lotOf(c) || 0, short = isShort(r, sid, entry || 0, sl || 0, tp || 0);
   const entryTs = num(r.entry_time) || 0, exitTs = num(r.exit_time), open = !exitTs && !DONE.has(String(r.state || "").toUpperCase());
   let gross = open ? null : num(r.pnl_value);
   if (gross !== null) gross *= n;
@@ -89,6 +92,7 @@ const ENDED = [
   [/TRAIL/, "Trailing stop"],
   [/^(FLIP|SIGNAL_EXIT|XOVER|EMA_EXIT|SUPERTREND|ST_FLIP\w*)$/, "Signal changed"],
   [/^NEXT_OPEN$/, "Closed at the open"],
+  [/^NEXT_MORNING$/, "Sold the next morning"], [/^MAKE_ROOM$/, "Sold for the evening trade"],   // ── SNX_V1_20261228 ──
   [/^EXPIR/, "Expiry"],
   [/^EOD/, "End of day"],
   [/^(MTM_CUT|\w*TIME)$/, "Time limit"],

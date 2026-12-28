@@ -41,6 +41,10 @@ SEBI      = 0.000001    # turnover
 STAMP     = 0.00003     # buy premium
 GST       = 0.18        # on (brokerage + exchange + SEBI)
 
+# ── SNX_V1_20261228 ── (TD-390) the exchange's own rate on option premium: NSE (NIFTY, BankNifty) stays the default,
+# BSE for its index options (Sensex) 0.0325 %. Everything else is the same on both.
+EXCHANGE_RATES = {"NSE": EXCHANGE, "BSE": 0.000325}
+
 SHORT = "SHORT"
 LONG  = "LONG"
 
@@ -58,7 +62,7 @@ class ChargesResult:
     net_pnl: float
 
 
-def _calc(*, entry_price: float, exit_price: float, qty: int, direction: str) -> ChargesResult:
+def _calc(*, entry_price: float, exit_price: float, qty: int, direction: str, exchange: str = "NSE") -> ChargesResult:
     """Round-trip option charges, mirroring PaperTrades.jsx calcCharges() to the
     paisa. direction SHORT => STT on entry leg; LONG => STT on exit leg."""
     if not entry_price or not exit_price or not qty:
@@ -73,7 +77,7 @@ def _calc(*, entry_price: float, exit_price: float, qty: int, direction: str) ->
 
     brokerage      = BROKERAGE
     stt            = STT_SELL * stt_leg_val
-    exchange_chg   = EXCHANGE * turnover
+    exchange_chg   = EXCHANGE_RATES[exchange] * turnover   # ── SNX_V1_20261228 ──
     sebi           = SEBI     * turnover
     stamp_duty     = STAMP    * buy_val
     gst            = GST * (brokerage + exchange_chg + sebi)
@@ -104,9 +108,9 @@ def charges_for_short_trade(*, entry_price: float, exit_price: float, qty: int) 
     return _calc(entry_price=entry_price, exit_price=exit_price, qty=qty, direction=SHORT)
 
 
-def charges_for_long_trade(*, entry_price: float, exit_price: float, qty: int) -> ChargesResult:
+def charges_for_long_trade(*, entry_price: float, exit_price: float, qty: int, exchange: str = "NSE") -> ChargesResult:
     """SCALP_V3/V4 LONG hedge option trade (STT on EXIT leg)."""
-    return _calc(entry_price=entry_price, exit_price=exit_price, qty=qty, direction=LONG)
+    return _calc(entry_price=entry_price, exit_price=exit_price, qty=qty, direction=LONG, exchange=exchange)
 
 
 # Compatibility alias if any caller used the live-style entry point name.

@@ -99,7 +99,8 @@ def positions_today():
     live_ltps: dict = {}
 
     if raw_open:
-        symbols = [f"NFO:{p['tradingsymbol']}" for p in raw_open]
+        from app.utils.fo_exchange import quote_key   # ── SNX_V1_20261228 ── a Sensex option is on BFO
+        symbols = [quote_key(p['tradingsymbol']) for p in raw_open]
 
         for i in range(0, len(symbols), 50):
             batch = symbols[i:i + 50]

@@ -96,8 +96,10 @@ def get_executor_for_strategy(strategy_id: str):
     # ── ACCT_SWITCH_20261030 ── bindable strategies share ONE facade that
     # re-reads the binding when it is safe (flat + quiet); see
     # execution/strategy_executor.py. Non-bindable ids are unchanged.
-    from app.config.account_bindings import BINDABLE_STRATEGIES
-    if strategy_id in BINDABLE_STRATEGIES:
+    # ── SNX_V1_20261228 ── Zerodha-only strategies share it too: without the facade the Stop button, the loss
+    # limit and KILL would not see their orders. resolve_broker never answers Angel for them.
+    from app.config.account_bindings import BINDABLE_STRATEGIES, ZERODHA_ONLY_STRATEGIES
+    if strategy_id in BINDABLE_STRATEGIES or strategy_id in ZERODHA_ONLY_STRATEGIES:
         with _se_lock:
             se = _strategy_executors.get(strategy_id)
             if se is None:

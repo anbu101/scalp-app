@@ -12,6 +12,7 @@ except Exception:                                          # harness
     _shadow = None
 from app.db.db_lock import DB_LOCK
 from app.trading.zerodha_charges_calc import calculate_option_charges
+from app.utils.fo_exchange import charge_kw   # ── SNX_V1_20261228 ── a Sensex option pays BSE's transaction charge
 
 
 def get_all_open_paper_trades(strategy_name: str):
@@ -282,14 +283,14 @@ def reprice_closed_paper_trade(paper_trade_id: str, expected_price: float, new_p
     the net P&L, or None when nothing was written."""
     conn = get_conn()
     r = conn.execute(
-        "SELECT entry_price, qty, COALESCE(trade_direction, 'LONG'), exit_price, net_pnl FROM paper_trades "
+        "SELECT entry_price, qty, COALESCE(trade_direction, 'LONG'), exit_price, net_pnl, symbol FROM paper_trades "
         "WHERE paper_trade_id = ? AND state = 'CLOSED' AND trade_mode = 'PAPER'", (paper_trade_id,)).fetchone()
     if not r or r[3] is None or abs(float(r[3]) - float(expected_price)) > 1e-6:
         return None
     entry, qty, new = float(r[0]), int(r[1]), float(new_price)
     short = str(r[2]).upper() == "SHORT"
     gross = ((entry - new) if short else (new - entry)) * qty
-    ch = calculate_option_charges(entry_price=entry, exit_price=new, qty=qty, direction="SHORT" if short else "LONG")
+    ch = calculate_option_charges(entry_price=entry, exit_price=new, qty=qty, direction="SHORT" if short else "LONG", **charge_kw(r[5]))
     net = gross - ch.total_charges
     cur = conn.execute(
         "UPDATE paper_trades SET exit_price=?, pnl_points=?, pnl_value=?, brokerage=?, stt=?, exchange_charges=?, "
@@ -317,7 +318,8 @@ def close_paper_trade(
         cur = conn.execute(
             """
             SELECT entry_price, qty,
-                   COALESCE(trade_direction, 'LONG') AS trade_direction
+                   COALESCE(trade_direction, 'LONG') AS trade_direction,
+                   symbol
             FROM paper_trades
             WHERE paper_trade_id = ? AND state = 'OPEN'
             """,
@@ -346,7 +348,7 @@ def close_paper_trade(
                 )
             return
 
-        entry_price, qty, db_direction = row
+        entry_price, qty, db_direction, symbol = row
 
         # None = caller didn't supply direction → use DB value (correct for EOD squareoff)
         # Explicit "LONG"/"SHORT" from caller → use as override (for direct calls that know direction)
@@ -370,6 +372,7 @@ def close_paper_trade(
             exit_price=float(exit_price),
             qty=int(qty),
             direction=("SHORT" if str(effective_direction).upper() == "SHORT" else "LONG"),
+            **charge_kw(symbol),   # ── SNX_V1_20261228 ──
         )
 
         # Override gross_pnl in charges result with direction-corrected value

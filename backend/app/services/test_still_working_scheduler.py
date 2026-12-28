@@ -402,10 +402,16 @@ from app.jobs import (brk_live_eod, broker_session_watch, emc_live_eod, ic_live_
                       vet_live_eod)
 from app.jobs import bb3_live_eod                                             # noqa: E402  ── BB3_PAPER_20261226 ──
 from app.engine.bb_v3 import beacon_runtime as B3R                            # noqa: E402  ── BB3_PAPER_20261226 ──
+from app.jobs import snx_live_eod                                             # noqa: E402  ── SNX_V1_20261228 ──
+from app.engine.snx_v1 import sphinx_runtime as SXR                           # noqa: E402  ── SNX_V1_20261228 ──
 from app.recon import recon_core as RC                                      # noqa: E402
 from app.utils import market_hours as MH                                    # noqa: E402
 
 MH.is_trading_day, keep_day = (lambda *a, **k: True), MH.is_trading_day
+
+
+class Held(dict):
+    symbol = "SENSEX26D3185000CE"                    # ── SNX_V1_20261228 ── Sphinx's job reads the contract from the position itself
 
 
 class Manager:
@@ -415,7 +421,7 @@ class Manager:
 
     def __init__(self, works, rows=None):
         self.works, self.calls = works, []
-        self.group = self.pos = {"main": {"expiry": "2026-12-22"}}
+        self.group = self.pos = Held(main={"expiry": "2026-12-22"})
         if rows is not None:
             self.execute, self.fetchall, self.open_legs = (lambda *a: self), (lambda: rows), (lambda: rows)
 
@@ -432,7 +438,7 @@ def install(m):
     """The jobs find `m` instead of a manager; the trade tables they fall back to fail with it."""
     for mod, names in ((TSR, ("get_tsg_manager", "get_tsg2_manager")), (T1L, ("get_manager",)), (T2L, ("get_manager",)),
                        (VTL, ("get_manager",)), (BRR, ("get_brk_manager",)), (EMR, ("get_emc_manager",)),
-                       (ORR, ("get_orb_manager",)), (B3R, ("get_bb3_manager",)), (V5L, ("get_manager",)), (scalp_v3_live_eod, ("get_manager",)),
+                       (ORR, ("get_orb_manager",)), (B3R, ("get_bb3_manager",)), (SXR, ("get_snx_manager",)), (V5L, ("get_manager",)), (scalp_v3_live_eod, ("get_manager",)),
                        (T1C, ("TMARepo",)), (T2C, ("TMA2Repo",)), (VTC, ("VetRepo",)), (DBS, ("get_conn",))):
         for n in names:
             setattr(mod, n, lambda: m)
@@ -454,7 +460,8 @@ REAL = {"scalp_v1_live_eod_squareoff": scalp_live_eod.scalp_live_eod_job,
         "tsg_v2_live_eod_squareoff": tsg_live_eod.tsg_v2_live_eod_job, "tma_live_eod_squareoff": tma_live_eod.tma_live_eod_job,
         "tma2_live_eod_squareoff": tma2_live_eod.tma2_live_eod_job, "vet_live_eod_squareoff": vet_live_eod.vet_live_eod_job,
         "brk_live_eod_squareoff": brk_live_eod.brk_live_eod_job, "emc_v1_eod_backstop": emc_live_eod.emc_live_eod_job,
-        "orb_v1_eod_backstop": orb_live_eod.orb_live_eod_job, "bb_v3_eod_backstop": bb3_live_eod.bb3_live_eod_job, "ic_morning_squareoff": on_clock(ic_live_eod.ic_morning_job),
+        "orb_v1_eod_backstop": orb_live_eod.orb_live_eod_job, "bb_v3_eod_backstop": bb3_live_eod.bb3_live_eod_job,
+        "snx_v1_eod_backstop": snx_live_eod.snx_live_eod_job, "ic_morning_squareoff": on_clock(ic_live_eod.ic_morning_job),
         "broker_recon_poll": RC.recon_job, "broker_session_watch": broker_session_watch.broker_session_watch_job}
 IN_ENGINE = {"bb_live_eod_squareoff", "bb_v2_live_eod_squareoff", "ha_live_eod_squareoff"}      # caught there, only logged
 LOG = []

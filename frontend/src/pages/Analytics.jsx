@@ -23,7 +23,7 @@ import GapRiskPanel from "../components/analytics/GapRiskPanel";     // ── G
 import TradeReplay from "../components/replay/TradeReplay";          // ── TRADE_REPLAY_LIVE_20261017 ──
 
 // every strategy that can trade live, also those without a trade in the chosen dates; a new one is added here
-const STRATEGIES = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "BB_V1", "BB_V2", "HA_V1", "TMA_V1", "TMA_V2", "VET_V1", "ORB_V1", "EMC_V1", "BRK_V1", "TSG_V1", "TSG_V2"];
+const STRATEGIES = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "IC_V4", "BB_V1", "BB_V2", "HA_V1", "TMA_V1", "TMA_V2", "VET_V1", "ORB_V1", "EMC_V1", "BRK_V1", "TSG_V1", "TSG_V2", "SNX_V1" /* ── SNX_V1_20261228 ── */];
 
 async function readLive(range, picked) {
   const parts = await Promise.all((picked.length ? picked : [null]).map(async (sid) => {

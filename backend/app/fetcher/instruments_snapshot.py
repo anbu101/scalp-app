@@ -17,6 +17,9 @@
 # contracts — permanently closing the gap that made deep-history backtests
 # unfaithful.
 #
+# ── SNX_V1_20261228 ── (TD-390) beside it BFO_YYYY-MM-DD.csv: BSE's list, the SENSEX contracts only (Sphinx buys Sensex
+# weekly options). Written after the NFO file and on its own: when it fails, the NFO snapshot is not touched by it.
+#
 # SAFETY: pure-additive. Idempotent (skips if today's file exists). Never
 # raises into the caller — a snapshot failure logs and returns. Does NOT touch
 # the live instruments.csv or any trading path.
@@ -33,14 +36,47 @@ from app.event_bus.audit_logger import write_audit_log
 SNAPSHOT_DIR = Path.home() / ".scalp-app" / "state" / "instruments_history"
 
 
-def _today_path(d: date) -> Path:
-    return SNAPSHOT_DIR / f"NFO_{d.isoformat()}.csv"
+def _today_path(d: date, exchange: str = "NFO") -> Path:
+    return SNAPSHOT_DIR / f"{exchange}_{d.isoformat()}.csv"
+
+
+def _write_atomic(df, path: Path) -> None:
+    # Write atomically: temp then replace, so a reader never sees a partial.
+    tmp = path.with_suffix(".csv.tmp")
+    df.to_csv(tmp, index=False)
+    tmp.replace(path)
+
+
+def _snapshot_sensex(kite, d: date) -> bool:   # ── SNX_V1_20261228 ──
+    """The day's SENSEX contracts from BSE's list. True = the file is there. Never raises."""
+    try:
+        path = _today_path(d, "BFO")
+        if path.exists():
+            return True
+        if kite is None:
+            return False
+        rows = [r for r in (kite.instruments("BFO") or []) if str(r.get("name") or "").upper() == "SENSEX"]
+        if not rows:
+            write_audit_log("[INSTR_SNAPSHOT] kite.instruments('BFO') has no SENSEX contract")
+            return False
+        _write_atomic(pd.DataFrame(rows), path)
+        write_audit_log(f"[INSTR_SNAPSHOT] wrote {len(rows)} SENSEX contracts → {path.name}")
+        return True
+    except Exception as e:
+        write_audit_log(f"[INSTR_SNAPSHOT][ERROR] SENSEX contracts not kept today: {e!r}")
+        return False
 
 
 def snapshot_instruments_for_today(kite, *, today: date | None = None) -> bool:
-    """Write today's NFO instrument master to a dated CSV. Returns True if a
-    file was written (or already existed), False on failure. Never raises."""
+    """Write today's NFO instrument master to a dated CSV (and the SENSEX contracts to a second one). Returns
+    True if the NFO file was written (or already existed), False on failure. Never raises."""
     d = today or date.today()
+    ok = _snapshot_nfo(kite, d)
+    _snapshot_sensex(kite, d)
+    return ok
+
+
+def _snapshot_nfo(kite, d: date) -> bool:
     try:
         SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
         path = _today_path(d)
@@ -59,10 +95,7 @@ def snapshot_instruments_for_today(kite, *, today: date | None = None) -> bool:
             return False
 
         df = pd.DataFrame(data)
-        # Write atomically: temp then replace, so a reader never sees a partial.
-        tmp = path.with_suffix(".csv.tmp")
-        df.to_csv(tmp, index=False)
-        tmp.replace(path)
+        _write_atomic(df, path)
         write_audit_log(
             f"[INSTR_SNAPSHOT] wrote {len(df)} NFO instruments → {path.name} "
             f"(dated snapshot for future backtest expiry reconstruction)"

@@ -856,8 +856,8 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         try:
             data_kite = self.broker_manager.get_data_kite()
             if data_kite:
-                q = (data_kite.quote(f"NFO:{symbol}") or {}).get(
-                    f"NFO:{symbol}", {})
+                _k = f"{_fo_exchange(symbol)}:{symbol}"   # ── SNX_V1_20261228 ── ("NFO" for every NSE symbol)
+                q = (data_kite.quote(_k) or {}).get(_k, {})
                 out["ltp"] = float(q.get("last_price") or 0.0)
                 depth = q.get("depth") or {}
                 buys  = depth.get("buy") or []
@@ -1931,7 +1931,7 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
 
         params = [
             {
-                "exchange":         "NFO",
+                "exchange":         _fo_exchange(o["symbol"]),   # ── SNX_V1_20261228 ── ("NFO" for every NSE symbol)
                 "tradingsymbol":    o["symbol"],
                 "transaction_type": o["transaction_type"],
                 "variety":          "regular",

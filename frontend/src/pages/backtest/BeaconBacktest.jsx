@@ -59,7 +59,7 @@ export function BeaconForm({ form, setForm, Field, inputStyle, sectionLabel }) {
   );
 }
 
-function Table({ head, rows, first }) {
+export function Table({ head, rows, first }) {   // ── SNX_V1_20261228 ── exported: Sphinx's results use the same table
   const cell = (right) => ({ padding: "7px 10px", textAlign: right ? "right" : "left", whiteSpace: "nowrap", borderTop: `1px solid ${colors.border.dark}` });
   return (
     <div style={{ overflowX: "auto" }}>

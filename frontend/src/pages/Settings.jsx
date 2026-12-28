@@ -217,6 +217,14 @@ const DEFAULT_BB3_CONFIG = {
   lots: 10,
 };
 // ── BB3_PAPER_20261226 ── END
+// ── SNX_V1_20261228 ── BEGIN ── SNX_V1 "Sphinx" (TD-390): fixed rules; mode (OFF, PAPER or LIVE), lots and the three kinds of trade
+// change here, every other key survives saves untouched (the form starts from the loaded config).
+const DEFAULT_SNX_CONFIG = {
+  trade_execution_mode: "PAPER",
+  lots: 10,
+  evening_on: true, morning_on: true, break_on: true,
+};
+// ── SNX_V1_20261228 ── END
 
 // ── VET_V1 BEGIN ──
 // Mirrors backend strategy_loader defaults — ── VET_SELL_SEAL_20261016 ── the
@@ -739,6 +747,10 @@ function AdminSettings() {
   const [bb3Config, setBb3Config] = useState(null);
   const [bb3Status, setBb3Status] = useState("");
   const [bb3Saving, setBb3Saving] = useState(false);
+  // ── SNX_V1_20261228 ──
+  const [snxConfig, setSnxConfig] = useState(null);
+  const [snxStatus, setSnxStatus] = useState("");
+  const [snxSaving, setSnxSaving] = useState(false);
   // ── EMC_V1_LIVE_20261011 END ──
   // ── VET_V1 BEGIN ──
   const [vetConfig, setVetConfig] = useState(null);
@@ -774,7 +786,7 @@ function AdminSettings() {
   }
   function retryFailed() {
     const load = { SCALP_V1: loadScalp, SCALP_V3: loadScalpV3, SCALP_V5: loadScalpV5, BB_V1: loadBB, BB_V2: loadBBV2, HA_V1: loadHA,
-      TMA_V1: loadTMA, TMA_V2: loadTMA2, VET_V1: loadVET, ORB_V1: loadORB, EMC_V1: loadEMC, BB_V3: loadBB3, BRK_V1: loadBRK, TSG_V1: loadTSG, TSG_V2: loadTSG2 };
+      TMA_V1: loadTMA, TMA_V2: loadTMA2, VET_V1: loadVET, ORB_V1: loadORB, EMC_V1: loadEMC, BB_V3: loadBB3, SNX_V1: loadSNX /* ── SNX_V1_20261228 ── */, BRK_V1: loadBRK, TSG_V1: loadTSG, TSG_V2: loadTSG2 };
     return Promise.all(Object.keys(loadFailed).filter((sid) => loadFailed[sid]).map((sid) => (load[sid] || (() => loadIC(sid)))()));
   }
   // ── AUDIT_FIXES_20261224 END ──
@@ -794,7 +806,7 @@ function AdminSettings() {
   }
   const saver = useSaver(saveOne);
   // ── UI_SAY_IT_20261225 END ──
-  useEffect(() => { loadScalp(); loadBB(); loadBBV2(); loadHA(); loadScalpV3(); loadScalpV5(); IC_SIDS.forEach(loadIC); loadTMA(); loadTMA2(); loadTSG(); loadTSG2(); loadVET(); loadBRK(); loadORB(); loadEMC(); loadBB3(); }, []);   // ── EMC_V1_LIVE_20261011 ── loadEMC   // ← TSG_V1, TMA_V2, VET_V1, BRK_V1 added
+  useEffect(() => { loadScalp(); loadBB(); loadBBV2(); loadHA(); loadScalpV3(); loadScalpV5(); IC_SIDS.forEach(loadIC); loadTMA(); loadTMA2(); loadTSG(); loadTSG2(); loadVET(); loadBRK(); loadORB(); loadEMC(); loadBB3(); loadSNX(); }, []);   // ── SNX_V1_20261228 ── loadSNX   // ── EMC_V1_LIVE_20261011 ── loadEMC   // ← TSG_V1, TMA_V2, VET_V1, BRK_V1 added
 
   // ── SCALP_V1 load / update / save ──────────
   async function loadScalp() {
@@ -1109,6 +1121,24 @@ function AdminSettings() {
     } finally { setBb3Saving(false); }
   }
   // ── BB3_PAPER_20261226 ── END
+  // ── SNX_V1_20261228 ── BEGIN ── load / update / save (fixed rules: mode, lots, three switches).
+  async function loadSNX() {
+    try {
+      const d = await fetchSettings("SNX_V1");
+      setSnxConfig(markSaved("SNX_V1", { ...DEFAULT_SNX_CONFIG, ...d }));
+    } catch { setSnxConfig({ ...DEFAULT_SNX_CONFIG }); }
+  }
+  const updateSNX = (k, v) => setSnxConfig((c) => ({ ...c, [k]: v }));
+  async function saveSNX() {
+    setSnxSaving(true);
+    try {
+      await saveStrategyConfig("SNX_V1", snxConfig);
+      setSnxStatus("success"); setTimeout(() => setSnxStatus(""), 3000);
+    } catch {
+      setSnxStatus("error");   setTimeout(() => setSnxStatus(""), 3000);
+    } finally { setSnxSaving(false); }
+  }
+  // ── SNX_V1_20261228 ── END
   // ── VET_V1 BEGIN ── load / update / save. Saved payload merged OVER
   // defaults so backend-only frozen keys (signal_tf, range_len, EMA pair,
   // warmup_sessions, wing_mode) survive every save untouched.
@@ -1270,7 +1300,7 @@ function AdminSettings() {
   // ── RENDER_GUARD ── every config dereferenced below (mode list, save
   // map, panels) must be non-null here, or the page crashes on first
   // paint before the loaders resolve. Adding a strategy = adding it here.
-  if (!scalpConfig || !bbConfig || !bbV2Config || !haConfig || !scalpV3Config || !scalpV5Config || !icConfigs.IC_V1 || !icConfigs.IC_V2 || !icConfigs.IC_V4 || !tmaConfig || !tma2Config || !tsgConfig || !tsg2Config || !vetConfig || !brkConfig || !orbConfig || !emcConfig || !bb3Config) {   /* ── EMC_V1_LIVE_20261011 ── emcConfig in the first-paint gate */   // ← TSG_V1, TMA_V2, BRK_V1, ORB_V1 added — ── ORB_BOOTFIX_20260904 ── a config missing from this gate crashes Settings on first paint (orbConfig was null at render)
+  if (!scalpConfig || !bbConfig || !bbV2Config || !haConfig || !scalpV3Config || !scalpV5Config || !icConfigs.IC_V1 || !icConfigs.IC_V2 || !icConfigs.IC_V4 || !tmaConfig || !tma2Config || !tsgConfig || !tsg2Config || !vetConfig || !brkConfig || !orbConfig || !emcConfig || !bb3Config || !snxConfig /* ── SNX_V1_20261228 ── */) {   /* ── EMC_V1_LIVE_20261011 ── emcConfig in the first-paint gate */   // ← TSG_V1, TMA_V2, BRK_V1, ORB_V1 added — ── ORB_BOOTFIX_20260904 ── a config missing from this gate crashes Settings on first paint (orbConfig was null at render)
     return (
       <div style={{ padding: 28, background: colors.bg.page, color: colors.text.primary, minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>   {/* ── THEME_KOLAM_P2_20260906 ── */}
         <span style={{ fontSize: 13, color: colors.text.muted }}>Loading settings…</span>
@@ -1366,6 +1396,7 @@ function AdminSettings() {
     { id: "ORB_V1",   mode: orbConfig.trade_execution_mode },   // ── ORB_V1 ──
     { id: "EMC_V1",   mode: emcConfig.trade_execution_mode },   // ── EMC_V1_LIVE_20261011 ──
     { id: "BB_V3",    mode: bb3Config.trade_execution_mode },   // ── BB3_PAPER_20261226 ──
+    { id: "SNX_V1",   mode: snxConfig.trade_execution_mode },   // ── SNX_V1_20261228 ──
     { id: "BRK_V1",   mode: brkConfig.trade_execution_mode },   // ── BRK_V1 ──
     { id: "TSG_V1",   mode: tsgConfig.trade_execution_mode },   // ── TSG_V1 ──
     { id: "TSG_V2",   mode: tsg2Config.trade_execution_mode },   // ── TSG_V2_20261216 ──
@@ -1417,6 +1448,7 @@ function AdminSettings() {
     ORB_V1:   { mode: orbConfig.trade_execution_mode,     onSave: saveORB,     saving: orbSaving,     status: orbStatus },   // ── ORB_V1 ──
     EMC_V1:   { mode: emcConfig.trade_execution_mode,     onSave: saveEMC,     saving: emcSaving,     status: emcStatus },   // ── EMC_V1_LIVE_20261011 ──
     BB_V3:    { mode: bb3Config.trade_execution_mode,     onSave: saveBB3,     saving: bb3Saving,     status: bb3Status },   // ── BB3_PAPER_20261226 ──
+    SNX_V1:   { mode: snxConfig.trade_execution_mode,     onSave: saveSNX,     saving: snxSaving,     status: snxStatus },   // ── SNX_V1_20261228 ──
     BRK_V1:   { mode: brkConfig.trade_execution_mode,     onSave: saveBRK,     saving: brkSaving,     status: brkStatus },   // ── BRK_V1 ──
     TSG_V1:   { mode: tsgConfig.trade_execution_mode,     onSave: saveTSG,     saving: tsgSaving,     status: tsgStatus },   // ── TSG_V1 ──
     TSG_V2:   { mode: tsg2Config.trade_execution_mode,    onSave: saveTSG2,    saving: tsg2Saving,    status: tsg2Status },   // ── TSG_V2_20261216 ──
@@ -2260,6 +2292,42 @@ function AdminSettings() {
                 <Note>More: BB3_Beacon_Bible_Ed3_20261226.pdf.</Note>
               </More>
               {/* ── BB3_PAPER_20261226 ── END */}
+            </>);
+      case "SNX_V1": return (<>
+              {/* ── SNX_V1_20261228 ── BEGIN ── Sphinx: fixed rules (engine/snx_v1/sphinx_core.py); mode, lots and which of its three trades it takes. */}
+              <Group title="Mode and size" top>
+                <Field label="Mode" helper="OFF: no new trades. PAPER: practice. LIVE: real orders. Counts from the next trade.">
+                  <ModeToggle value={snxConfig.trade_execution_mode} modes={["OFF", "PAPER", "LIVE"]} onChange={(v) => updateSNX("trade_execution_mode", v)} />
+                </Field>
+                {between}
+                <Field label="Lots" helper="1 lot = 20 Sensex units, and 25 from the contract that expires on 7 January 2027. Counts from the next trade.">
+                  <Input type="number" min="1" value={snxConfig.lots}
+                    onChange={(e) => updateSNX("lots", Number(e.target.value) || 1)}
+                    style={{ maxWidth: 120 }} />
+                </Field>
+                {[["evening_on", "Evening trade", "Bought at 15:15 when Sensex, NIFTY and BankNifty all moved the same way since the open. Held overnight, sold at 09:16 of the next session."],
+                  ["morning_on", "Morning breakout", "Bought when Sensex breaks out past yesterday's R1 or S1, until 13:30. Stop 12%, target 75%, sold by 15:01."],
+                  ["break_on", "Range break", "Bought when Sensex leaves its range and the option market agrees, from 09:35 to 13:30. Stop 25%, sold by 15:11."]].map(([k, label, helper]) => (
+                  <Field key={k} label={label} helper={helper}>
+                    <Select value={snxConfig[k] === false ? "OFF" : "ON"} onChange={(e) => updateSNX(k, e.target.value === "ON")} style={{ maxWidth: 160 }}>
+                      <option value="OFF">Off</option>
+                      <option value="ON">On</option>
+                    </Select>
+                  </Field>
+                ))}
+                <Note>It buys Sensex weekly options, one at a time, a call or a put. A trade that is switched off takes nothing new; an open one runs to its end. The app watches the exits: keep it running.</Note>
+              </Group>
+              <More key={id} {...more} title="Fixed rules">
+                <Note>Evening trade: it looks at 15:14. All three indexes must have moved the same way since the open, by 0.25 of their usual day range or more on average, and the options must not be priced for more of it than usual. No stop overnight. It is left out when the next session has another weekly contract.</Note>
+                <Note>Morning breakout: a 3, 4, 5 or 6-minute Sensex candle closes outside its Bollinger band (20, 2) and past R1 or S1, with RSI 14 over 70 or under 30, for the first time in 30 minutes. The level must lie within 0.45 of the usual day range from yesterday's close.</Note>
+                <Note>Range break: Sensex leaves the range of its first 20 minutes or of its last 40. The option chains of Sensex, NIFTY and BankNifty together give a reading; a call needs +1.25 or more, a put −1.25 or less.</Note>
+                <Note>One position at a time. When the evening trade comes, an option still held is sold first. The morning breakout and the range break each stop for the day after two losing trades of their own.</Note>
+                <Note>The option: the weekly Sensex contract, from 10 strikes in the money outward, the first that traded 200 units in the signal minute and costs no more than 0.5% of Sensex in the evening, 0.875% during the day.</Note>
+                <Note>The study, August 2023 to December 2026 at 200 units, after charges and slippage: 1,044 trades, ₹25.5 lakh a year, the deepest fall ₹3.4 lakh, 6 losing months of 41. Its rules were found on these same days: plan on about ₹15.6 lakh a year.</Note>
+                <Note>Mode, lots and switches count from the next trade; an open one keeps the mode and size it has. While the app is closed nothing watches the trade: no stop stands at the broker.</Note>
+                <Note>More: SNX_V1_Sphinx_Bible_Ed1_20261228.pdf.</Note>
+              </More>
+              {/* ── SNX_V1_20261228 ── END */}
             </>);
       case "VET_V1": return (<>
               {/* ── VET_V1 BEGIN ── One runtime; ONE sealed config (Bible Edition 2,
@@ -3436,6 +3504,7 @@ function AdminSettings() {
     ORB_V1:   [orbConfig, setOrbConfig],
     EMC_V1:   [emcConfig, setEmcConfig],
     BB_V3:    [bb3Config, setBb3Config],   // ── BB3_PAPER_20261226 ──
+    SNX_V1:   [snxConfig, setSnxConfig],   // ── SNX_V1_20261228 ──
     VET_V1:   [vetConfig, setVetConfig],
     BRK_V1:   [brkConfig, setBrkConfig],
     TSG_V1:   [tsgConfig, setTsgConfig],

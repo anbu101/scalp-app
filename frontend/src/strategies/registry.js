@@ -190,6 +190,20 @@ export const STRATEGY_REGISTRY = [
     },
   },
   // ── BB3_PAPER_20261226 ── END
+  // ── SNX_V1_20261228 ── BEGIN — SNX_V1 "Sphinx" (TD-390): Sensex weekly options, bought, one position at a time
+  {
+    id: "SNX_V1",
+    label: "SNX V1",
+    broker: "ZERODHA",
+    timeframe: "1m",                    // 1-minute Sensex, NIFTY and BankNifty; 3 to 6-minute charts are made from the closes
+    modeSupported: ["PAPER", "LIVE"],
+    capabilities: {
+      hasSelection: true,   // weekly contract, from 10 strikes in the money outward, under a price ceiling
+      hasSlots:     false,  // SphinxManager owns all state (paper_trades / trades)
+      hasCEPE:      true,   // calls and puts: evening trade, morning breakout, range break
+    },
+  },
+  // ── SNX_V1_20261228 ── END
   // ── VET_V1 BEGIN ──
   {
     id: "VET_V1",

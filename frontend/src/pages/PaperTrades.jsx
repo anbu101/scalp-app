@@ -43,13 +43,14 @@ const ZCHARGES = {
   BROKERAGE: 40,        // ₹20 × 2
   STT_SELL:  0.0015,    // sell-leg premium
   EXCHANGE:  0.0003553, // turnover (buy + sell premium)
+  EXCHANGE_BSE: 0.000325, // ── SNX_V1_20261228 ── the same for a Sensex option (BSE: 0.0325%)
   SEBI:      0.000001,  // turnover
   STAMP:     0.00003,   // buy premium
   GST:       0.18,      // on (brokerage + exchange + SEBI)
 };
 
 // direction: "SHORT" => STT on entry leg; anything else ("LONG"/undefined) => STT on exit leg.
-function calcCharges(entryPrice, exitPrice, qty, direction = "LONG") {
+function calcCharges(entryPrice, exitPrice, qty, direction = "LONG", bse = false) {   // ── SNX_V1_20261228 ── bse
   if (!entryPrice || !exitPrice || !qty) return 0;
   const buyVal   = entryPrice * qty;
   const sellVal  = exitPrice  * qty;
@@ -60,7 +61,7 @@ function calcCharges(entryPrice, exitPrice, qty, direction = "LONG") {
 
   const brokerage      = ZCHARGES.BROKERAGE;
   const stt            = ZCHARGES.STT_SELL * sttLegVal;
-  const exchangeCharge = ZCHARGES.EXCHANGE * turnover;
+  const exchangeCharge = (bse ? ZCHARGES.EXCHANGE_BSE : ZCHARGES.EXCHANGE) * turnover;
   const sebi           = ZCHARGES.SEBI     * turnover;
   const stampDuty      = ZCHARGES.STAMP    * buyVal;
   const gst            = ZCHARGES.GST * (brokerage + exchangeCharge + sebi);
@@ -70,7 +71,7 @@ function calcCharges(entryPrice, exitPrice, qty, direction = "LONG") {
   ) / 100;
 }
 
-const chargesOf = (r, times) => calcCharges(r.entry_price, r.exit_price, (r.qty || 1) * times);   // as this page always did: the formula of a bought option
+const chargesOf = (r, times) => calcCharges(r.entry_price, r.exit_price, (r.qty || 1) * times, "LONG", /^SENSEX/i.test(String(r.symbol || "").trim()));   // as this page always did: the formula of a bought option
 
 async function readPaper() {
   const res = await fetch(`${getApiBase()}/paper_trades`);

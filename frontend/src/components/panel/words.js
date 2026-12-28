@@ -14,9 +14,12 @@ export const idWords = (id) => String(id || "").replace(/_/g, " ");
 /* ── the contract, read from its name ── */
 const MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 const MON_CODE = { O: 10, N: 11, D: 12 };
-const WEEKLY = /^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$/;
-const MONTHLY = new RegExp(`^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY)(\\d{2})(${MON.join("|")})(\\d+(?:\\.\\d+)?)(CE|PE)$`);
-const LOT = { NIFTY: 65, BANKNIFTY: 30 };
+// ── SNX_V1_20261228 ── SENSEX: written like the others; its last weekly of a month has the monthly name (SENSEX26DEC85000CE)
+const WEEKLY = /^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY|SENSEX)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$/;
+const MONTHLY = new RegExp(`^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY|SENSEX)(\\d{2})(${MON.join("|")})(\\d+(?:\\.\\d+)?)(CE|PE)$`);
+const LOT = { NIFTY: 65, BANKNIFTY: 30, SENSEX: 20 };
+/** a Sensex contract is 20 units, and 25 from the one that expires on 7 Jan 2027 (a monthly name has no day: it ends its month) */
+const lotOf = (c) => (c.root === "SENSEX" && `${c.expiry}-31` >= "2027-01-07" ? 25 : LOT[c.root]);   // ── SNX_V1_20261228 ──
 const p2 = (n) => String(n).padStart(2, "0");
 
 export function contract(symbol) {
@@ -25,7 +28,7 @@ export function contract(symbol) {
   if (m) return { root: m[1], strike: Number(m[5]), type: m[6], expiry: `20${m[2]}-${p2(MON_CODE[m[3]] || Number(m[3]))}-${m[4]}` };
   m = MONTHLY.exec(s);
   if (m) return { root: m[1], strike: Number(m[4]), type: m[5], expiry: `20${m[2]}-${p2(MON.indexOf(m[3]) + 1)}` };
-  return { root: s.includes("BANKNIFTY") ? "BANKNIFTY" : s.includes("NIFTY") ? "NIFTY" : "", strike: null, type: s.endsWith("CE") ? "CE" : s.endsWith("PE") ? "PE" : "", expiry: "" };
+  return { root: s.includes("BANKNIFTY") ? "BANKNIFTY" : s.includes("NIFTY") ? "NIFTY" : s.includes("SENSEX") ? "SENSEX" : "", strike: null, type: s.endsWith("CE") ? "CE" : s.endsWith("PE") ? "PE" : "", expiry: "" };
 }
 /** "24 Nov"; a monthly contract's name holds no day: "Dec" */
 export function expiryWords(iso) {
@@ -39,7 +42,7 @@ export function strikeWords(symbol, strike, cp) {
 }
 /** 3 for 195 NIFTY; null when the quantity is no whole number of lots */
 export function lotsOf(symbol, qty) {
-  const size = LOT[contract(symbol).root], q = num(qty);
+  const size = lotOf(contract(symbol)), q = num(qty);
   return size && q && q % size === 0 ? q / size : null;
 }
 /** "3 lots (195)" */
@@ -63,6 +66,7 @@ const ENDED = [
   [/TRAIL/, "trailing stop"],
   [/^(FLIP|SIGNAL_EXIT|XOVER|EMA_EXIT|ST_FLIP\w*)$/, "signal changed"],
   [/^NEXT_OPEN$/, "closed at the open"],
+  [/^NEXT_MORNING$/, "sold the next morning"], [/^MAKE_ROOM$/, "sold for the evening trade"],   // ── SNX_V1_20261228 ──
   [/^EXPIR/, "expiry"],
   [/^EOD/, "end of day"],
   [/^(MTM_CUT|\w*TIME)$/, "time limit"],

@@ -214,6 +214,17 @@ if $DO_BACKEND; then
     app.jobs.brk_live_eod
     app.jobs.liveness_ping
     app.utils.funnel_guard
+    app.engine.snx_v1.sphinx_core
+    app.engine.snx_v1.sphinx_lines
+    app.engine.snx_v1.sphinx_feed
+    app.engine.snx_v1.sphinx_live
+    app.engine.snx_v1.sphinx_engine
+    app.engine.snx_v1.sphinx_manager
+    app.engine.snx_v1.sphinx_runtime
+    app.api.snx_state_routes
+    app.jobs.snx_live_eod
+    app.backtest.snx.backtest_snx_runner
+    app.utils.fo_exchange
   "
   MISSING=0
   for m in $REQUIRED_MODULES; do
@@ -258,6 +269,17 @@ REQUIRED = [
     "app.jobs.brk_live_eod",
     "app.jobs.liveness_ping",
     "app.utils.funnel_guard",
+    "app.engine.snx_v1.sphinx_core",
+    "app.engine.snx_v1.sphinx_lines",
+    "app.engine.snx_v1.sphinx_feed",
+    "app.engine.snx_v1.sphinx_live",
+    "app.engine.snx_v1.sphinx_engine",
+    "app.engine.snx_v1.sphinx_manager",
+    "app.engine.snx_v1.sphinx_runtime",
+    "app.api.snx_state_routes",
+    "app.jobs.snx_live_eod",
+    "app.backtest.snx.backtest_snx_runner",
+    "app.utils.fo_exchange",
 ]
 r = CArchiveReader("dist/scalp-backend/scalp-backend")
 names = list(r.toc.keys()) if isinstance(r.toc, dict) else [e[-1] for e in r.toc]

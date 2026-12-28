@@ -57,6 +57,7 @@ STRAT_SHORT = {
     "ORB_V1": "ORB",   # ── ORB_V1_20260903 ──
     "FIB_V1": "FIB",   # ── FIB_V1_20261224 ──
     "BB_V3": "BB3",    # ── BB3_BACKTEST_20261226 ──
+    "SNX_V1": "SNX",   # ── SNX_V1_20261228 ──
 
     "IC_V1": "IC", "PST_V1": "PST", "PST_SELL": "PSTS", "PST_HEDGE": "PSTH",
     "BB_V1": "BB1", "BB_V2": "BB2",

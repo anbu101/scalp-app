@@ -60,6 +60,7 @@ UNDERLYING_SOURCE = {
     "BB_V1": {"underlying": "BANKNIFTY", "symbol": "BANKNIFTYFUT"},
     "BB_V2": {"underlying": "BANKNIFTY", "symbol": "BANKNIFTYFUT"},
     "BB_V3": {"underlying": "BANKNIFTY", "corpus": "BANKNIFTY"},   # ── BB3_BACKTEST_20261226 ── index spot, from corpus/BANKNIFTY.db
+    "SNX_V1": {"underlying": "SENSEX", "corpus": "SENSEX"},        # ── SNX_V1_20261228 ── index spot, from corpus/SENSEX.db
 }
 
 
@@ -936,7 +937,20 @@ def _bb3(ctx) -> dict:
             "config_brief": f"Beacon · {leg} · {c.get('candle_min', 2)}m candles, Bollinger {c.get('bb_len', 20)}, one trade at a time"}
 
 
+# SNX_V1 "Sphinx" — ── SNX_V1_20261228 ── the trade on its Sensex days; stop and target are on the option
+def _snx(ctx) -> dict:
+    c = ctx.cfg
+    leg = str(ctx.legs[0].get("condition") or "").split(" · ")[0] or "Trade"
+    how = {"Evening trade": f"bought after {c.get('evening_read', '15:14')}, sold {c.get('evening_sell', '09:16')} the next session",
+           "Morning breakout": f"stop {c.get('morning_stop_pct', 12):g}%, target {c.get('morning_target_pct', 75):g}%, out {c.get('morning_out', '15:01')}",
+           "Range break": f"stop {c.get('break_stop_pct', 25):g}%, out {c.get('break_out', '15:11')}"}.get(leg, "")
+    return {"sl_basis": "premium", "tp_basis": "premium",
+            "parity": {"tier": "levels", "detail": "entry, exit, stop and target; the bands, the ranges and the gauge are not drawn"},
+            "config_brief": f"Sphinx · {leg}" + (f" · {how}" if how else "") + " · one trade at a time"}
+
+
 REGISTRY = {
+    "SNX_V1": _snx,  # ── SNX_V1_20261228 ──
     "BB_V3": _bb3,   # ── BB3_BACKTEST_20261226 ──
     "FIB_V1": _fib,   # ── FIB_V1_20261224 ──
     "TMA_V1": lambda c: _tma(c, False),
