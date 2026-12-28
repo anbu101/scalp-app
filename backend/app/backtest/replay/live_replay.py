@@ -360,8 +360,9 @@ def to_trade(r: dict, scope: str, meta: _Meta) -> Optional[dict]:
 
 def find_group(rows: List[dict], scope: str, key: str, meta: _Meta) -> Tuple[Optional[str], List[dict]]:
     """→ (strategy_id, normalised legs of the key's group) — the row alone for
-    a strategy that buys one option a trade, else explicit group_id, else same
-    strategy + entry minute + expiry (the backtest replay's grouping)."""
+    a strategy that buys one option a trade, all legs of the day for Tigris,
+    else explicit group_id, else same strategy + entry minute + expiry (the
+    backtest replay's grouping)."""
     hit = next((r for r in rows if row_key(r, scope) == key), None)
     if hit is None:
         return None, []
@@ -375,10 +376,11 @@ def find_group(rows: List[dict], scope: str, key: str, meta: _Meta) -> Tuple[Opt
     from app.api.closed_recent_routes import BASKET_STRATEGIES as TIGRIS   # ── REPLAY_ONE_TRADE_20261228 ──
     if _own_index(sid) or sid in ONE_OPTION:   # ── REPLAY_OWN_INDEX_20261228 ── one option a trade; every row of theirs carries the same group ("BB3", "SNX")
         cand = [hit]
+    elif sid in TIGRIS:   # ── REPLAY_OPEN_TRADE_20261228 ── (DEF-390) one basket a day and nothing overnight. Its live legs keep one group id for days
+        # while the app runs, its paper legs have none: joined by the minute, the noon buy stood there without the strangle that was still open
+        cand = [r for r in same if _num(r.get("entry_time")) is not None and RC.ist_date(int(_num(r["entry_time"]))) == RC.ist_date(me["entry_ts"])]
     elif me["group_id"]:
         cand = [r for r in same if (r.get("group_id") or None) == me["group_id"]]
-        if sid in TIGRIS:   # ── REPLAY_ONE_TRADE_20261228 ── its live legs keep one group id for days while the app runs, and it holds nothing overnight
-            cand = [r for r in cand if _num(r.get("entry_time")) is not None and RC.ist_date(int(_num(r["entry_time"]))) == RC.ist_date(me["entry_ts"])]
     else:
         m0 = me["entry_ts"] // 60
         cand = [r for r in same if not r.get("group_id") and _num(r.get("entry_time")) is not None
@@ -388,7 +390,7 @@ def find_group(rows: List[dict], scope: str, key: str, meta: _Meta) -> Tuple[Opt
         t = to_trade(r, scope, meta)
         if t is None:
             continue
-        if not me["group_id"] and t["expiry"] != me["expiry"]:
+        if not me["group_id"] and sid not in TIGRIS and t["expiry"] != me["expiry"]:
             continue
         legs.append(t)
     if not any(t["key"] == key for t in legs):
@@ -1015,7 +1017,8 @@ def find_keys(strategy: Optional[str] = None, symbol: Optional[str] = None, entr
               book: Optional[str] = None) -> dict:
     """Composite keys "t|<Trades key>" / "a|<Analytics key>" for a strategy's
     trades (newest open group first), or the row matching symbol+entry time.
-    Rows on both pages (paper_trades LIVE rows) are listed once, as Trades."""
+    Rows on both pages (paper_trades LIVE rows) are listed once, as Trades.
+    No book asked for: a LIVE position goes before a paper one."""
     ents, seen = [], set()
     for scope, pre in (("trades", "t"), ("analytics", "a")):
         for r in load_rows(scope):
@@ -1024,11 +1027,11 @@ def find_keys(strategy: Optional[str] = None, symbol: Optional[str] = None, entr
             if et is None:
                 continue
             sid = _sid_of(r, scope)
-            dk = (sid, sym, int(et))
+            bk = (str(r.get("trade_mode") or "PAPER").upper() if scope == "trades" else "LIVE")
+            dk = (sid, sym, int(et), bk)     # ── REPLAY_OPEN_TRADE_20261228 ── (DEF-389) PAPER+LIVE: the paper copy of the same second is a trade of its own
             if dk in seen:
                 continue
             seen.add(dk)
-            bk = (str(r.get("trade_mode") or "PAPER").upper() if scope == "trades" else "LIVE")
             ents.append({"k": f"{pre}|{row_key(r, scope)}", "sid": sid, "symbol": sym, "entry_ts": int(et),
                          "open": _row_open(r),            # ── REPLAY_STALE_OPEN_20261028 ──
                          "book": bk})
@@ -1039,21 +1042,23 @@ def find_keys(strategy: Optional[str] = None, symbol: Optional[str] = None, entr
     if entry_ts is not None:
         sym = str(symbol or "").replace(" ", "").upper()
         near = [e for e in pool if abs(e["entry_ts"] - int(entry_ts)) <= 90]
-        near.sort(key=lambda e: (0 if (sym and e["symbol"] == sym) else 1, abs(e["entry_ts"] - int(entry_ts))))
+        near.sort(key=lambda e: (0 if (sym and e["symbol"] == sym) else 1, abs(e["entry_ts"] - int(entry_ts)), e["book"] != "LIVE"))
         target = near[0] if near else None
     elif sid is not None:
         # ── TRADE_REPLAY_WATCH_20261021 ── a strategy: its open group, else WATCH
         opens = [e for e in pool if e["open"]]
         if opens:
-            target = max(opens, key=lambda e: (e["entry_ts"], e["k"]))
+            target = max(opens, key=lambda e: (e["book"] == "LIVE", e["entry_ts"], e["k"]))   # ── REPLAY_OPEN_TRADE_20261228 ──
         else:
-            nav = sorted((e for e in ents if e["sid"] == sid), key=lambda e: (e["entry_ts"], e["k"]))
+            real = {(e["symbol"], e["entry_ts"]) for e in ents if e["sid"] == sid and e["book"] == "LIVE"}   # its paper copy is not a second step for Prev
+            nav = sorted((e for e in ents if e["sid"] == sid and (e["book"] == "LIVE" or (e["symbol"], e["entry_ts"]) not in real)),
+                         key=lambda e: (e["entry_ts"], e["k"]))
             wk = f"w|{sid}"
             return {"ok": True, "key": wk, "strategy_id": sid, "book": bk, "watch": True,
                     "nav": [e["k"] for e in nav][-499:] + [wk]}
     elif pool:
         opens = [e for e in pool if e["open"]]
-        target = max(opens or pool, key=lambda e: (e["entry_ts"], e["k"]))
+        target = max(opens or pool, key=lambda e: (e["entry_ts"], e["book"] == "LIVE", e["k"]))
     if target is None and bk is not None:
         # the Dashboard's book label and a row's trade_mode can disagree (a
         # LIVE row kept in paper_trades): retry without the book
