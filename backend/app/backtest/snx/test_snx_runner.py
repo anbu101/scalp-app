@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-# backend/app/backtest/snx/test_snx_runner.py — ── SNX_V1_20261228 ── TC-SPH-0030…0056
+# backend/app/backtest/snx/test_snx_runner.py — ── SNX_V1_20261228 ── TC-SPH-0030…0059, 0062…0067 (0057 on: ── SNX_WEEKEND_20261229 ──)
 #
 # SNX_V1 "Sphinx" with option prices, on a made-up market of three indexes and 40 sessions (fixture_snx.py). The same
-# trades are worked out a second time by study() below: the study's own program (TD-386, pk1), which reads the same files
-# with plain SQL and shares no code with the app. Then every price, charge and rupee of every trade again from the price
+# trades are worked out a second time by study() below: the study's own program (TD-386, pk1; the weekend trade and the
+# yesterday rule of TD-405 written a second time), which reads the same files with plain SQL and shares no code with the app. Then every price, charge and rupee of every trade again from the price
 # table, the settings, the kept option chains, the queue, the stored run, the chart, and the lists of the backtest.
 # Throw-away folder; no network; no broker.
 #
@@ -15,7 +15,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="snx_test_"))
@@ -32,6 +32,7 @@ from app.backtest.charges.charges_model import calculate_option_charges, charges
 from app.backtest.snx import backtest_snx_runner as RUN                  # noqa: E402
 from app.backtest.snx import fixture_snx as FX                           # noqa: E402
 from app.backtest.snx import sphinx_data as SD                           # noqa: E402
+from app.backtest.snx import sphinx_sim as SIM                           # noqa: E402
 from app.engine.snx_v1 import sphinx_core as core                        # noqa: E402
 from app.engine.snx_v1 import sphinx_lines as SL                         # noqa: E402
 
@@ -68,7 +69,7 @@ KEY = lambda t: (t.leg, t.entry_ts, t.exit_ts, t.tradingsymbol, t.exit_reason, t
 
 
 # ── the study's program, shortened: rules4.md section by section, plain loops, its own reading of the files ──
-def study(folder, cfg_units=200):
+def study(folder, cfg_units=200, average=50):
     folder, und = Path(folder), {"S": "SENSEX", "N": "NIFTY", "B": "BANKNIFTY"}
     con = {k: sqlite3.connect(folder / f) for k, f in (("S", "corpus/SENSEX.db"), ("N", "backtest.db"), ("B", "corpus/BANKNIFTY.db"), ("R", "recorder/NIFTY.db"))}
     step = {"S": 100, "N": 50, "B": 100}
@@ -229,7 +230,17 @@ def study(folder, cfg_units=200):
             return v
         n = [(abs(o["K"][i] - k), i) for i in range(len(o["K"])) if real(o, i, s, m)]
         return max(.05, .5 * o["X"][min(n)[1], s, m, 3]) if n else .05
-    LEG = {"evening": (.005, None, None, 1), "morning": (.00875, .12, .75, 346), "break": (.00875, .25, None, 356)}
+    LEG = {"weekend": (.006, None, None, 5), "evening": (.005, None, None, 1), "morning": (.00875, .12, 1.0, 346), "break": (.00875, .25, None, 356)}
+    night = ("weekend", "evening")
+
+    def trend(d):
+        """The six hourly candles of every session up to 15:14 of d against their 50-candle average."""
+        avg, x = None, None
+        for q in days[:pos[d] + 1]:
+            for m in (59, 119, 179, 239, 299, 359):
+                x = IX["S"][q][m, 3]
+                avg = x if avg is None else avg + (x - avg) * 2 / (average + 1)
+        return 0 if x > avg else 1 if x < avg else None
 
     def trade(leg, o, m, s, nxt):
         cap, sl, tg, out = LEG[leg]
@@ -246,8 +257,8 @@ def study(folder, cfg_units=200):
         if fm is None:
             return None
         k, buy, why, sale, sm = float(o["K"][i]), float(o["X"][i, s, fm, 3]), None, None, None
-        o2 = o if leg != "evening" else nxt
-        if leg != "evening":
+        o2 = o if leg not in night else nxt
+        if leg not in night:
             stop, tgt = buy * (1 - sl), buy * (1 + tg) if tg else None
             for q in range(fm + 1, out):
                 if real(o, i, s, q):
@@ -265,7 +276,7 @@ def study(folder, cfg_units=200):
         elif nxt is None:
             return None
         if sale is None:
-            j, why = o2["at"].get(k), "NEXT_MORNING" if leg == "evening" else "TIME"
+            j, why = o2["at"].get(k), "NEXT_MORNING" if leg in night else "TIME"
             sm = next((q for q in range(out, min(375, out + 16)) if j is not None and real(o2, j, s, q)), None)
             sale, sm = (float(o2["X"][j, s, sm, 3]), sm) if sm is not None else (worked(o2, out, k, s), out)
         slip = 2 / 80000 * ix[m]
@@ -275,7 +286,9 @@ def study(folder, cfg_units=200):
         return (leg, str(o["d"]), m, s, k, buy, float(sale), str(o2["d"]), sm, net, fm, why)
 
     def left(d):
-        return sum(1 for x in days if d < x <= date.fromisoformat(FX.expiry("S", d)))
+        e = date.fromisoformat(FX.expiry("S", d))
+        ahead = [days[-1] + timedelta(days=n) for n in range(1, 8)]      # after the last stored session: the weekdays (no holiday there)
+        return sum(1 for x in days if d < x <= e) + sum(1 for x in ahead if d < x <= e and x.weekday() < 5)
     T, free, late = [], ("", -1), {d: float(np.nanmean(v[3][344:375])) for d, v in GR["S"].items()}
     for a, d in enumerate(days):
         o, nd = options(d), days[a + 1] if a + 1 < len(days) else None
@@ -288,9 +301,14 @@ def study(folder, cfg_units=200):
             now, s = float(np.nanmean(GR["S"][d][3][330:360])), 0 if sum(mv) > 0 else 1
             if len(y) < 2 or (now <= np.mean(y) if s == 0 else now >= np.mean(y)):
                 S.append((359, 0, s, "evening"))
+        if nd and (nd - d).days >= 2:                                    # before a break: the weekend trade, or nothing
+            s, other = trend(d), {z[2] for z in S}
+            S = [(359, 0, s, "weekend")] if s is not None and not (other and s not in other) and FX.expiry("S", nd) == FX.expiry("S", d) else []
+        far = (IX["S"][days[a - 1]][374, 3] - IX["S"][days[a - 2]][374, 3]) / u if a >= 2 and u else 0
+        no = 1 if far > 1.2 else 0 if far < -1.2 else None               # the side that is not bought on the day after such a session
         c, r1, s1 = pivots(d)
         for s, Z, ok in ((0, UP[d], r1 - c <= .45 * u), (1, DN[d], c - s1 <= .45 * u)):
-            S += [(m, 1, s, "morning") for m in Z if ok and m <= 255 and not any(m - 30 <= q <= m - 1 for q in Z)]
+            S += [(m, 1, s, "morning") for m in Z if ok and m <= 165 and not any(m - 30 <= q <= m - 1 for q in Z)]
         X, I_, was = gauge(d), IX["S"][d], (False,) * 4
         for m in range(20, 256):
             w = I_[max(0, m - 40):m]
@@ -299,10 +317,10 @@ def study(folder, cfg_units=200):
             was = now
             S += [(m, 2, 0, "break")] if (e[0] or e[1]) and X[m] >= 1.25 else []
             S += [(m, 2, 1, "break")] if (e[2] or e[3]) and X[m] <= -1.25 else []
-        lost = {}
+        S, lost = [z for z in S if z[3] in night or z[2] != no], {}
         nxt = options(nd) if nd else None
         for m, _, s, leg in sorted(S):
-            if (str(d), m) <= free or (leg != "evening" and lost.get(leg, 0) >= 2):
+            if (str(d), m) <= free or (leg not in night and lost.get(leg, 0) >= 2):
                 continue
             t = trade(leg, o, m, s, nxt)
             if t is None:
@@ -335,26 +353,30 @@ def sig_minute(t):
     return int(s[:2]) * 60 + int(s[3:]) - 555
 
 
+def apart(ST, T, spot=spot):
+    """The trades that are not the same in the study's program and in the app."""
+    mine, diff = {}, []
+    for t in T:
+        (d, bm), (d2, sm) = at(t.entry_ts), at(t.exit_ts)
+        m = sig_minute(t)
+        mine[(str(d), m, t.leg)] = (t, 0.0025 / 100 * spot(d, m), str(d2), sm, bm)
+    for leg, d, m, s, k, buy, sale, d2, sm, net, bm, why in ST:
+        x = mine.pop((d, m, leg), None)
+        if x is None:
+            diff.append(("only the study", leg, d, m))
+            continue
+        t, slip, e2, esm, ebm = x
+        if not (t.instrument_type == ("CE", "PE")[s] and t.strike == k and abs(t.entry_price - buy - slip) < .011 and (abs(t.exit_price - sale + slip) < .011 or t.exit_price == .05)
+                and (e2, esm, ebm) == (d2, sm, bm) and t.exit_reason == why and abs(t.net_pnl - net) < .03):
+            diff.append((leg, d, m, (t.tradingsymbol, t.entry_price, t.exit_price, e2, esm, t.exit_reason, t.net_pnl), (s, k, buy, sale, d2, sm, why, net)))
+    return diff + [("only the app", *k) for k in mine]
+
+
 ST = study(BT)
-mine = {}
-for t in T:
-    (d, bm), (d2, sm) = at(t.entry_ts), at(t.exit_ts)
-    m = sig_minute(t)
-    mine[(str(d), m, t.leg)] = (t, 0.0025 / 100 * spot(d, m), str(d2), sm, bm)
-diff = []
-for leg, d, m, s, k, buy, sale, d2, sm, net, bm, why in ST:
-    x = mine.pop((d, m, leg), None)
-    if x is None:
-        diff.append(("only the study", leg, d, m))
-        continue
-    t, slip, e2, esm, ebm = x
-    if not (t.instrument_type == ("CE", "PE")[s] and t.strike == k and abs(t.entry_price - buy - slip) < .011 and (abs(t.exit_price - sale + slip) < .011 or t.exit_price == .05)
-            and (e2, esm, ebm) == (d2, sm, bm) and t.exit_reason == why and abs(t.net_pnl - net) < .03):
-        diff.append((leg, d, m, (t.tradingsymbol, t.entry_price, t.exit_price, e2, esm, t.exit_reason, t.net_pnl), (s, k, buy, sale, d2, sm, why, net)))
-diff += [("only the app", *k) for k in mine]
+diff = apart(ST, T)
 legs = {x: [t for t in T if t.leg == x] for x in core.LEGS}
 check("TC-SPH-0030", f"the {len(ST)} trades of the study's program on this market are the app's, one by one: signal minute, side, strike, buy and sale minute, both prices, why, net",
-      len(T) == len(ST) >= 30 and not diff and all(len(v) >= 4 for v in legs.values()) and {t.exit_reason for t in T} == {"SL", "TP", "TIME", "NEXT_MORNING"}
+      len(T) == len(ST) >= 30 and not diff and all(len(v) >= 4 for x, v in legs.items() if x != "weekend") and {t.exit_reason for t in T} == {"SL", "TP", "TIME", "NEXT_MORNING"}
       and {t.instrument_type for t in T} == {"CE", "PE"}, (len(T), len(ST), diff[:3]))
 
 
@@ -378,12 +400,12 @@ for t in T:
     b = bar(t.tradingsymbol, t.entry_ts)
     x = bar(t.tradingsymbol, t.exit_ts)
     stop = {"morning": .88, "break": .75}.get(t.leg)
-    ok = b[4] > 0 and abs(t.entry_price - b[3] - slip) < .011 and 1 <= bm - m <= 5 and (t.sl is None) == (t.leg == "evening") and (t.tp is None) == (t.leg != "morning")
-    ok = ok and (t.sl is None or abs(t.sl - b[3] * stop) < .011) and (t.tp is None or abs(t.tp - b[3] * 1.75) < .011)
+    ok = b[4] > 0 and abs(t.entry_price - b[3] - slip) < .011 and 1 <= bm - m <= 5 and (t.sl is None) == (t.leg in core.NIGHTS) and (t.tp is None) == (t.leg != "morning")
+    ok = ok and (t.sl is None or abs(t.sl - b[3] * stop) < .011) and (t.tp is None or abs(t.tp - b[3] * 2) < .011)
     if t.exit_reason == "SL":
         ok = ok and abs(t.exit_price + slip - (x[0] if x[0] < b[3] * stop else b[3] * stop)) < .011 and x[4] > 0
     elif t.exit_reason == "TP" and not t.ambiguous_fill:
-        ok = ok and abs(t.exit_price + slip - max(b[3] * 1.75, x[0])) < .011 and x[1] >= b[3] * 1.75 - .01
+        ok = ok and abs(t.exit_price + slip - max(b[3] * 2, x[0])) < .011 and x[1] >= b[3] * 2 - .01
     elif t.ambiguous_fill:
         worked_out += 1
         ok = ok and (x is None or x[4] == 0) and t.ambiguous
@@ -404,7 +426,7 @@ def first_ok(t):
     d, m = at(t.entry_ts)[0], sig_minute(t)
     s = spot(d, m)
     q = {int(k): (c, v) for k, c, v in C["S"].execute("SELECT strike, close, volume FROM backtest_candles_1m WHERE instrument_type=? AND expiry=? AND ts=?", (t.instrument_type, t.expiry, FX.t915(d) + m * 60))}
-    cap = s * (.005 if t.leg == "evening" else .00875)
+    cap = s * {"evening": .005, "weekend": .006}.get(t.leg, .00875)
     for n in range(-10, 11):
         k = int(100 * round(s / 100)) + (1 if t.instrument_type == "CE" else -1) * n * 100
         if k in q and q[k][1] >= 200 and q[k][0] <= cap:
@@ -414,17 +436,18 @@ def first_ok(t):
 
 wrong = [(t.tradingsymbol, first_ok(t)) for t in T if first_ok(t) != int(t.strike)]
 span = sorted((t.entry_ts, t.exit_ts) for t in T)
-check("TC-SPH-0032", "the option of every trade is the first from ten strikes in the money outwards that traded 200 units in the signal minute and costs at most 0.5 % (evening) or 0.875 % of the index; never two trades at once",
+check("TC-SPH-0032", "the option of every trade is the first from ten strikes in the money outwards that traded 200 units in the signal minute and costs at most 0.6 % (weekend), 0.5 % (evening) or 0.875 % of the index; never two trades at once",
       not wrong and all(b0 > a1 for (_, a1), (b0, _) in zip(span, span[1:])), wrong[:3])
-when = {"evening": [], "morning": [], "break": []}
+when = {x: [] for x in core.LEGS}
 for t in T:
     (d, bm), (d2, sm), m = at(t.entry_ts), at(t.exit_ts), sig_minute(t)
     nd = DAYS[DAYS.index(d) + 1] if d != DAYS[-1] else None
-    when[t.leg].append({"evening": m == 359 and d2 == nd and 1 <= sm <= 16 and FX.expiry("S", d2) == t.expiry,
-                        "morning": m <= 255 and d2 == d and sm <= 361 and (t.exit_reason != "TIME" or sm >= 346),
+    when[t.leg].append({"evening": m == 359 and d2 == nd and 1 <= sm <= 16 and FX.expiry("S", d2) == t.expiry and (d2 - d).days == 1,
+                        "weekend": m == 359 and d2 == nd and 5 <= sm <= 20 and FX.expiry("S", d2) == t.expiry and (d2 - d).days >= 2,
+                        "morning": m <= 165 and d2 == d and sm <= 361 and (t.exit_reason != "TIME" or sm >= 346),
                         "break": 20 <= m <= 255 and d2 == d and sm <= 371 and (t.exit_reason != "TIME" or sm >= 356)}[t.leg])
 losing = all(sum(1 for q in T if q.leg == t.leg and at(q.entry_ts)[0] == at(t.entry_ts)[0] and q.entry_ts < t.entry_ts and q.net_pnl < 0) < 2 for t in legs["morning"] + legs["break"])
-check("TC-SPH-0033", "evening: read 15:14, sold 09:16 next session, never on the contract's last day; morning until 13:30, out 15:01; break 09:35 to 13:30, out 15:11; none after two losing ones of its kind that day",
+check("TC-SPH-0033", "evening: read 15:14, sold 09:16 next session, never on the contract's last day; weekend: the same minute before a break of two days or more, sold 09:20; morning until 12:00, out 15:01; break 09:35 to 13:30, out 15:11; none after two losing ones of its kind that day",
       all(all(v) for v in when.values()) and losing, when)
 
 
@@ -537,13 +560,86 @@ check("TC-SPH-0044", "no stop and no target: morning and break trades run to the
       {t.exit_reason for t in tight["trades"]} == {"TIME", "NEXT_MORNING"} and all(t.sl is None and t.tp is None for t in tight["trades"]) and none["trades"] == []
       and none["summary"]["diag_snx"].get("skip: no option under the price limit that traded enough", 0) > 0 and {t.qty for t in lots["trades"]} == {150}
       and all(abs(t.entry_price - bar(t.tradingsymbol, t.entry_ts)[3]) < .006 for t in lots["trades"]))
+
+# ── SNX_WEEKEND_20261229 ── the weekend trade and the yesterday rule, setting by setting
+# on a second made-up market, whose Sensex contracts end on Tuesdays: only then can an option be held over a weekend
+FX.SENSEX_WEEKDAY, FX.SHIFT = 1, 1
+M2 = FX.market(TMP / "bt2", seed=5)
+DB2, SD.NIFTY_EARLY_DAYS = M2["db"], M2["early"]
+con2 = sqlite3.connect(f"file:{TMP / 'bt2' / 'corpus/SENSEX.db'}?mode=ro", uri=True)
+SPOT2 = {at(ts): c for ts, c in con2.execute("SELECT ts, close FROM backtest_candles_1m WHERE instrument_type='SPOT'")}
+con2.close()
+spot2 = lambda d, m: next(SPOT2[(d, q)] for q in range(m, -1, -1) if (d, q) in SPOT2)      # noqa: E731
+base2, ST2 = run(db=DB2), study(TMP / "bt2")
+T2 = base2["trades"]
+diff2 = apart(ST2, T2, spot2)
+slow2 = run(db=DB2, weekend_ema=300)                                     # a longer average follows the days less: two nights the evening rule asks for the other side
+diff3, dg2 = apart(study(TMP / "bt2", average=300), slow2["trades"], spot2), slow2["summary"]["diag_snx"]
+before = run(db=DB2, weekend_on=False)
+gaps = {d: (n - d).days for d, n in zip(DAYS, DAYS[1:])}
+night_of = lambda r, leg: {at(t.entry_ts)[0]: t for t in r["trades"] if t.leg == leg}      # noqa: E731
+wk, ev, ev0 = night_of(base2, "weekend"), night_of(base2, "evening"), night_of(before, "evening")
+check("TC-SPH-0057", f"the {len(ST2)} trades of the study's program on a market with Tuesday contracts are the app's, {len(wk)} weekend trades among them, calls and puts",
+      len(T2) == len(ST2) >= 20 and not diff2 and not diff3 and len(wk) >= 3 and {t.instrument_type for t in wk.values()} == {"CE", "PE"} and all(t.sl is None and t.tp is None and t.exit_reason == "NEXT_MORNING" for t in wk.values())
+      and all(at(t.exit_ts) >= (DAYS[DAYS.index(d) + 1], 5) for d, t in wk.items()), (len(T2), len(ST2), diff2[:3], diff3[:3], sorted(wk)))
+check("TC-SPH-0063", "before a break of two days or more only the weekend trade is taken; switched off, the evening trade is taken on those nights as on any other",
+      wk and all(gaps[d] >= 2 for d in wk) and all(gaps[d] == 1 for d in ev) and any(gaps[d] >= 2 for d in ev0) and not night_of(before, "weekend"), (sorted(wk), sorted(ev0)))
+wk3, off3 = night_of(slow2, "weekend"), night_of(run(db=DB2, weekend_ema=300, evening_on=False), "weekend")
+veto = [d for d in ev0 if gaps[d] >= 2 and d not in wk3]
+both = [d for d in ev0 if d in wk]
+check("TC-SPH-0058", "no weekend trade when the evening rule asks for the other side, also while the evening trade is switched off; when both ask for the same side it is taken",
+      len(veto) == dg2.get("skip: weekend: the evening rule asks for the other side", 0) >= 1 and both and all(ev0[d].instrument_type == wk[d].instrument_type for d in both)
+      and set(off3) >= set(wk3) and not set(off3) & set(veto), (veto, both, dg2))
+later, dear, wide = run(db=DB2, weekend_sell="10:00"), run(db=DB2, weekend_cap_pct=0.1), run(db=DB2, weekend_gap_days=9)
+check("TC-SPH-0059", "its sale minute, its price limit and what counts as a break are settings of their own",
+      all(45 <= at(t.exit_ts)[1] <= 60 for t in later["trades"] if t.leg == "weekend") and len(night_of(later, "weekend")) > 0
+      and all(t.entry_price <= .001 * t.entry_spot * 1.6 for t in dear["trades"] if t.leg == "weekend") and not night_of(wide, "weekend") and set(night_of(wide, "evening")) == set(ev0))
+FX.SENSEX_WEEKDAY, FX.SHIFT, SD.NIFTY_EARLY_DAYS = 4, 0, M["early"]
+shutil.rmtree(TMP / "bt2")
+free2 = run(yesterday_max=0)
+barred, moved = [], {}
+for a_, b_, c_ in zip(DAYS, DAYS[1:], DAYS[2:]):
+    n_ = DAYS.index(c_)
+    if n_ >= 14:
+        hl = []
+        for q_ in DAYS[n_ - 14:n_]:
+            z_ = C["S"].execute("SELECT MAX(high), MIN(low) FROM backtest_candles_1m WHERE instrument_type='SPOT' AND ts>=? AND ts<?", (FX.t915(q_), FX.t915(q_) + 375 * 60)).fetchone()
+            hl.append(z_[0] - z_[1])
+        moved[c_] = (spot(b_, 374) - spot(a_, 374)) / (sum(hl) / 14)
+is_bad = lambda t: t.leg in ("morning", "break") and (moved[at(t.entry_ts)[0]] > 1.2 and t.instrument_type == "PE" or moved[at(t.entry_ts)[0]] < -1.2 and t.instrument_type == "CE")      # noqa: E731
+barred = [t for t in free2["trades"] if is_bad(t)]
+check("TC-SPH-0066", "the day after a session that closed more than 1.2 usual ranges up no put is bought, after one down no call; the weekend and the evening trade are not asked; 0 = off",
+      barred and not [t for t in T if is_bad(t)] and sum(v for k, v in dg.items() if "against yesterday's move" in k) > 0
+      and not [k for k in free2["summary"]["diag_snx"] if "yesterday" in k], (len(barred), [(str(k), round(v, 2)) for k, v in moved.items() if abs(v) > 1.2]))
+A_ = [np.full((375, 4), 100.0) for _ in range(3)]
+A_[2][359, 3], A_[2][360:, 3] = 101.0, 1.0
+flat_ = core.hourly_trend(A_[:2], core.FLAT_DEFAULTS)
+check("TC-SPH-0067", "the weekend trade reads the six whole hourly candles up to 15:15: 15:14's close counts, nothing after it does; no candle, or a close on the average, is no side",
+      core.hourly_trend(A_, core.FLAT_DEFAULTS) == 1 and core.hourly_trend(A_[:2] + [core.seen_until(A_[2], 359)], core.FLAT_DEFAULTS) == 1 and core.hourly_trend(A_[:2] + [core.seen_until(A_[2], 358)], core.FLAT_DEFAULTS) == 0
+      and flat_ == 0 and core.hourly_trend([], core.FLAT_DEFAULTS) == 0 and np.isfinite(A_[2][374, 3]) and core.weekend_side(0, None)[0] is None and core.weekend_side(-1, None) == (1, None) and core.weekend_side(1, 1)[0] is None)
+check("TC-SPH-0062", "exactly 1.2 usual ranges is not too far; an unknown day before bars nothing", core.blocked_side(1.2, core.FLAT_DEFAULTS) is None and core.blocked_side(1.21, core.FLAT_DEFAULTS) == 1
+      and core.blocked_side(-1.21, core.FLAT_DEFAULTS) == 0 and core.blocked_side(None, core.FLAT_DEFAULTS) is None and core.blocked_side(5.0, {**core.FLAT_DEFAULTS, "yesterday_max": 0}) is None
+      and core.yesterday_move(1.0, float("nan"), 5.0) is None and core.yesterday_move(1.0, 2.0, None) is None and core.yesterday_move(106.0, 100.0, 5.0) == 1.2)
+new_ = {"weekend_on", "weekend_cap_pct", "weekend_sell", "weekend_ema", "weekend_gap_days", "yesterday_max"}
+old_ = {k: v for k, v in RUN.DEFAULTS.items() if k not in new_}
+o1, o2 = RUN.merge_cfg({**old_, "morning_target_pct": 75, "morning_until": "13:30"}), RUN.merge_cfg({**old_, "weekend_on": True})
+check("TC-SPH-0064", "a whole form of before these rules runs as it was meant: no weekend trade, no yesterday rule; a form that names one of the new fields, or only a few fields, has the defaults of today",
+      not o1[1] and (o1[0]["weekend_on"], o1[0]["yesterday_max"], o1[0]["morning_target_pct"], o1[0]["morning_until"]) == (False, 0.0, 75.0, "13:30") and (o2[0]["weekend_on"], o2[0]["yesterday_max"]) == (True, 1.2)
+      and all(RUN.merge_cfg(o)[0][k] == RUN.DEFAULTS[k] for o in (None, {}, {"evening_on": False}, {"lots": 1}) for k in new_), (o1, o2[0]["weekend_on"]))
+class Cut:                                                    # the store ends on day i
+    expiry = staticmethod(lambda ix, d: date(2030, 1, 1))
+r_ = SIM.weekend_reading(Cut, DAYS[:3], 2, A_, 0, core.FLAT_DEFAULTS)
+check("TC-SPH-0065", "the last stored session: whether a break follows is not known, so neither night trade is taken and the run says why", (r_["side"], r_["night"], r_["why"]) == (None, True, "weekend and evening: no session stored after this day"), r_)
 lot = RUN.lot_of(RUN.merge_cfg(None)[0])
 check("TC-SPH-0045", "a lot is 20 units, 25 from the expiry of 7 Jan 2027 on, or what the form says",
       (lot("2026-12-31"), lot("2027-01-07"), lot("2027-06-24"), RUN.lot_of(RUN.merge_cfg({"lot_size": 10})[0])("2027-01-07")) == (20, 25, 25, 10))
 wrong_set = {
-    "all off": ({"evening_on": False, "morning_on": "off", "break_on": 0}, "Turn on at least one of the evening trade, the morning breakout and the range break"),
+    "all off": ({"weekend_on": "no", "evening_on": False, "morning_on": "off", "break_on": 0}, "Turn on at least one of the weekend trade, the evening trade, the morning breakout and the range break"),
     "lots": ({"lots": 0}, "Lots must be 1 or more"), "deep": ({"itm_steps": 11}, "At most 10 strikes in the money"),
-    "read": ({"evening_read": "14:30"}, "Evening trade: the reading time must be from 14:45 to 15:20"),
+    "read": ({"evening_read": "14:30"}, "Weekend and evening trade: the reading time must be from 14:45 to 15:20"),
+    "weekend sale": ({"weekend_sell": "15:10"}, "Weekend trade: the sale of the next session must be at 15:00 at the latest"),
+    "weekend price": ({"weekend_cap_pct": 0}, "Weekend trade: the price limit must be above 0"), "average": ({"weekend_ema": 1}, "Weekend trade: the average needs 2 candles or more"),
+    "gap": ({"weekend_gap_days": 1}, "Weekend trade: a break is 2 days or more"),
     "until": ({"morning_until": "14:56"}, "Morning breakout: the last signal must be more than 5 minutes before the sale (15:01)"),
     "break": ({"break_until": "15:06"}, "Range break: the last signal must be more than 5 minutes before the sale (15:11)"),
     "stop": ({"break_stop_pct": 100}, "Range break: the stop must be under 100% (0 = no stop)"),
@@ -592,7 +688,7 @@ for x in nets:
     eq += x
     peak = max(peak, eq)
     dd = max(dd, peak - eq)
-check("TC-SPH-0049", "the summary adds up: trades, wins, net, charges, the deepest fall, and the counters of the three trades",
+check("TC-SPH-0049", "the summary adds up: trades, wins, net, charges, the deepest fall, and the counters of the four trades",
       s["total_trades"] == len(T) and abs(s["net_pnl"] - sum(nets)) < .05 and abs(s["max_drawdown"] - dd) < .05 and s["wins"] == sum(x > 0 for x in nets) and abs(s["total_charges"] - sum(t.charges for t in T)) < .05
       and sum(dg.get(f"trades_{x}", 0) for x in core.LEGS) == len(T) and abs(sum(dg.get(f"net_{x}", 0) for x in core.LEGS) - s["net_pnl"]) < .1, (s, dg))
 left = RUN.left_of([date(2026, 12, 22), date(2026, 12, 23), date(2026, 12, 24)])

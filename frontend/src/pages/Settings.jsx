@@ -217,11 +217,12 @@ const DEFAULT_BB3_CONFIG = {
   lots: 10,
 };
 // ── BB3_PAPER_20261226 ── END
-// ── SNX_V1_20261228 ── BEGIN ── SNX_V1 "Sphinx" (TD-390): fixed rules; mode (OFF, PAPER or LIVE), lots and the three kinds of trade
+// ── SNX_V1_20261228 ── BEGIN ── SNX_V1 "Sphinx" (TD-390): fixed rules; mode (OFF, PAPER or LIVE), lots and the four kinds of trade
 // change here, every other key survives saves untouched (the form starts from the loaded config).
 const DEFAULT_SNX_CONFIG = {
   trade_execution_mode: "PAPER",
   lots: 10,
+  weekend_on: true,   // ── SNX_WEEKEND_20261229 ──
   evening_on: true, morning_on: true, break_on: true,
 };
 // ── SNX_V1_20261228 ── END
@@ -1121,7 +1122,7 @@ function AdminSettings() {
     } finally { setBb3Saving(false); }
   }
   // ── BB3_PAPER_20261226 ── END
-  // ── SNX_V1_20261228 ── BEGIN ── load / update / save (fixed rules: mode, lots, three switches).
+  // ── SNX_V1_20261228 ── BEGIN ── load / update / save (fixed rules: mode, lots, four switches).
   async function loadSNX() {
     try {
       const d = await fetchSettings("SNX_V1");
@@ -2294,7 +2295,7 @@ function AdminSettings() {
               {/* ── BB3_PAPER_20261226 ── END */}
             </>);
       case "SNX_V1": return (<>
-              {/* ── SNX_V1_20261228 ── BEGIN ── Sphinx: fixed rules (engine/snx_v1/sphinx_core.py); mode, lots and which of its three trades it takes. */}
+              {/* ── SNX_V1_20261228 ── BEGIN ── Sphinx: fixed rules (engine/snx_v1/sphinx_core.py); mode, lots and which of its four trades it takes. ── SNX_WEEKEND_20261229 ── */}
               <Group title="Mode and size" top>
                 <Field label="Mode" helper="OFF: no new trades. PAPER: practice. LIVE: real orders. Counts from the next trade.">
                   <ModeToggle value={snxConfig.trade_execution_mode} modes={["OFF", "PAPER", "LIVE"]} onChange={(v) => updateSNX("trade_execution_mode", v)} />
@@ -2305,8 +2306,9 @@ function AdminSettings() {
                     onChange={(e) => updateSNX("lots", Number(e.target.value) || 1)}
                     style={{ maxWidth: 120 }} />
                 </Field>
-                {[["evening_on", "Evening trade", "Bought at 15:15 when Sensex, NIFTY and BankNifty all moved the same way since the open. Held overnight, sold at 09:16 of the next session."],
-                  ["morning_on", "Morning breakout", "Bought when Sensex breaks out past yesterday's R1 or S1, until 13:30. Stop 12%, target 75%, sold by 15:01."],
+                {[["weekend_on", "Weekend trade", "Bought at 15:15 on the last session before a weekend or a holiday: a call when Sensex is above its hourly average, a put when it is below. Sold at 09:20 of the next session."],
+                  ["evening_on", "Evening trade", "Bought at 15:15 when Sensex, NIFTY and BankNifty all moved the same way since the open. Held overnight, sold at 09:16 of the next session. Before a weekend or a holiday the weekend trade takes its place, unless that one is off."],
+                  ["morning_on", "Morning breakout", "Bought when Sensex breaks out past yesterday's R1 or S1, until 12:00. Stop 12%, target 100%, sold by 15:01."],
                   ["break_on", "Range break", "Bought when Sensex leaves its range and the option market agrees, from 09:35 to 13:30. Stop 25%, sold by 15:11."]].map(([k, label, helper]) => (
                   <Field key={k} label={label} helper={helper}>
                     <Select value={snxConfig[k] === false ? "OFF" : "ON"} onChange={(e) => updateSNX(k, e.target.value === "ON")} style={{ maxWidth: 160 }}>
@@ -2318,14 +2320,16 @@ function AdminSettings() {
                 <Note>It buys Sensex weekly options, one at a time, a call or a put. A trade that is switched off takes nothing new; an open one runs to its end. The app watches the exits: keep it running.</Note>
               </Group>
               <More key={id} {...more} title="Fixed rules">
-                <Note>Evening trade: it looks at 15:14. All three indexes must have moved the same way since the open, by 0.25 of their usual day range or more on average, and the options must not be priced for more of it than usual. No stop overnight. It is left out when the next session has another weekly contract.</Note>
+                <Note>Weekend trade: it looks at 15:14 on the last session before a weekend or a holiday. The last finished 60-minute Sensex candle, counted from 09:15, is held against the average (EMA) of the last 50 hourly closes: above it a call, below it a put. It is left out when the evening rule asks for the other side that day, and when the next session has another weekly contract. No stop and no target over the break.</Note>
+                <Note>Evening trade: it looks at 15:14, on ordinary nights only while the weekend trade is on. All three indexes must have moved the same way since the open, by 0.25 of their usual day range or more on average, and the options must not be priced for more of it than usual. No stop overnight. It is left out when the next session has another weekly contract.</Note>
                 <Note>Morning breakout: a 3, 4, 5 or 6-minute Sensex candle closes outside its Bollinger band (20, 2) and past R1 or S1, with RSI 14 over 70 or under 30, for the first time in 30 minutes. The level must lie within 0.45 of the usual day range from yesterday's close.</Note>
                 <Note>Range break: Sensex leaves the range of its first 20 minutes or of its last 40. The option chains of Sensex, NIFTY and BankNifty together give a reading; a call needs +1.25 or more, a put −1.25 or less.</Note>
-                <Note>One position at a time. When the evening trade comes, an option still held is sold first. The morning breakout and the range break each stop for the day after two losing trades of their own.</Note>
-                <Note>The option: the weekly Sensex contract, from 10 strikes in the money outward, the first that traded 200 units in the signal minute and costs no more than 0.5% of Sensex in the evening, 0.875% during the day.</Note>
-                <Note>The study, August 2023 to December 2026 at 200 units, after charges and slippage: 1,044 trades, ₹25.5 lakh a year, the deepest fall ₹3.4 lakh, 6 losing months of 41. Its rules were found on these same days: plan on about ₹15.6 lakh a year.</Note>
+                <Note>Yesterday rule, for the morning breakout and the range break: when Sensex closed yesterday more than 1.2 of its usual day range above the close before it, no puts today; when it closed that much below, no calls today.</Note>
+                <Note>One position at a time. When the weekend or the evening trade comes, an option still held is sold first. The morning breakout and the range break each stop for the day after two losing trades of their own.</Note>
+                <Note>The option: the weekly Sensex contract, from 10 strikes in the money outward, the first that traded 200 units in the signal minute and costs no more than 0.6% of Sensex in the weekend trade, 0.5% in the evening trade, 0.875% during the day.</Note>
+                <Note>The study, August 2023 to December 2026 at 200 units, after charges and slippage: 997 trades, ₹31.4 lakh a year, the deepest fall ₹2.8 lakh, 7 losing months of 41. Its rules were found on these same days: plan on about ₹18 lakh a year.</Note>
                 <Note>Mode, lots and switches count from the next trade; an open one keeps the mode and size it has. While the app is closed nothing watches the trade: no stop stands at the broker.</Note>
-                <Note>More: SNX_V1_Sphinx_Bible_Ed1_20261228.pdf.</Note>
+                <Note>More: SNX_V1_Sphinx_Bible_Ed1_20261229.pdf.</Note>
               </More>
               {/* ── SNX_V1_20261228 ── END */}
             </>);

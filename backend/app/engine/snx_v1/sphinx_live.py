@@ -23,17 +23,22 @@ from app.engine.snx_v1.sphinx_core import BASE_M, INDEXES, NB, STEP, mm
 EACH, REACH = 14, 12               # strikes kept each side of the index; more are added when fewer than 12 are left on a side.
                                    # The rules read ten: a new strike has two minutes' room to be read before it counts
 MIN_OI = 15                        # an index counts as "with open interest" from so many calls and so many puts on
-SAY_LEG = {"evening": "Evening trade", "morning": "Morning breakout", "break": "Range break"}
+SAY_LEG = {"weekend": "Weekend trade", "evening": "Evening trade", "morning": "Morning breakout", "break": "Range break"}
 SAY_SIDE = ("call", "put")
+
+
+def carried_out(leg: str, rules: Dict[str, dict]) -> int:
+    """── SNX_WEEKEND_20261229 ── The minute an option of an earlier session is sold at: the weekend option 09:20, the evening
+    option 09:16, and at 09:16 too a morning or break option, which should not be there any more."""
+    return rules[leg if leg in core.NIGHTS else "evening"]["out"]
 
 
 def due(leg: str, carried: bool, m: int, rules: Dict[str, dict]) -> Optional[str]:
     """The timed sale of an option, when the session clock stands in minute m (the minute before has closed): "TIME",
-    "NEXT_MORNING", or None. carried = bought in an earlier session: the evening option is sold at 09:16; a morning or break
-    option should not be there any more and goes at the same moment. rules = sphinx_core.leg_rules."""
+    "NEXT_MORNING", or None. carried = bought in an earlier session. rules = sphinx_core.leg_rules."""
     if carried:
-        return None if m < rules["evening"]["out"] else ("NEXT_MORNING" if leg == "evening" else "TIME")
-    return "TIME" if leg != "evening" and m >= rules[leg]["out"] else None
+        return None if m < carried_out(leg, rules) else ("NEXT_MORNING" if leg in core.NIGHTS else "TIME")
+    return "TIME" if leg not in core.NIGHTS and m >= rules[leg]["out"] else None
 
 
 class Chain:
@@ -193,15 +198,16 @@ class Chain:
 
 class LiveDay:
     """cfg = the flat settings (sphinx_core.FLAT_DEFAULTS). prior = {"S" | "N" | "B": the index days before today, oldest
-    first} as core.index_day gives them (usual ranges, yesterday, warm-up)."""
+    first} as core.index_day gives them (usual ranges, yesterday, warm-up). evening_day = (may an option be held to the next
+    session, else why not); gap_days = calendar days to the next session."""
 
-    def __init__(self, cfg: dict, prior: Dict[str, Sequence[np.ndarray]], *, evening_day: Tuple[bool, str] = (True, "")):
+    def __init__(self, cfg: dict, prior: Dict[str, Sequence[np.ndarray]], *, evening_day: Tuple[bool, str] = (True, ""),
+                 gap_days: Optional[int] = 1):
         self.cfg = dict(core.FLAT_DEFAULTS, **(cfg or {}))
         self.prior = {ix: list(prior.get(ix) or []) for ix in INDEXES}
         self.ur = {ix: core.usual_range(self.prior[ix]) for ix in INDEXES}
         self.lv = core.day_levels(self.prior["S"][-1]) if self.prior["S"] else None
         self.legs = core.leg_rules(self.cfg)
-        self.evening_day, self.evening_why = evening_day
         self.rows: Dict[str, Dict[int, tuple]] = {ix: {} for ix in INDEXES}
         self.X = np.full(NB, np.nan)                 # the gauge as it was read when each minute was decided
         self.shaky: Set[int] = set()                 # minutes whose option prices never came: no range break then or in the next two
@@ -211,8 +217,20 @@ class LiveDay:
         self.last = -1
         self.signals: List[dict] = []
         self.seen: List[Tuple[int, str]] = []
+        self.ahead(gap_days, evening_day)
+        # ── SNX_WEEKEND_20261229 ── the side no morning or break trade takes today
+        c = [float(d[NB - 1, 3]) for d in self.prior["S"][-2:]]
+        self.moved = core.yesterday_move(c[1], c[0], self.ur["S"]) if len(c) == 2 else None
+        self.no_side = core.blocked_side(self.moved, self.cfg)
+
+    def ahead(self, gap_days: Optional[int], evening_day: Tuple[bool, str]) -> None:
+        """── SNX_WEEKEND_20261229 ── The next session as it is known now: is today the last one before a break?"""
+        self.evening_day, self.evening_why = evening_day
+        self.night = core.weekend_night(gap_days, self.cfg)
         self.evening: Dict[str, object] = {"moves": None, "mean": None, "now": None, "usual": None, "said": None,
                                            "why": None if evening_day[0] else evening_day[1]}
+        self.weekend: Dict[str, object] = {"night": self.night, "days": gap_days, "trend": None, "said": None,
+                                           "why": evening_day[1] if self.night and not evening_day[0] else None}
 
     # ---------------------------------------------------------------- input
     def add(self, ix: str, m: int, ohlc) -> None:
@@ -223,8 +241,8 @@ class LiveDay:
         return core.index_day(self.rows[ix], upto)
 
     def switches(self, flat: dict) -> None:
-        """The three switches of Settings, read again every minute."""
-        for k in ("evening_on", "morning_on", "break_on"):
+        """The four switches of Settings, read again every minute."""
+        for k in ("weekend_on", "evening_on", "morning_on", "break_on"):
             if k in flat:
                 self.cfg[k] = bool(flat[k])
         self.legs = core.leg_rules(self.cfg)
@@ -253,7 +271,7 @@ class LiveDay:
     def step(self, m: int, x: float = float("nan"), late_p: Optional[np.ndarray] = None,
              before: Sequence[Tuple[int, Optional[float]]] = (), left: int = -1) -> List[dict]:
         """Minute m has completed (its Sensex candle is in; at 15:14 also those of NIFTY and BankNifty). x = the gauge at m.
-        For the evening trade: late_p = today's price line (chain_lines "p") of the Sensex chain, before = what
+        For the weekend and the evening trade: late_p = today's price line (chain_lines "p") of the Sensex chain, before = what
         core.price_usual wants, left = sessions left to the expiry. -> what to do now, sales first:
           {"do": "sell", "why": "MAKE_ROOM"}
           {"do": "buy", "leg", "side", "sig", "spot", "cap"}   try them in order, stop at the first that is bought."""
@@ -265,7 +283,11 @@ class LiveDay:
         cand: List[Tuple[str, int]] = []
         if m == mm(self.cfg["evening_read"]):
             side = self._evening(m, late_p, before, left)
-            if side is not None:
+            if self.night and self.legs["weekend"]["on"]:            # ── SNX_WEEKEND_20261229 ── the weekend trade in its place
+                side = self._weekend(m, d, side)
+                if side is not None:
+                    cand.append(("weekend", side))
+            elif side is not None:
                 cand.append(("evening", side))
         if self.legs["morning"]["on"] and m <= mm(self.cfg["morning_until"]):
             up, dn = self.marks(m)
@@ -288,20 +310,24 @@ class LiveDay:
         acts: List[dict] = []
         room = self.hold is None
         for leg, side in cand:
-            say = f"{SAY_LEG[leg]}, {SAY_SIDE[side]}"
+            say, night = f"{SAY_LEG[leg]}, {SAY_SIDE[side]}", leg in core.NIGHTS
             self.signals.append({"leg": leg, "side": side, "m": m, "done": False})
+            if not night and side == self.no_side:                   # ── SNX_WEEKEND_20261229 ── the yesterday rule
+                self._see(m, f"{say}: signal - not taken, Sensex closed {abs(self.moved):.1f} usual day ranges "
+                             f"{'up' if self.moved > 0 else 'down'} yesterday")
+                continue
             if not room:
-                if leg == "evening" and self.hold is not None and not self.hold["carried"] and self.hold["leg"] != "evening":
+                if night and self.hold is not None and not self.hold["carried"] and self.hold["leg"] not in core.NIGHTS:
                     acts.append({"do": "sell", "why": "MAKE_ROOM"})
                     self._see(m, f"{say}: signal; the {SAY_LEG[self.hold['leg']].lower()} is sold first")
                     room = True
                 else:
                     self._see(m, f"{say}: signal while a trade is open - one trade at a time")
                     continue
-            elif m <= self.sold_m and leg != "evening":
+            elif m <= self.sold_m and not night:
                 self._see(m, f"{say}: signal in the minute of a sale - not taken")
                 continue
-            if leg != "evening" and 0 < int(self.cfg["max_losing"]) <= self.losing.get(leg, 0):
+            if not night and 0 < int(self.cfg["max_losing"]) <= self.losing.get(leg, 0):
                 self._see(m, f"{say}: signal after {self.losing[leg]} losing trades of this kind today - no more of them")
                 continue
             acts.append({"do": "buy", "leg": leg, "side": side, "sig": m, "spot": spot, "cap": self.legs[leg]["cap"] * spot})
@@ -313,21 +339,42 @@ class LiveDay:
         return {ix: core.evening_move(self.day(ix, m), self.ur[ix], self.cfg) if max(self.rows[ix], default=-9) >= m - 3 else None
                 for ix in INDEXES}
 
+    def _weekend(self, m: int, d: np.ndarray, evening: Optional[int]) -> Optional[int]:
+        """── SNX_WEEKEND_20261229 ── evening = the side the evening rule asks for tonight (see _evening)."""
+        w, trend = self.weekend, core.hourly_trend(self.prior["S"] + [core.seen_until(d, m)], self.cfg)
+        w["trend"], w["said"] = {1: "call", -1: "put"}.get(trend), "no"
+        side, w["why"] = (None, self.evening_why) if not self.evening_day else core.weekend_side(trend, evening)
+        if side is None:
+            self._see(m, f"Weekend trade: no - {w['why']}")
+        else:
+            w["said"] = SAY_SIDE[side]
+        return side
+
     def _evening(self, m, late_p, before, left) -> Optional[int]:
+        """The side the evening rule asks for, None = none. On a weekend night the weekend trade asks for it too, also while the
+        evening trade itself is switched off, and the evening trade is not bought; an index that is not known is then left out,
+        as in the backtest: without it the rule could not object at all."""
+        weekend = self.night and self.legs["weekend"]["on"]
         e, mv = self.evening, self.moves(m)
         e.update({"moves": {k: (None if v is None else round(v, 3)) for k, v in mv.items()}, "said": "no"})
         side, av = core.evening_side(list(mv.values()), self.cfg)
         e["mean"] = round(av, 3)
         now, usual = core.price_now(late_p), core.price_usual(before, left)
         e["now"], e["usual"] = now, usual
-        if any(v is None for v in mv.values()):
-            e["why"] = "the move of " + " and ".join({"S": "Sensex", "N": "NIFTY", "B": "BankNifty"}[k] for k, v in mv.items()
-                                                    if v is None) + " is not known"
+        kn = [v for v in mv.values() if v is not None]
+        gone = "the move of " + " and ".join({"S": "Sensex", "N": "NIFTY", "B": "BankNifty"}[k] for k, v in mv.items() if v is None) + " is not known"
+        if len(kn) < len(mv) and weekend:
+            self._see(m, f"Weekend trade: {gone}, the evening rule goes by the others")
+        if not kn or (len(kn) < len(mv) and not weekend):
+            e["why"] = gone
         elif side is None:
-            e["why"] = "the three indexes did not move the same way" if not (min(mv.values()) > 0 or max(mv.values()) < 0) \
+            e["why"] = "the three indexes did not move the same way" if not (min(kn) > 0 or max(kn) < 0) \
                 else "the move of the day is too small"
         elif bool(self.cfg["evening_price_check"]) and not core.price_ok(side, now, usual):
             e["why"] = "the options are already priced for more of it than usual"
+        elif weekend:
+            e["why"] = f"it says {SAY_SIDE[side]}; before a break the evening trade is not taken" if self.evening_day else self.evening_why
+            return side
         elif not self.legs["evening"]["on"]:
             e["why"] = "switched off in Settings"
         elif not self.evening_day:
@@ -336,7 +383,8 @@ class LiveDay:
             e["said"], e["why"] = SAY_SIDE[side], None if now is not None and usual is not None else \
                 "no comparison of the option prices, so both sides may be bought"
             return side
-        self._see(m, f"Evening trade: no - {e['why']}")
+        if not weekend:
+            self._see(m, f"Evening trade: no - {e['why']}")
         return None
 
     def _see(self, m: int, text: str) -> None:

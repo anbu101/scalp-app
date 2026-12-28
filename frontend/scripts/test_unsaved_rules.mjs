@@ -1,4 +1,4 @@
-// frontend/scripts/test_unsaved_rules.mjs — ── UI_SAY_IT_20261225 ── (TD-356, finding 5) TC-UISET-0001…0012
+// frontend/scripts/test_unsaved_rules.mjs — ── UI_SAY_IT_20261225 ── (TD-356, finding 5) TC-UISET-0001…0012, TC-SPHUI-0094
 // What counts as "changed and not saved" on the Settings page, and the words the bar at the bottom uses for it
 // (components/settings/unsavedRules.js). The forms are the real default settings of every strategy, cut from Settings.jsx.
 //   node frontend/scripts/test_unsaved_rules.mjs
@@ -14,7 +14,7 @@ for (const f of ["components/settings/unsavedRules.js", "components/liveConfirmR
   mkdirSync(dirname(join(tmp, f)), { recursive: true });
   copyFileSync(join(SRC, f), join(tmp, f));
 }
-const { changed, changeWords } = await import(pathToFileURL(join(tmp, "components/settings/unsavedRules.js")).href);
+const { changed, changedBelow, changeWords } = await import(pathToFileURL(join(tmp, "components/settings/unsavedRules.js")).href);
 const { lotsPaths } = await import(pathToFileURL(join(tmp, "components/liveConfirmRules.js")).href);
 rmSync(tmp, { recursive: true, force: true });
 
@@ -140,6 +140,19 @@ tc("TC-UISET-0010", "BB V1: the split over two targets counts only while two tar
 tc("TC-UISET-0011", "VET: a wing that is off in the saved settings and on in the form counts, even at the same price", () => {
   const off = put(FORMS.VET_V1, { hedge_enabled: false });
   eq(words("VET_V1", { hedge_enabled: true }, off), "1 setting");
+});
+
+tc("TC-SPHUI-0094", "Sphinx: a saved file from before the weekend trade shows it on, and that alone is no change; each of its four switches counts as one setting and stands in the open block, not under More settings", () => {   // ── SNX_WEEKEND_20261229 ──
+  const old = structuredClone(FORMS.SNX_V1), on = ["weekend_on", "evening_on", "morning_on", "break_on"];
+  eq(on.map((k) => old[k]), [true, true, true, true], "the form's defaults");
+  delete old.weekend_on;
+  const loaded = { ...FORMS.SNX_V1, ...old };                          // what the page makes of the saved file (loadSNX)
+  eq([loaded.weekend_on, changeWords("SNX_V1", loaded, structuredClone(loaded))], [true, []]);
+  for (const k of on) eq([words("SNX_V1", { [k]: false }), changedBelow("SNX_V1", FORMS.SNX_V1, put(FORMS.SNX_V1, { [k]: false }))], ["1 setting", []], k);
+  if (!/\.\.\.DEFAULT_SNX_CONFIG, \.\.\.d \}/.test(page)) throw new Error("loadSNX no longer fills in what a saved file lacks");
+  const block = page.slice(page.indexOf('case "SNX_V1": return'), page.indexOf('case "VET_V1": return'));
+  eq([...block.matchAll(/\["(\w+_on)", "([^"]+)"/g)].map((m) => [m[1], m[2]]), [["weekend_on", "Weekend trade"], ["evening_on", "Evening trade"], ["morning_on", "Morning breakout"], ["break_on", "Range break"]], "the switches on the page");
+  for (const w of ["997 trades, ₹31.4 lakh a year, the deepest fall ₹2.8 lakh, 7 losing months of 41", "plan on about ₹18 lakh a year", "SNX_V1_Sphinx_Bible_Ed1_20261229.pdf", "until 12:00. Stop 12%, target 100%", "Yesterday rule"]) if (!block.includes(w)) throw new Error(`lacks "${w}"`);
 });
 
 tc("TC-UISET-0012", "A form that was never loaded has nothing to compare with and never counts as changed", () => {

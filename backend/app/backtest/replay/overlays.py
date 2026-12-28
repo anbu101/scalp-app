@@ -941,8 +941,9 @@ def _bb3(ctx) -> dict:
 def _snx(ctx) -> dict:
     c = ctx.cfg
     leg = str(ctx.legs[0].get("condition") or "").split(" · ")[0] or "Trade"
-    how = {"Evening trade": f"bought after {c.get('evening_read', '15:14')}, sold {c.get('evening_sell', '09:16')} the next session",
-           "Morning breakout": f"stop {c.get('morning_stop_pct', 12):g}%, target {c.get('morning_target_pct', 75):g}%, out {c.get('morning_out', '15:01')}",
+    how = {"Weekend trade": f"bought after {c.get('evening_read', '15:14')}, sold {c.get('weekend_sell', '09:20')} the next session",      # ── SNX_WEEKEND_20261229 ──
+           "Evening trade": f"bought after {c.get('evening_read', '15:14')}, sold {c.get('evening_sell', '09:16')} the next session",
+           "Morning breakout": f"stop {c.get('morning_stop_pct', 12):g}%, target {c.get('morning_target_pct', 100):g}%, out {c.get('morning_out', '15:01')}",
            "Range break": f"stop {c.get('break_stop_pct', 25):g}%, out {c.get('break_out', '15:11')}"}.get(leg, "")
     return {"sl_basis": "premium", "tp_basis": "premium",
             "parity": {"tier": "levels", "detail": "entry, exit, stop and target; the bands, the ranges and the gauge are not drawn"},

@@ -1,8 +1,8 @@
 # backend/app/jobs/snx_live_eod.py
 #
 # ── SNX_V1_20261228 ── (TD-390) SNX_V1 "Sphinx": the 15:23 backstop UNDER the engine's own sales (morning 15:01, break 15:11;
-# the engine's own backstop from 15:22). Sphinx is exempt from the generic 15:25 paper sweep because its evening trade is held
-# overnight on purpose, so this job is the line below the engine: it sells anything but the evening trade.
+# the engine's own backstop from 15:22). Sphinx is exempt from the generic 15:25 paper sweep because its weekend and evening trades are held
+# overnight on purpose, so this job is the line below the engine: it sells anything but those two.
 from __future__ import annotations
 from app.event_bus.audit_logger import write_audit_log
 from app.services.still_working import job_failed
@@ -20,7 +20,7 @@ def snx_live_eod_job():
         from app.engine.snx_v1.sphinx_runtime import get_snx_manager
         mgr = get_snx_manager()
         pos = getattr(mgr, "pos", None)
-        if pos is None or getattr(pos, "leg", None) == "evening":
+        if pos is None or getattr(pos, "leg", None) in ("weekend", "evening"):      # ── SNX_WEEKEND_20261229 ── (sphinx_core.NIGHTS)
             return
         sym = pos.symbol
         own = "" if getattr(pos, "leaving", None) else " — the engine's own sale did not run; investigate"      # ── SNX_LIVE_SAFE_20261228 ── (it is at it, and has not got through)

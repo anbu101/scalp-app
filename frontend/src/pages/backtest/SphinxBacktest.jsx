@@ -8,7 +8,7 @@ import { colors, spacing } from "../../tokens";
 import { Table } from "./BeaconBacktest";
 import { SNX_DEFAULTS, SNX_SECTIONS, snxByLeg, snxByYear, snxConfigOf, snxSentence } from "./sphinxConfig";
 
-const LS_KEY = "scalp_backtest_snx_v1";
+const LS_KEY = "scalp_backtest_snx_v2";   // ── SNX_WEEKEND_20261229 ── a new name: everybody starts from the new rules
 export function loadSnxForm() {
   try { return { ...SNX_DEFAULTS, ...(JSON.parse(localStorage.getItem(LS_KEY)) || {}) }; } catch { return { ...SNX_DEFAULTS }; }
 }

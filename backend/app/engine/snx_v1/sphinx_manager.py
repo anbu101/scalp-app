@@ -5,7 +5,7 @@
 # The decisions are LiveDay's (sphinx_live.py) and the engine's; this class books them. Built on Beacon's and Ember's
 # managers:
 #   * any persistence import that failed REFUSES new entries (never trade from memory);
-#   * paper_trades rows: group_id "SNX", trade_class = the leg (evening, morning, break), candle_ts = the signal minute's
+#   * paper_trades rows: group_id "SNX", trade_class = the leg (weekend, evening, morning, break), candle_ts = the signal minute's
 #     candle, sl_price / tp_price = stop / target (0 = none);
 #   * one lock around every buy and sale: the engine, KILL, "square off" and the 15:23 job may come at the same moment, and
 #     only one of them may send an order.
@@ -43,9 +43,9 @@ PAGE_S = 600.0                     # ── SNX_LIVE_SAFE_20261228 ── the sa
 RING_S = 300.0                     # and trouble with a sale that stays rings in the bell this often, not with every try (each is in the log)
 STAYS = frozenset({"SNX_EXIT_STUCK", "SNX_SALE_OUT", "SNX_SECOND_SALE", "BROKER_UNREADABLE"})
 INDEX_LOT = 20                     # Sensex units a lot, only when neither Settings nor the contract says it
-LEG_WORDS = {"evening": "Evening trade", "morning": "Morning breakout", "break": "Range break"}
-EXIT_WORDS = {"SL": "stop", "TP": "target", "TIME": "time exit", "NEXT_MORNING": "09:16 sale",
-              "MAKE_ROOM": "sold for the evening trade", "EOD": "square-off", "KILL": "KILL", "MANUAL": "closed by hand",
+LEG_WORDS = {"weekend": "Weekend trade", "evening": "Evening trade", "morning": "Morning breakout", "break": "Range break"}
+EXIT_WORDS = {"SL": "stop", "TP": "target", "TIME": "time exit", "NEXT_MORNING": "morning sale",
+              "MAKE_ROOM": "sold for the weekend or evening trade", "EOD": "square-off", "KILL": "KILL", "MANUAL": "closed by hand",
               "STALE": "stale row", "BROKER_FLAT": "closed at Zerodha already"}
 
 _DEGRADED: List[str] = []

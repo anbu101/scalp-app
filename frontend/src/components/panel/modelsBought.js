@@ -112,9 +112,10 @@ export function beacon(id, d, c) {
     ] });
 }
 
-/* ── Sphinx ── GET /api/snx/state: one Sensex weekly option at a time, three kinds of trade (SNX_V1_20261228, TD-390) */
-const SPHINX_LEG = { evening: "Evening trade", morning: "Morning breakout", break: "Range break" };
-const SPHINX_ENDS = { SL: "stop", TP: "target", TIME: "time exit", NEXT_MORNING: "09:16 sale", MAKE_ROOM: "sold for the evening trade", EOD: "square-off", KILL: "by you", MANUAL: "by you", STALE: "app closed", BROKER_FLAT: "closed at the broker" };
+/* ── Sphinx ── GET /api/snx/state: one Sensex weekly option at a time, four kinds of trade (SNX_V1_20261228, TD-390)
+   ── SNX_WEEKEND_20261229 ── (TD-406) weekend trade and yesterday rule; an older app sends neither: then nothing is said of them */
+const SPHINX_LEG = { weekend: "Weekend trade", evening: "Evening trade", morning: "Morning breakout", break: "Range break" };
+const SPHINX_ENDS = { SL: "stop", TP: "target", TIME: "time exit", NEXT_MORNING: "morning sale", MAKE_ROOM: "sold for the weekend or evening trade", EOD: "square-off", KILL: "by you", MANUAL: "by you", STALE: "app closed", BROKER_FLAT: "closed at the broker" };
 const SPHINX_SIDE = { 0: "call", 1: "put", CE: "call", PE: "put", call: "call", put: "put" };
 const lower = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 /** "range break, a call, at 10:35, 10:39; evening trade, a put, at 15:14": the signals of one kind and side stand together */
@@ -122,21 +123,39 @@ const signalWords = (list) => { const by = new Map(); for (const s of list) { co
 /** "+0.42" · "−0.08": a share of the usual day range, or the gauge */
 const signed = (v, dp = 2) => (num(v) === null ? "—" : `${num(v) > 0 ? "+" : ""}${fmtPrice(v, dp)}`);
 const INDEX3 = [["S", "Sensex"], ["N", "NIFTY"], ["B", "BankNifty"]];
+/** ── SNX_WEEKEND_20261229 ── the weekend reading of today: w = d.weekend, before and after 15:14 */
+const weekendWords = (w, on, read) => {
+  const away = num(w.days) === null ? "" : `the next session is ${count(w.days, "day")} away`, trend = w.trend ? `the last hourly candle is ${w.trend === "call" ? "above" : "below"} its average` : "";
+  if (!on) return "the weekend trade is off";
+  if (w.night == null) return "not known yet when the next session is";
+  if (!w.night) return `none today${away ? `: ${away}` : ""}`;
+  if (!w.said) return `${w.why ? "no trade today" : `taken at ${read}`}${away ? `; ${away}` : ""}${w.why ? `; ${w.why}` : ""}`;
+  return [away, trend && `${trend}${w.said === "no" ? "" : `: a ${w.said}`}`, w.said === "no" ? `no trade${w.why ? `: ${w.why}` : ""}` : !trend && `it says ${w.said}`].filter(Boolean).join("; ");
+};
+const yesterdayWords = (y) => {
+  const need = num(y.need) ?? 0, move = num(y.move), far = move === null ? "" : `Sensex closed ${fmtPrice(Math.abs(move))} usual day ranges ${move < 0 ? "lower" : "higher"}`;
+  if (!need) return `${far ? `${far}; ` : ""}the rule is off`;
+  if (!far) return "not known: no side is left out";
+  return `${far}: ${y.blocks === "put" || y.blocks === "call" ? `no ${y.blocks}s today in the morning breakout and the range break` : "no side is left out"} (counts from more than ${need})`;
+};
 export function sphinx(id, d, c) {
   const p = d.position, a = c.admin, cfg = d.cfg || {}, day = d.day || {}, mode = modeOf(d.running ? d.mode : c.mode), net = (t) => (t.net_pnl != null ? t.net_pnl : gross(t)), done = closedRows(d.trades, net), ph = d.phase, lv = d.levels;
-  const on = d.switches || { evening: cfg.evening_on !== false, morning: cfg.morning_on !== false, break: cfg.break_on !== false }, read = cfg.evening_read || "15:14", sold = cfg.evening_sell || "09:16", first = cfg.break_from || "09:35";
+  const wk = d.weekend || null, yd = d.yesterday || null, on = d.switches || { weekend: (wk || cfg.weekend_on != null) ? cfg.weekend_on !== false : undefined, evening: cfg.evening_on !== false, morning: cfg.morning_on !== false, break: cfg.break_on !== false }, read = cfg.evening_read || "15:14", sold = cfg.evening_sell || "09:16", first = cfg.break_from || "09:35";
   const target = p ? num(p.tp) : null, l = p && leg(c, { symbol: p.symbol, cp: p.side, qty: p.qty, entry: p.entry, now: tick(c, p.symbol) ?? p.mark, stop: p.sl });
   const bad = (!!d.refused && ph === "REFUSED") || ph === "PAUSED", losing = day.losing || {}, most = num(cfg.max_losing) || 0, full = (k) => most > 0 && (losing[k] ?? 0) >= most, clock = fmtTime(c.now);
   const g = d.gauge || {}, need = num(g.need) ?? num(cfg.break_gauge) ?? 1.25, X = num(g.value), e = d.evening || {}, mv = e.moves, big = cfg.evening_move ?? 0.25;
+  // ── SNX_WEEKEND_20261229 ── has: the app knows the weekend trade; night: tonight it stands in the evening trade's place; no puts / no calls today by the yesterday rule
+  const has = on.weekend != null || !!wk, night = !!on.weekend && wk?.night === true, noPut = yd?.blocks === "put", noCall = yd?.blocks === "call", way = noPut ? "upward " : noCall ? "downward " : "";
   // what can still happen today, in the order of the clock
-  const looks = [on.morning && !full("morning") && clock < (cfg.morning_until || "13:30") && (lv && num(lv.r1) !== null ? `a Sensex candle over ${fmtPrice(lv.r1)} or under ${fmtPrice(lv.s1)}, with its band and RSI` : "a Sensex candle outside its band"),
-    on.break && !full("break") && clock < (cfg.break_until || "13:30") && (clock < first ? `the first break of the day's range, from ${first}` : "a break of the range that the option market agrees with")].filter(Boolean);
-  const noEvening = on.evening && !mv && e.why, later = on.evening && !noEvening && clock <= read ? `the evening reading at ${read}` : "";
+  const looks = [on.morning && !full("morning") && clock < (cfg.morning_until || "12:00") && (lv && num(lv.r1) !== null ? `a Sensex candle ${[!noCall && `over ${fmtPrice(lv.r1)}`, !noPut && `under ${fmtPrice(lv.s1)}`].filter(Boolean).join(" or ")}, with its band and RSI` : `a Sensex candle ${noPut ? "above" : noCall ? "below" : "outside"} its band`),
+    on.break && !full("break") && clock < (cfg.break_until || "13:30") && (clock < first ? `the first ${way}break of the day's range, from ${first}` : `${noPut ? "an" : "a"} ${way}break of the range that the option market agrees with`)].filter(Boolean);
+  const none = night ? !wk.said && wk.why && `No weekend trade today: ${wk.why}` : on.evening && !mv && e.why && `No evening trade today: ${e.why}`;
+  const later = none || clock > read ? "" : night ? `the weekend reading at ${read}` : on.weekend && wk && wk.night == null ? `the reading at ${read}` : on.evening ? `the evening reading at ${read}` : "";
   const u = d.unsettled, buying = u?.action === "BUY";     // ── SNX_LIVE_SAFE_20261228 ── a real order without a clear answer: said to everybody
   const lost = d.running && ph === "NO_BOOK", mins = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)), stale = !g.at || mins(clock) - mins(g.at) > 2;      // (a reading is of the minute that has closed)
   const wait = lost ? "The app cannot read its own trades yet" : buying ? `Waiting for Zerodha's answer to the order for ${strikeWords(u.symbol)}: nothing else is bought before that` : bad ? "No trades today" : d.ready === false && !a ? "Not ready yet: no new trades until its prices are loaded" : !a ? "Waiting for the next entry"
     : { PRE_OPEN: "Waiting for the market to open", BOOTING: "Reading the price history of Sensex, NIFTY and BankNifty", DONE: "Done for today" }[ph]
-    || (!on.evening && !on.morning && !on.break ? "All three trades are off in Settings" : looks.length ? `Waiting for ${looks.join(", or for ")}` : later ? `Waiting for ${later}` : noEvening && clock <= read ? `No evening trade today: ${e.why}` : "Done for today");
+    || (!on.weekend && !on.evening && !on.morning && !on.break ? `All ${has ? "four" : "three"} trades are off in Settings` : looks.length ? `Waiting for ${looks.join(", or for ")}` : later ? `Waiting for ${later}` : none && clock <= read ? none : "Done for today");
   const took = signalWords((d.signals || []).filter((x) => x.taken !== false)), left = signalWords((d.signals || []).filter((x) => x.taken === false)), sigs = [took, left && `not bought: ${left}`].filter(Boolean).join("; ");
   const seen = (d.seen || []).slice(-3).map((s) => `${s.at ? `${s.at} ` : ""}${s.text}`).join("; "), hist = g.history ? INDEX3.map(([k, n]) => `${n} ${g.history[k] ?? 0}`).join(", ") : "";
   const share = (v) => `${signed(num(v) * 100, 2)}%`, said = e.said === "call" || e.said === "put" ? `it says ${e.said}` : e.said === "no" ? "it says no" : "";
@@ -146,18 +165,22 @@ export function sphinx(id, d, c) {
       buying && note("amber", p ? "A part of its buy order is not confirmed yet." : "Zerodha has not said how the buy order ended.", "The app asks again until it knows, and sells everything that was bought when its time comes. If this stays for minutes, look at Orders in Kite."),
       u && !buying && note("amber", "Its sale is not confirmed yet.", "The app asks Zerodha again, and sells by itself what is left. Do not sell it in Kite meanwhile, or it may be sold twice."),
       p && book === "LIVE" && ownExits(),
+      a && p?.leg === "weekend" && note("quiet", `Weekend trade: held over the break, sold at ${cfg.weekend_sell || "09:20"} of the next session. It has no stop.`),   // ── SNX_WEEKEND_20261229 ──
       a && p?.leg === "evening" && note("quiet", `Evening trade: held overnight, sold at ${sold} of the next session. It has no stop.`),
       a && p?.leg === "morning" && note("quiet", `Morning breakout: out at its stop, at its target, or at ${cfg.morning_out || "15:01"}.`),
       a && p?.leg === "break" && note("quiet", `Range break: out at its stop, or at ${cfg.break_out || "15:11"}.`),
       a && !p && d.running && !bad && g.note && on.break && !full("break") && clock >= first && clock < (cfg.break_until || "13:30") && note("quiet", `Range break has to wait: ${g.note}.`)],
     details: [
       ["Gauge", X === null ? `no reading yet${g.note ? `: ${g.note}` : ""}${on.break ? ` (the first break counts from ${first})` : ""}` : `${signed(X)}${g.at ? ` at ${g.at}` : ""}: a range break needs ${signed(need)} for a call, ${signed(-need)} for a put${num(g.missed) ? `; ${count(g.missed, "minute")} without prices today` : ""}${g.note ? `; ${stale ? "no newer reading" : "not used now"}: ${g.note}` : ""}`],
-      ["Evening reading", mv ? `${INDEX3.map(([k, n]) => `${n} ${signed(mv[k])}`).join(", ")} day ranges since the open, ${signed(e.mean)} on average (needs ${big} the same way)${num(e.now) !== null && num(e.usual) !== null ? `; options priced ${share(e.now)} from the index, ${share(e.usual)} usually` : ""}${said ? `; ${said}` : ""}${e.why ? `: ${e.why}` : ""}` : `${on.evening ? `taken at ${read}` : "the evening trade is off"}${e.why ? `: ${e.why}` : ""}`],
-      ["Evening trade", `${on.evening ? "" : "off in Settings. "}At ${read}, when Sensex, NIFTY and BankNifty all moved the same way since the open, ${big} usual day ranges or more on average, and the options are not already priced for more of it than usual: a call or a put, sold at ${sold} of the next session. Only when that session still has the same weekly contract`],
-      ["Morning breakout", `${on.morning ? "" : "off in Settings. "}Until ${cfg.morning_until || "13:30"}, when a 3, 4, 5 or 6-minute Sensex candle closes outside its band (${cfg.bb_len ?? 20}, ${cfg.bb_mult ?? 2}) and beyond R1 or S1, with RSI ${cfg.rsi_len ?? 14} over ${cfg.rsi_high ?? 70} or under ${cfg.rsi_low ?? 30}, the first time in ${cfg.morning_quiet ?? 30} minutes, and that level is within ${cfg.morning_near ?? 0.45} day ranges of the last close; stop ${cfg.morning_stop_pct ?? 12}%, target ${cfg.morning_target_pct ?? 75}%, out by ${cfg.morning_out || "15:01"}`],
+      wk && ["Weekend reading", weekendWords(wk, on.weekend, read)],   // ── SNX_WEEKEND_20261229 ──
+      ["Evening reading", mv ? `${INDEX3.map(([k, n]) => `${n} ${signed(mv[k])}`).join(", ")} day ranges since the open, ${signed(e.mean)} on average (needs ${big} the same way)${num(e.now) !== null && num(e.usual) !== null ? `; options priced ${share(e.now)} from the index, ${share(e.usual)} usually` : ""}${night && e.why ? `; ${e.why}` : `${said ? `; ${said}` : ""}${e.why ? `: ${e.why}` : ""}`}` : `${on.evening || night ? `taken at ${read}` : "the evening trade is off"}${night ? ", only to check the weekend trade" : ""}${e.why ? `: ${e.why}` : ""}`],
+      has && ["Weekend trade", `${on.weekend ? "" : "off in Settings. "}At ${read}, when the next session is ${cfg.weekend_gap_days ?? 2} or more days away (a weekend or a holiday): a call when the last finished 60-minute Sensex candle closed above the average of the last ${cfg.weekend_ema ?? 50}, a put when below, sold at ${cfg.weekend_sell || "09:20"} of the next session. Not when the evening rule asks for the other side, and only when that session still has the same weekly contract`],
+      ["Evening trade", `${on.evening ? "" : "off in Settings. "}At ${read}, when Sensex, NIFTY and BankNifty all moved the same way since the open, ${big} usual day ranges or more on average, and the options are not already priced for more of it than usual: a call or a put, sold at ${sold} of the next session. Only when that session still has the same weekly contract${on.weekend ? ", and not before a weekend or a holiday: there the weekend trade takes its place" : ""}`],
+      ["Morning breakout", `${on.morning ? "" : "off in Settings. "}Until ${cfg.morning_until || "12:00"}, when a 3, 4, 5 or 6-minute Sensex candle closes outside its band (${cfg.bb_len ?? 20}, ${cfg.bb_mult ?? 2}) and beyond R1 or S1, with RSI ${cfg.rsi_len ?? 14} over ${cfg.rsi_high ?? 70} or under ${cfg.rsi_low ?? 30}, the first time in ${cfg.morning_quiet ?? 30} minutes, and that level is within ${cfg.morning_near ?? 0.45} day ranges of the last close; stop ${cfg.morning_stop_pct ?? 12}%, target ${cfg.morning_target_pct ?? 100}%, out by ${cfg.morning_out || "15:01"}`],
       ["Range break", `${on.break ? "" : "off in Settings. "}From ${first} to ${cfg.break_until || "13:30"}, when Sensex leaves the range of its first 20 minutes or of its last ${cfg.break_lookback ?? 40}, and the gauge agrees; stop ${cfg.break_stop_pct ?? 25}%, out by ${cfg.break_out || "15:11"}`],
-      ["Option", `the weekly Sensex contract${d.expiry ? ` of ${fmtDay(d.expiry, { now: c.now })}` : ""}, from ${cfg.itm_steps ?? 10} strikes in the money outward: the first that traded ${cfg.min_units ?? 200} units in the signal minute and costs at most ${cfg.evening_cap_pct ?? 0.5}% of Sensex in the evening, ${cfg.morning_cap_pct ?? 0.875}% during the day; stop and target looked at every 2 seconds`],
-      ["Limits", `one trade at a time; an option still held is sold first when the evening trade comes${most ? `; no more morning breakouts after ${count(most, "losing one", "losing ones")} of a day, and the same for range breaks` : ""}`],
+      yd && ["Yesterday", yesterdayWords(yd)],   // ── SNX_WEEKEND_20261229 ──
+      ["Option", `the weekly Sensex contract${d.expiry ? ` of ${fmtDay(d.expiry, { now: c.now })}` : ""}, from ${cfg.itm_steps ?? 10} strikes in the money outward: the first that traded ${cfg.min_units ?? 200} units in the signal minute and costs at most ${has ? `${cfg.weekend_cap_pct ?? 0.6}% of Sensex in the weekend trade, ${cfg.evening_cap_pct ?? 0.5}%` : `${cfg.evening_cap_pct ?? 0.5}% of Sensex`} in the evening, ${cfg.morning_cap_pct ?? 0.875}% during the day; stop and target looked at every 2 seconds`],
+      ["Limits", `one trade at a time; an option still held is sold first when the ${has ? "weekend or the evening" : "evening"} trade comes${most ? `; no more morning breakouts after ${count(most, "losing one", "losing ones")} of a day, and the same for range breaks` : ""}`],
       ["Sensex", `${d.spot ? `${fmtPrice(d.spot.close)} at ${fmtTime(d.spot.ts)}` : "no candle yet"}${lv && num(lv.r1) !== null ? `; R1 ${fmtPrice(lv.r1)}, S1 ${fmtPrice(lv.s1)}${num(lv.atr) === null ? "" : `, usual day range ${fmtPrice(lv.atr)}`}` : ""}`],
       u && ["Order without an answer", `${buying ? "buy" : "sale"} of ${u.qty} units of ${strikeWords(u.symbol)}, sent at ${fmtTime(u.entry_ts, { seconds: true })}${u.order ? `, number ${u.order}` : ", not in Zerodha's list yet"}`],
       ["Signals today", sigs || "none"], seen && ["Last seen", seen],
@@ -165,7 +188,7 @@ export function sphinx(id, d, c) {
       hist && ["Gauge history", `sessions it is read against: ${hist}`],
       d.next_session && ["Next session", `${fmtDay(d.next_session.date, { now: c.now })}${d.next_session.break_days > 1 ? `, a break of ${count(d.next_session.break_days, "day")}` : ""}`],
       d.heartbeat_ts && ["Last check", fmtTime(d.heartbeat_ts, { seconds: true })], bad && ["Why no trades", d.refused || "a safety check"],
-      ["Edition", "1 (28 Dec 2026): the Sensex study's version 5; on PAPER first. More: SNX_V1_Sphinx_Bible_Ed1_20261228.pdf"],
+      has && ["Edition", "1 (29 Dec 2026): four kinds of trade and the yesterday rule, from the Sensex study; on PAPER first. More: SNX_V1_Sphinx_Bible_Ed1_20261229.pdf"],
     ] });
 }
 

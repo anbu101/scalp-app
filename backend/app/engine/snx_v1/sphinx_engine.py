@@ -3,7 +3,7 @@
 # ── SNX_V1_20261228 ── (TD-390) SNX_V1 "Sphinx": the live day loop (PAPER and LIVE).
 #
 # Shape: Beacon's (its own daemon thread, REST only, one tick() a second). In the order of one tick:
-#   1. what is held: its price every 2 seconds (stop, target), the timed sales (09:16, 15:01, 15:11), the 15:22 backstop.
+#   1. what is held: its price every 2 seconds (stop, target), the timed sales (09:16, 09:20, 15:01, 15:11), the 15:22 backstop.
 #      Nothing below can keep this from running: it needs no warm-up, no chain and no gauge;
 #   2. the minute's one quote call: a second after each minute from 09:21 on, all three indexes and their option chains in
 #      one answer (price, day volume, open interest). An answer more than 15 s late is no good: the minute is missed;
@@ -16,7 +16,7 @@
 # one every 2 seconds while a morning or break option is held, one candle call a minute, and the fill of item 3.
 # Fail-closed rules (each alerts): fewer than 15 Sensex sessions of warm-up, empty settings, no Sensex contracts -> no buys
 # (an open position is still managed); a decision more than 60 s after its minute closed buys nothing; a Sensex minute that
-# does not come holds the decisions until it does; no gauge -> no range break, the two other trades go on.
+# does not come holds the decisions until it does; no gauge -> no range break, the other trades go on.
 from __future__ import annotations
 
 import threading
@@ -32,10 +32,10 @@ from app.engine.snx_v1 import sphinx_core as core
 from app.engine.snx_v1 import sphinx_lines as SL
 from app.engine.snx_v1.sphinx_core import INDEXES, NB, OPEN_MIN, SIDES, hm, mm
 from app.engine.snx_v1.sphinx_feed import EXCH, KEY, SAY, TOKEN, SphinxFeed, day_start, epoch_of, in_words, minute_of_day, naive_ist
-from app.engine.snx_v1.sphinx_live import SAY_LEG, SAY_SIDE, Chain, LiveDay, due
+from app.engine.snx_v1.sphinx_live import SAY_LEG, SAY_SIDE, Chain, LiveDay, carried_out, due
 from app.engine.snx_v1.sphinx_manager import EXIT_WORDS, SphinxManager
 
-SETTINGS = ("lots", "lot_size", "evening_on", "morning_on", "break_on")      # everything else is sphinx_core.FLAT_DEFAULTS
+SETTINGS = ("lots", "lot_size", "weekend_on", "evening_on", "morning_on", "break_on")      # everything else is sphinx_core.FLAT_DEFAULTS
 SETTLE_S = 3                       # let the minute's candle publish before reading it
 FIRST_M = 2                        # no rule can signal before 09:17 has closed: no candle is asked for before 09:18
 ASK_FROM_M = 5                     # the first quote call is at 09:21 (for 09:20)
@@ -49,7 +49,7 @@ MIN_PRIOR, KEEP_PRIOR = 15, 45     # sessions before today: fewer than 15 = no b
 WITHOUT_TRIES = 5                  # so many tries a minute apart, then the day goes on without NIFTY's or BankNifty's warm-up
 PICK_FETCHES, PICK_PAUSE_S = 10, 0.35     # option candles asked for at most when the signal minute had no answer (three a second)
 CEIL_SLACK = 1.10                  # a strike whose price now is over 1.1 x the limit is not asked for
-BACKSTOP_MIN = 15 * 60 + 22        # anything but the evening option: sold from 15:22
+BACKSTOP_MIN = 15 * 60 + 22        # anything but a weekend or evening option: sold from 15:22
 FILL_AFTER_S, FILL_EVERY_S, FILL_TRIES, FILL_ROWS_S = 6, 1.0, 3, 900
 REFILL_MISSED = 3                  # so many missed minutes: read the candles again (at most every 15 minutes)
 HISTORY_DAYS, HISTORY_FROM = 60, 8 * 60
@@ -156,6 +156,13 @@ class SphinxEngine:
             return bool(is_trading_day(d))
         except Exception:
             return True
+
+    def _ahead(self) -> tuple:
+        """── SNX_WEEKEND_20261229 ── (calendar days to the next session, (may an option be held to it, else why not)). A session on a
+        Saturday or Sunday (a Budget day) is not known to the calendar: the sale is then on the session after it."""
+        self.next_day = self._next_session(self.day)
+        ok = self.next_day is not None and self.expiry >= self.next_day
+        return (self.next_day - self.day).days if self.next_day else None, (ok, "" if ok else "the contract ends before the next session")
 
     def _next_session(self, d: date) -> Optional[date]:
         return next((x for x in (d + timedelta(days=k) for k in range(1, 12)) if self._is_trading_day(x)), None)
@@ -274,15 +281,15 @@ class SphinxEngine:
             return
         m, at = self._m(now_i), minute_of_day(now_i)
         why = getattr(pos, "leaving", None) or due(pos.leg, pos.carried, m, self.rules)
-        if pos.carried and m < self.rules["evening"]["out"] and why not in ("KILL", "MANUAL"):
+        if pos.carried and m < carried_out(pos.leg, self.rules) and why not in ("KILL", "MANUAL"):
             why = None                                               # ── SNX_LIVE_SAFE_20261228 ── (one that could not be sold yesterday: at 09:16 too)
-        if why is None and at >= BACKSTOP_MIN and pos.leg != "evening":
+        if why is None and at >= BACKSTOP_MIN and pos.leg not in core.NIGHTS:
             why = "EOD"
             self.gm.alert_once(f"backstop{pos.symbol}", "EOD_BACKSTOP", f"{pos.symbol} still open at {at // 60:02d}:{at % 60:02d} — "
                                f"sold now; its own sale at {hm(self.rules[pos.leg]['out'])} did not run", "critical")
         if why:
             pos.leaving = why                                        # once it has to go it goes, whatever the price does meanwhile
-        every = EVENING_POLL_S if pos.leg == "evening" and why is None else EXIT_POLL_S
+        every = EVENING_POLL_S if pos.leg in core.NIGHTS and why is None else EXIT_POLL_S
         if now_i - self._poll_at < every or (why is None and pos.carried) or m < 0:
             return
         self._poll_at = now_i
@@ -416,9 +423,9 @@ class SphinxEngine:
     def _arm(self, now_i: int, listed: dict, gone: List[str]) -> None:
         self.sessions = sorted(self._prior["S"])
         prior = {ix: [d[k] for k in sorted(d)][-KEEP_PRIOR:] for ix, d in self._prior.items()}
-        self.expiry, self.next_day = listed["S"][0], self._next_session(self.day)
-        ok = self.next_day is not None and self.expiry >= self.next_day
-        self.live = LiveDay(self.cfg, prior, evening_day=(ok, "" if ok else "the contract ends before the next session"))
+        self.expiry = listed["S"][0]
+        gap, held = self._ahead()
+        self.live = LiveDay(self.cfg, prior, evening_day=held, gap_days=gap)      # ── SNX_WEEKEND_20261229 ──
         self.chains = {ix: Chain(ix, *listed[ix]) for ix in INDEXES if ix in listed and self.live.ur.get(ix)}
         self._gone_contract()
         self._restore()
@@ -430,20 +437,22 @@ class SphinxEngine:
         lot = {v["lot"] for v in listed["S"][1].values()}
         write_audit_log(
             f"[SNX][BOOT] armed: mode={self._mode} lots={self.cfg['lots']} lot={self.cfg['lot_size'] or sorted(lot)} "
-            f"evening={self.cfg['evening_on']} morning={self.cfg['morning_on']} break={self.cfg['break_on']}; warm-up "
+            f"weekend={self.cfg['weekend_on']} evening={self.cfg['evening_on']} morning={self.cfg['morning_on']} break={self.cfg['break_on']}; warm-up "
             f"{len(prior['S'])} sessions to {self.sessions[-1]}{', without ' + in_words(gone) if gone else ''}; "
             + "; ".join(f"{SAY[ix]} {c.expiry} ({len(c.listed)} contracts)" for ix, c in self.chains.items())
-            + f"; next session {self.next_day}, {self.left} left to the expiry; gauge history "
+            + f"; next session {self.next_day}{' (a break: weekend trade)' if self.live.night else ''}, {self.left} left to the expiry; gauge history "
             + ", ".join(f"{SAY[ix]} {len(self.past[ix])}" for ix in INDEXES)
             + (f"; first minute decided {hm(self.next_m)}" if 0 <= self.next_m < NB else "") + (", 1 open" if self.gm.pos else ""))
         lv, ur = self.live.lv, self.live.ur
         write_audit_log(f"[SNX][BOOT] Sensex yesterday {lv['c']:,.2f}, R1 {lv['r1']:,.2f}, S1 {lv['s1']:,.2f}; usual day range "
-                        + ", ".join(f"{SAY[ix]} {ur[ix]:,.1f}" for ix in INDEXES if ur.get(ix)))
+                        + ", ".join(f"{SAY[ix]} {ur[ix]:,.1f}" for ix in INDEXES if ur.get(ix))
+                        + ("" if self.live.moved is None else f"; it closed {self.live.moved:+.2f} usual day ranges from the close before")
+                        + ("" if self.live.no_side is None else f": no morning or break {SAY_SIDE[self.live.no_side]} today"))
 
     def _adopt_open(self) -> bool:
-        """First thing of a day: an open row of today, or the evening option of an earlier session, is taken up (its sale works
-        from now on, whatever else fails). A real position of an earlier session is always taken up and sold; a paper one
-        that is no evening trade is STALE. -> could the rows be read?"""
+        """First thing of a day: an open row of today, or the weekend or evening option of an earlier session, is taken up (its sale
+        works from now on, whatever else fails). A real position of an earlier session is always taken up and sold; a paper one
+        that is no weekend or evening trade is STALE. -> could the rows be read?"""
         p = self.gm.pos
         if p is not None and day_start(int(p.sig_ts or 0)) != self.ds:
             p.carried = True                                         # held since an earlier session in this same run
@@ -455,7 +464,7 @@ class SphinxEngine:
                 live = str(r.get("trade_mode") or "").upper() == "LIVE"
                 if self.gm.pos is not None:
                     self.gm.mark_stale(r, "a second open row (one trade at a time)")
-                elif same or live or r.get("trade_class") == "evening":
+                elif same or live or r.get("trade_class") in core.NIGHTS:
                     self.gm.resume_row(r, carried=not same)
                 else:
                     self.gm.mark_stale(r, "a day trade, the app was closed through its sale")
@@ -672,11 +681,11 @@ class SphinxEngine:
         elif new and gauge and "S" not in self._silent:              # (while Sensex has none it waits already)
             self._silent.update(new)
             self.gm._alert("SNX_GAUGE_OFF", f"Range break waits: no option prices of {in_words(new)} since {hm(min(new.values()))}. "
-                           "The morning and the evening trade go on. It comes back by itself when the prices do.", "warning")
+                           "The other trades go on. It comes back by itself when the prices do.", "warning")
 
     def _no_prices(self, what: str, gauge: bool) -> None:
         """No chain of Sensex. A signal of the two other trades still asks for its few options one by one."""
-        self.gm.alert_once(f"none{what}", "SNX_NO_PRICES", what + (": the range break waits for them" if gauge else "") + ". The morning and the evening trade are still tried, option by option.", "error")
+        self.gm.alert_once(f"none{what}", "SNX_NO_PRICES", what + (": the range break waits for them" if gauge else "") + ". The other trades are still tried, option by option.", "error")
 
     def _take(self, ix: str, m: int, asked: list, q: dict) -> str:
         """One chain out of the answer. -> what came, in words ("" = nothing usable)."""
@@ -801,6 +810,11 @@ class SphinxEngine:
         evening = m == mm(self.cfg["evening_read"])
         if evening and not all([self._have(ix, m, now_i) for ix in ("N", "B")]) and late < EVENING_WAIT_S:
             return False
+        if evening and self.next_day is not None and (self._next_session(self.day) or self.next_day) > self.next_day:
+            # ── SNX_WEEKEND_20261229 ── a holiday was entered since the morning (an earlier date is a holiday file that cannot be read: not believed)
+            self.live.ahead(*self._ahead())
+            self.left = self._left(self.day, self.expiry)
+            write_audit_log(f"[SNX] the next session is {self.next_day} now{' (a break: weekend trade)' if self.live.night else ''}, {self.left} left to the expiry")
         reading = self._mode != "OFF" and any(c.K for c in self.chains.values())
         if reading and m >= ASK_FROM_M and self.asked < m and late <= ASK_UNTIL_S:
             return False                                             # its answer may still come
@@ -819,7 +833,7 @@ class SphinxEngine:
                     p.leaving = a["why"]
                     last, px = self._sale(p.symbol)
                     if px is None or self._sell(a["why"], px, last) is None:
-                        self.live._see(m, "Evening trade: not bought, the open trade could not be sold in time")
+                        self.live._see(m, f"{'Weekend' if self.live.night and self.live.legs['weekend']['on'] else 'Evening'} trade: not bought, the open trade could not be sold in time")
                         break
                 continue
             if self.gm.pos is not None:
@@ -880,7 +894,7 @@ class SphinxEngine:
             return
         why = self.gauge_note()
         if why and not self._filling and not self._hist_busy and "being read" not in why:
-            self.gm.alert_once("gauge", "SNX_GAUGE_OFF", f"Range break is off today: {why}. The morning and the evening trade go on. "
+            self.gm.alert_once("gauge", "SNX_GAUGE_OFF", f"Range break is off today: {why}. The other trades go on. "
                                "It comes back by itself when that changes.", "warning")
 
     # ── a buy ──
@@ -1003,7 +1017,7 @@ class SphinxEngine:
         if self.refused and p is None:
             return "REFUSED"
         if p is not None:
-            return "HOLDING_OVERNIGHT" if p.leg == "evening" else "IN_POSITION"
+            return "HOLDING_OVERNIGHT" if p.leg in core.NIGHTS else "IN_POSITION"
         if not self.ready:
             return "BOOTING" if self._adopted or not self.boot_tries else "NO_BOOK"      # ── SNX_LIVE_SAFE_20261228 ── (its own trades cannot be read)
         return "DONE" if self.next_m > mm(self.cfg["evening_read"]) else "WAITING"

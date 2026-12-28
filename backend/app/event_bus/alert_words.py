@@ -115,7 +115,7 @@ _k("stop_chasing", "warning", "{N}: stop is being filled", "The stop of {sym} wa
 # ── ── BB3_PAPER_20261226 ── ── Beacon: a sale that was due while the app was closed; a mode it does not have yet
 _k("late_exit", "warning", "{N}: late sale after the restart", "The exit of {sym} came while the app was not running. The app sells it now.")
 _k("paper_only", "warning", "{N}: Paper only for now", "It does not trade live yet, so it opens nothing. Set its mode to Paper in Settings.", SET)
-# ── SNX_V1_20261228 ── Sphinx: one of its three trades has no prices to read; live: a part of the buy, a buy that nobody confirmed but that stands in the account
+# ── SNX_V1_20261228 ── Sphinx: one of its trades has no prices to read; live: a part of the buy, a buy that nobody confirmed but that stands in the account
 _k("one_off", "warning", "{N}: one of its trades is off today", "The option prices it needs are not complete. The other trades go on, and it comes back by itself.",
    std=("{N}: some prices are missing", "One part of the strategy waits for prices. The rest goes on."))
 _k("part_bought", "warning", "{N}: only part of the order filled", "The rest was cancelled. The app goes on with the part of {sym} that it has.")

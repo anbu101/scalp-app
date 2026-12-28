@@ -24,6 +24,8 @@ EARLY, EARLY_PRINT = date(2024, 7, 26), date(2024, 8, 9)       # NIFTY index a m
 REC_FROM = date(2024, 8, 5)                         # the recorder's first day here
 REC_ONLY_EXPIRY = "2024-08-22"                      # the NIFTY week backtest.db does not have at all
 REC_ONLY_INDEX = date(2024, 8, 21)                  # from here on the NIFTY index is only in the recorder
+SENSEX_WEEKDAY = 4                                  # its weekly contract ends on a Friday (the tests of the weekend trade set 1, a Tuesday)
+SHIFT = 0                                           # which sessions run one way (the tests of the weekend trade move them)
 BAD_MONTHLY = "2024-07-31"                          # stands for the BankNifty contracts that are not the monthly ones
 PLAIN = """CREATE TABLE backtest_candles_1m (instrument_token INTEGER NOT NULL, ts INTEGER NOT NULL, underlying TEXT NOT NULL,
   tradingsymbol TEXT NOT NULL, instrument_type TEXT NOT NULL, strike REAL NOT NULL, expiry TEXT NOT NULL, open REAL NOT NULL, high REAL NOT NULL,
@@ -47,10 +49,10 @@ def sessions():
 
 
 def expiry(ix, d):
-    """Sensex Fridays, NIFTY Thursdays, BankNifty the last Wednesday of the month."""
+    """Sensex Fridays (SENSEX_WEEKDAY), NIFTY Thursdays, BankNifty the last Wednesday of the month."""
     if ix == "B":
         return "2024-07-31" if d <= date(2024, 7, 31) else "2024-08-28"
-    wd = 4 if ix == "S" else 3
+    wd = SENSEX_WEEKDAY if ix == "S" else 3
     return (d + timedelta(days=(wd - d.weekday()) % 7)).isoformat()
 
 
@@ -108,7 +110,7 @@ def market(folder, seed=3, recorder_plain=True):
     for n, d in enumerate(sessions()):
         T = 100 if d == SHORT else 375
         # one common mover of the day and a little of its own for each index; some days run one way
-        drift = {2: 1.0, 4: -1.0, 7: 2.4, 9: -2.2}.get(n % 11, 0.0) * 5e-5
+        drift = {2: 1.0, 4: -1.0, 7: 2.4, 9: -2.2}.get((n + SHIFT) % 11, 0.0) * 5e-5
         common = g.normal(drift, 1.7e-4, (T, 4)) * 0.5
         gap = g.normal(0, 1.2e-3)
         t = t915(d) + 60 * np.arange(T)

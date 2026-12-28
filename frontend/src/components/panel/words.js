@@ -66,7 +66,7 @@ const ENDED = [
   [/TRAIL/, "trailing stop"],
   [/^(FLIP|SIGNAL_EXIT|XOVER|EMA_EXIT|ST_FLIP\w*)$/, "signal changed"],
   [/^NEXT_OPEN$/, "closed at the open"],
-  [/^NEXT_MORNING$/, "sold the next morning"], [/^MAKE_ROOM$/, "sold for the evening trade"],   // ── SNX_V1_20261228 ──
+  [/^NEXT_MORNING$/, "sold the next morning"], [/^MAKE_ROOM$/, "sold for the weekend or evening trade"],   // ── SNX_V1_20261228 ── ── SNX_WEEKEND_20261229 ──
   [/^EXPIR/, "expiry"],
   [/^EOD/, "end of day"],
   [/^(MTM_CUT|\w*TIME)$/, "time limit"],

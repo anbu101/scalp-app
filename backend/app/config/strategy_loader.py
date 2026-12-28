@@ -809,7 +809,7 @@ DEFAULT_STRATEGY_CONFIGS = {
     "SNX_V1": {
         "trade_execution_mode": "PAPER",
         "lots": 10, "lot_size": 0,        # 0 = the contract's own lot (20; 25 from the 7 Jan 2027 expiry)
-        "evening_on": True, "morning_on": True, "break_on": True,
+        "weekend_on": True, "evening_on": True, "morning_on": True, "break_on": True,      # ── SNX_WEEKEND_20261229 ── weekend_on
     },
     # ── SNX_V1_20261228 ── END
     # ── VET_V1 BEGIN ──

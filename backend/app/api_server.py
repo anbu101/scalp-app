@@ -1070,7 +1070,7 @@ async def _run_heavy_startup():
             write_audit_log(f"[SYSTEM] BB_V3 EOD backstop NOT scheduled: {_bb3_job_err!r}")
         # ── BB3_PAPER_20261226 ── END
         # ── SNX_V1_20261228 ── BEGIN — 15:23 backstop under Sphinx's own sales (morning 15:01, break 15:11; the engine's own backstop
-        # from 15:22). It keeps the evening trade. Lazy import: a SNX_V1 import error never blocks the scheduler.
+        # from 15:22). It keeps the weekend and the evening trade. Lazy import: a SNX_V1 import error never blocks the scheduler.
         try:
             from app.jobs.snx_live_eod import snx_live_eod_job
             scheduler.add_job(

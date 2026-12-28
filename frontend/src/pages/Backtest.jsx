@@ -3165,7 +3165,7 @@ export default function Backtest() {
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12, marginBottom: 16 }}>
         <p style={{ margin: "4px 0 0", flex: "1 1 320px", fontSize: 12, color: colors.text.muted }}>
             { isSNX   /* ── SNX_V1_20261228 ── */
-            ? `SNX_V1 · SENSEX · WEEKLY OPTIONS BOUGHT · One trade at a time: ${[snx.evening_on && `the evening trade, sold ${snx.evening_sell} the next morning`, snx.morning_on && `the morning breakout, out by ${snx.morning_out}`, snx.break_on && `the range break, out by ${snx.break_out}`].filter(Boolean).join("; ") || "all three trades are off"}.`
+            ? `SNX_V1 · SENSEX · WEEKLY OPTIONS BOUGHT · One trade at a time: ${[snx.weekend_on && `the weekend trade, sold ${snx.weekend_sell} in the next session` /* ── SNX_WEEKEND_20261229 ── */, snx.evening_on && `the evening trade, sold ${snx.evening_sell} the next morning`, snx.morning_on && `the morning breakout, out by ${snx.morning_out}`, snx.break_on && `the range break, out by ${snx.break_out}`].filter(Boolean).join("; ") || "all four trades are off"}.`
             : isBB3   /* ── BB3_BACKTEST_20261226 ── */
             ? `BB_V3 · BANKNIFTY · MONTHLY OPTIONS BOUGHT ON BANKNIFTY INDEX SIGNALS · One trade at a time, calls and puts close by ${bb3.eod_square_off}${bb3.weekend_on ? ", the weekend call the next morning" : ""}.`
             : isFIB   /* ── FIB_V1_20261224 ── */
@@ -3483,7 +3483,7 @@ export default function Backtest() {
           { id: "STFC_V1", label: "STFC V1", sub: "SuperTrend flip-confirm" },   // ── STFC_OPT_20260913 ──
           { id: "FIB_V1", label: "FIB V1", sub: "Fibonacci breakout" },   // ── FIB_V1_20261224 ── backtest only
           { id: "BB_V3", label: "BB V3", sub: "BankNifty Bollinger + RSI" },   // ── BB3_BACKTEST_20261226 ──
-          { id: "SNX_V1", label: "SNX V1", sub: "Sensex evening, morning, break" },   // ── SNX_V1_20261228 ──
+          { id: "SNX_V1", label: "SNX V1", sub: "Sensex weekend, evening, morning, break" },   // ── SNX_V1_20261228 ──
           { id: "EMC_V1", label: "EMC V1", sub: "EMA 7/20 spot→option" },   // ── EMC_FORM_EDE_20261215 ──   // ── EMC_V1_20261011 ──
         ].map((o) => {
           const active = strategyId === o.id;

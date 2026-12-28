@@ -1,5 +1,5 @@
 """
-test_ui_snx.py — SNX_V1_20261228 (TD-390): SNX_V1 "Sphinx" on the Backtest page. Real browser, BUILT frontend, the REAL
+test_ui_snx.py — SNX_V1_20261228 (TD-390), SNX_WEEKEND_20261229 (TD-406): SNX_V1 "Sphinx" on the Backtest page. Real browser, BUILT frontend, the REAL
 /api/backtest routes and runner on a made-up market of Sensex, NIFTY and BankNifty (backend/app/backtest/snx/fixture_snx.py).
 Like test_ui_bb3.py it may run while Scalp is open: the page is served on a port of its own, and the browser is told to
 send :47321 there and every other host nowhere.
@@ -71,13 +71,15 @@ def field(pg, section, label):
                             f"//span[normalize-space(text())='{label}']/following::*[self::input or self::select][1]")
 
 
-def open_page(b, w, h, theme, level="admin"):
+def open_page(b, w, h, theme, level="admin", stored=None):
     ctx = b.new_context(viewport={"width": w, "height": h}, timezone_id="Asia/Kolkata")
     pg = ctx.new_page()
     pg.set_default_timeout(8000)
     pg.errors = []
     pg.on("pageerror", lambda e: pg.errors.append(str(e)))
     pg.add_init_script(f"localStorage.setItem('scalp.theme', '{theme}');")
+    if stored:                                                         # ── SNX_WEEKEND_20261229 ── what this browser kept from before
+        pg.add_init_script(f"localStorage.setItem({json.dumps(stored[0])}, {json.dumps(json.dumps(stored[1]))});")
     pg.route("**/system/license", lambda r: r.fulfill(json=dict(U.LICENSE, status="VALID", valid=True, ui_level=level)))
     pg.route("**/api/app/settings", lambda r: r.fulfill(json={"theme": theme, "settings": {"pages": {"backtest": True}}, "pages": {"backtest": True}}))
     pg.goto("http://preview.test:47321/#/backtest")
@@ -109,7 +111,7 @@ def table(pg, sel):
 
 
 num = lambda s: float(s.replace("₹", "").replace(",", "").replace("−", "-").replace("+", "").replace("%", ""))   # noqa: E731
-LEG = {"Evening trade": "Evening trades", "Morning breakout": "Morning breakouts", "Range break": "Range breaks"}
+LEG = {"Weekend trade": "Weekend trades", "Evening trade": "Evening trades", "Morning breakout": "Morning breakouts", "Range break": "Range breaks"}
 
 
 def main():
@@ -123,18 +125,29 @@ def main():
         s0 = said(pg)
         chip = lambda: form(pg).get_by_role("button", name=re.compile("study's rules"))   # noqa: E731
         check("TC-SPHUI-0060", chip().inner_text() == "The study's rules" and "at 15:14 Sensex, NIFTY and BankNifty have all moved the same way" in s0 and "sold at 09:16 of the next session" in s0
-              and "stop 12%, target 75%, out by 15:01" in s0 and "stop 25%, out by 15:11" in s0 and "One trade at a time" in s0,
-              "the page opens on the study's rules and says the three trades in words", s0)
+              and s0.startswith("Weekend trade: when the next session is 2 or more days away") and "sold at 09:20 of the next session" in s0 and "Evening trade, on all other days" in s0 and "until 12:00 a 3" in s0
+              and "Yesterday rule for the morning breakout and the range break: after a close more than 1.2" in s0 and "stop 12%, target 100%, out by 15:01" in s0 and "stop 25%, out by 15:11" in s0 and "One trade at a time" in s0,
+              "the page opens on the study's rules and says the four trades and the yesterday rule in words", s0)
         shot(pg, "snx-form")
         field(pg, "Morning breakout", "Stop % under the buy").fill("15")
         one, label = said(pg), chip().inner_text()
         chip().click()
-        check("TC-SPHUI-0061", "stop 15%, target 75%" in one and label == "Back to the study's rules" and "stop 12%, target 75%" in said(pg) and chip().inner_text() == "The study's rules",
+        check("TC-SPHUI-0061", "stop 15%, target 100%" in one and label == "Back to the study's rules" and "stop 12%, target 100%" in said(pg) and chip().inner_text() == "The study's rules",
               "a change shows in the words and on the button; the button brings the study's rules back", (one, label))
         before = form(pg).locator("input, select").count()
         field(pg, "Evening trade", "Evening trade").select_option(label="Off")
         fewer = form(pg).locator("input, select").count()
-        check("TC-SPHUI-0062", fewer == before - 5 and said(pg).startswith("Evening trade off."), "one trade off hides its fields and the words say so", (before, fewer, said(pg)))
+        check("TC-SPHUI-0062", fewer == before - 4 and "Evening trade off." in said(pg) and field(pg, "Evening trade", "Read at").count() == 1,
+              "one trade off hides its fields and the words say so; 'Read at' stays, the weekend trade reads at the same minute", (before, fewer, said(pg)))
+        # ── SNX_WEEKEND_20261229 ──
+        field(pg, "Weekend trade", "Weekend trade").select_option(label="Off")
+        none = form(pg).locator("input, select").count()
+        check("TC-SPHUI-0095", none == before - 9 and said(pg).startswith("Weekend trade off. Evening trade off.") and field(pg, "Evening trade", "Read at").count() == 0,
+              "with the weekend trade off too its four fields go, and 'Read at' with them", (before, none, said(pg)))
+        field(pg, "Weekend trade", "Weekend trade").select_option(label="On")
+        field(pg, "Option, size and limits", "Yesterday rule (x day range)").fill("0")
+        check("TC-SPHUI-0095", "Yesterday" not in said(pg), "0 switches the yesterday rule off, also in the words", said(pg))
+        field(pg, "Option, size and limits", "Yesterday rule (x day range)").fill("1.2")
         field(pg, "Evening trade", "Evening trade").select_option(label="On")
         check("TC-SPHUI-0062", form(pg).locator("input, select").count() == before, "and on shows them again")
         check("TC-SPHUI-0062", pg.get_by_text("Lot compounding", exact=False).count() == 0 or not pg.get_by_text("Lot compounding", exact=False).first.is_visible(),
@@ -149,7 +162,7 @@ def main():
                 q = legs.setdefault(k, [0, 0.0])
                 q[0], q[1] = q[0] + 1, q[1] + t["net_pnl"]
         rows = {r[0]: r for r in table(pg, "[data-snx-by-leg]") if len(r) == 6 and r[0].lower() != "kind of trade"}
-        check("TC-SPHUI-0063", status["error"] is None and cfg["break_gauge"] == 1.25 and cfg["evening_read"] == "15:14" and cfg["slippage_pct"] == 0.0025 and len(tr) >= 5
+        check("TC-SPHUI-0063", status["error"] is None and cfg["break_gauge"] == 1.25 and cfg["evening_read"] == "15:14" and cfg["weekend_on"] is True and cfg["yesterday_max"] == 1.2 and cfg["morning_until"] == "12:00" and cfg["slippage_pct"] == 0.0025 and len(tr) >= 5
               and str(run.get("underlying") or "SENSEX") == "SENSEX" and all(t["qty"] == 200 for t in tr),
               "Run backtest runs the form's settings on Sensex, 200 units a trade, and stores the run", (status["error"], run.get("underlying"), len(tr), {t["qty"] for t in tr}))
         check("TC-SPHUI-0063", sorted(rows) == sorted(legs) and all(int(r[1]) == legs[k][0] and abs(num(r[3]) - legs[k][1]) <= 1 for k, r in rows.items()),
@@ -179,14 +192,28 @@ def main():
             pg.get_by_role("button", name=re.compile("^SNX V1")).click()
         field(pg, "Range break", "Gauge at least").fill("1.5")
         run_now(pg)
+        # ── SNX_WEEKEND_20261229 ── a run stored before the weekend trade: the first run again, without the new settings
+        runs = api("/api/backtest/runs")
+        c0 = runs["runs"][-1]["config"]
+        new = ("weekend_on", "weekend_cap_pct", "weekend_sell", "weekend_ema", "weekend_gap_days", "yesterday_max")
+        c1 = {k: v for k, v in (json.loads(c0) if isinstance(c0, str) else c0).items() if k not in new}
+        runs["runs"].append(dict(runs["runs"][-1], run_id="before-the-weekend-trade", config=json.dumps(c1) if isinstance(c0, str) else c1))
+        pg.route(re.compile(r"/api/backtest/runs(\?.*)?$"), lambda r: r.fulfill(json=runs))
         pg.get_by_role("button", name="Compare Runs", exact=True).click()
         pg.wait_for_timeout(700)
         pg.get_by_role("button", name="Show the main settings", exact=True).first.click()
         pg.wait_for_timeout(300)
         text = pg.locator("body").inner_text()
         check("TC-SPHUI-0066", "Edition 1 (study defaults)" in text and "bGauge 1.5" in text and "SNX" in text, "Compare Runs names the study's rules, and the other run by what differs", text[:900])
+        check("TC-SPHUI-0096", "wkd off" in text and "yday off" in text and "undefined" not in text, "a run stored before the weekend trade says that it ran without it and without the yesterday rule", text[:1200])
         shot(pg, "snx-compare")
         check("TC-SPHUI-0066", pg.errors == [], "no script errors there", pg.errors)
+        pg.context.close()
+
+        print("A form kept from before the weekend trade")                 # ── SNX_WEEKEND_20261229 ──
+        pg = open_page(b, 1440, 900, "dark", stored=("scalp_backtest_snx_v1", {"morning_until": "13:30", "morning_target_pct": 75, "evening_on": False}))
+        check("TC-SPHUI-0097", form(pg).get_by_role("button", name="The study's rules", exact=True).count() == 1 and "target 100%" in said(pg) and said(pg).startswith("Weekend trade: "),
+              "is left alone: the page opens on the rules of today", said(pg))
         pg.context.close()
 
         print("Widths, themes and the standard licence")
@@ -198,7 +225,7 @@ def main():
             pg.context.close()
         pg = open_page(b, 1440, 900, "dark", level="user")
         pg.wait_for_timeout(1500)
-        check("TC-SPHUI-0068", pg.get_by_role("button", name=re.compile("^SNX V1")).count() == 0 and "Evening trade" not in pg.locator("body").inner_text(),
+        check("TC-SPHUI-0068", pg.get_by_role("button", name=re.compile("^SNX V1")).count() == 0 and not re.search("(Evening|Weekend) trade", pg.locator("body").inner_text()),
               "a standard licence gets no Backtest page, so no Sphinx form or rule")
         shot(pg, "snx-standard")
         pg.context.close()

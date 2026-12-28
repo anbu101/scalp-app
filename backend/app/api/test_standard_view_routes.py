@@ -173,11 +173,12 @@ BB3_RT.get_bb3_manager, BB3_RT.get_bb3_engine = (lambda: _bb3), (lambda: _bb3_en
 import app.api.snx_state_routes as SNXS                                                # noqa: E402
 import app.engine.snx_v1.sphinx_runtime as SNX_RT                                      # noqa: E402
 _snx = NS(mode=lambda: "PAPER", day_stats={"entries": 2, "exits": {"SL": 1}, "refused": None},
-          cfg=lambda: {"trade_execution_mode": "PAPER", "lots": 10, "lot_size": 0, "evening_on": True, "morning_on": True, "break_on": False},
+          cfg=lambda: {"trade_execution_mode": "PAPER", "lots": 10, "lot_size": 0, "weekend_on": True, "evening_on": True, "morning_on": True, "break_on": False},
           pos=NS(symbol=PE, side="PE", mode="PAPER", entry_px=175.0, qty=650, lots=10, sl=154.0, tp=306.25, entry_ts=NOW - 900, mark=181.5,
                  row_id="r4", leg="morning", carried=False), close_by_hand=lambda: 1, late=None,   # ── SNX_LIVE_SAFE_20261228 ── and a real sale nobody has confirmed
           unsettled=lambda: {"action": "SELL", "symbol": PE, "qty": 650, "entry_ts": NOW - 40, "order": "445566"})
-_snx_live = NS(losing={"evening": 0, "morning": 1, "break": 0}, seen=[(98, "morning put 10:53: no option at the price")],
+_snx_live = NS(weekend={"night": True, "days": 3, "trend": "put", "said": "put", "why": None}, moved=-1.31, no_side=0,      # ── SNX_WEEKEND_20261229 ──
+               losing={"weekend": 0, "evening": 0, "morning": 1, "break": 0}, seen=[(98, "morning put 10:53: no option at the price")],
                signals=[{"leg": "morning", "side": 1, "m": 98, "done": True}], lv={"r1": 85500.0, "s1": 84700.0}, ur={"S": 812.5},
                evening={"moves": {"S": -0.4, "N": -0.31, "B": -0.35}, "mean": -0.353, "now": 0.0112, "usual": 0.0127, "said": "put", "why": None})
 _snx_eng = NS(last_poll_ts=NOW - 2, phase=lambda: "IN_POSITION", ready=True, refused=None, spot={"close": 85123.0, "ts": NOW - 60},
@@ -337,6 +338,7 @@ ROUTES = [
       "trades.0.symbol": ANY, "trades.0.net_pnl": ANY}),
     ("TC-UIRUL-0047", "Sphinx", "snx_state_routes.py", "/state", SNXS.snx_state,   # ── SNX_V1_20261228 ──
      "bb_len bb_mult rsi_high rsi_low morning_stop_pct morning_target_pct morning_until morning_out break_stop_pct break_gauge break_out evening_read "
+     "weekend_cap_pct weekend_sell weekend_ema weekend_gap_days weekend_on yesterday_max weekend yesterday "      # ── SNX_WEEKEND_20261229 ──
      "evening_sell evening_on morning_on break_on sl tp leg row_id signals seen picks levels diag losing refused next_session spot entries exits "
      "gauge evening switches sl_price tp_price order",
      {"running": True, "mode": "PAPER", "phase": "IN_POSITION", "position.symbol": PE, "position.side": "PE", "position.entry": 175.0,

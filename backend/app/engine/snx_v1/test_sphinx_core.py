@@ -123,9 +123,9 @@ check("TC-SPH-0005", "a day that is still running has the same marks up to now a
       live == tuple({m for m in s if m <= now} for s in fast[-1]), (live, fast[-1]))
 
 lv5 = {"h": 0, "l": 0, "c": 100.0, "r1": 104.0, "s1": 95.0}
-sg = C.morning_signals({20, 23, 50, 81, 255, 256}, {10, 41, 300}, lv5, 10.0, CFG)
-check("TC-SPH-0006", "a signal is the first close outside the band after 30 quiet minutes, up to 13:30; no call when R1 is more than 0.45 usual ranges over yesterday's close, no put when S1 is as far under it",
-      sg == [(20, 0), (81, 0), (255, 0)] and C.morning_signals({20}, {10, 41, 300}, dict(lv5, s1=95.5), 10.0, CFG) == [(20, 0), (10, 1), (41, 1)]
+sg = C.morning_signals({20, 23, 50, 81, 165, 199}, {10, 41, 166}, lv5, 10.0, CFG)
+check("TC-SPH-0006", "a signal is the first close outside the band after 30 quiet minutes, up to 12:00; no call when R1 is more than 0.45 usual ranges over yesterday's close, no put when S1 is as far under it",
+      sg == [(20, 0), (81, 0), (165, 0)] and C.morning_signals({20}, {10, 41, 166}, dict(lv5, s1=95.5), 10.0, CFG) == [(20, 0), (10, 1), (41, 1)]
       and C.morning_signals({20}, {10}, dict(lv5, r1=104.51, s1=95.0), 10.0, CFG) == [] and C.morning_signals({20}, set(), lv5, None, CFG) == [], sg)
 
 
@@ -324,9 +324,10 @@ check("TC-SPH-0018", "a strike without a candle is worth its distance to the imp
       and near(C.worked_price(ks, P_, ixs, 50, 80900.0, 0), 200.0) and C.worked_price(ks, P_, ixs, 57, 80900.0, 0) == 0.05)
 R = C.leg_rules(CFG)
 off = C.leg_rules({**CFG, "break_on": False, "morning_target_pct": 0})
-check("TC-SPH-0019", "the fixed rules: evening 0.5 % limit, no stop, sold 09:16; morning 0.875 %, stop 12 %, target 75 %, out 15:01; break 0.875 %, stop 25 %, no target, out 15:11",
-      R == {"evening": {"on": True, "cap": 0.005, "stop": None, "target": None, "out": 1},
-            "morning": {"on": True, "cap": 0.00875, "stop": 0.12, "target": 0.75, "out": 346},
+check("TC-SPH-0019", "the fixed rules: weekend 0.6 % limit, no stop, sold 09:20; evening 0.5 % limit, no stop, sold 09:16; morning 0.875 %, stop 12 %, target 100 %, out 15:01; break 0.875 %, stop 25 %, no target, out 15:11",
+      R == {"weekend": {"on": True, "cap": 0.006, "stop": None, "target": None, "out": 5},
+            "evening": {"on": True, "cap": 0.005, "stop": None, "target": None, "out": 1},
+            "morning": {"on": True, "cap": 0.00875, "stop": 0.12, "target": 1.0, "out": 346},
             "break": {"on": True, "cap": 0.00875, "stop": 0.25, "target": None, "out": 356}} and not off["break"]["on"] and off["morning"]["target"] is None, R)
 
 

@@ -2,15 +2,21 @@
 #
 # ── SNX_V1_20261228 ── (TD-390) SNX_V1 "Sphinx": the rules, as plain functions (numpy; no broker, no database,
 # no clock). The backtest and the live engine both decide with these, so a signal means the same thing in both.
+# ── SNX_WEEKEND_20261229 ── (TD-406) the weekend trade and the yesterday rule (study TD-405); morning target 100 %, until 12:00.
 """SNX_V1 "Sphinx" - buys Sensex weekly options, one position at a time.
 
-Three kinds of trade (study TD-386, version 5, 28 Dec 2026):
-  evening   Sensex, NIFTY and BankNifty all moved the same way today, 0.25 usual day ranges or more on average, and the
-            options are not already priced for more of it than usual: bought 15:15, sold 09:16 next session.
+Four kinds of trade (studies TD-386 and TD-405, 28 Dec 2026):
+  weekend   the last session before a break of two or more days: the hourly Sensex candle that closed at 15:15 lies over its
+            50-candle average (a call) or under it (a put): bought 15:15, sold 09:20 next session. Not when the evening rule
+            asks for the other side.
+  evening   (any other session) Sensex, NIFTY and BankNifty all moved the same way today, 0.25 usual day ranges or more on
+            average, and the options are not already priced for more of it than usual: bought 15:15, sold 09:16 next session.
   morning   a 3-, 4-, 5- or 6-minute Sensex candle closes outside its Bollinger band, beyond yesterday's pivot R1 / S1,
-            with RSI stretched, the first time in 30 minutes: stop 12 %, target 75 %, out 15:01.
+            with RSI stretched, the first time in 30 minutes, until 12:00: stop 12 %, target 100 %, out 15:01.
   break     Sensex leaves its first 20 minutes' range or its last 40 minutes' range, and the option market agrees (the
             gauge X of three option chains): stop 25 %, out 15:11.
+Yesterday rule, for morning and break: no put on the day after a session that closed more than 1.2 usual day ranges up, no
+call on the day after one that closed so much down.
 
 Words: minute m = 0 is 09:15, 374 is 15:29. side 0 = call (CE), 1 = put (PE). An index day is an array (375, 4) of
 open, high, low, close; minutes not known yet are NaN. S, N, B = Sensex, NIFTY, BankNifty."""
@@ -25,7 +31,9 @@ OPEN_MIN = 9 * 60 + 15
 INDEXES = ("S", "N", "B")
 STEP = {"S": 100, "N": 50, "B": 100}
 CHARTS = (3, 4, 5, 6)                    # the morning trade's candle lengths, minutes
-LEGS = ("evening", "morning", "break")   # also the order inside one minute
+LEGS = ("weekend", "evening", "morning", "break")      # also the order inside one minute
+NIGHTS = ("weekend", "evening")          # ── SNX_WEEKEND_20261229 ── bought at 15:15, sold the next session; no stop, no target
+TREND_CANDLE = 60                        # the weekend trade reads candles of so many minutes, counted from 09:15, whole ones only
 SIDES = ("CE", "PE")
 RANGE_DAYS = 14                          # usual range = mean high - low of so many sessions before today
 GAUGE_DAYS, GAUGE_MIN = 20, 8            # the gauge is read against so many sessions before today (at least 8 of them)
@@ -38,13 +46,15 @@ MIN_CANDLES = 200                        # a session with fewer index candles do
 NAN = float("nan")
 
 FLAT_DEFAULTS: dict = {
-    "evening_on": True, "morning_on": True, "break_on": True,
+    "weekend_on": True, "evening_on": True, "morning_on": True, "break_on": True,
     "lots": 10, "lot_size": 0,
     "itm_steps": 10, "min_units": 200, "max_losing": 2,
     "evening_read": "15:14", "evening_move": 0.25, "evening_price_check": True, "evening_cap_pct": 0.5,
     "evening_sell": "09:16",
-    "morning_until": "13:30", "morning_near": 0.45, "morning_quiet": 30, "bb_len": 20, "bb_mult": 2.0, "rsi_len": 14,
-    "rsi_high": 70.0, "rsi_low": 30.0, "morning_stop_pct": 12.0, "morning_target_pct": 75.0, "morning_out": "15:01",
+    "weekend_cap_pct": 0.6, "weekend_sell": "09:20", "weekend_ema": 50, "weekend_gap_days": 2,      # (it is read at evening_read too)
+    "yesterday_max": 1.2,                # x usual day range, 0 = off
+    "morning_until": "12:00", "morning_near": 0.45, "morning_quiet": 30, "bb_len": 20, "bb_mult": 2.0, "rsi_len": 14,
+    "rsi_high": 70.0, "rsi_low": 30.0, "morning_stop_pct": 12.0, "morning_target_pct": 100.0, "morning_out": "15:01",
     "morning_cap_pct": 0.875,
     "break_from": "09:35", "break_lookback": 40, "break_gauge": 1.25, "break_until": "13:30", "break_stop_pct": 25.0,
     "break_out": "15:11", "break_cap_pct": 0.875,
@@ -334,12 +344,59 @@ def price_ok(side: int, now: Optional[float], usual: Optional[float]) -> bool:
     return now <= usual if side == 0 else now >= usual
 
 
+# ---------------------------------------------------------------- ── SNX_WEEKEND_20261229 ── the weekend trade, the yesterday rule
+def seen_until(day: np.ndarray, m: int) -> np.ndarray:
+    """The index day as it is known at the close of minute m: everything later is NaN."""
+    x = day.copy()
+    x[m + 1:] = np.nan
+    return x
+
+
+def weekend_night(gap_days: Optional[int], cfg: dict) -> bool:
+    """Is this the last session before a break? gap_days = calendar days to the next session (Friday to Monday = 3)."""
+    return gap_days is not None and int(gap_days) >= int(cfg["weekend_gap_days"])
+
+
+def hourly_trend(days: Sequence[np.ndarray], cfg: dict) -> int:
+    """+1 / -1 / 0: the close of the last finished 60-minute candle against the average (EMA) of those closes. days = the index
+    days up to today, oldest first, today cut off after the reading minute (seen_until)."""
+    ends = np.arange(1, NB // TREND_CANDLE + 1) * TREND_CANDLE - 1
+    x = np.concatenate([d[ends, 3] for d in days]) if len(days) else np.zeros(0)
+    x = x[np.isfinite(x)]
+    a, e = 2.0 / (int(cfg["weekend_ema"]) + 1), None
+    for v in x:
+        e = float(v) if e is None else e + a * (float(v) - e)
+    return 0 if e is None else int(np.sign(x[-1] - e))
+
+
+def weekend_side(trend: int, evening: Optional[int]) -> Tuple[Optional[int], Optional[str]]:
+    """-> (side, why not). evening = the side the evening rule asks for tonight, its price check included (None = no trade):
+    when it is the other one there is no trade at all."""
+    if trend == 0:
+        return None, "the last hourly candle closed on its average"
+    side = 0 if trend > 0 else 1
+    return (None, "the evening rule asks for the other side") if evening is not None and evening != side else (side, None)
+
+
+def yesterday_move(last: float, before: float, ur: Optional[float]) -> Optional[float]:
+    """The last session's close against the close before it, in usual day ranges; None = not known."""
+    return (float(last) - float(before)) / ur if ur and np.isfinite(last) and np.isfinite(before) else None
+
+
+def blocked_side(move: Optional[float], cfg: dict) -> Optional[int]:
+    """The side no morning or break trade takes today: puts (1) after a session that closed far up, calls (0) after one far down."""
+    x = float(cfg["yesterday_max"])
+    return None if not x or move is None or abs(move) <= x else 1 if move > 0 else 0
+
+
 # ---------------------------------------------------------------- the option, its exits, a price that was not traded
 def leg_rules(cfg: dict) -> Dict[str, dict]:
     """cap = price limit as a share of the index; stop, target as shares of the buying price (None = none); out = the minute
-    it is sold at the latest (the evening trade: of the next session)."""
+    it is sold at the latest (the weekend and the evening trade: of the next session)."""
     pc = lambda v: float(v) / 100.0 if v else None
-    return {"evening": {"on": bool(cfg["evening_on"]), "cap": float(cfg["evening_cap_pct"]) / 100, "stop": None, "target": None,
+    return {"weekend": {"on": bool(cfg["weekend_on"]), "cap": float(cfg["weekend_cap_pct"]) / 100, "stop": None, "target": None,
+                        "out": mm(cfg["weekend_sell"])},
+            "evening": {"on": bool(cfg["evening_on"]), "cap": float(cfg["evening_cap_pct"]) / 100, "stop": None, "target": None,
                         "out": mm(cfg["evening_sell"])},
             "morning": {"on": bool(cfg["morning_on"]), "cap": float(cfg["morning_cap_pct"]) / 100,
                         "stop": pc(cfg["morning_stop_pct"]), "target": pc(cfg["morning_target_pct"]), "out": mm(cfg["morning_out"])},

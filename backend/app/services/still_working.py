@@ -223,6 +223,17 @@ def _stops_stand(sid: str) -> bool:
     return False
 
 
+def _snx_night() -> bool:
+    """── SNX_WEEKEND_20261229 ── Does Sphinx hold a real weekend or evening option? It keeps it to the next morning also when both
+    switches were turned off meanwhile."""
+    try:
+        from app.db.sqlite import get_conn
+        return get_conn().execute("SELECT 1 FROM paper_trades WHERE strategy_name='SNX_V1' AND exit_price IS NULL AND UPPER(trade_mode)='LIVE'"
+                                  " AND trade_class IN ('weekend','evening') LIMIT 1").fetchone() is not None
+    except Exception:
+        return False
+
+
 def _should_be_flat(sid: str) -> bool:
     """It holds nothing after its end-of-day job (the engines' own defaults). False = it may carry overnight."""
     from app.config.strategy_loader import load_strategy_config
@@ -236,8 +247,8 @@ def _should_be_flat(sid: str) -> bool:
         return bool(cfg.get("eod_square", True))
     if sid == "BB_V3":   # ── BB3_PAPER_20261226 ── Beacon's weekend call is held over a break on purpose
         return not cfg.get("weekend_on", True)
-    if sid == "SNX_V1":   # ── SNX_V1_20261228 ── Sphinx's evening trade is held to the next session's 09:16 on purpose
-        return not cfg.get("evening_on", True)
+    if sid == "SNX_V1":   # ── SNX_V1_20261228 ── Sphinx's evening trade is held to the next session's 09:16 on purpose, ── SNX_WEEKEND_20261229 ── its weekend trade to 09:20
+        return not (cfg.get("evening_on", True) or cfg.get("weekend_on", True) or _snx_night())
     return True
 
 

@@ -19,7 +19,10 @@ const { ALL, CONDOR, REPAIR, STRANGLE, clone, icState, std, tsg2, tsgLeg } = A;
 const open = { ...clone(ALL), TMA_V1: clone(ALL.TMA_V2), BB_V3: clone(A.BB3), SNX_V1: clone(A.SNX) };   // ── BB3_PAPER_20261226 ── ── SNX_V1_20261228 ──
 open.IC_V2 = icState([...CONDOR, { ...REPAIR, state: "OPEN", exit_price: null, exit_reason: null, ltp: 118.4, open_pnl: 4192, pnl: null, ltp_age_s: 3 }]);
 open.TSG_V2 = tsg2([...STRANGLE, tsgLeg("L2ADJ1", "BUY", "PE", 24650, 140, 151.5, 0.15, { iv_threshold: null }), tsgLeg("NOON", "BUY", "CE", 25500, 110, 121, 0.14, { iv_threshold: null })]);
-console.log(JSON.stringify({ now: A.NOW / 1000, ltp: A.LTP, admin: open, user: Object.fromEntries(Object.entries(open).map(([id, d]) => [id, std(id, clone(d))])) }));
+// ── SNX_WEEKEND_20261229 ── Sphinx's weekend option held over the break, and a day on which the yesterday rule leaves out the puts
+const wk = { ...clone(A.SNX), phase: "HOLDING_OVERNIGHT", position: { ...A.SNX.position, symbol: "SENSEX26N1984900PE", side: "PE", leg: "weekend", sl: null, tp: null, entry: 470, mark: 517, carried: true }, yesterday: { move: 1.45, need: 1.2, blocks: "put" } };
+const eve = { ...clone(A.SNX), phase: "WAITING", position: null, trades: [], weekend: { night: true, days: 3, trend: null, said: null, why: null }, yesterday: wk.yesterday };
+console.log(JSON.stringify({ snx: { admin: { wk, eve }, user: { wk: std("SNX_V1", clone(wk)), eve: std("SNX_V1", clone(eve)) } }, now: A.NOW / 1000, ltp: A.LTP, admin: open, user: Object.fromEntries(Object.entries(open).map(([id, d]) => [id, std(id, clone(d))])) }));
 """
 D = json.loads(subprocess.run(["node", "--input-type=module", "-e", JS], cwd=FRONT, capture_output=True, text=True, check=True).stdout)
 NAME = {"IC_V2": "Icarus", "TSG_V1": "Tigris", "TSG_V2": "Tigris 2", "TMA_V1": "Tomahawk", "TMA_V2": "Timberwolf", "VET_V1": "Velvet", "ORB_V1": "Outrider", "EMC_V1": "Ember", "BRK_V1": "Breaker",
@@ -31,7 +34,8 @@ card = lambda sid: f"[data-testid=calm-card][data-strategy={sid}]"
 # a level, a limit or a time of a rule in the admin's answers, as a page could write it
 RULES = ["136.30", "124.95", "67.83", "287.10", "38.30", "99.70", "14.25", "213.00", "25,439", "35,000", "3,500", "218.00", "87.00", "243.00", "15:15", "14:30", "12:00", "volatility", "41230011", "41230019", "ADJ", "NOON", "opening range", "stop price",
          "631.13", "58,290.40", "57,810.15", "612.50", "SuperTrend", "weekend",   # ── BB3_PAPER_20261226 ── Beacon's stop, levels and rule words
-         "534.30", "84,790.40", "83,980.15", "15:14", "15:11", "09:16", "Range break", "Morning breakout", "Evening trade", "gauge", "Gauge"]   # ── SNX_V1_20261228 ── Sphinx's
+         "534.30", "84,790.40", "83,980.15", "15:14", "15:11", "09:16", "Range break", "Morning breakout", "Evening trade", "gauge", "Gauge",   # ── SNX_V1_20261228 ── Sphinx's
+         "Weekend trade", "Weekend reading", "hourly candle", "usual day range"]   # ── SNX_WEEKEND_20261229 ──
 
 
 def day(sid, **k):
@@ -123,6 +127,37 @@ def standard(b):
         p.close()
     check("TC-UIPAN-0123", not leaks, "a standard user's page (text, tooltips, attributes) holds no stop, target, level, limit or time of a rule, for every strategy", leaks)
     check("TC-UIPAN-0124", not odd, "it names the strategy by its code name only and has no details", odd)
+
+
+def sphinx(b):
+    """── SNX_WEEKEND_20261229 ── the weekend trade and the yesterday rule: an admin reads them, a standard user reads nothing of them."""
+    said, bad, leak = {}, {}, {}
+    for level in ("admin", "user"):
+        for size in (WIDE, (1100, 720), PHONE):
+            p = page(b, size, level=level)
+            show(p, "SNX_V1")
+            for scene in ("wk", "eve"):
+                p.state["SNX_V1"] = copy.deepcopy(D["snx"][level][scene])
+                p.tick(4100, 700)
+                more = p.pg.locator(f"{PANEL} [data-testid=panel-details] button[aria-expanded=false]")
+                if level == "admin" and more.count():
+                    more.first.click()
+                    p.pg.wait_for_timeout(200)
+                t = p.text(PANEL)
+                f = p.pg.evaluate(FIT, PANEL)
+                f["out"] = [x for x in f["out"] if x.strip() != "›"]          # the arrow of the open Details, turned by 90 degrees
+                if f["out"] or f["small"] or f["cut"] or f["over"] > 0:
+                    bad[f"{level} {scene} at {size[0]}"] = f
+                if level == "admin":
+                    said[f"{scene} at {size[0]}"] = t
+                elif re.search("eekend|esterday|09:20|15:14|hourly|upward|over the break", t):
+                    leak[f"{scene} at {size[0]}"] = t
+                p.shot(f"sphinx-{level}-{scene}-{size[0]}")
+            p.close()
+    check("TC-SPHUI-0098", all("Weekend trade: held over the break, sold at 09:20 of the next session. It has no stop." in t for k, t in said.items() if k.startswith("wk"))
+          and all("an upward break of the range" in t and "taken at 15:14; the next session is 3 days away" in t and "no puts today in the morning breakout and the range break" in t for k, t in said.items() if k.startswith("eve")),
+          "Sphinx for an admin: the option held over the weekend, the weekend reading that comes today, and the side the yesterday rule leaves out", said)
+    check("TC-SPHUI-0099", not bad and not leak, "it fits at 1440, 1100 and 390 points; a standard user reads not a word of the weekend trade or the yesterday rule", (bad, leak))
 
 
 def question(p):
@@ -338,4 +373,4 @@ def moves(b):
 
 
 if __name__ == "__main__":
-    run(widths, standard, close_one, kill, turn_off, on_card, right_trade, old_new, rail, themes, moves)
+    run(widths, standard, sphinx, close_one, kill, turn_off, on_card, right_trade, old_new, rail, themes, moves)

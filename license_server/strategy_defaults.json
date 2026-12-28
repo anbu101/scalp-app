@@ -569,7 +569,8 @@
     "break_on": true,
     "evening_on": true,
     "lot_size": 0,
-    "morning_on": true
+    "morning_on": true,
+    "weekend_on": true
   },
   "TMA_V1": {
     "c1": {

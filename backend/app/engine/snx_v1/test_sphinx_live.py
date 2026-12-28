@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# backend/app/engine/snx_v1/test_sphinx_live.py — ── SNX_V1_20261228 ── TC-SPH-0100…0120
+# backend/app/engine/snx_v1/test_sphinx_live.py — ── SNX_V1_20261228 ── TC-SPH-0100…0132 (0121 on: ── SNX_WEEKEND_20261229 ──)
 #
 # SNX_V1 "Sphinx", one live session without a clock and without a broker: Chain (what one Kite answer a minute and a few
 # candles make of an option chain) and LiveDay (what to do in each minute), against sphinx_core on the same minutes.
@@ -294,11 +294,13 @@ def main():
     R = core.leg_rules(CFG)
     t = {(leg, car, h): due(leg, car, mm(h), R) for leg in core.LEGS for car in (False, True) for h in ("09:15", "09:16", "15:00", "15:01", "15:10", "15:11", "15:29")}
     want = {k: None for k in t}
+    want.update({("weekend", True, h): "NEXT_MORNING" for h in ("15:00", "15:01", "15:10", "15:11", "15:29")})
     want.update({("evening", True, h): "NEXT_MORNING" for h in ("09:16", "15:00", "15:01", "15:10", "15:11", "15:29")})
     want.update({("morning", False, h): "TIME" for h in ("15:01", "15:10", "15:11", "15:29")})
     want.update({("break", False, h): "TIME" for h in ("15:11", "15:29")})
     want.update({(leg, True, h): "TIME" for leg in ("morning", "break") for h in ("09:16", "15:00", "15:01", "15:10", "15:11", "15:29")})
-    check("TC-SPH-0109", "morning 15:01, break 15:11, evening 09:16 of the next session; the evening trade is not sold on its own day", t == want,
+    check("TC-SPH-0109", "morning 15:01, break 15:11, evening 09:16 and weekend 09:20 of the next session; neither of the two is sold on its own day",
+          t == want and [due("weekend", True, mm(h), R) for h in ("09:16", "09:19", "09:20")] == [None, None, "NEXT_MORNING"],
           {k: (t[k], want[k]) for k in t if t[k] != want[k]})
 
     print("the day, minute by minute")
@@ -308,13 +310,15 @@ def main():
         lv, ur = core.day_levels(pr["S"][-1]), M.ur[("S", d)]
         A = M.ix[("S", d)]
         up, dn = core.morning_marks(pr["S"] + [A], [None] * len(pr["S"]) + [lv], CFG)[-1]
-        whole = [(m, 1, "morning", s) for m, s in core.morning_signals(up, dn, lv, ur, CFG)] + \
-                [(m, 2, "break", s) for m, s in core.break_signals(A, X, CFG)]
+        o = {leg: n for n, leg in enumerate(core.LEGS)}
+        no = core.blocked_side(core.yesterday_move(pr["S"][-1][374, 3], pr["S"][-2][374, 3], ur), CFG)
+        whole = [(m, o["morning"], "morning", s) for m, s in core.morning_signals(up, dn, lv, ur, CFG) if s != no] + \
+                [(m, o["break"], "break", s) for m, s in core.break_signals(A, X, CFG) if s != no]
         left, before = M.left(d, M.expiry("S", d)), M.before(d)
         p = M.lines("S", d, upto=mm("15:14"))["p"]
         side, av = core.evening_side([core.evening_move(M.ix[(ix, d)], M.ur[(ix, d)], CFG) for ix in INDEXES], CFG)
         if side is not None and core.price_ok(side, core.price_now(p), core.price_usual(before, left)):
-            whole.append((mm("15:14"), 0, "evening", side))
+            whole.append((mm("15:14"), o["evening"], "evening", side))
         live = LiveDay(CFG, pr)
         got = []
         for m in range(NB):
@@ -347,9 +351,9 @@ def main():
     a4 = acts(L, 42, [("break", 0)])
     check("TC-SPH-0113", "the first of a minute's signals that can be bought; none while one is held, none in the minute of a sale, again after it",
           a1 == [("buy", "morning"), ("buy", "break")] and a2 == [] and a3 == [] and a4 == [("buy", "break")], (a1, a2, a3, a4))
-    check("TC-SPH-0114", "stop and target from the price paid: morning 12 % and 75 %, break 25 % and none, evening neither",
-          abs(h["stop"] - 88.0) < 1e-9 and abs(h["target"] - 175.0) < 1e-9 and abs(L.bought("break", 1, 50, 100.0, 51)["stop"] - 75.0) < 1e-9
-          and L.hold["target"] is None and L.bought("evening", 1, 359, 100.0, 360)["stop"] is None, h)
+    check("TC-SPH-0114", "stop and target from the price paid: morning 12 % and 100 %, break 25 % and none, evening and weekend neither",
+          abs(h["stop"] - 88.0) < 1e-9 and abs(h["target"] - 200.0) < 1e-9 and abs(L.bought("break", 1, 50, 100.0, 51)["stop"] - 75.0) < 1e-9
+          and L.hold["target"] is None and all(L.bought(x, 1, 359, 100.0, 360)["stop"] is None and L.hold["target"] is None for x in core.NIGHTS), h)
     L = day()
     L.losing.update({"morning": 2, "break": 1})
     b1 = acts(L, 50, [("morning", 0), ("break", 0)])
@@ -368,7 +372,7 @@ def main():
     L.bought("evening", 0, 359, 100.0, 360, carried=True)
     L.sold(-1.0, 1)
     check("TC-SPH-0117", "a losing trade counts for its own kind; an evening option of the day before does not count today",
-          L.losing == {"evening": 0, "morning": 1, "break": 0}, L.losing)
+          L.losing == {"weekend": 0, "evening": 0, "morning": 1, "break": 0}, L.losing)
 
     print("the evening reading")
     left, before = M.left(d1, M.expiry("S", d1)), M.before(d1)
@@ -403,6 +407,96 @@ def main():
         got[name] = (bool(a), x.evening["moves"]["B"] is None, x.evening["why"])
     check("TC-SPH-0120", "an index whose candles stopped hours ago has no move: no evening trade on its old price, and it says so; a candle two minutes late is no reason",
           got["stopped at 09:24"][:2] == (False, True) and "BankNifty" in got["stopped at 09:24"][2] and got["two minutes late"][:2] == (True, False), got)
+
+    # ── SNX_WEEKEND_20261229 ── BEGIN
+    print("the weekend trade and the yesterday rule")
+
+    def night(gap=3, ed=(True, ""), shift=0.0, d=d1, until=360, dear=0.0, gone=(), last=None, **kw):
+        """The reading of 15:14 with a break of gap days ahead; shift = the days before lie so many points higher; dear = the options
+        cost so much more; gone = indexes whose candles stopped at 10:55; last = Sensex's close of 15:14."""
+        old = M.prior(d)
+        old = {**old, "S": [z + shift for z in old["S"]]}
+        x = LiveDay(dict(CFG, **kw), old, evening_day=ed, gap_days=gap)
+        for ix in INDEXES:
+            for m in range(100 if ix in gone else until):
+                x.add(ix, m, M.ix[(ix, d)][m])
+        if last is not None:
+            x.add("S", 359, (*M.ix[("S", d)][359, :3], last))
+        lf, bf = M.left(d, M.expiry("S", d)), M.before(d)
+        a = x.step(359, float("nan"), M.lines("S", d, upto=359)["p"] + dear, bf, lf)
+        return [(z["do"], z.get("leg"), z.get("side"), round(z["cap"] / z["spot"], 6)) for z in a], x
+    yes, x1 = night()
+    plain, x0 = night(gap=1)
+    check("TC-SPH-0121", "before a break of two days or more the weekend trade is bought in the evening trade's place, at most 0.6 % of the index; on any other night the evening trade as before",
+          yes == [("buy", "weekend", 0, .006)] and plain == [("buy", "evening", 0, .005)] and night(gap=2)[0] == yes and x1.night and not x0.night and x0.weekend["said"] is None
+          and (x1.weekend["trend"], x1.weekend["said"], x1.weekend["why"], x1.weekend["days"]) == ("call", "call", None, 3) and x1.evening["said"] == "no" and "before a break the evening trade is not taken" in x1.evening["why"], (yes, plain, x1.weekend, x1.evening))
+    A = [z[[59, 119, 179, 239, 299, 359], 3] for z in M.prior(d1)["S"]] + [M.ix[("S", d1)][[59, 119, 179, 239, 299, 359], 3]]
+    e = None
+    for v in np.concatenate(A):
+        e = v if e is None else e + (v - e) * 2 / 51
+    gone, x2 = night(shift=3000.0)
+    alone, x3 = night(shift=3000.0, evening_on=False)
+    dn, x4 = night(shift=3000.0, evening_move=9.0)
+    check("TC-SPH-0122", "the side is that of 15:14's hourly close against the 50-candle average; when the evening rule asks for the other side nothing is bought, also while the evening trade is off; without its word a put",
+          (M.ix[("S", d1)][359, 3] > e) and gone == [] and alone == [] and x2.weekend["trend"] == x3.weekend["trend"] == "put" and x2.weekend["said"] == "no" and "other side" in x2.weekend["why"]
+          and "other side" in x3.weekend["why"] and dn == [("buy", "weekend", 1, .006)], (gone, alone, dn, x2.weekend, x3.weekend))
+    lone, x5 = night(evening_on=False)
+    off, x6 = night(weekend_on=False)
+    end, x7 = night(ed=(False, "the contract ends before the next session"))
+    none, x8 = night(evening_on=False, weekend_on=False)
+    check("TC-SPH-0123", "the four switches: without the evening trade the weekend trade goes on, without the weekend trade the evening trade is taken before a break too; on the contract's last day neither",
+          lone == [("buy", "weekend", 0, .006)] and off == [("buy", "evening", 0, .005)] and end == [] and "contract" in x7.weekend["why"] and none == [] and x8.weekend["said"] is None, (lone, off, end, x7.weekend))
+    late_, x9 = night(until=359)
+    check("TC-SPH-0124", "nothing after 15:14 is read: the same side while the rest of the day is not there yet, and 15:15 on changes nothing",
+          core.hourly_trend(M.prior(d1)["S"] + [core.seen_until(M.ix[("S", d1)], 359)], CFG) == core.hourly_trend(M.prior(d1)["S"] + [np.where(np.arange(375)[:, None] <= 359, M.ix[("S", d1)], np.nan)], CFG) == 1
+          and x1.day("S", 359)[360:].size and np.isnan(x1.day("S", 359)[360:]).all())
+    L = day()
+    L.bought("break", 0, 100, 100.0, 101)
+    r1 = acts(L, 359, [("weekend", 0)])
+    L.bought("evening", 0, 359, 100.0, 360, carried=True)
+    r2 = acts(L, 359, [("weekend", 0)])
+    L.bought("weekend", 0, 359, 100.0, 360)
+    r3 = acts(L, 359, [("evening", 0)])
+    L = day()
+    L.losing.update({"weekend": 5, "evening": 5})
+    L.sold_m = 359
+    check("TC-SPH-0125", "the weekend trade makes room like the evening trade, never in place of a held weekend or evening option; it knows no count of losing trades and no minute of a sale",
+          r1 == [("sell", "MAKE_ROOM"), ("buy", "weekend")] and r2 == [] and r3 == [] and acts(L, 359, [("weekend", 1)]) == [("buy", "weekend")], (r1, r2, r3))
+    pr3 = {ix: [z.copy() for z in v] for ix, v in M.prior(d1).items()}
+    got = {}
+    for name, k in (("up", 1.3), ("down", -1.3), ("little", 1.1)):
+        q = {**pr3, "S": [z.copy() for z in pr3["S"]]}
+        q["S"][-1][NB - 1, 3] = q["S"][-2][NB - 1, 3] + k * core.usual_range(q["S"])
+        x = LiveDay(CFG, q)
+        x.ready = True
+        got[name] = (x.no_side, [acts(x, 60, [(leg, s)]) != [] for leg in ("morning", "break") for s in (0, 1)], [acts(x, 359, [(leg, s)]) != [] for leg in core.NIGHTS for s in (0, 1)],
+                     any("usual day ranges" in t and "yesterday" in t for _, t in x.seen))
+    check("TC-SPH-0126", "after a session that closed 1.3 usual ranges up no morning or break put, after one down no call, after 1.1 both; the weekend and the evening trade are not asked; it says why",
+          got == {"up": (1, [True, False, True, False], [True] * 4, True), "down": (0, [False, True, False, True], [True] * 4, True), "little": (None, [True] * 4, [True] * 4, False)}, got)
+    x = LiveDay(dict(CFG, yesterday_max=0), {**pr3, "S": [*pr3["S"][:-1], pr3["S"][-1] + 5000.0]})
+    y = LiveDay(CFG, {ix: [] for ix in INDEXES}, gap_days=None)
+    check("TC-SPH-0127", "0 switches the yesterday rule off; a day without any history or without a known next session has no side barred and is no weekend night",
+          x.no_side is None and x.moved > 5 and (y.no_side, y.moved, y.night) == (None, None, False), (x.no_side, x.moved, y.no_side, y.moved, y.night))
+    x = LiveDay(CFG, pr, gap_days=3)
+    x.switches({"weekend_on": False, "evening_on": True})
+    check("TC-SPH-0128", "the switch of the weekend trade is read again every minute like the three others", not x.legs["weekend"]["on"] and x.legs["evening"]["on"] and (x.switches({"weekend_on": True}) or x.legs["weekend"]["on"]))
+    got = {g: night(shift=3000.0, gone=g) for g in (("B",), ("N",), ("N", "B"))}
+    calm, x10 = night(gone=("B",))
+    check("TC-SPH-0129", "before a break an index that is not known is left out, as in the backtest: the others alone can still ask for the other side, and it is said; the same side is bought; on an ordinary night no evening trade",
+          all(a == [] and "other side" in y.weekend["why"] and any("is not known, the evening rule goes by the others" in t for _, t in y.seen) for a, y in got.values()) and calm == yes
+          and night(gap=1, gone=("B",))[0] == [] and not any("not known" in t for _, t in x1.seen), ({g: (a, y.weekend, y.evening) for g, (a, y) in got.items()}, calm, x10.weekend))
+    dear, x11 = night(shift=3000.0, dear=.01)
+    check("TC-SPH-0130", "the evening rule's price check counts here too: when the options are already priced for the move it asks for nothing, and the weekend trade is taken",
+          dear == [("buy", "weekend", 1, .006)] and "priced" in x11.evening["why"], (dear, x11.weekend, x11.evening))
+    low, x12 = night(evening_move=99.0, last=e - 400)
+    check("TC-SPH-0131", "the close of 15:14 itself is the last hourly close: with that one minute under the average it is a put", low == [("buy", "weekend", 1, .006)] and x12.weekend["trend"] == "put"
+          and night(evening_move=99.0)[0] == yes, (low, x12.weekend))
+    x = LiveDay(CFG, pr, evening_day=(False, "the contract ends before the next session"), gap_days=1)
+    was = (x.night, x.evening_day, x.evening["why"], x.weekend["days"])
+    x.ahead(3, (True, ""))
+    check("TC-SPH-0132", "the next session can change during the day: the kind of the night, the days and the reasons are those of now", was == (False, False, "the contract ends before the next session", 1)
+          and (x.night, x.evening_day, x.evening["why"], x.weekend["night"], x.weekend["days"], x.weekend["why"]) == (True, True, None, True, 3, None), (was, x.weekend, x.evening))
+    # ── SNX_WEEKEND_20261229 ── END
 
     X = core.gauge({ix: M.lines(ix, d1) for ix in INDEXES}, M.past(d1))
     ev = [m for m, s in core.break_signals(M.ix[("S", d1)], X, CFG)]

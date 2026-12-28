@@ -27,7 +27,9 @@ import os
 from contextlib import nullcontext
 from typing import Dict, List, Optional, Tuple
 
+from app.engine.snx_v1 import sphinx_core as core
 from app.engine.snx_v1.sphinx_feed import day_start, minute_of_day, naive_ist
+from app.engine.snx_v1.sphinx_live import carried_out
 
 try:
     from app.event_bus.audit_logger import write_audit_log
@@ -473,9 +475,10 @@ class SphinxOrders:
         else:
             self._write_note(b)                            # the trade is not in the trade book: after a restart this note finds it again
         extra, later = int(b.get("seen") or 0), day_start(int(b["sent"])) != day_start(int(self.clock()))
+        out = carried_out(b["leg"], core.leg_rules(core.FLAT_DEFAULTS))      # ── SNX_WEEKEND_20261229 ── 09:20 for a weekend option, else 09:16
         say = f"{units} of {b['qty']} units were bought. " + (
-            "They are sold again." if p is None else "The app sells them now." if p.leaving or (later and minute_of_day(int(self.clock())) >= 9 * 60 + 16) else
-            "They are from an earlier day: the app sells them at 09:16." if later else "The app goes on with these.")
+            "They are sold again." if p is None else "The app sells them now." if p.leaving or (later and minute_of_day(int(self.clock())) >= core.OPEN_MIN + out) else
+            f"They are from an earlier day: the app sells them at {core.hm(out)}." if later else "The app goes on with these.")
         if not units:
             say = "nothing was bought." + (f" The account holds {extra} units of it that the app does not know and does not watch." if extra > 0 else "")
             say += " The app buys again at the next signal." if self.killed is None and self.mode() == "LIVE" else ""

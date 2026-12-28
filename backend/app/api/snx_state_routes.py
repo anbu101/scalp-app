@@ -1,7 +1,7 @@
 # backend/app/api/snx_state_routes.py
 #
 # ── SNX_V1_20261228 ── (TD-390) SNX_V1 "Sphinx" state routes. A read-only panel payload built from the manager, the engine
-# and its LiveDay (Beacon's keys and shapes, plus "gauge", "evening" and "switches"); a sane payload when the runtime never
+# and its LiveDay (Beacon's keys and shapes, plus "gauge", "weekend", "evening", "yesterday" and "switches"); a sane payload when the runtime never
 # started. Prices tick on the frontend through LTPStore (the engine publishes every quote of the held option). A standard
 # licence gets no rule and no reading.
 from __future__ import annotations
@@ -17,7 +17,9 @@ _EMPTY = {"ok": True, "running": False, "strategy": "SNX_V1", "mode": "OFF", "ph
           "signals": [], "seen": [], "picks": [], "expiry": None, "next_session": None, "levels": None,
           "gauge": {"value": None, "at": None, "need": 1.25, "minutes": 0, "missed": 0, "history": {"S": 0, "N": 0, "B": 0}, "note": None},
           "evening": {"moves": None, "mean": None, "now": None, "usual": None, "said": None, "why": None},
-          "switches": {"evening": True, "morning": True, "break": True}, "unsettled": None}      # ── SNX_LIVE_SAFE_20261228 ── a real order nobody has confirmed yet
+          "weekend": {"night": None, "days": None, "trend": None, "said": None, "why": None},      # ── SNX_WEEKEND_20261229 ──
+          "yesterday": {"move": None, "need": 1.2, "blocks": None},
+          "switches": {"weekend": True, "evening": True, "morning": True, "break": True}, "unsettled": None}      # ── SNX_LIVE_SAFE_20261228 ── a real order nobody has confirmed yet
 
 
 def _num(v, digits):
@@ -39,7 +41,7 @@ def snx_state():
             return dict(_EMPTY)
         out = dict(_EMPTY)
         own = mgr.cfg() or {}
-        cfg = dict(core.FLAT_DEFAULTS, **{k: own[k] for k in ("lots", "lot_size", "evening_on", "morning_on", "break_on") if k in own})
+        cfg = dict(core.FLAT_DEFAULTS, **{k: own[k] for k in ("lots", "lot_size", "weekend_on", "evening_on", "morning_on", "break_on") if k in own})
         out.update({"running": True, "mode": mgr.mode(), "heartbeat_ts": getattr(eng, "last_poll_ts", None), "cfg": cfg,
                     "day": dict(mgr.day_stats or {}),
                     "switches": {leg: bool(cfg[f"{leg}_on"]) for leg in core.LEGS}, "unsettled": mgr.unsettled()})
@@ -65,6 +67,9 @@ def snx_state():
                 e = lv.evening
                 out["evening"] = {**e, "moves": None if e["moves"] is None else dict(e["moves"]), "mean": _num(e["mean"], 3),
                                   "now": _num(e["now"], 6), "usual": _num(e["usual"], 6)}
+                out["weekend"] = dict(lv.weekend)          # ── SNX_WEEKEND_20261229 ──
+                out["yesterday"] = {"move": _num(lv.moved, 2), "need": float(cfg["yesterday_max"]),
+                                    "blocks": {0: "call", 1: "put"}.get(lv.no_side)}
                 if lv.lv:
                     out["levels"] = {"r1": _num(lv.lv["r1"], 2), "s1": _num(lv.lv["s1"], 2), "atr": _num(lv.ur.get("S"), 2), "gap": None}
         p = mgr.pos

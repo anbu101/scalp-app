@@ -249,7 +249,7 @@ STRATEGIES = {
         "slots": [],
     },
     # ── BB3_PAPER_20261226 ── END
-    # ── SNX_V1_20261228 ── BEGIN — SNX_V1 "Sphinx" (TD-390): Sensex weekly options bought on three signals (evening, morning, break),
+    # ── SNX_V1_20261228 ── BEGIN — SNX_V1 "Sphinx" (TD-390): Sensex weekly options bought on four signals (weekend, evening, morning, break),
     # one position at a time. Own runtime (engine/snx_v1), REST only (no new KiteTicker). OFF / PAPER / LIVE, ships PAPER.
     # Zerodha only (not in account_bindings.BINDABLE_STRATEGIES). Admin licences only (license_server ADMIN_ONLY).
     "SNX_V1": {

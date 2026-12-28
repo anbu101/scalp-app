@@ -14,8 +14,10 @@ Fills, as the study priced them (its CLOSE rule):
   * slippage: a share of the index at the signal minute, against the trade on both fills; charges at BSE's rate.
 One position at a time: a signal while something is held is gone, one counts again from the minute after the sale on. Morning
 and break trades each stop for the day after so many of their own trades of that day lost money after charges.
-An evening trade never pushes out a held option here (the live engine makes room at 15:14); the option is long sold by then
-except on the few days it did not trade at its exit minute."""
+A weekend or evening trade never pushes out a held option here (the live engine makes room at 15:14); the option is long sold
+by then except on the few days it did not trade at its exit minute.
+── SNX_WEEKEND_20261229 ── On the last session before a break the weekend trade stands in the evening trade's place; the evening
+rule is still read then, because the weekend trade is left out when it asks for the other side."""
 from __future__ import annotations
 
 from datetime import date
@@ -51,8 +53,8 @@ class Reader:
 
 
 def walk(opt, opt2, ix: np.ndarray, ix2: Optional[np.ndarray], m: int, side: int, strike: float, rules: dict) -> Optional[dict]:
-    """One option bought on a signal at minute m, up to its sale. opt2 / ix2 = the next session, where the evening trade is
-    sold (rules["stop"] and ["target"] are None then). -> raw prices, minutes, why; None = never traded after the signal."""
+    """One option bought on a signal at minute m, up to its sale. opt2 / ix2 = the next session, where a weekend or evening
+    trade is sold (rules["stop"] and ["target"] are None then). -> raw prices, minutes, why; None = never traded after the signal."""
     q1 = opt.option(strike, side)
     fill = next((q for q in range(m + 1, min(NB, m + 1 + BUY_WAIT)) if q1.real[q]), None)
     if fill is None:
@@ -110,12 +112,27 @@ def evening_reading(src, lines, days: List[date], i: int, cfg: dict, left_of: Ca
     return r
 
 
+def weekend_reading(src, days: List[date], i: int, A: list, evening: Optional[int], cfg: dict) -> dict:
+    """── SNX_WEEKEND_20261229 ── What the weekend trade sees at 15:14 of session i: {"night": is a break ahead, "side", "why" in
+    words, "gap": calendar days to the next session}. evening = the side the evening rule asks for."""
+    gap = (days[i + 1] - days[i]).days if i + 1 < len(days) else None
+    r = {"night": core.weekend_night(gap, cfg), "side": None, "why": None, "gap": gap}
+    if gap is None:                                       # whether a break follows is not known
+        return {**r, "night": True, "why": "weekend and evening: no session stored after this day"}
+    if not r["night"]:
+        return r
+    if src.expiry("S", days[i + 1]) != src.expiry("S", days[i]):
+        return {**r, "why": "weekend: the contract ends before the next session"}
+    side, why = core.weekend_side(core.hourly_trend(A[:i] + [core.seen_until(A[i], mm(cfg["evening_read"]))], cfg), evening)
+    return {**r, "side": side, "why": f"weekend: {why}" if why else None}
+
+
 def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_of: Callable[[str], int], slip_pct: float,
         charges: Callable[[float, float, int], float], left_of: Callable[[date, str], int],
         progress: Optional[Callable[[int, int, date, int], None]] = None, cancelled: Optional[Callable[[], bool]] = None) -> dict:
     """-> {"trades", "skipped": {words: count}, "days", "days_traded", "cancelled", "built", "read", "signals": {leg: n}}.
     src = sphinx_data.Stores with the index loaded; store = the LinesStore. Trades open on sessions from start to end; the
-    sessions before start are only read, the one after end only sells an evening option."""
+    sessions before start are only read, the one after end only sells a weekend or evening option."""
     days, rules = src.sessions, core.leg_rules(cfg)
     lines, skipped, trades = Reader(store), {}, []
     out = {"trades": trades, "skipped": skipped, "days": 0, "cancelled": False, "built": 0, "read": 0,
@@ -170,11 +187,15 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
             out["no_options"] += 1
             continue
         S: List[Tuple[int, int, int, str, str]] = []      # minute, order inside the minute, side, leg, words
-        if rules["evening"]["on"]:
+        if rules["evening"]["on"] or rules["weekend"]["on"]:
             r = evening_reading(src, lines, days, i, cfg, left_of)
-            if r["why"]:
-                skip(r["why"])
-            if r["side"] is not None:
+            wk = weekend_reading(src, days, i, A, r["side"], cfg) if rules["weekend"]["on"] else {"night": False, "side": None, "why": None}
+            why = wk["why"] if wk["night"] else r["why"] if rules["evening"]["on"] else None
+            if why:
+                skip(why)
+            if wk["side"] is not None:
+                S.append((mm(cfg["evening_read"]), 0, wk["side"], "weekend", f"{wk['gap']} days to the next session"))
+            elif not wk["night"] and rules["evening"]["on"] and r["side"] is not None:
                 S.append((mm(cfg["evening_read"]), 0, r["side"], "evening", f"the three indexes moved {r['mean']:+.2f} usual ranges"))
         if marks is not None and levels[i] is not None:
             S += [(m, 1, s, "morning", "") for m, s in core.morning_signals(*marks[i], levels[i], src.usual("S", d), cfg)]
@@ -183,20 +204,25 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
             if not np.isfinite(X[mm(cfg["break_from"]):mm(cfg["break_until"]) + 1]).any():
                 out["no_gauge"] += 1
             S += [(m, 2, s, "break", f"gauge {X[m]:+.2f}") for m, s in core.break_signals(A[i], X, cfg)]
+        if i >= 2:                                         # ── SNX_WEEKEND_20261229 ── the yesterday rule
+            no = core.blocked_side(core.yesterday_move(A[i - 1][NB - 1, 3], A[i - 2][NB - 1, 3], src.usual("S", d)), cfg)
+            for z in [z for z in S if no is not None and z[2] == no and z[3] not in core.NIGHTS]:
+                S.remove(z)
+                skip(f"{z[3]}: against yesterday's move")
         for m, _, side, leg, words in sorted(S):
             out["signals"][leg] += 1
             if (i, m) <= free:
                 skip("something was held already")
                 continue
-            if leg != "evening" and cfg["max_losing"] and lost[leg] >= cfg["max_losing"]:
+            if leg not in core.NIGHTS and cfg["max_losing"] and lost[leg] >= cfg["max_losing"]:
                 skip(f"{leg}: {cfg['max_losing']} losing trades that day")
                 continue
             opt, R = options(i), rules[leg]
             if opt is None:                                # cannot be: the day has lines
                 continue
-            nxt = options(i + 1) if leg == "evening" else None
-            if leg == "evening" and nxt is None:
-                skip("evening: the next session has no option candles")
+            nxt = options(i + 1) if leg in core.NIGHTS else None
+            if leg in core.NIGHTS and nxt is None:
+                skip(f"{leg}: the next session has no option candles")
                 continue
             spot = float(A[i][m, 3])
             k = core.pick_strike(spot, side, R["cap"] * spot, opt.quote(side, m), cfg)

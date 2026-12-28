@@ -1,7 +1,7 @@
 # backend/app/backtest/snx/backtest_snx_runner.py
 #
-# ── SNX_V1_20261228 ── SNX_V1 "Sphinx" runner (TD-390): Sensex weekly options, bought: evening trade, morning
-# breakout, range break (study TD-386, version 5). The rules are in app/engine/snx_v1/sphinx_core.py, the stored candles
+# ── SNX_V1_20261228 ── SNX_V1 "Sphinx" runner (TD-390): Sensex weekly options, bought: weekend trade, evening trade, morning
+# breakout, range break (studies TD-386 and TD-405; ── SNX_WEEKEND_20261229 ── the weekend trade and the yesterday rule). The rules are in app/engine/snx_v1/sphinx_core.py, the stored candles
 # in sphinx_data.py, the simulation in sphinx_sim.py; this file checks the settings and books the trades the way every
 # runner does.
 #
@@ -15,7 +15,7 @@
 #   R4  Slippage: slippage_pct of the index at the signal minute (0.0025 % = Rs 2 a unit at 80,000), against the trade on
 #       both fills. Charges at BSE's exchange rate (0.0325 % of the premium).
 #   R5  The run reads up to 59 sessions before date_from (the price check and the gauge look back) and the session after
-#       date_to (it sells the last evening option). No trade is opened there.
+#       date_to (it sells the last weekend or evening option). No trade is opened there.
 #   R6  lot_size 0 = the contract's own lot: 20 units, 25 from the expiry of 7 Jan 2027 on.
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ _BOOLS = tuple(k for k, v in DEFAULTS.items() if isinstance(v, bool))
 _INTS = tuple(k for k, v in DEFAULTS.items() if isinstance(v, int) and not isinstance(v, bool))
 _FLOATS = tuple(k for k, v in DEFAULTS.items() if isinstance(v, float))
 _TIMES = tuple(k for k, v in DEFAULTS.items() if isinstance(v, str))
-LEG_WORDS = {"evening": "Evening trade", "morning": "Morning breakout", "break": "Range break"}
+LEG_WORDS = {"weekend": "Weekend trade", "evening": "Evening trade", "morning": "Morning breakout", "break": "Range break"}
 
 
 @dataclass
@@ -56,14 +56,14 @@ class SphinxTrade:
     direction: str
     entry_ts: int
     entry_price: float
-    sl: Optional[float]                # the option's stop (premium), None for the evening trade
+    sl: Optional[float]                # the option's stop (premium), None for the weekend and the evening trade
     tp: Optional[float]                # the option's target (premium), morning trade only
     exit_ts: int
     exit_price: float
     exit_reason: str
     qty: int
     condition: str
-    leg: str = ""                      # evening | morning | break
+    leg: str = ""                      # weekend | evening | morning | break
     ambiguous_fill: bool = False       # the exit price was worked out, the option had no candle then
     pnl: float = 0.0
     charges: float = 0.0
@@ -96,6 +96,9 @@ def _minute(s) -> Optional[int]:
 def merge_cfg(override: Optional[dict]) -> tuple:
     """-> (config, reason). A value that cannot be read is an error, never a silent default."""
     cfg = {**DEFAULTS, **{k: v for k, v in (override or {}).items() if k in DEFAULTS}}
+    new = {"weekend_on", "weekend_cap_pct", "weekend_sell", "weekend_ema", "weekend_gap_days", "yesterday_max"}
+    if override and not new & set(override) and set(DEFAULTS) - new <= set(override):
+        cfg.update(weekend_on=False, yesterday_max=0)     # ── SNX_WEEKEND_20261229 ── a whole form of before these rules: its run as it was meant
     bad: List[str] = []
     for k in _BOOLS:
         v = cfg[k]
@@ -131,15 +134,25 @@ def merge_cfg(override: Optional[dict]) -> tuple:
 def _refuse(c: dict) -> str:
     """Settings that contradict each other, in words the page can show."""
     m = {k: _minute(c[k]) for k in _TIMES}
-    if not c["evening_on"] and not c["morning_on"] and not c["break_on"]:
-        return "Turn on at least one of the evening trade, the morning breakout and the range break"
+    if not any(c[f"{leg}_on"] for leg in core.LEGS):
+        return "Turn on at least one of the weekend trade, the evening trade, the morning breakout and the range break"
     if c["lots"] < 1:
         return "Lots must be 1 or more"
     if c["itm_steps"] > 10:
         return "At most 10 strikes in the money"
-    if c["evening_on"]:
+    if c["weekend_on"] or c["evening_on"]:
         if not (core.NOW_M[0] <= m["evening_read"] <= core.mm("15:20")):
-            return "Evening trade: the reading time must be from 14:45 to 15:20"
+            return "Weekend and evening trade: the reading time must be from 14:45 to 15:20"
+    if c["weekend_on"]:                                    # ── SNX_WEEKEND_20261229 ──
+        if m["weekend_sell"] > core.mm("15:00"):
+            return "Weekend trade: the sale of the next session must be at 15:00 at the latest"
+        if c["weekend_cap_pct"] <= 0:
+            return "Weekend trade: the price limit must be above 0"
+        if c["weekend_ema"] < 2:
+            return "Weekend trade: the average needs 2 candles or more"
+        if c["weekend_gap_days"] < 2:
+            return "Weekend trade: a break is 2 days or more"
+    if c["evening_on"]:
         if m["evening_sell"] > core.mm("15:00"):
             return "Evening trade: the sale the next day must be at 15:00 at the latest"
         if c["evening_cap_pct"] <= 0:
@@ -296,7 +309,7 @@ def _reason(t: dict) -> str:
         return "SL"
     if t["why"] == "target":
         return "TP"
-    return "NEXT_MORNING" if t["leg"] == "evening" else "TIME"
+    return "NEXT_MORNING" if t["leg"] in core.NIGHTS else "TIME"
 
 
 def _book(t: dict) -> SphinxTrade:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # backend/app/utils/test_snx_places.py
 #
-# ── SNX_V1_20261228 ── (TD-390) TC-SNXP-0001 … 0042. Sphinx is the app's only strategy that trades SENSEX options. They are on
+# ── SNX_V1_20261228 ── (TD-390) TC-SNXP-0001 … 0045. Sphinx is the app's only strategy that trades SENSEX options. They are on
 # BSE, not on NSE: Kite knows them as "BFO:…", BSE charges another rate, and they settle against the SENSEX. Every place
 # outside Sphinx's own folder that took an option for an NSE one is asked here with a real Sensex symbol, and with a NIFTY
 # one beside it, whose answer must be what it always was. The second half: Sphinx stands in every list of strategies.
@@ -251,18 +251,43 @@ try:
              "held overnight": S in SQ.OVERNIGHT_EXEMPT_STRATEGIES, "still working": S in SW.RULES, "closing job": SW.CLOSING_JOBS.get("snx_v1_eod_backstop") == (S,)}
     check("TC-SNXP-0024", "Sphinx is in every list Beacon and Ember are in", all(where.values()), [k for k, v in where.items() if not v])
     mine, fixed = SL.DEFAULT_STRATEGY_CONFIGS[S], CORE.FLAT_DEFAULTS
-    check("TC-SNXP-0025", "Settings holds the mode (PAPER), the lots and the three switches, nothing of the rules, and every value is the one the backtest uses",
-          set(mine) == {"trade_execution_mode", "lots", "lot_size", "evening_on", "morning_on", "break_on"} and mine["trade_execution_mode"] == "PAPER"
+    check("TC-SNXP-0025", "Settings holds the mode (PAPER), the lots and the four switches, nothing of the rules, and every value is the one the backtest uses",
+          set(mine) == {"trade_execution_mode", "lots", "lot_size", "weekend_on", "evening_on", "morning_on", "break_on"} and mine["trade_execution_mode"] == "PAPER"
           and {k: v for k, v in mine.items() if k in fixed and fixed[k] != v} == {}, (mine, {k: fixed.get(k) for k in mine}))
     cfg, bad = SL.load_strategy_config_ex(S)
-    check("TC-SNXP-0026", "a machine that has no Sphinx settings yet: PAPER, 10 lots, all three trades on, and the file is written",
+    check("TC-SNXP-0026", "a machine that has no Sphinx settings yet: PAPER, 10 lots, all four trades on, and the file is written",
           not bad and cfg == mine and (TMP / ".scalp-app" / "strategies" / "SNX_V1.json").exists(), (cfg, bad))
+    import json as _json                                       # ── SNX_WEEKEND_20261229 ── the settings an earlier version saved: no weekend switch in them
+    f = TMP / ".scalp-app" / "strategies" / "SNX_V1.json"
+    f.write_text(_json.dumps({"trade_execution_mode": "LIVE", "lots": 1, "lot_size": 0, "evening_on": True, "morning_on": False, "break_on": True}), encoding="utf-8")
+    old, bad = SL.load_strategy_config_ex(S)
+    check("TC-SNXP-0045", "settings saved before there was a weekend trade: it is on, and the mode, the lots and the other switches stay as they were saved",
+          not bad and old == {**mine, "trade_execution_mode": "LIVE", "lots": 1, "weekend_on": True, "morning_on": False}, (old, bad))
     held_over = {}
-    for on in (True, False):
-        SL.save_strategy_config(S, {**mine, "evening_on": on})
-        held_over[on] = tried(SW._should_be_flat, S)
+    for wk, ev in ((True, True), (True, False), (False, True), (False, False)):
+        SL.save_strategy_config(S, {**mine, "weekend_on": wk, "evening_on": ev})
+        held_over[(wk, ev)] = tried(SW._should_be_flat, S)
     SL.save_strategy_config(S, mine)
-    check("TC-SNXP-0027", "a position after the close is expected while the evening trade is on, and a fault when it is off", held_over == {True: False, False: True}, held_over)
+    check("TC-SNXP-0027", "a position after the close is expected while the weekend or the evening trade is on, and a fault when both are off",
+          held_over == {(True, True): False, (True, False): False, (False, True): False, (False, False): True}, held_over)
+    import app.db.sqlite as _conn_mod                          # ── SNX_WEEKEND_20261229 ──
+    keep_conn = _conn_mod.get_conn
+    mem = sqlite3.connect(":memory:")
+    mem.execute("CREATE TABLE paper_trades (strategy_name TEXT, exit_price REAL, trade_class TEXT, trade_mode TEXT)")
+    SL.save_strategy_config(S, {**mine, "weekend_on": False, "evening_on": False})
+    got = []
+    try:
+        _conn_mod.get_conn = lambda: mem
+        for row in (("SNX_V1", None, "break", "LIVE"), ("SNX_V1", 90.0, "weekend", "LIVE"), ("SNX_V1", None, "weekend", "PAPER"), ("SNX_V1", None, "weekend", "LIVE"), ("SNX_V1", None, "evening", "LIVE")):
+            mem.execute("DELETE FROM paper_trades")
+            mem.execute("INSERT INTO paper_trades VALUES (?,?,?,?)", row)
+            got.append(tried(SW._should_be_flat, S))
+        _conn_mod.get_conn = lambda: 1 / 0
+        got.append(tried(SW._should_be_flat, S))
+    finally:
+        _conn_mod.get_conn = keep_conn
+        SL.save_strategy_config(S, mine)
+    check("TC-SNXP-0044", "with both night trades switched off meanwhile, a real weekend or evening option that is still held is expected after the close; a break trade or a paper row is not", got == [True, True, True, False, False, True], got)
 
     print("── 9. the licence, and the account its orders go to")
     keep = (LS.LICENSE_STATUS, LS.ENTITLEMENTS)

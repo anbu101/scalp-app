@@ -200,7 +200,7 @@ export const STRATEGY_REGISTRY = [
     capabilities: {
       hasSelection: true,   // weekly contract, from 10 strikes in the money outward, under a price ceiling
       hasSlots:     false,  // SphinxManager owns all state (paper_trades / trades)
-      hasCEPE:      true,   // calls and puts: evening trade, morning breakout, range break
+      hasCEPE:      true,   // calls and puts: weekend trade, evening trade, morning breakout, range break   ── SNX_WEEKEND_20261229 ──
     },
   },
   // ── SNX_V1_20261228 ── END

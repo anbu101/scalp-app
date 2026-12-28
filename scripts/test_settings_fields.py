@@ -135,7 +135,8 @@ FIELDS = {
         evening_on select false|true
         lots number 1//
         morning_on select false|true
-        trade_execution_mode mode""",   # ── SNX_V1_20261228 ──
+        trade_execution_mode mode
+        weekend_on select false|true""",   # ── SNX_V1_20261228 ── ── SNX_WEEKEND_20261229 ── weekend_on
     "VET_V1": """
         atm_offset number
         atm_offset_by_dte json

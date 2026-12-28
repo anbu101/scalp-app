@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# backend/app/engine/snx_v1/test_sphinx_engine.py — ── SNX_V1_20261228 ── TC-SPH-0150…0210, 0240…0266, 0291, 0311, 0334…0339 (0240 on: ── SNX_LIVE_SAFE_20261228 ──)
+# backend/app/engine/snx_v1/test_sphinx_engine.py — ── SNX_V1_20261228 ── TC-SPH-0150…0210, 0240…0266, 0291, 0311, 0334…0339 (0240 on: ── SNX_LIVE_SAFE_20261228 ──), 0350…0365 (── SNX_WEEKEND_20261229 ──)
 #
 # SNX_V1 "Sphinx" live: the real SphinxEngine, SphinxManager and SphinxLines trade the made-up market of test_sphinx_live.py
 # through a fake Kite at a simulated clock (one tick a second, prices moving inside each minute). Two whole sessions and the
@@ -55,7 +55,7 @@ def check(tc, name, ok, note=""):
 # ───────────────────────────── the market behind a fake Kite ─────────────────────────────
 M = Market()
 D1, D2, D3 = M.live
-SETTINGS = {"trade_execution_mode": "PAPER", "lots": 10, "lot_size": 0, "evening_on": True, "morning_on": True, "break_on": True}
+SETTINGS = {"trade_execution_mode": "PAPER", "lots": 10, "lot_size": 0, "weekend_on": True, "evening_on": True, "morning_on": True, "break_on": True}
 
 
 def day0(d):
@@ -112,6 +112,7 @@ class FakeKite:
         self.no_quote, self.no_hist = (0, 0), (0, 0)           # from .. to (epoch): Kite does not answer
         self.no_oi, self.no_ix, self.ix_last = False, set(), NB      # ix_last: the last minute the index has a candle for
         self.old = {}                                          # symbol: (last price, seconds since that trade, best bid)
+        self.shut = set()                                      # days without a session: they have no candles
         self.refuse, self.mute = {}, set()                     # token: so many refused candle calls / indexes whose options get no answer
         self._cum = {}
 
@@ -207,7 +208,7 @@ class FakeKite:
         assert fr <= to and to - fr <= 60 * 86400
         out, ix = [], IX_OF.get(int(instrument_token))
         for d in M.days:
-            if day0(d) + 86400 <= fr or day0(d) > to:
+            if day0(d) + 86400 <= fr or day0(d) > to or d in self.shut:
                 continue
             b = None if ix else self._bar(SYM_OF[int(instrument_token)], d)
             for m in range(max(0, (fr - day0(d)) // 60 - 555), NB):
@@ -315,13 +316,13 @@ def new_store(until, name=None):
 JOBS = []                                                      # (when it is done, engine, what): the candles come one contract a second
 
 
-def build(day, kite=None, store=None, executor=None, history=None, **cfg):
+def build(day, kite=None, store=None, executor=None, history=None, open_on=trading, **cfg):
     kite = kite or FakeKite()
     flat = dict(SETTINGS, **cfg)
     mgr = MG.SphinxManager(executor, cfg_fn=lambda: flat, notifier=Notif(), clock=CLOCK, sleep=lambda s: setattr(CLOCK, "t", CLOCK.t + s))
     store = store or new_store(day)
     eng = EN.SphinxEngine(mgr, feed=SphinxFeed(lambda: kite, instruments), store=store, history_fn=history or (lambda s, u: {"sessions": 16, "last": str(u)}),
-                          clock=CLOCK, sleep=lambda s: setattr(CLOCK, "t", CLOCK.t + s), trading_day_fn=trading, threads=False)
+                          clock=CLOCK, sleep=lambda s: setattr(CLOCK, "t", CLOCK.t + s), trading_day_fn=open_on, threads=False)
     eng.flat = flat
     real = eng._fill_job
 
@@ -354,18 +355,27 @@ def gauge_of(d):
     return core.gauge({ix: M.lines(ix, d) for ix in INDEXES}, M.past(d))
 
 
-def signals_of(d, X, legs=core.LEGS):
+ORDER = {leg: n for n, leg in enumerate(core.LEGS)}
+
+
+def signals_of(d, X, legs=core.LEGS, gap=1, cfg=CFG):
+    """gap = calendar days to the next session: two and more, and the weekend trade is asked in the evening trade's place."""
     pr, A = M.prior(d), M.ix[("S", d)]
+    no = core.blocked_side(core.yesterday_move(pr["S"][-1][NB - 1, 3], pr["S"][-2][NB - 1, 3], M.ur[("S", d)]), cfg)
     lv, out = core.day_levels(pr["S"][-1]), []
     up, dn = core.morning_marks(pr["S"] + [A], [None] * len(pr["S"]) + [lv], CFG)[-1]
     if "morning" in legs:
-        out += [(m, 1, "morning", s) for m, s in core.morning_signals(up, dn, lv, M.ur[("S", d)], CFG)]
+        out += [(m, ORDER["morning"], "morning", s) for m, s in core.morning_signals(up, dn, lv, M.ur[("S", d)], CFG) if s != no]
     if "break" in legs:
-        out += [(m, 2, "break", s) for m, s in core.break_signals(A, X, CFG)]
+        out += [(m, ORDER["break"], "break", s) for m, s in core.break_signals(A, X, CFG) if s != no]
     side, _ = core.evening_side([core.evening_move(M.ix[(ix, d)], M.ur[(ix, d)], CFG) for ix in INDEXES], CFG)
     now, usual = core.price_now(M.lines("S", d, upto=359)["p"]), core.price_usual(M.before(d), M.left(d, M.expiry("S", d)))
-    if "evening" in legs and side is not None and core.price_ok(side, now, usual):
-        out.append((359, 0, "evening", side))
+    side = side if side is not None and core.price_ok(side, now, usual) else None
+    if gap >= 2 and "weekend" in legs:
+        w, _ = core.weekend_side(core.hourly_trend(pr["S"] + [A[:360]], CFG), side)
+        out += [(359, ORDER["weekend"], "weekend", w)] if w is not None else []
+    elif "evening" in legs and side is not None:
+        out.append((359, ORDER["evening"], "evening", side))
     return sorted(out)
 
 
@@ -377,11 +387,11 @@ def strike_of(d, m, leg, side):
                             lambda k: (float(C[j(k), side, m]), float(V[j(k), side, m])) if V[j(k), side, m] > 0 else None, CFG)
 
 
-def book(d, X, got, free=-1, legs=core.LEGS):
+def book(d, X, got, free=-1, legs=core.LEGS, gap=1, cfg=CFG):
     """The trades core wants on day d with the sales of `got` (one position, two losing trades). -> [(minute, leg, side, symbol)]"""
-    want, lost, i = [], {"morning": 0, "break": 0, "evening": 0}, 0
-    for m, _, leg, side in signals_of(d, X, legs):
-        if m <= free or (leg != "evening" and lost[leg] >= 2):
+    want, lost, i = [], dict.fromkeys(core.LEGS, 0), 0
+    for m, _, leg, side in signals_of(d, X, legs, gap, cfg):
+        if m <= free or (leg not in core.NIGHTS and lost[leg] >= 2):
             continue
         k = strike_of(d, m, leg, side)
         if k is None:
@@ -402,7 +412,7 @@ def as_trades(d, rs):
 
 def exit_wrong(kite, r):
     """Was the option sold in the first two seconds it had to go, for the right reason, at the price of that moment? -> what is wrong"""
-    d, out = date_of(r["entry_time"]), mm({"morning": "15:01", "break": "15:11", "evening": "23:59"}[r["trade_class"]])
+    d, out = date_of(r["entry_time"]), mm({"morning": "15:01", "break": "15:11", "evening": "23:59", "weekend": "23:59"}[r["trade_class"]])
     for t in range(r["entry_time"] + 1, r["exit_time"] + 5):
         p = kite.price(r["symbol"], t)
         why = "TIME" if t >= day0(d) + (555 + out) * 60 else None
@@ -519,7 +529,7 @@ def main():
           and ev["lot_size"] == 20 and ev["group_id"] == "SNX" and ev["sl_price"] == ev["tp_price"] == 0 and mgr.pos is not None and eng.phase() == "HOLDING_OVERNIGHT", ev)
     sl = r1[0]
     check("TC-SPH-0155", "the stop and target of a morning trade are in the row, a break has only a stop", abs(sl["sl_price"] - .88 * sl["entry_price"]) < .006
-          and abs(sl["tp_price"] - 1.75 * sl["entry_price"]) < .006 and r1[1]["tp_price"] == 0 and abs(r1[1]["sl_price"] - .75 * r1[1]["entry_price"]) < .006, r1[:2])
+          and abs(sl["tp_price"] - 2 * sl["entry_price"]) < .006 and r1[1]["tp_price"] == 0 and abs(r1[1]["sl_price"] - .75 * r1[1]["entry_price"]) < .006, r1[:2])
     q = kite.asked
     early = [t for t, n in q if t < at(D1, "09:21")]
     burst = max(sum(1 for t, _ in q if a <= t < a + 1) for a in {t for t, _ in q})
@@ -923,7 +933,7 @@ def main():
     MH.is_trading_day = lambda d=None: True
     try:
         got = []
-        for leg in ("break", "evening"):
+        for leg in ("break", "evening", "weekend"):
             CLOCK.t = at(D1, "15:23")
             mgr.open_trade(symbol=psym, token=TOK[psym], side="CE", leg=leg, ltp=200.0, sig_ts=at(D1, "15:18"))
             snx_live_eod_job()
@@ -932,7 +942,7 @@ def main():
                 mgr.close_trade(reason="MANUAL")
     finally:
         MH.is_trading_day = keep_day
-    check("TC-SPH-0184", "the 15:23 job sells a day trade that is left, never the evening trade", got == [("break", True, "EOD"), ("evening", False, None)], got)
+    check("TC-SPH-0184", "the 15:23 job sells a day trade that is left, never the evening or the weekend trade", got == [("break", True, "EOD"), ("evening", False, None), ("weekend", False, None)], got)
 
     wipe()
     st = new_store(D1)
@@ -1398,6 +1408,205 @@ def main():
     check("TC-SPH-0265", "sold in Kite by hand: Zerodha's list shows that sale, so the row is closed at once and no order is sent", a == 70.0 and len(ex.sent) == 1 and rows()[0]["exit_reason"] == "BROKER_FLAT"
           and codes() == ["BROKER_FLAT"], (a, ex.sent, ALERTS))
 
+    # ── SNX_WEEKEND_20261229 ── BEGIN
+    print("the weekend trade: 29 Dec has no session, so 28 Dec is the last one before a break of two days")
+    away = lambda d: trading(d) and d != D2                       # noqa: E731
+
+    def closed_29(executor=None, **cfg):
+        wipe()
+        BT.reset_app_orders()
+        kk = FakeKite()
+        kk.shut = {D2}
+        ex = FakeExec(kk, executor) if executor is not None else None
+        return kk, ex, lambda d, st=None, **more: build(d, kite=kk, executor=ex, store=st, open_on=away, **{**cfg, **more})[:2]
+    kk, _, start_ = closed_29()
+    st = new_store(D1)
+    mgr, eng = start_(D1, st)
+    run(eng, at(D1, "09:04", 30), at(D1, "15:31"))
+    w1 = rows()
+    want = book(D1, X1, w1, gap=2)
+    we = w1[-1]
+    check("TC-SPH-0350", f"28 Dec: core's trades again, with the weekend trade in the evening trade's place: {[(hm(m), leg) for m, leg, _, _ in want]}", as_trades(D1, w1) == want and want[-1][1] == "weekend"
+          and [r["trade_class"] for r in w1].count("evening") == 0 and as_trades(D1, w1)[:-1] == as_trades(D1, r1)[:-1], (as_trades(D1, w1), want))
+    spot_ = float(M.ix[("S", D1)][359, 3])
+    check("TC-SPH-0351", "bought at 15:15 for at most 0.6 % of the index, 200 units, no stop, no target; the backstop of 15:22 leaves it, and the panel says over the night", we["entry_time"] - at(D1, "15:15") in range(3, 8)
+          and we["exit_price"] is None and we["qty"] == 200 and we["entry_price"] <= .006 * spot_ * 1.1 and we["sl_price"] == we["tp_price"] == 0 and eng.phase() == "HOLDING_OVERNIGHT"
+          and eng.live.weekend["said"] == "call" and eng.live.weekend["days"] == 2 and ALERTS == [], (we, eng.live.weekend, ALERTS))
+    run(eng, at(D3, "09:04", 30), at(D3, "09:19", 58))
+    mid = (mgr.pos is not None and mgr.pos.carried, eng.phase(), [t for t, _ in kk.asked if day0(D3) <= t < at(D3, "09:19", 55)], len(rows()))
+    run(eng, at(D3, "09:19", 58), at(D3, "15:31"))
+    x, r3w = rows()[len(w1) - 1], rows()[len(w1):]
+    check("TC-SPH-0352", "the next session is 30 Dec: it is not sold at 09:16 and nothing else is bought, it is sold at 09:20", mid[0] is True and mid[1] == "HOLDING_OVERNIGHT" and mid[3] == len(w1)
+          and x["exit_reason"] == "NEXT_MORNING" and 0 <= x["exit_time"] - at(D3, "09:20") <= 2 and x["exit_price"] == kk.price(x["symbol"], x["exit_time"])[0] and ALERTS == [], (mid, x, ALERTS))
+    check("TC-SPH-0353", "…after it the day goes on, and before New Year's Eve without a break the evening trade is asked again, not the weekend trade",
+          all(r["entry_time"] >= x["exit_time"] for r in r3w) and not eng.live.night and eng.live.weekend["said"] is None and eng.live.evening["said"] is not None, (as_trades(D3, r3w), eng.live.weekend, eng.live.evening))
+
+    kk, ex, start_ = closed_29(executor=[], trade_execution_mode="LIVE")
+    mgr, eng = start_(D1)
+    run(eng, at(D1, "09:05"), at(D1, "15:31"))
+    wl = rows()
+    left_ = {s: q for s, q in ex.held.items() if q}
+    CLOCK.t = at(D3, "09:10")
+    mgr, eng = start_(D3)                                      # the app is started new on 30 Dec
+    run(eng, at(D3, "09:10"), at(D3, "09:19", 58))
+    mid = mgr.pos is not None and (mgr.pos.leg, mgr.pos.carried, mgr.pos.mode, eng.phase()), len(ex.sent)
+    run(eng, at(D3, "09:19", 58), at(D3, "09:21"))
+    x = rows()[len(wl) - 1]
+    check("TC-SPH-0354", "real orders: the same trades as on paper; only the weekend option is left at the broker; after a restart on 30 Dec it is taken up and sold at 09:20, one order",
+          pair(wl) == pair(w1) and left_ == {we["symbol"]: 200} and mid == (("weekend", True, "LIVE", "HOLDING_OVERNIGHT"), 2 * len(wl) - 1) and ex.sent[-1][:3] == ("SELL", we["symbol"], 200)
+          and len(ex.sent) == 2 * len(wl) and x["exit_reason"] == "NEXT_MORNING" and 0 <= x["exit_time"] - at(D3, "09:20") <= 2 and not any(ex.held.values()) and ALERTS == [], (pair(wl), pair(w1), left_, mid, ex.sent, x, ALERTS))
+
+    def row_of(leg, sym, mode="PAPER"):
+        CLOCK.t = at(D1, "15:15", 4)
+        fake_insert(paper_trade_id=leg, strategy_name="SNX_V1", trade_mode=mode, symbol=sym, token=TOK[sym], side="CE", entry_price=100.0, candle_ts=at(D1, "15:14"), sl_price=0, tp_price=0,
+                    qty=200, lots=10, lot_size=20, trade_class=leg, group_id="SNX")
+    got = {}
+    for leg, t0 in (("weekend", "09:18"), ("evening", "09:18"), ("weekend", "09:41")):
+        kk, _, start_ = closed_29()
+        row_of(leg, we["symbol"])
+        mgr, eng = start_(D3)
+        run(eng, at(D3, t0), at(D3, t0) + 180)
+        got[(leg, t0)] = (rows()[0]["exit_reason"], rows()[0]["exit_time"], codes_of("LATE_EXIT") != [])
+    ok = [got[("weekend", "09:18")][:2] == ("NEXT_MORNING", got[("weekend", "09:18")][1]) and 0 <= got[("weekend", "09:18")][1] - at(D3, "09:20") <= 2 and not got[("weekend", "09:18")][2],
+          0 <= got[("evening", "09:18")][1] - at(D3, "09:18") <= 3, 0 <= got[("weekend", "09:41")][1] - at(D3, "09:41") <= 3 and got[("weekend", "09:41")][2]]
+    check("TC-SPH-0355", "the app is started at 09:18: a weekend option waits for 09:20, an evening option goes at once; started at 09:41 the weekend option goes on the first look, and the app says it is late", ok == [True] * 3, (ok, got))
+
+    kk, _, start_ = closed_29()
+    row_of("weekend", we["symbol"])
+    kk.no_hist = (at(D3, "09:00"), at(D3, "09:58"))
+    mgr, eng = start_(D3, trade_execution_mode="OFF")
+    run(eng, at(D3, "09:05"), at(D3, "09:21"))
+    x = rows()[0]
+    check("TC-SPH-0356", "Sphinx is switched to Off over the break and Kite gives no candles that morning: the weekend option is sold at 09:20 all the same", x["exit_reason"] == "NEXT_MORNING"
+          and 0 <= x["exit_time"] - at(D3, "09:20") <= 2 and len(rows()) == 1, (x, ALERTS))
+
+    kk, _, start_ = closed_29(weekend_on=False)
+    mgr, eng = start_(D1)
+    run(eng, at(D1, "09:05"), at(D1, "15:31"))
+    y = rows()
+    want = book(D1, X1, y, gap=2, legs=("evening", "morning", "break"))
+    run(eng, at(D3, "09:05"), at(D3, "09:17"))
+    x = rows()[len(y) - 1]
+    check("TC-SPH-0357", "the weekend trade is switched off: before a break the evening trade is taken as on any other night, and sold at 09:16 of the next session", as_trades(D1, y) == want and want[-1][1] == "evening"
+          and x["exit_reason"] == "NEXT_MORNING" and 0 <= x["exit_time"] - at(D3, "09:16") <= 2, (as_trades(D1, y), want, x))
+
+    kk, _, start_ = closed_29(morning_on=False, break_on=False)
+    mgr, eng = start_(D1)
+    run(eng, at(D1, "15:00"), at(D1, "15:14", 20))
+    eng.flat["weekend_on"] = False
+    run(eng, at(D1, "15:14", 20), at(D1, "15:16"))
+    a = [r["trade_class"] for r in rows()]
+    kk, _, start_ = closed_29(morning_on=False, break_on=False, weekend_on=False)
+    mgr, eng = start_(D1)
+    run(eng, at(D1, "15:00"), at(D1, "15:14", 20))
+    eng.flat["weekend_on"] = True
+    run(eng, at(D1, "15:14", 20), at(D1, "15:16"))
+    check("TC-SPH-0358", "its switch in Settings counts at once: off a minute before, the evening trade is taken; on a minute before, the weekend trade", (a, [r["trade_class"] for r in rows()]) == (["evening"], ["weekend"]), (a, rows()))
+
+    last = lambda d: trading(d) and d != date(2026, 12, 31)      # noqa: E731
+    wipe()
+    mgr, eng, k = build(D3, open_on=last, morning_on=False, break_on=False)
+    run(eng, at(D3, "15:00"), at(D3, "15:17"))
+    check("TC-SPH-0359", "30 Dec before a holiday on the 31st, the day this week's contract ends: neither trade is taken, for nothing could be sold after the break, and the panel says why", rows() == [] and eng.live.night
+          and eng.next_day == date(2027, 1, 1) and "contract ends" in (eng.live.weekend["why"] or "") and any("Weekend trade: no" in t for _, t in eng.live.seen), (rows(), eng.next_day, eng.live.weekend, eng.live.seen))
+
+    ex, m, e, buy = day("never", t0="15:12", t1="15:15", open_on=away)
+    buy("weekend", esym)
+    later(ex, px=100.0)
+    ex.orders.clear()                                          # Zerodha lists the orders of today only
+    BT.reset_app_orders()
+    ALERTS.clear()
+    ex, m, e, buy = day(ex=ex, d=D3, t0="09:05", t1="09:19", 
+                        weekend_on=True, open_on=away)
+    held = m.pos is not None and (m.pos.qty, m.pos.leg, m.pos.carried, m.pos.entry_px, e.phase()), len(ex.sent)
+    run(e, at(D3, "09:19"), at(D3, "09:21"))
+    x = rows()
+    check("TC-SPH-0360", "a real weekend buy fills after the app was closed: on 30 Dec the holdings show it, it is taken up, kept past 09:16 and sold at 09:20 with one order", held == ((200, "weekend", True, 100.0, "HOLDING_OVERNIGHT"), 1)
+          and len(x) == 1 and x[0]["exit_reason"] == "NEXT_MORNING" and x[0]["exit_time"] - at(D3, "09:20") in range(0, 3) and ex.held[esym] == 0 and codes() == ["SNX_ORDER_SETTLED"], (held, x, ex.sent, ALERTS, LOG[-5:]))
+
+    for why in ("KILL", "MANUAL"):
+        kk, ex, start_ = closed_29(executor=[], trade_execution_mode="LIVE", morning_on=False, break_on=False)
+        mgr, eng = start_(D1)
+        run(eng, at(D1, "15:10"), at(D1, "15:31"))
+        ex.how[:] = ["refuse"] * 60
+        CLOCK.t = at(D2, "11:00")                              # the exchange is shut: Zerodha refuses the sale
+        a = mgr.close_trade(reason=why)
+        CLOCK.t += 60
+        ex.how.clear()
+        ex.orders.clear()
+        BT.reset_app_orders()
+        run(eng, at(D3, "09:05"), at(D3, "09:21"))
+        x = rows()
+        got[why] = a is None and len(x) == 1 and x[0]["exit_reason"] == why and at(D3, "09:15") <= x[0]["exit_time"] < at(D3, "09:16") and [o[0] for o in ex.sent] == ["BUY", "SELL"]
+        got[why, 0] = (a, x[0], ex.sent)
+    check("TC-SPH-0362", "KILL or a sale by hand over the break is refused by the closed exchange: the weekend option goes in the first minute of the next session, it does not wait for 09:20", got["KILL"] and got["MANUAL"], got)
+
+    kk, ex, start_ = closed_29(executor=[], trade_execution_mode="LIVE", morning_on=False, break_on=False)
+    mgr, eng = start_(D1)
+    run(eng, at(D1, "15:10"), at(D1, "15:31"))
+    ex.how[:] = ["refuse"] * 9999
+    D4 = date(2026, 12, 31)
+    run(eng, at(D3, "09:05"), at(D3, "09:30"))
+    mid = mgr.pos is not None and mgr.pos.carried
+    ex.how.clear()
+    ex.orders.clear()
+    BT.reset_app_orders()
+    kk.old = {rows()[0]["symbol"]: (100.0, 5, 100.0)}           # (31 Dec is not in the made-up market)
+    run(eng, at(D4, "09:05"), at(D4, "09:21"))
+    x = rows()
+    check("TC-SPH-0363", "a weekend option that could not be sold on its day is sold at 09:20 of the day after, not at the evening trade's 09:16", mid and len(x) == 1 and 0 <= x[0]["exit_time"] - at(D4, "09:20") <= 3
+          and ex.sent[-1][:3] == ("SELL", x[0]["symbol"], 200) and [o[0] for o in ex.sent] == ["BUY", "SELL"], (mid, x, ex.sent[-3:], ALERTS[-3:]))
+
+    ex, m, e, buy = day("half", t0="15:12", t1="15:15", open_on=away)
+    a = buy("weekend", esym)
+    later(ex, px=100.0)
+    ex.orders.clear()
+    BT.reset_app_orders()
+    ALERTS.clear()
+    ex, m, e, buy = day(ex=ex, d=D3, t0="09:05", t1="09:19", weekend_on=True, open_on=away)
+    say = [z for z in ALERTS if z[0] == "SNX_ORDER_SETTLED"]
+    check("TC-SPH-0364", "a real weekend buy that was settled over the break: the message names 09:20 for its sale", a is not None and len(say) == 1 and "sells them at 09:20" in say[0][1], (a, ALERTS))
+
+    kk, _, _ = closed_29(morning_on=False, break_on=False)
+    shut = {D2}
+    mgr, eng, _ = build(D1, kite=kk, morning_on=False, break_on=False, open_on=lambda d: trading(d) and d not in shut)
+    run(eng, at(D1, "11:55"), at(D1, "12:00"))
+    shut.clear()                                               # the file with the holiday cannot be read any more
+    run(eng, at(D1, "15:10"), at(D1, "15:16"))
+    lost = eng.next_day, eng.live.night, [r["trade_class"] for r in rows()]
+    kk, _, _ = closed_29(morning_on=False, break_on=False)
+    mgr, eng, _ = build(D1, kite=kk, morning_on=False, break_on=False, open_on=lambda d: trading(d) and d not in shut)
+    run(eng, at(D1, "11:55"), at(D1, "12:00"))
+    was = eng.next_day, eng.live.night
+    shut.add(D2)
+    run(eng, at(D1, "15:10"), at(D1, "15:16"))
+    x = rows()
+    check("TC-SPH-0365", "a holiday that is entered at noon counts the same day: 15:14 sees the break and takes the weekend trade in the evening trade's place; one that is gone at 15:14 still counts", lost == (D3, True, ["weekend"]) and was == (D2, False)
+          and (eng.next_day, eng.live.night, eng.live.weekend["days"]) == (D3, True, 2) and [r["trade_class"] for r in x] == ["weekend"], (lost, was, eng.next_day, eng.live.weekend, x))
+
+    print("the yesterday rule")
+    lim = round(abs(core.yesterday_move(M.ix[("S", D2)][NB - 1, 3], M.ix[("S", D1)][NB - 1, 3], M.ur[("S", D3)])) - .01, 3)
+    tight = dict(CFG, yesterday_max=lim)
+    wipe()
+    st = new_store(D1)
+    for d in (D1, D2):
+        for ix in INDEXES:
+            st.put(ix, d, M.lines(ix, d), expiry=M.expiry(ix, d).isoformat(), src=SL.HISTORY, sig="t")
+    keep_flat = core.FLAT_DEFAULTS["yesterday_max"]
+    core.FLAT_DEFAULTS["yesterday_max"] = lim                  # (no field of Settings: a limit that the day before D3 is just over)
+    try:
+        mgr, eng, k = build(D3, store=st)
+        run(eng, at(D3, "09:05"), at(D3, "15:16"))
+    finally:
+        core.FLAT_DEFAULTS["yesterday_max"] = keep_flat
+    y, want = rows(), None
+    want = book(D3, X3, y, cfg=tight)
+    free_ = [w[:3] for w in book(D3, X3, r3)]
+    say = [t for _, t in eng.live.seen if "yesterday" in t]
+    check("TC-SPH-0361", f"30 Dec with a limit just under the move of 29 Dec ({eng.live.moved:+.2f} usual ranges): the {('puts', 'calls')[eng.live.no_side == 0]} of the morning and break trade are left out, as core says, and the panel says why",
+          eng.live.no_side is not None and as_trades(D3, y) == want and len(say) >= 1 and all(w[2] != eng.live.no_side or w[1] in core.NIGHTS for w in as_trades(D3, y)), (as_trades(D3, y), want, free_, eng.live.seen))
+    # ── SNX_WEEKEND_20261229 ── END
+
     # ── the app's own files ──
     print("the app's own files (in the throw-away HOME)")
     import csv
@@ -1492,9 +1701,11 @@ def main():
     json.dumps(adm, allow_nan=False)
     check("TC-SPH-0199", "the state route: position with leg, stop and target, the gauge with its history, the evening reading, the switches, the levels, the rules; it is plain JSON",
           adm.get("running") and adm["mode"] == "PAPER" and pos.get("leg") in core.LEGS and pos.get("sl") and g["value"] is not None and g["need"] == 1.25 and g["history"] == {"S": 16, "N": 16, "B": 16}
-          and g["at"] == "10:06" and adm["switches"] == {"evening": True, "morning": True, "break": True} and adm["evening"]["moves"] is None and adm["levels"]["r1"] and adm["cfg"]["break_gauge"] == 1.25
+          and g["at"] == "10:06" and adm["switches"] == {"weekend": True, "evening": True, "morning": True, "break": True}
+          and adm["weekend"] == {"night": False, "days": 1, "trend": None, "said": None, "why": None} and adm["yesterday"]["need"] == 1.2 and adm["yesterday"]["blocks"] is None
+          and abs(adm["yesterday"]["move"] - eng.live.moved) < .006 and adm["cfg"]["weekend_sell"] == "09:20" and adm["cfg"]["morning_target_pct"] == 100 and adm["evening"]["moves"] is None and adm["levels"]["r1"] and adm["cfg"]["break_gauge"] == 1.25
           and adm["signals"] and adm["seen"] and adm["expiry"] == "2026-12-31" and adm["next_session"]["date"] == "2026-12-29", adm)
-    leak = [x for x in ("signals", "seen", "levels", "picks", "refused", "next_session", "gauge", "evening", "switches") if std.get(x)] + \
+    leak = [x for x in ("signals", "seen", "levels", "picks", "refused", "next_session", "gauge", "evening", "weekend", "yesterday", "switches") if std.get(x)] + \
            [x for x in (std.get("cfg") or {}) if x not in ("lots", "lot_size")] + [x for x in ("leg", "sl", "tp") if (std.get("position") or {}).get(x) is not None]
     check("TC-SPH-0200", "…a standard licence keeps its position and trades, and no rule, reading, signal, level or leg", not leak and (std.get("position") or {}).get("symbol") == pos.get("symbol")
           and std.get("trades"), (leak, std))
