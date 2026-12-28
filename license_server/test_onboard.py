@@ -243,7 +243,7 @@ check("TC-LICONB-0001 the VPS box is checked before anything runs: a bad IP, ser
       "range, lots above the licence's max lots, or LIVE without the confirmation box are refused with a sentence; "
       "LIVE with the box passes; ALL ★ means every strategy with a lots map; the name comes from the label's first word",
       all(v != "accepted" for v in bad.values()) and "max lots (5)" in bad["cap"] and "confirmation box" in bad["live"]
-      and ok_live["strategies"]["IC_V4"] == {"mode": "LIVE", "lots": 1} and set(ok_all["strategies"]) == set(onboard.LOTS_PATHS)
+      and ok_live["strategies"]["IC_V4"] == {"mode": "LIVE", "lots": 1} and set(ok_all["strategies"]) == set(onboard.strategy_catalog.lots_paths())
       and onboard.hostname_for("Ravi - cousin") == "scalp-ravi" and onboard.hostname_for("  Priya K.") == "scalp-priya"
       and onboard.hostname_for("") == "", bad)
 
@@ -253,7 +253,7 @@ ns = {}
 exec(compile(src.split("PAPER_LOTS_KEY")[0], "lots_whitelist", "exec"), ns)
 check("TC-LICONB-0002 the lots fields onboarding sets are exactly the app's lots allow-list (backend/app/config/"
       "lots_whitelist.py), so the app accepts every one of them",
-      ns.get("LOTS_PATHS") == onboard.LOTS_PATHS, (ns.get("LOTS_PATHS"), onboard.LOTS_PATHS))
+      ns.get("LOTS_PATHS") == onboard.strategy_catalog.lots_paths(), (ns.get("LOTS_PATHS"), onboard.strategy_catalog.lots_paths()))
 
 # ── 0003 admin-only, no Tailscale key, refused box creates no licence ──
 n0 = len(db.list_licenses())
@@ -331,7 +331,7 @@ check("TC-LICONB-0008 once the app reports it joins the fleet; each chosen strat
       len(fleet_in) == 1 and {"kind": "set", "args": {"strategy": "IC_V4", "path": "trade_execution_mode", "value": "PAPER",
                                                      "vtype": "str", "confirm": False}, "by": "onboarding"} in sets
       and any(b["args"].get("strategy") == "VET_V1" and b["args"].get("value") == "OFF" for b in sets)
-      and ic_lots == onboard.LOTS_PATHS["IC_V4"] and all(b["args"]["value"] == 2 for b in sets if b["args"].get("path") in ic_lots)
+      and ic_lots == onboard.strategy_catalog.lots_paths()["IC_V4"] and all(b["args"]["value"] == 2 for b in sets if b["args"].get("path") in ic_lots)
       and not any(b["args"].get("strategy") == "VET_V1" and "lots" in b["args"].get("path", "") for b in sets)
       and [b["kind"] for b in sets].count("restart") == 1 and sets[-1]["kind"] == "restart"
       and all(m["token"] == "T" * 43 for m in MON_SEEN), (sets, fleet_in))

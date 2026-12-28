@@ -6,6 +6,7 @@
 # SCALP_V1) could not be saved. openCreate() and openEdit() now show it again.
 # The behaviour cases run the page's own functions in node against a stub DOM.
 # ── LICENSE_EDIT_USER_20261226 ── (DEF-324) Edit saves the name and the Tailscale share email: TC-LICADM-0010…0011
+# ── LICENSE_STRATEGY_LIST_20261228 ── (TD-391, DEF-351) the strategy chips come from the server: TC-LICADM-0012…0014
 #   python3 license_server/test_admin_form_buttons.py      (from the repo root)
 import json
 import re
@@ -52,6 +53,7 @@ let editingKey = null;
 let chips = [];
 const buildChips = sel => { chips = sel.slice(); };
 const chipValues = () => chips;
+const refreshChips = () => {}, adminOnlyOk = () => true;   // ── LICENSE_STRATEGY_LIST_20261228 ── its own cases below
 const loadLicenses = () => {};
 const toast = () => {};
 const calls = [];
@@ -135,6 +137,63 @@ else:
           and out["changed"]["calls"] == [[U, None, None], [S, None, "new@x.io"]] and out["changed"]["form"] == "none"
           and out["emptied"]["calls"] == [] and "Remove VPS" in out["emptied"]["err"]
           and out["failed"]["form"] == "flex" and "The rest is saved" in out["failed"]["err"], (out, r.stderr[-300:]))
+
+    # ── LICENSE_STRATEGY_LIST_20261228 BEGIN ── the chips, with a DOM just big enough for them
+    m = re.search(r"^let STRATEGIES = \[\];.*?^const stratName[^\n]*\n", HTML, re.S | re.M)
+    cv = re.search(r"^const chipValues = .*?;\n", HTML, re.S | re.M)
+    H2 = r"""
+const mkEl = () => { const cls = new Set(); const e = {children: [], dataset: {}, style: {}, value: "", textContent: "", title: "",
+  classList: {add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c), toggle: c => cls.has(c) ? cls.delete(c) : cls.add(c)},
+  appendChild(c) { this.children.push(c); }, querySelector() { return this.children.find(c => c.dataset.id === "*"); }};
+  Object.defineProperty(e, "className", {set(v) { cls.clear(); v.split(" ").filter(Boolean).forEach(c => cls.add(c)); }});
+  Object.defineProperty(e, "innerHTML", {set() { e.children = []; }}); return e; };
+const els = {}, el = id => els[id] || (els[id] = mkEl());
+globalThis.document = {getElementById: el, createElement: mkEl,
+  querySelectorAll: () => el("fStrats").children.filter(c => c.classList.contains("on"))};
+let asked = [], yes = true; globalThis.confirm = m => { asked.push(m); return yes; };
+let answer = {strategies: [{id: "VET_V1", code: "Velvet", admin_only: false}, {id: "BB_V3", code: "Beacon", admin_only: true}], release_error: ""};
+async function call(path) { if (answer instanceof Error) throw answer; return path === "/admin/strategies" ? answer : null; }
+__FUNCS__
+(async () => {
+  const out = {}, chips = () => el("fStrats").children.map(c => [c.dataset.id, c.textContent, c.classList.contains("on")]);
+  buildChips(["VET_V1", "OLD_V1"]); out.before = chipValues();       // the list has not come yet
+  await refreshChips(); out.after = chips(); out.values = chipValues(); out.note = el("fStratNote").textContent;
+  el("fStrats").children.find(c => c.dataset.id === "BB_V3").onclick();
+  answer = {strategies: answer.strategies.concat([{id: "NEW_V1", code: "Newton"}]), release_error: "HTTP Error 404"};
+  await refreshChips(); out.kept = chipValues(); out.has = chips().some(c => c[1] === "NEW_V1 · Newton"); out.note2 = el("fStratNote").textContent;
+  answer = new Error("HTTP 502"); await refreshChips(); out.down = [chips().length, chipValues(), el("fStratNote").textContent];
+  out.admin = [adminOnlyOk(["BB_V3"], true, "D"), asked.length];
+  out.none = [adminOnlyOk(["VET_V1"], false, "D"), asked.length];
+  yes = false; out.no = [adminOnlyOk(["BB_V3"], false, "Ravi"), asked.slice()];
+  yes = true; out.yes = adminOnlyOk(["BB_V3"], false, "Ravi");
+  console.log(JSON.stringify(out));
+})();
+"""
+    f2 = Path(tempfile.mkdtemp(prefix="licadm_chips_")) / "h.js"
+    f2.write_text(H2.replace("__FUNCS__", "\n".join([m.group(0) if m else "", cv.group(0) if cv else ""] + [
+        fn(x) for x in ("loadStrategies", "refreshChips", "adminOnlyOk", "buildChips")])), encoding="utf-8")
+    r = subprocess.run([node, str(f2)], capture_output=True, text=True, timeout=60)
+    shutil.rmtree(f2.parent, ignore_errors=True)
+    try:
+        o = json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        o = {}
+    check("TC-LICADM-0012 the form's strategies are the server's list with their codenames, Beacon among them marked 'admins only'; a "
+          "strategy on the licence that is not on the list is shown ticked, so Save never takes it away unseen",
+          o.get("after") == [["*", "ALL ★", False], ["VET_V1", "VET_V1 · Velvet", True], ["BB_V3", "BB_V3 · Beacon · admins only", False],
+                             ["OLD_V1", "OLD_V1 · not on the list", True]] and o["before"] == o["values"] == ["VET_V1", "OLD_V1"]
+          and o["note"] == "", (o, r.stderr[-400:]))
+    check("TC-LICADM-0013 opening the form asks for the list again: a new strategy appears and the ticks made meanwhile stay; when the "
+          "release or the server cannot be read the form says so and keeps the chips it had",
+          o.get("kept") == ["VET_V1", "BB_V3", "OLD_V1"] and o["has"] and "404" in o["note2"] and "Could not check" in o["note2"]
+          and o["down"][0] == 5 and o["down"][1] == o["kept"] and "HTTP 502" in o["down"][2], (o, r.stderr[-400:]))
+    asks = 'if (!adminOnlyOk(strategies, body.tier === "ADMIN", body.label)) return;' in sf \
+        and 'if (!adminOnlyOk(strategies, document.getElementById("fUi").value === "admin", label)) return;' in sf
+    check("TC-LICADM-0014 giving an 'admins only' strategy to a user with the standard view asks first, naming it and the user, and no "
+          "stops the save; an admin (Dhivakar) is not asked, nor for other strategies",
+          o.get("admin") == [True, 0] and o["none"] == [True, 0] and o["no"][0] is False and "BB_V3 · Beacon" in o["no"][1][0]
+          and "Ravi" in o["no"][1][0] and o["yes"] is True and asks, (o, asks, r.stderr[-400:]))
+    # ── LICENSE_STRATEGY_LIST_20261228 END ──
 
 print(f"\n{OK[0]} passed, {len(FAILS)} failed")
 sys.exit(1 if FAILS else 0)

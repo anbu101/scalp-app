@@ -71,7 +71,7 @@ echo "=================================================================="
 # ── VPS_LOG_UPLOAD_20261215 ── vps_logs.py (TD-234: each VPS's day logs, kept 14 days)
 # ------------------------------------------------------------------
 # ── TRUST_MIRROR_20261217 ── vps_mirror.py (TD-276: a read-only mirror of a VPS backup for an admin licence)
-for f in server.py db.py signing.py keygen.py notify.py liveness_watch.py engine_lease.py update_pin.py vps_backups.py vps_logs.py vps_mirror.py server_meta.py portal_users.py onboard.py requirements.txt scalp-license.service admin_ui.html strategy_defaults.json; do   # ── MONITOR_DEPLOY_FILES_20261127 ── portal_users.py
+for f in server.py db.py signing.py keygen.py notify.py liveness_watch.py engine_lease.py update_pin.py strategy_catalog.py strategy_list.json vps_backups.py vps_logs.py vps_mirror.py server_meta.py portal_users.py onboard.py requirements.txt scalp-license.service admin_ui.html strategy_defaults.json; do   # ── MONITOR_DEPLOY_FILES_20261127 ── portal_users.py
   if [ ! -f "$f" ]; then
     echo "MISSING file next to this script: $f — aborting."; exit 1
   fi
@@ -79,16 +79,15 @@ done
 
 # ------------------------------------------------------------------
 # ── LICENSE_STRATEGY_SYNC_20261016 ── refuse to deploy strategy lists that
-# have drifted from the app (a strategy missing from admin_ui.html is
-# silently STRIPPED from a license on save). SKIP_STRATEGY_SYNC=1 overrides.
+# have drifted from the app. SKIP_STRATEGY_SYNC=1 overrides.
+# ── LICENSE_STRATEGY_LIST_20261228 ── strategy_catalog.py + strategy_list.json (TD-391): the list is made from the app.
 # ------------------------------------------------------------------
 if [ -f check_strategy_sync.py ]; then
   echo ""
   echo "[0/4] Checking strategy lists against the app..."
   if ! python3 check_strategy_sync.py; then
     if [ "${SKIP_STRATEGY_SYNC:-0}" != "1" ]; then
-      echo "Fix the drift above (usually: add the id to server.py KNOWN_STRATEGY_IDS +"
-      echo "admin_ui.html ALL_STRATEGIES, then run gen_strategy_defaults.py) — or re-run"
+      echo "Fix it with: python3 license_server/gen_strategy_defaults.py — or re-run"
       echo "with SKIP_STRATEGY_SYNC=1 to deploy anyway. Aborting."
       exit 1
     fi
@@ -102,7 +101,7 @@ fi
 echo ""
 echo "[1/4] Copying files to droplet..."
 ssh $SSH_OPTS "$SSH_USER@$DROPLET_IP" "mkdir -p $REMOTE_DIR"
-scp $SSH_OPTS -q server.py db.py signing.py keygen.py notify.py liveness_watch.py engine_lease.py update_pin.py vps_backups.py vps_logs.py vps_mirror.py server_meta.py portal_users.py onboard.py requirements.txt scalp-license.service admin_ui.html strategy_defaults.json \
+scp $SSH_OPTS -q server.py db.py signing.py keygen.py notify.py liveness_watch.py engine_lease.py update_pin.py strategy_catalog.py strategy_list.json vps_backups.py vps_logs.py vps_mirror.py server_meta.py portal_users.py onboard.py requirements.txt scalp-license.service admin_ui.html strategy_defaults.json \
     "$SSH_USER@$DROPLET_IP:$REMOTE_DIR/"
 echo "      done."
 

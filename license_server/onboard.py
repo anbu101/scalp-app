@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import db
 import portal_users
+import strategy_catalog   # ── LICENSE_STRATEGY_LIST_20261228 ──
 
 SECRETS_DIR = Path(os.environ.get("LICSRV_SECRETS_DIR", Path(__file__).resolve().parent / "secrets"))
 SSH_KEY = SECRETS_DIR / "onboard_ssh_key"
@@ -61,18 +62,8 @@ TITLES = {"license": "Licence", "ts_key": "Tailscale key", "install": "Install",
 NO_VPS_STEPS = ("license", "welcome")
 MODES = ("OFF", "PAPER", "LIVE")
 LIVE_MODES = ("LIVE", "PAPER_LIVE")
-# The lots fields "lots" sets at onboarding: the app's own lots allow-list (backend/app/config/lots_whitelist.py;
-# test_onboard.py keeps the two equal). A strategy not listed gets its mode only; its lots stay at the default.
-LOTS_PATHS: Dict[str, List[str]] = {
-    "SCALP_V1": ["quantity.lots"], "SCALP_V3": ["quantity.lots"], "SCALP_V5": ["quantity.lots"],
-    "HA_V1": ["quantity.lots"], "BB_V1": ["lots"], "BB_V2": ["ce_lots", "pe_lots"], "TSG_V1": ["lots", "expiry_lots"],
-    "TSG_V2": ["lots", "expiry_lots"],   # ── LICENSE_TSG_V2_20261216 ── Tigris 2 (DEF-184)
-    "TMA_V1": ["c1.sell.lots", "c1.buy.lots"], "TMA_V2": ["s1.main.lots", "s1.hedge.lots"], "VET_V1": ["quantity.lots"],
-    "ORB_V1": ["lots"], "EMC_V1": ["lots"], "BB_V3": ["lots"], "SNX_V1": ["lots"], "BRK_V1": ["quantity.lots"],
-    "IC_V1": ["legs.0.lots", "legs.1.lots", "legs.2.lots", "legs.3.lots"],
-    "IC_V2": ["legs.0.lots", "legs.1.lots", "legs.2.lots", "legs.3.lots", "adjust.L1.lots", "adjust.L2.lots"],
-    "IC_V4": ["legs.0.lots", "legs.1.lots", "legs.2.lots", "legs.3.lots", "adjust.L1.lots", "adjust.L2.lots"],
-}
+# ── LICENSE_STRATEGY_LIST_20261228 ── the lots fields "lots" sets at onboarding are the app's own lots allow-list, from strategy_catalog.lots_paths().
+# A strategy without any gets its mode only; its lots stay at the default.
 IP_RE = re.compile(r"^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$")
 HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -167,7 +158,8 @@ def clean_vps(vps: Any, strategies: List[str], max_lots: Optional[int] = None) -
         raise ValueError("the share email does not look like an email address")
     raw = vps.get("strategies") if isinstance(vps.get("strategies"), dict) else {}
     out: Dict[str, Dict[str, Any]] = {}
-    chosen = [s for s in strategies if s != "*"] or sorted(LOTS_PATHS)   # ALL ★ = every strategy with a lots map
+    lots_paths = strategy_catalog.lots_paths()
+    chosen = [s for s in strategies if s != "*"] or sorted(lots_paths)   # ALL ★ = every strategy with a lots map
     for sid in chosen:
         row = raw.get(sid) if isinstance(raw.get(sid), dict) else {}
         mode = str(row.get("mode") or "OFF").upper()
@@ -185,7 +177,7 @@ def clean_vps(vps: Any, strategies: List[str], max_lots: Optional[int] = None) -
                 raise ValueError(f"{sid}: lots must be between 1 and 999")
             if max_lots and lots > max_lots:
                 raise ValueError(f"{sid}: {lots} lots is above this licence's max lots ({max_lots})")
-            if sid not in LOTS_PATHS:
+            if sid not in lots_paths:
                 lots = None   # no known lots field: the app's default stays
         out[sid] = {"mode": mode, "lots": lots}
     live = [sid for sid, r in out.items() if r["mode"] in LIVE_MODES]
@@ -233,7 +225,7 @@ def setup_info() -> Dict[str, Any]:
     return {"ssh_public_key": pub, "tailscale_key_present": bool(ts_api_key()), "tailnet": TS_TAILNET,
             "support_contact": str(db.get_setting("onboard_support_contact", "") or ""),
             "taken_hostnames": _taken_for_page(),   # ── ONBOARD_NAMES_20261215 ──
-            "lots_paths": LOTS_PATHS, "installer_url": INSTALLER_URL}
+            "lots_paths": strategy_catalog.lots_paths(), "installer_url": INSTALLER_URL}
 
 
 def _taken_for_page() -> List[str]:
@@ -478,14 +470,15 @@ def _set_and_wait(key: str, args: Dict[str, Any]) -> Dict[str, Any]:
 
 def _step_strategies(st: Dict[str, Any], ctx: _Ctx) -> str:
     key, done, any_on = st["key"], [], False
+    lots_paths = strategy_catalog.lots_paths()
     for sid, row in (st["vps"].get("strategies") or {}).items():
         mode = row.get("mode") or "OFF"
         _set_and_wait(key, {"strategy": sid, "path": "trade_execution_mode", "value": mode, "vtype": "str",
                             "confirm": mode in LIVE_MODES})
-        if row.get("lots") and sid in LOTS_PATHS:
-            for p in LOTS_PATHS[sid]:
+        if row.get("lots") and sid in lots_paths:
+            for p in lots_paths[sid]:
                 _set_and_wait(key, {"strategy": sid, "path": p, "value": int(row["lots"]), "vtype": "int", "confirm": False})
-        done.append(f"{sid} {mode}" + (f" × {row['lots']}" if row.get("lots") and sid in LOTS_PATHS else ""))
+        done.append(f"{sid} {mode}" + (f" × {row['lots']}" if row.get("lots") and sid in lots_paths else ""))
         any_on = any_on or mode != "OFF"
     if any_on:
         _set_and_wait(key, {"_kind": "restart", "confirm": False})

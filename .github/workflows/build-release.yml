@@ -1354,13 +1354,29 @@ jobs:
       GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
       REPO: anbu101/scalp-releases
     steps:
+      # >>> LICENSE_STRATEGY_LIST_20261228 BEGIN <<<
+      # The licence server reads this file from the newest release, so a new strategy is in
+      # License Admin without a deploy of that server (license_server/strategy_catalog.py).
+      # Made from this tag's own app code. Never holds a release up: if it fails, the last
+      # release's list is carried forward below.
+      - name: Checkout (for the strategy list)
+        uses: actions/checkout@v4
+        continue-on-error: true
+      - name: Publish the strategy list
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python3 license_server/gen_strategy_defaults.py
+          gh release upload "${GITHUB_REF_NAME}" license_server/strategy_list.json -R "$REPO" --clobber
+      # >>> LICENSE_STRATEGY_LIST_20261228 END <<<
+
       - name: Copy forward missing platform manifests
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           # VPS_UPDATER_20261208: the Linux manifest, installer and updater carry forward too,
           # so releases/latest/download/install-scalp-vps.sh never 404s.
-          MANIFESTS="latest-darwin-aarch64.json latest-darwin-x86_64.json latest-windows-x86_64.json latest-linux-x86_64.json install-scalp-vps.sh scalp_vps_update.py"
+          MANIFESTS="latest-darwin-aarch64.json latest-darwin-x86_64.json latest-windows-x86_64.json latest-linux-x86_64.json install-scalp-vps.sh scalp_vps_update.py strategy_list.json"
 
           NEW_ASSETS="$(gh release view "$TAG" -R "$REPO" --json assets -q '.assets[].name' || true)"
           echo "Assets on ${TAG}:"; echo "$NEW_ASSETS"

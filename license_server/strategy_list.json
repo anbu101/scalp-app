@@ -1,0 +1,21 @@
+{"strategies": [
+  {"admin_only": false, "code": "Scala", "id": "SCALP_V1", "lots": ["quantity.lots"]},
+  {"admin_only": false, "code": "Bobbin", "id": "BB_V1", "lots": ["lots"]},
+  {"admin_only": false, "code": "Baobab", "id": "BB_V2", "lots": ["ce_lots", "pe_lots"]},
+  {"admin_only": false, "code": "Harbor", "id": "HA_V1", "lots": ["quantity.lots"]},
+  {"admin_only": false, "code": "Scenic", "id": "SCALP_V3", "lots": ["quantity.lots"]},
+  {"admin_only": false, "code": "Scribe", "id": "SCALP_V5", "lots": ["quantity.lots"]},
+  {"admin_only": false, "code": "Indica", "id": "IC_V1", "lots": ["legs.0.lots", "legs.1.lots", "legs.2.lots", "legs.3.lots"]},
+  {"admin_only": false, "code": "Icarus", "id": "IC_V2", "lots": ["legs.0.lots", "legs.1.lots", "legs.2.lots", "legs.3.lots", "adjust.L1.lots", "adjust.L2.lots"]},
+  {"admin_only": false, "code": "Tomahawk", "id": "TMA_V1", "lots": ["c1.sell.lots", "c1.buy.lots"]},
+  {"admin_only": false, "code": "Breaker", "id": "BRK_V1", "lots": ["quantity.lots"]},
+  {"admin_only": false, "code": "Outrider", "id": "ORB_V1", "lots": ["lots"]},
+  {"admin_only": false, "code": "Ember", "id": "EMC_V1", "lots": ["lots"]},
+  {"admin_only": true, "code": "Beacon", "id": "BB_V3", "lots": ["lots"]},
+  {"admin_only": true, "code": "Sphinx", "id": "SNX_V1", "lots": ["lots"]},
+  {"admin_only": false, "code": "Velvet", "id": "VET_V1", "lots": ["quantity.lots"]},
+  {"admin_only": false, "code": "Timberwolf", "id": "TMA_V2", "lots": ["s1.main.lots", "s1.hedge.lots"]},
+  {"admin_only": false, "code": "Tigris", "id": "TSG_V1", "lots": ["lots", "expiry_lots"]},
+  {"admin_only": false, "code": "Tigris 2", "id": "TSG_V2", "lots": ["lots", "expiry_lots"]},
+  {"admin_only": false, "code": "Icefield", "id": "IC_V4", "lots": ["legs.0.lots", "legs.1.lots", "legs.2.lots", "legs.3.lots", "adjust.L1.lots", "adjust.L2.lots"]}
+]}

@@ -269,6 +269,7 @@
     </div>
     <label>Strategies</label>
     <div class="chips" id="fStrats"></div>
+    <div class="vpsNote" id="fStratNote"></div>
     <div class="row2" id="fUiWrap" style="display:none">
       <div>
         <label>UI level (admin = unmasked charts)</label>
@@ -338,7 +339,32 @@
 
 <script>
 const API = "";   // same origin as the server
-const ALL_STRATEGIES = ["SCALP_V1","SCALP_V3","SCALP_V5","IC_V1","IC_V2","BB_V1","BB_V2","HA_V1","TMA_V1","TMA_V2","TSG_V1","VET_V1","BRK_V1","ORB_V1","EMC_V1","IC_V4","TSG_V2"]; /* ── LICENSE_TSG_V2_20261216 ── TSG_V2 Tigris 2 added (DEF-184) */ /* ── STRATEGY_LISTS_IC4_20261211 ── IC_V4 Icefield added (DEF-151) */ /* ── LICENSE_STRATEGY_SYNC_20261016 ── EMC_V1 added (live since 2026-10-11); license_server/check_strategy_sync.py gates deploys on this list */ // BRK_V1 added 2026-09-02 — V2 removed; IC_V1 was MISSING (pre-existing gap); PST family added; TMA_V1 added 2026-07-20; TSG_V1 added 2026-08-02; IC_V2 added 2026-08-04 (IC_SPLIT); GC_V1 added 2026-08-15 and REMOVED 2026-08-19 (no backtest edge — live/paper wiring reverted; backtest retained) — MUST stay in sync with the app: a chip missing here is silently STRIPPED from a license on any save through this modal — VET_V1 added 2026-08-29
+/* ── LICENSE_STRATEGY_LIST_20261228 ── (TD-391, DEF-351) the strategies come from the server, which gets them from the
+   app: with its own deploy, and by itself with every app release. Nothing is typed in here any more. */
+let STRATEGIES = [];              // [{id, code, admin_only}], filled by loadStrategies()
+let stratNote = "";
+const stratOf = id => STRATEGIES.find(s => s.id === id);
+const stratIds = () => STRATEGIES.map(s => s.id);
+const stratName = id => (stratOf(id)?.code ? `${id} · ${stratOf(id).code}` : id);
+async function loadStrategies() {
+  try {
+    const d = await call("/admin/strategies");
+    STRATEGIES = d.strategies || [];
+    stratNote = d.release_error ? "Could not check the newest app release for new strategies, so one may be missing. (" + d.release_error + ")" : "";
+  } catch (e) {
+    stratNote = "Could not read the strategy list: " + e.message;
+  }
+}
+/* opening the form shows the list at once and brings it up to date a moment later, with the ticks as they are */
+async function refreshChips() {
+  await loadStrategies();
+  buildChips(chipValues());
+}
+/* true = go on. Strategies marked "admins only" go to a standard user only after a yes. */
+function adminOnlyOk(strategies, isAdmin, label) {
+  const names = isAdmin ? [] : strategies.filter(s => stratOf(s)?.admin_only).map(stratName);
+  return !names.length || confirm(`${names.join(", ")}: for admins only so far, and ${label || "this user"} has the standard view.\n\nGive it anyway?`);
+}
 let licenses = [];
 let editingKey = null;   // null = create mode
 
@@ -355,7 +381,7 @@ async function doLogin() {
   if (ok) {
     document.getElementById("login").style.display="none";
     document.getElementById("loginErr").textContent="";
-    loadMinVersion(); loadGlobalOverrides(); ovPopulateSelect(); loadPortalUsers();   // ── PORTAL_USERS_ADMIN_20261127 ──
+    loadMinVersion(); loadStrategies().then(() => { loadGlobalOverrides(); ovPopulateSelect(); }); loadPortalUsers();   // ── PORTAL_USERS_ADMIN_20261127 ──
   } else {
     sessionStorage.removeItem("licsrv_secret");
     document.getElementById("loginErr").textContent="Invalid secret (or server unreachable)";
@@ -391,23 +417,21 @@ async function ovPopulateSelect() {
       return;
     }
     /* ── DEFAULTS_DROPDOWN_20260904 ── staleness guard: the dropdown
-       is the JSON's keys; ALL_STRATEGIES is the entitlement list. When
-       they diverge the JSON was not regenerated (bit TMA_V2, VET_V1,
-       BRK_V1 and ORB_V1 before this guard existed). */
-    const missing = ALL_STRATEGIES.filter(s => !(s in defs));
+       is the JSON's keys. A strategy that came with an app release has
+       no template until the license server is deployed again. */
+    const missing = stratIds().filter(s => !(s in defs));
     /* ── LICENSE_STRATEGY_SYNC_20261016 ── the reverse drift too: a template
        for a strategy that is no longer offered (retired, e.g. PST_*). */
-    const extra = ids.filter(s => !ALL_STRATEGIES.includes(s));
-    if (extra.length) {
+    const extra = ids.filter(s => !stratIds().includes(s));
+    if (STRATEGIES.length && extra.length) {
       document.getElementById("govErr").textContent =
         "strategy_defaults.json has template(s) for strategies that are no longer offered: " +
         extra.join(", ") + ". Regenerate (gen_strategy_defaults.py) and redeploy.";
     }
     if (missing.length) {
       document.getElementById("govErr").textContent =
-        "strategy_defaults.json is STALE — missing: " + missing.join(", ") +
-        ". Run PYTHONPATH=backend python3 license_server/gen_strategy_defaults.py "+
-        "and redeploy.";
+        "No settings template yet for: " + missing.join(", ") +
+        ". They can be given to users as usual; the template comes with the next deploy of the license server.";
     }
     sel.innerHTML = ids.map(sid => `<option value="${sid}">${sid}</option>`).join("");
   } catch (e) {
@@ -521,8 +545,8 @@ async function loadGlobalOverrides() {
     /* ── LICENSE_STRATEGY_SYNC_20261016 ── overrides saved before a strategy
        was retired still carry its block, and the server now rejects the
        whole save with "unknown strategy id(s)". Say so up front. */
-    const retired = Object.keys(d.config_overrides || {}).filter(s => !ALL_STRATEGIES.includes(s));
-    if (retired.length) {
+    const retired = Object.keys(d.config_overrides || {}).filter(s => !stratIds().includes(s));
+    if (STRATEGIES.length && retired.length) {
       document.getElementById("govErr").textContent =
         "Saved overrides still contain retired strategies: " + retired.join(", ") +
         " — delete those blocks below, then Save (the server will reject them).";
@@ -725,8 +749,9 @@ async function doExtend(key) {
 function buildChips(selected) {
   const wrap = document.getElementById("fStrats");
   wrap.innerHTML = "";
-  const mk = (id, label) => {
+  const mk = (id, label, title) => {
     const c = document.createElement("span");
+    if (title) c.title = title;
     c.className = "chip" + (selected.includes(id) ? " on" : "");
     c.dataset.id = id; c.textContent = label;
     c.onclick = () => {
@@ -743,7 +768,10 @@ function buildChips(selected) {
     wrap.appendChild(c);
   };
   mk("*","ALL ★");
-  ALL_STRATEGIES.forEach(s => mk(s, s));
+  STRATEGIES.forEach(s => mk(s.id, stratName(s.id) + (s.admin_only ? " · admins only" : "")));
+  /* on the licence but not on the list: shown, so that a Save never takes it away unseen */
+  selected.filter(id => id !== "*" && !stratOf(id)).forEach(id => mk(id, id + " · not on the list", "On this licence, but not in the app's list of strategies"));
+  document.getElementById("fStratNote").textContent = stratNote;
 }
 const chipValues = () =>
   [...document.querySelectorAll("#fStrats .chip.on")].map(c => c.dataset.id);
@@ -767,7 +795,7 @@ function openCreate() {
   document.getElementById("fShareWrap").style.display = "none";   /* ── LICENSE_EDIT_USER_20261226 ── */
   document.getElementById("keyResult").style.display = "none";
   document.getElementById("formErr").textContent = "";
-  buildChips(["SCALP_V1"]);
+  buildChips(["SCALP_V1"]); refreshChips();
   onbReset();   /* ── VPS_ONBOARD_20261215 ── */
   document.getElementById("form").style.display = "flex";
 }
@@ -811,7 +839,7 @@ function openEdit(key) {
   document.getElementById("fMaxLots").value = l.entitlements?.max_lots || "";
   document.getElementById("keyResult").style.display = "none";
   document.getElementById("formErr").textContent = "";
-  buildChips(l.entitlements?.strategies || []);
+  buildChips(l.entitlements?.strategies || []); refreshChips();
   onbHide();   /* ── VPS_ONBOARD_20261215 ── the VPS box is for new users only */
   editShare = shareOf(key);   /* ── LICENSE_EDIT_USER_20261226 ── null = no VPS to share */
   document.getElementById("fShareWrap").style.display = editShare === null ? "none" : "";
@@ -840,6 +868,7 @@ async function submitForm() {
       const maxLotsRaw = document.getElementById("fMaxLots").value.trim();   /* ── MAX_LOTS ── */
       if (maxLotsRaw) body.max_lots = parseInt(maxLotsRaw, 10);
       if (!body.label) { errEl.textContent = "Label is required."; return; }
+      if (!adminOnlyOk(strategies, body.tier === "ADMIN", body.label)) return;
       /* ── VPS_ONBOARD_20261215 ── one call: the licence, then the setup run (VPS steps only when the box is ticked) */
       const vps = onbVpsBody(errEl, strategies, body);
       if (vps === undefined) return;
@@ -854,6 +883,7 @@ async function submitForm() {
     } else {
       const label = document.getElementById("fLabel").value.trim();   /* ── LICENSE_EDIT_USER_20261226 ── */
       if (!label) { errEl.textContent = "Label is required."; return; }
+      if (!adminOnlyOk(strategies, document.getElementById("fUi").value === "admin", label)) return;
       const share = shareChange(errEl);
       if (share === undefined) return;
       const editMaxLots = document.getElementById("fMaxLots").value.trim();   /* ── MAX_LOTS ── */
@@ -946,7 +976,7 @@ function onbRenderStrats() {
   const keep = {};
   tb.querySelectorAll("[data-sid]").forEach(r => { keep[r.dataset.sid] = {mode: r.querySelector("select").value, lots: r.querySelector("input").value}; });
   let ids = chipValues();
-  if (ids.includes("*")) ids = ALL_STRATEGIES.slice();
+  if (ids.includes("*")) ids = stratIds();
   tb.innerHTML = ids.map(sid => {
     const k = keep[sid] || {mode: "PAPER", lots: ""};
     return `<tr data-sid="${esc(sid)}"><td class="mono">${esc(sid)}</td>
@@ -1208,7 +1238,7 @@ function toast(msg) {
 
 /* ---------- boot ---------- */
 (async () => {
-  if (secret() && await loadLicenses(true)) { loadMinVersion(); loadGlobalOverrides(); ovPopulateSelect(); loadPortalUsers(); return; }   // already signed in  ── PORTAL_USERS_ADMIN_20261127 ──
+  if (secret() && await loadLicenses(true)) { loadMinVersion(); loadStrategies().then(() => { loadGlobalOverrides(); ovPopulateSelect(); }); loadPortalUsers(); return; }   // already signed in  ── PORTAL_USERS_ADMIN_20261127 ──
   showLogin();
 })();
 setInterval(() => { if (secret()) loadLicenses(true); }, 60000);

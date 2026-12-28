@@ -67,6 +67,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 import db
+import strategy_catalog   # ── LICENSE_STRATEGY_LIST_20261228 ──
 import engine_lease     # ── ENGINE_LEASE_20261208 ──
 import update_pin       # ── UPDATE_PIN_20261208 ──
 import vps_backups      # ── VPS_OFFSITE_BACKUP_20261208 ──
@@ -199,17 +200,7 @@ class UpdateRequest(StrictModel):
 # D6: server-side validation. Shape-level only — the admin is the sole
 # author, so value semantics are trusted; this guard catches typos and
 # keeps the signed token (which carries entitlements verbatim) small.
-KNOWN_STRATEGY_IDS = {
-    "SCALP_V1", "SCALP_V3", "SCALP_V5", "IC_V1", "IC_V2", "TSG_V1",
-    "BB_V1", "BB_V2", "HA_V1", "TMA_V1", "TMA_V2",   # ── PST_REMOVAL_20260909 ── PST ids dropped
-    "VET_V1",   # ── VET_V1 added 2026-08-29 — missing id = 400 on override save
-    "ORB_V1",   # ── ORB_V1 added 2026-09-03 — missing id = 400 on override save
-    "BRK_V1",   # ── BRK_V1 added 2026-09-02 — missing id = 400 on override save
-    "EMC_V1",   # ── LICENSE_STRATEGY_SYNC_20261016 ── EMC_V1 live since 2026-10-11; check_strategy_sync.py now guards this list
-    "IC_V4",    # ── STRATEGY_LISTS_IC4_20261211 ── Icefield (v12.0.60) was missing: its override saved 400 (DEF-151)
-    "TSG_V2",   # ── LICENSE_TSG_V2_20261216 ── Tigris 2 (v12.0.75) was missing: its override saved 400 (DEF-184)
-}   # ── IC_SPLIT ── IC_V2 added 2026-08-06: it was missing, so a global
-    # override for IC_V2 was rejected 400 — keep in sync with the app
+# ── LICENSE_STRATEGY_LIST_20261228 ── (DEF-351) the ids were typed in here too; strategy_catalog.py has the one list now.
 CONFIG_OVERRIDES_MAX_BYTES = 8192
 
 # ── MAX_LOTS ── default per-field lots cap for non-admin licenses
@@ -251,7 +242,7 @@ def _validate_config_overrides(co: dict) -> None:
     if not isinstance(co, dict):
         raise HTTPException(status_code=400,
                             detail="config_overrides must be an object")
-    unknown = sorted(set(co.keys()) - KNOWN_STRATEGY_IDS)
+    unknown = sorted(set(co.keys()) - set(strategy_catalog.strategies()))
     if unknown:
         raise HTTPException(
             status_code=400,
@@ -697,6 +688,16 @@ def admin_strategy_defaults(x_admin_secret: str | None = Header(default=None)):
     """── CFG_OVERRIDE ── default config templates for the overrides editor."""
     _require_admin(x_admin_secret)
     return {"status": "ok", "defaults": _load_strategy_defaults()}
+
+
+@app.get("/admin/strategies")
+def admin_strategies(x_admin_secret: str | None = Header(default=None)):
+    """── LICENSE_STRATEGY_LIST_20261228 ── (TD-391) every strategy a licence can be given: the list this server was deployed
+    with, plus what the newest app release added. `release_error` says why the release could not be read."""
+    _require_admin(x_admin_secret)
+    strategy_catalog.refresh()
+    return {"status": "ok", "strategies": list(strategy_catalog.strategies().values()),
+            "release_error": strategy_catalog.error()}
 
 
 @app.get("/admin/list")

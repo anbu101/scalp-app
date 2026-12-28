@@ -3,6 +3,7 @@
 # PUSH_ANYTIME_20261118: market-hours push hook removed — TC-HOOKS-0016…0021 retired.
 # MASTER_SUITE_20261122: TC-HOOKS-0026/0027 count the master-suite-refresh hook (6 hooks, 5 local).
 # UI_STANDARD_20261225 (TD-366): TC-HOOKS-0050…0061, the ui-standard hook; 0026/0027 count it (7 hooks, 6 local).
+# LICENSE_STRATEGY_LIST_20261228 (TD-391): 0026/0027 count the strategy-list-refresh hook (8 hooks, 7 local).
 # HOOK_NO_ADD_20261126 (DEF-060): TC-HOOKS-0022 now wants the refresh left unstaged + exit 1; TC-HOOKS-0048/0049 new.
 #
 # Unit checks of the three local hooks and the config, in throw-away folders and
@@ -269,18 +270,18 @@ shutil.rmtree(d, ignore_errors=True)
 # ── config ───────────────────────────────────────────────────────────
 cfg = open(os.path.join(ROOT, ".pre-commit-config.yaml"), encoding="utf-8").read()
 ids = re.findall(r"^\s*- id:\s*(\S+)", cfg, re.M)
-want = ["ruff-check", "no-backup-files", "dual-tree-parity", "repo-map-refresh", "master-suite-refresh",  # MASTER_SUITE_20261122
+want = ["ruff-check", "no-backup-files", "dual-tree-parity", "repo-map-refresh", "strategy-list-refresh", "master-suite-refresh",  # MASTER_SUITE_20261122, LICENSE_STRATEGY_LIST_20261228
         "ui-standard", "reliability-checklist"]   # UI_STANDARD_20261225
-chk("TC-HOOKS-0026", ".pre-commit-config.yaml has the seven hooks, ruff pinned, commit + commit-msg hooks installed, "
+chk("TC-HOOKS-0026", ".pre-commit-config.yaml has the eight hooks, ruff pinned, commit + commit-msg hooks installed, "
     "nothing on push, the checklist on commit-msg only",
     ids == want and re.search(r"rev:\s*v\d+\.\d+\.\d+", cfg) is not None
     and "default_install_hook_types: [pre-commit, commit-msg]" in cfg and "default_stages: [pre-commit]" in cfg
     and "pre-push" not in cfg and re.findall(r"^\s+stages:\s*(\[.*\])", cfg, re.M) == ["[commit-msg]"]
     and re.search(r"id: reliability-checklist(?:.|\n)*?stages: \[commit-msg\]", cfg) is not None
     and not re.search(r"args:.*--fix", cfg), ids)
-local = re.findall(r"entry:\s*python3? (scripts/hooks/\S+)", cfg)   # MASTER_SUITE_20261122, UI_STANDARD_20261225: 6 local hooks
+local = re.findall(r"entry:\s*python3? (scripts/hooks/\S+)", cfg)   # MASTER_SUITE_20261122, UI_STANDARD_20261225: 7 local hooks with LICENSE_STRATEGY_LIST_20261228
 chk("TC-HOOKS-0027", "every local hook runs a stdlib script under scripts/hooks/ (not tools/) that exists",
-    len(local) == 6 and all(os.path.exists(os.path.join(ROOT, p)) for p in local)
+    len(local) == 7 and all(os.path.exists(os.path.join(ROOT, p)) for p in local)
     and "language: python" in cfg and "tools/" not in cfg, local)
 chk("TC-HOOKS-0043", "no market-hours push hook left: scripts/hooks/market_hours_push.py is gone (PUSH_ANYTIME_20261118)",
     not os.path.exists(os.path.join(H, "market_hours_push.py")))

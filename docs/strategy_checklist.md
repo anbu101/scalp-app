@@ -66,7 +66,7 @@ edit for grep-ability and clean revert.
 | 2.11 | `backend/app/db/migrations/runner.py` | Only if a private table exists. |
 | 2.12 | `backend/app/api/paper_trades_routes.py`, `trade_history_routes.py`, `db/trades_repo.py` | **Nothing** for `paper_trades` strategies on the PAPER side (verify the generic SELECT has no whitelist). The LIVE side of `trade_history_routes._query_trades` reads `trades` + private tables only — `paper_trades` LIVE rows flow through the generic `paper-table LIVE union` (`_query_brk_live` pattern, 2026-09-03: the day-1 live trade was invisible on Analytics). Never mark this file no-edit without checking BOTH modes. Private table → isolated union blocks, and the live union is NOT deferrable if the strategy ships with LIVE enabled. |
 | 2.13 | `backend/app/backtest/report/report_engine.py` | Short-code map entry (`"NEW_V1": "NEW"`). |
-| 2.14 | `license_server/admin_ui.html` | `ALL_STRATEGIES` list. **Miss it and every friend on a named-strategy license silently never launches the strategy — an ADMIN `*` license masks this on the dev machine.** Deploys with the license server, not the app. **AND regenerate the config-editor templates (2026-09-04, bit FOUR strategies: TMA_V2/VET/BRK/ORB were absent from the strategy-config dropdown):** `PYTHONPATH=backend python3 license_server/gen_strategy_defaults.py`, then redeploy the droplet (the deploy script ships strategy_defaults.json). The dropdown is the JSON's keys, NOT ALL_STRATEGIES — the UI now shows a stale-defaults warning when they diverge. |
+| 2.14 | `license_server/` | **Nothing to type since 28 Dec 2026 (LICENSE_STRATEGY_LIST_20261228, TD-391).** `strategy_list.json` and `strategy_defaults.json` are made from `DEFAULT_STRATEGY_CONFIGS` by the commit hook `strategy-list-refresh`; every release publishes the list and the licence server reads it from there. For admins only so far? Add the id to `ADMIN_ONLY` in `gen_strategy_defaults.py`: it still shows in License Admin, marked. The settings template of a new strategy comes with the next licence deploy. How it was before: `ALL_STRATEGIES` list. **Miss it and every friend on a named-strategy license silently never launches the strategy — an ADMIN `*` license masks this on the dev machine.** Deploys with the license server, not the app. **AND regenerate the config-editor templates (2026-09-04, bit FOUR strategies: TMA_V2/VET/BRK/ORB were absent from the strategy-config dropdown):** `PYTHONPATH=backend python3 license_server/gen_strategy_defaults.py`, then redeploy the droplet (the deploy script ships strategy_defaults.json). The dropdown is the JSON's keys, NOT ALL_STRATEGIES — the UI now shows a stale-defaults warning when they diverge. |
 
 ### Backtest side (if the strategy has a backtest — it should, first)
 `backend/app/backtest/new/` runner + tests + `__init__.py` · dispatch in
@@ -219,7 +219,7 @@ Mirror image, informed by the SCALP_V2/V4 removals:
 5. Data: decide explicitly — keep historical `paper_trades`/backtest rows
    (harmless; name maps in PaperTrades.jsx can stay for display) or purge.
    Private tables: `DROP` via a migration, never by hand on one machine.
-6. Licenses: remove from `ALL_STRATEGIES`; existing tokens carrying the id
+6. Licenses: `strategy_list.json` follows the app by itself; redeploy the licence server to drop it there. Existing tokens carrying the id
    are harmless (the gate just never matches).
 7. Run the gap sweep **inverted**: `grep -rn "NEW_V1"` across the repo must
    return only this checklist's history section, if anything.

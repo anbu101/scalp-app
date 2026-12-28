@@ -3,6 +3,7 @@
 # ── RELIABILITY_GATE_20261118 ── (TD-048/049) reliability checklist on commit-msg (install once more: pre-commit install)
 # ── MASTER_SUITE_20261122 ── (TD-050) master-suite-refresh: MASTER_SUITE.md follows the tests
 # ── UI_STANDARD_20261225 ── (TD-366) ui-standard: new UI lines and new strategies follow docs/UI_STANDARD.md
+# ── LICENSE_STRATEGY_LIST_20261228 ── (TD-391) strategy-list-refresh: License Admin always knows every strategy of the app
 # Install once per clone:
 #   pip install pre-commit
 #   pre-commit install
@@ -40,6 +41,13 @@ repos:
         always_run: true
         pass_filenames: false
         verbose: true
+
+      - id: strategy-list-refresh   # ── LICENSE_STRATEGY_LIST_20261228 ── (TD-391) a strategy changed in the app -> License Admin's list
+        name: licence server strategy list current (license_server/gen_strategy_defaults.py)
+        entry: python scripts/hooks/strategy_list_refresh.py
+        language: python
+        always_run: true
+        pass_filenames: false
 
       - id: master-suite-refresh    # ── MASTER_SUITE_20261122 ── (TD-050) a test added / changed / deleted -> manifest
         name: MASTER_SUITE.md current (scripts/regression)
