@@ -307,14 +307,15 @@ def union_select(conn: sqlite3.Connection) -> str:
     return f"SELECT {COLS} FROM main.backtest_candles_1m"
 
 
-def open_union_ro(main_path, underlying: str = UNDERLYING) -> sqlite3.Connection:
+def open_union_ro(main_path, underlying: str = UNDERLYING, rec_path=None) -> sqlite3.Connection:
     """Read-only connection on the corpus; for NIFTY with a recorder present,
     the recorder is attached and `backtest_candles_1m` becomes the union.
-    Any attach failure falls back to the plain corpus connection."""
+    Any attach failure falls back to the plain corpus connection.
+    rec_path (── REPLAY_OWN_INDEX_20261228 ──, the Trade Replay only): this file instead, for any index."""
     conn = sqlite3.connect(_uri_ro(Path(str(main_path))), uri=True, timeout=30)
-    if (underlying or UNDERLYING).upper() != UNDERLYING:
+    if rec_path is None and (underlying or UNDERLYING).upper() != UNDERLYING:
         return conn
-    rp = db_path_for(main_path)
+    rp = Path(str(rec_path)) if rec_path else db_path_for(main_path)
     _heal(rp)
     if not rp.exists():
         return conn
@@ -333,12 +334,12 @@ def open_union_ro(main_path, underlying: str = UNDERLYING) -> sqlite3.Connection
     return conn
 
 
-def open_fill(main_path) -> sqlite3.Connection:
+def open_fill(main_path, rec_path=None) -> sqlite3.Connection:
     """Read-write connection on the RECORDER that pairs with main_path, with
     the corpus attached read-only as `bt` and a TEMP view `backtest_candles_1m`
     over corpus ∪ recorder for the gap checks. Writes must name
-    main.backtest_candles_1m (main = the recorder here)."""
-    conn = connect(db_path_for(main_path))
+    main.backtest_candles_1m (main = the recorder here). rec_path: see open_union_ro."""
+    conn = connect(rec_path or db_path_for(main_path))
     mp = Path(str(main_path))
     if mp.exists():
         try:

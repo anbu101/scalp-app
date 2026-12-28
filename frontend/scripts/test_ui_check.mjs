@@ -22,10 +22,11 @@ import { StrategyCard } from "./components/calm/StrategyCard.jsx";
 import ClosedRecent, { groupSpreadLegs } from "./components/ClosedRecent.jsx";
 import ReloadNotice from "./components/ReloadNotice.jsx";
 import StatusBar from "./components/StatusBar.jsx";
+import { LiveStrip } from "./components/replay/TradeReplay.jsx";
 import { MarketDataContext } from "./context/MarketDataContext.jsx";
 import { MobilePnLStrip } from "./App.jsx";
 import { HealthContext } from "./context/HealthContext.js";
-const PART = { CalmHero, StrategyCard, ClosedRecent, ReloadNotice, StatusBar, MobilePnLStrip };
+const PART = { CalmHero, StrategyCard, ClosedRecent, ReloadNotice, StatusBar, MobilePnLStrip, LiveStrip };
 export function mount(el, name, props, { positions, health = {} } = {}) {
   const P = PART[name], r = createRoot(el);
   r.render(<HealthContext.Provider value={health}><MarketDataContext.Provider value={{ positions, indices: {} }}><P {...props} /></MarketDataContext.Provider></HealthContext.Provider>);
@@ -116,6 +117,11 @@ check("TC-UICHK-0009", "one name on every page: an admin also reads the id, a st
 { const t = (id, direction, mode) => ({ id, group_id: "G1", direction, mode, status: "CLOSED", tradingsymbol: "NIFTY26D2925000PE", qty: 195, entry_price: 100, exit_price: 60, entry_ts: NOW / 1000 - 900, exit_ts: NOW / 1000 - 60, exit_reason: "TARGET", net_pnl: 100 });
   const p = await draw("ClosedRecent", { groups: mod.exports.groupSpreadLegs([t(1, "SELL", "PAPER"), t(2, "BUY", "PAPER")]), entryLabel: "Sold @", exitLabel: "Covered @" });
   check("TC-UICHK-0013", "195 sold reads 3 under Lots, with PAPER beside it", p.el.querySelectorAll("thead th")[3].textContent === "Lots" && p.el.querySelectorAll("tbody tr")[0].children[3].textContent === "3" && p.q("[data-mode]")?.dataset.mode === "PAPER", p.text()); p.done(); }
+
+// 7 ── REPLAY_OWN_INDEX_20261228 ── the live line of a chart names the index whose price it shows
+for (const [underlying, spot_ltp, want] of [["SENSEX", 82222, "SENSEX 82222.00"], ["BANKNIFTY", 63011.5, "BANKNIFTY 63011.50"], ["NIFTY", 25333, "NIFTY 25333.00"], [undefined, 25333, "NIFTY 25333.00"]]) {
+  const p = await draw("LiveStrip", { live: { active: true, now_ts: NOW / 1000, spot_ltp, legs: [] }, okAt: NOW, nowMs: NOW, underlying });
+  check("TC-UICHK-0040", `${underlying || "no name given"}: ${want}`, p.q("[data-live-index]")?.textContent.trim() === want, p.text()); p.done(); }
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

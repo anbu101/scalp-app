@@ -423,7 +423,7 @@ function Legend({ items: raw, hidden, toggle }) {
 // open leg its LTP, P/L and how close SL / TP are (amber ≥ 50 %, red ≥ 80 %
 // of the way from entry to SL; green ≥ 80 % of the way to TP).
 const legName = (sym) => { const m = String(sym || "").match(/(\d+(?:\.\d+)?)(CE|PE)$/); return m ? `${m[1]}${m[2]}` : String(sym || ""); };
-function LiveStrip({ live, okAt, nowMs, viewSym, extra = null }) {   // ── TRADE_REPLAY_METER_20261030 ── extra = meter chip
+export function LiveStrip({ live, okAt, nowMs, viewSym, underlying = "NIFTY", extra = null }) {   // ── REPLAY_OWN_INDEX_20261228 ── underlying: whose price it is ── TRADE_REPLAY_METER_20261030 ── extra = meter chip
   const box = { display: "flex", alignItems: "center", gap: `${SPACE.sm}px ${SPACE.xl}px`, flexWrap: "wrap", padding: `${SPACE.md}px ${SPACE.xl}px`,   // ── LIVE_CHART_SYSTEM_20261117 ──
                 borderBottom: `1px solid ${COLOR.line}`, ...TYPE.body, ...NUM, color: COLOR.muted };
   if (!live.active) {
@@ -456,7 +456,7 @@ function LiveStrip({ live, okAt, nowMs, viewSym, extra = null }) {   // ── T
                     animation: stale ? "none" : "rpLivePulse 1.6s ease-in-out infinite" }} />
         LIVE <span style={{ fontWeight: 400, color: colors.text.muted }}>{age == null ? "" : `${age}s ago`}{live.max_age_s != null && live.max_age_s > 10 ? ` · feed ${Math.round(live.max_age_s)}s old` : ""}</span>
       </span>
-      {live.spot_ltp != null && <span>NIFTY <span style={{ color: COLOR.ink }}>{Number(live.spot_ltp).toFixed(2)}</span></span>}
+      {live.spot_ltp != null && <span data-live-index>{underlying} <span style={{ color: COLOR.ink }}>{Number(live.spot_ltp).toFixed(2)}</span></span>}
       {!legs.length && !extra && <span style={{ color: colors.text.muted, fontFamily: "var(--c-font-ui)" }}>no open position · watching for an entry</span>}
       {legs.map((l) => (
         <span key={l.key} data-live-leg style={{ display: "inline-flex", alignItems: "baseline", gap: SPACE.md }}>
@@ -1103,7 +1103,7 @@ export default function TradeReplay({ runId, tradeId, onClose, fetchUrl = null, 
           const chip = data?.waiting?.meter && !hideMeter ? <MeterChip m={data.waiting.meter} open={meterOpen} onToggle={toggleMeter} /> : null;
           const stripShows = !!data?.live && (data.live.active || data.live.open || data.live.watch || chip);
           return (<>
-            {data?.live && <LiveStrip live={data.live} okAt={liveOkAt} nowMs={clock} viewSym={vSym} extra={chip} />}
+            {data?.live && <LiveStrip live={data.live} okAt={liveOkAt} nowMs={clock} viewSym={vSym} underlying={data.underlying} extra={chip} />}
             {chip && !stripShows && (
               <div style={{ padding: `${SPACE.md}px ${SPACE.xl}px`, borderBottom: `1px solid ${COLOR.line}` }}>{chip}</div>
             )}

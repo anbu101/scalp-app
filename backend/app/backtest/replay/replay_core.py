@@ -78,14 +78,14 @@ def _r(v, n=2):
 # corpus reader (read-only, cached per request)
 # ─────────────────────────────────────────────────────────────────────
 class Corpus:
-    def __init__(self, path: str, underlying: str):
+    def __init__(self, path: str, underlying: str, own: Optional[str] = None):   # ── REPLAY_OWN_INDEX_20261228 ── own: live_replay.own_file
         self.path = path
         self.underlying = (underlying or "NIFTY").upper()
         # ── DATA_RECORDER_20261029 ── NIFTY reads corpus ∪ recorder (TEMP view;
         # the corpus wins on any minute it holds). No recorder → plain corpus.
         try:
             from app.recorder.rec_db import open_union_ro
-            self.c = open_union_ro(path, self.underlying)
+            self.c = open_union_ro(path, self.underlying, own)
         except Exception:
             self.c = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
         self.c.row_factory = sqlite3.Row
@@ -374,7 +374,7 @@ def build_replay_for(run: dict, trade_id: int) -> dict:
 
     _own = (under_src or {}).get("corpus")       # ── BB3_BACKTEST_20261226 ── BB_V3: the download beside backtest.db
     _own = Path(runs_db_path()).parent / "corpus" / f"{_own}.db" if _own else None
-    corpus = Corpus(str(_own) if _own and _own.exists() else corpus_db_path(underlying), underlying)
+    corpus = Corpus(str(_own) if _own and _own.exists() else corpus_db_path(underlying), underlying, run.get("own_candles"))   # ── REPLAY_OWN_INDEX_20261228 ──
     # ── TRADE_REPLAY_STREAM_20261017 ── the live replay shadows the corpus table
     # on THIS read-only connection with a TEMP view that adds the forming bars
     # (never written anywhere); every reader below then sees them unchanged.

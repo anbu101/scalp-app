@@ -1131,6 +1131,15 @@ async def _run_heavy_startup():
                 id="data_recorder_driver", replace_existing=True, timezone="Asia/Kolkata")
         except Exception as _rec_job_err:
             write_audit_log(f"[SYSTEM] data recorder NOT scheduled: {_rec_job_err!r}")
+        # ── REPLAY_OWN_INDEX_20261228 ── the candles of Beacon's and Sphinx's trades, for their replay, before the contracts
+        # expire (Kite forgets them then). Charts only; asks Kite for nothing when there is no such trade.
+        try:
+            from app.backtest.replay.live_replay import keep_job
+            scheduler.add_job(
+                keep_job, trigger="cron", day_of_week="mon-fri", hour="15-16", minute=52, id="replay_keep_candles",
+                replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=3600, timezone="Asia/Kolkata")
+        except Exception as _keep_job_err:
+            write_audit_log(f"[SYSTEM] replay candles NOT scheduled: {_keep_job_err!r}")
         # ── BROKER_RECON_20261029 ── broker vs app positions every 45 s (alert-only,
         # Zerodha, admin licence; window + 09:15–09:18 burst gate inside the job).
         # Lazy import, unique id.

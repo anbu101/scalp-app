@@ -339,14 +339,14 @@ try:
     asked = []
 
     class ChartKite:
-        def historical_data(self, token, *a, **k):
-            asked.append(token)
+        def historical_data(self, instrument_token, *a, **k):
+            asked.append(instrument_token)
             return [{"date": datetime(2026, 12, 28, 9, 20), "open": 400.0, "high": 410.0, "low": 395.0, "close": 405.0, "volume": 40, "oi": 10}]
 
     keep = (RC.runs_db_path, LR._now_ts, LR._kite, LR._read_ltp, LR._TRACKER_THREAD, LR._sessions, LR.live_session)
     RC.runs_db_path = lambda: str(BT_DB)
     LR._now_ts, LR._kite, LR._TRACKER_THREAD = (lambda: at(28, 10, 15)), (lambda: ChartKite()), False
-    LR._read_ltp = lambda ident: (26111.0, float(at(28, 10, 15))) if ident == LR.SPOT_IDENT else (412.5, float(at(28, 10, 15)))
+    LR._read_ltp = lambda ident: (26111.0, float(at(28, 10, 15))) if ident == LR.SPOT_IDENT else (412.5, float(at(28, 10, 15))) if not ident.startswith("SPOT:") else None
     LR.live_session = lambda now=None: True
     try:
         row = lambda sym: {"symbol": sym, "token": 777, "strategy_name": S, "trade_mode": "PAPER", "entry_time": at(28, 9, 40), "entry_price": 400.0, "qty": 200,   # noqa: E731
@@ -359,13 +359,14 @@ try:
         notes = tried(LR.ensure_candles, [t], (t.get("underlying") if isinstance(t, dict) else None) or "NIFTY")
         rec = [str(x) for x in TMP.rglob("NIFTY.db")]
         put = [r for x in rec for r in sqlite3.connect(x).execute("SELECT underlying, tradingsymbol FROM backtest_candles_1m WHERE tradingsymbol LIKE 'SENSEX%'")]
-        check("TC-SNXP-0037", "opening the chart of a Sphinx trade writes no Sensex candle into the NIFTY recorder and asks Kite for nothing; the chart says what it is drawn from",
-              not asked and not put and any("Sensex download" in x for x in notes), (asked, put, notes))
+        dl = sqlite3.connect(BT_DB.parent / "corpus" / "SENSEX.db").execute("SELECT COUNT(*) FROM backtest_candles_1m").fetchone()[0]
+        check("TC-SNXP-0037", "opening the chart of a Sphinx trade asks Kite for the Sensex and the option, and writes no Sensex candle into the NIFTY recorder or the download",   # ── REPLAY_OWN_INDEX_20261228 ──
+              {265, 777} == set(asked) and not put and dl == 750, (asked, put, dl, notes))
         w = tried(LR.build_watch, S, fill=False, live=True)
         ok = isinstance(w, dict) and w.get("ok")
         closes = {round(b[4]) for b in w["spot"]["bars"]} if ok else set()
         check("TC-SNXP-0038", "its chart without a trade shows Sensex candles, and never NIFTY's price as the live one",
-              ok and closes == {85001} and w["live"]["spot_ltp"] is None and not [o for o in w["spot"]["overlays"] if o.get("kind") == "live"],
+              ok and closes <= {85001, 405} and 85001 in closes and w["live"]["spot_ltp"] is None and not [o for o in w["spot"]["overlays"] if o.get("kind") == "live"],
               w if not ok else (closes, w.get("live")))
         w = tried(LR.build_watch, "VET_V1", fill=False, live=True)
         ok = isinstance(w, dict) and w.get("ok")

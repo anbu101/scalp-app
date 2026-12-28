@@ -94,6 +94,12 @@ KITE_TTL_S = 15 * 60
 DUMP_TTL_S = 60 * 60
 SPOT_KITE_TOKEN = 256265        # Kite's NIFTY 50 index token
 SPOT_FALLBACK_SYMBOL = "NIFTYSPOT"
+# ── REPLAY_OWN_INDEX_20261228 ── (DEF-379) Beacon trades BankNifty and Sphinx Sensex. Their candles came from the Dhan downloads alone,
+# which nobody makes every day, so every newer trade opened an empty chart. What Kite gives for them goes into backtest/replay/<INDEX>.db.
+# Only this file reads those: the engines and the backtests count the days of corpus/<INDEX>.db, so nothing is ever added there.
+OWN_INDEX = {"BANKNIFTY": (260105, "BANKNIFTYSPOT"), "SENSEX": (265, "SENSEXSPOT")}      # index -> Kite's token, its name in the downloads
+OWN_BACK_DAYS = 7               # calendar days of the index before the trade (nothing of theirs is drawn that needs a longer run-up)
+KEEP_DAYS = 7                   # keep_job: trades that ended this many days ago or later
 
 _SID_ALIASES = {"1M_SCALP": "SCALP_V1", "BB": "BB_V1", "HA": "HA_V1"}
 # live Settings key → the backtest key the overlay normaliser reads
@@ -206,7 +212,8 @@ def _dump_by_sym() -> Dict[str, dict]:
         df = load_instruments_df()
         if df is not None and not df.empty and "tradingsymbol" in df.columns:
             if "segment" in df.columns:
-                df = df[df["segment"].astype(str).str.startswith("NFO")]
+                seg = df["segment"].astype(str)
+                df = df[seg.str.startswith("NFO") | (seg.str.startswith("BFO") & (df["name"] == "SENSEX"))]   # ── REPLAY_OWN_INDEX_20261228 ── Sphinx's
             for r in df.to_dict("records"):
                 exp = r.get("expiry")
                 out[str(r.get("tradingsymbol"))] = {
@@ -239,12 +246,12 @@ def _parse_symbol(sym: str) -> dict:
     return {"underlying": None, "instrument_type": None, "strike": 0.0, "expiry": ""}
 
 
-def _ro(path: str, underlying: str = "NIFTY"):
+def _ro(path: str, underlying: str = "NIFTY", own: Optional[str] = None):
     """── DATA_RECORDER_20261029 ── read-only corpus connection; NIFTY sees
     corpus ∪ recorder. Falls back to the plain corpus on any error."""
     try:
         from app.recorder.rec_db import open_union_ro
-        return open_union_ro(path, underlying)
+        return open_union_ro(path, underlying, own)
     except Exception:
         return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
 
@@ -362,7 +369,9 @@ def find_group(rows: List[dict], scope: str, key: str, meta: _Meta) -> Tuple[Opt
     # ── UI_CHECK_20261228 ── (DEF-363) Ember, Outrider and Breaker keep paper and live trades in one table: never one chart for both
     book = lambda r: str(r.get("trade_mode") or "PAPER").upper() if scope == "trades" else "LIVE"
     same = [r for r in rows if _sid_of(r, scope) == sid and book(r) == book(hit)]
-    if me["group_id"]:
+    if _own_index(sid):   # ── REPLAY_OWN_INDEX_20261228 ── one option a trade; every row of theirs carries the same group ("BB3", "SNX")
+        cand = [hit]
+    elif me["group_id"]:
         cand = [r for r in same if (r.get("group_id") or None) == me["group_id"]]
     else:
         m0 = me["entry_ts"] // 60
@@ -547,63 +556,89 @@ def _write(c, ident: tuple, rows: list, days: set, today: date) -> int:
     return len(ins) + len(ups)
 
 
-def ensure_candles(legs: List[dict], underlying: str, *, prev_sessions: int = 0) -> List[str]:
+def ensure_candles(legs: List[dict], underlying: str, *, prev_sessions: int = 0, main: Optional[str] = None) -> List[str]:
     """Add whatever Kite has for the group's spot window and legs to the
     corpus. Returns notes for the payload. Never raises."""
     notes: List[str] = []
     try:
         with _FILL_LOCK:
-            _fill(legs, underlying, notes, prev_sessions)
+            _fill(legs, underlying, notes, prev_sessions, main)
     except Exception as e:                         # pragma: no cover - reported, never raised
         notes.append(f"Kite fill stopped: {type(e).__name__}: {str(e)[:120]}")
     return notes
 
 
-def _fill(legs, underlying, notes, prev_sessions):
-    if (underlying or "").upper() == "SENSEX":   # ── SNX_V1_20261228 ── it has its own download; the recorder is NIFTY's
-        notes.append("the chart shows what the Sensex download holds (Backtest, Backfill); days after it are not drawn")
+def _older_fills(c, sym: str, lo: int, hi: int) -> None:
+    """── REPLAY_OWN_INDEX_20261228 ── Until v12.0.134 a BankNifty contract's minutes went into NIFTY's recorder, where no chart looked for
+    them. Kite forgets a contract when it expires, so they are taken over from there."""
+    from app.recorder.rec_db import COLS, db_path_for, write_candles
+    p = db_path_for(RC.runs_db_path())
+    if not p.exists():
         return
-    path = RC.runs_db_path()
+    o = _ro(str(p), "")
+    try:
+        rows = o.execute(f"SELECT {COLS} FROM backtest_candles_1m WHERE tradingsymbol=? AND ts>=? AND ts<?", (sym, lo, hi)).fetchall()
+    finally:
+        o.close()
+    if rows:
+        write_candles(c, rows, "ignore")
+        c.commit()
+
+
+def _fill(legs, underlying, notes, prev_sessions, main=None):
+    path = main or RC.runs_db_path()
     today = _today()
     t0 = min(t["entry_ts"] for t in legs)
     t1 = max([t["exit_ts"] or t["entry_ts"] for t in legs] + ([_now_ts()] if any(t["exit_ts"] is None for t in legs) else []))
     d0, d1 = RC.ist_date(t0), min(RC.ist_date(t1), today)
     # ── DATA_RECORDER_20261029 ── read corpus ∪ recorder, write the recorder only
     from app.recorder.rec_db import open_fill
-    c = open_fill(path)
+    und = (underlying or "NIFTY").upper()
+    own = own_file(und)   # ── REPLAY_OWN_INDEX_20261228 ──
+    c = open_fill(path, own)
+    by_sym: Dict[str, List[dict]] = {}                       # ── REPLAY_OWN_INDEX_20261228 ── contract -> its trades: one contract can be traded on several days
+    for t in legs:
+        if not t.get("ghost"):                               # ── TRADE_REPLAY_WATCH_20261021 ── spot-only fill
+            by_sym.setdefault(t["tradingsymbol"], []).append(t)
+    gone = lambda sym, dd: (f"{sym}: no candles for {', '.join(d.isoformat() for d in dd[:3])}{'…' if len(dd) > 3 else ''}. Kite has none of an "   # noqa: E731
+                            f"option that has expired; a Backfill of {und} that reaches the day brings them")
     try:
         jobs = []          # (ident tuple, fetch token, needed days, label)
-        und = (underlying or "NIFTY").upper()
-        if und == "NIFTY":
+        if und == "NIFTY" or own:
+            ktok, ksym = OWN_INDEX.get(und, (SPOT_KITE_TOKEN, SPOT_FALLBACK_SYMBOL))
             sp = c.execute("SELECT instrument_token, tradingsymbol FROM backtest_candles_1m "
-                           "WHERE underlying='NIFTY' AND instrument_type='SPOT' LIMIT 1").fetchone()
-            ident = (int(sp[0]), "NIFTY", sp[1], "SPOT", 0.0, "") if sp else \
-                (SPOT_KITE_TOKEN, "NIFTY", SPOT_FALLBACK_SYMBOL, "SPOT", 0.0, "")
-            sdays = _sessions(d0 - timedelta(days=WARM_CAL_DAYS + 3 * max(0, prev_sessions)), d1)
+                           "WHERE underlying=? AND instrument_type='SPOT' LIMIT 1", (und,)).fetchone()
+            ident = (int(sp[0]) if sp else ktok, und, sp[1] if sp else ksym, "SPOT", 0.0, "")
+            sdays = _sessions(d0 - timedelta(days=OWN_BACK_DAYS if own else WARM_CAL_DAYS + 3 * max(0, prev_sessions)), d1)
             lo, hi = RC.day_start(sdays[0]) if sdays else 0, RC.day_start(d1) + 86400
-            st = _day_stats(c, "underlying='NIFTY' AND expiry='' AND instrument_type='SPOT'", (), lo, hi)
-            need = _needed(st, sdays, "SPOT:NIFTY", today)
+            st = _day_stats(c, "underlying=? AND expiry='' AND instrument_type='SPOT'", (und,), lo, hi)
+            need = _needed(st, sdays, f"SPOT:{und}", today)
             if need:
-                jobs.append((ident, SPOT_KITE_TOKEN, need, "NIFTY spot"))
+                jobs.append((ident, ktok, need, f"{und} spot"))
         else:
             notes.append(f"{und} underlying bars are not filled from Kite — corpus only")
-        seen = set()
-        for t in legs:
-            if t.get("ghost"):                               # ── TRADE_REPLAY_WATCH_20261021 ── spot-only fill
+        for sym, its in by_sym.items():
+            t = next((x for x in its if x.get("token")), its[0])
+            days = sorted({d for x in its for d in _sessions(RC.ist_date(x["entry_ts"]), min(RC.ist_date(x["exit_ts"] or _now_ts()), today))})
+            if not days:
                 continue
-            sym = t["tradingsymbol"]
-            if sym in seen:
-                continue
-            seen.add(sym)
-            a = RC.ist_date(t["entry_ts"])
-            b = min(RC.ist_date(t["exit_ts"] or _now_ts()), today)
-            days = _sessions(a, b)
-            st = _day_stats(c, "tradingsymbol=?", (sym,), RC.day_start(a), RC.day_start(b) + 86400)
+            span = (RC.day_start(days[0]), RC.day_start(days[-1]) + 86400)
+            st = _day_stats(c, "tradingsymbol=?", (sym,), *span)
+            if own and any(st.get(d, -1) < COMPLETE_MOD for d in days):   # ── REPLAY_OWN_INDEX_20261228 ──
+                try:
+                    _older_fills(c, sym, *span)
+                except Exception as e:                       # that file is only a help: Kite is asked all the same
+                    notes.append(f"NIFTY's recorder could not be read for {sym} ({type(e).__name__})")
+                st = _day_stats(c, "tradingsymbol=?", (sym,), *span)
             need = _needed(st, days, sym, today)
+            before = [d for d in days if d < today and d not in st and d not in need]
+            if own and before:                               # asked for once already; the chart goes on saying why it is empty
+                notes.append(gone(sym, before))
             if not need:
                 continue
             if not t.get("token"):
-                notes.append(f"{sym}: not in the corpus for {', '.join(d.isoformat() for d in need[:3])}"
+                notes.append(gone(sym, need) if own else     # ── REPLAY_OWN_INDEX_20261228 ──
+                             f"{sym}: not in the corpus for {', '.join(d.isoformat() for d in need[:3])}"
                              f"{'…' if len(need) > 3 else ''} and no Kite token (expired contract) — "
                              "run Backtest → Backfill before expiry to keep these replayable")
                 for d in need:
@@ -622,12 +657,14 @@ def _fill(legs, underlying, notes, prev_sessions):
         started = time.monotonic()
         added: Dict[str, int] = {}
         for ident, ftok, need, label in jobs:
-            idk = "SPOT:NIFTY" if ident[3] == "SPOT" else ident[2]
+            idk = f"SPOT:{ident[1]}" if ident[3] == "SPOT" else ident[2]
             for lo_d, hi_d in _runs(need):
                 if time.monotonic() - started > FILL_BUDGET_S:
                     notes.append("Kite fill hit its time budget — reopen the replay to continue")
                     return
                 rows, err = _kite_rows(kite, ftok, lo_d, hi_d)
+                if own and not rows and hi_d < today and ident[3] != "SPOT" and (not err or "token" in err.lower()):   # ── REPLAY_OWN_INDEX_20261228 ──
+                    notes.append(gone(label, [d for d in need if lo_d <= d <= hi_d]))
                 if err and not rows:
                     notes.append(f"Kite: {label} {lo_d}…{hi_d} failed ({err})")
                     if "token" in err.lower() or "permission" in err.lower():
@@ -643,7 +680,7 @@ def _fill(legs, underlying, notes, prev_sessions):
                         _TODAY_AT[idk] = time.monotonic()
         got = [f"{k} +{v} bars" for k, v in added.items() if v]
         if got:
-            notes.append("added from Kite to the recorder: " + ", ".join(got))   # ── DATA_RECORDER_20261029 ──
+            notes.append(("added from Kite: " if own else "added from Kite to the recorder: ") + ", ".join(got))   # ── DATA_RECORDER_20261029 ──
     finally:
         c.close()
 
@@ -667,14 +704,14 @@ def _mono() -> float:
 def _read_ltp(ident: str) -> Optional[Tuple[float, Optional[float]]]:
     """(price, epoch of the last print or None) from the app's in-memory feed."""
     try:
-        if ident == SPOT_IDENT:
+        if ident.startswith("SPOT:"):   # ── REPLAY_OWN_INDEX_20261228 ── the chart's own index
             from app.marketdata.market_indices_state import MarketIndicesState as M
-            px = M._ltp.get("NIFTY")
+            px = M._ltp.get(ident[5:])
             if not px:
                 return None
             # ── TRADE_REPLAY_WAIT_20261029 ── MarketIndicesState stamps time.monotonic(),
             # not epoch (LTPStore does use epoch): convert, or the age is seconds-since-boot
-            mts = M._ltp_ws_ts.get("NIFTY")
+            mts = M._ltp_ws_ts.get(ident[5:])
             return (float(px), (time.time() - (time.monotonic() - float(mts))) if mts is not None else None)
         from app.marketdata.ltp_store import LTPStore
         r = LTPStore.get_with_timestamp(ident)
@@ -765,7 +802,7 @@ def live_session(now: Optional[int] = None) -> bool:
     return RC.SESSION_OPEN_MIN <= RC.mod_of(now) < RC.SESSION_CLOSE_MIN
 
 
-def _forming(path: str, idents: Dict[str, dict], now: int) -> Tuple[List[tuple], Dict[str, dict]]:
+def _forming(path: str, idents: Dict[str, dict], now: int, own: Optional[str] = None) -> Tuple[List[tuple], Dict[str, dict]]:
     """→ (corpus-shaped rows for the TEMP view, per-ident live info). Rows are
     the sampler's minutes AFTER the corpus's last bar of today, the forming
     minute last; corpus bars always win for any minute they already hold."""
@@ -773,16 +810,17 @@ def _forming(path: str, idents: Dict[str, dict], now: int) -> Tuple[List[tuple],
     info: Dict[str, dict] = {}
     cur_m = now - now % 60
     day0 = RC.day_start(RC.ist_date(now))
-    c = _ro(path)   # ── DATA_RECORDER_20261029 ── corpus ∪ recorder (the last stored bar may be in either)
+    c = _ro(path, own=own)   # ── DATA_RECORDER_20261029 ── corpus ∪ recorder (the last stored bar may be in either)
     try:
         for ident, mt in idents.items():
-            if ident == SPOT_IDENT:
+            if ident.startswith("SPOT:"):
+                und = ident[5:]
                 sp = c.execute("SELECT instrument_token, tradingsymbol FROM backtest_candles_1m WHERE "
-                               "underlying='NIFTY' AND instrument_type='SPOT' LIMIT 1").fetchone()
-                tok, sym = (sp[0], sp[1]) if sp else (SPOT_KITE_TOKEN, SPOT_FALLBACK_SYMBOL)
-                last = c.execute("SELECT MAX(ts) FROM backtest_candles_1m WHERE underlying='NIFTY' AND expiry='' "
-                                 "AND instrument_type='SPOT' AND ts>=? AND ts<?", (day0, day0 + 86400)).fetchone()[0]
-                ident_row = (int(tok), "NIFTY", sym, "SPOT", 0.0, "")
+                               "underlying=? AND instrument_type='SPOT' LIMIT 1", (und,)).fetchone()
+                tok, sym = (sp[0], sp[1]) if sp else OWN_INDEX.get(und, (SPOT_KITE_TOKEN, SPOT_FALLBACK_SYMBOL))
+                last = c.execute("SELECT MAX(ts) FROM backtest_candles_1m WHERE underlying=? AND expiry='' "
+                                 "AND instrument_type='SPOT' AND ts>=? AND ts<?", (und, day0, day0 + 86400)).fetchone()[0]
+                ident_row = (int(tok), und, sym, "SPOT", 0.0, "")
             else:
                 last = c.execute("SELECT MAX(ts) FROM backtest_candles_1m WHERE tradingsymbol=? AND ts>=? AND ts<?",
                                  (ident, day0, day0 + 86400)).fetchone()[0]
@@ -935,7 +973,7 @@ def _apply_live(out: dict, legs: List[dict], info: Dict[str, dict], now: int, er
             osc["overlays"] = _split_provisional(osc["overlays"], forming_ts, osc.get("tf") or 1)
         if isinstance(osc.get("by_symbol"), dict):
             osc["by_symbol"] = {k: _split_provisional(v, forming_ts, osc.get("tf") or 1) for k, v in osc["by_symbol"].items()}
-    sp = info.get(SPOT_IDENT) or {}
+    sp = next((v for k, v in info.items() if k.startswith("SPOT:")), None) or {}
     if sp.get("ltp") is not None:
         # stable legend label; the moving price goes on the axis tag
         out["spot"]["overlays"].append({"type": "level", "label": "live price", "tag": f"live {sp['ltp']:.2f}",
@@ -1030,10 +1068,15 @@ def find_keys(strategy: Optional[str] = None, symbol: Optional[str] = None, entr
 WATCH_FOCUS_MIN = 150           # default frame: the last 2½ hours
 
 
-# ── SNX_V1_20261228 ── Sphinx: its Settings name no index, and Sensex stands in a file of its own beside backtest.db
-def _sensex(sid: str) -> Optional[str]:
+# ── REPLAY_OWN_INDEX_20261228 ── Sphinx and Beacon: their Settings name no index, and its candles stand in a file of their own
+def _own_index(sid: str) -> Optional[str]:
     from app.backtest.replay import overlays as OV
-    return "SENSEX" if (OV.UNDERLYING_SOURCE.get(sid) or {}).get("underlying") == "SENSEX" else None
+    return (OV.UNDERLYING_SOURCE.get(sid) or {}).get("corpus")
+
+
+def own_file(underlying: str) -> Optional[str]:
+    """Where the replay keeps what Kite gave for this index; None for NIFTY, which has the recorder."""
+    return str(Path(RC.runs_db_path()).parent / "replay" / f"{underlying}.db") if underlying in OWN_INDEX else None
 
 
 def _drawn(sid: str, underlying: str) -> str:
@@ -1042,10 +1085,11 @@ def _drawn(sid: str, underlying: str) -> str:
     return str((OV.UNDERLYING_SOURCE.get(sid) or {}).get("underlying") or underlying)
 
 
-def _index_file(underlying: str) -> str:
+def _index_file(sid: str) -> str:
+    """The file replay_core reads for this strategy: the download of its own index when there is one, else backtest.db."""
     main = RC.runs_db_path()
-    own = Path(main).parent / "corpus" / "SENSEX.db"
-    return str(own) if underlying == "SENSEX" and own.exists() else main
+    own = Path(main).parent / "corpus" / f"{_own_index(sid)}.db"
+    return str(own) if own.exists() else main
 
 
 def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict:
@@ -1053,7 +1097,7 @@ def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict
     if not sid:
         return {"ok": False, "error": "strategy required", "status": 400}
     cfg, cfg_note = live_cfg(sid)
-    underlying = str(cfg.get("underlying") or _sensex(sid) or "NIFTY").upper()   # ── SNX_V1_20261228 ── _sensex
+    underlying = str(_own_index(sid) or cfg.get("underlying") or "NIFTY").upper()   # ── REPLAY_OWN_INDEX_20261228 ──
     if underlying not in RC.INDEX_UNDERLYINGS:
         underlying = "NIFTY"
     cfg["underlying"] = underlying
@@ -1069,15 +1113,15 @@ def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict
     else:
         prev = _sessions(today - timedelta(days=12), today - timedelta(days=1))
         D = prev[-1] if prev else today
+    path, own = _index_file(sid), own_file(underlying)   # ── REPLAY_OWN_INDEX_20261228 ──
     notes: List[str] = []
     if fill:
         ghost_fill = {"tradingsymbol": "", "ghost": True, "token": None,
                       "entry_ts": RC.day_start(D) + RC.SESSION_OPEN_MIN * 60,
                       "exit_ts": None if D == today else RC.day_start(D) + (RC.SESSION_CLOSE_MIN - 1) * 60}
-        notes += ensure_candles([ghost_fill], underlying)
-    path = _index_file(underlying)   # ── SNX_V1_20261228 ──
+        notes += ensure_candles([ghost_fill], underlying, main=path)
     try:
-        c = _ro(path, underlying)   # ── DATA_RECORDER_20261029 ── corpus ∪ recorder
+        c = _ro(path, underlying, own)   # ── DATA_RECORDER_20261029 ── corpus ∪ recorder
         try:
             sp = c.execute("SELECT tradingsymbol FROM backtest_candles_1m WHERE underlying=? AND instrument_type='SPOT' "
                            "LIMIT 1", (underlying,)).fetchone()
@@ -1105,12 +1149,13 @@ def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict
              "exit_ts": None, "exit_price": None, "exit_reason": None, "sl": None, "tp": None,
              "pnl": None, "charges": None, "net_pnl": None, "condition": None, "synthetic": 0}
     run = {"run_id": "watch", "strategy_id": sid, "underlying": underlying, "config": cfg,
-           "date_from": None, "date_to": None, "trades": [ghost], "groups": [[ghost]], "window_until_ts": end_ts}
+           "date_from": None, "date_to": None, "trades": [ghost], "groups": [[ghost]], "window_until_ts": end_ts, "own_candles": own}
     info: Dict[str, dict] = {}
     errs: List[str] = []
-    if live_now and _drawn(sid, underlying) == "NIFTY":   # ── LIVE_CHART_FIX_20261228 ── SPOT_IDENT is NIFTY's price, never drawn on a Sensex or a BankNifty chart
-        _TRACKER.touch([SPOT_IDENT])
-        f_rows, info = _forming(path, {SPOT_IDENT: {}}, now)
+    if live_now and _drawn(sid, underlying) == underlying:   # ── LIVE_CHART_FIX_20261228 ── the price of the index that is drawn, never another's
+        spot = f"SPOT:{underlying}"
+        _TRACKER.touch([spot])
+        f_rows, info = _forming(path, {spot: {}}, now, own)
         run["corpus_hook"] = _hook_for(f_rows, errs)
     # ── TRADE_REPLAY_WAIT_20261029 ── what the strategy is waiting for (its own state code)
     from app.backtest.replay import waiting as WT
@@ -1161,8 +1206,9 @@ def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict
     if isinstance(wt, dict) and wt.get("status") == "unknown" and out.get("config_brief"):
         wt["headline"] = f"Condition tracking is not wired for {sid} yet — entry rule: {out['config_brief']}"
     if not out["spot"]["overlays"] and not out.get("osc"):
-        out["notes"].insert(1, f"{sid} decides on the option premium or the clock, not on spot indicators — "
-                               "the watch chart shows spot only")
+        out["notes"].insert(1, f"the chart shows {underlying} only; {sid}'s own lines are not drawn on it" if _own_index(sid) else   # ── REPLAY_OWN_INDEX_20261228 ──
+                            f"{sid} decides on the option premium or the clock, not on spot indicators — "
+                            "the watch chart shows spot only")
     if live_now:
         _apply_live(out, [], info, now, errs)
     else:
@@ -1199,11 +1245,12 @@ def build_live_replay(scope: str, key: str, *, fill: bool = True, live: bool = F
     if not legs:
         return {"ok": False, "error": "trade has no entry price/time to replay", "status": 404}
     cfg, cfg_note = live_cfg(sid)
-    underlying = str(cfg.get("underlying") or legs[0].get("underlying") or "NIFTY").upper()
+    underlying = str(_own_index(sid) or cfg.get("underlying") or legs[0].get("underlying") or "NIFTY").upper()   # ── REPLAY_OWN_INDEX_20261228 ──
     if underlying not in RC.INDEX_UNDERLYINGS:
         underlying = "NIFTY"
     cfg["underlying"] = underlying
 
+    path, own = _index_file(sid), own_file(underlying)   # ── REPLAY_OWN_INDEX_20261228 ──
     notes: List[str] = []
     if fill:
         try:
@@ -1211,12 +1258,12 @@ def build_live_replay(scope: str, key: str, *, fill: bool = True, live: bool = F
             prev_n = int(getattr(OV, "CONTEXT_PREV_SESSIONS", {}).get(sid, 0) or 0)
         except Exception:
             prev_n = 0
-        notes += ensure_candles(legs, underlying, prev_sessions=prev_n)
+        notes += ensure_candles(legs, underlying, prev_sessions=prev_n, main=path)
 
     open_legs = [t for t in legs if t["exit_ts"] is None and not t.get("stale")]   # ── REPLAY_STALE_OPEN_20261028 ──
     run = {"run_id": f"live:{scope}", "strategy_id": sid, "underlying": underlying, "config": cfg,
            "date_from": None, "date_to": None, "trades": legs, "groups": [legs],
-           "window_until_ts": (_now_ts() if open_legs else None)}
+           "window_until_ts": (_now_ts() if open_legs else None), "own_candles": own}
     # ── TRADE_REPLAY_STREAM_20261017 ── live: forming bars into a TEMP view
     now = _now_ts()
     is_live = bool(live and open_legs and live_session(now))
@@ -1224,10 +1271,10 @@ def build_live_replay(scope: str, key: str, *, fill: bool = True, live: bool = F
     errs: List[str] = []
     if is_live:
         idents = {t["tradingsymbol"]: t for t in open_legs}
-        if underlying == "NIFTY":
-            idents = {SPOT_IDENT: {}, **idents}
+        if underlying == "NIFTY" or _own_index(sid):
+            idents = {f"SPOT:{underlying}": {}, **idents}
         _TRACKER.touch(list(idents))
-        f_rows, info = _forming(RC.runs_db_path(), idents, now)
+        f_rows, info = _forming(path, idents, now, own)
         run["corpus_hook"] = _hook_for(f_rows, errs)
     # ── TRADE_REPLAY_HOLD_20261030 ── an open position: what would close it
     if open_legs:
@@ -1273,3 +1320,31 @@ def build_live_replay(scope: str, key: str, *, fill: bool = True, live: bool = F
         out["live"] = {"active": False, "open": bool(open_legs),
                        "session": live_session(now) if open_legs else None}
     return out
+
+
+# ─────────────────────────────────────────────────────────────────────
+# ── REPLAY_OWN_INDEX_20261228 ── after the close: the candles of Beacon's and Sphinx's trades while Kite still gives them
+# ─────────────────────────────────────────────────────────────────────
+def keep_job() -> List[str]:
+    """Kite has no minutes of an expired contract, and nothing records BankNifty's and Sensex's options. So after the close the candles of the
+    trades of the last days are fetched without waiting for somebody to open their chart. Never raises."""
+    said: List[str] = []
+    try:
+        lo, meta = RC.day_start(_today()) - KEEP_DAYS * 86400, _Meta(RC.runs_db_path())
+        legs: Dict[str, List[dict]] = {}
+        for scope in SCOPES:
+            for r in load_rows(scope):
+                sid = _sid_of(r, scope)
+                if not _own_index(sid):
+                    continue
+                t = to_trade(r, scope, meta)
+                if t and not t["stale"] and (t["exit_ts"] is None or t["exit_ts"] >= lo):
+                    legs.setdefault(sid, []).append(t)
+        for sid, ts in legs.items():
+            said += ensure_candles(ts, _own_index(sid), main=_index_file(sid))
+    except Exception as e:
+        said.append(f"stopped: {type(e).__name__}: {str(e)[:120]}")
+    if said:
+        from app.event_bus.audit_logger import write_audit_log
+        write_audit_log("[REPLAY] candles kept: " + " | ".join(said))
+    return said
