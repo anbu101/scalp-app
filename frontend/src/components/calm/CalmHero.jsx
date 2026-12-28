@@ -9,6 +9,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { INDEX_KEYS } from "./useIndexPaths";   // ── INDEX_PATH_20261117 ──
 import { C, T, SP, RADIUS, tone } from "./calm";
 import { fmtInr } from "../fleet/fleetFormat";
+import { closedSince } from "../kit/format";   // ── UI_CHECK_20261228 ──
 import CalmChart from "./CalmChart";
 
 const BOOK_NAME = { LIVE: "Live", PAPER: "Paper" };
@@ -20,9 +21,7 @@ function value(t, period) {
 
 function sentence(book, t, period, both) {
   if (period !== "today") {
-    const n = period === "week" ? t.week_trades : t.month_trades;
-    const from = period === "week" ? t.week_from : t.month_from;
-    return `${n ?? 0} trade${n === 1 ? "" : "s"} exited since ${from || "—"}, after charges.`;
+    return `${closedSince(t[`${period}_trades`], t[`${period}_from`])}.`;   // ── UI_CHECK_20261228 ── (DEF-357) was "51 trades exited since 2026-12-22"
   }
   const parts = [];
   if (t.peak != null) {
@@ -148,7 +147,7 @@ function PeriodChips({ totals, compact }) {
       {[["week", "This week"], ["month", "This month"]].map(([id, label]) => {
         const v = value(t, id);
         return (
-          <div key={id} data-period={id} title={`${t[id + "_trades"] ?? 0} trades exited since ${t[id + "_from"] || "—"}, after charges`}
+          <div key={id} data-period={id} title={closedSince(t[id + "_trades"], t[id + "_from"])}
             style={{ minWidth: compact ? 0 : 150, flex: compact ? 1 : "0 0 auto", border: `1px solid ${C.line}`, borderRadius: RADIUS.inner, padding: `${SP.sm}px ${SP.lg}px` }}>
             <span style={{ display: "block", ...T.meta, color: C.muted }}>{label} · {BOOK_NAME[book]}</span>
             <span style={{ display: "block", ...T.body, fontWeight: 600, ...T.num, color: tone(v) }}>{fmtInr(v)}{t[id + "_approx"] ? " ≈" : ""}</span>
@@ -216,13 +215,13 @@ export default function CalmHero({ wait = null, totals, paths, nowMin, armed = 0
   // net in the big number (accent underline); clicking it again goes back to today.
   const dl = (links) => (typeof dateLine === "function" ? dateLine(links) : dateLine);
   const periodLinks = t ? (
-    <span data-testid="calm-period-links" style={{ display: "inline-flex", alignItems: "baseline", gap: SP.md, whiteSpace: "nowrap" }}>
+    <span data-testid="calm-period-links" style={{ display: "inline-flex", alignItems: "baseline", gap: `0 ${SP.md}px`, whiteSpace: "nowrap", flexWrap: compact ? "wrap" : undefined }}>
       {!compact && <span aria-hidden="true">·</span>}
-      {[["week", "Week"], ["month", "Month"]].map(([id, label]) => {
+      {[...(period === "today" ? [] : [["today", "Today"]]), ["week", "Week"], ["month", "Month"]].map(([id, label]) => {   /* ── UI_CHECK_20261228 ── (DEF-357) today, with its figure, while a period is shown */
         const on = period === id, v = value(t, id);
         return (
           <button key={id} type="button" data-period={id} aria-pressed={on} onClick={() => setPeriod(on ? "today" : id)}
-            title={on ? "Back to today" : `Show ${label.toLowerCase()}'s net in the big number`}
+            title={on || id === "today" ? "Back to today" : `Show ${label.toLowerCase()}'s net in the big number`}
             style={{ background: "transparent", border: 0, borderBottom: `2px solid ${on ? C.accent : "transparent"}`, borderRadius: 0, padding: "0 0 1px", margin: 0,
               font: "inherit", cursor: "pointer", color: on ? C.ink : C.muted }}>
             {label} <b style={{ fontWeight: 600, ...T.num, color: tone(v) }}>{fmtInr(v)}</b>

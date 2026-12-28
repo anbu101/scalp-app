@@ -57,7 +57,10 @@ const condor = (gid, day, exits, o = {}) => [["26300CE", "SHORT", 142], ["25700P
   eq("TC-UITRD-0006", "a wing has none", [G.levels(w), G.distances(w, 5)], [{ stop: "—", target: "—" }, { stop: "", target: "" }]);
   eq("TC-UITRD-0006", "no price yet", G.distances(s, null), { stop: "", target: "" });
   const [half] = G.groupTrades(condor("Y", 24, [[213, T(24, 11, 0), "SL"]]), { book: "LIVE" }), other = half.legs.find((l) => l.short && l.open);
-  eq("TC-UITRD-0006", "after one side stopped, the other's saved stop is the old one", [G.stopMoved(half, other), G.levels(other, true).stop, G.distances(other, 120, true).stop], [true, "192.00 at the start", ""]); }
+  eq("TC-UITRD-0006", "after one side stopped, the other's saved stop is the old one", [G.stopMoved(half, other), G.levels(other, true).stop, G.distances(other, 120, true).stop], [true, "192.00 at the start", ""]);
+  // ── UI_CHECK_20261228 ── (DEF-355) the server put the stop of now into the row
+  const nowRow = { ...other, sl: 150, row: { ...other.row, stop_now: true } };
+  eq("TC-UITRD-0088", "the stop as the strategy has it now is shown as it is, with its distance", [G.stopMoved(half, nowRow), G.levels(nowRow, G.stopMoved(half, nowRow)).stop, G.distances(nowRow, 120, G.stopMoved(half, nowRow)).stop], [false, "150.00", "30 points away"]); }
 { const L = (id, sid, dir, ent, sl, tp) => G.groupTrades([{ paper_trade_id: id, strategy_name: sid, symbol: "NIFTY26DEC26000CE", trade_direction: dir, qty: 65, entry_price: ent, sl_price: sl, tp_price: tp, entry_time: T(24, 10, 0), state: "OPEN" }], { book: "PAPER" })[0].legs[0];
   eq("TC-UITRD-0007", "Tigris: 0.00 is no level", G.levels(L("a", "TSG_V1", "SHORT", 47.35, 0, 0)), { stop: "—", target: "—" });
   eq("TC-UITRD-0007", "Timberwolf: sold, stop above, target below", G.distances(L("b", "TMA_V2", "SHORT", 191.4, 287.1, 95.7), 142.1), { stop: "145 points away", target: "46 points away" });

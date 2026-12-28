@@ -11,9 +11,9 @@ strategy. Same Midnight palette, header and footer shape as the daily card
 (EOD_CARD_V2_20260929) so the two read as a set.
 
   header   Expiry summary · weekday date time · "weekly expiry"
-  week     Live / Paper net for the 7 calendar days ending today (Wed→Tue,
+  week     Live / Paper net for the expiry week so far (Wed→Tue,
            the expiry cycle) + one cell per session, per book
-  month    Live / Paper net since the same calendar day last month + one
+  month    Live / Paper net since the 1st of the month + one
            cell per expiry week, per book
   table    per (strategy, book): week net·trades, month net·trades, month bar
   footer   best / worst session of the week, positive sessions of the month

@@ -65,7 +65,7 @@ import { createContext, useContext, useEffect, useRef, useState, useCallback } f
 import { useToast } from "../components/ToastNotifications";
 import { getApiBase } from "../api/base";
 import { applyTheme, normalizeTheme, currentTheme } from "../theme";   // ── THEME_PHASE1_20260831 ── ── THEME_THALAPATHY_20260906 ── currentTheme
-import { STRATEGY_DISPLAY, stratName as maskedStratName } from "../strategies/displayNames";   // ── UI_MASK ──
+import { STRATEGY_DISPLAY, tradeName } from "../strategies/displayNames";   // ── UI_MASK ──
 import { useEntitlements } from "../hooks/useEntitlements";   // ── UI_MASK ──
 import { REFUSED_EVENT } from "../utils/controlRefused";   // ── LOCAL_API_GUARD_20261224 ──
 import { START, addAlerts, keepToday, mergeSeen, nextStep, readSeen, seenOf } from "./alertRules";   // ── UI_SAY_IT_20261225 ── (TD-356)
@@ -285,7 +285,7 @@ function fmtPnL(v) {
 // pre-load window is acceptable (fail-open, Phase 3 convention).
 let __uiMaskAdmin = true;
 export function setNotificationUiAdmin(v) { __uiMaskAdmin = !!v; }
-function stratLabel(id) { return maskedStratName(id, __uiMaskAdmin) || "Strategy"; }   // ── UI_SAY_IT_20261225 ── (TD-356) was "TMA_V2 · Entry" for an admin
+function stratLabel(id) { return tradeName(id, __uiMaskAdmin) || "Strategy"; }   // ── UI_SAY_IT_20261225 ── (TD-356) was "TMA_V2 · Entry" for an admin
 function modeTag(mode) { return (mode || "live").toLowerCase() === "live" ? "LIVE" : "PAPER"; }
 
 /* ── UI_SAY_IT_20261225 ── (TD-356) one entry of the bell's list, from the feed. Its title, sentence, button and an admin's

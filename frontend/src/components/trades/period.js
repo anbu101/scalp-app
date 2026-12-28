@@ -13,7 +13,7 @@ export const weekdayOf = (ts) => WEEKDAYS[(new Date((ts + IST_S) * 1000).getUTCD
 export function periodRange(period, dates = {}, nowS = Date.now() / 1000) {
   const today = Math.floor((nowS + IST_S) / DAY) * DAY - IST_S, d = new Date((today + IST_S) * 1000);
   if (period === "yesterday") return { from: today - DAY, to: today };
-  if (period === "week") return { from: today - ((d.getUTCDay() + 6) % 7) * DAY, to: null };
+  if (period === "week") return { from: today - ((d.getUTCDay() + 4) % 7) * DAY, to: null };   // ── UI_CHECK_20261228 ── (DEF-358) the expiry week, Wednesday to Tuesday, as on the Dashboard
   if (period === "month") return { from: today - (d.getUTCDate() - 1) * DAY, to: null };
   if (period === "all") return { from: null, to: null };
   if (period === "dates") {

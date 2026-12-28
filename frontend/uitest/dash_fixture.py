@@ -88,8 +88,8 @@ def _totals(book, week, month):
             "realised": _sum(book, "realised"), "unrealised": _sum(book, "unrealised"),
             "charges": _sum(book, "charges"), "net": round(_sum(book, "gross") - _sum(book, "charges"), 2),
             "peak": pk[1], "peak_min": pk[0], "approx": False, "marks_stale": 0,
-            "week_net": week, "week_trades": 9, "week_from": "11 Nov", "month_net": month, "month_trades": 31,
-            "month_from": "17 Oct"}
+            "week_net": week, "week_trades": 9, "week_from": "2026-11-11", "month_net": month, "month_trades": 31,
+            "month_from": "2026-11-01"}
 
 
 FLEET = {"ok": True, "server_ts": int(time.time()), "day": "2026-11-17",

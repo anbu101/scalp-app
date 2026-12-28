@@ -49,7 +49,7 @@
 
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import { getStrategyById } from "../strategies/registry";
-import { stratColor, stratName, stratIdTag } from "../strategies/displayNames";   // ── UI_MASK ──
+import { stratColor, stratName, stratIdTag, tradeName } from "../strategies/displayNames";   // ── UI_MASK ──
 import { getStrategyConfig } from "../api";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useEntitlements } from "../hooks/useEntitlements";
@@ -366,7 +366,7 @@ export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rai
   const outsiderNote = outsider ? (
     <div style={{ margin: `0 0 ${spacing.sm}px`, padding: "10px 14px", border: `1px solid ${C.border}`, borderRadius: 8,
                   fontSize: 12.5, color: C.textMuted }}>
-      {stratName(outsider, isAdminUi)} has no panel on the Dashboard — manage it from its own page.
+      {tradeName(outsider, isAdminUi)} has no panel on the Dashboard — manage it from its own page.
     </div>
   ) : null;
 
@@ -404,7 +404,7 @@ export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rai
             <RailChip
               key={id}
               id={id}
-              name={stratName(id, isAdminUi, META[id]?.name)}
+              name={stratName(id, false)}
               accent={META[id]?.accent || C.border}
               mode={modes[id]}
               active={id === effectiveFocus}
@@ -448,7 +448,7 @@ export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rai
             <div key={id} style={{ animation: "hostRailIn 0.3s ease" }}>
               <RailCard
                 id={id}
-                name={stratName(id, isAdminUi, META[id]?.name)}
+                name={stratName(id, false)}
                 idTag={stratIdTag(id, isAdminUi)}
                 accent={META[id]?.accent || C.border}
                 mode={modes[id]}

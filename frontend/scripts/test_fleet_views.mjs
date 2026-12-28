@@ -350,6 +350,7 @@ const dayRoute = (rel) => {
     const base = FX[v] || FX.summary;
     return wrap({ ...base, from: q.get("from"), to: q.get("to"), filters: { from: q.get("from"), to: q.get("to"), device: q.getAll("device") } });
   }
+  if (q.get("from")) return wrap({ ...FX.day, filters: { from: q.get("from"), to: q.get("to"), device: q.getAll("device") } });   // ── UI_CHECK_20261228 ── one day by its dates: the ticks come back, as from the portal
   return wrap(q.get("day") && q.get("day") !== "2026-12-16" ? FX.past : FX.day);
 };
 const txt = (el) => el.textContent.replace(/\s+/g, " ");
@@ -392,10 +393,12 @@ await tc("TC-FLEETAPP-0030", "A period's Day summary in the app: totals and one 
   await until(() => CALLS.some((c) => c.rel === "view/day?from=2026-12-01&to=2026-12-16&device=KEY-2"), "the ticked request");
   await until(() => byText(p.el, "button", "This week"), "the quick picks");
   click(byText(p.el, "button", "This week"));
-  await until(() => p.where() === "/fleet?v=day&from=2026-12-14&to=2026-12-16&device=KEY-2", `address ${p.where()}`);
+  await until(() => p.where() === "/fleet?v=day&from=2026-12-16&to=2026-12-16&device=KEY-2", `address ${p.where()}`);
+  // ── UI_CHECK_20261228 ── (DEF-358) this Wednesday is the first day of its expiry week: one day, which has no tabs; the month has
+  click(byText(p.el, "button", "This month"));
   await until(() => byText(p.el, "button", "Advanced KPIs"), "the tabs");
   click(byText(p.el, "button", "Advanced KPIs"));
-  await until(() => p.where() === "/fleet?v=day&device=KEY-2&from=2026-12-14&to=2026-12-16&view=kpis", `address ${p.where()}`);
+  await until(() => p.where() === "/fleet?v=day&device=KEY-2&from=2026-12-01&to=2026-12-16&view=kpis", `address ${p.where()}`);
   p.unmount();
   const q = fresh("/fleet?v=day&from=2026-12-01&to=2026-12-16");
   await until(() => byText(q.el, "button", "Tue 15 Dec"), "a day in the rows");
@@ -415,7 +418,7 @@ await tc("TC-FLEETAPP-0031", "The seven analytics tabs in the app read as on the
     strategies: ["Icarus", "Velvet", "Net (trades)"],
     exits: ["SL <b>", "TP", "Avg / leg", "Machines: Anbu.", "Ravi <b>: no ledger yet"],
     time: ["09:00–09:59", "13:00–13:59", "Mon", "Weekday"],
-    weekly: ["Week of 14 Dec 2026", "Running net"],
+    weekly: ["Week of 09 Dec 2026", "Running net"],
     monthly: ["Dec 2026", "Running net"],
   };
   const miss = [];

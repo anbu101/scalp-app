@@ -157,7 +157,7 @@ with sync_playwright() as p:
     check("TC-PAYOFF-0029", be == [PF.P._num(v) for v in PF.LIVE["break_even"]] and len(be) == 2, f"both break-evens are written on the chart: {be}")
     pg.click("[data-testid=payoff-legs]")
     t = pg.inner_text("[data-testid=payoff-card]")
-    check("TC-PAYOFF-0030", "Sold 260" in t and "Iron Condor V2, TMA V2" in t, "the contract list: quantities added up, every strategy named (admin)")
+    check("TC-PAYOFF-0030", "Sold 260" in t and "Icarus IC V2, Timberwolf TMA V2" in t, "the contract list: quantities added up, every strategy named (admin)")
     check("TC-PAYOFF-0043", "Most it can lose at that expiry: ₹" in t, "one expiry, capped both ways: the most it can lose")
     shot(pg, "1440-dark-contracts")
     pg.click("[data-payoff-book=PAPER]")

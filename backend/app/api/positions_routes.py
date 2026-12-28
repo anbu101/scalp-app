@@ -58,7 +58,18 @@ def positions_today():
         matched_qty   = min(day_buy_qty, day_sell_qty)
 
         # ---- realised leg (closed portion) ----
-        if matched_qty > 0:
+        if matched_qty > 0 and qty == 0 and day_buy_qty != day_sell_qty:
+            # ── UI_CHECK_20261228 ── (DEF-362) carried overnight, traded in both directions today, and now all closed: the
+            # round trip of today alone would drop the carried part. For a flat row Kite's `value` (sells − buys, the
+            # carried part at its own price) is the whole result, as for the open leg below.
+            realised_leg = _flat_result(p, round(matched_qty * (day_sell_price - day_buy_price) * multiplier, 2))
+            closed_row = dict(p)
+            closed_row["day_buy_quantity"] = max(day_buy_qty, day_sell_qty)
+            closed_row["realised"] = realised_leg
+            closed_row["pnl"]      = realised_leg
+            raw_closed.append(closed_row)
+
+        elif matched_qty > 0:
             realised_leg = round(
                 matched_qty * (day_sell_price - day_buy_price) * multiplier, 2
             )
@@ -198,6 +209,18 @@ def positions_today():
 # is exact: the open leg's credit is value − the realised leg already booked,
 # so its price is −open_value / (quantity × multiplier) — 198.80 here. Then
 # realised + unrealised = value + quantity × LTP for every row.
+def _flat_result(p: dict, fallback: float) -> float:   # ── UI_CHECK_20261228 ── (DEF-362)
+    """What a row that is flat now has made, with its carried part; `fallback` when Kite sends no values."""
+    try:
+        if p.get("value") is not None:
+            return round(float(p["value"]), 2)
+        if p.get("sell_value") is not None and p.get("buy_value") is not None:
+            return round(float(p["sell_value"]) - float(p["buy_value"]), 2)
+    except (TypeError, ValueError):
+        pass
+    return fallback
+
+
 def _open_leg_avg(p: dict, realised_leg: float) -> float:
     kite_avg = float(p.get("average_price") or 0)
     try:

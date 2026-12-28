@@ -293,40 +293,40 @@ print("── the words themselves")
 said = lambda c, t, admin=True, **k: (lambda e: e and (e["title"], e["text"]))(one(alert(c, t, **k), admin))
 TABLE = [
     ("DEAD_ENTRY", f"{SYM} (x): buy order rejected/cancelled/lapsed — no position taken.", "BB_V1",
-     ("BB V1: order not filled", f"The app has no trade from it. Look in Kite that no order or position for {SHOWN} is open."), "Bobbin: order not filled"),
+     ("Bobbin BB V1: order not filled", f"The app has no trade from it. Look in Kite that no order or position for {SHOWN} is open."), "Bobbin: order not filled"),
     ("IC_MARGIN_BLOCK", "IC_V2 entry blocked: margin shortfall (required ₹1,12,000 + 10% headroom = ₹1,23,200, available ₹98,500)", "IC_V2",
-     ("Iron Condor V2: not enough margin", "₹1,23,200 needed, ₹98,500 available. No order was sent."), "Icarus: not enough margin"),
+     ("Icarus IC V2: not enough margin", "₹1,23,200 needed, ₹98,500 available. No order was sent."), "Icarus: not enough margin"),
     ("IC_GTT_FAIL", f"{SYM} SL GTT failed — tick-monitor only, retrying every 60s", "IC_V2",
-     ("Iron Condor V2: stop not at Zerodha", f"{SHOWN} has no stop order at Zerodha. The app closes it by its own rules while it runs, so keep it running."),
+     ("Icarus IC V2: stop not at Zerodha", f"{SHOWN} has no stop order at Zerodha. The app closes it by its own rules while it runs, so keep it running."),
      ("Icarus: keep the app running", f"{SHOWN} is not protected at Zerodha right now. The app closes it by its own rules while it runs.")),
     ("TMA_EXIT_STUCK", f"TMA_V2 EOD: short {SYM} is closed @4.10, but the hedge sell of NIFTY26N1724300PE x65 did NOT fill — long hedge still open. App retries every minute.", "TMA_V2",
-     ("TMA V2: close not confirmed", "NIFTY 24300 PE 17 Nov may still be open. The app tries again. Check Orders and Positions in Kite."), "Timberwolf: close not confirmed"),
+     ("Timberwolf TMA V2: close not confirmed", "NIFTY 24300 PE 17 Nov may still be open. The app tries again. Check Orders and Positions in Kite."), "Timberwolf: close not confirmed"),
     ("MAX_LOSS", "VET_V1 hit its daily max-loss (P&L ₹-5,100, limit −₹5,000) — new entries paused for the rest of the session.", "VET_V1",
-     ("VET V1: daily loss limit reached", "No new trades today."), ("Velvet: done for today", "It makes no new trades today.")),
-    ("IC_ADJUST", f"IC_V2 adjustment CE: BUY {SYM} @ 12.5", "IC_V2", ("Iron Condor V2: note", f"Adjustment CE: BUY {SHOWN} @ 12.5"), None),
-    ("TSG_EVENT", f"TSG_V1 ENTERED (LIVE) lots=1: L1 SELL {SYM}", "TSG_V1", ("Time Strangle: trade opened", f"ENTERED (LIVE) lots=1: L1 SELL {SHOWN}"), None),
+     ("Velvet VET V1: daily loss limit reached", "No new trades today."), ("Velvet: done for today", "It makes no new trades today.")),
+    ("IC_ADJUST", f"IC_V2 adjustment CE: BUY {SYM} @ 12.5", "IC_V2", ("Icarus IC V2: note", f"Adjustment CE: BUY {SHOWN} @ 12.5"), None),
+    ("TSG_EVENT", f"TSG_V1 ENTERED (LIVE) lots=1: L1 SELL {SYM}", "TSG_V1", ("Tigris TSG V1: trade opened", f"ENTERED (LIVE) lots=1: L1 SELL {SHOWN}"), None),
     ("SUPPORT_CHANGE", "Changed by support (support): VET_V1 lots 2 → 3", "",
-     ("Settings changed by support", "Changed by support (support): VET V1 lots 2 → 3"), ("Settings changed by support", "Support changed a setting of Velvet.")),
+     ("Settings changed by support", "Changed by support (support): Velvet VET V1 lots 2 → 3"), ("Settings changed by support", "Support changed a setting of Velvet.")),
     ("LIVE_SIZER", "Live sizer suggests: IC_V2 2 → 3 lots (account ₹5,00,000). Suggest-only — change lots in Settings if you agree.", "",
-     ("Lot sizes: a change is suggested", "Iron Condor V2 2 → 3 lots. Nothing changes until you do it in Settings."), ("Lot sizes: a change is suggested", "Icarus 2 → 3 lots. Nothing changes until you do it in Settings.")),
+     ("Lot sizes: a change is suggested", "Icarus IC V2 2 → 3 lots. Nothing changes until you do it in Settings."), ("Lot sizes: a change is suggested", "Icarus 2 → 3 lots. Nothing changes until you do it in Settings.")),
     ("DISK_LOW", "Storage running low: 1.7 GB free on the app data volume (under 2 GB). No impact yet.", "",
      ("The disk is nearly full", "1.7 GB left. Free some space, otherwise trades cannot be saved."), "The disk is nearly full"),
     ("CLOSE_ALL", "Close everything: closed Icarus, Velvet. No LIVE position is left open.", "",
-     ("Close everything", "Closed Iron Condor V2, VET V1. No LIVE position is left open."), ("Close everything", "Closed Icarus, Velvet. No LIVE position is left open.")),
+     ("Close everything", "Closed Icarus IC V2, Velvet VET V1. No LIVE position is left open."), ("Close everything", "Closed Icarus, Velvet. No LIVE position is left open.")),
     ("CRITICAL", "Account loss limit: LIVE trades are down ₹62,300 today. No new LIVE trades today (your limit is ₹60,000). Open trades keep their stops and exits. You can allow new trades again on the Dashboard.", "",
      ("Account loss limit", "LIVE trades are down ₹62,300 today. No new LIVE trades today (your limit is ₹60,000). Open trades keep their stops and exits. You can allow new trades again on the Dashboard."),
      ("Account loss limit", "LIVE trades are down ₹62,300 today. No new LIVE trades today (your limit is ₹60,000). Open trades are still closed by the app. You can allow new trades again on the Dashboard.")),
     ("STILL_WORKING", "Velvet cannot see prices since 10:42. Its stop loss cannot act until they are back. Check Kite.", "VET_V1",
-     ("VET V1: cannot see prices", "VET V1 cannot see prices since 10:42. Its stop loss cannot act until they are back. Check Kite."),
+     ("Velvet VET V1: cannot see prices", "Velvet VET V1 cannot see prices since 10:42. Its stop loss cannot act until they are back. Check Kite."),
      ("Velvet: cannot see prices", "Velvet cannot see prices since 10:42. The protection cannot act until they are back. Check Kite.")),
     ("STILL_WORKING", "The 15:40 end-of-day close of Velvet did not run. A live position may still be open. Check Kite, and close it there.", "VET_V1",
-     ("VET V1: a closing did not run", "The 15:40 end-of-day close of VET V1 did not run. A live position may still be open. Check Kite, and close it there."),
+     ("Velvet VET V1: a closing did not run", "The 15:40 end-of-day close of Velvet VET V1 did not run. A live position may still be open. Check Kite, and close it there."),
      ("Velvet: a closing did not run", "The end-of-day close of Velvet did not run. A live position may still be open. Check Kite, and close it there.")),
     ("STOP_MISSING", f"Stop check: {SYM}\n65 sold, and there is no active stop at Zerodha.\nCheck it in Kite: place a stop or close the position.", "",
      ("Check a stop at Zerodha", f"{SHOWN}\n65 sold, and there is no active stop at Zerodha.\nCheck it in Kite: place a stop or close the position."),
      ("Check a position in Kite", f"The app's own check found that {SHOWN} is not protected at Zerodha as it should be. Look at the position and its GTT in Kite.")),
 ]
-for title, admin in (("TC-UIAL-0069 what an admin reads: the real name, the contract in words, a plain sentence", True), ("TC-UIAL-0070 what a standard licence reads for the same alerts", False)):
+for title, admin in (("TC-UIAL-0069 what an admin reads: the code name with its id, the contract in words, a plain sentence", True), ("TC-UIAL-0070 what a standard licence reads for the same alerts", False)):
     out = []
     for c, t, sid, a, b in TABLE:
         want, got = a if admin else b, said(c, t, admin, sid=sid)
@@ -432,7 +432,7 @@ check("TC-UIAL-0154 after a restart, today's closed trades that could not be rea
       {AW.kind_of("RESUME_FAIL", t) for t in (f"{ERR} — the day's losing-trade count starts at 0", f"{ERR} — day budget starts at 0")} == {"budget"}
       and {AW.kind_of("RESUME_FAIL", t) for t in (f"open rows could not be read: {ERR}", ERR)} == {"sess_lost"})
 check("TC-UIAL-0073 the button opens the strategy (an admin's by its id, a standard user's by its code name), the login, Connections or Settings",
-      act("BUY_DEAD", "x", sid="VET_V1") == {"do": "strategy", "label": "Open VET V1", "id": "VET_V1"}
+      act("BUY_DEAD", "x", sid="VET_V1") == {"do": "strategy", "label": "Open Velvet VET V1", "id": "VET_V1"}
       and act("BUY_DEAD", "x", False, sid="VET_V1") == {"do": "strategy", "label": "Open Velvet", "name": "Velvet"}
       and act("CRITICAL", BY_HAND[3][1], sid="")["do"] == "login" and act("RELAY_DOWN", "x")["do"] == "connections" and act("CFG_MISSING", "x", sid="ORB_V1")["do"] == "settings")
 check("TC-UIAL-0074 no button where there is nothing to open: no strategy, or a thing outside the app",
@@ -443,7 +443,7 @@ own = alert("BUY_DEAD", f"{SYM} order REJECTED", sid="BRK_V1", id=1, ts=1000.0, 
 crit = alert("CRITICAL", f"Entry order REJECTED for {SYM} order_id=2. No position taken.", id=2, ts=1000.4)
 pair = AW._said([own, crit], True)
 check("TC-UIAL-0075 it comes in the same moment as the strategy's own alert about the same thing, and gets its name and mode: the page shows one entry",
-      [(e["title"], e["text"], e["mode"]) for e in pair] == [("BRK V1: order rejected", "Zerodha did not take the order. No position was opened.", "paper")] * 2, pair)
+      [(e["title"], e["text"], e["mode"]) for e in pair] == [("Breaker BRK V1: order rejected", "Zerodha did not take the order. No position was opened.", "paper")] * 2, pair)
 late, other = dict(crit, ts=1009.0), alert("RELAY_DOWN", "All order relays are DOWN", sid="BRK_V1", id=1)
 check("TC-UIAL-0076 not from one that is about something else or that came earlier: then there is no name, and no word on live or paper",
       all((e["title"], e["mode"], e["action"]) == ("Order rejected", "", None) for e in (AW._said([own, late], True)[1], AW._said([other, crit], True)[1])))
@@ -454,7 +454,7 @@ check("TC-UIAL-0077 a text about several strategies is not put on one of them",
 print("── the broker's name")
 sys.modules["app.execution.executor_factory"] = types.SimpleNamespace(_strategy_executors={"VET_V1": types.SimpleNamespace(broker="ANGELONE")})
 check("TC-UIAL-0078 a strategy that trades at Angel One is told so, but the login stays the one of Zerodha",
-      said("IC_EXIT_FILL_REFUSED", f"VET_V1: {SYM} — not booked. Check Kite.", sid="VET_V1") == ("VET V1: check your orders at Angel One", f"An order for {SHOWN} is not confirmed. Look at Orders and Positions at Angel One.")
+      said("IC_EXIT_FILL_REFUSED", f"VET_V1: {SYM} — not booked. Check Kite.", sid="VET_V1") == ("Velvet VET V1: check your orders at Angel One", f"An order for {SHOWN} is not confirmed. Look at Orders and Positions at Angel One.")
       and "Zerodha" in said("BUY_DEAD", f"{SYM} order REJECTED", sid="IC_V2")[1] and said("CRITICAL", BY_HAND[3][1])[0] == "Zerodha signed out")
 del sys.modules["app.execution.executor_factory"]
 

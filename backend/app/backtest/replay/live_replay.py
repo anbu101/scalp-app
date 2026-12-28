@@ -147,8 +147,9 @@ def _rows_trades() -> List[dict]:
 
 
 def _rows_analytics() -> List[dict]:
+    from app.api.live_stops import put_in
     from app.api.trade_history_routes import _query_trades
-    return list(_query_trades(None, None, None) or [])
+    return put_in(_query_trades(None, None, None) or [])   # ── UI_CHECK_20261228 ── (DEF-355) a moved stop at its price of now
 
 
 def load_rows(scope: str) -> List[dict]:
@@ -358,7 +359,9 @@ def find_group(rows: List[dict], scope: str, key: str, meta: _Meta) -> Tuple[Opt
     me = to_trade(hit, scope, meta)
     if me is None:
         return sid, []
-    same = [r for r in rows if _sid_of(r, scope) == sid]
+    # ── UI_CHECK_20261228 ── (DEF-363) Ember, Outrider and Breaker keep paper and live trades in one table: never one chart for both
+    book = lambda r: str(r.get("trade_mode") or "PAPER").upper() if scope == "trades" else "LIVE"
+    same = [r for r in rows if _sid_of(r, scope) == sid and book(r) == book(hit)]
     if me["group_id"]:
         cand = [r for r in same if (r.get("group_id") or None) == me["group_id"]]
     else:

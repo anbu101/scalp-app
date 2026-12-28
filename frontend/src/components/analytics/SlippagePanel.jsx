@@ -8,7 +8,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { colors, spacing } from "../../tokens";
 import { count, fmtDay, fmtMoney, fmtPrice, toneOf } from "../kit/format";   // ── UI_ONE_LOOK_20261225 ── (TD-360, findings 30, 31) the amounts, days and times of every other page
-import { stratName } from "../../strategies/displayNames";
+import { tradeName } from "../../strategies/displayNames";   // ── UI_CHECK_20261228 ── (DEF-361)
 
 async function api(path, method = "GET") {
   const r = await fetch(`${getApiBase()}${path}`, { method, headers: { "Content-Type": "application/json" } });
@@ -16,7 +16,7 @@ async function api(path, method = "GET") {
   if (!r.ok) { const e = new Error(j.detail || `HTTP ${r.status}`); e.status = r.status; throw e; }
   return j;
 }
-const nameOf = (sid, name) => (sid && sid !== "?" ? stratName(sid, true) : name);   // admin page; "?" = an order of no strategy
+const nameOf = (sid, name) => (sid && sid !== "?" ? tradeName(sid, true) : name);   // admin page; "?" = an order of no strategy
 const paid = (v) => (v == null ? null : -v);                                      // the route counts slippage as a cost: + is money paid away → shown as a minus
 const inr = (v) => fmtMoney(paid(v));
 const unit = (v) => fmtMoney(paid(v), { dp: 2 });

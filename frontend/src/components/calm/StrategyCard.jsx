@@ -94,7 +94,7 @@ function Facts({ r, compact }) {
   );
 }
 
-export function StrategyCard({ id, name, accent, row, twin, books, meter, expanded, onToggle, selected, onFocus, compact = false }) {
+export function StrategyCard({ id, name, accent, row, twin, books, meter, expanded, onToggle, selected, onFocus, compact = false, tag = "", car = false }) {   // ── UI_CHECK_20261228 ── tag: an admin's id
   // ── CLOSED_METER_20261120 ── a closed card shows its ENTRY meter (how far the next entry is); a time-based
   // strategy has no score, so it gets a "Next entry …" line instead. An exit/hold reading left over from
   // before the close is ignored.
@@ -115,7 +115,7 @@ export function StrategyCard({ id, name, accent, row, twin, books, meter, expand
         <span style={{ display: "flex", alignItems: "center", gap: SP.sm, width: "100%", minWidth: 0 }}>
           <span data-accent="" aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 5, background: accent || C.line, flexShrink: 0 }} />
           <span style={{ ...T.title, whiteSpace: "nowrap", flexShrink: 0, maxWidth: "70%", overflow: "hidden", textOverflow: "ellipsis" }}>{name}</span>
-          <span data-testid="calm-card-books" style={{ ...T.meta, color: C.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{books}{row.carried && row.state === "OPEN" ? " · carried" : ""}</span>
+          <span data-testid="calm-card-books" style={{ ...T.meta, color: C.muted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{books}{row.carried && row.state === "OPEN" ? " · carried" : ""}{tag && ` · ${tag}`}</span>
           {compact && <span data-testid="calm-card-mtm" style={{ marginLeft: "auto", fontSize: 18, fontWeight: 700, color: tone(row.gross), ...T.num }}>{fmtInr(row.gross)}</span>}
         </span>
         {/* ── CARD_HEAD_20261117 ── the state badge sits beside the figure, so the header's room goes to the name and the book ("Paper · carried" is no longer cut) */}
@@ -128,7 +128,7 @@ export function StrategyCard({ id, name, accent, row, twin, books, meter, expand
         {twin && <span style={{ ...T.meta, color: C.muted, marginTop: compact ? 0 : -SP.sm }}>{bookLabel(twin.book)} twin <b style={{ color: C.sub, ...T.num }}>{fmtInr(twin.gross)}</b></span>}
         {compact && <span style={{ display: "flex", gap: SP.sm, alignItems: "center", ...T.meta, color: C.muted }}>{stateBadge(row, mv)}</span>}
         {!compact && <Spark path={row.path} />}
-        {!compact && <Facts r={row} compact={compact} />}
+        {!car && <Facts r={row} compact={compact} />}   {/* ── UI_CHECK_20261228 ── (DEF-353) Closed, Open and Legs on the phone too; not in the car */}
       </button>
       <MeterBar v={mv} expanded={expanded} onToggle={onToggle} id={id} />
       {nextEntry && <div data-testid="calm-next-entry" style={{ ...T.meta, color: C.muted }}>{nextEntry.charAt(0).toUpperCase() + nextEntry.slice(1)}</div>}   {/* ── CLOSED_METER_20261120 ── */}
@@ -146,7 +146,7 @@ export function StrategyCard({ id, name, accent, row, twin, books, meter, expand
   );
 }
 
-export function IdleCard({ id, name, accent, mode, meter, expanded, onToggle, selected, onFocus, compact = false }) {
+export function IdleCard({ id, name, accent, mode, meter, expanded, onToggle, selected, onFocus, compact = false, tag = "" }) {   // ── UI_CHECK_20261228 ── tag
   const mv = meterView(meter?.waiting?.meter);
   const why = meter?.waiting?.meter?.reason || meter?.waiting?.headline || "";
   const modeTxt = mode === "PAPER_LIVE" ? "Live + Paper" : mode === "LIVE" ? "Live" : mode === "PAPER" ? "Paper" : (mode || "").toLowerCase();
@@ -160,7 +160,7 @@ export function IdleCard({ id, name, accent, mode, meter, expanded, onToggle, se
         <span style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: SP.sm, width: "100%" }}>   {/* CARD_HEAD_20261117: wraps instead of overflowing */}
           <span data-accent="" aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 5, background: accent || C.line, flexShrink: 0 }} />
           <span style={{ ...T.title, color: C.sub }}>{name}</span>
-          <span style={{ ...T.meta, color: C.muted }}>{modeTxt}</span>
+          <span style={{ ...T.meta, color: C.muted }}>{[modeTxt, tag].filter(Boolean).join(" · ")}</span>
           <span style={{ marginLeft: "auto" }}><Badge kind="done">Waiting</Badge></span>
         </span>
         <span style={{ ...T.body, color: C.muted }}>No trade yet today{why ? ` · ${why}` : ""}</span>

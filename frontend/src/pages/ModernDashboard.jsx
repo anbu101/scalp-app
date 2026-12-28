@@ -43,7 +43,7 @@ import { useFleetToday } from "../components/fleet/useFleetToday";
 import { useStrategyVisibility } from "../hooks/useStrategyVisibility";
 import { SPACE, COLOR, TYPE, CARD, CARD_COMPACT } from "../components/fleet/dash";   // ── DASH_SYSTEM_20261117 ──   // ── OFF_HIDDEN_20261117 ── (TD-009)
 import { nowMinIst, bookLabel } from "../components/fleet/fleetFormat";
-import { stratName } from "../strategies/displayNames";
+import { tradeName } from "../strategies/displayNames";   // ── UI_CHECK_20261228 ── (DEF-361)
 import { colors, spacing, typography } from "../tokens";
 import { MARKET_START_MIN, CAS_START_MIN, FNO_END_MIN, isHoliday } from "../marketSession";
 
@@ -135,7 +135,7 @@ export default function ModernDashboard() {
   const series = [
     { key: "__LIVE__", name: "Live", color: "var(--c-text-primary)", width: 2.2, fill: true, path: data?.paths?.LIVE || [], value: data?.totals?.LIVE?.gross },
     { key: "__PAPER__", name: "Paper", color: "var(--c-text-secondary)", width: 2, dash: true, path: data?.paths?.PAPER || [], value: data?.totals?.PAPER?.gross },
-    ...rows.map((r) => ({ key: r.key, strategyId: r.id, name: `${stratName(r.id, isAdminUi, META[r.id]?.name)} ${bookLabel(r.book)}`, color: META[r.id]?.accent || colors.border.light, width: 1.4, path: r.path || [], value: r.gross })),   // ── FLEET_CHART_V2_20260928 ── strategyId for grid-cell focus
+    ...rows.map((r) => ({ key: r.key, strategyId: r.id, name: `${tradeName(r.id, isAdminUi)} ${bookLabel(r.book)}`, color: META[r.id]?.accent || colors.border.light, width: 1.4, path: r.path || [], value: r.gross })),   // ── FLEET_CHART_V2_20260928 ── strategyId for grid-cell focus
   ].filter((s) => !((s.key === "__LIVE__" || s.key === "__PAPER__")   // ── LIVE_ROW_HIDE_20260925 ── a book with no orders today is not drawn
     && !(data?.totals?.[s.key === "__LIVE__" ? "LIVE" : "PAPER"]?.rows > 0)));
 
@@ -208,7 +208,7 @@ export default function ModernDashboard() {
           phone (TSG's legs table) scrolls sideways inside its own box instead of widening the page */}
       <div ref={hostRef} style={{ scrollMarginTop: 12, minWidth: 0, overflowX: isMobile ? "auto" : undefined }}>
         {/* ── FLEET_TODAY_STRIP_20261015 ── the row's own numbers + what the panel below measures */}
-        <TodayStrip rows={rows.filter((r) => r.id === shownFocus)} name={stratName(shownFocus, isAdminUi, META[shownFocus]?.name)} compact={isMobile} />
+        <TodayStrip rows={rows.filter((r) => r.id === shownFocus)} name={tradeName(shownFocus, isAdminUi)} compact={isMobile} />
         <StrategyHost ltpMap={ltpMap} focus={shownFocus} onFocus={pick} rail={false} recent="collapsed" rows={data?.strategies ?? null} />
       </div>
 

@@ -205,7 +205,7 @@ with sync_playwright() as p:
     until(pg, lambda: len(pops(pg)) == 2)
     pg.wait_for_timeout(9500)
     left = pops(pg)
-    check("TC-UIAL-0108", len(left) == 1 and "VET V1: stop not at Zerodha" in left[0], "after ten seconds the warning has gone by itself, the error still stands", left)
+    check("TC-UIAL-0108", len(left) == 1 and "Velvet VET V1: stop not at Zerodha" in left[0], "after ten seconds the warning has gone by itself, the error still stands", left)
     reload(pg)
     pg.wait_for_timeout(3500)
     check("TC-UIAL-0109", pops(pg) == [] and badge(pg) == (2, "red"), "a reload brings neither of them back as a pop-up; both stay unread in the bell", (pops(pg), badge(pg)))
@@ -279,15 +279,15 @@ with sync_playwright() as p:
     r = rows(pg)
     shot(pg, "words-admin-1440")
     check("TC-UIAL-0119", [(x["title"], x["text"], x["button"]) for x in r[1:]] == [
-              ("Iron Condor V2: not enough margin", "₹1,23,200 needed, ₹98,500 available. No order was sent.", "Open Iron Condor V2"),
+              ("Icarus IC V2: not enough margin", "₹1,23,200 needed, ₹98,500 available. No order was sent.", "Open Icarus IC V2"),
               ("Orders cannot reach Zerodha", "The static IP server did not answer twice in a row. The app keeps checking and tries to repair it if it stays silent. Check your open positions in Kite.", "Open Connections"),
-              ("VET V1: order rejected", "Zerodha did not take the order. No position was opened.", "Open VET V1")]
+              ("Velvet VET V1: order rejected", "Zerodha did not take the order. No position was opened.", "Open Velvet VET V1")]
           and r[3]["raw"] == f"{SYM} order REJECTED 251117000123456", "an admin reads a plain sentence with the strategy's name, one button where something can be done, and the app's own text small below", r)
-    pg.click("text=Open VET V1")
+    pg.click("text=Open Velvet VET V1")
     ok = until(pg, lambda: pg.evaluate("location.hash") == "#/" and pg.locator("[data-strategy=VET_V1][aria-current=true]").count() == 1)
-    check("TC-UIAL-0120", ok and pg.locator("[data-testid=bell-panel]").count() == 0, "\"Open VET V1\" on another page goes to the Dashboard with VET V1 chosen, and the list closes", pg.evaluate("location.hash"))
+    check("TC-UIAL-0120", ok and pg.locator("[data-testid=bell-panel]").count() == 0, "\"Open Velvet VET V1\" on another page goes to the Dashboard with Velvet VET V1 chosen, and the list closes", pg.evaluate("location.hash"))
     bell(pg)
-    pg.click("text=Open Iron Condor V2")
+    pg.click("text=Open Icarus IC V2")
     ok = until(pg, lambda: pg.locator("[data-strategy=IC_V2][aria-current=true]").count() == 1)
     check("TC-UIAL-0121", ok and pg.locator("[aria-current=true][data-strategy=VET_V1]").count() == 0, "on the Dashboard itself the button chooses the other strategy")
 

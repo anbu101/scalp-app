@@ -103,9 +103,9 @@ export function ToastProvider({ children }) {
 -------------------------- */
 
 const MAX_POPUPS = 3;   // ── UI_SAY_IT_20261225 ── (TD-356) five alerts in a row covered half the window
-/* ── UI_FIT_20261225 ── (TD-357) a phone shows one at a time, above today's P&L and the tab bar (App.jsx: 30 + 58 px), which five of
+/* ── UI_FIT_20261225 ── (TD-357) a phone shows one at a time, above today's P&L and the tab bar (App.jsx: 46 + 58 px), which five of
    them covered. A car display (hooks/useCarScreen.js) has one 42 px bar there. */
-const ABOVE_TABS = "calc(96px + env(safe-area-inset-bottom))", ABOVE_CAR_BAR = "50px";
+const ABOVE_TABS = "calc(112px + env(safe-area-inset-bottom))", ABOVE_CAR_BAR = "50px";
 
 /* Settings has a bar with Undo and Save at the same edge while something is not saved (settings/UnsavedBar.jsx): the pop-ups stand above it.
    Looked at once a second while a pop-up is open, as the bar can come and go meanwhile. Answers how far up it reaches, 0 = no bar. */

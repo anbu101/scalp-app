@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { MARKET_START_MIN, isHoliday } from "../../marketSession";
-import { stratName } from "../../strategies/displayNames";
+import { tradeName } from "../../strategies/displayNames";   // ── UI_CHECK_20261228 ── (DEF-361)
 import { stopsSummary } from "./readyStops";   // ── READY_HEDGE_STOPS_20261130 (DEF-122) ──
 import { C, T, SP, RADIUS } from "./calm";
 import { useTradingSwitch } from "../../hooks/useTradingSwitch";   // ── UI_SAY_IT_20261225 ──
@@ -120,7 +120,7 @@ export default function ReadyPanel({ nowMin, armed, isAdminUi = false, compact =
 
   // ── READY_HEDGE_STOPS_20261130 (DEF-122) ── hedge wings with no stop are not counted as missing stops
   const stopsRow = stopsSummary(stops, { takenDown: nowMin >= MARKET_START_MIN - 1, zOk, plain: !isAdminUi });
-  if (stopsRow) stopsRow.push(stops.map((c) => stratName(c.id, isAdminUi)).join(", "));
+  if (stopsRow) stopsRow.push(stops.map((c) => tradeName(c.id, isAdminUi)).join(", "));
 
   return (
     <section aria-label="Ready for the open" data-testid="ready-panel"

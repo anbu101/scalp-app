@@ -41,7 +41,8 @@ ROW_KEYS = ("id", "mode", "state", "open_legs", "closed_trades", "carried", "rea
             "marks_stale", "stop", "first_entry_ts")
 TOTAL_KEYS = ("gross", "net", "realised", "unrealised", "charges", "open_legs",
               "closed_trades", "risk_to_stops", "stops_known", "approx", "marks_stale",
-              "week_net", "week_trades", "month_net", "month_trades")
+              "week_net", "week_trades", "month_net", "month_trades",
+              "week_from", "month_from")   # ── UI_CHECK_20261228 ── the first day each one counts
 LEG_KEYS = ("id", "symbol", "short", "qty", "lots", "entry", "exit", "entry_ts",
             "exit_ts", "reason", "open", "gross", "charges", "net", "approx", "leg")
 MAX_LEGS = 400
@@ -182,6 +183,13 @@ def _levels(F, sid: str) -> Dict[str, tuple]:
                     out[f"LIVE:{d.get('trade_id')}"] = (_px(d.get("sl_price")), _px(d.get("tp_price")))
         except Exception:
             pass
+    try:   # ── UI_CHECK_20261228 ── (DEF-355) a condor's stop as it is now: its row keeps the one it was entered with
+        from app.api.live_stops import of
+        for rid, now_ in (of(sid) or {}).items():
+            if f"LIVE:{rid}" in out and now_["sl"]:
+                out[f"LIVE:{rid}"] = (_px(now_["sl"]), out[f"LIVE:{rid}"][1])
+    except Exception:
+        pass
     return out
 
 

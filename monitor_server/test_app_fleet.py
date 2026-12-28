@@ -431,7 +431,7 @@ d1v = api.get("/api/v1/app/day", params={"day": _ago(1)}, headers=HV).json()
 d1n = api.get("/api/v1/app/day")
 html1 = pages.day_page(user, devs_d, store.day_summaries(today), store.event_counts(today), today)
 rv = next((c_ for c_ in d1.get("cards", []) if c_["key"] == "KEY-RAVI"), {})
-mon = _dtm.strptime(today, "%Y-%m-%d") - _td(days=_dtm.strptime(today, "%Y-%m-%d").weekday())
+mon = _dtm.strptime(today, "%Y-%m-%d") - _td(days=(_dtm.strptime(today, "%Y-%m-%d").weekday() - 2) % 7)   # ── UI_CHECK_20261228 ── (DEF-358) the expiry week starts on Wednesday
 check("TC-MONSRV-0162 the Day summary of one day for the app: the website's fleet booked and after charges, machines "
       "reporting, a card per machine (booked, charges, net, closed, open legs and open P&L, events streamed, strategies "
       "that are not IDLE), the quick picks; ticking a machine keeps only it (an unknown one is dropped); a viewer may read "

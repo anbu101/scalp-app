@@ -102,7 +102,7 @@ def _leg(book, entry_ts, exit_ts, gross, charges=50.0, approx=False, open_=False
 
 def test_data():
     print("data (synthetic legs, real clock, dashboard windows):")
-    now = int(time.time())
+    now = int(datetime(2026, 12, 28, 15, 0, tzinfo=timezone(timedelta(hours=5, minutes=30))).timestamp())   # ── UI_CHECK_20261228 ── a Monday: the week runs from Wed 23, the month from Tue 1
     day0 = CR._day_start(now)
     week_from = F._week_from(day0)
     month_from = F._month_from(day0)
@@ -128,9 +128,16 @@ def test_data():
         "ORB_V1": [_leg("LIVE", now - 8 * D_ - 2 * H, now - 8 * D_ - H, -655.0, 94.0, approx=True)],
     }
 
+    # ── UI_CHECK_20261228 ── (DEF-358) Mon 4 Jan 2027: the week began on Wed 30 Dec, in the month before
+    jan = now + 7 * D_
+    turn = [_leg("PAPER", now + 3 * D_ - 2 * H, now + 3 * D_ - H, 500.0, 0.0, approx=True), _leg("PAPER", jan - 2 * H, jan - H, 70.0, 0.0)]   # Thu 31 Dec, Mon 4 Jan
     saved = F._legs_for
-    F._legs_for = lambda sid, warns: legs.get(sid, [])
     try:
+        F._legs_for = lambda sid, warns: turn if sid == "VET_V1" else []
+        card = D.build_expiry_card_data(jan, expiry=True); r = card.rows[0]
+        check("a week that began in the month before counts whole, the month only from the 1st", (r.week_trades, r.week_net, r.month_trades, r.month_net) == (2, 570.0, 1, 70.0), str(r))
+        check("the ≈ of a leg closed in December stands beside the week, not beside January", (r.approx, card.week["PAPER"].approx, card.month["PAPER"].approx) == (False, True, False), str(r))
+        F._legs_for = lambda sid, warns: legs.get(sid, [])
         data = D.build_expiry_card_data(now, expiry=True)
     finally:
         F._legs_for = saved

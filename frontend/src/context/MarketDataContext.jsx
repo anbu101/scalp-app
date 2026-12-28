@@ -29,7 +29,7 @@ import { NOTHING_READ, nextPositions } from "./positionsRead";   // ── UI_SA
 
 const normalizeSymbol = (s) => (s || "").replace(/\s+/g, "").toUpperCase();
 
-const MarketDataContext = createContext(null);
+export const MarketDataContext = createContext(null);   // ── UI_CHECK_20261228 ── exported
 
 export function useMarketData() {
   const ctx = useContext(MarketDataContext);

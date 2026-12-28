@@ -31,7 +31,7 @@ import { fmtTime } from "../components/kit/format";   // ── UI_SAY_IT_202612
 import { useFleetToday } from "../components/fleet/useFleetToday";
 import { useStrategyVisibility } from "../hooks/useStrategyVisibility";
 import { nowMinIst } from "../components/fleet/fleetFormat";
-import { stratName } from "../strategies/displayNames";
+import { stratName, tagOf, tradeName } from "../strategies/displayNames";   // ── UI_CHECK_20261228 ──
 import { MARKET_START_MIN, CAS_START_MIN, FNO_END_MIN, isHoliday } from "../marketSession";
 import { C, T, SP, RADIUS, inSession } from "../components/calm/calm";
 import CalmHero from "../components/calm/CalmHero";
@@ -142,7 +142,7 @@ export default function CalmDashboard() {
 
   const rows = data?.strategies || [];
   const sv = useStrategyVisibility();
-  const nameOf = useCallback((id) => stratName(id, isAdminUi, META[id]?.name), [isAdminUi]);   // ── CARD_ORDER_20261120 ──
+  const nameOf = useCallback((id) => stratName(id, false), []);   // ── UI_CHECK_20261228 ── (DEF-361) the code name, for everybody   // ── CARD_ORDER_20261120 ──
   const idle = useMemo(() => orderIdle((data?.idle || []).filter((r) => !sv.isHidden(r.id) && r.mode !== "OFF"), nameOf), [data, sv, nameOf]);
   const shownFocus = sv.isHidden(focusId) ? (rows[0]?.id || idle[0]?.id || null) : focusId;
   const both = !!(data?.totals?.LIVE?.rows > 0 && data?.totals?.PAPER?.rows > 0);
@@ -225,12 +225,12 @@ export default function CalmDashboard() {
           )}
           <div style={grid}>
             {cards.map((c) => (
-              <StrategyCard key={c.id} id={c.id} name={stratName(c.id, isAdminUi, META[c.id]?.name)} accent={META[c.id]?.accent}
+              <StrategyCard key={c.id} id={c.id} name={nameOf(c.id)} tag={tagOf(c.id, isAdminUi)} car={car} accent={META[c.id]?.accent}
                 row={c.row} twin={c.twin} books={c.books} meter={meters.meters[c.id]} expanded={open === c.id} onToggle={() => toggle(c.id)}
                 selected={shownFocus === c.id} onFocus={pick} compact={isMobile} />
             ))}
             {f === "ALL" && idle.map((r) => (
-              <IdleCard key={r.id} id={r.id} name={stratName(r.id, isAdminUi, META[r.id]?.name)} accent={META[r.id]?.accent} mode={r.mode}
+              <IdleCard key={r.id} id={r.id} name={nameOf(r.id)} tag={tagOf(r.id, isAdminUi)} accent={META[r.id]?.accent} mode={r.mode}
                 meter={meters.meters[r.id]} expanded={open === r.id} onToggle={() => toggle(r.id)} selected={shownFocus === r.id} onFocus={pick} compact={isMobile} />
             ))}
           </div>
@@ -241,11 +241,11 @@ export default function CalmDashboard() {
           {shownFocus && panelChoice() === "old" && (   /* ── UI_ONE_LOOK_20261225 ── the one panel has its own head, and today's line names the strategy */
             <div style={{ display: "flex", alignItems: "center", gap: SP.sm, marginBottom: SP.md }}>
               <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 5, background: META[shownFocus]?.accent || C.line }} />
-              <h2 style={{ margin: 0, ...T.title }}>{stratName(shownFocus, isAdminUi, META[shownFocus]?.name)}</h2>
+              <h2 style={{ margin: 0, ...T.title }}>{tradeName(shownFocus, isAdminUi)}</h2>
               <span style={{ ...T.meta, color: C.muted }}>panel and live chart</span>
             </div>
           )}
-          <TodayStrip rows={rows.filter((r) => r.id === shownFocus)} name={stratName(shownFocus, isAdminUi, META[shownFocus]?.name)} compact={isMobile} />
+          <TodayStrip rows={rows.filter((r) => r.id === shownFocus)} name={tradeName(shownFocus, isAdminUi)} compact={isMobile} />
           <TodayRowsContext.Provider value={rows}>   {/* ── CHART_SAME_MTM_20261117 ── */}
             <StrategyHost ltpMap={ltpMap} focus={shownFocus} onFocus={pick} rail={false} recent="collapsed" rows={data?.strategies ?? null} meter={false} />
           </TodayRowsContext.Provider>

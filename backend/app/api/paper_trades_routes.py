@@ -172,7 +172,8 @@ def get_paper_trades():
     open_trades.sort(key=lambda t: t.get("entry_time") or 0, reverse=True)
     closed_trades.sort(key=lambda t: t.get("entry_time") or 0, reverse=True)
 
-    return {"open": open_trades, "closed": closed_trades}
+    from app.api.live_stops import put_in   # ── UI_CHECK_20261228 ── (DEF-355) the condors' stops as they are now
+    return {"open": put_in(open_trades), "closed": put_in(closed_trades)}
 
 
 # ==================================================

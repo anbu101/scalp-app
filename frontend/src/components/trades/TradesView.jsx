@@ -102,7 +102,7 @@ export default function TradesView({ book, title, where, choice, data, trades, p
       <Figure mob={mob} label="Open now" small={openText || "\u00a0"}>{m ? <Money v={m.open} style={{ fontWeight: 700 }} /> : "—"}</Figure>
       <Figure mob={mob} label={`Closed${on}`} small={!m ? "\u00a0" : s.legs ? `after ${live && m.est ? "≈" : ""}${fmtMoney(m.charges, { sign: false })} charges` : "nothing closed"}>{m ? <Money v={m.closed} style={{ fontWeight: 700 }} /> : "—"}</Figure>
       <Figure mob={mob} label="Won and lost" size={mob ? 17 : tight ? 20 : 24} small="whole trades, not legs">{s ? `${s.won} won, ${s.lost} lost` : "—"}</Figure>
-      {live ? <Figure mob={mob} label={`Largest fall${on}`} small={!c ? "\u00a0" : !c.fall ? "never below its high" : ["today", "yesterday"].includes(period) ? "from the day's high" : `from its high${c.days ? `, ${count(c.days, "day")} to get back` : ""}`}>{c ? fallOf(c) : "—"}</Figure>
+      {live ? <Figure mob={mob} label={`Largest fall${on}`} small={!c ? "\u00a0" : !c.fall ? "never below its high" : ["today", "yesterday"].includes(period) ? "closed trades only" : `closed trades only${c.days ? `, ${count(c.days, "day")} to get back` : ""}`}>{c ? fallOf(c) : "—"}</Figure>
         : <Figure mob={mob} label="Trades" small={m ? `${m.openTrades} open, ${s.closed} closed` : "\u00a0"}>{m ? m.openTrades + s.closed : "—"}</Figure>}
     </div>
   );

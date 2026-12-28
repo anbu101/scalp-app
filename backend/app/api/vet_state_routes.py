@@ -168,7 +168,7 @@ def _closed_groups(rows, day0):
             v = l.get("net_pnl")
             return float(v if v is not None else (l.get("pnl") or 0))
         out.append({
-            "group_id": gid,
+            "group_id": gid, "book": main.get("mode"),   # ── UI_CHECK_20261228 ──
             "symbol": main.get("tradingsymbol"),
             "direction": main.get("direction"),
             "side": main.get("instrument_type"),

@@ -81,6 +81,9 @@ export function fmtDay(v, { now = Date.now(), weekday = true } = {}) {
   return weekday && n.day - t.day >= 0 && n.day - t.day < 7 ? `${DAYS[t.wd]} ${text}` : text;
 }
 
+/** the net of the Dashboard's week or month in words: "51 legs closed since Wed 23 Dec, after charges" */   // ── UI_CHECK_20261228 ── (DEF-357)
+export const closedSince = (n, from) => `${count(n ?? 0, "leg")} closed since ${fmtDay(from)}, after charges`;
+
 /** today "09:18"; earlier "Mon 16 Nov, 10:30" */
 export function fmtWhen(v, { now = Date.now() } = {}) {
   const ms = toMs(v);

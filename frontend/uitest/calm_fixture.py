@@ -116,7 +116,7 @@ def mix_scene():
         pk = max(paths[book], key=lambda x: x[1])
         return {"rows": sum(1 for r in rows if r["book"] == book), "gross": g, "realised": round(sum(r["realised"] for r in rows if r["book"] == book), 2),
                 "unrealised": round(sum(r["unrealised"] for r in rows if r["book"] == book), 2), "charges": c, "net": round(g - c, 2),
-                "peak": pk[1], "peak_min": pk[0], "approx": False, "marks_stale": 0, "week_net": week, "week_trades": 9, "week_from": "11 Nov",
-                "month_net": month, "month_trades": 31, "month_from": "17 Oct"}
+                "peak": pk[1], "peak_min": pk[0], "approx": False, "marks_stale": 0, "week_net": week, "week_trades": 9, "week_from": "2026-11-11",
+                "month_net": month, "month_trades": 31, "month_from": "2026-11-01"}
     return {"ok": True, "server_ts": D.FLEET["server_ts"], "day": "2026-11-17", "session": D.FLEET["session"], "strategies": rows, "idle": [],
             "totals": {"LIVE": totals("LIVE", 28650, 1.12e5), "PAPER": totals("PAPER", 21480, 78900)}, "paths": paths, "fleet": 4, "active": 4}

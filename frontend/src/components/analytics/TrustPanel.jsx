@@ -8,7 +8,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { colors, spacing } from "../../tokens";
 import { count, fmtDay, fmtMoney, fmtWhen, toneOf } from "../kit/format";   // ── UI_ONE_LOOK_20261225 ── (TD-360, findings 30, 31) the amounts, days and times of every other page
-import { stratName } from "../../strategies/displayNames";
+import { tradeName } from "../../strategies/displayNames";   // ── UI_CHECK_20261228 ── (DEF-361)
 
 async function api(path, method = "GET", body) {
   const r = await fetch(`${getApiBase()}${path}`, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -16,7 +16,7 @@ async function api(path, method = "GET", body) {
   if (!r.ok) { const e = new Error(j.detail || `HTTP ${r.status}`); e.status = r.status; throw e; }
   return j;
 }
-const nameOf = (sid) => stratName(sid, true);   // admin page
+const nameOf = (sid) => tradeName(sid, true);   // admin page
 const MEASURED = ["VET_V1", "IC_V2", "IC_V4", "TMA_V2", "TSG_V2"];   // ── TRUST_TSG2_20261218 ──
 const VIEWS = [["CLEAN", "Clean sessions"], ["EXCL_KILL", "Without kill-button sessions"], ["ALL", "All sessions"]];
 const LINES = [["missed", "Missed"], ["extra", "Extra"], ["contract", "Other strike"], ["timing", "Timing"], ["human", "By hand"], ["ops", "Operations"],

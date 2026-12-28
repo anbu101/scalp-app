@@ -477,7 +477,7 @@ def _strategy_in(text: str) -> str:
 
 def _name(sid: str, admin: bool) -> str:
     entry = STRATEGY_DISPLAY.get(sid)
-    return (entry[0] if admin else entry[1]) if entry else (sid if admin else "")
+    return (f"{entry[1]} {sid.replace('_', ' ')}" if admin else entry[1]) if entry else (sid if admin else "")   # ── UI_CHECK_20261228 ── as on the pages
 
 
 _MONTH = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()

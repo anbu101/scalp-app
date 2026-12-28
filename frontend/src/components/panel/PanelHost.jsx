@@ -23,7 +23,7 @@ const Closed = memo(function Closed({ id, admin, phone, trades, closed, net }) {
   const condor = id.startsWith("IC_"), own = useClosedGroups(condor ? `${getApiBase()}/api/ic/${id}/closed` : null);
   const rows = useMemo(() => (trades ? groupSpreadLegs(trades) : (closed || []).map((g) => ({ ...g, kind: g.direction === "SHORT" ? "S" : "L", label: g.symbol, sub: admin && g.has_wing ? "with its protection leg" : null }))), [trades, closed, admin]);
   const today = useMemo(() => (trades ? trades.filter((t) => t.status === "CLOSED" && isTodayIST(t.exit_ts)).reduce((s, t) => s + (t.net_pnl || 0), 0) : net ?? 0), [trades, net]);
-  const words = condor ? { entryLabel: "Credit", exitLabel: "Debit" } : trades ? { sizeLabel: "Qty", entryLabel: "Sold @", exitLabel: "Covered @" } : { strategyId: id };
+  const words = condor ? { entryLabel: "Credit", exitLabel: "Debit" } : trades ? { entryLabel: "Sold @", exitLabel: "Covered @" } : { strategyId: id };
   return <ClosedRecent {...words} groups={condor ? own.groups : rows} todayNet={condor ? own.today_net : today} showParams={admin} emptyText={!condor || own.loaded ? "No closed positions yet." : "Loading closed positions…"} style={phone ? undefined : { margin: `${spacing.md}px 0` }} />;   // the phone's column has its own gaps
 });
 

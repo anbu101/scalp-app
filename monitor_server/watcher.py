@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from html import escape
 from typing import Any, Dict, List, Optional
 
@@ -209,6 +209,10 @@ def card_data(now: float, devs: Dict[str, Any], rows: List[Dict[str, Any]]) -> D
     (a strategy is shown when it closed a trade or booked something today); the fleet's week
     and month net = the sum of the machines' own week_net / month_net (net after charges)."""
     ms, wk, mo = [], [], []
+    today = _ist(now).date()   # ── UI_CHECK_20261228 ── an older app counts other days: the box names the days only when every machine counts them
+    wed, first = (today - timedelta(days=(today.weekday() - 2) % 7)).isoformat(), today.replace(day=1).isoformat()
+    same_w = all((r["totals"] or {}).get("week_from") == wed for r in rows if (r["totals"] or {}).get("week_net") is not None)
+    same_m = all((r["totals"] or {}).get("month_from") == first for r in rows if (r["totals"] or {}).get("month_net") is not None)
     for r in rows:
         t = r["totals"] or {}
         st = {}
@@ -227,7 +231,8 @@ def card_data(now: float, devs: Dict[str, Any], rows: List[Dict[str, Any]]) -> D
         if t.get("month_net") is not None:
             mo.append(float(t["month_net"]))
     return {"date": _ist(now).strftime("%a %d %b %Y"), "time": _ist(now).strftime("%H:%M"),
-            "week": sum(wk) if wk else None, "month": sum(mo) if mo else None, "machines": ms}
+            "week": sum(wk) if wk else None, "month": sum(mo) if mo else None, "machines": ms,
+            "week_sub": "Wed to Tue · net" if same_w else "", "month_sub": "from the 1st · net" if same_m else ""}
 
 
 def daily_summary_msg(now: float) -> Optional[Dict[str, Any]]:

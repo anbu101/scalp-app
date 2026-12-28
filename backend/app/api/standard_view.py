@@ -134,7 +134,7 @@ def close_for_licence(route):
 # components/trades/groupTrades.js reads, and of the ways a trade ended only the three that say nothing about a rule (its OPENLY).
 # The page knows a sold leg of an old row, stored without its side, by its stop; the stop stays here, so the side is written down first.
 _TRADE = KEEP | {"paper_trade_id", "trade_id", "strategy_name", "strategy_id", "total_charges", "charges_est", "in_range",
-                 "sl_order_id", "created_at"}
+                 "sl_order_id", "created_at"}   # ── UI_CHECK_20261228 ── not stop_now / order_known (live_stops.py): they tell of a rule
 _OPENLY = re.compile(r"MANUAL(_EXIT)?|KILL(_SWITCH)?|SQUARE_?OFF|USER|BROKER_.*|UNWIND|ENTRY_\w+", re.I)
 _BOUGHT = {"SCALP_V3", "SCALP_V5", "ORB_V1"}                 # Outrider's stop is a level of the index
 

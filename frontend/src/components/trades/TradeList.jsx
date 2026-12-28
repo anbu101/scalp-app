@@ -38,7 +38,7 @@ function notesOf(t, l, admin, live) {
   if (l.sl !== null) out.push(`stop ${v.stop}${d.stop ? `, ${d.stop}` : ""}`);
   if (l.tp !== null) out.push(`target ${v.target}${d.target ? `, ${d.target}` : ""}`);
   if (l.open && !l.short && l.sl === null && t.legs.some((x) => x.short)) out.push("protection leg");
-  if (live && l.open && l.atBroker) out.push(`order at the broker …${String(l.row.sl_order_id).slice(-4)}`);
+  if (live && l.open && l.atBroker) out.push(`order at the broker …${String(l.row.sl_order_id).slice(-4)}${l.row.order_sl ? ` at ${fmtPrice(l.row.order_sl)}` : ""}`);
   return out;
 }
 
@@ -54,7 +54,7 @@ function Legs({ t, admin, live, narrow, words, onReplay }) {
     <div style={{ fontSize: 13, lineHeight: "19px", color: colors.text.secondary, fontVariantNumeric: "tabular-nums" }}>
       {t.legs.map((l) => {
         const move = l.open && l.now && l.entry ? <span style={dim}> {fmtPct(((l.now - l.entry) / l.entry) * 100, { sign: true })}</span> : null, notes = notesOf(t, l, admin, live);
-        const noOrder = admin && live && l.open && l.sl !== null && !l.indexStop && !l.atBroker;
+        const noOrder = admin && live && l.open && l.sl !== null && !l.indexStop && !l.atBroker && l.row.order_known !== false;   // ── UI_CHECK_20261228 ── (DEF-354) nobody could ask: say nothing
         const prices = <span style={{ whiteSpace: "nowrap" }}>{fmtPrice(l.entry)} → {l.open ? (l.now ? <>{fmtPrice(l.now)}{move}</> : "no price yet") : l.exit ? fmtPrice(l.exit) : "—"}</span>;
         const name = <span title={admin ? [l.symbol, l.reason].filter(Boolean).join(" · ") : undefined} style={{ color: colors.text.primary }}>{legName(l)} <span style={dim}>{expiryName(l)}{sizes.size > 1 ? ` · ${l.qty}` : ""}</span></span>;
         const about = <>{notes.join(" · ")}{noOrder && <span style={{ color: colors.warning }}>{notes.length ? " · " : ""}no stop order at the broker</span>}</>;

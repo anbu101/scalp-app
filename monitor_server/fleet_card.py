@@ -164,8 +164,8 @@ def layout(data: Dict[str, Any]) -> Dict[str, Any]:
                 sub if v is not None else "not reported")
     boxes = [(f"{ms[0]['name']} booked" if one_m else "Fleet booked", inr(fb), _col(fb), "before charges"),
              ("Net after charges", inr(fb - fc), _col(fb - fc), f"charges {inr(-fc)}"),
-             box("Week", data.get("week"), "7 days · net"),
-             box("Month", data.get("month"), "1 month · net")]
+             box("Week", data.get("week"), data.get("week_sub") or "net after charges"),
+             box("Month", data.get("month"), data.get("month_sub") or "net after charges")]
     # ── UI_FLEET_20261225 ── (TD-358, finding 11) a machine that stopped before the close: counted apart, named under the table
     old = [r for r in ms if r["as_of"]]
     who = (f"{len(ms)} machine{'' if one_m else 's'}" if not old else "1 machine, not reporting" if one_m

@@ -417,9 +417,9 @@ def _ev3(c: Dict[str, Any]) -> Dict[str, int]:
 
 
 def _quick(today: str) -> List[Dict[str, str]]:
-    """pages._day_filters' quick picks: today, this week from Monday, this month, the last 30 days."""
+    """pages._day_filters' quick picks: today, this week (from Wednesday, the day after the weekly expiry), this month, the last 30 days."""
     t = datetime.strptime(today, "%Y-%m-%d")
-    picks = (("Today", t, t), ("This week", t - timedelta(days=t.weekday()), t),
+    picks = (("Today", t, t), ("This week", t - timedelta(days=(t.weekday() - 2) % 7), t),
              ("This month", t.replace(day=1), t), ("Last 30 days", t - timedelta(days=29), t))
     return [{"label": n, "from": a.strftime("%Y-%m-%d"), "to": b.strftime("%Y-%m-%d")} for n, a, b in picks]
 

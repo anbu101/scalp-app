@@ -185,6 +185,8 @@ _g = _V._closed_groups(_rows, _d0)[0]
 check("VET group: net = all legs; net_today / net_earlier split by each leg's exit",
       _g["net"] == 4700.0 and _g["net_today"] == 5000.0 and _g["net_earlier"] == -300.0 and _g["earlier_ts"] == _d0 - 5000, _g)
 
+check("VET group: says whether it was PAPER or LIVE", _V._closed_groups([dict(r, mode="PAPER") for r in _rows], _d0)[0]["book"] == "PAPER")   # ── UI_CHECK_20261228 ──
+
 if FAILS:
     print(f"  {len(FAILS)} FAILED: {FAILS}")
     sys.exit(1)

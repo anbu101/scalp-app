@@ -13,7 +13,7 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { allowNewTrades, closeEverything, getGuardOpen, getGuardStatus, guardError, stopNewTrades } from "../api";
-import { stratName } from "../strategies/displayNames";
+import { tradeName } from "../strategies/displayNames";   // ── UI_CHECK_20261228 ── (DEF-361)
 import { colors, alpha } from "../tokens";
 import { fmtInr } from "./fleet/fleetFormat";
 import { useTradingSwitch } from "../hooks/useTradingSwitch";   // ── UI_ONE_LOOK_20261225 ──
@@ -88,7 +88,7 @@ export default function StopTrading({ isAdminUi, short = false, place = "header"
   if (!read && place !== "row") return null;        // an older or starting backend: nothing to press (Connections still pauses)
   const st = read || {};
   const job = st.job;
-  const nameOf = (id) => stratName(id, isAdminUi);
+  const nameOf = (id) => tradeName(id, isAdminUi);
   const open = (next) => { setError(""); setStage(next); };
   const send = async (call, next) => {
     setSending(true);

@@ -9,7 +9,7 @@
 // bar); badges are words — only LIVE is boxed; only the MTM is coloured; one
 // accent-free spark per row coloured by its sign.
 
-import { stratName } from "../../strategies/displayNames";
+import { tradeName } from "../../strategies/displayNames";   // ── UI_CHECK_20261228 ── (DEF-361)
 import { fmtInr, hhmm, bookLabel } from "./fleetFormat";
 import { MARKET_START_MIN, FNO_END_MIN } from "../../marketSession";
 import { ReplayLaunch } from "../replay/ReplayHost";   // ── TRADE_REPLAY_STREAM_20261017 ──
@@ -98,7 +98,7 @@ function Header({ count, hint }) {
 // ── DASH_MODERN_MOBILE_20261007 ── phone: one card per (strategy, book)
 function FleetCards({ rows, idle, focusId, onFocus, isAdminUi, meta }) {
   const list = Array.isArray(rows) ? rows : [];
-  const name = (id) => stratName(id, isAdminUi, meta?.[id]?.name);
+  const name = (id) => tradeName(id, isAdminUi);
   const num = (r, v) => `${r.approx ? "≈" : ""}${fmtInr(v)}`;
   return (
     <div style={{ fontFamily: "var(--c-font-ui)" }}>
@@ -141,7 +141,7 @@ function FleetCards({ rows, idle, focusId, onFocus, isAdminUi, meta }) {
 export default function FleetBlotter({ rows, idle, focusId, onFocus, isAdminUi, meta, compact = false }) {
   if (compact) return <FleetCards rows={rows} idle={idle} focusId={focusId} onFocus={onFocus} isAdminUi={isAdminUi} meta={meta} />;
   const list = Array.isArray(rows) ? rows : [];
-  const name = (id) => stratName(id, isAdminUi, meta?.[id]?.name);
+  const name = (id) => tradeName(id, isAdminUi);
   const num = (r, v) => `${r.approx ? "≈" : ""}${fmtInr(v)}`;
   const dash = <span style={{ color: COLOR.muted }}>—</span>;
   return (
@@ -186,7 +186,6 @@ export default function FleetBlotter({ rows, idle, focusId, onFocus, isAdminUi, 
                   <span style={{ display: "inline-flex", alignItems: "center", gap: SPACE.sm, maxWidth: "100%" }}>
                     <Accent c={meta?.[r.id]?.accent} />   {/* ── NAME_ACCENT_20261117 ── */}
                     <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis" }}>{name(r.id)}</span>
-                    {isAdminUi && <span style={{ ...TYPE.meta, color: COLOR.muted }}>{r.id}</span>}
                     <ReplayLaunch q={{ strategy: r.id, book: r.book }} title={`Replay ${name(r.id)} — open position or latest trade`} style={QUIET_REPLAY} />
                   </span>
                 </td>

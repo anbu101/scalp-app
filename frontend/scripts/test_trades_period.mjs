@@ -20,9 +20,10 @@ const P = await load("../src/components/trades/period.js");
 const at = (s) => Date.parse(`${s}:00+05:30`) / 1000, same = (a, b) => JSON.stringify(a) === JSON.stringify(b), now = at("2026-12-24T00:40");   // a Thursday, 40 minutes into the day in India
 const r = (k, dates, n = now) => P.periodRange(k, dates, n);
 check("TC-UITRD-0031 today, yesterday, this week, this month and all start at midnight in India, whatever the computer's zone (this run: TZ=" + (process.env.TZ || "local") + ")",
-  same(r("today"), { from: at("2026-12-24T00:00"), to: null }) && same(r("yesterday"), { from: at("2026-12-23T00:00"), to: at("2026-12-24T00:00") }) && r("week").from === at("2026-12-21T00:00")
+  same(r("today"), { from: at("2026-12-24T00:00"), to: null }) && same(r("yesterday"), { from: at("2026-12-23T00:00"), to: at("2026-12-24T00:00") }) && r("week").from === at("2026-12-23T00:00")
   && r("month").from === at("2026-12-01T00:00") && same(r("all"), { from: null, to: null }), ["today", "yesterday", "week", "month", "all"].map((k) => r(k)));
-check("TC-UITRD-0031 on a Sunday, this week still starts on the Monday before", r("week", {}, at("2026-12-27T12:00")).from === at("2026-12-21T00:00"));
+// ── UI_CHECK_20261228 ── (DEF-358) the expiry week
+check("TC-UITRD-0031 this week starts on the Wednesday after the last expiry: from Wednesday to Tuesday the same day, on Wednesday that day itself", [23, 24, 25, 26, 27, 28, 29].every((d) => r("week", {}, at(`2026-12-${d}T12:00`)).from === at("2026-12-23T00:00")) && r("week", {}, at("2026-12-30T00:01")).from === at("2026-12-30T00:00") && r("week", {}, at("2027-01-02T12:00")).from === at("2026-12-30T00:00"));
 check("TC-UITRD-0031 dates: the last day counts whole, typed the wrong way round is understood, an empty side has no limit",
   same(r("dates", { from: "2026-12-01", to: "2026-12-02" }), { from: at("2026-12-01T00:00"), to: at("2026-12-03T00:00") }) && same(r("dates", { from: "2026-12-02", to: "2026-12-01" }), { from: at("2026-12-01T00:00"), to: at("2026-12-03T00:00") })
   && same(r("dates", { from: "", to: "2026-12-01" }), { from: null, to: at("2026-12-02T00:00") }) && same(r("dates", {}), { from: null, to: null }));

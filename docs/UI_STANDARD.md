@@ -44,6 +44,10 @@ first, then change this page in the same commit.
 - A standard licence sees code names only, and no rule, stop, target or reason of a strategy: not on the page and not
   in the app's answer behind it (`backend/app/api/standard_view.py`).
 - One panel for every strategy, with the trade progress bar.
+- "This week" runs from Wednesday to Tuesday, the weekly expiry; "this month" starts on the 1st. The same everywhere (28 Dec 2026).
+- One name beside every trade, figure, position and alert: the code name, and for an admin the id behind it ("Icefield IC V4",
+  `tradeName` in `strategies/displayNames.js`). Settings, Connections and Setup keep the real names.
+- The bottom line says LIVE, at which broker, and on which computer: two Scalps open side by side must never look the same.
 - No change that serves only screen readers. Ask before adding hover effects.
 
 ## 5. A new strategy

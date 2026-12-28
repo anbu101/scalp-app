@@ -44,10 +44,10 @@ const r = (k) => periodRange(k, {}, now);
 check("TC-STMT-0012 the quick ranges start at IST midnight",
   r("today").from === at("2026-12-24 00:00") && r("today").to === null
   && r("yesterday").from === at("2026-12-23 00:00") && r("yesterday").to === at("2026-12-24 00:00")
-  && r("week").from === at("2026-12-21 00:00") && r("month").from === at("2026-12-01 00:00") && r("all").from === null,
+  && r("week").from === at("2026-12-23 00:00") && r("month").from === at("2026-12-01 00:00") && r("all").from === null,
   ["today", "yesterday", "week", "month"].map(r));
-check("TC-STMT-0012 on a Sunday, This Week still starts on the Monday before",
-  periodRange("week", {}, at("2026-12-27 12:00")).from === at("2026-12-21 00:00"));
+check("TC-STMT-0012 on a Sunday, This Week starts on the Wednesday before (the expiry week)",
+  periodRange("week", {}, at("2026-12-27 12:00")).from === at("2026-12-23 00:00"));
 
 // a condor closed over two days, seen on the first: one leg counts, the card keeps all four
 const C = [leg("c1", "G", "L1", -3900, "2026-11-30 09:20", "2026-12-01 11:00"),

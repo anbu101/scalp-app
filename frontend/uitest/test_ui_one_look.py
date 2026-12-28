@@ -124,9 +124,9 @@ def tabs(b):
         s, t, g = said.values()
         check("TC-UILOOK-0011", all(w in s for w in ("TMA V2", "−₹215", "−₹0.41", "3/4", "entry −₹0.50 a unit over 1 fill · exit +₹0.25 a unit over 3 fills", "Order of no strategy", "Mon 16 Nov", "142.60")) and "TMA_V2" not in s,
               f"{tag}: Slippage: money paid away has a minus and is red, days in words, the strategy by the name an admin sees on the Dashboard, an order of no strategy keeps its text", s[-1500:])
-        check("TC-UILOOK-0012", all(w in t for w in ("sessions 2 Nov to 16 Nov", "worked out Mon 16 Nov, 17:42", "₹0.41", "−₹182", "−₹410 to ₹55", "−₹2,007", "TMA V2", "BRK V1 1 leg", "Kill-button or hand-close sessions: 10 Nov", "12 Nov Iron Condor V2 not clean (made up)")) and "TMA_V2" not in t,
+        check("TC-UILOOK-0012", all(w in t for w in ("sessions 2 Nov to 16 Nov", "worked out Mon 16 Nov, 17:42", "₹0.41", "−₹182", "−₹410 to ₹55", "−₹2,007", "TMA V2", "Breaker BRK V1 1 leg", "Kill-button or hand-close sessions: 10 Nov", "12 Nov Icarus IC V2 not clean (made up)")) and "TMA_V2" not in t,
               f"{tag}: Trust: the same amounts, days and names as on every other page", t[-2200:])
-        check("TC-UILOOK-0013", all(w in g for w in ("13:05 · NIFTY 25,493 · TMA V2 2 lots · Iron Condor V2 1 lot", "500 points down", "−₹58,750", "−₹61,250", "+₹8,120", "over your limit of ₹50,000", "₹142.10", "₹4.05 (entry price)")) and "TMA_V2" not in g,
+        check("TC-UILOOK-0013", all(w in g for w in ("13:05 · NIFTY 25,493 · Timberwolf TMA V2 2 lots · Icarus IC V2 1 lot", "500 points down", "−₹58,750", "−₹61,250", "+₹8,120", "over your limit of ₹50,000", "₹142.10", "₹4.05 (entry price)")) and "TMA_V2" not in g,
               f"{tag}: Gap risk: what the night can cost, in the same words", g[-1500:])
         end = p.close()
         check("TC-UILOOK-0004", end is True, f"{tag}: no error, no browser pop-up, not wider than the window", end)

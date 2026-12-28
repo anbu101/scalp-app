@@ -180,12 +180,12 @@ def kpis(days: List[Dict[str, Any]], trs: List[Dict[str, Any]]) -> Dict[str, Any
 
 
 def periods(days: List[Dict[str, Any]], how: str) -> List[Dict[str, Any]]:
-    """Weekly (weeks from Monday) or monthly rows, newest first, with the running net."""
+    """Weekly (expiry weeks, Wednesday to Tuesday) or monthly rows, newest first, with the running net."""
     by: Dict[str, Dict[str, Any]] = {}
     for d in days:
         dt = datetime.strptime(d["day"], "%Y-%m-%d")
         if how == "weekly":
-            start = dt - timedelta(days=dt.weekday())
+            start = dt - timedelta(days=(dt.weekday() - 2) % 7)   # ── UI_CHECK_20261228 ── (DEF-358) Wednesday, the day after the weekly expiry
             key, label = start.strftime("%Y-%m-%d"), "Week of " + start.strftime("%d %b %Y")
         else:
             key, label = dt.strftime("%Y-%m"), dt.strftime("%b %Y")

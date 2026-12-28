@@ -279,7 +279,7 @@ const weeks = [
   leg("EMC_V1", "LIVE", "LONG", "NIFTY26N1725300PE", 100, 90, { entry_time: day("11", "16", "10:00"), exit_time: day("11", "16", "12:00") })];                               // Monday   −650
 await page("analytics", "admin", weeks, async () => {
   await press(document.querySelector("[data-value=all]"));
-  check("TC-UITRD-0051", "charges that were worked out, not stored, carry a ≈", figure("Closed")?.join("|") === "+₹4,390|after ≈₹160 charges" && figure("Largest fall")?.join("|") === "−₹1,300|from its high, 9 days to get back", [figure("Closed"), figure("Largest fall")]);
+  check("TC-UITRD-0051", "charges that were worked out, not stored, carry a ≈", figure("Closed")?.join("|") === "+₹4,390|after ≈₹160 charges" && figure("Largest fall")?.join("|") === "−₹1,300|closed trades only, 9 days to get back", [figure("Closed"), figure("Largest fall")]);
   await tab("overview");
   const svg = () => document.querySelector("[data-testid=equity] svg"), texts = () => [...svg().querySelectorAll("text")].map((x) => x.textContent);
   check("TC-UITRD-0052", "the equity curve is as wide as its card, and follows it when the window changes", svg().getAttribute("width") === "1000", svg()?.getAttribute("width"));
@@ -334,6 +334,14 @@ await page("analytics", "admin", condors("LIVE"), async () => {
   const clear = [...document.querySelectorAll("button")].find((b) => b.textContent === "Clear"); if (clear) await press(clear);
   check("TC-UITRD-0086", "Clear brings the figures back", figure("Won and lost")[0] === "1 won, 1 lost" && !flat().includes("Nothing found"), figure("Won and lost"));
 });
+// ── UI_CHECK_20261228 ── (DEF-354) an open condor: the server says whether its strategy could be asked for the stop order
+for (const [known, times] of [[false, 0], [true, 1]])
+  await page("analytics", "admin", [leg("IC_V2", "LIVE", "SHORT", "NIFTY26N1725300CE", 100, null, { group_id: "IC-K", sl_price: 150, order_known: known })], async () => {
+    await unfoldAll();
+    check("TC-UITRD-0089", known ? "a condor that was asked and has no stop order says so" : "a condor that could not be asked never claims that its stop order is missing", (flat().match(/no stop order at the broker/g) || []).length === times && flat().includes("stop 150.00"), flat().slice(-600));
+  });
+await page("analytics", "admin", [leg("IC_V4", "LIVE", "SHORT", "NIFTY26N1725300CE", 100, null, { group_id: "IC-R", sl_price: 130, order_known: true, sl_order_id: "991234", order_sl: 155 })], async () => {
+  await unfoldAll(); check("TC-UITRD-0090", "Icefield's order at the broker waits at a wider level than the stop: both are written", flat().includes("stop 130.00") && flat().includes("order at the broker …1234 at 155.00"), flat().slice(-600)); });
 const RATES = "Charges here are the ones the app booked, or its own model, and can differ slightly from the figures above.";
 await page("trades", "user", condors("PAPER"), async () => { await tab("statement"); check("TC-UITRD-0087", "the paper Statement says why its charges can differ from those above", flat().includes(RATES), flat().slice(-500)); });
 await page("analytics", "user", condors("LIVE"), async () => { await tab("statement"); check("TC-UITRD-0087", "the live one does not: there both are the same", !flat().includes(RATES)); });

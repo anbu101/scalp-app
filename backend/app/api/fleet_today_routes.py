@@ -41,7 +41,6 @@
 
 from __future__ import annotations
 
-import calendar
 import sqlite3
 import threading
 import time
@@ -75,24 +74,21 @@ _warned = set()
 _last_sampled = [None]              # (day, minute) written by this process
 
 # ── FLEET_KPIS_PERIOD_20260928 ── period P/L per book: NET realised (after
-# charges) of legs whose EXIT falls in the window. week = the 7 calendar days
-# ending today (from 00:00 IST six days ago); month = from the same calendar
-# day of the previous month at 00:00 IST (day clamped to that month's length).
+# charges) of legs whose EXIT falls in the window. ── UI_CHECK_20261228 ── (DEF-358, Anbu 28 Dec 2026) week = the expiry
+# week, from the last Wednesday 00:00 IST to Tuesday; month = from the 1st 00:00 IST. The same on Analytics and Trades
+# (frontend/src/components/trades/period.js), the Telegram expiry card and the Fleet Monitor.
 # Legs come from the same recent-legs read as everything else (closed_recent
 # ROW_LIMIT newest per store); a store that hit the limit inside the window
 # marks the figure approx rather than reporting a short sum as exact.
-WEEK_DAYS = 7
+WEEK_STARTS = 2                     # Wednesday (Monday = 0): the day after the weekly expiry
 
 
 def _week_from(day0: int) -> int:
-    return day0 - (WEEK_DAYS - 1) * 86400
+    return day0 - (time.gmtime(day0 + IST_OFF).tm_wday - WEEK_STARTS) % 7 * 86400
 
 
 def _month_from(day0: int) -> int:
-    g = time.gmtime(day0 + IST_OFF)
-    y, m = (g.tm_year, g.tm_mon - 1) if g.tm_mon > 1 else (g.tm_year - 1, 12)
-    d = min(g.tm_mday, calendar.monthrange(y, m)[1])
-    return calendar.timegm((y, m, d, 0, 0, 0)) - IST_OFF
+    return day0 - (time.gmtime(day0 + IST_OFF).tm_mday - 1) * 86400
 
 
 def _period(legs: List[dict], since: int) -> dict:
@@ -501,7 +497,7 @@ def _with_periods(row: dict, legs: List[dict], day0: int) -> dict:
 # month window get a row.
 def _unlisted_rows(sids: List[str], now: int, day0: int, warns: list) -> List[dict]:
     out: List[dict] = []
-    since = _month_from(day0)
+    since = min(_month_from(day0), _week_from(day0))   # ── UI_CHECK_20261228 ── a week can begin in the month before
     for sid in sids:
         try:
             live = [l for l in _legs_for(sid, warns) if l["book"] == "LIVE"]

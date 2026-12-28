@@ -116,5 +116,17 @@ print("── TC-POSPNL-0006 no live LTP for the row → Kite's cached pnl, as b
 r = run([BLEND], {})
 check("pnl = Kite's 2546.38", r["open"][0]["pnl"] == 2546.38, r["open"][0]["pnl"])
 
+print("── TC-POSPNL-0010 carried, traded both ways today, all closed (DEF-362)")   # ── UI_CHECK_20261228 ──
+GONE = {**BLEND, "quantity": 0, "overnight_quantity": -65, "average_price": 0, "value": 9321.0, "pnl": 9321.0, "buy_quantity": 130, "buy_value": 10227.75,
+        "sell_quantity": 130, "sell_value": 19548.75, "day_buy_quantity": 130, "day_buy_price": 78.675, "day_sell_quantity": 65, "day_sell_price": 101.95}
+r = run([GONE], {})
+check("Closed = the whole result, the carried part at its own price", r["totals"]["realised"] == 9321.0 and r["totals"]["total"] == 9321.0 and not r["open"], r["totals"])
+r = run([{k: v for k, v in GONE.items() if k != "value"}], {})
+check("without `value`: sells − buys", r["totals"]["realised"] == 9321.0, r["totals"])
+r = run([{k: v for k, v in GONE.items() if k not in ("value", "buy_value", "sell_value")}], {})
+check("without any of them: today's round trip, as before", r["totals"]["realised"] == round(65 * (101.95 - 78.675), 2), r["totals"])
+r = run([CLOSED], {})
+check("opened and closed today: as before", r["totals"]["realised"] == round(65 * (85.6 - 120.7), 2), r["totals"])
+
 print(f"\n{OK[0]} passed, {len(FAILS)} failed")
 sys.exit(1 if FAILS else 0)

@@ -231,8 +231,8 @@ try:
                           "exit_price": None, "pnl": None, "severity": "warning", "code": "LATE_EXIT", "message": f"{sym} sold late"}], admin)[0]
         return f"{said['title']} | {said['text']}"
     got = [tried(say, s) for s in (SX, SX_PE, "SENSEX26DEC85000CE")] + [tried(say, SX, False)]
-    check("TC-SNXP-0023", "a Sensex contract is written in words, weekly and monthly; an admin reads SNX V1, a standard licence Sphinx",
-          "SENSEX 85000 CE 31 Dec" in got[0] and got[0].startswith("SNX V1: ") and "SENSEX 85100 PE 7 Jan" in got[1] and "SENSEX 85000 CE Dec" in got[2]
+    check("TC-SNXP-0023", "a Sensex contract is written in words, weekly and monthly; an admin reads Sphinx SNX V1, a standard licence Sphinx",
+          "SENSEX 85000 CE 31 Dec" in got[0] and got[0].startswith("Sphinx SNX V1: ") and "SENSEX 85100 PE 7 Jan" in got[1] and "SENSEX 85000 CE Dec" in got[2]
           and got[3].startswith("Sphinx: ") and "SENSEX 85000 CE 31 Dec" in got[3] and not any("SNX_V1" in g or "SENSEX2" in g for g in got), got)
 
     print("── 8. Sphinx in every list of strategies")

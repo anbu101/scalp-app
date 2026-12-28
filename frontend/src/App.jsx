@@ -17,6 +17,7 @@ import Fleet from "./pages/Fleet";   // ── FLEET_IN_APP_20261216 ── (TD-
 import { ToastProvider, ToastAnimations } from "./components/ToastNotifications";
 import LicenseBanner    from "./components/LicenseBanner";
 import UpdateBanner     from "./components/UpdateBanner";
+import ReloadNotice     from "./components/ReloadNotice";    // ── UI_CHECK_20261228 ──
 import SupportBanner    from "./components/SupportBanner";   // ── SUPPORT_DOOR_20261214 ──
 import LicenseGate      from "./components/LicenseGate";
 import BackendBootGuard from "./components/BackendBootGuard";
@@ -30,8 +31,10 @@ import { usePageVisibility, CRYPTO_LAB_OPEN_TO_ALL, OPTIONAL_PAGES } from "./hoo
 
 import { MarketDataProvider, useMarketData } from "./context/MarketDataContext";
 import { NotificationProvider } from "./context/NotificationProvider";
-import { HealthContext } from "./context/HealthContext";   // ── UI_SAY_IT_20261225 ── (TD-356)
+import { HealthContext, useHealth } from "./context/HealthContext";   // ── UI_SAY_IT_20261225 ── (TD-356)
 import { useTradingSwitch } from "./hooks/useTradingSwitch";   // ── UI_SAY_IT_20261225 ──
+import { ModeTag } from "./components/kit/ui";   // ── UI_CHECK_20261228 ──
+import { atBroker, useComputer } from "./hooks/useComputer";   // ── UI_CHECK_20261228 ──
 import { headWord, nextHealth } from "./components/kit/appState";   // ── UI_SAY_IT_20261225 ──
 import { fmtMoney, fmtMoneyShort } from "./components/kit/format";  // ── UI_SAY_IT_20261225 ──
 import { getStatus, getZerodhaStatus, getAccountBalance, getGuardStatus } from "./api";   // ── UI_SAY_IT_20261225 ── getGuardStatus
@@ -172,8 +175,9 @@ function BottomTabBar({ health, car = false }) {   // ── CAR_SCREEN_20261223
 /* ─────────────────────────────────────────────
    Mobile P&L strip — above bottom tab bar
 ───────────────────────────────────────────── */
-function MobilePnLStrip() {
+export function MobilePnLStrip() {   // ── UI_CHECK_20261228 ── exported
   const { positions } = useMarketData();
+  const computer = useComputer(), health = useHealth();   // ── UI_CHECK_20261228 ── (DEF-359, DEF-364) whose money, on which computer
   // ── UI_FIT_20261225 ── (TD-357) words instead of "R" and "U"; "+₹1.24L" for the first two when three long figures do not fit
   const row = useRef(null);
   const short = useFit(row, 0, 1, useViewportWidth()) > 0;
@@ -186,14 +190,19 @@ function MobilePnLStrip() {
     );
   };
   return (
-    <div data-testid="phone-pnl" ref={row} style={{ position: "fixed", bottom: 58, left: 0, right: 0, zIndex: 199,
+    <div style={{ position: "fixed", bottom: 58, left: 0, right: 0, zIndex: 199,
       background: colors.bg.secondary, borderTop: `1px solid ${colors.border.dark}`,
-      display: "flex", alignItems: "baseline", gap: 9, padding: "5px 10px",
-      paddingBottom: "calc(5px + env(safe-area-inset-bottom))", fontSize: 11 }}>
-      {part("Closed", "realised")}
-      {part("Open", "unrealised")}
-      <span style={{ flex: 1 }} />
-      {part("Today", "total", true)}
+      padding: "4px 10px", paddingBottom: "calc(4px + env(safe-area-inset-bottom))", fontSize: 11 }}>
+      <div data-testid="phone-whose" style={{ display: "flex", alignItems: "center", gap: 6, height: 18, whiteSpace: "nowrap", color: colors.text.tertiary }}>
+        <ModeTag mode="LIVE" style={{ lineHeight: "14px", padding: "0 5px" }} />{atBroker(health)}
+        <b data-testid="computer-name" style={{ marginLeft: "auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", fontWeight: 600, color: colors.text.secondary }}>{computer}</b>
+      </div>
+      <div data-testid="phone-pnl" ref={row} style={{ display: "flex", alignItems: "baseline", gap: 9 }}>
+        {part("Closed", "realised")}
+        {part("Open", "unrealised")}
+        <span style={{ flex: 1 }} />
+        {part("Today", "total", true)}
+      </div>
     </div>
   );
 }
@@ -546,6 +555,7 @@ export default function App() {
     <>
       <LicenseBanner />
       <UpdateBanner />
+      <ReloadNotice />   {/* ── UI_CHECK_20261228 ── (DEF-356) an open browser page after an update */}
       <SupportBanner />   {/* ── SUPPORT_DOOR_20261214 ── "changed by support" notices */}
       <HashRouter>
         <ToastProvider>
@@ -586,7 +596,7 @@ export default function App() {
             * { box-sizing: border-box; }
             body {
               margin: 0;
-              padding-bottom: ${car ? "50px" : isMobile ? "104px" : "30px"};
+              padding-bottom: ${car ? "50px" : isMobile ? "120px" : "30px"};
               font-family: var(--c-font-ui);   /* ── THEME_KOLAM_P2_20260906 ── */
               -webkit-font-smoothing: antialiased;
             }

@@ -554,11 +554,16 @@ def _query_tma_live(from_ts, to_ts, table="tma_trades", strategy_id="TMA_V1"):
 # TMA_HISTORY END
 
 
+def _stops_now(rows):   # ── UI_CHECK_20261228 ── (DEF-354, DEF-355) the condors' stops and stop orders as the strategy has them now
+    from app.api.live_stops import put_in
+    return put_in(rows)
+
+
 def get_today_trades():
     today      = date.today()
     start_unix = int(datetime(today.year, today.month, today.day, 0, 0, 0).timestamp())
     end_unix   = start_unix + 86400
-    return _query_trades(start_unix, end_unix, None)
+    return _stops_now(_query_trades(start_unix, end_unix, None))   # ── UI_CHECK_20261228 ──
 
 
 # ── /trades/history ────────────────────────────────────────────
@@ -573,8 +578,8 @@ def get_trade_history(
     open_now:    bool = False,    # ── UI_TRADES_20261225 ── (TD-359) with day_by=exit: every position still open comes too, whatever day it was entered
 ):
     if day_by == "exit":   # ── STATEMENT_20261224 ──
-        return _with_charges(_query_trades_by_exit(from_ts, to_ts, strategy_id, open_now))
-    return _with_charges(_query_trades(from_ts, to_ts, strategy_id))
+        return _stops_now(_with_charges(_query_trades_by_exit(from_ts, to_ts, strategy_id, open_now)))   # ── UI_CHECK_20261228 ──
+    return _stops_now(_with_charges(_query_trades(from_ts, to_ts, strategy_id)))
 
 
 # ── STATEMENT_20261224 ── (DEF-247) the range is read on the day a leg CLOSED, as the Dashboard, the Trades page and the

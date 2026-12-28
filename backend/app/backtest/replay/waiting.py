@@ -66,7 +66,7 @@ def _bar(leg: str, name: str, sl, tp, entry, ltp, short_option: bool = False) ->
         entry, ltp = float(entry), float(ltp)
     except (TypeError, ValueError):
         return None
-    if sl is None or sl == entry:
+    if sl is None or (sl == entry and (tp or not short_option)):   # ── UI_CHECK_20261228 ── a condor's stop moved to the entry price keeps its bar
         return None
     if tp:
         end, lab = float(tp), "TP"
@@ -563,7 +563,7 @@ def _sltp(ctx, legs: List[dict], ltp: Dict[str, float]):
                 breached = breached or dist <= 0
             items.append(_item(f"{k.upper()} {lv:,.2f} · {_leg_name(t)} (LTP {px:,.2f})",
                                (dist > 0) if k == "sl" else None,
-                               f"{abs(dist):,.2f} {'away' if dist > 0 else 'THROUGH'} · {used * 100:.0f}% of the way"))
+                               f"{abs(dist):,.2f} {'away' if dist > 0 else 'THROUGH'}" + (f" · {used * 100:.0f}% of the way" if span else "")))
             if bar:
                 items[-1]["bar"] = bar   # ── LEG_BAR_20261120 ──
     return items, worst, breached

@@ -265,6 +265,13 @@ r = rep("trades", "TSG-2")
 check("replay ok", r.get("ok"), r)
 g = r.get("group") or {}
 check("group = the four TSG legs (ORB in the same minute excluded)", sorted(g.get("ids") or []) == ["TSG-1", "TSG-2", "TSG-3", "TSG-4"], g.get("ids"))
+_two = [paper_row(i, "EMC_V1", SYMS["ce"], "CE", "LONG", ts_of(D24, 10, 0), 100.0, ts_of(D24, 11, 0), 110.0, mode=m) for i, m in (("P-1", "PAPER"), ("L-1", "LIVE"))]   # ── UI_CHECK_20261228 ──
+APP.commit()
+_two = [x for x in LR.load_rows("trades") if str(x.get("paper_trade_id")) in ("P-1", "L-1")]
+check("TC-UICHK-0020 a paper and a live trade of the same minute never share a chart (DEF-363)", len(_two) == 2 and all(
+      [t["key"] for t in LR.find_group(_two, "trades", LR.row_key(x, "trades"), LR._Meta(LR.RC.runs_db_path()))[1]] == [LR.row_key(x, "trades")] for x in _two), _two)
+APP.execute("DELETE FROM paper_trades WHERE paper_trade_id IN ('P-1','L-1')")
+APP.commit()
 check("trade_id echoes the page key", r.get("trade_id") == "TSG-2")
 check("strategy is TSG_V1, scope trades, source live", (r.get("strategy_id"), r.get("scope"), r.get("source")) == ("TSG_V1", "trades", "live"))
 check("basket MTM view offered for the strangle", any(v["key"] == "basket" for v in r.get("views") or []))

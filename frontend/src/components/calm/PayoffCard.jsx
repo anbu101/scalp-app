@@ -6,8 +6,7 @@
 // the screen; nothing is asked for while it is folded, scrolled away or the page is hidden.
 import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getApiBase } from "../../api/base";
-import { stratName } from "../../strategies/displayNames";
-import { META } from "../StrategyHost";
+import { tradeName } from "../../strategies/displayNames";   // ── UI_CHECK_20261228 ── (DEF-361)
 import { bookLabel, fmtInr } from "../fleet/fleetFormat";
 import { C, T, SP, RADIUS, tone } from "./calm";
 import { booksToShow, breakEvenLabels, isFloor, payoffAt, roundTicks } from "./payoffView";
@@ -170,7 +169,7 @@ const dayText = (c) => (c.days === 0 ? "today" : `${c.expiry_label} · ${c.days}
 const qtyText = (q) => (q === 0 ? "0" : `${q < 0 ? "Sold" : "Bought"} ${Math.abs(q).toLocaleString("en-IN")}`);
 
 function Contracts({ rows, isAdminUi, compact }) {
-  const who = (c) => c.strategies.map((s) => stratName(s, isAdminUi, META[s]?.name)).join(", ");
+  const who = (c) => c.strategies.map((s) => tradeName(s, isAdminUi)).join(", ");
   const cell = { padding: `${SP.xs + 2}px ${SP.md}px ${SP.xs + 2}px 0`, borderTop: `1px solid ${C.line}`, textAlign: "left", verticalAlign: "top" };
   const num = { ...cell, textAlign: "right", ...T.num };
   if (compact) {

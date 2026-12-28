@@ -276,7 +276,6 @@ export default function TMAPanel({ ltpMap = {} }) {
         groups={closedGroups}
         todayNet={netToday}
         showParams={showParams}
-        sizeLabel="Qty"
         entryLabel="Sold @"
         exitLabel="Covered @"
         emptyText={showParams

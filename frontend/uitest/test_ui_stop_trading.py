@@ -209,7 +209,7 @@ with sync_playwright() as p:
         pg.wait_for_timeout(300)
         shot(pg, f"confirm-{tag}")
         txt = pg.inner_text(DLG)
-        names = ["Icarus", "Timberwolf", "Tigris", "Velvet"] if level == "user" else ["Iron Condor V2", "TMA V2", "Time Strangle", "VET V1"]
+        names = ["Icarus", "Timberwolf", "Tigris", "Velvet"] if level == "user" else ["Icarus IC V2", "Timberwolf TMA V2", "Tigris TSG V1", "Velvet VET V1"]
         check("TC-ACCG-0136", all(n in txt for n in names) and "−₹12,350" in txt and "P&L not known" in txt and "nothing open" in txt and "SELL 195 NIFTY26N1725300CE" in txt,
               f"{tag}: every strategy with its legs and P&L, named as on the rest of the page", txt)
         check("TC-ACCG-0136b", not KILLS and not AG.no_new_trades(), f"{tag}: nothing is sent before the second press")
@@ -271,13 +271,13 @@ with sync_playwright() as p:
                         "rows": [{"id": sid, "legs": 2, "detail": "", **(r if isinstance(r, dict) else {"state": r})} for sid, r in rows.items()]}
     NOT_SEEN = {"state": "closed", "unchecked": True, "detail": "The app could not check at the broker whether anything is left. Look there yourself."}
     LINES = (("TC-ACCG-0273", "after an app restart in the middle it names what to check", ("interrupted", {"IC_V2": "closed", "TMA_V2": "unknown"}),
-              "Close everything at 11:40 was interrupted by an app restart: check TMA V2 in Kite."),
+              "Close everything at 11:40 was interrupted by an app restart: check Timberwolf TMA V2 in Kite."),
              ("TC-ACCG-0273b", "all of it closed by now: said, but not \"everything was closed\"", ("interrupted", {"IC_V2": "closed", "TMA_V2": "closed"}),
               "Close everything at 11:40 was interrupted by an app restart. Its strategies are closed by now."),
              ("TC-ACCG-0273c", "closed, but not checked at the broker: it says where to look", ("done", {"IC_V2": "closed", "TMA_V2": NOT_SEEN}),
-              "Close everything at 11:40: check TMA V2 in Kite."),
+              "Close everything at 11:40: check Timberwolf TMA V2 in Kite."),
              ("TC-ACCG-0273d", "one open and one not known: both, each in its own words", ("done", {"IC_V2": "still_open", "TMA_V2": "unknown"}),
-              "Close everything at 11:40: Iron Condor V2 still open; check TMA V2 in Kite."),
+              "Close everything at 11:40: Icarus IC V2 still open; check Timberwolf TMA V2 in Kite."),
              ("TC-ACCG-0273e", "all closed and checked", ("done", {"IC_V2": "closed", "TMA_V2": "closed"}), "Everything was closed at 11:40."))
     for size, tag, theme in ((WIDE, "1440", "arcade"), (PHONE, "390", "kolam")):
         clear()
@@ -325,7 +325,7 @@ with sync_playwright() as p:
             press(pg, "Close everything…")
             pg.wait_for_selector(DLG + " >> text=P&L since entry")
             txt = pg.inner_text(DLG)
-            check("TC-ACCG-0140b", "Iron Condor V2" in txt and "Icarus" not in txt, f"{layout} {tag}: the dialog names the strategies as the page does", txt)
+            check("TC-ACCG-0140b", "Icarus IC V2" in txt and "Iron Condor" not in txt, f"{layout} {tag}: the dialog names the strategies as the page does", txt)
             pg.context.close()
 
     print("Settings")
@@ -404,7 +404,7 @@ with sync_playwright() as p:
         pg.route("**/api/guard/open", lambda r: r.fulfill(json={"ok": True, "running": False, "rows": blind}))
         pg.click(STOP)
         press(pg, "Close everything…")
-        pg.wait_for_selector(DLG + " >> text=Iron Condor V2")
+        pg.wait_for_selector(DLG + " >> text=Icarus")
         shot(pg, f"unread-{tag}")
         txt = pg.inner_text(DLG)
         check("TC-ACCG-0175", "nothing open" not in txt and txt.count("open positions could not be read") == 2, f"{tag}: the trade book cannot be read: the dialog says so, never \"nothing open\"", txt)

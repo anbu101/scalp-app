@@ -7,7 +7,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { colors, spacing } from "../../tokens";
 import { fmtMoney, fmtPrice as num0, fmtWhen, toneOf } from "../kit/format";   // ── UI_ONE_LOOK_20261225 ── (TD-360, findings 30, 31) the amounts, days and times of every other page
-import { stratName } from "../../strategies/displayNames";
+import { tradeName } from "../../strategies/displayNames";   // ── UI_CHECK_20261228 ── (DEF-361)
 
 async function api(path, method = "GET", body) {
   const r = await fetch(`${getApiBase()}${path}`, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -16,7 +16,7 @@ async function api(path, method = "GET", body) {
   return j;
 }
 const num = (v, d = 0) => num0(v, d);
-const nameOf = (s) => stratName(s.id, true) || s.name;   // admin page
+const nameOf = (s) => (s.id ? tradeName(s.id, true) : s.name);   // admin page
 
 export default function GapRiskPanel({ card }) {
   const [data, setData] = useState(null);

@@ -76,7 +76,7 @@ export function UnsavedBar({ items, saver, onUndo, style }) {
     {why[id] ? <span data-testid="unsaved-why" style={{ display: "block", fontSize: 13, lineHeight: "18px", color: colors.warning }}>Not saved: {why[id].text}</span> : null}
   </>);
   return (<>
-    <div data-testid="unsaved-bar" style={{ position: "sticky", bottom: car ? 50 : isMobile ? "calc(92px + env(safe-area-inset-bottom))" : 40, zIndex: 50, marginTop: "auto",
+    <div data-testid="unsaved-bar" style={{ position: "sticky", bottom: car ? 50 : isMobile ? "calc(108px + env(safe-area-inset-bottom))" : 40, zIndex: 50, marginTop: "auto",
       display: "flex", alignItems: "center", gap: isMobile ? 12 : 14, flexWrap: "wrap", padding: "12px 16px", borderRadius: 12, background: colors.bg.tertiary,
       border: `1px solid ${rows.length ? colors.warning : colors.border.medium}`, boxShadow: "0 10px 30px var(--c-shadow)", fontSize: 14, lineHeight: "20px", color: colors.text.secondary, ...style }}>
       <div style={{ flex: "1 1 260px", minWidth: 0, maxHeight: "40vh", overflowY: "auto", overflowWrap: "anywhere" }}>

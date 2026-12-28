@@ -28,7 +28,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { colors, spacing } from "../../tokens";
-import { stratName } from "../../strategies/displayNames";
+import { tradeName } from "../../strategies/displayNames";   // ── UI_CHECK_20261228 ── (DEF-361)
 import { fmtTime } from "../kit/format";   // ── UI_ONE_LOOK_20261225 ──
 import { COLOR, TYPE } from "./dash";   // ── DASH_SYSTEM_20261117 ──
 
@@ -125,7 +125,7 @@ function IssueRow({ iss, isAdminUi, meta, onMark, busy }) {
   useEffect(() => () => clearTimeout(t.current), []);
   let who = {};
   try { who = JSON.parse(iss.strategies || "{}") || {}; } catch { who = {}; }
-  const names = Object.entries(who).map(([sid, q]) => `${stratName(sid, isAdminUi, meta?.[sid]?.name)} ${signed(q)}`).join(", ");
+  const names = Object.entries(who).map(([sid, q]) => `${tradeName(sid, isAdminUi)} ${signed(q)}`).join(", ");
   const expected = iss.app_qty + iss.ignored_qty;
   const extra = iss.broker_qty - expected;
   // A manual mark only explains EXTRA broker quantity in the same direction
@@ -160,7 +160,7 @@ function IssueRow({ iss, isAdminUi, meta, onMark, busy }) {
 function ValueRow({ iss, isAdminUi, meta }) {
   let who = {};
   try { who = JSON.parse(iss.strategies || "{}") || {}; } catch { who = {}; }
-  const names = Object.keys(who).map((sid) => stratName(sid, isAdminUi, meta?.[sid]?.name)).join(", ");
+  const names = Object.keys(who).map((sid) => tradeName(sid, isAdminUi)).join(", ");
   const tone = iss.kind === "PRICE" ? colors.loss : colors.warning;
   const better = Number(iss.delta) > 0;
   return (
@@ -181,7 +181,7 @@ function ValueRow({ iss, isAdminUi, meta }) {
 
 /* ── STOP_AUDIT_20261224 ── (TD-342) */
 function StopRow({ iss, isAdminUi, meta }) {
-  const names = Object.keys(iss.who || {}).map((sid) => stratName(sid, isAdminUi, meta?.[sid]?.name)).join(", ");
+  const names = Object.keys(iss.who || {}).map((sid) => tradeName(sid, isAdminUi)).join(", ");
   const by = names ? ` (${names})` : "";
   let text;
   if (iss.kind === "PART_STOP") text = <>Sold <b>{iss.need}</b>{by}, but the stops at Zerodha cover only <b>{iss.covered}</b>. Cover the rest in Kite or close it.</>;

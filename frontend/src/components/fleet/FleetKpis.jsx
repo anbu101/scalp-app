@@ -8,6 +8,7 @@
 
 import { MARKET_START_MIN, FNO_END_MIN } from "../../marketSession";
 import { fmtInr, hhmm } from "./fleetFormat";
+import { closedSince } from "../kit/format";   // ── UI_CHECK_20261228 ── (DEF-357)
 import { SPACE, COLOR, TYPE, NUM, CAPS, CARD, CARD_COMPACT, tone, liveTag } from "./dash";
 
 const BOOKS = [["LIVE", "Live"], ["PAPER", "Paper"]];   // ── LIVE_ROW_HIDE_20260925 ──
@@ -53,10 +54,10 @@ function Book({ book, label, t, compact, strip = false }) {
         <Fact label="Net">{fmtInr(t.net)}</Fact>
         <Fact label="From peak" title={peakTitle}>{t.peak == null ? "—" : fmtInr((t.gross ?? 0) - t.peak)}</Fact>
         <Fact label="Charges">₹{Math.round(t.charges || 0).toLocaleString("en-IN")}</Fact>
-        <Fact label="Week" title={`${t.week_trades ?? 0} trades exited since ${t.week_from || "—"}, net of charges`}>
+        <Fact label="Week" title={closedSince(t.week_trades, t.week_from)}>
           {t.week_approx ? "≈" : ""}{fmtInr(t.week_net ?? 0)}
         </Fact>
-        <Fact label="Month" title={`${t.month_trades ?? 0} trades exited since ${t.month_from || "—"}, net of charges`}>
+        <Fact label="Month" title={closedSince(t.month_trades, t.month_from)}>
           {t.month_approx ? "≈" : ""}{fmtInr(t.month_net ?? 0)}
         </Fact>
       </div>

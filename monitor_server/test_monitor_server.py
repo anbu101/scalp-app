@@ -747,6 +747,15 @@ check("TC-MONSRV-0078 at 15:50, once: the card (PNG) + caption 'booked · after 
       and next(m for m in cd["machines"] if m["name"] == "Ravi")["open_legs"] == 2 and [m["as_of"] for m in cd["machines"]] == ["", ""]
       and cd["week"] == 48000 and cd["month"] == 135000 and cd["date"] == "Mon 30 Nov 2026", (msg and msg["caption"], cd))
 
+# ── UI_CHECK_20261228 ── Mon 30 Nov 2026: the week began on Wed 25, the month on the 1st
+_lab = {d["key"]: d for d in store.devices()}
+_row = lambda k, **t: {"device_key": k, "ts": T(15, 45, day=30), "rows": [], "totals": {"week_net": 1.0, "month_net": 2.0, **t}}
+_new = dict(week_from="2026-11-25", month_from="2026-11-01")
+_subs = lambda *rows: tuple(b[3] for b in FC.layout(watcher.card_data(T(15, 50, day=30), _lab, list(rows)))["boxes"][2:]) if hasattr(FC, "layout") else tuple(watcher.card_data(T(15, 50, day=30), _lab, list(rows))[k] for k in ("week_sub", "month_sub"))
+check("TC-MONSRV-0202 the card names the days of Week and Month only when every machine counts them so; an older app counts other days",
+      _subs(_row("WA", **_new), _row("WC", **_new)) == ("Wed to Tue · net", "from the 1st · net") and "Wed" not in _subs(_row("WA", **_new), _row("WC"))[0]
+      and "1st" not in _subs(_row("WA"))[1], _subs(_row("WA", **_new), _row("WC")))
+
 relay._reset_for_tests()
 drain()
 _d1 = _wdt(2026, 12, 1, 15, 50, tzinfo=store.IST).timestamp()
@@ -1980,7 +1989,7 @@ check("TC-MONSRV-0137 Day summary analytics tabs for a period and the ticked mac
       and "<b>TP</b></td><td class=\"r\">1</td>" in v["exits"] and "<b>SL</b></td><td class=\"r\">2</td>" in v["exits"]
       and "−₹400" in v["exits"]
       and "10:00–10:59" in v["time"] and "14:00–14:59" in v["time"] and "<b>Mon</b>" in v["time"] and "<b>Tue</b>" in v["time"]
-      and "Week of 05 Oct 2026" in v["weekly"] and "+₹730" in v["weekly"] and "<b>Oct 2026</b>" in v["monthly"]
+      and "Week of 30 Sep 2026" in v["weekly"] and "+₹730" in v["weekly"] and "<b>Oct 2026</b>" in v["monthly"]
       and "BY DAY" in v["bogus"] and 'class=on>Summary<' in v["bogus"]
       and "view=kpis&device=RGA" in summ and "BY DAY" in summ and "+₹2,530" in all_k,
       ({k: x[-600:] for k, x in v.items() if k in ("kpis", "strategies")}))
@@ -2380,6 +2389,9 @@ check("TC-MONSRV-0189 a strategy's detail is read from the machine's own report:
       and xd_old["prices"] is False and [(v["ltp"], v["pnl"], v["bar"]) for v in xd_old["open"]] == [(None, None, None)] * 2
       and pages._leg_bar(100.0, 10.0, 200.0, 50.0)["pos"] == 0.0 and pages._leg_bar(100.0, None, 200.0, 50.0) is None,
       (xd["VET_V1"], xd["IC_V4"]["open"]))
+check("TC-MONSRV-0201 a sold leg whose stop moved to its entry price keeps its bar and its distance to the stop; a bought one has none",   # ── UI_CHECK_20261228 ──
+      pages._leg_bar(100.0, 95.0, 100.0, None, True) == {"pos": 0.95, "mark": None, "left": "zero", "right": "stop", "text": "5.00 pts to stop"}
+      and pages._leg_bar(100.0, 101.0, 100.0, None, True)["text"] == "at or past the stop" and pages._leg_bar(100.0, 95.0, 100.0, None) is None)
 check("TC-MONSRV-0190 a strategy that exits on its whole MTM gets one bar for the strategy: today's MTM between the level it "
       "books at (the app's `target`, a bank or a target) and its stop, with the rupees left to each; with a stop only, "
       "from ₹0 to the stop; none for a strategy with neither, or with no open leg",

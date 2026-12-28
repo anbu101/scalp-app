@@ -159,11 +159,11 @@ with sync_playwright() as p:
           f"route: hidden = OFF + flat + no trade today ({vis['hidden']}); OFF with a position / a trade today stays visible")
 
     # ── Modern dashboard ───────────────────────────────────────────────
-    wait_for(lambda: "Time Strangle" in pg.locator(".flb-chip").first.inner_text())
+    wait_for(lambda: "Tigris" in pg.locator(".flb-chip").first.inner_text())
     chips = [c.inner_text().replace("\n", " ") for c in pg.locator(".flb-chip").all()]
     names = " | ".join(chips)
-    check("TC-OFFH-0009", "Time Strangle" in names
-          and not any(x in names for x in ("Scalp V1", "BB V1", "EMC V1", "Ember")),
+    check("TC-OFFH-0009", "Tigris" in names
+          and not any(x in names for x in ("Scala", "Bobbin", "SCALP V1", "BB V1", "EMC V1", "Ember")),
           f"Modern dashboard idle chips: no Scalp V1 / BB V1 / Ember (OFF, flat); TSG (paper) kept ({chips})")
     body = pg.locator("body").inner_text()
     check("TC-OFFH-0010", "of 4 traded today" in body.replace("\n", " ") or " of 4" in body,
@@ -174,7 +174,7 @@ with sync_playwright() as p:
     ctx, pg = open_app(browser, focus="SCALP_V1")
     time.sleep(1.0)
     body = pg.locator("body").inner_text()
-    check("TC-OFFH-0013", "has no panel on the Dashboard" not in body and "Scalp V1" not in body,
+    check("TC-OFFH-0013", "has no panel on the Dashboard" not in body and "Scala" not in body,
           "remembered focus on a hidden strategy falls back to a visible one, no 'no panel' note")
     errs += pg._errors
     ctx.close()

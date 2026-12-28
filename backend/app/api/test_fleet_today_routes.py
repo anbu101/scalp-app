@@ -264,15 +264,16 @@ check("model default modern", S.AppSettings().dashboard_layout == "modern")
 check("theme untouched", S._merge_defaults({"theme": "arcade"})["theme"] == "arcade")
 
 print("── 13. week / month P/L per book (FLEET_KPIS_PERIOD_20260928)")
-check("week window = 7 calendar days ending today", F._week_from(DAY0) == DAY0 - 6 * 86400)
-mf = F._month_from(DAY0)
-gm, g0 = time.gmtime(mf + F.IST_OFF), time.gmtime(DAY0 + F.IST_OFF)
-check("month window starts on the same calendar day last month at 00:00 IST",
-      (gm.tm_hour, gm.tm_min) == (0, 0) and ((g0.tm_mon - gm.tm_mon) % 12 == 1) and gm.tm_mday <= g0.tm_mday, (gm.tm_mon, gm.tm_mday, g0.tm_mon, g0.tm_mday))
+# ── UI_CHECK_20261228 ── (DEF-358) the expiry week, Wednesday to Tuesday, and the month from the 1st
 import calendar as _cal
-_mar31 = _cal.timegm((2026, 3, 31, 0, 0, 0)) - F.IST_OFF
-_g = time.gmtime(F._month_from(_mar31) + F.IST_OFF)
-check("month clamp: 31 Mar → 28 Feb", (_g.tm_mon, _g.tm_mday) == (2, 28), (_g.tm_mon, _g.tm_mday))
+_d = lambda y, m, d: _cal.timegm((y, m, d, 0, 0, 0)) - F.IST_OFF
+check("the week starts on the Wednesday after the last expiry, from Wednesday to Tuesday, also over a month's and a year's end",
+      all(F._week_from(_d(2026, 12, d)) == _d(2026, 12, 23) for d in range(23, 30)) and F._week_from(_d(2026, 12, 30)) == _d(2026, 12, 30)
+      and F._week_from(_d(2027, 1, 5)) == _d(2026, 12, 30))
+check("the month starts on the 1st", F._month_from(_d(2026, 12, 28)) == _d(2026, 12, 1) and F._month_from(_d(2027, 1, 1)) == _d(2027, 1, 1) and F._month_from(_d(2026, 3, 31)) == _d(2026, 3, 1))
+# the sums below lie 3, 20 and 40 days back: windows of six days and a month, whatever day this suite runs on
+F._week_from, F._month_from = (lambda day0: day0 - 6 * 86400), (lambda day0: day0 - 30 * 86400)
+mf = F._month_from(DAY0)
 o0 = feed()
 w0, m0 = o0["totals"]["PAPER"]["week_net"], o0["totals"]["PAPER"]["month_net"]
 check("week includes yesterday's BB_V1 close (not only today)", abs(w0 - (1141.5 - 2201.5)) < 1e-6, w0)

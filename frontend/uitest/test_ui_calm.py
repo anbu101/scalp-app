@@ -111,10 +111,11 @@ with sync_playwright() as p:
       const a = getComputedStyle(t).color; t.remove(); const w = document.querySelector('[data-period=week]');
       return { acc: a, line: getComputedStyle(w).borderBottomColor, pressed: w.getAttribute('aria-pressed') }; })()"""
     sel = pg.evaluate(ACCENT)
+    today_link = pg.locator("[data-testid=calm-dateline] [data-period=today]").count() == 1   # ── UI_CHECK_20261228 ── (DEF-357) only while a period is shown
     pg.click("[data-testid=calm-dateline] [data-period=week]")
     back = pg.inner_text("[data-testid=calm-hero-figure]")
-    check("TC-CALM-0005", wk[0] == "+₹41,250" and "exited since 11 Nov" in wk[1], f"Week on the date line → week's net and its trade count ({wk})")
-    check("TC-CALM-0046", pg.locator("[data-period=today]").count() == 0 and pg.locator("[role=tablist]").count() == 0
+    check("TC-CALM-0005", wk[0] == "+₹41,250" and "9 legs closed since" in wk[1] and "11 Nov" in wk[1], f"Week on the date line → week's net and its trade count ({wk})")
+    check("TC-CALM-0046", pg.locator("[data-period=today]").count() == 0 and today_link and pg.locator("[role=tablist]").count() == 0
           and sel["pressed"] == "true" and sel["line"] == sel["acc"] and back == fig0,
           f"no period cards; the chosen link is underlined in the accent, clicking it again brings today back ({sel}, {fig0} → {back})")
     lines = pg.evaluate("[...document.querySelectorAll('[data-testid=calm-chart] svg path')].length")
@@ -155,7 +156,7 @@ with sync_playwright() as p:
     pg.wait_for_timeout(800)
     cur = [c["id"] for c in cards(pg) if c["cur"]]
     focus_txt = pg.inner_text("[data-testid=calm-focus]")
-    check("TC-CALM-0014", cur == ["TSG_V1"] and "Time Strangle" in focus_txt and pg.evaluate("localStorage.getItem('scalp.strategyHost.focusId')") == "TSG_V1",
+    check("TC-CALM-0014", cur == ["TSG_V1"] and "Tigris TSG V1" in focus_txt and pg.evaluate("localStorage.getItem('scalp.strategyHost.focusId')") == "TSG_V1",
           f"tap a card → it is marked and its panel opens below ({cur})")
     pg.click("[data-filter=LIVE]")
     pg.wait_for_timeout(300)

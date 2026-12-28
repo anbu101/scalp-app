@@ -173,8 +173,8 @@ const MONTH = (n) => MON[n - 1][0] + MON[n - 1].slice(1).toLowerCase();
 export const legName = (l) => `${l.short ? "Sold" : "Bought"} ${l.strike === null ? l.symbol || "?" : `${l.strike.toLocaleString("en-IN")} ${l.type}`}`;
 /** "24 Nov"; a monthly contract's name holds no day: "Dec" */
 export const expiryName = (l) => { const [, m, d] = l.expiry.split("-"); return m ? `${d ? `${Number(d)} ` : ""}${MONTH(Number(m))}` : ""; };
-/** The saved stop is the one of the entry: the condors move the other sold leg's stop to its entry price, Bobbin trails its second half, and neither writes it back. */
-export const stopMoved = (t, l) => (/^IC_/.test(t.sid) ? l.short && t.legs.some((x) => x.short && !x.open) : /^BB_/.test(t.sid));
+/** The saved stop is the one of the entry: the condors move the other sold leg's stop to its entry price, Bobbin trails its second half, and neither writes it back. ── UI_CHECK_20261228 ── stop_now: the server put the stop of now in (live_stops.py). */
+export const stopMoved = (t, l) => !l.row.stop_now && (/^IC_/.test(t.sid) ? l.short && t.legs.some((x) => x.short && !x.open) : /^BB_/.test(t.sid));
 /** Stop and target of a leg for an admin. Tigris, wings and hedges have none of their own (0 in the row): a dash. */
 export function levels(l, moved = false) {
   return { stop: l.sl === null ? "—" : l.indexStop ? `index ${Math.round(l.sl).toLocaleString("en-IN")}` : `${px(l.sl)}${moved ? " at the start" : ""}`, target: l.tp === null ? "—" : px(l.tp) };

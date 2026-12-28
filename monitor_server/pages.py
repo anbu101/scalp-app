@@ -1095,7 +1095,8 @@ def _pts(v: float) -> str:
     return f"{abs(v):,.2f}"
 
 
-def _leg_bar(entry: Optional[float], ltp: Optional[float], sl: Optional[float], tp: Optional[float]) -> Optional[Dict[str, Any]]:
+def _leg_bar(entry: Optional[float], ltp: Optional[float], sl: Optional[float], tp: Optional[float],
+             short: bool = False) -> Optional[Dict[str, Any]]:
     """Where the live price stands: 0 = the left end, 1 = the stop (or, with no stop, the entry). The left end is the
     target when the leg has one, else the entry. None when there is no live price or neither level."""
     if ltp is None or (sl is None and tp is None):
@@ -1113,8 +1114,9 @@ def _leg_bar(entry: Optional[float], ltp: Optional[float], sl: Optional[float], 
         return None
     if sl is not None:
         span = sl - entry
-        if not span:
-            return None
+        if not span:   # ── UI_CHECK_20261228 ── a sold leg whose stop moved to its entry price: from 0 to the stop
+            return {"pos": _clamp01(ltp / sl), "mark": None, "left": "zero", "right": "stop",
+                    "text": "at or past the stop" if ltp >= sl else f"{_pts(sl - ltp)} pts to stop"} if short and sl > 0 else None
         pos = (ltp - entry) / span
         return {"pos": _clamp01(pos), "mark": None, "left": "entry", "right": "stop",
                 "text": "at or past the stop" if pos >= 1 else f"{_pts(sl - ltp)} pts to stop"}
@@ -1235,7 +1237,7 @@ def strategy_detail(key: str, snap: Optional[Dict[str, Any]], row: Dict[str, Any
             tbar = t.pop("bar") if t else None
             v.update(ltp=ltp, stale=bool(ltp is not None and len(mk) > 1 and mk[1]), sl=sl, tp=tp,
                      pnl=round(((entry - ltp) if short else (ltp - entry)) * qty, 2) if ltp is not None and entry is not None else None,
-                     bar=tbar or _leg_bar(entry, ltp, sl, tp), trail=t)
+                     bar=tbar or _leg_bar(entry, ltp, sl, tp, short), trail=t)
             opn.append(v)
         else:
             v.update(exit=_fnum(lg.get("exit")), exit_ts=lg.get("exit_ts"), reason=str(lg.get("reason") or ""),
@@ -2497,10 +2499,10 @@ def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = Fals
 # ── FLEET_DAY_RANGE_20261215 ── (TD-239) the Day summary for a period
 def _day_filters(d_from: str, d_to: str, devs=(), picked=(), view: str = "") -> str:   # ── UI_FLEET_20261225 ── view: the open tab stays open
     """From / To, a tick box per machine (none ticked = all; several may be) and quick picks (today, this week
-    from Monday, this month, last 30 days) that keep the ticks. ── FLEET_DAY_MACHINES_20261215 ── (TD-240) machines"""
+    from Wednesday, the day after the weekly expiry, this month, last 30 days) that keep the ticks. ── FLEET_DAY_MACHINES_20261215 ── (TD-240) machines"""
     from datetime import timedelta
     t = datetime.strptime(now_ist_day(), "%Y-%m-%d")
-    picks = (("Today", t, t), ("This week", t - timedelta(days=t.weekday()), t),
+    picks = (("Today", t, t), ("This week", t - timedelta(days=(t.weekday() - 2) % 7), t),
              ("This month", t.replace(day=1), t), ("Last 30 days", t - timedelta(days=29), t))
     keep = [("device", k) for k in picked]
     links = "".join(f'<a href="/day?{urlencode([("from", a.strftime("%Y-%m-%d")), ("to", b.strftime("%Y-%m-%d"))] + keep)}">{n}</a>'

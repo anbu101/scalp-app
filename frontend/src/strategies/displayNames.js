@@ -79,6 +79,11 @@ export function stratName(id, isAdminUi, adminFallback) {
   return isAdminUi ? (adminFallback || d.real) : d.code;
 }
 
+// ── UI_CHECK_20261228 ── (DEF-361) one name beside every trade, figure and position: the code name. An admin also reads the
+// strategy's own id ("Icefield IC V4"), so it is found again in Settings, which keeps the real names. `tagOf` is that id alone.
+export const tagOf = (id, isAdminUi) => (isAdminUi && STRATEGY_DISPLAY[id] ? id.replace(/_/g, " ") : "");
+export const tradeName = (id, isAdminUi) => [stratName(id, false), tagOf(id, isAdminUi)].filter(Boolean).join(" ");
+
 /**
  * The small id tag rendered under rail cards ("IC_V1 · PAPER").
  * Non-admin never sees a raw strategy id — returns "" so callers can

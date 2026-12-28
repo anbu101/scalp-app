@@ -6,8 +6,8 @@ app/api/telegram_expiry_data.py          ── EXPIRY_CARD_20260929 ──
 build_expiry_card_data() assembles the ExpiryCardData the renderer consumes:
 
   windows   day0 = 00:00 IST today; week = fleet_today_routes._week_from(day0)
-            (7 calendar days ending today); month = _month_from(day0) (same
-            calendar day last month). Identical to the Modern dashboard's
+            (the expiry week, Wednesday to Tuesday); month = _month_from(day0) (from
+            the 1st)   ── UI_CHECK_20261228 ──. Identical to the Modern dashboard's
             Week P/L / Month P/L, so the card and the ledger agree.
   legs      fleet_today_routes._legs_for(sid) for every FLEET_IDS strategy —
             the same read the dashboard makes (paper_trades + trades + the
@@ -174,22 +174,24 @@ def build_expiry_card_data(now: Optional[int] = None, *, expiry: bool = True) ->
             continue
         for book in BOOKS:
             book_legs = [l for l in legs if l["book"] == book]
-            mine = [l for l in book_legs
-                    if not l["open"] and l["exit_ts"] and month_from <= int(l["exit_ts"]) <= now]
-            if not mine:
+            # ── UI_CHECK_20261228 ── the week can begin in the month before: it is not a part of the month any more
+            since = min(month_from, week_from)
+            recent = [l for l in book_legs
+                      if not l["open"] and l["exit_ts"] and since <= int(l["exit_ts"]) <= now]
+            if not recent:
                 continue
-            truncated = (len(book_legs) >= cr.ROW_LIMIT
-                         and any(int(l["entry_ts"] or 0) >= month_from for l in book_legs[-1:]))
-            approx = truncated or any(l["approx"] for l in mine)
-            wk = [l for l in mine if int(l["exit_ts"]) >= week_from]
+            mine = [l for l in recent if int(l["exit_ts"]) >= month_from]
+            wk = [l for l in recent if int(l["exit_ts"]) >= week_from]
+            oldest = int(book_legs[-1]["entry_ts"] or 0) if len(book_legs) >= cr.ROW_LIMIT else 0   # not all of them were read
+            ap_m, ap_w = (oldest >= frm or any(l["approx"] for l in ls) for frm, ls in ((month_from, mine), (week_from, wk)))
 
             g_m, g_w = _groups(fl, sid, mine), _groups(fl, sid, wk)
             net_m = sum(_net(l) for l in mine)
             net_w = sum(_net(l) for l in wk)
             rows.append(StrategyPeriodRow(codename(sid), book, round(net_w, 2), len(g_w),
-                                          round(net_m, 2), len(g_m), approx))
+                                          round(net_m, 2), len(g_m), ap_m))
 
-            for period, groups, pb in (("month", g_m, month[book]), ("week", g_w, week[book])):
+            for period, groups, pb, approx in (("month", g_m, month[book], ap_m), ("week", g_w, week[book], ap_w)):
                 for grp in groups:
                     gnet = sum(_net(l) for l in grp)
                     pb.net += gnet

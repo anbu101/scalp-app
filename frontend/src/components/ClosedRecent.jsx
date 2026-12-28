@@ -30,7 +30,7 @@ import { ReplayLaunch } from "./replay/ReplayHost";   // ── TRADE_REPLAY_STR
 import { useIsMobile } from "../hooks/useIsMobile";   // ── UI_FIT_20261225 ── (TD-357)
 import { count, fmtDay, fmtMoney, fmtPrice, fmtWhen } from "./kit/format";   // ── UI_ONE_LOOK_20261225 ──
 import { ModeTag } from "./kit/ui";   // ── UI_ONE_LOOK_20261225 ──
-import { contract, endedWords, expiryWords, strikeWords } from "./panel/words";   // ── UI_ONE_LOOK_20261225 ──
+import { contract, endedWords, expiryWords, lotsOf, strikeWords } from "./panel/words";   // ── UI_ONE_LOOK_20261225 ──
 
 // ── UI_ONE_LOOK_20261225 ── (TD-360) money, days and times come from the kit (WAS: formatters of its own, with an Intl time zone in every row)
 export const isTodayIST = (ts) => !!ts && fmtDay(ts, { weekday: false }) === fmtDay(Date.now(), { weekday: false });
@@ -55,6 +55,7 @@ export function groupSpreadLegs(trades) {
     const exitTs = Math.max(...legs.map((l) => l.exit_ts));
     out.push({
       group_id: gid,
+      book: main.mode,   // ── UI_CHECK_20261228 ──
       kind: main.direction === "SELL" ? "S" : "L",
       label: main.tradingsymbol,
       sub: hedge ? `+ hedge ${hedge.tradingsymbol}` : null,
@@ -104,12 +105,18 @@ const KIND = {
 };
 
 /* ── UI_ONE_LOOK_20261225 ── (TD-360) the words of the panel above it: "25,100 PE 17 Nov" for NIFTY26N1725100PE, "Target reached" for TP */
-const contractWords = (text) => String(text || "").replace(/\b(?:BANK|FIN|MIDCP)?NIFTY\d{2}[A-Z0-9]+(?:CE|PE)\b/g, (sym) => {
+const contractWords = (text) => String(text || "").replace(/\b(?:(?:BANK|FIN|MIDCP)?NIFTY|SENSEX)\d{2}[A-Z0-9]+(?:CE|PE)\b/g, (sym) => {
   const c = contract(sym);
   return c.strike === null ? sym : `${strikeWords(sym)} ${expiryWords(c.expiry)}`;
 });
 const besideWords = (sub, admin) => contractWords(admin ? sub : sub.replace("+ hedge ", "with "));
-const reasonWords = (r) => { const w = endedWords(r, true); return w ? w[0].toUpperCase() + w.slice(1) : r || null; };
+// ── UI_CHECK_20261228 ── (DEF-360) a condor names every way its legs ended, "NEXT_OPEN×4 · SL×1": "Closed at the open ×4, stop hit ×1"
+const reasonWords = (r) => {
+  const w = String(r || "").split(" · ").map((p) => { const [, code, times] = /^(.*?)(×\d+)?$/.exec(p); return `${endedWords(code, true) || code}${times ? ` ${times}` : ""}`; }).join(", ");
+  return w ? w[0].toUpperCase() + w.slice(1) : null;
+};
+const lotsIn = (g) => g.lots ?? lotsOf(g.kind === "IC" ? "NIFTY" : g.label, g.qty);   // a live row keeps the quantity only
+const bookTag = (g) => (g.book ? <ModeTag mode={g.book} style={{ marginLeft: 6 }} /> : null);
 
 export default function ClosedRecent({
   groups = [],
@@ -154,12 +161,12 @@ export default function ClosedRecent({
               <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
                 <b style={{ fontSize: 13, color: colors.text.primary }}>{contractWords(g.label) || "—"}</b>
                 <span style={{ marginLeft: 6, fontSize: 11, fontWeight: 700, color: kTone }}>{kText}</span>
-                {g.book === "LIVE" && <ModeTag mode="LIVE" style={{ marginLeft: 6 }} />}
+                {bookTag(g)}
                 {g.sub && <div style={small}>{besideWords(g.sub, showParams)}</div>}
               </div>
               <b style={{ fontSize: 15, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", ...pnlStyle(g.net) }}>{g.approx ? "≈ " : ""}{fmtMoney(g.net)}</b>
             </div>
-            <div style={small}>{[fmtWhen(g.exit_ts), reason, g.lots != null ? count(g.lots, "lot") : g.qty != null ? `${g.qty} qty` : null].filter(Boolean).join(" · ")}</div>
+            <div style={small}>{[fmtWhen(g.exit_ts), reason, lotsIn(g) != null ? count(lotsIn(g), "lot") : g.qty != null ? `${g.qty} qty` : null].filter(Boolean).join(" · ")}</div>
             <div style={small}>{fmtPrice(g.entry)} → {fmtPrice(g.exit)}{g.charges ? ` · charges ${fmtMoney(g.charges, { sign: false })}` : ""}
               {g.today && g.earlier_ts && Math.abs(g.net_earlier || 0) >= 1 ? ` · ${fmtMoney(g.net_earlier)} of it closed ${dayOf(g.earlier_ts)}` : ""}</div>
           </div>
@@ -192,10 +199,10 @@ export default function ClosedRecent({
                       <ReplayLaunch q={{ strategy: strategyId, symbol: g.label, entry_ts: g.entry_ts, book: g.book }}
                         style={{ marginRight: 8 }} />
                       <b>{contractWords(g.label) || "—"}</b>
-                      {g.book === "LIVE" && <ModeTag mode="LIVE" style={{ marginLeft: 6 }} />}
+                      {bookTag(g)}
                       {g.sub && <div style={{ fontSize: 10.5, color: colors.text.muted, fontWeight: 400 }}>{besideWords(g.sub, showParams)}</div>}
                     </td>
-                    <td style={td("right")}>{g.lots ?? g.qty ?? "—"}</td>
+                    <td style={{ ...td("right"), whiteSpace: "nowrap" }}>{lotsIn(g) ?? (g.qty ? `${g.qty} qty` : "—")}</td>
                     <td style={td("right")}>{fmtPrice(g.entry)}</td>
                     <td style={td("right")}>{fmtPrice(g.exit)}</td>
                     {showParams && <td style={{ ...td(), color: colors.text.secondary }}>{reasonWords(g.reason) || "—"}</td>}

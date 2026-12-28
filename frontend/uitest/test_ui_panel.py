@@ -291,7 +291,7 @@ def old_new(b):
 def rail(b):
     off = {"trade_execution_mode": "OFF", "quantity": {"lots": 1}}
     p = page(b, layout="legacy", more={"**/api/config?strategy_id=ORB_V1": lambda: {"strategy_id": "ORB_V1", "config": off}})
-    tags = {s: p.pg.locator("[data-mode]", has_text="").evaluate_all("(els, n) => els.filter(e => (e.closest('button') || document.createElement('i')).textContent.includes(n)).map(e => e.dataset.mode)", n) for s, n in (("TMA_V2", "TMA V2"), ("TSG_V1", "Time Strangle"), ("ORB_V1", "ORB V1"))}
+    tags = {s: p.pg.locator("[data-mode]", has_text="").evaluate_all("(els, n) => els.filter(e => (e.closest('button') || document.createElement('i')).textContent.includes(n)).map(e => e.dataset.mode)", n) for s, n in (("TMA_V2", "TMA_V2"), ("TSG_V1", "TSG_V1"), ("ORB_V1", "ORB_V1"))}
     check("TC-UIPAN-0143", tags["TMA_V2"][:1] == ["LIVE"] and tags["TSG_V1"][:1] == ["PAPER"] and tags["ORB_V1"][:1] == ["OFF"], "the list of strategies says LIVE, PAPER or OFF; a strategy that is off is not called paper", tags)
     p.shot("rail")
     p.close()
@@ -333,7 +333,7 @@ def moves(b):
     p = page(b, fleet=feed([day("IC_V2", open_legs=4, closed_trades=1, realised=15132, unrealised=3364, charges=412)] + [day(s) for s in IDS if s != "IC_V2"]))
     show(p, "IC_V2")
     t = p.text("[data-testid=today-strip]")
-    check("TC-UIPAN-0146", t == "Iron Condor V2 today, live +₹18,496 +₹15,132 of it closed earlier · +₹18,084 after ₹412 of charges", "today's line above the panel: the figure, what was closed earlier, what is left after charges", t)
+    check("TC-UIPAN-0146", t == "Icarus IC V2 today, live +₹18,496 +₹15,132 of it closed earlier · +₹18,084 after ₹412 of charges", "today's line above the panel: the figure, what was closed earlier, what is left after charges", t)
     p.close()
 
 
