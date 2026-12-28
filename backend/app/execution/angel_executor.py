@@ -27,6 +27,7 @@
 #     timeperiod.
 # ============================================================
 
+import re
 import time
 from typing import Dict, List, Optional, Tuple
 
@@ -36,7 +37,9 @@ from app.brokers.angel_manager import AngelManager
 from app.config.trading_config import MAX_QTY_PER_ORDER
 from app.event_bus.audit_logger import write_audit_log
 from app.execution.base_executor import BaseOrderExecutor
+from app.execution.fill_pick import order_ts                             # ── NO_ANSWER_20261228 ──
 from app.execution.zerodha_executor import ZerodhaOrderExecutor   # ── UI_SAY_IT_20261225 ── the one Trading switch check
+from app.execution.zerodha_executor import _NOT_SENT_MARKS, _maybe_sent   # ── NO_ANSWER_20261228 ──
 from app.marketdata.angel_instrument_resolver import AngelInstrumentResolver
 from app.marketdata.angel_instrument_resolver import get_shared_resolver   # ── ANGEL_SCRIP_SYNC_20261030 ──
 from app.marketdata.ltp_store import LTPStore
@@ -69,6 +72,8 @@ EP_ORDERBOOK = ANGEL_BASE + "/rest/secure/angelbroking/order/v1/getOrderBook"
 EP_POSITION = ANGEL_BASE + "/rest/secure/angelbroking/order/v1/getPosition"
 EP_RMS = ANGEL_BASE + "/rest/secure/angelbroking/user/v1/getRMS"
 
+_ONCE = (EP_PLACE, EP_GTT_CREATE)       # ── NO_ANSWER_20261228 ── sent twice, these are there twice
+
 TICK = 0.05
 
 
@@ -85,6 +90,26 @@ class AngelUnverifiedEndpointError(NotImplementedError):
     """Endpoint not yet live-verified (Wave 2). Fail closed."""
 
 
+# ── NO_ANSWER_20261228 BEGIN ── (TD-396, DEF-381) WAS: an order or a GTT whose answer was lost went out again through the next relay, and
+# once more directly: up to three of them at Angel One, and the app knew one. Now it is looked for in Angel One's own list, by what is in it
+# (Angel One gives no tag back), and never sent again blind: no_answer.py. What certainly never left, and every refusal, is as before.
+class AngelNoAnswer(RuntimeError):
+    """Angel One said neither yes nor no."""
+
+
+_NOT_SAID = ("AB1004", "AB2000", "AB2001")      # "something went wrong", "error not specified", "internal error": no refusal of this order
+
+
+def _may_be_there(e=None, status: Optional[int] = None, text: str = "") -> bool:
+    """Can the order have reached Angel One? e: the call to the relay or to Angel One failed. status, text: what a relay answered."""
+    if e is not None:
+        return _maybe_sent(e)
+    if status is not None and 400 <= status < 500:
+        return False                            # the relay itself refused
+    return not re.search(r"HTTP Error 4\d\d", text) and not any(m in text for m in _NOT_SENT_MARKS)     # (the relay's words for Angel One's answer)
+# ── NO_ANSWER_20261228 END ──
+
+
 def _tick(px: float) -> float:
     return max(TICK, round(round(px / TICK) * TICK, 2))
 
@@ -98,6 +123,8 @@ class AngelOneExecutor(BaseOrderExecutor):
         # daily/boot download is seen here without re-reading the file.
         self._resolver = resolver or get_shared_resolver()
         self._relogin_attempted_at: float = 0.0
+        self._sending: List[tuple] = []         # ── NO_ANSWER_20261228 ── (contract, side) of the orders that are on their way
+        self._known_ids: set = set()            # … and the orders and GTTs whose number a caller already has
 
     # --------------------------------------------------
     # HTTP CORE
@@ -157,12 +184,18 @@ class AngelOneExecutor(BaseOrderExecutor):
                     timeout=15,
                 )
                 if not r.ok:
+                    if url in _ONCE and _may_be_there(status=r.status_code, text=str(getattr(r, "text", ""))):      # ── NO_ANSWER_20261228 ──
+                        raise AngelNoAnswer(f"[{op}] no answer from Angel One via {host}: HTTP {r.status_code}")
                     write_audit_log(f"[ANGEL_RELAY][{op}] {host} "
                                     f"HTTP {r.status_code} - next relay")
                     continue
                 write_audit_log(f"[ANGEL_RELAY][{op}] SUCCESS via {host}")
                 return r.json()
+            except AngelNoAnswer:                # ── NO_ANSWER_20261228 ──
+                raise
             except Exception as e:
+                if url in _ONCE and _may_be_there(e):     # ── NO_ANSWER_20261228 ──
+                    raise AngelNoAnswer(f"[{op}] no answer from Angel One via {host} ({type(e).__name__})") from e
                 write_audit_log(f"[ANGEL_RELAY][{op}] {host} err: {e} - next")
                 continue
         write_audit_log(f"[ANGEL_RELAY][{op}][ALL_FAILED] direct fallback")
@@ -182,13 +215,18 @@ class AngelOneExecutor(BaseOrderExecutor):
                 raise AngelIPNotRegisteredError(
                     "Angel rejected the relayed call: the RELAY's IP is not "
                     "registered on the SmartAPI app.")
+            if url in _ONCE and code in _NOT_SAID:         # ── NO_ANSWER_20261228 ──
+                raise AngelNoAnswer(f"[{op}] Angel One via relay: {code} {relayed.get('message')}")
             raise RuntimeError(f"[{op}] Angel rejected via relay: "
                                f"{code} {relayed.get('message')}")
+        r = None
         try:
             r = requests.post(url, headers=headers, json=payload, timeout=15)
             body = r.json()
         except Exception as e:
             write_audit_log(f"[ANGEL_EXEC][WARN] {op} network ERR={e}")
+            if url in _ONCE and (_may_be_there(e) if r is None else _may_be_there(status=r.status_code)):      # ── NO_ANSWER_20261228 ──
+                raise AngelNoAnswer(f"[{op}] no answer from Angel One ({type(e).__name__})") from e
             raise
 
         if body.get("status") is True:
@@ -213,14 +251,101 @@ class AngelOneExecutor(BaseOrderExecutor):
                 if self._mgr.relogin_once():
                     headers = self._mgr.auth_headers()
                     if headers is not None:
-                        r = requests.post(url, headers=headers,
-                                          json=payload, timeout=15)
-                        body = r.json()
+                        r = None
+                        try:
+                            r = requests.post(url, headers=headers,
+                                              json=payload, timeout=15)
+                            body = r.json()
+                        except Exception as e:             # ── NO_ANSWER_20261228 ──
+                            if url in _ONCE and (_may_be_there(e) if r is None else _may_be_there(status=r.status_code)):
+                                raise AngelNoAnswer(f"[{op}] no answer from Angel One ({type(e).__name__})") from e
+                            raise
                         if body.get("status") is True:
                             return body
+                        code = str(body.get("errorCode") or body.get("errorcode") or "")
+                        msg = body.get("message")
 
         write_audit_log(f"[ANGEL_EXEC][WARN] {op} rejected code={code} msg={msg}")
+        if url in _ONCE and code in _NOT_SAID:             # ── NO_ANSWER_20261228 ──
+            raise AngelNoAnswer(f"[{op}] Angel One: {code} {msg}")
         raise RuntimeError(f"[{op}] Angel rejected: {code} {msg}")
+
+    # ── NO_ANSWER_20261228 BEGIN ── (TD-396, DEF-381)
+    def _order_like(self, want: dict, mine: list, since: float):
+        """(the order with this content that no caller has the number of, or None; could the list be read?) An order that was
+        settled before `since` is an older one: from before a restart, or placed by hand."""
+        body = self._get(EP_ORDERBOOK, "ORDER_BOOK")
+        if body.get("status") is not True:
+            return None, False
+        from app.execution import broker_truth as _BT
+        if (want["tradingsymbol"], want["transactiontype"]) in self._sending:
+            return None, False                  # one just like it is on its way: whose this is cannot be told before it is over
+        taken = (self._known_ids | _BT.app_order_ids()) - set(mine)
+        for o in body.get("data") or []:
+            oid = str(o.get("orderid") or "")
+            if (oid and oid not in taken and o.get("tradingsymbol") == want["tradingsymbol"]
+                    and str(o.get("transactiontype") or "").upper() == want["transactiontype"]
+                    and int(self._f(o.get("quantity"))) == int(want["quantity"])
+                    and (oid in mine or (abs(self._f(o.get("price")) - float(want["price"])) < 0.001
+                                         and (order_ts(o) or since) >= since))):
+                mine[:] = [oid]
+                self._known_ids.add(oid)
+                return o, True
+        return None, True
+
+    def _rule_like(self, want: dict):
+        """The id of the GTT with this content that no caller has the number of, or None."""
+        for g in self.get_gtts():
+            gid = str(g.get("id") or "")
+            if (gid and gid not in self._known_ids and g.get("tradingsymbol") == want["tradingsymbol"]
+                    and str(g.get("transactiontype") or "").upper() == want["transactiontype"]
+                    and "CANCEL" not in str(g.get("status") or "").upper()
+                    and all(abs(self._f(g.get(k)) - float(want.get(k) or 0)) < 0.001 for k in ("qty", "triggerprice", "stoplosstriggerprice"))):
+                return gid
+        return None
+
+    def _unanswered(self, e, op: str, symbol: str, want: dict) -> str:
+        """Angel One said neither yes nor no. → the number of the order or GTT when it is there; else e, which then says so."""
+        from app.execution import no_answer as NA
+        since = NA._clock() - 120.0             # (its two calls can take 40 s together; the rest is for clocks that differ)
+        write_audit_log(f"[NO_ANSWER][ANGEL-{op}] {symbol}: {e} — looking for it at Angel One, not sent again")
+        mine: list = []
+        rec = NA.Unanswered(self, op, symbol, lambda: self._order_like(want, mine, since), at="Angel One", there_as=want["tradingsymbol"])
+        if op.startswith("GTT"):
+            for gap in NA.FIRST_GAPS:
+                NA._sleep(gap)
+                try:
+                    got = self._rule_like(want)
+                except Exception as le:
+                    write_audit_log(f"[NO_ANSWER][ANGEL-{op}] {symbol}: the list of GTTs cannot be read: {le!r}")
+                    continue
+                if got:
+                    return got
+        else:
+            got = rec.wait(max(sum(NA.FIRST_GAPS), NA.OPENS.get(op, 0)))
+            if got:
+                return got
+        NA.give_up(rec, e)
+        raise e
+
+    def _send(self, payload: dict, op: str, symbol: str) -> str:
+        """One new order. → its number."""
+        mark = (payload["tradingsymbol"], payload["transactiontype"])
+        self._sending.append(mark)
+        try:
+            body = self._post(EP_PLACE, payload, op)
+            oid = str((body.get("data") or {}).get("orderid") or "")
+            if not oid:
+                raise AngelNoAnswer(f"[{op}] placeOrder returned no orderid")
+            self._known_ids.add(oid)            # (before it leaves _sending: _order_like)
+        except AngelNoAnswer as e:
+            no = e
+        else:
+            return oid
+        finally:
+            self._sending.remove(mark)
+        return self._unanswered(no, op, symbol, payload)
+    # ── NO_ANSWER_20261228 END ──
 
     # --------------------------------------------------
     # SYMBOLS / LTP
@@ -305,10 +430,14 @@ class AngelOneExecutor(BaseOrderExecutor):
     # --------------------------------------------------
 
     def _create_rule(self, payload: dict, op: str) -> str:
-        body = self._post(EP_GTT_CREATE, payload, op)
+        try:
+            body = self._post(EP_GTT_CREATE, payload, op)
+        except AngelNoAnswer as e:                         # ── NO_ANSWER_20261228 ──
+            body = {"data": {"id": self._unanswered(e, op, payload["tradingsymbol"], payload)}}
         rule_id = str((body.get("data") or {}).get("id"))
         if not rule_id or rule_id == "None":
             raise RuntimeError(f"[{op}] createRule returned no id: {body}")
+        self._known_ids.add(rule_id)                       # ── NO_ANSWER_20261228 ──
         write_audit_log(f"[ANGEL_EXEC] {op} rule_id={rule_id} "
                         f"sym={payload['tradingsymbol']} qty={payload['qty']}")
         return rule_id
@@ -467,14 +596,13 @@ class AngelOneExecutor(BaseOrderExecutor):
         if qty <= 0 or qty > MAX_QTY_PER_ORDER:
             raise RuntimeError(f"INVALID_QTY qty={qty} SYMBOL={symbol}")
         sym, tok = self._resolve_symbol_token(symbol)
-        body = self._post(EP_PLACE, {
+        order_id = self._send({                            # ── NO_ANSWER_20261228 ──
             "variety": "NORMAL", "tradingsymbol": sym, "symboltoken": tok,
             "transactiontype": txn, "exchange": "NFO",
             "ordertype": "LIMIT", "producttype": "CARRYFORWARD",
             "duration": "DAY", "price": limit_px,
             "squareoff": "0", "stoploss": "0", "quantity": str(qty),
-        }, op)
-        order_id = str((body.get("data") or {}).get("orderid") or "")
+        }, op, symbol)
         if not order_id:
             raise RuntimeError(f"[{op}] placeOrder returned no orderid")
         write_audit_log(f"[ANGEL-{op}] ORDER_ID={order_id} SYMBOL={sym} "
@@ -496,15 +624,14 @@ class AngelOneExecutor(BaseOrderExecutor):
         if qty <= 0 or qty > MAX_QTY_PER_ORDER:
             raise RuntimeError(f"INVALID_QTY qty={qty} SYMBOL={symbol}")
         sym, tok = self._resolve_symbol_token(symbol)
-        body = self._post(EP_PLACE, {
+        oid = self._send({                                 # ── NO_ANSWER_20261228 ──
             "variety": "NORMAL", "tradingsymbol": sym, "symboltoken": tok,
             "transactiontype": "BUY", "exchange": "NFO",
             "ordertype": "LIMIT",
             "producttype": ("INTRADAY" if product == "MIS" else "CARRYFORWARD"),
             "duration": "DAY", "price": _tick(price),
             "squareoff": "0", "stoploss": "0", "quantity": str(qty),
-        }, "LIMIT_BUY")
-        oid = str((body.get("data") or {}).get("orderid") or "")
+        }, "LIMIT_BUY", symbol)
         if not oid:
             raise RuntimeError("[LIMIT_BUY] placeOrder returned no orderid")
         write_audit_log(f"[ANGEL-LIMIT-BUY] {sym} x{qty} @{price} "

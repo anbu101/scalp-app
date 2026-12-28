@@ -55,6 +55,7 @@ from app.execution.exit_order_driver import drive_exit_order   # ── TSG_EXIT
 from app.execution.wing_entry import place_wing   # ── WING_FAST_FILL_20261111 ──
 from app.execution import broker_truth as _BT     # ── BROKER_TRUTH_20261114 ──
 from app.execution import instance_guard as _IG   # ── EXIT_INTENT_20261115 ──
+from app.execution import no_answer as _NA        # ── NO_ANSWER_20261228 ──
 from app.execution import margin_check as _MC     # ── MARGIN_CHECK_20261224 ── (TD-341)
 from app.event_bus.inapp_events import record_alert
 from app.services.still_working import beat   # ── STILL_WORKING_20261224 ──
@@ -174,6 +175,8 @@ class TsgManager:
         # CONFIRMED: leg_id → reason; leg_id → working order id; leg_id →
         # [(qty, px)] fills. Persisted in the session file.
         self._pending_exits: Dict[str, str] = {}
+        self._unsure_shorts: set = set()       # ── NO_ANSWER_20261228 ── shorts whose order the broker did not answer
+        self._kept_since: Dict[str, Optional[float]] = {}      # their hedges: held since; None = the user has been told
         self._exit_working: Dict[str, str] = {}
         self._exit_fills: Dict[str, list] = {}
         self._exit_alerted_at: Dict[str, float] = {}
@@ -621,6 +624,10 @@ class TsgManager:
                 # away from a naked partial short.
                 if res["filled_qty"] > 0:
                     self._flatten_entry_residual(leg, res["filled_qty"])
+                # ── NO_ANSWER_20261228 ── (DEF-369) nobody knows whether this short was sold: its hedge waits (_hedge_held)
+                held = self._core.hedge_of(lid) if leg.is_short and res.get("unknown") else None
+                if held:
+                    self._unsure_shorts.add(lid)
                 unwound = list(self._core.leg_entry_dead(lid))
                 for open_id in unwound:              # ── TSG_EXIT_CONFIRM_20261026 ──
                     self._pending_exits.setdefault(open_id, "UNWIND")
@@ -633,13 +640,16 @@ class TsgManager:
                 _why = res.get("reason") or "no broker reason"
                 _part = (f" · partial {res['filled_qty']}/{leg.qty} flattened"
                          if res["filled_qty"] > 0 else "")
-                _unw = ", ".join(unwound) if unwound else "nothing open"
-                self._alert("TSG_ENTRY_UNWIND",
+                _unw = ", ".join(i for i in unwound if i != held) or "nothing open"
+                if held:                       # ── NO_ANSWER_20261228 ──
+                    _unw += (f" · {held} {self._core.legs[held].symbol} kept: nobody can say yet whether {leg.symbol} was sold. The app sells it "
+                             f"once {leg.symbol} is not open at the broker")
+                self._alert("TSG_HEDGE_KEPT" if held else "TSG_ENTRY_UNWIND",
                             f"{_sid(self)} LIVE entry failed at {lid} "
                             f"({leg.action} {leg.symbol} x{leg.qty}) — {_why}"
                             f"{_part} · unwound: {_unw}",
                             severity="error", mode="live")
-                self._start_post_abort_reconcile()  # ── TSG_ENTRY_TEARDOWN_20260825 (E5)
+                self._start_post_abort_reconcile(*([held] if held else []))  # ── TSG_ENTRY_TEARDOWN_20260825 (E5)
                 return False
             self._core.leg_filled(lid, res["avg"])
             self._book_live_row(leg)          # ── TSG_LIVE_BOOK ──
@@ -701,6 +711,7 @@ class TsgManager:
                     write_audit_log(
                         f"[{_tg(self)}][ENTRY][{leg.leg_id}][TEARDOWN_FAIL] {e2!r}")
             fail["reason"] = _reason_text("PLACE_FAIL", repr(e))   # ── FLEET_EOD_ALERT_FIX_20260908 ──
+            fail["unknown"] = _NA.unknown(e)                       # ── NO_ANSWER_20261228 ── (DEF-369) it may be there all the same
             return fail
 
     def _confirm_entry_with_repeg(self, leg: TsgLeg, oid,
@@ -879,13 +890,14 @@ class TsgManager:
         """D5: flatten the partially-filled residual of an aborted entry.
         NFO fills arrive in lot multiples, so filled_qty always satisfies
         the executor's lot-size validation."""
+        t = None                               # ── NO_ANSWER_20261228 ──
         try:
             write_audit_log(
                 f"[{_tg(self)}][ENTRY_PARTIAL] leg={leg.leg_id} {leg.symbol} "
                 f"residual={filled_qty} — flattening before unwind")
             # ── TSG_CRASH_20261224 ── (DEF-245) noted like every other exit, so a restart
             # finds this order instead of sending a second one
-            with _IG.order_tag(_BT.exit_intent_note(
+            with _NA.last_try() as t, _IG.order_tag(_BT.exit_intent_note(       # ── NO_ANSWER_20261228 ── last_try: nobody tries it again
                     _sid(self), leg.leg_id, leg.symbol, "BUY" if leg.is_short else "SELL",
                     filled_qty, "UNWIND", now=self._clock(), run=self._run_id)):
                 if leg.is_short:
@@ -916,6 +928,9 @@ class TsgManager:
                     f"[{_tg(self)}][ENTRY_PARTIAL] {leg.leg_id} residual flat "
                     f"@ {avg}")
         except Exception as e:
+            if t is not None and t.gone:       # ── NO_ANSWER_20261228 ── closed by hand while the app waited for the answer
+                write_audit_log(f"[{_tg(self)}][ENTRY_PARTIAL] {leg.leg_id} residual is gone at the broker")
+                return
             self._alert(
                 "TSG_PARTIAL_STUCK",
                 f"{_sid(self)}: flatten of partial entry residual FAILED for "
@@ -925,7 +940,7 @@ class TsgManager:
     # ── TSG_ENTRY_REPEG END ────────────────────────────────────────────
 
     # ── TSG_ENTRY_TEARDOWN_20260825 (E5) ── post-abort reconciliation.
-    def _start_post_abort_reconcile(self) -> None:
+    def _start_post_abort_reconcile(self, held: Optional[str] = None) -> None:
         """After an entry abort/unwind, watch broker positions for today's
         TSG symbols in a READ-ONLY daemon thread (6 checks x 5s). The
         2026-08-25 orphan filled 10 SECONDS after the day closed — an
@@ -933,7 +948,8 @@ class TsgManager:
         a background thread never places orders. Uses the STRICT positions
         read (None = could-not-read, never mistaken for flat)."""
         try:
-            syms = {l.symbol for l in self._core.legs.values() if l.symbol}
+            syms = {l.symbol for l in self._core.legs.values() if l.symbol
+                    and l.leg_id != held}      # ── NO_ANSWER_20261228 ── the hedge that is kept on purpose is no leak
         except Exception:
             syms = set()
         if not syms or self.executor is None:
@@ -1638,10 +1654,29 @@ class TsgManager:
     def _hedge_held(self, leg: TsgLeg) -> bool:
         if leg.is_short:
             return False
+        for sid in list(self._unsure_shorts):  # ── NO_ANSWER_20261228 ── (DEF-369) its order had no answer: it may be there, or still come
+            s = self._core.legs.get(sid)
+            if s is not None and self._core.hedge_of(sid) != leg.leg_id:      # (any other long leg goes out as it should)
+                continue
+            if s is not None and s.state != L_OPEN and _NA.short_there(self.executor, _sid(self), s.symbol):
+                self._say_kept(leg, s)
+                return True
+            self._unsure_shorts.discard(sid)
         for sid, s in self._core.legs.items():
             if s.is_short and s.state == L_OPEN and self._core.hedge_of(sid) == leg.leg_id:
                 return True
         return False
+
+    def _say_kept(self, leg: TsgLeg, short: TsgLeg) -> None:
+        """── NO_ANSWER_20261228 ── a hedge that is due to be sold and has been held for five minutes: once, what the user has to do."""
+        t0 = self._kept_since.setdefault(leg.leg_id, self._clock())
+        if leg.leg_id not in self._pending_exits or t0 is None or self._clock() - t0 < 300:
+            return
+        self._kept_since[leg.leg_id] = None
+        self._alert("TSG_HEDGE_KEPT",
+                    f"{_sid(self)}: {leg.symbol} (LONG x{leg.qty}) is KEPT on purpose: nobody can say yet whether the short {short.symbol} is open, "
+                    f"and this leg covers it. Look in Kite under Orders and under Positions: buy back {short.symbol} first if it is there, then sell "
+                    f"{leg.symbol}. The app sells it by itself as soon as it can see that the short is not open.", severity="error", mode="live")
 
     def _recover_exit_intents(self) -> None:
         """── EXIT_INTENT_20261115 ── an exit noted (and maybe sent) before a
@@ -1903,6 +1938,7 @@ class TsgManager:
                        "exit_working": self._exit_working,
                        "exit_fills": self._exit_fills,
                        "exit_settled": sorted(x for x in self._exit_settled if x),   # ── EXIT_INTENT_20261115 ──
+                       **({"unsure_shorts": sorted(self._unsure_shorts)} if self._unsure_shorts else {}),   # ── NO_ANSWER_20261228 ── only then
                        # slim chain meta — _parity_spot() needs strike/type
                        # pairs AFTER a restart (LD6 gap caught by the
                        # restart-path integration smoke 2026-08-02)
@@ -1956,6 +1992,7 @@ class TsgManager:
             self._exit_fills = {k: [tuple(x) for x in v] for k, v in
                                 (payload.get("exit_fills") or {}).items()}
             self._exit_settled = set(payload.get("exit_settled") or [])   # ── EXIT_INTENT_20261115 ──
+            self._unsure_shorts = set(payload.get("unsure_shorts") or [])  # ── NO_ANSWER_20261228 ──
             _w = payload.get("entry_wip")          # ── TSG_CRASH_20261224 ── absent in every older file
             self._entry_wip = _w if isinstance(_w, dict) else None
             try:                                   # ── EXIT_INTENT_20261115 ──

@@ -246,6 +246,16 @@ BY_HAND = [
     ("NO_EXECUTOR", "SENSEX26D3185000CE cannot be sold: the app has no order connection. Sell it in Kite.", "sell_yourself"),
     ("NO_EXECUTOR", "SENSEX26D3185000CE: Live is on, but the app has no order connection — nothing bought", "cannot"),
     ("EOD_BACKSTOP", "SENSEX26D3185000CE: the 15:23 check could NOT sell it yet, the engine tries again; look at Positions in Kite — the engine's own sale did not run; investigate", "stuck"),
+    # ── NO_ANSWER_20261228 ── an entry order that nobody can say anything about: not told as "no position is open"
+    ("IC_UNWOUND", "IC_V2 LIVE entry failed at L2 (NOT CONFIRMED: NetworkException: Order request timed out) · 1 filled leg(s) closed, ₹-13", "unsure"),
+    ("CRITICAL", f"IC_V2 LIVE entry failed — L2 SELL {SYM} was NOT CONFIRMED by Zerodha: \"NetworkException: Order request timed out\".\nThe 1 leg(s) already filled were closed at "
+                 f"once:\n  L3 BUY {SYM} 4.10 → 4.00\n  Unwind result ₹-13 before charges.\nNobody can say yet whether that one order arrived: look at Orders and Positions in "
+                 "Kite.\nNo further live entry today.", "unsure"),
+    ("IC_HEDGE_KEPT", f"IC_V2: {SYM} (L3, LONG x65) is KEPT on purpose: nobody can say yet whether the short NIFTY26N1725000CE is open, and this leg covers it. Look in Kite under Orders "
+                 f"and under Positions: buy back NIFTY26N1725000CE first if it is there, then sell {SYM}. The app does neither.", "hedge_kept"),
+    ("TSG_HEDGE_KEPT", f"TSG_V1 LIVE entry failed at L2 (SELL {SYM} x65) — PLACE_FAIL: Order request timed out · unwound: L1, L3 · L4 NIFTY26N1722500PE kept: nobody can say yet whether "
+                       f"{SYM} was sold. The app sells it once {SYM} is not open at the broker", "hedge_waits"),
+    ("CRITICAL", f"VET_V1: nobody can say whether the main entry order on {SYM} reached Zerodha — the position may EXIST. Check Kite NOW. Entries FROZEN.", "unsure"),
 ]
 
 
@@ -288,7 +298,67 @@ def closing_texts():
 
 CLOSING = closing_texts()
 found += [("live_exit.py", "closing_texts", "RECONCILE_NEEDED" if how == "bell" else "CRITICAL", t) for (_, how, _), t in CLOSING.items()]
-STATIC = {("broker_session_watch.py", "_emit"), ("engine_lease.py", "_maybe_page"), ("instance_guard.py", "_maybe_page"), ("trust_job.py", "_notify"),
+
+
+# ── NO_ANSWER_20261228 ── an order without an answer: the real class says each of its texts here
+def no_answer_texts():
+    """[(kind it must be told as, text)]"""
+    from app.execution import no_answer as NA
+    out, now = [], []
+    clock, sleep, NA._clock, NA._sleep = NA._clock, NA._sleep, lambda: 1000.0, lambda s: None
+    left_, hand = NA._left, NA._closed_by_hand
+    try:
+        def one_of(op, at="Zerodha", qty=65, line=None, **kw):
+            x = NA.Unanswered(types.SimpleNamespace(cancel_order=lambda i: None), op, SYM, lambda: (line, True), "T1", at)
+            x.sid, x.qty = "TMA_V2", 0 if x.waiting else qty
+            x._page, page = (lambda kind, text, severity: now.append(f"Timberwolf: {text}")), None
+            for k, v in kw.items():
+                setattr(x, k, v)
+            return x
+
+        def said(kind, x, do):
+            do(x)
+            out.extend((kind, t) for t in now)
+            now.clear()
+
+        def still_open(x):
+            try:
+                NA._still_open(x, types.SimpleNamespace(qty=65, text=lambda: ""))
+            except NA.NotKnownYet:
+                pass
+
+        line = lambda st, done=0: {"order_id": "1", "status": st, "quantity": 65, "filled_quantity": done}
+        for at in ("Zerodha", "Angel One"):
+            for op, kind in (("BUY", "no_answer"), ("SELL_ENTRY", "no_answer"), ("SELL", "no_answer_exit"), ("BUY_EXIT", "no_answer_exit"),
+                             ("LIMIT_BUY", "no_answer"), ("GTT_OCO", "no_answer_gtt")):
+                said(kind, one_of(op, at), lambda x: x.say_unknown())
+            said("no_answer", one_of("SELL_ENTRY", at, never=True), lambda x: x.say_unknown())
+            for st, done in (("COMPLETE", 65), ("OPEN", 0), ("CANCELLED", 25)):
+                said("answer_there", one_of("SELL", at, line=line(st, done)), lambda x: (x.look(), x.say_there()))
+            for op, st, done, kind in (("BUY", "COMPLETE", 65, "late_there"), ("SELL_ENTRY", "OPEN", 25, "late_there"), ("BUY", "OPEN", 0, "late_there"),
+                                       ("SELL", "COMPLETE", 65, "extra_pos"), ("SELL", "OPEN", 0, "extra_pos")):
+                said(kind, one_of(op, at, line=line(st, done)), lambda x: (x.look(), x.take_back()))
+            said("answer_refused", one_of("SELL", at, line=line("REJECTED"), said={"not known"}), lambda x: (setattr(x, "find", lambda: (setattr(x, "over", bool(now)) or line("REJECTED"), True)), x._watch()))
+            said("answer_open", one_of("SELL", at, line=line("REJECTED"), said={"not known"}, last=True), lambda x: x._watch())
+            said("late_taken", one_of("BUY", at, line=line("REJECTED"), said={"not known"}), lambda x: (x.look(), x.take_back()))
+            for op in ("BUY", "SELL"):
+                gone = iter([line("OPEN"), line("CANCELLED")])
+                said("late_taken", one_of(op, at, find=lambda: (next(gone, line("CANCELLED")), True)), lambda x: (x.look(), x.take_back()))
+            said("answer_again", one_of("SELL", at, never=True), lambda x: NA._before_exit(x, types.SimpleNamespace(text=lambda: "")))
+            said("answer_open", one_of("SELL", at, never=True, t=0.0, said={"not known"}), lambda x: x._watch())
+            for left, kind in ((0, "answer_gone"), (-65, "answer_gone"), (25, "answer_open"), (None, "answer_open")):
+                NA._left, NA._closed_by_hand = (lambda rec, left=left: left), (lambda rec: 65)
+                said(kind, one_of("SELL", at, never=True), lambda x: still_open(x))
+            said("answer_never", one_of("BUY", at, never=True, t=0.0, said={"not known"}), lambda x: x._watch())
+            said("no_answer", one_of("BUY", at, t=600.0, said={"not known"}), lambda x: (setattr(x, "find", lambda: (setattr(x, "over", True), False)), x._watch()))
+    finally:
+        NA._clock, NA._sleep, NA._left, NA._closed_by_hand = clock, sleep, left_, hand
+    return out
+
+
+NO_ANSWER = no_answer_texts()
+found += [("no_answer.py", "_page", "CRITICAL", t) for _, t in NO_ANSWER]
+STATIC = {("no_answer.py", "send"), ("broker_session_watch.py", "_emit"), ("engine_lease.py", "_maybe_page"), ("instance_guard.py", "_maybe_page"), ("trust_job.py", "_notify"),
           ("ic_group_manager.py", "_page"), ("ic_group_manager.py", "_send_unwind_report"), ("tma2_trade_manager.py", "_page"),
           ("gtt_monitor.py", "_page"), ("live_exit.py", "_page"), ("live_exit.py", "_tell"), ("live_exit.py", "_unconfirmed")}      # read at _say, and by closing_texts()
 
@@ -299,6 +369,9 @@ fallen = sorted({(f, n, c, t[:120]) for f, n, c, t in found if AW.kind_of(c, t) 
 check("TC-UIAL-0061 every alert text in the source has words of its own: a new one is added to alert_words.py", len(found) > 1000 and not fallen, fallen or len(found))
 check("TC-UIAL-0062 this test sees every place that raises an alert: a new helper is added to RAISE, a text made elsewhere to BY_HAND",
       unread <= STATIC and {w[1] for w in wrappers} <= RAISE | {"notify_critical"}, (sorted(unread - STATIC), sorted(w for w in wrappers if w[1] not in RAISE)))
+wrong = [(k, AW.kind_of("CRITICAL", t), t) for k, t in NO_ANSWER if AW.kind_of("CRITICAL", t) != k]
+check("TC-UIAL-0156 an order to which the broker gave no answer: each text of it gets its own words, at Zerodha and at Angel One",
+      len(NO_ANSWER) == 58 and sum("still not known" in t for _, t in NO_ANSWER) == 2 and not wrong, wrong or len(NO_ANSWER))
 wrong = [(c, t[:70], AW.kind_of(c, t), k) for c, t, k in BY_HAND if AW.kind_of(c, t) != k]
 check("TC-UIAL-0063 the login, two computers, broker check, half an entry and still-working texts each get their own words", not wrong, wrong)
 texts = {(c, t) for _, _, c, t in found if " " in t} | {(c, t) for c, t, _ in BY_HAND}

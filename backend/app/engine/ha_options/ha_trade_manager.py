@@ -97,6 +97,7 @@ from app.engine.ha_options.ha_signal_engine import HASignalEngine
 from app.event_bus.inapp_events import record_alert
 from app.utils.market_hours import FNO_CLOSE, FNO_EXPIRY_CLOSE, MARKET_OPEN, is_trading_day   # ── HA_RESTART_20261225 ──
 from app.execution import broker_truth as _BT                      # ── HA_EXIT_FILL_20261217 ──
+from app.execution import no_answer as _NA                         # ── NO_ANSWER_20261228 ──
 from app.execution.exit_order_driver import (                      # ── HA_EXIT_FILL_20261217 ──
     drive_exit_order,
     DriveResult,
@@ -732,6 +733,8 @@ class HATradeManager:
             order_id = res[0] if isinstance(res, (tuple, list)) else res
         except Exception as e:
             write_audit_log(f"[HA][LIVE][BUY_FAIL] {symbol} ERR={repr(e)}")
+            if _NA.unknown(e):          # ── NO_ANSWER_20261228 ── (DEF-369) nobody knows whether it was placed: its alert has said so
+                return False
             record_alert(
                 code="DEAD_ENTRY",
                 message=f"{symbol} ({side}): buy order placement failed ({e}). No position opened.",
@@ -1995,6 +1998,10 @@ class HATradeManager:
             # in _exit_sell_failed (the same log, halt, alert and page as before).
             # Don't clear state — bounded retry on next tick/candle after cooldown.
             trade.exit_checked = False  # ── HA_RESTART_20261225 ── its answer may be what was lost
+            if isinstance(e, _NA.NotKnownYet):     # ── NO_ANSWER_20261228 ── (DEF-369) nothing was sent: that is no failed try
+                self._exit_fail_at[side] = time.time()
+                write_audit_log(f"[HA][LIVE][EXIT_WAITS] {symbol} reason={reason}: {e}")
+                return
             self._exit_sell_failed(side, symbol, reason, e)
             return
 

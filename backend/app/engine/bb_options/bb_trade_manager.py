@@ -71,6 +71,7 @@ from app.db.paper_trades_repo import (
 )
 from app.event_bus.inapp_events import record_alert
 from app.execution import broker_truth, order_notes   # ── BB_WATCHER_20261225 ── (DEF-296)
+from app.execution import no_answer                   # ── NO_ANSWER_20261228 ── (DEF-369)
 from app.api.telegram_api import (
     notify_trade_entry,
     notify_manual_exit,
@@ -143,6 +144,7 @@ class BBTradeManager:
 
         # ── BB_WATCHER_20261225 ── (DEF-296)
         self._close_lock = threading.RLock()
+        self._asking_again, self._told_gtts = False, set()               # ── NO_ANSWER_20261228 ── (both only under the lock)
         self.watcher     = None                 # the GTTMonitor, LIVE only: it sets this itself
  
         # Tracks the last effective mode so _live_trade_mode() can fire an
@@ -767,6 +769,22 @@ class BBTradeManager:
         for g in gtt_ids if self.watcher is not None else ():
             self.watcher._gtt_kill.add(g, symbol, "exit")
 
+    # ── NO_ANSWER_20261228 ── (DEF-369) the broker did not say whether it took the sale. The next signal or the evening may be
+    # hours away and the stop order is cancelled by now, so the same exit is asked for again every half minute until it is known.
+    # Not in this thread: it can be the one that brings the prices.
+    def _exit_later(self, side: str, reason: str, trades: set) -> None:
+        def run():
+            with self._close_lock:
+                st = self.ce_state if side == "CE" else self.pe_state
+                now = {t.trade_id for t in (st.active_trade, st.active_trade_leg2) if t} if st and st.in_trade else set()
+                if now and now <= trades:              # (never a trade that was opened since)
+                    self._asking_again = True
+                    try:
+                        self._exit(side, effective_mode="LIVE", exit_reason=reason)
+                    finally:
+                        self._asking_again = False
+        no_answer._start_after(no_answer.EXIT_AGAIN_S, run, f"bb-exit-again-{side}")
+
     # ==================================================
     # EXIT
     # Handles:
@@ -937,7 +955,8 @@ class BBTradeManager:
                         f"[BB][LIVE][GTT_ORPHAN] leg{leg.leg_number} gtt_id={leg.gtt_id} "
                         f"STILL ARMED - continuing with market sell, alerting"
                     )
-        if orphaned_gtts:
+        told, self._told_gtts = self._told_gtts, set(orphaned_gtts)      # ── NO_ANSWER_20261228 ── not every half minute: _exit_later
+        if orphaned_gtts and not (self._asking_again and self._told_gtts <= told):
             try:
                 from app.api.telegram_api import notify_critical
                 notify_critical({
@@ -1104,6 +1123,8 @@ class BBTradeManager:
             )
         except Exception as e:
             write_audit_log(f"[BB][LIVE][EXIT_FAILED] side={side} ERR={repr(e)}")
+            if no_answer.no_answer(e):                       # ── NO_ANSWER_20261228 ── (DEF-369)
+                self._exit_later(side, exit_reason, {t.trade_id for t in legs_to_close})
             return
 
         # Step 4: Clear in-memory state IMMEDIATELY

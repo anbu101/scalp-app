@@ -56,6 +56,8 @@
 #   TC-HA-0027  HA's TP GTT triggered but its own sell is still open while another
 #               strategy's entry is in flight → not booked (HA's lot is still at the
 #               broker); booked GTT_TP once the GTT's order is COMPLETE, at its price
+#   TC-HA-0029  Kite gave no answer to HA's exit (TD-396): the tries at which nothing may be
+#               sent yet do not use up HA's five; then one new exit goes out
 # Run:  cd backend && PYTHONPATH=$PWD python3 app/engine/ha_options/test_ha_exit_fill.py
 import atexit
 import json
@@ -689,11 +691,49 @@ def t_gtt_order_open_shared():
           and "CE" not in r.m._live, (db, audit("GTT_RECON")))
 
 
+# ── TC-HA-0029 ── NO_ANSWER_20261228 (TD-396, DEF-369)
+def t_no_answer():
+    from app.execution import no_answer as NA
+
+    class NetworkException(Exception):
+        code = 503
+    NA._clock, NA._sleep, NA._start_bg, NA._start_page = HTM.time.time, HTM.time.sleep, (lambda fn, name: None), (lambda fn: fn())
+    r = Rig()
+    t = seed(r)
+    real, asked, down = r.k.place_order, [], [True]
+
+    def place_order(**kw):
+        asked.append(HTM.time.t)
+        if len(asked) == 1:
+            raise NetworkException("Gateway timed out")
+        return real(**kw)
+
+    def orders():
+        if down[0]:
+            raise RuntimeError("Read timed out")
+        return Kite.orders(r.k)
+    r.k.place_order, r.k.orders = place_order, orders
+    r.exit()
+    first = dict(r.m._exit_fail_count)
+    for _ in range(8):                               # more tries than HA has
+        r.cool()
+        later(20)
+        r.exit()
+    check("TC-HA-0029 Kite gave no answer to HA's exit and its list of orders cannot be read: at each next try nothing is sent, and "
+          "none of these counts as one of HA's five, so it does not halt", len(asked) == 1 and first == {"CE": 1} and r.m._exit_fail_count == first
+          and "CE" in r.m._live and "CE" not in r.m._exit_halted, (len(asked), first, r.m._exit_fail_count, r.m._exit_halted))
+    down[0] = False
+    r.cool()
+    r.exit()
+    check("TC-HA-0029b …the list can be read again and the first exit is not in it: a new one goes out, once, and is booked",
+          len(asked) == 2 and r.k.net[SYM] == 0 and row(t.trade_id).get("exit_time") is not None, (len(asked), r.k.net, row(t.trade_id)))
+
+
 if __name__ == "__main__":
     for fn in (t_rest_unfilled, t_rejected, t_part_filled, t_unresolved, t_gtt_fired_shared,
                t_shared_own_lot, t_gone_by_hand_shared, t_fewer_own_lots, t_broker_short,
                t_others_unknown, t_stale_short_view, t_entry_in_flight,
-               t_entry_fills_while_waiting, t_gtt_order_open_shared):
+               t_entry_fills_while_waiting, t_gtt_order_open_shared, t_no_answer):
         try:
             fn()
         except Exception as e:                       # a crash is a failure, never a pass

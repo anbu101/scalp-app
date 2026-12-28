@@ -131,6 +131,20 @@ _k("short_now", "error", "{N}: buy back in Kite", "After the app's sale the acco
 _k("unsold", "error", "{N}: a position is still open", "{sym} could not be sold before trading ended. The app sells it on the next trading day, right after the market opens. Look at Positions in Kite.")
 _k("unsold_last", "error", "{N}: a position was not sold", "{sym} could not be sold before trading ended. It expires today: the exchange settles it, and the money comes to your account. Take the result from Kite.")
 _k("sold_twice", "error", "{N}: a position was sold twice", "A sale of {sym} that Zerodha had not shown was filled after all. Look at Positions in Kite now: if it shows a minus quantity, buy that many back.")
+# ── NO_ANSWER_20261228 ── (DEF-369) the broker said neither yes nor no to an order
+_k("no_answer", "error", "{N}: an order is not confirmed", "There was no answer to an order{for_sym}. The app does not send it again and goes on looking for it. Look at Orders and Positions at your broker.")
+_k("no_answer_exit", "error", "{N}: a close is not confirmed", "There was no answer to the closing order{for_sym}. The app goes on looking for it, and sends a new one only when it is sure that the first one did not arrive. Look at Orders at your broker before you close anything by hand.")
+_k("no_answer_gtt", "error", "{N}: check a GTT order", "There was no answer to a waiting order (GTT){for_sym}. Look at your broker under GTT whether it is there. If there are two, delete one.")
+_k("answer_there", "warning", "{N}: the closing order has arrived", "The app sends no second one. Look at Positions at your broker that nothing of {sym} is left.")
+_k("answer_again", "warning", "{N}: closing order sent again", "The first one{for_sym} has not arrived, so the app sends a new one now.")
+_k("answer_open", "error", "{N}: a position may still be open", "The closing order{for_sym} did not go through, and the app sends no new one. Look at Positions at your broker now, and close there what is open.")
+_k("answer_refused", "warning", "{N}: closing order was not accepted", "The closing order{for_sym} closed nothing. The app tries again by itself.")
+_k("answer_gone", "warning", "{N}: already closed at your broker", "{sym} is not open there any more. The app sends no new order. Look at Positions at your broker.")
+_k("hedge_kept", "error", "{N}: one position is kept", "{sym} stays open, because nobody can say whether another order of this trade was filled. Look at Orders and Positions in Kite: buy back first what was sold, then sell this one.")
+_k("hedge_waits", "error", "{N}: trade stopped halfway", "One order was not confirmed, so the app keeps one position until it is sure that this order was not filled. Look at Orders and Positions in Kite.")
+_k("answer_never", "info", "{N}: an order has not arrived", "The order{for_sym} was not placed. Nothing has to be done.")
+_k("late_taken", "warning", "{N}: an order arrived late", "It was cancelled before anything was filled. Nothing has to be done.")
+_k("late_there", "error", "{N}: an order arrived late", "The app had given it up and does not follow it. Look at Orders and Positions at your broker now. Cancel what still waits for {sym}, and close what has filled.")
 _k("closed_there", "warning", "{N}: already closed at Zerodha", "{sym} was already closed there. The app sent no second order.")
 _k("part_there", "warning", "{N}: partly closed at Zerodha", "A part of {sym} was already closed there. The app closes only the rest.")
 _k("fired_there", "warning", "{N}: closing at Zerodha", "The waiting order (GTT) for {sym} was triggered first, so the app sent no second order. It takes the result from Zerodha.")
@@ -335,6 +349,7 @@ MIXED = {
     "DEAD_ENTRY": "no_trade", "V3_DEAD_ENTRY": "no_trade", "V5_DEAD_ENTRY": "no_trade", "BUY_DEAD": "no_trade", "BUY_FAIL": "no_trade", "FILL_TIMEOUT": "gave_up", "CHAIN_FAIL": "no_prices",
     "TSG_WING_MISSING": "no_leg", "TSG_WING_FALLBACK": "fewer", "NO_NEW_TRADES": "no_new",
     "IC_UNWOUND": "undone", "TSG_ENTRY_UNWIND": "undone_look", "TSG_ENTRY_RECOVERED": "went_on",
+    "TSG_HEDGE_KEPT": "hedge_waits", "IC_HEDGE_KEPT": "hedge_kept",      # ── NO_ANSWER_20261228 ──
     "TSG_PARTIAL_STUCK": "untracked", "VET_LIVE_ORDER": "unsure", "ROW_FAIL": "paper_unsaved", "RECONCILE_NEEDED": "other",
     "IC_ORPHAN_GTT": "old_stop", "TMA_ORPHAN_GTT": "old_stop", "IC_EXIT_STUCK": "stuck", "SELL_FAIL": "untracked",
     "EOD_SQUAREOFF": "eod", "EOD_BACKSTOP": "eod_late", "EOD_WATCHDOG": "paper_late", "IC_KILL": "kill_left", "TMA_CLOSED_IN_KITE": "closed_there", "KILL_SWITCH": "kill_left",
@@ -392,6 +407,18 @@ TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     (r"overnight GTT", "login_stops"), (r"Kite session LOST", "signed_out"), (r"STILL NOT LOGGED IN", "login_late"), (r"[Nn]ot logged in yet", "login_first"),
     (r"Kite session ready|Kite logged in at", "signed_in"), (r"TRADING IS DISABLED", "paused"),
     (r"ANOTHER SCALP TERMINAL", "two_pcs"),
+    # ── NO_ANSWER_20261228 ── (execution/no_answer.py)
+    (r"had given no answer, has arrived late\. The app has cancelled it", "late_taken"), (r"the first closing order .* had given no answer, has arrived late", "extra_pos"),
+    (r"had given no answer, has arrived late", "late_there"),
+    (r"gave no answer to the closing order", "no_answer_exit"), (r"gave no answer to the stop or target order", "no_answer_gtt"),
+    (r"gave no answer to the (waiting )?order|still not known whether the order", "no_answer"),
+    (r"the closing order .* after all\. ", "answer_there"), (r"the closing order .* has not arrived at .* sends a new one now", "answer_again"),
+    (r"the closing order .* has not arrived at .*: 0 of \d+ are left", "answer_gone"), (r"the closing order .* has not arrived at ", "answer_open"),
+    (r"the closing order .* was not carried out at .* the app tries again", "answer_refused"), (r"the closing order .* was not carried out at ", "answer_open"),
+    (r"and nothing of it was filled\. Nothing has to be done", "late_taken"), (r"sell there only what is still open|close there only what is still open", "untracked"),
+    (r"the order .* has not arrived at .*Nothing has to be done", "answer_never"), (r"KEPT on purpose", "hedge_kept"),
+    (r"LIVE entry failed at .* kept: nobody can say yet", "hedge_waits"),
+    (r"nobody can say whether the main entry order on ", "unsure"),
     (r"arrived at Zerodha LATE.*has been CANCELLED", "late_gone"), (r"arrived at Zerodha LATE", "late_open"),
     (r"^New LIVE trades are allowed again", "account_go"), (r"^No new LIVE trades today\.", "account_stop"),
     (r"^Close everything", "close_all"), (r"^(The )?[Aa]ccount (loss )?limit", "account"),
@@ -408,6 +435,7 @@ TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     # an entry that stopped halfway, a restart in the middle of one
     (r"NOT confirmed closed — check Kite|legs still open", "undone_open"),
     (r"unwind did NOT fill|wing unwind .* NOT confirmed", "untracked"),
+    (r"LIVE entry failed.*NOT CONFIRMED", "unsure"),               # ── NO_ANSWER_20261228 ──
     (r"second condor entry failed", "undone_second"), (r"LIVE entry failed at .*unwound: ", "undone_look"),      # these two before the next line
     (r"LIVE entry failed|SELL entry FAILED after|SELL leg rejected after", "undone"),
     (r"in the middle of today's entry\. All ", "went_on"), (r"in the middle of today's entry and the market is closed", "unsure"),

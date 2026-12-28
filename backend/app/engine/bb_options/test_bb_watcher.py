@@ -18,6 +18,7 @@
 #   TC-CLOSE-0345…0352  an exit that had to hold back a half is repeated until the half is closed or the market is
 #   TC-CLOSE-0353…0357  both halves gone; Kite's orders unreadable; a fired stop order that Kite lists no more
 #   TC-CLOSE-0390…0399  Kite never names the sale of a fired stop order; all sold by hand while a sale waits; one odd positions answer
+#   TC-NOANS-0064…0066, 0074  Kite gives no answer to the sale of an exit (NO_ANSWER_20261228)
 #   TC-CLOSE-0400…0406  the trailing stop: another strategy's sale, or one by hand, is not taken for the old stop's own
 # Run:  python3 scripts/run_suites.py backend/app/engine/bb_options/test_bb_watcher.py
 import atexit
@@ -1163,6 +1164,77 @@ def t_exit_leaves_a_stop_order():
     r.k.no_delete.clear()
     r.look(3)
     check("TC-CLOSE-0399b the same, and the exit's sale is refused: that stop order still protects the open position and stays", r.armed() == [901] and r.gids == [901] and r.rows() == {"PE": None}, r.facts())
+
+
+# ── NO_ANSWER_20261228 ── (DEF-369) Kite does not say whether it took the sale ──────────────
+def t_no_answer():
+    try:
+        from app.execution import no_answer as NA
+    except ImportError:                                                # the code before the fix
+        NA = types.SimpleNamespace(_reset_for_tests=lambda: None)
+    NA._clock, NA._sleep, NA._start_bg, NA._start_page, NA._start_after = CLOCK.time, CLOCK.sleep, (lambda fn, name: None), (lambda fn: fn()), (lambda s, fn, name: CLOCK.after(s, fn))
+
+    class NetworkException(Exception):
+        code = 503
+
+    def silent(k, arrives):
+        """The next sale gets no answer; it is in Kite's list after `arrives` seconds (None: never)."""
+        real = k.place_order
+
+        def do(**kw):
+            k.place_order = real
+            tries.append(CLOCK.t)
+            if arrives is not None:
+                CLOCK.after(arrives, lambda: real(**kw))
+            raise NetworkException("Gateway timed out")
+        k.place_order = do
+    for i, sid in enumerate(SIDS):
+        out = []
+        for arrives in (20, None):
+            NA._reset_for_tests()
+            tries, r = [], Rig(sid)
+            silent(r.k, arrives)
+            r.exit()
+            took = CLOCK.t - tries[0]
+            mid = (r.net, r.pe.in_trade, took < 14)                    # (the exit may run in the thread that brings the prices)
+            for _ in range(20):
+                CLOCK.sleep(5)
+            r.settle()
+            out.append((mid, r.clean(), len(r.sold())))
+        check(f"TC-NOANS-{64 + i:04d} {SIDS[sid]}: Kite gives no answer to the sale of an exit signal, whose stop order is cancelled by then → the app asks again every half minute by itself: it takes the sale that shows up, or "
+              "sends a new one after a minute (before, the position stayed open without a stop until the next signal or the evening)", out == [((2 * LOT, True, True), True, 1)] * 2, (out, r.facts()))
+    NA._reset_for_tests()
+    tries, r = [], Rig()
+    silent(r.k, None)
+    r.exit()
+    r.k.by_hand(2 * LOT, 90.0)
+    r.exit()
+    CLOCK.sleep(70)
+    r.sig.confirm_entry("PE")
+    r.m._enter("PE", "LIVE")
+    r.m._exit_later("PE", "SUPERTREND_EXIT", {"the trade before"})
+    n = len(r.sold())
+    for _ in range(20):
+        CLOCK.sleep(5)
+    r.settle()
+    check("TC-NOANS-0066 … the position was closed by hand meanwhile and a new trade is open: that one is left alone", r.net == 2 * LOT and r.pe.in_trade and len(r.sold()) == n == 0, (n, r.facts()))
+
+    NA._reset_for_tests()
+    tries, r = [], Rig()
+    silent(r.k, None)
+    r.m.executor.cancel_gtt_verified = lambda gid: False              # Kite's list of GTTs cannot be read
+    tg = sys.modules["app.api.telegram_api"]
+    pages, real = [], tg.notify_critical
+    tg.notify_critical = lambda d: pages.append(d["message"])
+    try:
+        r.exit()
+        for _ in range(20):
+            CLOCK.sleep(5)
+        r.settle()
+    finally:
+        tg.notify_critical = real
+    n = len([m for m in pages if "could NOT be cancelled" in m])
+    check("TC-NOANS-0074 … and its stop order cannot be cancelled → the alert to delete it by hand comes once, not every half minute", n == 1 and len(tries) == 1 and len(r.sold()) == 1, (n, tries, r.facts()))
 
 
 def t_no_private_names():

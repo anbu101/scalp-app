@@ -1107,7 +1107,10 @@ def exit_intent_note(sid: str, key: str, symbol: str, txn: str, qty: int,
                      run: str = "") -> Optional[str]:
     """Write the note and return the tag to send the order under."""
     try:
-        from app.execution import instance_guard as _IG
+        from app.execution import instance_guard as _IG, no_answer as _NA
+        old = _intent_load(sid).get(str(key)) or {}
+        if _NA.waits(old.get("tag")):      # ── NO_ANSWER_20261228 ── nobody knows yet whether that one arrived, and nothing is sent before
+            return old["tag"]              # it is known: after a restart it has to be found under this tag
         tag = _IG.new_order_tag()
         if not tag:                 # ── EMPTY_TAG_GUARD_20261220 ── (TD-309) no tag, no note
             return None
@@ -1119,6 +1122,22 @@ def exit_intent_note(sid: str, key: str, symbol: str, txn: str, qty: int,
                            "day": datetime.now(_IST).date().isoformat()}
             _intent_save(sid)
         return tag
+    except Exception:
+        return None
+
+
+def exit_intent_retag(sid: str, old: str) -> Optional[str]:
+    """── NO_ANSWER_20261228 ── the exit noted under the tag `old` never arrived, and a new one goes out in the same call: the note goes on
+    under a new tag. → that tag; None: no note has the old one."""
+    try:
+        from app.execution import instance_guard as _IG
+        with _INTENT_LOCK:
+            rec = next((r for r in _intent_load(sid).values() if old and r.get("tag") == old), None)
+            if rec is None:
+                return None
+            rec.update(tag=_IG.new_order_tag(), ts=float((INTENT_CLOCK or time.time)()))
+            _intent_save(sid)
+            return rec["tag"]
     except Exception:
         return None
 

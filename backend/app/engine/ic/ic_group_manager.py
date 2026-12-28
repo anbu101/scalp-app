@@ -111,6 +111,14 @@ except ImportError:
     _sp.loader.exec_module(_icr)
     _rsi_stretched, _minute_start = _icr.stretched, _icr.minute_start
 from app.engine.ic import ic_carry_store
+# ── NO_ANSWER_20261228 ── an order the broker said neither yes nor no to. It has no app imports either, so the same way in a stubbed package
+try:
+    from app.execution import no_answer as _NA
+except ImportError:
+    import importlib.util as _ilu
+    _sp = _ilu.spec_from_file_location("_no_answer_local", str(Path(__file__).resolve().parents[2] / "execution" / "no_answer.py"))
+    _NA = _ilu.module_from_spec(_sp)
+    _sp.loader.exec_module(_NA)
 
 
 # ── BROKER_TRUTH_20261114 BEGIN ── shared broker-truth rules (strict reads,
@@ -902,7 +910,10 @@ class ICGroupManager:
                         leg.symbol, rt["token"], chunk)
             except Exception as e:
                 write_audit_log(f"[IC][{self.strategy_id}][ENTRY][{leg.leg_id}][PLACE_FAIL] {e}")
-                rt["entry_dead"] = {"status": "NOT PLACED", "msg": str(e)}   # ── IC_ENTRY_FAIL_REPORT_20261105 ──
+                rt["entry_dead"] = {"status": "NOT PLACED", "msg": str(e),   # ── IC_ENTRY_FAIL_REPORT_20261105 ──
+                                    "unknown": _NA.unknown(e)}               # ── NO_ANSWER_20261228 ── (DEF-369)
+                if rt["entry_dead"]["unknown"]:
+                    rt["entry_dead"]["status"], rt["no_answer"] = "NOT CONFIRMED", True
                 return False
             rt["order_ids"].append(oid)
 
@@ -982,20 +993,36 @@ class ICGroupManager:
         part = (self._rt.get(dead_leg_id) or {}).get("entry_partial_fills") or []
         closed, stuck = [], []                          # ── IC_ENTRY_FAIL_REPORT_20261105 ──
         if dead is not None and part:
-            st, _ = self._flatten_live(dead, reason="UNWIND", force=True)
-            if st != "FLAT":
+            with _NA.last_try() as t:          # ── NO_ANSWER_20261228 ── nobody tries an unwind again
+                st, _ = self._flatten_live(dead, reason="UNWIND", force=True)
+            if st != "FLAT" and not t.gone and t.unsure:
+                self._alert_stuck(dead, "UNWIND", "unwind not confirmed — it may still be open, all of it or a part. Look under "
+                                  "Orders and Positions in Kite, and close there only what is still open (shorts before wings)")
+                stuck.append(dead)
+            elif st != "FLAT" and not t.gone:
                 self._alert_stuck(dead, "UNWIND", "partial entry fill could not be "
                                   "flattened — position STILL OPEN at the broker")
                 stuck.append(dead)
         order_ = sorted(to_unwind, key=lambda i: (0 if core.legs[i].is_short else 1, i))
         for lid in order_:
             leg = core.legs[lid]
+            if self._covers_unsure(leg):       # ── NO_ANSWER_20261228 ──
+                stuck.append(leg)
+                core.record_unwind(lid, exit_price=leg.entry_price)
+                continue
             st, px = "FAIL", None
             for _attempt in range(2):
-                st, px = self._flatten_live(leg, reason="UNWIND", force=True)
-                if st == "FLAT":
+                with _NA.last_try() as t:      # ── NO_ANSWER_20261228 ──
+                    st, px = self._flatten_live(leg, reason="UNWIND", force=True)
+                if t.gone:                     # (closed by hand while the app waited for the answer)
+                    st = "FLAT"
+                if st == "FLAT" or t.unsure:   # (unsure: the user has been told that the app sends no more)
                     break
-            if st != "FLAT":
+            if st != "FLAT" and t.unsure:      # ── NO_ANSWER_20261228 ── never "close it" when some of it may be closed
+                self._alert_stuck(leg, "UNWIND", "unwind not confirmed — it may still be open, all of it or a part. Look under "
+                                  "Orders and Positions in Kite, and close there only what is still open (shorts before wings)")
+                stuck.append(leg)
+            elif st != "FLAT":
                 self._alert_stuck(leg, "UNWIND", "unwind not confirmed — position "
                                   "STILL OPEN at the broker, close it manually "
                                   "(shorts before wings)")
@@ -1010,6 +1037,23 @@ class ICGroupManager:
                                "closed": closed, "stuck": stuck, "clean": not stuck}
         write_audit_log(f"[IC][{self.strategy_id}][UNWIND] done: closed={[l.leg_id for l, _, _ in closed]} "
                         f"stuck={[l.leg_id for l in stuck]}")
+
+    def _covers_unsure(self, wing: LegCore) -> bool:
+        """── NO_ANSWER_20261228 ── (DEF-369) an order for the short that this wing covers (its sale, or its buy-back) had no answer
+        from the broker, and the short may be open: the wing is not sold, and the user is told what to do."""
+        for lid, s in self._core.legs.items() if not wing.is_short else ():
+            if (s.is_short and s.opt_type == wing.opt_type and (self._rt.get(lid) or {}).get("no_answer")
+                    and _NA.short_there(self.executor, self.strategy_id, s.symbol)):
+                msg = (f"{self.strategy_id}: {wing.symbol} ({wing.leg_id}, LONG x{wing.qty}) is KEPT on purpose: nobody can say yet whether the "
+                       f"short {s.symbol} is open, and this leg covers it. Look in Kite under Orders and under Positions: buy back {s.symbol} "
+                       f"first if it is there, then sell {wing.symbol}. The app does neither.")
+                record_alert("IC_HEDGE_KEPT", msg, severity="error", strategy_id=self.strategy_id, symbol=wing.symbol, mode="live")
+                try:
+                    notify_critical({"message": msg, "severity": "error"})
+                except Exception:
+                    pass
+                return True
+        return False
 
     # ── IC_ENTRY_FAIL_REPORT_20261105 BEGIN ──
     @staticmethod
@@ -1042,7 +1086,9 @@ class ICGroupManager:
         if rep["stuck"]:
             lines.append("⚠ NOT confirmed closed — check Kite Positions NOW: "
                          + ", ".join(f"{l.leg_id} {self._leg_word(l)}" for l in rep["stuck"]))
-        else:
+        if why.get("unknown"):                 # ── NO_ANSWER_20261228 ──
+            lines.append("Nobody can say yet whether that one order arrived: look at Orders and Positions in Kite.")
+        elif not rep["stuck"]:
             lines.append("No live position is open.")
         if paper:
             lines.append("Paper: today's condor runs in the paper book on its own (PAPER_LIVE).")
@@ -1970,16 +2016,28 @@ class ICGroupManager:
         stuck = []
         dead = core.legs.get(dead_id)
         if dead is not None and (self._rt.get(dead_id) or {}).get("entry_partial_fills"):
-            st, _ = self._flatten_live(dead, reason="UNWIND", force=True)
-            if st != "FLAT":
+            with _NA.last_try() as t:          # ── NO_ANSWER_20261228 ──
+                st, _ = self._flatten_live(dead, reason="UNWIND", force=True)
+            if st != "FLAT" and not t.gone:
                 stuck.append(dead)
         for leg in filled:
+            if self._covers_unsure(leg):       # ── NO_ANSWER_20261228 ──
+                stuck.append(leg)
+                core.record_unwind(leg.leg_id, exit_price=leg.entry_price)
+                continue
             st, px = "FAIL", None
             for _ in range(2):
-                st, px = self._flatten_live(leg, reason="UNWIND", force=True)
-                if st == "FLAT":
+                with _NA.last_try() as t:      # ── NO_ANSWER_20261228 ──
+                    st, px = self._flatten_live(leg, reason="UNWIND", force=True)
+                if t.gone:
+                    st = "FLAT"
+                if st == "FLAT" or t.unsure:   # (unsure: the user has been told that the app sends no more)
                     break
-            if st != "FLAT":
+            if st != "FLAT" and t.unsure:      # ── NO_ANSWER_20261228 ──
+                stuck.append(leg)
+                self._alert_stuck(leg, "UNWIND", "unwind not confirmed — it may still be open, all of it or a part. Look under "
+                                  "Orders and Positions in Kite, and close there only what is still open (shorts before wings)")
+            elif st != "FLAT":
                 stuck.append(leg)
                 self._alert_stuck(leg, "UNWIND", "second-condor unwind not confirmed — position "
                                   "STILL OPEN at the broker, close it manually (shorts before wings)")
@@ -1987,7 +2045,7 @@ class ICGroupManager:
         for i in ids:
             core.mark_dead(i)
         msg = (f"{self.strategy_id}: second condor entry failed at {dead_id} — "
-               f"{len(filled)} filled leg(s) closed" + (" · ⚠ legs still open — check Kite" if stuck else ""))
+               f"{sum(l not in stuck for l in filled)} filled leg(s) closed" + (" · ⚠ legs still open — check Kite" if stuck else ""))
         write_audit_log(f"[IC][{self.strategy_id}][SECOND][UNWIND] {msg}")
         record_alert("IC_UNWOUND", msg, severity="error", strategy_id=self.strategy_id, mode="live")
         try:
@@ -3219,10 +3277,14 @@ class ICGroupManager:
             except Exception as e:
                 write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][ORDER_FAIL] "
                                 f"{leg.symbol} {e} — leg stays OPEN for retry")
+                rt["no_answer"] = _NA.no_answer(e)       # ── NO_ANSWER_20261228 ── (_covers_unsure)
+                if rt["no_answer"] and reason == "UNWIND":
+                    return ("FAIL", None)                # (nothing tries it again: the unwind says what the user has to do)
                 # placement failed → no order exists → no backoff needed
-                return self._exit_fail(leg, reason, f"exit order rejected: {e}",
+                return self._exit_fail(leg, reason, f"exit order {'not confirmed' if rt['no_answer'] else 'rejected'}: {e}",     # ── NO_ANSWER_20261228 ──
                                        backoff=False)
             working.append(str(oid))
+            rt["no_answer"] = False                      # ── NO_ANSWER_20261228 ──
             r = self._drive_exit(str(oid), leg)
             if r.outcome == "UNRESOLVED":
                 return self._exit_fail(leg, reason, f"order {oid} could not be "

@@ -335,6 +335,16 @@ def _no_answer(e, direct: bool = False) -> bool:
     return False if isinstance(e, RelayBrokerRejection) else _maybe_sent(e, direct)
 
 
+def _said_nothing(e, direct: bool = False) -> bool:
+    """── NO_ANSWER_20261228 ── (DEF-369) Kite answered, but neither yes nor no: its order system did not (NetworkException, DataException,
+    a GeneralException without a 4xx code). "Too many requests" is a no: Kite turned the order away before it got there."""
+    if (getattr(e, "kite_exception", None) or type(e).__name__) not in ("NetworkException", "DataException", "GeneralException"):
+        return False
+    if getattr(e, "code", None) == 429 or "too many requests" in str(e).lower():
+        return False
+    return _no_answer(e, direct)
+
+
 def _once_kw(tag, find) -> dict:
     """Only pass tag/find when set, so older 4-argument hooks keep working."""
     kw = {}
@@ -625,7 +635,33 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         e.unclear = _no_answer(e, direct)
         return self._find_after_unclear(find, op_name, symbol, where, e) if e.unclear else None
 
-    def _direct_once(self, direct_fn, find, op_name: str, symbol: str, follow: bool = False):
+    # ── NO_ANSWER_20261228 ── (TD-396, DEF-369) WAS: taken for a refusal. The order could be in the market all the same.
+    def _order_with(self, tag: str):
+        """(the order with this tag or None, could Kite's list be read?)"""
+        from app.execution import broker_truth as _BT
+        book = _BT.read_orders(self)
+        return next((o for o in book or [] if o.get("tag") == tag or tag in (o.get("tags") or [])), None), book is not None
+
+    def _unanswered(self, e, find, op_name: str, symbol: str, where: str, tag: Optional[str], sent_before: bool = False) -> str:
+        """Kite said neither yes nor no to this order. → its id when it is there. Not there: e, which then says so (no_answer.py).
+        It is not sent again. sent_before: another relay had no answer to it either, so it can be there twice."""
+        from app.execution import no_answer as NA
+        rec = NA.Unanswered(self, op_name, symbol, (lambda: self._order_with(tag)) if tag else None, tag)
+        if rec.waiting or not tag:                     # a GTT, a waiting order: one that comes late is taken back, as ever
+            got = self._find_after_unclear(find, op_name, symbol, where, e)
+            if not got:
+                self._watch_late(find, op_name, symbol, None)
+        else:
+            write_audit_log(f"[NO_ANSWER][{op_name}] {symbol} via {where}: {e} — looking for it at the broker, not sent again")
+            got = rec.wait(max(sum(self._AMBIG_GAPS), NA.OPENS.get(op_name, 0)))
+        if got:
+            if sent_before:
+                self._watch_late(find, op_name, symbol, got)
+            return got
+        NA.give_up(rec, e)
+        raise e
+
+    def _direct_once(self, direct_fn, find, op_name: str, symbol: str, follow: bool = False, tag: Optional[str] = None):
         """The direct (no relay) call, with the same lookup after an unclear failure."""
         try:
             return direct_fn()
@@ -635,6 +671,8 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                 if got:
                     return got
                 raise
+            if find is not None and _said_nothing(e, direct=True):      # ── NO_ANSWER_20261228 ──
+                return self._unanswered(e, find, op_name, symbol, "direct", tag)
             if find is None or not _maybe_sent(e, direct=True):
                 raise
             got = self._find_after_unclear(find, op_name, symbol, "direct", e)
@@ -658,7 +696,7 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         follow = _is_followed(tag)                     # ── SNX_LIVE_SAFE_20261228 ── (DEF-343) sent once, its sender follows it
         cfg = _load_relay_config()
         if not cfg or not cfg.get("relays"):
-            return self._direct_once(direct_fn, find, op_name, symbol, follow)
+            return self._direct_once(direct_fn, find, op_name, symbol, follow, tag)
 
         kite = self._kite()
         if not kite:
@@ -702,6 +740,8 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                     got = self._look_once(find, op_name, symbol, host, e)
                     if got:
                         return got
+                elif find is not None and _said_nothing(e):     # ── NO_ANSWER_20261228 ── (DEF-369) no refusal: look for it
+                    return self._unanswered(e, find, op_name, symbol, host, tag, unclear)
                 raise
             except _RELAY_TRANSIENT_ERRORS as e:
                 # ── ORDER_ONCE_20261115 ── the request may have left: look first
@@ -754,7 +794,9 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
             return self._direct_once(direct_fn, find, op_name, symbol, follow)
         try:
             result = direct_fn()
-        except Exception:
+        except Exception as e:
+            if find is not None and _said_nothing(e, direct=True):      # ── NO_ANSWER_20261228 ──
+                return self._unanswered(e, find, op_name, symbol, "direct", tag, unclear)
             if unclear:                                # ── ORDER_ONCE_20261115 ──
                 self._watch_late(find, op_name, symbol, None)
             raise

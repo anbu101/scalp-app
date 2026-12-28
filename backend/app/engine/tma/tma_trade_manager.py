@@ -148,6 +148,7 @@ except ImportError:  # standalone tests
     _sys.path.insert(0, str(_Path(__file__).resolve().parents[3]))
     from app.execution.exit_order_driver import drive_exit_order
 from app.execution import broker_truth as _BT                   # noqa: E402  ── ACCOUNT_GUARD_20261224 ──
+from app.execution import no_answer as _NA                      # noqa: E402  ── NO_ANSWER_20261228 ──
 
 # ── FILL_TRUTH_TMA_20261102 BEGIN ── shared exit-fill rule (app/execution/fill_pick.py,
 # FILL_TRUTH_20261102). Loaded by path when the app package is stubbed.
@@ -628,6 +629,9 @@ class TMATradeManager:
             s_oid, s_limit, _ = self.executor.place_sell_entry(
                 symbol=sell_sym, token=int(smeta.get("token") or 0), qty=sell_qty)
         except Exception as e:
+            if _NA.unknown(e):                 # ── NO_ANSWER_20261228 ── (DEF-369) the short may exist: the hedge covers it
+                self._entry_unresolved("(no number)", sell_sym, "SELL entry", hedge_sym)
+                return False
             write_audit_log(f"[{self._sid}][LIVE][SELL_PLACE_FAIL] {e} — unwinding hedge")
             self._unwind_hedge(hedge_sym, buy_qty, h_fill)
             return False
@@ -699,8 +703,10 @@ class TMATradeManager:
         # cancel, confirm). If it does not fill, the hedge is NOT booked as
         # unwound: the alert says it is still open.
         flat = False
+        t = None                               # ── NO_ANSWER_20261228 ──
         try:
-            oid = self.executor.place_market_sell(hedge_sym, qty)
+            with _NA.last_try() as t:          # ── NO_ANSWER_20261228 ── nobody tries this sale again
+                oid = self.executor.place_market_sell(hedge_sym, qty)
             r = self._drive(str(oid), hedge_sym, "SELL")
             if r.filled and r.avg_price > 0:
                 exit_px, flat = r.avg_price, True
@@ -714,11 +720,17 @@ class TMATradeManager:
         except Exception as e:
             write_audit_log(f"[{self._sid}][UNWIND][ORDER_FAIL] {hedge_sym} {e} "
                             f"— POSITION MAY BE LIVE, intervene manually")
+            if t is not None and t.gone:       # ── NO_ANSWER_20261228 ── sold by hand while the app waited for the answer
+                flat = True
+                exit_px = self._last_fill_px(hedge_sym, "SELL", not_before=t_unwind - 120) or entry_fill
         if not flat:
             msg = (f"{self._sid}: SELL entry FAILED after the hedge filled, and "
                    f"the hedge unwind did NOT fill — {hedge_sym} x{qty} LONG IS "
                    f"STILL OPEN. SELL it manually in Kite (check Orders → Open "
                    f"first).")
+            if t is not None and t.unsure:     # ── NO_ANSWER_20261228 ── never "sell x65" when some of it may be sold
+                msg = (f"{self._sid}: SELL entry FAILED after the hedge filled, and the hedge unwind is NOT confirmed — {hedge_sym} x{qty} LONG "
+                       f"may still be open, all of it or a part. Look under Orders and Positions in Kite, and sell there only what is still open.")
             write_audit_log(f"[{self._sid}][UNWIND][NOT_FILLED] {hedge_sym} x{qty}")
             record_alert("TMA_UNWIND_FAIL", msg, severity="error",
                          strategy_id=self._sid, mode="live", symbol=hedge_sym)

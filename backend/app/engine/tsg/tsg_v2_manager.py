@@ -383,6 +383,8 @@ class TsgV2Manager(TsgManager):
             return True
         if res.get("filled_qty", 0) > 0:
             self._flatten_entry_residual(leg, res["filled_qty"])
+        if leg.is_short and res.get("unknown"):      # ── NO_ANSWER_20261228 ── (DEF-369) it may have been sold: the hedge
+            self._unsure_shorts.add(leg.leg_id)      # waits for it when the basket closes (_hedge_held)
         core.landing_failed(r, leg.leg_id)
         self._entry_wip = None             # ── TSG_CRASH_20261224 ──
         self._alert("TSG_LANDING_FAIL",

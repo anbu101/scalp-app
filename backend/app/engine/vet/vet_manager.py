@@ -117,6 +117,7 @@ except ImportError:                                        # standalone tests
 # ── BROKER_TRUTH_20261114 ── shared broker-truth rules (strict reads, ledger)
 try:
     from app.execution import broker_truth as _BT
+    from app.execution import no_answer as _NA                  # ── NO_ANSWER_20261228 ──
 except ImportError:                                        # standalone tests
     import importlib.util as _ilu3
     import sys as _sys3
@@ -128,6 +129,10 @@ except ImportError:                                        # standalone tests
         _BT = _ilu3.module_from_spec(_sp3)
         _sys3.modules["_broker_truth"] = _BT
         _sp3.loader.exec_module(_BT)
+    _sp4 = _ilu3.spec_from_file_location(                       # ── NO_ANSWER_20261228 ──
+        "_no_answer", _P3(__file__).resolve().parents[2] / "execution" / "no_answer.py")
+    _NA = _sys3.modules["_no_answer"] = _ilu3.module_from_spec(_sp4)
+    _sp4.loader.exec_module(_NA)
 try:                                                       # ── ACCOUNT_GUARD_20261224 ──
     from app.risk import account_guard as _AG
 except ImportError:                                        # standalone tests: no such state
@@ -643,7 +648,7 @@ class VetManager:
             return _oid(self.executor.place_sell_entry(sym, token, self.qty if qty is None else int(qty)))
         except Exception as e:
             write_audit_log(f"[VET][EXEC] SELL {sym} FAILED: {e}")
-            return None
+            return "UNKNOWN" if _NA.unknown(e) else None       # ── NO_ANSWER_20261228 ── (DEF-369)
 
     def _exit_once(self, ikey, sym, txn, q, reason, place, net_based=False):
         """── EXIT_ONCE_ALL_20261115 ── live exits: noted first, found again after a restart."""
@@ -835,6 +840,13 @@ class VetManager:
         else:
             main_oid = self._buy(main["tradingsymbol"], main.get("token"), _eq)
         main_px = float(main["ltp"])
+        if main_oid == "UNKNOWN":              # ── NO_ANSWER_20261228 ── (DEF-369) the short may exist: the wing covers it
+            self._page(f"VET_V1: nobody can say whether the main entry order on {main['tradingsymbol']} reached Zerodha — "
+                       f"the position may EXIST. Check Kite NOW."
+                       + (f" Wing {wing_row['tradingsymbol']} KEPT (it covers a possible short)." if wing_row else "")
+                       + " Entries FROZEN.")
+            self.freeze("main entry order unresolved")
+            return None
         if main_oid is not None and self._live:
             r = self._drive(main_oid, main["tradingsymbol"],
                             "SELL" if self.is_sell else "BUY",
@@ -1296,7 +1308,10 @@ class VetManager:
         return None
 
     def _unwind_long(self, sym: str, qty: int) -> bool:
-        oid = self._close_long(sym, qty)
+        with _NA.last_try() as t:              # ── NO_ANSWER_20261228 ── nobody tries this sale again
+            oid = self._close_long(sym, qty)
+        if t.gone:                             # (sold by hand while the app waited for the answer)
+            return True
         if oid is not None:
             r = self._drive(oid, sym, "SELL")
             if r.filled:
@@ -1304,6 +1319,10 @@ class VetManager:
             n = self._net_qty(sym)
             if n is not None and n <= 0:
                 return True
+        if t.unsure:                           # ── NO_ANSWER_20261228 ── never "sell it" when some of it may be sold
+            self._page(f"VET_V1: wing unwind of {sym} x{qty} NOT confirmed — the LONG may still be open, all of it or a part. Look under Orders "
+                       f"and Positions in Kite, and sell there only what is still open.")
+            return False
         self._page(f"VET_V1: wing unwind of {sym} x{qty} NOT confirmed — the "
                    f"LONG may still be open. SELL it manually in Kite (check "
                    f"Orders → Open first).")

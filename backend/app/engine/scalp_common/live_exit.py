@@ -34,6 +34,7 @@ from typing import Callable, Dict, Optional, Tuple
 from app.event_bus.audit_logger import write_audit_log
 from app.event_bus.inapp_events import record_alert
 from app.execution import broker_truth as BT
+from app.execution import no_answer as NA                    # ── NO_ANSWER_20261228 ──
 from app.execution.exit_order_driver import DEAD_STATUSES, drive_exit_order
 from app.execution.fill_pick import order_ts
 from app.utils import market_hours as MH
@@ -357,6 +358,8 @@ class LiveExit:
             o, _ = BT.find_tagged(ex, tag)                   # it may have reached Kite all the same
             if o is None:
                 st.unsure = (tag, 0.0) if tag else None      # looked for once more before the next sale
+                if isinstance(e, NA.NotKnownYet):            # ── NO_ANSWER_20261228 ── (DEF-369) nothing was sent: that is no failed sale
+                    return "check", "Zerodha gave no answer to the first sale, and it takes up to a minute to make sure that it did not arrive"
                 return "sale", str(e)
             oid = o.get("order_id")
         self._log(f"[SALE] {st.tid} {sym} qty={n} reason={st.reason} order={oid}")

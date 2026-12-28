@@ -52,12 +52,13 @@ def _day(ts: float) -> str:
 class Note:
     """One order. status: None = nobody has seen how it ended, "COMPLETE", or "DEAD" (then filled says how much of it
     was done before). oid: None = the order call has not come back yet."""
-    __slots__ = ("sid", "opens", "side", "symbol", "qty", "ts", "t", "seq", "thread", "oid", "router", "status", "filled", "ended")
+    __slots__ = ("sid", "opens", "side", "symbol", "qty", "ts", "t", "seq", "thread", "oid", "router", "status", "filled", "ended",
+                 "unanswered")              # ── NO_ANSWER_20261228 ── the broker said neither yes nor no to it (no_answer.py)
 
     def __init__(self, sid: str, opens: bool, side: str, symbol: str, qty: int):
         self.sid, self.opens, self.side, self.symbol, self.qty = sid, opens, side, symbol, qty
         self.ts, self.t, self.seq, self.thread = _wall(), _clock(), next(_SEQ), threading.get_ident()
-        self.oid = self.router = self.status = self.ended = None
+        self.oid = self.router = self.status = self.ended = self.unanswered = None
         self.filled = 0
 
     def text(self) -> str:
@@ -104,7 +105,9 @@ def end(call: Optional[dict], out, router, failed: bool) -> None:
         w = _KILL.get(sid)
         if not (w and w["ended"] is None and w["thread"] == call["thread"]):
             _LAST[sid] = _clock()
-        if n is not None:
+        if n is not None and failed and n.unanswered is not None:
+            n.router = router               # ── NO_ANSWER_20261228 ── it may have been placed: it stays open until no_answer.py knows
+        elif n is not None:
             oid = None if failed else out[0] if isinstance(out, (tuple, list)) and out else out
             n.router, n.oid = router, str(oid or "")
             if not oid:

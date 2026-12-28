@@ -1036,11 +1036,17 @@ class ZerodhaTickEngine:
                             f"GTT not yet placed — deferring square-off one cycle"
                         )
                         continue
-                    try:
-                        mgr._force_exit("MAX_LOSS")
-                    except Exception as e:
-                        write_audit_log(
-                            f"[SCALP_V1][MTM_FORCE_EXIT_ERR] slot={slot_name} ERR={e}"
-                        )
+                    # ── NO_ANSWER_20261228 ── in a thread of its own, one at a time for a slot: an exit to which Kite gives no
+                    # answer waits up to 90 seconds, and this thread brings the prices of every strategy
+                    def close(mgr=mgr, slot_name=slot_name):
+                        try:
+                            mgr._force_exit("MAX_LOSS")
+                        except Exception as e:
+                            write_audit_log(
+                                f"[SCALP_V1][MTM_FORCE_EXIT_ERR] slot={slot_name} ERR={e}"
+                            )
+                    name = f"scalp-v1-max-loss-{slot_name}"
+                    if not any(t.name == name for t in threading.enumerate()):
+                        threading.Thread(target=close, daemon=True, name=name).start()
             except Exception as e:
                 write_audit_log(f"[SCALP_V1][MTM_LIVE_CLOSE_ERR] {e}")

@@ -33,6 +33,7 @@ PAIR = ("TMA_V1", "TMA_V2", "VET_V1")
 # every 30 seconds). "list": a fill that the broker's list of positions does not show yet, which reads as "flat".
 WAIT = {"order": 45.0, "calls": 10.0, "stop": 40.0, "list": 20.0}
 ORDER_WAIT_OPEN_S = 10.0            # for "order" when another trade of it is open: that one is not kept waiting
+NO_ANSWER_S = 75.0                  # ── NO_ANSWER_20261228 ── for "order" when the broker gave no answer to one: a minute says whether it arrived
 LEGS_WAIT_S = (90.0, 20.0)          # an entry of several legs: with nothing open yet, and with something open
 RESERVED_OLD_S = 300.0              # no entry takes that long
 LEFT_WAIT_S = 25.0
@@ -451,13 +452,17 @@ def _settle(sid: str, out: dict) -> None:
             since[why] = _clock()
             _audit(f"[KILL][{sid}] waits: {why}")
         limit = ORDER_WAIT_OPEN_S if why == "order" and (sid in FOLLOWS or _open(sid) - {n.symbol for n in ON.unresolved(sid)}) else WAIT[why]      # ── SNX_LIVE_SAFE_20261228 ──
+        if why == "order" and limit != ORDER_WAIT_OPEN_S and any(n.unanswered is not None and not n.oid for n in ON.unresolved(sid)):
+            limit = NO_ANSWER_S                 # ── NO_ANSWER_20261228 ── (DEF-369) before that is over KILL can send nothing for it
         if _clock() - since[why] >= limit:
             over.add(why)
         else:
             _sleep(POLL_S)
     late = [n for n in ON.unresolved(sid) if n.opens]
     then = "Cancel it in Kite. The app sells at once what it still buys." if sid in FOLLOWS else "Cancel it in Kite, then press KILL again."      # ── SNX_LIVE_SAFE_20261228 ──
-    out["texts"] = [f"The entry order {n.text()} still waits at the broker, and the app could not cancel it. {then}" for n in late]
+    out["texts"] = [f"The entry order {n.text()} still waits at the broker, and the app could not cancel it. {then}" if n.oid or n.unanswered is None else
+                    f"Nobody can say yet whether the entry order {n.text()} reached the broker. Look there under Orders and Positions."      # ── NO_ANSWER_20261228 ──
+                    for n in late]
     out["run"] = sid in FOLLOWS or not late or bool(_open(sid) - {n.symbol for n in late})
 
 
@@ -485,7 +490,7 @@ def _look(sid: str, ex, asked: dict) -> Optional[dict]:
         return None
     _adopt(sid, ex, book)
     syms = _HELD.get(sid, set()) | {n.symbol for n in ON.today(sid)}
-    known, texts = not ON.busy(sid, 0), []
+    known, texts = not ON.busy(sid, 0) and not any(n.unanswered is not None and not n.oid for n in ON.unresolved(sid)), []      # ── NO_ANSWER_20261228 ──
     others = set()                              # contracts on which another strategy is in the middle of something
     for s in ON.sids():
         for n in ON.unresolved(s):

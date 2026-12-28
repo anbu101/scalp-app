@@ -37,7 +37,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
-from app.execution import order_notes as ON
+from app.execution import no_answer as NA, order_notes as ON
 
 FENCE = "ACCT_SWITCH_20261030"
 
@@ -352,8 +352,16 @@ class StrategyExecutor:
                 if why:
                     _audit(f"[KILL][{self._sid}] {name} {call['note'].text()} not sent: {why}")
                     raise CloseRefused(f"{call['note'].text()} not sent: {why}")
+                note = call["note"] if call else None
+                out = NA.there(self._sid, note)                         # ── NO_ANSWER_20261228 ── (DEF-369) an earlier one had no answer
                 router = self._select(order_call)
-                out = getattr(router, name)(*args, **kwargs)
+                if out is None:
+                    try:
+                        out = getattr(router, name)(*args, **kwargs)
+                    except Exception as e:
+                        if getattr(e, "unanswered", None) is None:
+                            raise
+                        out = NA.keep(self._sid, e, note, lambda: getattr(router, name)(*args, **kwargs))
                 failed = False
                 return out
             finally:

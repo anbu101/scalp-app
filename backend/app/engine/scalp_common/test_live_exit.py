@@ -504,6 +504,24 @@ def t_lost_answer(tc, sid, name):
           r.k.sold() == 65 and r.k.net[SYM] == 0 and r.booked()[:2] == ("CLOSED", 100.0), (r.k.orders, r.booked()))
 
 
+def t_no_answer(tc, sid, name):                             # ── NO_ANSWER_20261228 ── (TD-396, DEF-369)
+    from app.execution import no_answer as NA
+    r = Rig(sid)
+    real, asked = r.k.place_market_sell, []
+
+    def not_yet(symbol, qty):
+        asked.append(1)
+        if len(asked) <= 9:                                 # more than the five sales it tries
+            raise NA.NotKnownYet("not sent: nobody knows yet whether the first closing order arrived")
+        return real(symbol, qty)
+    r.k.place_market_sell = not_yet
+    r.close()
+    later(400)
+    check(f"{tc} {name}: nobody knows yet whether the first sale arrived, so nothing is sent at nine tries: none of them counts as a failed sale, "
+          "it goes on, and sells once when it may", r.k.sold() == 65 and r.k.net[SYM] == 0 and r.booked()[0] == "CLOSED" and len(asked) == 10
+          and not any("in a row" in b for b in r.bells()), (len(asked), r.k.orders, r.booked(), r.bells()))
+
+
 def t_two_waiting(tc, sid, name):
     r = Rig(sid)
     r.k.hold = True
@@ -1371,7 +1389,7 @@ for tc, fn, sids in (
         ("TC-CLOSE-0242", t_hand_after_theirs, BOTH),
         ("TC-CLOSE-0243", t_angel_normal, BOTH), ("TC-CLOSE-0244", t_angel_lost, BOTH), ("TC-CLOSE-0245", t_angel_fired, BOTH),
         ("TC-CLOSE-0246", t_angel_refused, BOTH), ("TC-CLOSE-0247", t_angel_restart, BOTH), ("TC-CLOSE-0248", t_angel_book, BOTH),
-        ("TC-CLOSE-0249", t_over_words, BOTH),
+        ("TC-CLOSE-0249", t_over_words, BOTH), ("TC-CLOSE-0407", t_no_answer, BOTH),
         ("TC-CLOSE-0222", t_paper, BOTH), ("TC-CLOSE-0223", t_recon, ("SCALP_V3",))):
     case(tc, fn, sids)
 
