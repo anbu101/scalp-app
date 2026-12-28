@@ -100,6 +100,9 @@ SPOT_FALLBACK_SYMBOL = "NIFTYSPOT"
 OWN_INDEX = {"BANKNIFTY": (260105, "BANKNIFTYSPOT"), "SENSEX": (265, "SENSEXSPOT")}      # index -> Kite's token, its name in the downloads
 OWN_BACK_DAYS = 7               # calendar days of the index before the trade (nothing of theirs is drawn that needs a longer run-up)
 KEEP_DAYS = 7                   # keep_job: trades that ended this many days ago or later
+# ── REPLAY_ONE_TRADE_20261228 ── (DEF-382) These buy one option a trade and write the same word on every row as its group ("EMC", "ORB", "BRK"),
+# so the chart of one trade drew all of them. A row of theirs is a trade of its own, as the Trades page and the Statement count it.
+ONE_OPTION = frozenset({"EMC_V1", "ORB_V1", "BRK_V1"})
 
 _SID_ALIASES = {"1M_SCALP": "SCALP_V1", "BB": "BB_V1", "HA": "HA_V1"}
 # live Settings key → the backtest key the overlay normaliser reads
@@ -356,9 +359,9 @@ def to_trade(r: dict, scope: str, meta: _Meta) -> Optional[dict]:
 
 
 def find_group(rows: List[dict], scope: str, key: str, meta: _Meta) -> Tuple[Optional[str], List[dict]]:
-    """→ (strategy_id, normalised legs of the key's group) — explicit
-    group_id first, else same strategy + entry minute + expiry (the
-    backtest replay's grouping)."""
+    """→ (strategy_id, normalised legs of the key's group) — the row alone for
+    a strategy that buys one option a trade, else explicit group_id, else same
+    strategy + entry minute + expiry (the backtest replay's grouping)."""
     hit = next((r for r in rows if row_key(r, scope) == key), None)
     if hit is None:
         return None, []
@@ -369,10 +372,13 @@ def find_group(rows: List[dict], scope: str, key: str, meta: _Meta) -> Tuple[Opt
     # ── UI_CHECK_20261228 ── (DEF-363) Ember, Outrider and Breaker keep paper and live trades in one table: never one chart for both
     book = lambda r: str(r.get("trade_mode") or "PAPER").upper() if scope == "trades" else "LIVE"
     same = [r for r in rows if _sid_of(r, scope) == sid and book(r) == book(hit)]
-    if _own_index(sid):   # ── REPLAY_OWN_INDEX_20261228 ── one option a trade; every row of theirs carries the same group ("BB3", "SNX")
+    from app.api.closed_recent_routes import BASKET_STRATEGIES as TIGRIS   # ── REPLAY_ONE_TRADE_20261228 ──
+    if _own_index(sid) or sid in ONE_OPTION:   # ── REPLAY_OWN_INDEX_20261228 ── one option a trade; every row of theirs carries the same group ("BB3", "SNX")
         cand = [hit]
     elif me["group_id"]:
         cand = [r for r in same if (r.get("group_id") or None) == me["group_id"]]
+        if sid in TIGRIS:   # ── REPLAY_ONE_TRADE_20261228 ── its live legs keep one group id for days while the app runs, and it holds nothing overnight
+            cand = [r for r in cand if _num(r.get("entry_time")) is not None and RC.ist_date(int(_num(r["entry_time"]))) == RC.ist_date(me["entry_ts"])]
     else:
         m0 = me["entry_ts"] // 60
         cand = [r for r in same if not r.get("group_id") and _num(r.get("entry_time")) is not None
