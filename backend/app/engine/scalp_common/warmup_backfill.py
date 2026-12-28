@@ -210,6 +210,14 @@ def _count_existing_per_day(symbol: str, days: List[str],
     return counts
 
 
+def _is_holiday(d) -> bool:
+    try:
+        from app.utils.market_hours import is_nse_holiday
+        return bool(is_nse_holiday(d))
+    except Exception:
+        return False
+
+
 def _target_days(lookback_days: int, include_today: bool = False) -> List[str]:
     """IST calendar days to ensure (yesterday back lookback_days). With
     include_today the CURRENT day joins the completeness decision — the fetch
@@ -226,6 +234,9 @@ def _target_days(lookback_days: int, include_today: bool = False) -> List[str]:
                               # Mon–Wed boot (observed 2026-07-15: 3 runs,
                               # skipped_complete=0, ~37s each). Residual gap:
                               # rare special weekend sessions are not demanded.
+        if _is_holiday(d):
+            continue          # ── OFF_REST_20261228 ── (DEF-392) the same for an NSE holiday: after 25 Dec 2026 every start
+                              # fetched all 62 contracts again, three times (V1, V3, V5), 40 to 50 s each
         out.append(d.isoformat())
     if include_today and today.weekday() < 5:
         out.append(today.isoformat())
@@ -379,6 +390,8 @@ def run_near_atm_backfill(
 
             # Fetch history for this contract (the only network call).
             try:
+                from app.strategy.off_gate import history_yield   # ── OFF_REST_20261228 ── the day loops' history goes first
+                history_yield()
                 candles = kite_data.historical_data(
                     instrument_token=token,
                     from_date=start_date,

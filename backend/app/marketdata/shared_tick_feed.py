@@ -23,6 +23,10 @@
 #   * on_connect → BB / HA on_ws_reconnect(); zombie-socket watchdog
 # Where SCALP_V1 runs (every machine today that runs BB/HA) this module does
 # nothing: the launcher logs "not needed" and returns. One socket either way.
+# ── OFF_REST_20261228 ── (TD-404) "runs" means in use, not only licensed: a strategy
+# that is OFF with nothing open rests (app/strategy/off_gate.py). While BB and HA all
+# rest there is no socket, and the launcher waits until one of them is switched on.
+# SCALP_V1 switched on later opens its own; this feed goes on feeding BB / HA that day.
 
 from __future__ import annotations
 
@@ -39,6 +43,7 @@ FEED_CLIENTS = ("BB_V1", "BB_V2", "HA_V1")
 ATM_RANGE = 800            # = selection_engine.ATM_RANGE (the shared universe)
 STRIKE_STEP = 50
 RETRY_S = 120
+POLL_WAKE_S = 5.0          # ── OFF_REST_20261228 ── while BB / HA rest: is one of them in use now?
 INDEX_ALLOWLIST = {"NIFTY 50": "NIFTY", "NIFTY BANK": "BANKNIFTY", "SENSEX": "SENSEX"}
 
 
@@ -266,9 +271,12 @@ class SharedTickFeed:
 
 
 # ── launcher ─────────────────────────────────────────────────────────────
-def needs_shared_feed(allows=None, registry=None) -> Tuple[bool, str]:
+def needs_shared_feed(allows=None, registry=None, in_use=None) -> Tuple[Optional[bool], str]:
     """(needed, reason). Needed iff a BB/HA strategy will run and SCALP_V1
-    (the only creator of the shared engine) will not."""
+    (the only creator of the shared engine) will not. None = not now: the
+    BB/HA strategies of this licence are OFF (── OFF_REST_20261228 ──)."""
+    if in_use is None:
+        from app.strategy.off_gate import in_use
     if registry is None:
         from app.strategy.strategy_registry import STRATEGIES as registry
     if allows is None:
@@ -284,9 +292,13 @@ def needs_shared_feed(allows=None, registry=None) -> Tuple[bool, str]:
     clients = [s for s in FEED_CLIENTS if runs(s)]
     if not clients:
         return False, "no BB/HA strategy on this licence"
-    if runs("SCALP_V1"):
+    awake = [s for s in clients if in_use(s)]
+    if not awake:
+        return None, f"{', '.join(clients)} OFF with nothing open"
+    clients = awake
+    if runs("SCALP_V1") and in_use("SCALP_V1"):
         return False, f"SCALP_V1 runs here and owns the shared socket ({', '.join(clients)} ride it)"
-    return True, f"{', '.join(clients)} licensed without SCALP_V1"
+    return True, f"{', '.join(clients)} in use without SCALP_V1"
 
 
 def _build_tokens(kite_trade) -> List[int]:
@@ -312,7 +324,12 @@ async def shared_tick_feed_loop(zerodha_manager, *, _need=None, _build=None, _fe
     """Launched once at boot. Returns immediately when not needed; otherwise
     waits for the broker, builds the universe, starts the feed and returns."""
     await asyncio.sleep(0)
-    need, why = (_need or needs_shared_feed)()
+    need, why = await asyncio.to_thread(_need or needs_shared_feed)
+    if need is None:                                         # ── OFF_REST_20261228 ──
+        write_audit_log(f"[SHARED_FEED] no connection for now — {why}")
+        while need is None:
+            await _sleep(POLL_WAKE_S)
+            need, why = await asyncio.to_thread(_need or needs_shared_feed)
     write_audit_log(f"[SHARED_FEED] {'starting' if need else 'not needed'} — {why}")
     if not need:
         return None
@@ -340,6 +357,11 @@ async def shared_tick_feed_loop(zerodha_manager, *, _need=None, _build=None, _fe
                 await _sleep(RETRY_S)
                 continue
             feed = await asyncio.to_thread(feed_cls, kd, tokens)
+            if any(e is not feed for e in _engines()[:1]):   # ── OFF_REST_20261228 ── SCALP_V1 was switched on meanwhile
+                from app.marketdata.ws_registry import unregister_ws_engine
+                unregister_ws_engine(feed)
+                write_audit_log("[SHARED_FEED] SCALP_V1 registered first — standing down")
+                return None
             feed.start()
             write_audit_log(f"[SHARED_FEED] started for {why}")
             return feed

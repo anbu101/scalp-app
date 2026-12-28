@@ -11,6 +11,7 @@ from app.risk import execution_modes as _xm   # ── FLEET_MODES_20260923 ─�
 from app.engine.bb_options.bb_tick_engine import BBOptionsTickEngine
 from app.execution.zerodha_executor import ZerodhaOrderExecutor
 from app.execution.executor_factory import get_executor_for_strategy  # ACC2_W31_IMPORTFIX 20260818
+from app.strategy import off_gate   # ── OFF_REST_20261228 ──
 
 
 # ==========================================================
@@ -18,6 +19,8 @@ from app.execution.executor_factory import get_executor_for_strategy  # ACC2_W31
 # ==========================================================
 
 async def start_bb_runtime(broker_manager):
+
+    woke = await off_gate.wait_until_in_use("BB_V1")   # ── OFF_REST_20261228 ── OFF with nothing open: no work, no connection
 
     write_audit_log("[BB-RUNTIME] Initializing BB_V1")
 
@@ -86,6 +89,10 @@ async def start_bb_runtime(broker_manager):
 
     executor = None
 
+    # ── OFF_REST_20261228 ── switched on to LIVE before the morning login: wait for it (at a start of the app this stops the runtime)
+    while woke and trade_mode == "LIVE" and not broker_manager.is_trade_ready():
+        await asyncio.sleep(5)
+
     if trade_mode == "LIVE":
 
         if not broker_manager.is_trade_ready():
@@ -143,7 +150,8 @@ async def start_bb_runtime(broker_manager):
 
                 write_audit_log("[BB-RUNTIME] Starting BB engine")
 
-                engine = BBOptionsTickEngine(
+                engine = await off_gate.build(   # ── OFF_REST_20261228 ──
+                    BBOptionsTickEngine,
                     kite_data=kite_data,
                     executor=executor,
                     config=bb_cfg,

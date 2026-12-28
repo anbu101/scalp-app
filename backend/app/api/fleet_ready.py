@@ -5,7 +5,9 @@
 #
 #   feed           the Kite websocket(s) registered in ws_registry:
 #                  connected | connecting | not_started, + seconds since the
-#                  last tick batch (None before the first one)
+#                  last tick batch (None before the first one). not_needed = the
+#                  strategies that use the shared websocket (SCALP_V1, BB, HA) are
+#                  not on this licence or OFF (── OFF_REST_20261228 ──)
 #   carried_stops  per LIVE Icarus-family instance (IC_REGISTRY) holding legs
 #                  carried from an earlier session: how many carried legs,
 #                  how many have a stop GTT on record, and how many of those
@@ -50,6 +52,20 @@ def _ws_engines():
     return list(get_ws_engines())
 
 
+# ── OFF_REST_20261228 BEGIN ──
+def _feed_needed() -> bool:
+    try:
+        from app.license.license_state import license_allows_strategy
+        from app.marketdata.shared_tick_feed import FEED_CLIENTS
+        from app.strategy.off_gate import in_use
+        from app.strategy.strategy_registry import STRATEGIES
+        return any((STRATEGIES.get(s) or {}).get("enabled") and license_allows_strategy(s) and in_use(s)
+                   for s in ("SCALP_V1",) + FEED_CLIENTS)
+    except Exception:
+        return True
+# ── OFF_REST_20261228 END ──
+
+
 def feed_state() -> dict:
     try:
         engines = _ws_engines()
@@ -57,7 +73,7 @@ def feed_state() -> dict:
         return {"state": "unknown", "engines": 0, "last_tick_age_s": None}
     connected = [e for e in engines if getattr(e, "_connected", False)]
     last = max((float(getattr(e, "_last_tick_ts", 0) or 0) for e in engines), default=0.0)
-    return {"state": "connected" if connected else ("connecting" if engines else "not_started"),
+    return {"state": "connected" if connected else ("connecting" if engines else "not_started" if _feed_needed() else "not_needed"),
             "engines": len(engines),
             "last_tick_age_s": round(time.time() - last, 1) if last > 0 else None}
 

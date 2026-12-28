@@ -3,6 +3,7 @@ test_ui_ready.py — READY_PANEL_20261118 (TD-030, DEF-061): before the open the
 shows This week / This month and the "Ready for the open" panel (Zerodha / Angel login,
 market feed, engine, carried stops at the broker). Built frontend, real browser; the
 status routes are canned here (their backend: app/api/test_fleet_ready.py).
+── OFF_REST_20261228 ── may run while Scalp is open: a port of its own, :47321 is sent there and every other host nowhere.
 
     cd frontend && CI=false npm run build
     PYTHONPATH=../backend python3 uitest/test_ui_ready.py   [CHROME=/path/to/chrome]
@@ -10,17 +11,22 @@ status routes are canned here (their backend: app/api/test_fleet_ready.py).
 import copy
 import json
 import os
+import socket
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ui_server as U                                                  # noqa: E402
 from calm_fixture import pre_open, mix_scene, MARKET, PRE_INDICES                           # noqa: E402
 
-U.start()
+with socket.socket() as _s:                                            # ── OFF_REST_20261228 ──
+    _s.bind(("127.0.0.1", 0))
+    PORT = _s.getsockname()[1]
+U.start(PORT)
 from playwright.sync_api import sync_playwright                        # noqa: E402
 
-CHROME = os.environ.get("CHROME") or "/usr/bin/google-chrome"
-BASE = "http://127.0.0.1:47321/"
+MAC = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+CHROME = os.environ.get("CHROME") or (MAC if os.path.exists(MAC) else "/usr/bin/google-chrome")
+BASE = f"http://preview.test:{PORT}/"
 SET = U.app_settings_api.SETTINGS_FILE
 fails, N, errs = [], [0], []
 PRE = "2026-11-17T08:53:00+05:30"          # Tuesday, 22 min before the open
@@ -91,7 +97,8 @@ def row(pg, rid):
 
 
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+    b = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox",   # ── OFF_REST_20261228 ──
+        f"--host-resolver-rules=MAP preview.test:47321 127.0.0.1:{PORT}, MAP preview.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"])
 
     # ── 1. 08:53, nothing traded: chips + panel beside the hero
     ctx, pg = open_dash(b)
@@ -130,6 +137,13 @@ with sync_playwright() as p:
     check("TC-RDY-0010", ra is None, "Angel not set up → no Angel row")
     check("TC-RDY-0011", rf and "after the Zerodha login" in rf["text"] and rs and rs["state"] == "warn" and "log in to Zerodha" in rs["text"],
           f"feed and stops say they wait for the Zerodha login ({rf}, {rs})")
+    errs += pg._errors
+    ctx.close()
+
+    # ── OFF_REST_20261228 (TD-404) ── SCALP_V1, BB and HA are OFF: no shared price feed, and that is right
+    ctx, pg = open_dash(b, r=dict(R_OK, feed={"state": "not_needed", "engines": 0, "last_tick_age_s": None}))
+    rf = row(pg, "feed")
+    check("TC-RDY-0032", rf and rf["state"] == "ok" and "not needed now" in rf["text"], f"market feed: green, not needed now ({rf})")
     errs += pg._errors
     ctx.close()
 

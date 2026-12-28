@@ -38,6 +38,7 @@ from app.utils.selection_persistence import save_selection, load_selection
 from app.event_bus.audit_logger import write_audit_log
 from app.core.ha_engine_registry import HA_ENGINE_REGISTRY
 from app.marketdata.ws_registry import get_ws_engines
+from app.strategy import off_gate   # ── OFF_REST_20261228 ──
 
 # 🔒 LICENSE
 from app.license import license_state
@@ -187,6 +188,8 @@ async def ha_selection_loop(broker_manager, *args, **kwargs):
         )
         return
 
+    await off_gate.wait_until_in_use(STRATEGY_ID, tell=False)   # ── OFF_REST_20261228 ── ha_runtime says it
+
     write_audit_log(f"[HA_SELECT] Selection loop started ({STRATEGY_ID}) "
                     f"rule=band→weekly→median-ATM→±{ATM_RANGE}→nearest-{PER_SIDE}/side "
                     f"every {RECHECK_INTERVAL}s (own band, own files, shared WS engine)")
@@ -205,7 +208,8 @@ async def ha_selection_loop(broker_manager, *args, **kwargs):
                 continue
 
             cfg = load_strategy_config(STRATEGY_ID)
-            instruments = load_nifty_weekly_options(
+            instruments = await off_gate.light(   # ── OFF_REST_20261228 ── beside the app, not in its thread
+                load_nifty_weekly_options,
                 api_key=kite_trade.api_key,
                 access_token=kite_trade.access_token,
             )
@@ -216,7 +220,7 @@ async def ha_selection_loop(broker_manager, *args, **kwargs):
 
             locked = _ha_locked_symbols()
             prev = load_selection(STRATEGY_ID)
-            final = select_once(cfg, instruments, kite_trade, locked, prev)
+            final = await off_gate.light(select_once, cfg, instruments, kite_trade, locked, prev)
 
             if not final:
                 band = cfg.get("option_premium", {}) or {}

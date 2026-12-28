@@ -59,7 +59,11 @@ def fresh():
 
 # ── feed
 R._ws_engines = lambda: []
+_needed, R._feed_needed = R._feed_needed, lambda: True
 check("TC-READY-0001 no websocket registered → not_started", R.feed_state()["state"] == "not_started")
+R._feed_needed = lambda: False          # ── OFF_REST_20261228 ── SCALP_V1, BB and HA OFF or not on the licence
+check("TC-READY-0018 no strategy in use needs the shared websocket → not_needed", R.feed_state()["state"] == "not_needed")
+R._feed_needed = _needed
 R._ws_engines = lambda: [Eng(False, 0)]
 check("TC-READY-0002 registered, not connected → connecting", R.feed_state()["state"] == "connecting")
 R._ws_engines = lambda: [Eng(False, 0), Eng(True, time.time() - 3)]

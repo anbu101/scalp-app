@@ -15,6 +15,7 @@
 #                              ── EXEC_PUBLIC_ONLY_20261217 ── CL-28 (DEF-207)
 #                              ── FLEET_BOOK_GUARD_20261218 ── CL-29 (DEF-222)
 #                              ── VET_TMP_TESTS_20261226 ── CL-30 (DEF-303)
+#                              ── OFF_REST_20261228 ── CL-31 (DEF-391)
 #
 # The reliability checklist. Each item has
 #   trigger  — something you can read from the staged diff (paths + added lines)
@@ -811,6 +812,60 @@ def cl30(ctx):
                         f"throw-away HOME, which it removes"
                         for p, n, _t in hits], (hits_note(hits) if hits else "")
 
+# ── CL-31 start work asks the OFF gate and stays off the app's own thread ── OFF_REST_20261228 ── (DEF-391)
+NEW_TICKER = re.compile(r"^(?!\s*class\b)[^#]*\b(?:Rotating)?KiteTicker\(")
+START_WORK = {"load_instruments_df", "fetch_warmup_sessions", "fetch_today_spot", "load_nifty_weekly_options",
+              "load_nifty_weekly_universe", "historical_data"}
+
+
+def start_work_on_loop(src):
+    """(line, name) of each blocking start-up call made directly inside an async def."""
+    out = []
+
+    def walk(node, on_loop):
+        for ch in ast.iter_child_nodes(node):
+            if isinstance(ch, ast.AsyncFunctionDef):
+                walk(ch, True)
+            elif isinstance(ch, (ast.FunctionDef, ast.Lambda)):
+                walk(ch, False)
+            else:
+                if on_loop and isinstance(ch, ast.Call):
+                    name = getattr(ch.func, "id", getattr(ch.func, "attr", ""))
+                    if name in START_WORK:
+                        out.append((ch.lineno, name))
+                walk(ch, on_loop)
+    walk(ast.parse(src), False)
+    return out
+
+
+def cl31(ctx):
+    import os
+    out, trig = [], False
+    for p, n, _t in added(ctx, backend_py, NEW_TICKER):
+        trig = True
+        folder = os.path.dirname(p)
+        near = [f.new_text() for f in ctx.files if f.status != "D" and os.path.dirname(f.path) == folder and backend_py(f.path)]
+        near += [open(os.path.join(folder, b), encoding="utf-8").read() for b in (os.listdir(folder) if os.path.isdir(folder) else [])
+                 if backend_py(f"{folder}/{b}")]
+        if not any("off_gate.wait_until_in_use" in t or "strategy.off_gate import" in t for t in near):
+            out.append(f"{p}:{n}: opens a price connection to Kite, but nothing beside it asks app/strategy/off_gate — an OFF "
+                       f"strategy then takes one of the connections Kite allows (three a key) and its start work holds up the "
+                       f"live ones (DEF-391). First line of the loop: await off_gate.wait_until_in_use(STRATEGY_ID)")
+    for f in ctx.files:
+        if f.status == "D" or not backend_py(f.path) or not f.path.startswith(("backend/app/engine/", "backend/app/marketdata/")):
+            continue
+        add = {n for n, t in f.added if any(w in t for w in START_WORK)}
+        if not add:
+            continue
+        trig = True
+        try:
+            hits = [(n, w) for n, w in start_work_on_loop(f.new_text()) if n in add]
+        except SyntaxError:
+            continue
+        out += [f"{f.path}:{n}: {w}() runs in the app's own thread — every page, every other strategy and every stop the app "
+                f"watches waits for it (DEF-391: up to 50 s a strategy). Use await off_gate.light / day_file / history / build" for n, w in hits]
+    return trig, out, ""
+
 
 ITEMS = [
     dict(id="CL-01", kind="auto", title="No hard-coded credentials", fn=cl01,
@@ -982,4 +1037,13 @@ ITEMS = [
                    "backtest suites at once; test_vet_hedge_leg.py failed with 'disk I/O error' and "
                    "test_vet_roll_coverage.py with KeyError 'diag_vet', because both built their corpus in "
                    "/tmp/vet_hedge_test.db and /tmp/vet_roll.db; four more VET tests had the same pattern)"),
+    dict(id="CL-31", kind="auto", title="Start work asks the OFF gate and stays off the app's thread", fn=cl31,
+         trigger="an added line in backend/app (not tests) makes a KiteTicker / RotatingKiteTicker, or an added line in "
+                 "engine/ or marketdata/ calls load_instruments_df, fetch_warmup_sessions, fetch_today_spot, "
+                 "load_nifty_weekly_options, load_nifty_weekly_universe or historical_data",
+         check="a file in the same folder asks app/strategy/off_gate before the loop starts; none of those calls is made "
+               "directly inside an async def (a worker thread runs them: off_gate.light / history / build)",
+         incidents="DEF-391 (28 Dec 2026: Dhivakar's VPS got a licence for every strategy; the ones on OFF were started all the "
+                   "same: six price connections on one Kite key instead of three, and a restart of 1 min 40 s, in which the "
+                   "LIVE strategies waited for the warm-up of strategies nobody used)"),
 ]

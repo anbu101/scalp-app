@@ -37,6 +37,7 @@ from app.utils.selection_persistence import save_selection
 from app.event_bus.audit_logger import write_audit_log
 from app.brokers.zerodha_manager import ZerodhaManager
 from app.execution.executor_factory import get_executor_for_broker
+from app.strategy import off_gate   # ── OFF_REST_20261228 ──
 
 from app.engine.scalpv5.scalpv5_tick_engine import ScalpV5TickEngine
 
@@ -118,6 +119,8 @@ async def scalpv5_selection_loop(broker_manager: ZerodhaManager, *args, **kwargs
         )
         return
 
+    await off_gate.wait_until_in_use(STRATEGY_ID)   # ── OFF_REST_20261228 ── OFF with nothing open: no work, no connection
+
     timeframe_sec = _get_timeframe_sec()
     write_audit_log(f"[V5_SELECT] Selection engine started ({STRATEGY_ID}) tf={timeframe_sec}s")
 
@@ -141,7 +144,8 @@ async def scalpv5_selection_loop(broker_manager: ZerodhaManager, *args, **kwargs
             premium_cfg = cfg.get("option_premium", {})
 
             # ----- 1) LOAD OPTIONS -----
-            instruments = load_nifty_weekly_options(
+            instruments = await off_gate.light(   # ── OFF_REST_20261228 ── beside the app, not in its thread
+                load_nifty_weekly_options,
                 api_key=kite_trade.api_key,
                 access_token=kite_trade.access_token,
             )
@@ -170,7 +174,7 @@ async def scalpv5_selection_loop(broker_manager: ZerodhaManager, *args, **kwargs
                 index_symbol=INDEX_SYMBOL,
                 kite=kite_trade,
             )
-            raw = selector.select()
+            raw = await off_gate.light(selector.select)
             if not raw:
                 write_audit_log("[V5_SELECT] selector returned empty")
                 await asyncio.sleep(RECHECK_INTERVAL)
@@ -181,7 +185,8 @@ async def scalpv5_selection_loop(broker_manager: ZerodhaManager, *args, **kwargs
 
             # ----- 3) START ENGINE (once) -----
             if _ENGINE is None:
-                universe = load_nifty_weekly_universe(
+                universe = await off_gate.light(
+                    load_nifty_weekly_universe,
                     api_key=kite_trade.api_key,
                     access_token=kite_trade.access_token,
                     atm_range=ATM_RANGE,
@@ -199,7 +204,8 @@ async def scalpv5_selection_loop(broker_manager: ZerodhaManager, *args, **kwargs
                 from app.execution.executor_factory import get_executor_for_strategy
                 executor = get_executor_for_strategy("SCALP_V5")
 
-                engine = ScalpV5TickEngine(
+                engine = await off_gate.build(   # ── OFF_REST_20261228 ──
+                    ScalpV5TickEngine,
                     kite_data=kite_data,
                     instrument_tokens=tokens,
                     executor=executor,

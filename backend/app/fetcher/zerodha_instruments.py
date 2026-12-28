@@ -8,6 +8,9 @@ from app.event_bus.audit_logger import write_audit_log
 
 import pandas as pd
 import os
+import threading
+
+_DUMP_LOCK = threading.Lock()   # ── OFF_REST_20261228 ── strategies start side by side now: one writes the file, the others wait for it
 
 
 
@@ -104,7 +107,8 @@ def load_instruments_df(
     # (Previously this only ran when the file was MISSING, so an existing
     # instruments.csv could rot forever and stale-expiry rows leaked into
     # selection displays.)
-    ensure_instruments_dump(api_key, access_token)
+    with _DUMP_LOCK:
+        ensure_instruments_dump(api_key, access_token)
 
     if not INSTRUMENTS_PATH.exists():
         write_audit_log(

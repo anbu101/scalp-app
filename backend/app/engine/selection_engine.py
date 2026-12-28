@@ -14,6 +14,7 @@ from app.marketdata.zerodha_tick_engine import ZerodhaTickEngine
 from app.brokers.zerodha_manager import ZerodhaManager
 from app.trading.trade_state_manager import TradeStateManager
 from app.strategy.strategy_registry import STRATEGIES
+from app.strategy import off_gate   # ── OFF_REST_20261228 ──
 
 # 🔒 LICENSE
 from app.license import license_state
@@ -120,6 +121,8 @@ async def selection_loop(strategy_id: str, broker_manager: ZerodhaManager):
         )
         return
 
+    await off_gate.wait_until_in_use(strategy_id)   # ── OFF_REST_20261228 ── OFF with nothing open: no work, no connection
+
     # Resolve candle width for this strategy once at startup.
     # BB_V1 never reaches here so this is always SCALP_V1's value.
     timeframe_sec = _get_timeframe_sec(strategy_id)
@@ -156,7 +159,8 @@ async def selection_loop(strategy_id: str, broker_manager: ZerodhaManager):
             # --------------------------------------------------
             # 1️⃣ LOAD OPTIONS
             # --------------------------------------------------
-            instruments = load_nifty_weekly_options(
+            instruments = await off_gate.light(   # ── OFF_REST_20261228 ── beside the app, not in its thread
+                load_nifty_weekly_options,
                 api_key=kite_trade.api_key,
                 access_token=kite_trade.access_token,
             )
@@ -196,7 +200,7 @@ async def selection_loop(strategy_id: str, broker_manager: ZerodhaManager):
                 kite=kite_trade,
             )
 
-            raw = selector.select()
+            raw = await off_gate.light(selector.select)
 
             if not raw:
                 write_audit_log("[V1-SELECT] selector returned empty")
@@ -229,7 +233,8 @@ async def selection_loop(strategy_id: str, broker_manager: ZerodhaManager):
             # --------------------------------------------------
             if strategy_id not in _WS_ENGINES:
 
-                universe = load_nifty_weekly_universe(
+                universe = await off_gate.light(
+                    load_nifty_weekly_universe,
                     api_key=kite_trade.api_key,
                     access_token=kite_trade.access_token,
                     atm_range=ATM_RANGE,
@@ -257,7 +262,8 @@ async def selection_loop(strategy_id: str, broker_manager: ZerodhaManager):
                 except Exception as e:
                     write_audit_log(f"[WS][BB_FUT_INJECT_ERROR] {e}")
 
-                engine = ZerodhaTickEngine(
+                engine = await off_gate.build(   # ── OFF_REST_20261228 ──
+                    ZerodhaTickEngine,
                     strategy_id=strategy_id,
                     kite_data=kite_data,
                     instrument_tokens=tokens,

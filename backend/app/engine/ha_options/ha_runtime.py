@@ -38,9 +38,12 @@ from app.risk import execution_modes as _xm   # ── FLEET_MODES_20260923 ─�
 from app.engine.ha_options.ha_tick_engine import HAOptionsTickEngine
 from app.execution.zerodha_executor import ZerodhaOrderExecutor
 from app.execution.executor_factory import get_executor_for_strategy  # ACC2_W31_IMPORTFIX 20260818
+from app.strategy import off_gate   # ── OFF_REST_20261228 ──
 
 
 async def start_ha_runtime(broker_manager):
+
+    woke = await off_gate.wait_until_in_use("HA_V1")   # ── OFF_REST_20261228 ── OFF with nothing open: no work, no connection
 
     write_audit_log("[HA-RUNTIME] Initializing HA_V1")
 
@@ -75,6 +78,10 @@ async def start_ha_runtime(broker_manager):
     # to LIVE at runtime, and it needs a real executor when it does. In PAPER
     # the executor simply goes unused.
     executor = None
+
+    # ── OFF_REST_20261228 ── switched on to LIVE before the morning login: wait for it (at a start of the app this stops the runtime)
+    while woke and trade_mode == "LIVE" and not broker_manager.is_trade_ready():
+        await asyncio.sleep(5)
 
     if trade_mode == "LIVE":
         # Startup LIVE: trade session MUST be ready or we refuse to start live.
@@ -147,7 +154,8 @@ async def start_ha_runtime(broker_manager):
             if engine is None:
                 write_audit_log("[HA-RUNTIME] Starting HA engine")
 
-                engine = HAOptionsTickEngine(
+                engine = await off_gate.build(   # ── OFF_REST_20261228 ──
+                    HAOptionsTickEngine,
                     executor=executor,
                     config=ha_cfg,
                     trade_mode=trade_mode,

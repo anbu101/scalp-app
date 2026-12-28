@@ -14,7 +14,8 @@
 #                                     ── OPEN_GUARD_20261217 ── (DEF-194) TC-GATE-0095…0098 (CL-27); 0038/0040 count 27 items
 #                                     ── EXEC_PUBLIC_ONLY_20261217 ── (DEF-207) TC-GATE-0099…0104 (CL-28); 0038/0040 count 28 items
 #                                     ── FLEET_BOOK_GUARD_20261218 ── (DEF-222) TC-GATE-0105…0108 (CL-29); 0038/0040 count 29 items
-#                                     ── VET_TMP_TESTS_20261226 ── (DEF-303) TC-GATE-0109…0110 (CL-30); 0038/0040 count 30 items
+#                                     ── VET_TMP_TESTS_20261226 ── (DEF-303) TC-GATE-0109…0110 (CL-30)
+#                                     ── OFF_REST_20261228 ── (DEF-391) TC-GATE-0111…0112 (CL-31); 0038/0040 count 31 items
 #
 # Checks of the diff-triggered checklist (scripts/checklist/items.py) and the commit gate
 # (scripts/hooks/reliability_checklist.py) in throw-away git repos — never this repo's index.
@@ -374,8 +375,8 @@ git(d, "commit", "-qm", "c1", "--no-verify")
 rc, out = cli("--range", "HEAD~1..HEAD")
 chk("TC-GATE-0037", "--range A..B replays a past commit", rc == 1 and "CL-02 fail" in out, out)
 rc, out = cli("--list")
-chk("TC-GATE-0038", "--list shows 30 items, each with trigger, check and incidents",
-    "30 items" in out and out.count("incidents:") == 30 and out.count("trigger:") == 30, out[:300])
+chk("TC-GATE-0038", "--list shows 31 items, each with trigger, check and incidents",
+    "31 items" in out and out.count("incidents:") == 31 and out.count("trigger:") == 31, out[:300])
 commit(d, "x")
 rc, out = cli("--report")
 chk("TC-GATE-0039", "--report summarises the log", rc == 0 and "commits logged" in out, out)
@@ -641,12 +642,35 @@ chk("TC-GATE-0110", "CL-30: a tempfile folder, a commented /tmp path and '/tmpfi
     (fin, fin2, fin3, out3[-500:]))
 shutil.rmtree(d, ignore_errors=True)
 
+# ── OFF_REST_20261228 ── CL-31: start work asks the OFF gate and stays off the app's own thread (DEF-391) ──
+d = repo()
+TICK = "class NewTick:\n    def __init__(self):\n        self.kws = RotatingKiteTicker('k', 't')\n"
+rc, out, fin = one(d, "backend/app/engine/nova/nova_tick_engine.py", TICK)
+one(d, "backend/app/engine/nova/nova_loop.py",
+    "from app.strategy import off_gate\n\n\nasync def loop():\n    await off_gate.wait_until_in_use('NOVA')\n")
+rc2, out2, fin2 = one(d, "backend/app/engine/nova/nova_tick_engine.py", TICK.replace("'t'", "'t2'"))
+rc3, out3, fin3 = one(d, "backend/app/engine/nova/test_nova.py", TICK)
+chk("TC-GATE-0111", "CL-31: a new price connection with no OFF gate beside it fails, naming DEF-391; with the gate in the same "
+    "folder it passes; a test may make one",
+    status_of(fin, "CL-31") == "fail" and "DEF-391" in out and "nova_tick_engine.py:3" in out and status_of(fin2, "CL-31") == "pass"
+    and status_of(fin3, "CL-31") is None, (fin, fin2, fin3, out[-600:]))
+rc, out, fin = one(d, "backend/app/engine/nova/nova_warm.py",
+                   "async def arm(kite):\n    df = load_instruments_df()\n    return kite.historical_data(1)\n")
+rc2, out2, fin2 = one(d, "backend/app/engine/nova/nova_warm2.py",
+                      "import asyncio\n\n\ndef read(kite):\n    return kite.historical_data(1)\n\n\nasync def arm(kite):\n"
+                      "    df = await asyncio.to_thread(load_instruments_df)\n    return await off_gate.history(fetch_warmup_sessions, kite)\n")
+chk("TC-GATE-0112", "CL-31: a contract list or history read directly inside an async function fails on each line; handed to a "
+    "worker thread, or in a plain function, it passes",
+    status_of(fin, "CL-31") == "fail" and "nova_warm.py:2" in out and "nova_warm.py:3" in out and status_of(fin2, "CL-31") == "pass",
+    (fin, fin2, out[-600:], out2[-600:]))
+shutil.rmtree(d, ignore_errors=True)
+
 # ── items.py itself ──────────────────────────────────────────────────
 ns = {}
 exec(compile(open(ITEMS).read(), ITEMS, "exec"), ns)
 ids = [i["id"] for i in ns["ITEMS"]]
-chk("TC-GATE-0040", "items: unique ids CL-01…CL-30, kind auto|ack, every item names its incidents",
-    ids == [f"CL-{n:02d}" for n in range(1, 31)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
+chk("TC-GATE-0040", "items: unique ids CL-01…CL-31, kind auto|ack, every item names its incidents",
+    ids == [f"CL-{n:02d}" for n in range(1, 32)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
                                                          and i["trigger"] and i["check"] for i in ns["ITEMS"]), ids)
 
 print("\n" + ("ALL RELIABILITY CHECKLIST CHECKS PASSED" if F == 0 else f"{F} FAILURES"))

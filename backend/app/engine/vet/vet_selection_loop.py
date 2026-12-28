@@ -63,6 +63,7 @@ from app.event_bus.audit_logger import write_audit_log
 from app.services.still_working import beat, told   # ── STILL_WORKING_20261224 ──
 from app.risk import execution_modes as _xm   # ── FLEET_MODES_20260923 ──
 from app.utils.day_cycle import wait_for_arm_window, wait_for_teardown
+from app.strategy import off_gate   # ── OFF_REST_20261228 ──
 
 IST = 5 * 3600 + 30 * 60
 STRATEGY_ID = "VET_V1"
@@ -232,6 +233,8 @@ async def vet_selection_loop(zerodha_manager):
         armed_day: Optional[date] = None
         try:
             armed_day = await wait_for_arm_window(STRATEGY_ID, last_run_day)
+            if await off_gate.wait_until_in_use(STRATEGY_ID, day_loop=True):   # ── OFF_REST_20261228 ── OFF with nothing open: no work, no connection
+                continue                              # switched on later: look at the clock again
             await _vet_selection_loop_inner(zerodha_manager)
         except asyncio.CancelledError:
             raise
@@ -326,9 +329,9 @@ async def _vet_selection_loop_inner(zerodha_manager):
         attempts += 1
         try:
             from app.fetcher.zerodha_instruments import load_instruments_df
-            instruments_df = load_instruments_df()
-            warm = fetch_warmup_sessions(kite, instruments_df=instruments_df,
-                                         days=warm_need)
+            instruments_df = await off_gate.day_file(load_instruments_df)   # ── OFF_REST_20261228 ── beside the app, not in its thread
+            warm = await off_gate.history(fetch_warmup_sessions, kite, instruments_df=instruments_df,
+                                          days=warm_need)
             last_reason = ("warmup returned EMPTY (historical API gave no "
                            "sessions — token stale? network?)"
                            if not warm else "")
@@ -853,7 +856,7 @@ async def _vet_selection_loop_inner(zerodha_manager):
     # ── mid-session restart backfill: today's completed minutes ──
     if _ist_min(int(time.time())) > 9 * 60 + 20:
         try:
-            bf = fetch_today_spot(kite, instruments_df=instruments_df)
+            bf = await off_gate.history(fetch_today_spot, kite, instruments_df=instruments_df)   # ── OFF_REST_20261228 ──
             fed = 0
             for c in (bf or []):
                 if engine.on_minute(c) is not None:

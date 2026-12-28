@@ -44,6 +44,7 @@ from app.utils.selection_persistence import save_selection
 from app.event_bus.audit_logger import write_audit_log
 from app.brokers.zerodha_manager import ZerodhaManager
 from app.execution.executor_factory import get_executor_for_broker
+from app.strategy import off_gate   # ── OFF_REST_20261228 ──
 
 from app.engine.scalp_v3.scalp_v3_tick_engine import ScalpV3TickEngine
 
@@ -134,6 +135,8 @@ async def scalp_v3_selection_loop(broker_manager: ZerodhaManager, *args, **kwarg
         )
         return
 
+    await off_gate.wait_until_in_use(STRATEGY_ID)   # ── OFF_REST_20261228 ── OFF with nothing open: no work, no connection
+
     timeframe_sec = _get_timeframe_sec()
     write_audit_log(f"[V3_SELECT] Selection engine started ({STRATEGY_ID}) tf={timeframe_sec}s")
 
@@ -158,7 +161,8 @@ async def scalp_v3_selection_loop(broker_manager: ZerodhaManager, *args, **kwarg
             trade_mode  = (cfg.get("trade_side_mode", "BOTH") or "BOTH").upper()
 
             # ----- 1) LOAD OPTIONS -----
-            instruments = load_nifty_weekly_options(
+            instruments = await off_gate.light(   # ── OFF_REST_20261228 ── beside the app, not in its thread
+                load_nifty_weekly_options,
                 api_key=kite_trade.api_key,
                 access_token=kite_trade.access_token,
             )
@@ -191,7 +195,7 @@ async def scalp_v3_selection_loop(broker_manager: ZerodhaManager, *args, **kwarg
                 index_symbol=INDEX_SYMBOL,
                 kite=kite_trade,
             )
-            raw = selector.select()
+            raw = await off_gate.light(selector.select)
             if not raw:
                 write_audit_log("[V3_SELECT] selector returned empty")
                 await asyncio.sleep(RECHECK_INTERVAL)
@@ -202,7 +206,8 @@ async def scalp_v3_selection_loop(broker_manager: ZerodhaManager, *args, **kwarg
 
             # ----- 3) START ENGINE (once) -----
             if _ENGINE is None:
-                universe = load_nifty_weekly_universe(
+                universe = await off_gate.light(
+                    load_nifty_weekly_universe,
                     api_key=kite_trade.api_key,
                     access_token=kite_trade.access_token,
                     atm_range=ATM_RANGE,
@@ -220,7 +225,8 @@ async def scalp_v3_selection_loop(broker_manager: ZerodhaManager, *args, **kwarg
                 from app.execution.executor_factory import get_executor_for_strategy
                 executor = get_executor_for_strategy("SCALP_V3")
 
-                engine = ScalpV3TickEngine(
+                engine = await off_gate.build(   # ── OFF_REST_20261228 ──
+                    ScalpV3TickEngine,
                     kite_data=kite_data,
                     instrument_tokens=tokens,
                     executor=executor,

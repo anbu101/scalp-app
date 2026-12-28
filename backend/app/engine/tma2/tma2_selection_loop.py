@@ -43,6 +43,7 @@ from app.event_bus.audit_logger import write_audit_log
 from app.services.still_working import beat, told   # ── STILL_WORKING_20261224 ──
 # ── DAY_CYCLE BEGIN (import) ──
 from app.utils.day_cycle import wait_for_arm_window, wait_for_teardown
+from app.strategy import off_gate   # ── OFF_REST_20261228 ──
 from app.execution.executor_factory import get_executor_for_strategy  # ACC2_W31_IMPORTFIX 20260818
 # ── DAY_CYCLE END (import) ──
 
@@ -171,6 +172,8 @@ async def tma2_selection_loop(zerodha_manager):
     last_run_day = None
     while True:
         armed_day = await wait_for_arm_window("TMA2", last_run_day)   # own log tag
+        if await off_gate.wait_until_in_use(STRATEGY_ID, day_loop=True):   # ── OFF_REST_20261228 ── OFF with nothing open: no work, no connection
+            continue                                  # switched on later: look at the clock again
         try:
             await _tma2_selection_loop_inner(zerodha_manager)
         except Exception as e:
@@ -269,10 +272,10 @@ async def _tma2_selection_loop_inner(zerodha_manager):
         _boot_attempts += 1
         try:
             from app.fetcher.zerodha_instruments import load_instruments_df
-            instruments_df = load_instruments_df()
+            instruments_df = await off_gate.day_file(load_instruments_df)   # ── OFF_REST_20261228 ── beside the app, not in its thread
             # ── TMA2_XDAY_WARMUP ── FIVE sessions (EMA144 seed depth)
-            warm = fetch_warmup_sessions(kite, instruments_df=instruments_df,
-                                         days=WARMUP_DAYS)
+            warm = await off_gate.history(fetch_warmup_sessions, kite, instruments_df=instruments_df,
+                                          days=WARMUP_DAYS)
             if warm is None or not sig_engine.seed_warmup(warm):
                 raise RuntimeError("warmup unavailable")
             break
@@ -308,7 +311,7 @@ async def _tma2_selection_loop_inner(zerodha_manager):
     # prefix; emitted signals are stale-flagged and skipped by the manager.
     _now_ist_min = (int(time.time()) + IST) % 86400 // 60
     if _now_ist_min > (9 * 60 + 16):
-        _bf = fetch_today_spot(kite, instruments_df=instruments_df)
+        _bf = await off_gate.history(fetch_today_spot, kite, instruments_df=instruments_df)   # ── OFF_REST_20261228 ──
         _fed = 0
         for _c in _bf:
             sig_engine.on_spot_candle(_c)      # returns stale signals — dropped

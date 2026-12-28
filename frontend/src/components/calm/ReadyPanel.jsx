@@ -116,6 +116,7 @@ export default function ReadyPanel({ nowMin, armed, isAdminUi = false, compact =
     // (they wait for is_market_open), so before the open "registered, not connected" is the expected, ready state
     : feed.state === "connecting" ? ["ok", "ready · connects at 09:15"]
     : feed.state === "not_started" ? (zOk ? ["warn", "not started"] : ["idle", "starts after the Zerodha login"])
+    : feed.state === "not_needed" ? ["ok", "not needed now"]   // ── OFF_REST_20261228 ── the strategies in use read their own prices
     : ["idle", "—"];
 
   // ── READY_HEDGE_STOPS_20261130 (DEF-122) ── hedge wings with no stop are not counted as missing stops

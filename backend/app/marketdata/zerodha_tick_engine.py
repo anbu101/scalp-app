@@ -30,7 +30,7 @@ from app.event_bus.ws_freeze import WS_MUTATION_FROZEN
 from app.engine.signal_router import SignalRouter
 from app.core.engine_registry import BB_ENGINE_REGISTRY
 from app.core.ha_engine_registry import HA_ENGINE_REGISTRY      # ← NEW
-from app.marketdata.ws_registry import register_ws_engine
+from app.marketdata.ws_registry import feeds_others, register_ws_engine   # ── OFF_REST_20261228 ──
 from app.risk.risk_mtm_guard import mtm_breach_scalp_v1
 from app.risk.strategy_max_loss_guard import _strategy_mode
 
@@ -75,8 +75,6 @@ class ZerodhaTickEngine:
         instrument_tokens: List[int],
         timeframe_sec: int = 60,
     ):
-
-        register_ws_engine(self)
 
         self.strategy_id   = strategy_id
         self.signal_router = SignalRouter(strategy_id)
@@ -268,6 +266,8 @@ class ZerodhaTickEngine:
         self.kws.on_connect = self._on_connect
         self.kws.on_close   = self._on_close
         self.kws.on_error   = self._on_error
+        # ── OFF_REST_20261228 ── last, not first: BB and HA read this engine from other threads, and its warm-up takes up to a minute
+        register_ws_engine(self)
 
     def subscribe_additional_tokens(self, tokens: List[int]):
         if not tokens:
@@ -463,6 +463,8 @@ class ZerodhaTickEngine:
             self._connected = True
             self._last_connect_ts = time.time()
 
+        if not feeds_others(self):   # ── OFF_REST_20261228 ──
+            return
         try:
             for bb_engine in BB_ENGINE_REGISTRY:
                 bb_engine.on_ws_reconnect()
@@ -490,6 +492,7 @@ class ZerodhaTickEngine:
 
     def _on_ticks(self, ws, ticks):
         self._last_tick_ts = time.time() 
+        feeds = feeds_others(self)   # ── OFF_REST_20261228 ── BB and HA get each price from one engine only
         for tick in ticks:
             token = tick.get("instrument_token")
             ltp   = tick.get("last_price")
@@ -515,14 +518,14 @@ class ZerodhaTickEngine:
 
             # Forward to BB / HA engines (unaffected by SCALP changes)
             try:
-                for bb_engine in BB_ENGINE_REGISTRY:
+                for bb_engine in (BB_ENGINE_REGISTRY if feeds else ()):
                     bb_engine.on_tick(token, ltp, ts)
             except Exception as e:
                 write_audit_log(f"[BB_DISPATCH_ERROR] {e}")
 
 
             try:
-                for ha_engine in HA_ENGINE_REGISTRY:
+                for ha_engine in (HA_ENGINE_REGISTRY if feeds else ()):
                     ha_engine.on_tick(token, ltp, ts)
             except Exception as e:
                 write_audit_log(f"[HA_DISPATCH_ERROR] {e}")
