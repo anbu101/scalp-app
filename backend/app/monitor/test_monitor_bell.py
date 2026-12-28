@@ -1,4 +1,4 @@
-# backend/app/monitor/test_monitor_bell.py — ── BELL_TO_PORTAL_20261201 ── (DEF-125) TC-MON-0035…0042
+# backend/app/monitor/test_monitor_bell.py — ── BELL_TO_PORTAL_20261201 ── (DEF-125) TC-MON-0035…0042, 0057
 # 1 Dec 2026: IC_V2 L1's stop GTT failed (record_alert "IC_GTT_FAIL", severity error) and
 # the Fleet Monitor never heard of it: only notify_critical / order-rejected / system alerts
 # were shipped. Every LIVE error / critical in-app alert now ships as a CRITICAL, once.
@@ -31,6 +31,7 @@ def check(name, cond, detail=""):
 CLOCK = [1_796_100_000.0]
 tap._clock = lambda: CLOCK[0]
 MODES = {"IC_V2": "LIVE", "TMA_V2": "LIVE", "PAPER_ONE": "PAPER"}
+REAL_CONFIGURED = tap._configured_paper
 tap._configured_paper = lambda sid: MODES.get(sid) == "PAPER"
 IE._alert_entitled = lambda sid, sev: True          # licence gate: not under test here
 
@@ -117,6 +118,15 @@ TG.notify_critical({"severity": "error", "message": "earlier", "strategy_id": "I
 CLOCK[0] += 5
 IE.record_alert("IC_GTT_FAIL", "later", severity="error", strategy_id="IC_V2", symbol="S", mode="live")
 check("two rows", [x["data"].get("message") for x in rows()] == ["earlier", "later"], rows())
+
+print("── TC-MON-0057 a real order of Sphinx that is still out while its setting is PAPER already")   # ── SNX_LIVE_SAFE_20261228 ──
+fresh("b9")
+import app.config.strategy_loader as SL          # noqa: E402
+tap._configured_paper, SL.load_strategy_config = REAL_CONFIGURED, lambda sid: {"trade_execution_mode": "PAPER"}
+IE.record_alert("SNX_ORDER_OPEN", "the buy order is still not settled", severity="critical", strategy_id="SNX_V1", mode="live")
+IE.record_alert("SNX_NO_PRICES", "no option prices", severity="error", strategy_id="SNX_V1", mode="paper")
+IE.record_alert("EMC_STUCK", "a paper strategy that does not say its mode", severity="error", strategy_id="EMC_V1", mode="live")
+check("it is told; its paper alerts and those of a strategy on PAPER stay home", [x["data"].get("title") for x in rows()] == ["SNX_ORDER_OPEN"], rows())
 
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'all passed'} — {len(FAILS)} failed")
 sys.exit(1 if FAILS else 0)

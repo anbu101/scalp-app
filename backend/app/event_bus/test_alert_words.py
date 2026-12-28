@@ -193,11 +193,56 @@ BY_HAND = [
     ("DISK_LOW", "Storage running low: 1.7 GB free on the app data volume (under 2 GB). No impact yet.", "disk"),
     # ── SNX_V1_20261228 ── Sphinx: one code with two meanings, told apart by the text
     ("SNX_PART_FILL", "SENSEX26D3185000CE: only 120 units were bought, the rest of the order was cancelled. The app goes on with these.", "part_bought"),
-    ("SNX_PART_FILL", "SENSEX26D3185000CE: Zerodha shows 120 units, the app 200. It sells the 120 that are there; the others were closed outside the app.", "part_there"),
-    ("FILL_TIMEOUT", "SENSEX26D3185000CE: order 1 is not settled (status OPEN). Zerodha shows 200 units more than before: the app takes them as this trade and watches them. "
-                     "No more real buys today.", "taken_over"),
-    ("FILL_TIMEOUT", "SENSEX26D3185000CE: order 1 is not settled (status OPEN). The app has no trade from it and sends no second order. Look at Orders and Positions in Kite: "
-                     "a late fill would be a position the app does not know. No more real buys today.", "unsure"),
+    ("SNX_PART_FILL", "SENSEX26D3185000CE: Zerodha shows 120 units, the app 200. It sells the 120 that are there; the others were closed outside the app. At what price is not known: ₹70.00 is counted for them, compare the result with Kite.", "part_there"),
+    # ── SNX_LIVE_SAFE_20261228 ── a buy that is not settled is followed
+    ("FILL_TIMEOUT", "SENSEX26D3185000CE: order 1 is not settled (status OPEN). The app asks Zerodha again until it is settled, cancels its rest, and watches and sells what it has "
+                     "bought. No other buy before that.", "buy_open"),
+    ("SNX_ORDER_OPEN", "SENSEX26D3185000CE: the buy order is still not settled after 5 minutes. The app asks Zerodha on, but a late fill would be a position the app does not know while it "
+                     "gets no answer. Look at Orders and Positions in Kite, and cancel what is open of it.", "unsure"),
+    ("NO_NEW_TRADES", "Sphinx: the order for SENSEX26D3185000CE is not settled at Zerodha yet, so BUY SENSEX26D3185100CE was not sent.", "buy_open"),
+    ("NO_NEW_TRADES", "Sphinx: KILL is not finished, so BUY SENSEX26D3185100CE was not sent.", "kill_left"),
+    ("NO_NEW_TRADES", "Sphinx: the order 261228000123 for SENSEX26D3185000CE from before the restart still works at Zerodha, so BUY SENSEX26D3185100CE was not sent. Look at Orders "
+                      "and Positions in Kite.", "unsure"),
+    ("NO_NEW_TRADES", "Sphinx: SENSEX26D3185000CE was bought before the restart and is in no trade of the app, so BUY SENSEX26D3185100CE was not sent. Look at Orders and Positions "
+                      "in Kite.", "untracked"),
+    ("NO_NEW_TRADES", "Sphinx: Zerodha's list of today's orders cannot be read, so BUY SENSEX26D3185100CE was not sent. Look at Orders and Positions in Kite.", "guard"),
+    ("NO_NEW_TRADES", "Sphinx: the trade book cannot be read (OperationalError('database is locked')), so BUY SENSEX26D3185100CE was not sent. Look at Orders and Positions in "
+                      "Kite.", "guard"),
+    ("SNX_ORDER_SETTLED", "SENSEX26D3185000CE: the order is settled at Zerodha, 200 of 200 units were bought. The app goes on with these.", "order_known"),
+    ("SNX_ORDER_SETTLED", "SENSEX26D3185000CE: the order is settled at Zerodha, 200 of 200 units were bought. The app sells them now.", "order_sold"),
+    ("SNX_ORDER_SETTLED", "SENSEX26D3185000CE: the order is settled at Zerodha, 200 of 200 units were bought. They are sold again.", "order_sold"),
+    ("SNX_ORDER_SETTLED", "SENSEX26D3185000CE: the order is settled at Zerodha, 200 of 200 units were bought. They are from an earlier day: the app sells them at 09:16.", "order_later"),
+    ("SNX_ORDER_SETTLED", "SENSEX26D3185000CE: the order is settled at Zerodha, nothing was bought. The app buys again at the next signal.", "order_none"),
+    ("SNX_ORDER_SETTLED", "SENSEX26D3185000CE: the order is settled at Zerodha, nothing was bought. The account holds 200 units of it that the app did not buy and does not watch. "
+                          "The app buys again at the next signal.", "not_ours"),
+    ("SNX_PART_FILL", "SENSEX26D3185000CE: Zerodha shows 100 units, the app 200. It sells the 100 that are there; the others were probably sold by the app's sale that Zerodha does "
+                      "not list yet. At what price is not known: ₹70.00 is counted for them, compare the result with Kite.", "part_there"),
+    ("SNX_OLD_SALE", "SENSEX26D3185000CE: 200 units were sold by an order of an earlier day, and the app does not know at what price. It counts them at ₹99.00: take the result of "
+                     "this trade from Kite.", "no_price_exit"),
+    ("SNX_SALE_OUT", "SENSEX26D3185000CE: no clear answer to the sale (ReadTimeout('read timed out')). It may be at Zerodha: the app looks for it there, and sends no second one "
+                     "before it knows. Do not sell it in Kite meanwhile.", "sale_out"),
+    ("SNX_SALE_OUT", "SENSEX26D3185000CE: the sale 261228000123 is not confirmed (status OPEN). It may still work at Zerodha: no second order is sent, asked again in 30 s. Do not sell "
+                     "it in Kite meanwhile.", "sale_out"),
+    ("SNX_EXIT_STUCK", "SENSEX26D3185000CE: the sale did not go through (OrderException('Insufficient funds')); tried again in 5 s", "stuck"),
+    ("SNX_EXIT_STUCK", "SENSEX26D3185000CE: the sale 261228000123 ended CANCELLED with 40 of 200 units sold; the rest is tried again in 5 s. ", "stuck"),
+    ("SNX_SHORT", "SENSEX26D3185000CE: the account is SHORT 200 units of it now, it was probably sold in Kite as well. Look at Positions in Kite and buy them back there.", "short_now"),
+    ("SNX_UNSOLD", "SENSEX26D3185000CE: 200 units could not be sold before trading ended. The app sends no more orders today and sells them on the next trading day, right after the "
+                   "market opens. Look at Positions in Kite.", "unsold"),
+    ("SNX_UNSOLD", "SENSEX26D3185000CE: 200 units could not be sold before trading ended. It expires today: the exchange settles it at its closing price.", "unsold_last"),
+    ("SNX_NOT_THERE", "SENSEX26D3185000CE: Zerodha shows no holding of it, but no sale explains that. No order is sent. The app looks again in 10 s, and books it as closed when "
+                      "that stays so for 2 minutes.", "mismatch"),
+    ("SNX_SOLD_TWICE", "SENSEX26D3185000CE: the account is SHORT 200 units of it now, a sale that Zerodha had not shown for a minute was filled after all. Look at Positions in "
+                       "Kite and buy them back there.", "sold_twice"),
+    ("SNX_SOLD_TWICE", "SENSEX26D3185000CE: a sale that Zerodha had not shown for a minute was filled after all, so 200 units were sold twice. The account may be SHORT 200 units of "
+                       "it now: look at Positions in Kite and buy them back there.", "sold_twice"),
+    ("SNX_SECOND_SALE", "SENSEX26D3185000CE: its units are sold, but a second sale 261228000123 is still open at Zerodha (status OPEN). Cancel it in Kite if you see it open there. "
+                        "The app also takes it back, asked again in 5 s", "open_order"),
+    ("SNX_NOTE_BAD", "the app's own note about its last real buy cannot be read (KeyError('lot_size')). Compare Sphinx's trade in the app with Orders and Positions in Kite.", "unsure"),
+    ("SNX_NO_PRICES", "Kite gives no option prices of Sensex since 10:31: the range break waits for them. The morning and the evening trade are still tried, option by option.", "opt_silent"),
+    ("SNX_SHORT", "SENSEX26D3185000CE: the account is SHORT 200 units of it now, more of it was sold than bought, by the app or in Kite. Look at Positions in Kite and buy them back there.", "short_now"),
+    ("KILL_SWITCH", "SNX_V1: KILL waits for the sale of SENSEX26D3185000CE: Zerodha has not said yet how it ended. The app asks again and sells what is left. Do not sell it in Kite "
+                    "meanwhile. You need not press KILL again.", "kill_waits"),
+    ("CRITICAL", "SNX_V1: KILL waits for the buy order of SENSEX26D3185000CE: Zerodha has not said yet how it ended. No trade is open. You need not press KILL again.", "kill_waits"),
     ("NO_EXECUTOR", "SENSEX26D3185000CE cannot be sold: the app has no order connection. Sell it in Kite.", "sell_yourself"),
     ("NO_EXECUTOR", "SENSEX26D3185000CE: Live is on, but the app has no order connection — nothing bought", "cannot"),
     ("EOD_BACKSTOP", "SENSEX26D3185000CE: the 15:23 check could NOT sell it yet, the engine tries again; look at Positions in Kite — the engine's own sale did not run; investigate", "stuck"),
@@ -431,6 +476,12 @@ ERR = "OperationalError('database is locked')"
 check("TC-UIAL-0154 after a restart, today's closed trades that could not be read are told as that (Ember, Beacon, Sphinx), not as a position to close in Kite; an open trade that could not be read still is",
       {AW.kind_of("RESUME_FAIL", t) for t in (f"{ERR} — the day's losing-trade count starts at 0", f"{ERR} — day budget starts at 0")} == {"budget"}
       and {AW.kind_of("RESUME_FAIL", t) for t in (f"open rows could not be read: {ERR}", ERR)} == {"sess_lost"})
+# ── SNX_LIVE_SAFE_20261228 ── (DEF-343) said again and again to people who then sell in Kite: these words keep them from selling it a second time
+two = [both(k) for k in ("sale_out", "sold_twice", "short_now", "unsold")]
+check("TC-UIAL-0155 a real sale without an end: the words ask not to sell it in Kite meanwhile, as admin and as standard user; where the account is short they say to buy that many back; "
+      "a position that is left at the end of the day says when it is sold",
+      two[0].count("Do not sell it in Kite meanwhile") == 2 and all(t.count("buy that many back") == 2 and "ell it" not in t for t in two[1:3])
+      and two[3].count("on the next trading day, right after the market opens") == 2, two)
 check("TC-UIAL-0073 the button opens the strategy (an admin's by its id, a standard user's by its code name), the login, Connections or Settings",
       act("BUY_DEAD", "x", sid="VET_V1") == {"do": "strategy", "label": "Open Velvet VET V1", "id": "VET_V1"}
       and act("BUY_DEAD", "x", False, sid="VET_V1") == {"do": "strategy", "label": "Open Velvet", "name": "Velvet"}

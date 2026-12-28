@@ -175,7 +175,8 @@ import app.engine.snx_v1.sphinx_runtime as SNX_RT                               
 _snx = NS(mode=lambda: "PAPER", day_stats={"entries": 2, "exits": {"SL": 1}, "refused": None},
           cfg=lambda: {"trade_execution_mode": "PAPER", "lots": 10, "lot_size": 0, "evening_on": True, "morning_on": True, "break_on": False},
           pos=NS(symbol=PE, side="PE", mode="PAPER", entry_px=175.0, qty=650, lots=10, sl=154.0, tp=306.25, entry_ts=NOW - 900, mark=181.5,
-                 row_id="r4", leg="morning", carried=False), close_trade=lambda reason=None, ltp=None: 181.5)
+                 row_id="r4", leg="morning", carried=False), close_by_hand=lambda: 1, late=None,   # ── SNX_LIVE_SAFE_20261228 ── and a real sale nobody has confirmed
+          unsettled=lambda: {"action": "SELL", "symbol": PE, "qty": 650, "entry_ts": NOW - 40, "order": "445566"})
 _snx_live = NS(losing={"evening": 0, "morning": 1, "break": 0}, seen=[(98, "morning put 10:53: no option at the price")],
                signals=[{"leg": "morning", "side": 1, "m": 98, "done": True}], lv={"r1": 85500.0, "s1": 84700.0}, ur={"S": 812.5},
                evening={"moves": {"S": -0.4, "N": -0.31, "B": -0.35}, "mean": -0.353, "now": 0.0112, "usual": 0.0127, "said": "put", "why": None})
@@ -337,10 +338,11 @@ ROUTES = [
     ("TC-UIRUL-0047", "Sphinx", "snx_state_routes.py", "/state", SNXS.snx_state,   # ── SNX_V1_20261228 ──
      "bb_len bb_mult rsi_high rsi_low morning_stop_pct morning_target_pct morning_until morning_out break_stop_pct break_gauge break_out evening_read "
      "evening_sell evening_on morning_on break_on sl tp leg row_id signals seen picks levels diag losing refused next_session spot entries exits "
-     "gauge evening switches sl_price tp_price",
+     "gauge evening switches sl_price tp_price order",
      {"running": True, "mode": "PAPER", "phase": "IN_POSITION", "position.symbol": PE, "position.side": "PE", "position.entry": 175.0,
       "position.qty": 650, "position.lots": 10, "position.mark": 181.5, "position.entry_ts": ANY, "cfg.lots": 10,
-      "trades.0.symbol": ANY, "trades.0.net_pnl": ANY}),
+      "trades.0.symbol": ANY, "trades.0.net_pnl": ANY,
+      "unsettled.action": "SELL", "unsettled.symbol": PE, "unsettled.qty": 650, "unsettled.entry_ts": ANY}),   # ── SNX_LIVE_SAFE_20261228 ── the user's own order, without its number
     ("TC-UIRUL-0004", "Breaker", "brk_v1_state_routes.py", "/state", BRK.brk_state_route,
      "sessions sel_prints day_results status tag sl tp gtt_id",
      {"running": True, "position.symbol": PE, "position.side": "PE", "position.entry": 175.0, "position.mode": "LIVE", "position.qty": 650,
@@ -567,14 +569,14 @@ def main():
     print("── the phase chip")
     _p = {}
     for ph, ref in (("OFFLINE", None), ("PRE_OPEN", None), ("WINDOW", None), ("ARMED", None), ("NO_NEW_ENTRIES", None), ("DONE", None),
-                    ("BOOTING", None), ("WAITING_CROSS", None), ("SETUP_PENDING", None), ("HALTED", None), ("IN_POSITION", None),
+                    ("BOOTING", None), ("WAITING_CROSS", None), ("SETUP_PENDING", None), ("HALTED", None), ("IN_POSITION", None), ("NO_BOOK", None),
                     ("FROZEN", None), ("REFUSED", "CFG_MISSING: strategy config empty"), ("REFUSED", "DTE_SKIP: today is 3DTE"),
                     ("REFUSED", "DTE_SKIP 3DTE"), ("REFUSED", "EXPIRY_SKIP: expiry day")):
         _emc_eng.phase, _emc_eng.refused = (lambda ph=ph: ph), ref
         _p[(ph, (ref or "")[:8])] = (as_("standard", EMC.emc_state).get("phase"), as_("admin", EMC.emc_state).get("phase"))
     _emc_eng.phase, _emc_eng.refused = (lambda: "SETUP_PENDING"), None
     WAIT = {"PRE_OPEN", "WINDOW", "ARMED", "NO_NEW_ENTRIES", "DONE", "BOOTING", "WAITING_CROSS", "SETUP_PENDING", "HALTED"}
-    check("TC-UIRUL-0018 a standard licence sees waiting / in a position / paused / not running: when the strategy starts, stops or arms stays unsaid",
+    check("TC-UIRUL-0018 a standard licence sees waiting / in a position / paused / not running / cannot read its own trades: when the strategy starts, stops or arms stays unsaid",
           all(v[0] == ("WAITING" if k[0] in WAIT or k[1].startswith(("DTE", "EXPIRY")) else "PAUSED" if k[0] in ("FROZEN", "REFUSED") else k[0])
               for k, v in _p.items()), _p)
     check("TC-UIRUL-0018 an admin still sees the engine's own phase", all(v[1] == k[0] for k, v in _p.items()), _p)
@@ -592,7 +594,7 @@ def main():
 
 
     _orb.kill_all = _emc.kill_all = _brk.close_trade = _ic.force_square_off_all = _ts.square_off_all = _boom
-    _bb3.close_trade = _snx.close_trade = _boom   # ── BB3_PAPER_20261226 ──, ── SNX_V1_20261228 ──
+    _bb3.close_trade = _snx.close_by_hand = _boom   # ── BB3_PAPER_20261226 ──, ── SNX_V1_20261228 ──, ── SNX_LIVE_SAFE_20261228 ── its own way now
     bad_s = {n: as_("standard", fn) for n, fn in OFF}
     bad_a = {n: as_("admin", fn) for n, fn in OFF}
     check("TC-UIRUL-0019 when it fails a standard user gets a sentence and where to look, not the engine's words",

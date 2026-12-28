@@ -87,6 +87,7 @@ def tag_prefix() -> str:
 # first, writes it down, then places the order under it.
 _TAG_N = [0]
 _HINT = threading.local()
+_FOLLOWED: set = set()             # ── SNX_LIVE_SAFE_20261228 ── the tags of orders whose sender follows them itself
 
 
 def new_order_tag() -> str:
@@ -108,18 +109,29 @@ def take_tag_hint() -> Optional[str]:
 
 
 class order_tag:
-    """with order_tag(tag): executor.place_...()  — the order goes out under tag."""
+    """with order_tag(tag): executor.place_...()  — the order goes out under tag.
+    ── SNX_LIVE_SAFE_20261228 ── (DEF-343) follow=True: the caller finds the order again by this tag, whatever answer comes. The executor
+    then sends it once: after an answer that may hide a placed order it looks for the tag and, not found, raises with
+    .unclear = True instead of sending the same order through the next relay or watching for it. A clear no has
+    .unclear = False."""
 
-    def __init__(self, tag: Optional[str]):
-        self.tag = tag
+    def __init__(self, tag: Optional[str], follow: bool = False):
+        self.tag, self.follow = tag, bool(follow and tag)
 
     def __enter__(self):
         _HINT.tag = self.tag
+        if self.follow:
+            _FOLLOWED.add(self.tag)
         return self.tag
 
     def __exit__(self, *exc):
         _HINT.tag = None
+        _FOLLOWED.discard(self.tag)
         return False
+
+
+def followed(tag: Optional[str]) -> bool:                  # ── SNX_LIVE_SAFE_20261228 ──
+    return tag in _FOLLOWED
 
 
 def _order_ts(o) -> Optional[float]:

@@ -220,6 +220,7 @@ if $DO_BACKEND; then
     app.engine.snx_v1.sphinx_live
     app.engine.snx_v1.sphinx_engine
     app.engine.snx_v1.sphinx_manager
+    app.engine.snx_v1.sphinx_orders
     app.engine.snx_v1.sphinx_runtime
     app.api.snx_state_routes
     app.jobs.snx_live_eod
@@ -275,6 +276,7 @@ REQUIRED = [
     "app.engine.snx_v1.sphinx_live",
     "app.engine.snx_v1.sphinx_engine",
     "app.engine.snx_v1.sphinx_manager",
+    "app.engine.snx_v1.sphinx_orders",
     "app.engine.snx_v1.sphinx_runtime",
     "app.api.snx_state_routes",
     "app.jobs.snx_live_eod",

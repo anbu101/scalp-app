@@ -306,6 +306,26 @@ def reprice_closed_paper_trade(paper_trade_id: str, expected_price: float, new_p
     return net - float(r[4] or 0)
 
 
+# ── SNX_LIVE_SAFE_20261228 ── (TD-392) a real buy order whose rest filled after the trade was stored
+def grow_open_trade(paper_trade_id: str, *, qty: int, lots: int, entry_price: float, sl_price: float, tp_price: float) -> None:
+    """More units of the same order joined an OPEN trade: its row gets the units, the order's average price, and the stop and target
+    that follow from it. The paper twin of a real trade grows with it as long as it has the same size. Raises when nothing was written."""
+    conn = get_conn()
+    r = conn.execute("SELECT qty FROM paper_trades WHERE paper_trade_id=? AND state='OPEN'", (paper_trade_id,)).fetchone()
+    if r is None:
+        raise RuntimeError(f"no open trade {paper_trade_id}")
+    was, ids = int(r[0]), [paper_trade_id]
+    twin = _shadow.link_for(paper_trade_id) if _shadow is not None else None
+    if twin:
+        ids.append(twin)
+    n = 0
+    for rid in ids:
+        n += conn.execute("UPDATE paper_trades SET qty=?, lots=?, entry_price=?, sl_price=?, tp_price=? WHERE paper_trade_id=? AND state='OPEN' AND qty=?",
+                          (int(qty), int(lots), float(entry_price), float(sl_price), float(tp_price), rid, was)).rowcount
+    conn.commit()
+    write_audit_log(f"[DB][PAPER] GROWN trade_id={paper_trade_id} {was} -> {qty} units @ {entry_price} ({n} rows)")
+
+
 def close_paper_trade(
     *,
     paper_trade_id: str,

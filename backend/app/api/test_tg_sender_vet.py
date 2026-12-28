@@ -94,6 +94,32 @@ def t_card_caption():
     check("caption kept within Telegram's 1024-character cap", len(caps[2]) <= 1024, str(len(caps[2])))
 
 
+# ── SNX_LIVE_SAFE_20261228 ── (DEF-372)
+def t_refused_as_html():
+    """Telegram, as it is: a message in HTML with a "<" that opens no tag it knows is refused as a whole (400)."""
+    import re
+    setup()
+
+    def telegram(url, json=None, data=None, files=None, timeout=None):
+        POSTS.append((url, dict(json or data)))
+        rest = re.sub(r"</?(b|strong|i|em|u|s|code|pre|a)(\s[^<>]*)?>", "", (json or {}).get("text", ""))
+        return Resp(400 if (json or {}).get("parse_mode") == "HTML" and "<" in rest else 200)
+    TA.requests.post = telegram
+    bad = "🚨 <b>CRITICAL ALERT</b>\nStrategy: Sphinx\nthe sale did not go through (ConnectTimeout(<urllib3.connection.HTTPSConnection object at 0x1>)); 5 &lt; 6"
+    ok = TA.send_telegram_message("TOKEN-DIVA", PRIVATE, bad)
+    n = len(POSTS)
+    fine = TA.send_telegram_message("TOKEN-DIVA", PRIVATE, "<b>CRITICAL ALERT</b>")
+    check("TC-API-0339 a message whose text carries a \"<\" (as in the text of an error) reaches the phone: it is sent once more as plain text, complete and without the tags; "
+          "any other message is sent once, as before",
+          ok is True and n == 2 and "parse_mode" not in POSTS[1][1] and POSTS[1][1]["text"] ==
+          "🚨 CRITICAL ALERT\nStrategy: Sphinx\nthe sale did not go through (ConnectTimeout(<urllib3.connection.HTTPSConnection object at 0x1>)); 5 < 6"
+          and fine is True and len(POSTS) == 3 and POSTS[2][1]["parse_mode"] == "HTML", (ok, n, POSTS))
+    TA.requests.post = lambda url, json=None, timeout=None: POSTS.append((url, dict(json))) or Resp(400)
+    n = len(POSTS)
+    check("TC-API-0340 a message that Telegram refuses both ways counts as not sent, and it is not tried for ever",
+          TA.send_telegram_message("TOKEN-DIVA", PRIVATE, "a < b") is False and len(POSTS) == n + 2, POSTS[n:])
+
+
 # ── 2. Velvet trade activity ───────────────────────────────────────────
 def t_vet_activity():
     import app.engine.vet.vet_manager as VM
@@ -158,7 +184,7 @@ def t_routing_market_makers():
 
 
 if __name__ == "__main__":
-    for fn in (t_label, t_card_caption, t_vet_activity, t_routing_market_makers):
+    for fn in (t_label, t_card_caption, t_refused_as_html, t_vet_activity, t_routing_market_makers):
         try:
             fn()
         except Exception as e:

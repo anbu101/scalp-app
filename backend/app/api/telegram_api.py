@@ -71,6 +71,8 @@ channels[0] ("Primary"), leaving channels[1] empty/disabled. Fail-safe: a bad
 file yields an empty (no-channel) config, never a crash.
 """
 
+import html
+import re
 import requests
 import threading   # ── STILL_WORKING_20261224 ──
 import time   # ── TG_SENDER_LABEL_20261111 ──
@@ -1072,6 +1074,11 @@ def send_telegram_message(bot_token: str, chat_id: str, message: str, parse_mode
         payload["reply_markup"] = reply_markup
     try:
         response = requests.post(url, json=payload, timeout=10)
+        if response.status_code == 400 and str(parse_mode or "").upper() == "HTML":
+            # ── SNX_LIVE_SAFE_20261228 ── (DEF-372) a "<" that opens no tag, as in the text of an error: Telegram refuses the whole message. Sent as plain text
+            payload.pop("parse_mode")
+            payload["text"] = html.unescape(re.sub(r"</?(?:b|strong|i|em|u|s|code|pre|a)(?:\s[^<>]*)?>", "", message))
+            response = requests.post(url, json=payload, timeout=10)
         return response.status_code == 200
     except Exception as e:
         print(f"[TELEGRAM] Send failed: {e}")

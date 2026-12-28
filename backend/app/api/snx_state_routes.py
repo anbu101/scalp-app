@@ -17,7 +17,7 @@ _EMPTY = {"ok": True, "running": False, "strategy": "SNX_V1", "mode": "OFF", "ph
           "signals": [], "seen": [], "picks": [], "expiry": None, "next_session": None, "levels": None,
           "gauge": {"value": None, "at": None, "need": 1.25, "minutes": 0, "missed": 0, "history": {"S": 0, "N": 0, "B": 0}, "note": None},
           "evening": {"moves": None, "mean": None, "now": None, "usual": None, "said": None, "why": None},
-          "switches": {"evening": True, "morning": True, "break": True}}
+          "switches": {"evening": True, "morning": True, "break": True}, "unsettled": None}      # ── SNX_LIVE_SAFE_20261228 ── a real order nobody has confirmed yet
 
 
 def _num(v, digits):
@@ -42,7 +42,7 @@ def snx_state():
         cfg = dict(core.FLAT_DEFAULTS, **{k: own[k] for k in ("lots", "lot_size", "evening_on", "morning_on", "break_on") if k in own})
         out.update({"running": True, "mode": mgr.mode(), "heartbeat_ts": getattr(eng, "last_poll_ts", None), "cfg": cfg,
                     "day": dict(mgr.day_stats or {}),
-                    "switches": {leg: bool(cfg[f"{leg}_on"]) for leg in core.LEGS}})
+                    "switches": {leg: bool(cfg[f"{leg}_on"]) for leg in core.LEGS}, "unsettled": mgr.unsettled()})
         if eng is not None:
             out["phase"] = eng.phase()
             out["ready"] = bool(eng.ready)
@@ -97,6 +97,7 @@ def snx_square_off():
         mgr = get_snx_manager()
         if mgr is None:
             return {"ok": False, "error": "runtime not up"}
-        return {"ok": True, "closed": 1 if mgr.close_trade(reason="MANUAL") is not None else 0}
+        n = mgr.close_by_hand()                            # ── SNX_LIVE_SAFE_20261228 ── with the rest of a real buy that is still on its way; waits: that one has no end yet
+        return {"ok": True, "closed": n, "waits": mgr.late is not None, "sale": bool(getattr(mgr.pos, "sale", None))}
     except Exception as e:
         return {"ok": False, "error": repr(e)}

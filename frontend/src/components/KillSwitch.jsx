@@ -65,6 +65,8 @@ function plainLines(detail) {
     if (d.startsWith("watching:")) return "It is switched to PAPER by itself once everything is closed.";
     if (d.startsWith("positions flat")) return "Everything is closed, but it is still in LIVE mode. Switch it to PAPER in Settings.";
     if (d.startsWith("The strategy is not running")) return d;
+    if (UNSETTLED.test(d)) return `Zerodha has not said yet how the order for ${d.match(UNSETTLED)[1]} ended. The app asks again, and sells at once what it still buys.`;   // ── SNX_LIVE_SAFE_20261228 ──
+    if (UNSOLD.test(d)) return `The sale of ${d.match(UNSOLD)[1]} is not confirmed yet. The app asks Zerodha again, and sells by itself what is left.`;
     return CONTRACT.test(d) && !d.includes("ERROR") ? d.replace(LEG_ID, "") : null;
   }).filter(Boolean);
 }
@@ -286,7 +288,9 @@ export default function KillSwitch({ strategyId }) {
           {report.lost && (
             <div>Look which positions are open. If {name} is still LIVE, press KILL again.</div>
           )}
-          {report.remaining > 0 && (
+          {report.remaining > 0 && (report.detail || []).some((d) => UNSETTLED.test(d) || UNSOLD.test(d)) ? (
+            <div>It waits for one order that Zerodha has not answered. The app does the rest by itself: look at Orders in Kite, and sell nothing there meanwhile.</div>   /* ── SNX_LIVE_SAFE_20261228 ── */
+          ) : report.remaining > 0 && (
             <div>{report.remaining} position(s) still open — {report.not_running ? "close them in Kite" : "check Kite, then retry"}.</div>   /* ── ACCOUNT_GUARD_20261224 ── */
           )}
           {report.remaining < 0 && (
@@ -311,6 +315,8 @@ export { BY_HAND };
 const legWords = (t) => t.replace(/(BUY|SELL) (\d+) (\S+?)(?=[,.:]| \(|$)/g, (_, way, qty, sym) => `${way === "BUY" ? "bought" : "sold"} ${strikeWords(sym)} ${expiryWords(contract(sym).expiry)} (${qty})`.replace("  ", " "));
 const plain = (t) => t.replace(/, then press KILL again/g, ", then try again").replace(/press KILL again/g, "close it again").replace(/ \(GTT\)/g, "").replace(/\bKILL\b/g, "closing");
 /* kill_check.closed_text: nothing of the trade is open at the broker any more, and the app's own book still has it. Closing it once more would open a new position */
+const UNSETTLED = /^a buy order is not settled: (\S+)$/;   // ── SNX_LIVE_SAFE_20261228 ── (TD-392) Sphinx: its buy has no clear answer yet
+const UNSOLD = /^its sale is not settled: (\S+)$/;   // ── SNX_LIVE_SAFE_20261228 ── nor has its sale
 const CLOSED_THERE = /^(.*): closed at the broker, and the app has not written that down yet/;
 /* what a line of "detail" means; "" = nothing worth saying (it went well, or the title says it); null = not known here */
 const DETAIL = [
@@ -323,6 +329,8 @@ const DETAIL = [
   [/^Still open: (.*)$/, (m) => `Still open: ${legWords(m[1])}`],
   [/^still open: (\S+)$/, (m) => `Still open: ${strikeWords(m[1])}.`],
   [/^(\S+) (\S+) is still open$/, (m) => `${strikeWords(m[2])} is still open.`],
+  [UNSETTLED, (m) => `Zerodha has not said yet how the order for ${strikeWords(m[1])} ended. The app asks again, and sells at once what it still buys.`],
+  [UNSOLD, (m) => `The sale of ${strikeWords(m[1])} is not confirmed yet. The app asks Zerodha again, and sells by itself what is left.`],
   [/^watching: /, "The app goes on watching: once everything is closed, it goes to paper by itself (for up to 30 minutes)."],
   [/^The entry order /, (m) => plain(m.input)],
   [/its entry order was on its way/, "An entry order was on its way when the app restarted, and is not checked yet."],
@@ -355,6 +363,10 @@ export function killWords(rep, { name, admin = false } = {}) {
     return say(unsure ? "warn" : "good", `${none ? "" : "Closed. "}${name} is on PAPER now.`, [none ? "Nothing was open." : "", unsure].filter(Boolean).join(" "));
   }
   if ((rep.detail || []).some((d) => CLOSED_THERE.test(d))) return say("bad", `${name} is still LIVE: the app has not written down yet that its trade is closed.`);
+  // ── SNX_LIVE_SAFE_20261228 ── (Sphinx) one order without an end: the app does the rest by itself
+  const has = (re) => (rep.detail || []).some((d) => re.test(d)), still = rep.mode === "PAPER" || rep.mode === "OFF" ? "" : `, and ${name} is still LIVE`;
+  if (rep.remaining > 0 && has(UNSOLD)) return say("bad", `Not everything is closed${still}.`, "Its sale is on the way. Do not sell it in Kite meanwhile, or it may be sold twice.");
+  if (rep.remaining > 0 && has(UNSETTLED) && !has(/^still open: /)) return say("bad", `One buy order has no end yet${still}.`, `No trade is open. Look at Orders in Kite; you need not close it again.`);
   if (rep.remaining > 0) return say("bad", `Not everything is closed, and ${name} is still LIVE.`, `${count(rep.remaining, "position")} ${rep.remaining === 1 ? "is" : "are"} still open. ${rep.not_running ? `The strategy is not running, so the app cannot close it: ${BY_HAND}.` : `Look in ${KITE}, then try again.`}`);
   return say("bad", `It is not known whether everything is closed, and ${name} is still LIVE.`, `Look in ${KITE} before anything else.${rep.not_running ? ` The strategy is not running, so the app cannot close what is still open: ${BY_HAND}.` : ""}`);
 }

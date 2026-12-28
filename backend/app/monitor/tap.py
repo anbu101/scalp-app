@@ -164,8 +164,12 @@ def _clock() -> float:
     return time.time()
 
 
+SAYS_ITS_MODE = ("SNX_V1",)        # ── SNX_LIVE_SAFE_20261228 ── (DEF-343) its alerts say themselves whether real money is in them: a real order that is still out is
+                                   # told although the strategy was set to PAPER meanwhile
+
+
 def _configured_paper(sid: str) -> bool:
-    if not sid:
+    if not sid or sid in SAYS_ITS_MODE:
         return False
     try:
         from app.config.strategy_loader import load_strategy_config

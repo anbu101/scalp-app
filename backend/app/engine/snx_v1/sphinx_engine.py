@@ -31,7 +31,7 @@ from app.services.still_working import beat
 from app.engine.snx_v1 import sphinx_core as core
 from app.engine.snx_v1 import sphinx_lines as SL
 from app.engine.snx_v1.sphinx_core import INDEXES, NB, OPEN_MIN, SIDES, hm, mm
-from app.engine.snx_v1.sphinx_feed import EXCH, KEY, SAY, TOKEN, SphinxFeed, day_start, epoch_of, minute_of_day, naive_ist
+from app.engine.snx_v1.sphinx_feed import EXCH, KEY, SAY, TOKEN, SphinxFeed, day_start, epoch_of, in_words, minute_of_day, naive_ist
 from app.engine.snx_v1.sphinx_live import SAY_LEG, SAY_SIDE, Chain, LiveDay, due
 from app.engine.snx_v1.sphinx_manager import EXIT_WORDS, SphinxManager
 
@@ -39,7 +39,7 @@ SETTINGS = ("lots", "lot_size", "evening_on", "morning_on", "break_on")      # e
 SETTLE_S = 3                       # let the minute's candle publish before reading it
 FIRST_M = 2                        # no rule can signal before 09:17 has closed: no candle is asked for before 09:18
 ASK_FROM_M = 5                     # the first quote call is at 09:21 (for 09:20)
-ASK_AFTER_S, ASK_UNTIL_S, ASK_EVERY_S = 1, 15, 2
+ASK_AFTER_S, ASK_UNTIL_S, ASK_EVERY_S, ASK_ANYWAY_S = 1, 15, 2, 6      # (after 6 s the chains go before the held option)
 SPOT_WAIT_S = 90                   # then alert that the index minute is missing (decisions wait for it)
 EVENING_WAIT_S = 45                # so long the evening reading waits for the 15:14 candles of NIFTY and BankNifty
 LATE_S = 60                        # a decision older than this buys nothing
@@ -56,6 +56,7 @@ HISTORY_DAYS, HISTORY_FROM = 60, 8 * 60
 WINDOW = (9 * 60 + 5, 15 * 60 + 44)
 KEEP_MINUTES = 338                 # a day with fewer known minutes is not kept for the gauge
 GAUGE_SAY_M = 20                   # 09:35: say once that there is no gauge
+QUIET_M = 5                        # ── SNX_LIVE_SAFE_20261228 ── an index whose option prices came today and stay away so many minutes: said once
 
 
 def _app_history(store, upto: date) -> dict:
@@ -103,12 +104,17 @@ class SphinxEngine:
         self.next_m, self.first_m = 0, None
         self.boot_tries, self.boot_at, self.boot_alerted = 0, 0.0, False
         self._adopted, self._without = False, 0             # open rows read; tries with Sensex but without another index
+        self._closed = self.gm.closed                      # ── SNX_LIVE_SAFE_20261228 ── the closed trades it knows of
         self._prior: Dict[str, dict] = {}
         self.asked = -1                                    # the last minute whose answer came or was given up
         self.answers = self.missed = 0
         self._ask_at = self._strikes_at = self._poll_at = self._priced_at = 0
         self._index_at = {}                                # index -> when its candles were asked for last
         self._filling, self._fill_at = False, 0
+        # ── SNX_LIVE_SAFE_20261228 ── index -> [asked minutes in a row without its option prices, the first of them]; those that were said
+        self._gaps: Dict[str, list] = {}
+        self._silent: set = set()
+        self._heard, self._cut = True, 0                   # did Kite answer for every option of the last pick that was asked for? those left out by the engine's own limit
         self._tries: Dict[tuple, int] = {}
         self.lines: Dict[str, Optional[dict]] = {}
         self.gauge_at: Optional[int] = None
@@ -218,6 +224,7 @@ class SphinxEngine:
         self._mode = self.gm.mode()
         if not self.ready:
             self._try("BOOT", self._try_boot, now_i)
+        self._try("LATE_BUY", self._follow, now_i)
         self._try("HELD", self._held, now_i)
         if not self.ready:
             return
@@ -238,19 +245,43 @@ class SphinxEngine:
         self._saw = px is not None
         return last, px
 
+    def _follow(self, now_i: int) -> None:
+        """── SNX_LIVE_SAFE_20261228 ── (DEF-343) A real buy nobody could settle: what it bought meanwhile is the open trade, or joins it."""
+        if not self._adopted:                              # (the rows of the trade book are taken up first)
+            return
+        b = self.gm.late
+        did, p, live = self.gm.follow(), self.gm.pos, self.live
+        if not did or live is None:
+            return
+        m, leg = max(0, min(NB - 1, self._m(now_i))), SAY_LEG.get(b["leg"], b["leg"])
+        if p is None or did == "nothing":
+            live._see(m, f"{leg}: its order is over, nothing was bought")
+            return
+        self._took(p.leg, SIDES.index(p.side), self._m(p.sig_ts), p.entry_px, self._m(p.entry_ts), carried=p.carried)
+        live._see(m, f"{leg}: its order filled late, {p.qty} units " + ("are sold at once" if p.leaving else "now"))
+
+    def _took(self, leg: str, side: int, sig: int, px: float, minute: int, carried: bool = False) -> None:
+        self.live.bought(leg if leg in self.live.legs else "morning", side, sig, px, minute, carried=carried)
+        for sg in self.live.signals:
+            if sg["m"] == sig and sg["leg"] == leg and sg["side"] == side:
+                sg["done"] = True
+
     def _held(self, now_i: int) -> None:
         pos, live = self.gm.pos, self.live
         if pos is None:
-            if live is not None and live.hold is not None:           # closed outside the engine (KILL, the panel, the 15:23 job)
-                live.sold(self.gm.last_net, self._m(now_i))
+            if live is not None and (live.hold is not None or self.gm.closed != self._closed):      # closed outside the engine (KILL, the panel, the 15:23 job)
+                self._sold(self._m(now_i))
             return
         m, at = self._m(now_i), minute_of_day(now_i)
         why = getattr(pos, "leaving", None) or due(pos.leg, pos.carried, m, self.rules)
+        if pos.carried and m < self.rules["evening"]["out"] and why not in ("KILL", "MANUAL"):
+            why = None                                               # ── SNX_LIVE_SAFE_20261228 ── (one that could not be sold yesterday: at 09:16 too)
         if why is None and at >= BACKSTOP_MIN and pos.leg != "evening":
             why = "EOD"
             self.gm.alert_once(f"backstop{pos.symbol}", "EOD_BACKSTOP", f"{pos.symbol} still open at {at // 60:02d}:{at % 60:02d} — "
                                f"sold now; its own sale at {hm(self.rules[pos.leg]['out'])} did not run", "critical")
-        pos.leaving = why                                            # once it has to go it goes, whatever the price does meanwhile
+        if why:
+            pos.leaving = why                                        # once it has to go it goes, whatever the price does meanwhile
         every = EVENING_POLL_S if pos.leg == "evening" and why is None else EXIT_POLL_S
         if now_i - self._poll_at < every or (why is None and pos.carried) or m < 0:
             return
@@ -273,21 +304,56 @@ class SphinxEngine:
             self._bump("no_sale_price")
             pos.waits = getattr(pos, "waits", None) or now_i
             if now_i - pos.waits >= 30:
-                self.gm.alert_once(f"noprice{pos.symbol}{why}", "BROKER_UNREADABLE", f"{pos.symbol}: its sale ({EXIT_WORDS.get(why, why)}) "
+                self.gm.alert_once(f"noprice{pos.symbol}{pos.sig_ts}{why}", "BROKER_UNREADABLE", f"{pos.symbol}: its sale ({EXIT_WORDS.get(why, why)}) "
                                    "waits for a price: Kite gives none. Tried again every 2 seconds.", "error")
-            return
-        pos.waits = None
-        self._sell(why, px, last)
+            if pos.mode != "LIVE" or now_i - pos.waits < 30:
+                self._unsold(pos, at)
+                return                                               # (── SNX_LIVE_SAFE_20261228 ── a real order finds a price of its own)
+        else:
+            pos.waits = None
+        if self._sell(why, px, last) is None:
+            self._unsold(pos, at)
+
+    def _unsold(self, pos, at: int) -> None:
+        """── SNX_LIVE_SAFE_20261228 ── The last minute of the day, and a real option that had to go is still there."""
+        n = pos.qty - pos.sold_units - int((pos.sale or {}).get("done") or 0)
+        if at >= WINDOW[1] and pos.mode == "LIVE" and self.gm.pos is pos and n > 0:
+            self.gm.alert_once(f"unsold{pos.symbol}{pos.sig_ts}", "SNX_UNSOLD", f"{pos.symbol}: {n} units could not be sold before trading ended. " + (
+                "It expires today: the exchange settles it at its closing price." if self.expiry == self.day else
+                "The app sends no more orders today and sells them on the next trading day, right after the market opens. Look at Positions in Kite."), "critical")
 
     def _sell(self, why: str, px: Optional[float], last: Optional[float] = None) -> Optional[float]:
-        got = self.gm.close_trade(reason=why, ltp=px)
+        got = self.gm.close_trade(reason=why, ltp=px, again=True)
         if got is not None:
             if px and last is not None and px != last:
                 self._bump("sold_at_bid")
                 write_audit_log(f"[SNX][EXIT] ₹{px} is the best bid: the option had not traded for over a minute")
             if self.live is not None:
-                self.live.sold(self.gm.last_net, self._m(int(self.clock())))
+                self._sold(self._m(int(self.clock())))
         return got
+
+    def _sold(self, m: int) -> None:
+        """The open trade is gone. ── SNX_LIVE_SAFE_20261228 ── The parts of one buy count as one trade among the day's losing ones."""
+        unseen, self._closed = self.live.hold is None, self.gm.closed      # (its late buy came and was sold in one go: the engine never saw it)
+        self.live.sold(self.gm.last_net, m)
+        if self.gm.parts or unseen:
+            try:
+                self.live.losing = self._losing(self.gm.today_rows(self.ds))
+            except Exception as e:
+                write_audit_log(f"[SNX][EXIT] the day's losing trades could not be counted again: {e!r}")
+
+    def _losing(self, rows: list) -> Dict[str, int]:
+        """Today's closed trades that lost money, per kind of trade; rows of the same contract and signal are one trade."""
+        net: Dict[tuple, float] = {}
+        for r in rows:
+            if r.get("exit_price") is None or str(r.get("exit_reason") or "") == "STALE":
+                continue
+            k = (str(r.get("trade_class") or "morning"), r["symbol"], r.get("candle_ts"))
+            net[k] = net.get(k, 0.0) + self.gm.net_of(r["entry_price"], r["exit_price"], int(r["qty"]), r["symbol"])
+        out = {leg: 0 for leg in core.LEGS}
+        for (leg, _, _), v in net.items():
+            out[leg] = out.get(leg, 0) + (v < 0)
+        return out
 
     # ── boot: settings, warm-up, contracts, restart ──
     def _refuse(self, code: str, msg: str, severity: str) -> None:
@@ -337,7 +403,7 @@ class SphinxEngine:
         gone = [SAY[ix] for ix in INDEXES if ix not in self._prior]
         self._without += bool(gone)
         if gone and self._without < WITHOUT_TRIES:                   # (a refused call when everybody asks at once is no reason)
-            return self._blind(at, "WARMUP", f"no warm-up of {' and '.join(gone)}", "NO_WARMUP")
+            return self._blind(at, "WARMUP", f"no warm-up of {in_words(gone)}", "NO_WARMUP")
         try:
             listed = self.feed.chains(self.day)
         except Exception as e:
@@ -365,7 +431,7 @@ class SphinxEngine:
         write_audit_log(
             f"[SNX][BOOT] armed: mode={self._mode} lots={self.cfg['lots']} lot={self.cfg['lot_size'] or sorted(lot)} "
             f"evening={self.cfg['evening_on']} morning={self.cfg['morning_on']} break={self.cfg['break_on']}; warm-up "
-            f"{len(prior['S'])} sessions to {self.sessions[-1]}{', without ' + ' and '.join(gone) if gone else ''}; "
+            f"{len(prior['S'])} sessions to {self.sessions[-1]}{', without ' + in_words(gone) if gone else ''}; "
             + "; ".join(f"{SAY[ix]} {c.expiry} ({len(c.listed)} contracts)" for ix, c in self.chains.items())
             + f"; next session {self.next_day}, {self.left} left to the expiry; gauge history "
             + ", ".join(f"{SAY[ix]} {len(self.past[ix])}" for ix in INDEXES)
@@ -393,9 +459,14 @@ class SphinxEngine:
                     self.gm.resume_row(r, carried=not same)
                 else:
                     self.gm.mark_stale(r, "a day trade, the app was closed through its sale")
+            if self.gm.pos is None:
+                self.gm._keep_sale(None)                             # (a note of a sale that is over)
             return True
         except Exception as e:
             self.gm.alert_once("rows", "RESUME_FAIL", f"open rows could not be read: {e!r} — tried again every minute, nothing is bought until then", "error")
+            if self.boot_tries > 1 and (self.gm.mode() == "LIVE" or self.gm.live_left()):      # ── SNX_LIVE_SAFE_20261228 ── a minute later: a real trade may hang on it
+                self.gm.alert_once("rows2", "RESUME_FAIL", "Sphinx: the app cannot read its trade book, so it does not know whether a trade is open. Look at Positions in Kite: "
+                                   "a Sensex option of Sphinx that is open there is not watched now. Tried again every minute.", "critical", raw=repr(e))
             return False
 
     def _gone_contract(self) -> None:
@@ -415,15 +486,11 @@ class SphinxEngine:
         except Exception as e:
             self.gm._alert("RESUME_FAIL", f"{e!r} — the day's losing-trade count starts at 0", "error")
             rows, last = [], None
-        for r in rows:
-            if r.get("exit_price") is None or str(r.get("exit_reason") or "") == "STALE":
-                continue
-            if self.gm.net_of(r["entry_price"], r["exit_price"], int(r["qty"]), r["symbol"]) < 0:
-                leg = str(r.get("trade_class") or "morning")
-                live.losing[leg] = live.losing.get(leg, 0) + 1
+        live.losing, self._closed = self._losing(rows), self.gm.closed
         if last is not None:
             live.sold_m = self._m(last)
-        self.gm.day_stats["entries"] = len(rows)
+        self.gm.day_stats["entries"] = n = len({(r["symbol"], r.get("candle_ts")) for r in rows})
+        self.gm.parts = self.gm.parts or len(rows) > n     # ── SNX_LIVE_SAFE_20261228 ── a buy of before the restart came in parts
         p = self.gm.pos
         if p is not None:
             live.bought(p.leg if p.leg in live.legs else "morning", SIDES.index(p.side), self._m(p.sig_ts), p.entry_px,
@@ -548,8 +615,10 @@ class SphinxEngine:
             if self.first_m is not None and m >= self.first_m:
                 self.missed += 1
                 write_audit_log(f"[SNX][CHAIN] {hm(m)}: no answer from Kite in {ASK_UNTIL_S} s — a missed minute")
+            if self._ask_at >= self._end(m):                         # (while the app sleeps or the strategy is off nobody asks)
+                self._came(m, {ix: False for ix, c in self.chains.items() if c.K})
             return
-        if late < ASK_AFTER_S or now_i - self._ask_at < ASK_EVERY_S or now_i <= self._priced_at:
+        if late < ASK_AFTER_S or now_i - self._ask_at < ASK_EVERY_S or (now_i <= self._priced_at and late < ASK_ANYWAY_S):
             return                                                   # (one quote call a second: the held option's was now)
         self._ask_at = now_i
         with self.lock:
@@ -562,15 +631,52 @@ class SphinxEngine:
             self._bump("ask_failed")
             write_audit_log(f"[SNX][CHAIN] {hm(m)}: {e!r} — tried again")
             return
-        took = time.monotonic() - t0
+        took, late = time.monotonic() - t0, int(self.clock()) - self._end(m)
+        if late > ASK_UNTIL_S:                                       # ── SNX_LIVE_SAFE_20261228 ── (by now these are the prices of a later moment: the next look gives the minute up)
+            return
         words = [self._take(ix, m, asked[ix], q) for ix in asked]
         if not any(w for w in words):
             return
         self.asked = m
         self.answers += 1
+        self._came(m, {ix: bool(w) for ix, w in zip(asked, words)})
         if self.answers <= 5 or self.answers % 60 == 0 or not all(words):
             write_audit_log(f"[SNX][CHAIN] {hm(m)}: {len(names)} names in {took:.2f} s, {late} s after the minute; "
                             + "; ".join(w or f"{SAY[ix]} NOTHING" for ix, w in zip(asked, words)))
+
+    # ── SNX_LIVE_SAFE_20261228 ── (DEF-349) an index whose option prices stop: the range break takes no signal while one is missing
+    def _came(self, m: int, came: Dict[str, bool]) -> None:
+        """Minute m was asked for: whose option prices came?"""
+        for ix, ok in came.items():
+            if ok:
+                self._gaps.pop(ix, None)
+                self._silent.discard(ix)
+            else:
+                self._gaps.setdefault(ix, [0, m])[0] += 1
+        self._say_silent(m)
+
+    def _gone_quiet(self) -> Dict[str, int]:
+        """The indexes that answered today and have not in the last minutes that were asked for -> the first minute missing."""
+        with self.lock:
+            seen = {ix for ix, c in self.chains.items() if c.snap.any()}
+        return {ix: g[1] for ix, g in self._gaps.items() if ix in seen and g[0] >= QUIET_M}
+
+    def _say_silent(self, m: int) -> None:
+        if self.live is None:
+            return
+        new = {ix: q for ix, q in self._gone_quiet().items() if ix not in self._silent}
+        gauge = self.live.legs["break"]["on"] and m <= mm(self.cfg["break_until"])
+        if "S" in new and m <= mm(self.cfg["evening_read"]):
+            self._silent.update(new)
+            self._no_prices(f"No option prices of {in_words(new)} since {hm(min(new.values()))}", gauge)
+        elif new and gauge and "S" not in self._silent:              # (while Sensex has none it waits already)
+            self._silent.update(new)
+            self.gm._alert("SNX_GAUGE_OFF", f"Range break waits: no option prices of {in_words(new)} since {hm(min(new.values()))}. "
+                           "The morning and the evening trade go on. It comes back by itself when the prices do.", "warning")
+
+    def _no_prices(self, what: str, gauge: bool) -> None:
+        """No chain of Sensex. A signal of the two other trades still asks for its few options one by one."""
+        self.gm.alert_once(f"none{what}", "SNX_NO_PRICES", what + (": the range break waits for them" if gauge else "") + ". The morning and the evening trade are still tried, option by option.", "error")
 
     def _take(self, ix: str, m: int, asked: list, q: dict) -> str:
         """One chain out of the answer. -> what came, in words ("" = nothing usable)."""
@@ -744,6 +850,9 @@ class SphinxEngine:
         if self.live is None or not self.live.legs["break"]["on"] or self._mode == "OFF":
             return None
         m = min(self.next_m, NB) - 1
+        quiet = self._gone_quiet()                                   # ── SNX_LIVE_SAFE_20261228 ──
+        if quiet:
+            return f"no option prices of {in_words(quiet)} since {hm(min(quiet.values()))}"
         if self.gauge_at is not None and self.gauge_at >= m:
             return None
         if m < ASK_FROM_M:
@@ -764,6 +873,11 @@ class SphinxEngine:
     def _say_gauge(self, m: int, x: float) -> None:
         if m < GAUGE_SAY_M or m > mm(self.cfg["break_until"]) or np.isfinite(x) or self.gauge_at is not None:
             return
+        if not self.answers:                                         # ── SNX_LIVE_SAFE_20261228 ── not one answer since the first question of this run
+            n, first = max(self._gaps.values(), default=(0, 0))
+            if n >= QUIET_M and self.live.legs["break"]["on"] and self._mode != "OFF":
+                self._no_prices(f"Kite gives no option prices since {hm(first)}", True)
+            return
         why = self.gauge_note()
         if why and not self._filling and not self._hist_busy and "being read" not in why:
             self.gm.alert_once("gauge", "SNX_GAUGE_OFF", f"Range break is off today: {why}. The morning and the evening trade go on. "
@@ -777,12 +891,13 @@ class SphinxEngine:
             fast = bool(c.K) and m >= 1 and bool(c.snap[m]) and bool(c.snap[m - 1])
             if fast:
                 k = core.pick_strike(a["spot"], side, cap, lambda K: c.quote(K, side, m), self.cfg)
+        self._heard, self._cut = True, 0                             # ── SNX_LIVE_SAFE_20261228 ── (DEF-350) "no option" and "no answer" are two things
         if fast:
             return self._picked(a, k, 0)
         # no answer for that minute (before 09:21, or a missed one): what they cost now, then the minute's candles, a few
         near = core.nearest(a["spot"], core.STEP["S"])
         meta = {K: v for (K, s), v in c.listed.items() if s == side and abs(K - near) <= 10 * core.STEP["S"] + 1}
-        names, now_q, asked = [f"BFO:{v['sym']}" for v in meta.values()], {}, [0]
+        names, now_q, asked, blind = [f"BFO:{v['sym']}" for v in meta.values()], {}, [0], [0]
         for k in range(3):
             try:
                 now_q = self.feed.quotes(names)
@@ -800,6 +915,7 @@ class SphinxEngine:
             if r and (px > cap * CEIL_SLACK or int(r.get("volume") or 0) < float(self.cfg["min_units"])):
                 return px, 0                                         # too dear, or not that many units the whole day
             if asked[0] >= PICK_FETCHES:
+                self._cut += 1                                       # (the engine's own limit: no fault of Kite's)
                 return None
             for k in range(3):
                 self.sleep(PICK_PAUSE_S)
@@ -810,8 +926,11 @@ class SphinxEngine:
                 except Exception as e:
                     write_audit_log(f"[SNX][PICK] {v['sym']} {e!r}")
                     self.sleep(1.0)
+            blind[0] += 1
             return None
-        return self._picked(a, core.pick_strike(a["spot"], side, cap, quote, self.cfg), asked[0])
+        k = core.pick_strike(a["spot"], side, cap, quote, self.cfg)
+        self._heard = k is not None or not blind[0]                  # an option that could not be read may have been the one
+        return self._picked(a, k, asked[0])
 
     def _picked(self, a, k, asked: int):
         self.picks = (self.picks + [{"at": hm(a["sig"]), "leg": a["leg"], "strike": k[0] if k else None, "asked": asked}])[-6:]
@@ -821,7 +940,12 @@ class SphinxEngine:
         k, say = self._pick(a, m), f"{SAY_LEG[a['leg']]}, {SAY_SIDE[a['side']]}"
         if k is None:
             self._bump("no_option")
-            self.live._see(m, f"{say}: no option up to ₹{a['cap']:,.0f} traded {self.cfg['min_units']} units in that minute — not bought")
+            if not self._heard:
+                self.live._see(m, f"{say}: Kite did not give the option prices of that minute — not bought")
+                self.gm._alert("NO_QUOTE", f"{say} of {hm(m)}: Kite did not give the option prices of that minute — nothing bought", "error")
+                return False
+            self.live._see(m, f"{say}: " + (f"none of the {PICK_FETCHES} options looked at" if self._cut else f"no option up to ₹{a['cap']:,.0f}")
+                           + f" traded {self.cfg['min_units']} units in that minute — not bought")
             write_audit_log(f"[SNX][PICK] {a['leg']} {hm(m)}: no option at or under ₹{a['cap']:,.2f} that traded "
                             f"{self.cfg['min_units']} units in that minute — not bought")
             return False
@@ -842,13 +966,13 @@ class SphinxEngine:
         px = self.gm.open_trade(symbol=v["sym"], token=v["token"], side=SIDES[a["side"]], leg=a["leg"], ltp=ltp,
                                 sig_ts=self.ds + (OPEN_MIN + m) * 60, stop_frac=r["stop"], target_frac=r["target"],
                                 lot=v["lot"], note=note)
-        if px is None:
-            self.live._see(m, f"{say}: the buy did not go through")
+        if px is None:                                               # ── SNX_LIVE_SAFE_20261228 ── an order whose end nobody knows is not "did not go through"
+            b = self.gm.late
+            mine = b is not None and b["leg"] == a["leg"] and b["sig_ts"] == self.ds + (OPEN_MIN + m) * 60
+            self.live._see(m, f"{say}: " + ("the buy did not go through" if b is None else "its order is not settled at Zerodha yet" if mine else
+                                            f"no order sent, the one for {b['symbol']} is not settled at Zerodha yet"))
             return False
-        self.live.bought(a["leg"], a["side"], m, px, self._m(int(self.clock())))
-        for sg in self.live.signals:
-            if sg["m"] == m and sg["leg"] == a["leg"] and sg["side"] == a["side"]:
-                sg["done"] = True
+        self._took(a["leg"], a["side"], m, px, self._m(int(self.clock())))
         return True
 
     # ── 5: the day's lines, for the days to come ──
@@ -881,5 +1005,5 @@ class SphinxEngine:
         if p is not None:
             return "HOLDING_OVERNIGHT" if p.leg == "evening" else "IN_POSITION"
         if not self.ready:
-            return "BOOTING"
+            return "BOOTING" if self._adopted or not self.boot_tries else "NO_BOOK"      # ── SNX_LIVE_SAFE_20261228 ── (its own trades cannot be read)
         return "DONE" if self.next_m > mm(self.cfg["evening_read"]) else "WAITING"

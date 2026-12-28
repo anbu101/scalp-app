@@ -26,6 +26,9 @@ POLLS = ("get_order_fill", "get_last_avg_price")
 DEAD = ("REJECTED", "CANCELLED", "LAPSED")
 AFTER_KILL_S = 120.0
 RECENT_S = 60.0
+# ── SNX_LIVE_SAFE_20261228 ── (DEF-343) These follow an entry order of theirs that does not end: they cancel it again and again, sell what it
+# has filled, and at once what it still fills.
+FOLLOWS = ("SNX_V1",)
 
 _IST = timezone(timedelta(minutes=330))
 _LOCK = threading.RLock()
@@ -164,6 +167,7 @@ def adopt(sid: str, opens: bool, o: dict, router, old: bool = True) -> None:
     """An order of today from before the app was restarted (o: as kill_check._orders() has it): older than every order
     and stop of this run, however long that has been going on. old=False: the order its stop has just sent."""
     n = Note(sid, opens, o["side"], o["symbol"], o["qty"])
+    router = router._router(router.broker) if hasattr(type(router), "_router") else router     # ── SNX_LIVE_SAFE_20261228 ── (a strategy hands in its facade)
     n.oid, n.router, n.thread, n.t = o["id"], router, 0, min(n.t, _BORN) - 3600 if old else n.t
     learn(n, o["status"], o["filled"])
     n.ended = n.t if n.status else None
@@ -280,7 +284,9 @@ def close_refused(n: Note) -> Optional[str]:
             return None
         before = [x for x in trade(n.sid, n.symbol) if x.seq < n.seq]
         if n.thread == w["thread"] and any(x.opens and x.status is None for x in before):
-            return "its entry order has not ended yet"
+            # ── SNX_LIVE_SAFE_20261228 ── (DEF-343) KILL sells what the entry order has filled so far, never more: only for a strategy that goes on following it
+            sure = sum(x.filled for x in before if x.opens) - booked(n.sid, n.symbol) - sum(x.filled if x.status == "DEAD" else x.qty for x in before if not x.opens)
+            return None if n.sid in FOLLOWS and sure >= n.qty else "its entry order has not ended yet"
         bought = sum(x.filled if x.status else x.qty for x in before if x.opens) - booked(n.sid, n.symbol)   # ── BB_WATCHER_20261225 ──
         closing = sum(x.filled if x.status == "DEAD" else x.qty for x in before if not x.opens)
         if bought - closing >= n.qty:

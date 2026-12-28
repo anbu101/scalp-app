@@ -44,6 +44,7 @@ REPORT = {"ok": False, "strategy_id": "IC_V2", "closed": 1, "remaining": 1, "mod
     "watching: flips to PAPER when flat", f"engine id=140234 ERROR square_off {CE}: list index out of range"]}
 K.kill_switch.kill = lambda sid: json.loads(json.dumps(REPORT)) if sid == "IC_V2" else {"ok": False, "strategy_id": sid, "error": "ADAPTER_ERROR: KeyError('legs')", "detail": []}
 K.kill_switch.eligibility = lambda: {"IC_V2": {"eligible": True, "mode": "PAPER", "reason": "LIVE group open (mode PAPER)", "in_flight": False},
+                                     "SNX_V1": {"eligible": True, "mode": "PAPER", "reason": "LIVE trade or order open (mode PAPER)", "in_flight": False},   # ── SNX_LIVE_SAFE_20261228 ──
                                      "VET_V1": {"eligible": True, "mode": "LIVE", "reason": "LIVE mode", "in_flight": False}}
 as_("admin")
 check("TC-UIRUL-0041 the admin's report and reasons are as they were", kill("IC_V2") == REPORT and web("/api/kill/eligibility") == {k: dict(v, last=None) for k, v in K.kill_switch.eligibility().items()}
@@ -55,7 +56,7 @@ check("TC-UIRUL-0041 a standard licence gets the contracts still open and what t
 check("TC-UIRUL-0041 the rest of the report is the same, also what is left at the broker", {k: v for k, v in got.items() if k != "detail"} == {k: v for k, v in REPORT.items() if k != "detail"}, got)
 check("TC-UIRUL-0041 a KILL that broke off: no program text", broke["ok"] is False and broke["error"] == "ADAPTER_ERROR", broke)
 check("TC-UIRUL-0041 the button still shows for a LIVE trade under PAPER mode", can["IC_V2"] == {"eligible": True, "mode": "PAPER", "reason": "a LIVE trade is still open", "in_flight": False, "last": None}
-      and can["VET_V1"]["reason"] == "LIVE mode", can)
+      and can["VET_V1"]["reason"] == "LIVE mode" and can["SNX_V1"]["reason"] == "a LIVE trade is still open", can)
 K.kill_switch.last = lambda sid: dict(REPORT, id=7) if sid == "IC_V2" else None
 last = {who: (as_(who), web("/api/kill/eligibility")["IC_V2"]["last"])[1] for who in ("admin", "standard")}
 check("TC-UIRUL-0041 the result of a KILL that the page asks for later is worded for a standard licence too, and whole for the admin",

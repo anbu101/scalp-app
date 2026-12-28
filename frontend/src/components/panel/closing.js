@@ -111,10 +111,14 @@ export function resultWords(r, { name, admin = false, mode, book, left, now, don
     if (/^runtime not/.test(String(why || ""))) return say("bad", "It was not closed: the strategy is not running.", `${live ? `C${BY_HAND.slice(1)}.` : "Try again when it runs."}${still}`);
     return say("bad", "It was not closed.", `Try again${live ? `, and look in ${KITE}` : ""}.${still}`, raw(why));
   }
+  // ── SNX_LIVE_SAFE_20261228 ── sale: its sale has no end yet (Sphinx)
+  if (!(a.closed > 0) && a.sale && !closed) return say("warn", "Its sale is not confirmed yet.", "The app asks Zerodha again, and sells by itself what is left. Do not sell it in Kite meanwhile, or it may be sold twice.");
   if (!(a.closed > 0)) return closed ? say("good", "It was already closed.", still.trim())
     : say("bad", "Nothing was closed.", `${live ? `An order may still be on its way, or the app could not read your positions at the broker just now. Try again in a minute, or ${BY_HAND}.` : "Try again in a minute."}${still}`);
   if (!closed && left === null) return now - r.at > 60000 ? say("bad", "The orders to close are out, but it is not known whether everything is closed.", `The app cannot read it right now.${live ? ` Look in ${KITE}.` : ""}`) : say("info", "The orders to close are out.", "The app reads what is still open.");
   if (!closed) return now - r.at > 60000 ? say("bad", `${count(left, "leg")} ${left === 1 ? "is" : "are"} still open after a minute.`, `The app keeps trying.${live ? ` Look in ${KITE} too.` : ""}`) : say("info", "The orders to close are out.", `Waiting for ${count(left, "leg")} to close.`);
+  // ── SNX_LIVE_SAFE_20261228 ── waits: a real buy of this trade has no end yet (Sphinx)
+  if (a.waits) return say("warn", "Closed, but its buy order is not confirmed yet.", `What it still buys is sold at once. If ${name} goes on waiting for it, look at Orders in Kite.`);
   if (r.what === "off") return r.off === "done" ? say("good", "Closed.", `${name} is off now. You can turn it on again in Settings.`) : say("bad", "Closed.", "The strategy is still on PAPER, turn it off in Settings.");
   return say("good", "Closed.", after({ name, mode, book, done }));
 }

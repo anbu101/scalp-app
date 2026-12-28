@@ -119,7 +119,18 @@ _k("paper_only", "warning", "{N}: Paper only for now", "It does not trade live y
 _k("one_off", "warning", "{N}: one of its trades is off today", "The option prices it needs are not complete. The other trades go on, and it comes back by itself.",
    std=("{N}: some prices are missing", "One part of the strategy waits for prices. The rest goes on."))
 _k("part_bought", "warning", "{N}: only part of the order filled", "The rest was cancelled. The app goes on with the part of {sym} that it has.")
-_k("taken_over", "error", "{N}: a buy was found at Zerodha", "Its order was never confirmed, but {sym} is in the account. The app watches it and will sell it. No more live trades today.")
+# ── SNX_LIVE_SAFE_20261228 ── (DEF-343) WAS "taken_over", which ended Sphinx's live day: now the order is followed until it is settled
+_k("buy_open", "error", "{N}: a buy is not confirmed yet", "Zerodha has not said how the order{for_sym} ended. The app asks again until it knows, sells what was bought when its time comes, and buys nothing else before that.")
+_k("order_known", "info", "{N}: order confirmed", "Zerodha has now said what was bought. The app goes on.")
+_k("order_none", "info", "{N}: nothing was bought", "The order{for_sym} is over and bought nothing. The app goes on.")
+_k("order_sold", "info", "{N}: order confirmed, sold now", "Zerodha has now said what was bought. The app sells it right away.")
+_k("order_later", "warning", "{N}: an order of an earlier day was filled", "{sym} is in the account. The app watches it and sells it as soon as it may.")
+_k("not_ours", "warning", "{N}: check your position in Kite", "The app's order{for_sym} bought nothing, but the account holds some of it. The app does not watch that position.")
+_k("sale_out", "error", "{N}: a sale is not confirmed yet", "The app has sent the sale of {sym} and asks Zerodha what became of it. What is left it sells by itself. Do not sell it in Kite meanwhile, or it may be sold twice.")
+_k("short_now", "error", "{N}: buy back in Kite", "After the app's sale the account has a minus quantity of {sym}. It was probably sold in Kite as well. Look at Positions in Kite and buy that many back.")
+_k("unsold", "error", "{N}: a position is still open", "{sym} could not be sold before trading ended. The app sells it on the next trading day, right after the market opens. Look at Positions in Kite.")
+_k("unsold_last", "error", "{N}: a position was not sold", "{sym} could not be sold before trading ended. It expires today: the exchange settles it, and the money comes to your account. Take the result from Kite.")
+_k("sold_twice", "error", "{N}: a position was sold twice", "A sale of {sym} that Zerodha had not shown was filled after all. Look at Positions in Kite now: if it shows a minus quantity, buy that many back.")
 _k("closed_there", "warning", "{N}: already closed at Zerodha", "{sym} was already closed there. The app sent no second order.")
 _k("part_there", "warning", "{N}: partly closed at Zerodha", "A part of {sym} was already closed there. The app closes only the rest.")
 _k("fired_there", "warning", "{N}: closing at Zerodha", "The waiting order (GTT) for {sym} was triggered first, so the app sent no second order. It takes the result from Zerodha.")
@@ -145,6 +156,7 @@ _k("kill_ok", "info", "{N}: KILL complete", "The app has no open position of it 
 _k("kill_closed", "info", "{N}: KILL complete", "Its positions are closed.")
 _k("kill_mode", "error", "{N}: set the mode to Paper", "The app has no open position of it any more, but the mode could not be changed. Set it to Paper in Settings.", SET)
 _k("kill_left", "error", "{N}: KILL not finished", "Look at Positions in Kite now. If something is still open, press KILL again.")
+_k("kill_waits", "error", "{N}: KILL waits for one order", "Zerodha has not said yet how it ended. The app asks again and closes what is left by itself. Look at Orders in Kite, and close nothing by hand meanwhile. No need to press KILL again.")      # ── SNX_LIVE_SAFE_20261228 ──
 _k("kill_off", "error", "{N}: KILL not finished", "The strategy is not running, so the app cannot close it. Close its positions in Kite, and delete its GTT order there if it has one: left behind, it can open a new position.")
 _k("kill_look", "error", "{N}: look in Kite after KILL", "Its trades are closed, but something is left at Zerodha. Look at Orders, Positions and GTT.")
 _k("kill_stop", "error", "{N}: KILL stopped", "A stop order (GTT) could not be removed. Delete it in Kite, then press KILL again.",
@@ -183,6 +195,9 @@ _k("expired", "warning", "{N}: a position has expired", "The result was worked o
 _k("expired_no", "error", "{N}: a position has expired", "The app has no result for it. Look in Kite.")
 
 # ── prices, the strategy itself ──
+# ── SNX_LIVE_SAFE_20261228 ──
+_k("opt_silent", "error", "{N}: no option prices", "Zerodha sends no prices of the Sensex options. The range break waits for them. The other two trades are still tried.",
+   std=(None, "Zerodha sends no prices of its options. The app goes on asking and still trades where it can."))
 _k("feed_down", None, "{N}: no prices", "It gets no prices, so it makes no decisions. It tries again on its own.")
 _k("feed_up", "info", "{N}: prices are back", "It goes on as usual.")
 _k("one_feed", "warning", "{N}: one price source is silent", "The app watches the open trade with its other price source.")
@@ -277,8 +292,10 @@ for _kind, _codes in {
     "undone": "TMA_UNWOUND",
     "untracked": "TMA_UNWIND_FAIL", "untracked_more": "TSG_ORPHAN_POSITION TSG_UNKNOWN_ROWS IC_ORPHAN_LIVE",
     "unsure": "TMA_ENTRY_UNRESOLVED TMA2_ENTRY_UNRESOLVED TMA2_KICKER_UNRESOLVED TMA2_KICKER_ERR TSG_ENTRY_ORDER_UNRESOLVED "
-              "TSG_ENTRY_UNKNOWN IC_EXIT_FILL_REFUSED",
-    "mismatch": "TMA_RECON_MISMATCH", "partial": "PARTIAL_FILL V3_PARTIAL_FILL V5_PARTIAL_FILL",
+              "TSG_ENTRY_UNKNOWN IC_EXIT_FILL_REFUSED SNX_ORDER_OPEN SNX_NOTE_BAD",
+    "mismatch": "TMA_RECON_MISMATCH SNX_NOT_THERE", "sold_twice": "SNX_SOLD_TWICE", "open_order": "SNX_SECOND_SALE", "sale_out": "SNX_SALE_OUT",      # ── SNX_LIVE_SAFE_20261228 ──
+    "short_now": "SNX_SHORT",
+    "partial": "PARTIAL_FILL V3_PARTIAL_FILL V5_PARTIAL_FILL",
     "more_groups": "TMA_MULTI_GROUP RESUME_DOUBLE", "row_unsaved": "LIVE_ROW_FAIL TMA2_KICKER_DB", "paper_unsaved": "PAPER_ROW_FAIL",
     "old_row": "STALE_ROW STALE_FAIL TSG_STALE_SWEEP", "eod_dead": "EOD_JOB",
     "no_stop": "GTT_FAIL IC_GTT_FAIL TMA_GTT_FAIL V3_GTT_FAIL V5_GTT_FAIL", "stop_back": "IC_GTT_RETRY_OK",
@@ -297,8 +314,8 @@ for _kind, _codes in {
     "carry_note": "IC_CARRY", "carry_old": "IC_CARRY_OVERDUE IC_CARRY_NOT_SQUARED_OFF IC_CARRY_RECONCILED IC_SESSION_ADOPTED",
     "carry_lost": "IC_CARRY_UNREADABLE IC_CARRY_STALE IC_CARRY_RESTORE_FAIL", "carry_save": "IC_CARRY_FAIL",
     "sess_lost": "IC_SESSION_UNREADABLE IC_SESSION_STALE IC_SESSION_RESTORE_FAIL",
-    "feed_down": "SPOT_MISSING WARMUP REPLAY_WAIT", "one_feed": "TMA_CANDLE_GAP", "paper_gap": "TMA_GAP_UNCHECKED",
-    "old_price": "TSG_OLD_PRICE", "no_price_exit": "IC_NOPRICE_EXIT",
+    "feed_down": "SPOT_MISSING WARMUP REPLAY_WAIT", "opt_silent": "SNX_NO_PRICES", "one_feed": "TMA_CANDLE_GAP", "paper_gap": "TMA_GAP_UNCHECKED",
+    "old_price": "TSG_OLD_PRICE", "no_price_exit": "IC_NOPRICE_EXIT SNX_OLD_SALE",
     "frozen": "FROZEN PREFIX_FROZEN", "died": "IC_RUNTIME_DOWN", "gate_err": "SKEW_GATE_ERROR",
     "no_save": "PERSIST_DOWN PERSISTENCE_DOWN",
     "expiry_day": "DTE_SKIP EXPIRY_SKIP", "expiry_unread": "EXPIRY_CAL", "expiry_differs": "EXPIRY_MISMATCH",
@@ -322,6 +339,7 @@ MIXED = {
     "IC_ORPHAN_GTT": "old_stop", "TMA_ORPHAN_GTT": "old_stop", "IC_EXIT_STUCK": "stuck", "SELL_FAIL": "untracked",
     "EOD_SQUAREOFF": "eod", "EOD_BACKSTOP": "eod_late", "EOD_WATCHDOG": "paper_late", "IC_KILL": "kill_left", "TMA_CLOSED_IN_KITE": "closed_there", "KILL_SWITCH": "kill_left",
     "LATE_EXIT": "late_exit", "WEEKEND_EXIT": "carry_done", "LIVE_REFUSED": "paper_only",
+    "SNX_ORDER_SETTLED": "order_known", "SNX_UNSOLD": "unsold",      # ── SNX_LIVE_SAFE_20261228 ──
     "SNX_PART_FILL": "part_bought", "SNX_GAUGE_OFF": "one_off", "NO_EXECUTOR": "cannot",      # ── SNX_V1_20261228 ──
     "RISK_DAY_BLOCK": "loss_day", "IC_MODE_DEGRADED": "cfg", "VET_MODE": "mode_now", "EXEC_CONTRACT": "cannot",
     "TMA_NO_EXECUTOR": "cannot", "EXPIRED_SETTLE": "expired", "RESUME_FAIL": "sess_lost", "TSG_EVENT": "note",
@@ -362,7 +380,13 @@ TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     # ── CLOSE_WORDS_20261225 END ──
     # ── SNX_V1_20261228 ── Sphinx, live
     (r"cannot be sold: the app has no order connection", "sell_yourself"), (r"units, the app \S+ It sells the ", "part_there"),
-    (r"units more than before: the app takes them", "taken_over"), (r"a late fill would be a position the app does not know", "unsure"),
+    # ── SNX_LIVE_SAFE_20261228 ── an order without a clear answer; why a buy was not sent
+    (r"The app asks Zerodha again until it is settled|is not settled at Zerodha yet, so BUY", "buy_open"),
+    (r"the order is settled at Zerodha, nothing was bought\. The account holds", "not_ours"), (r"the order is settled at Zerodha, nothing was bought", "order_none"),
+    (r"the order is settled at Zerodha, .*from an earlier day", "order_later"), (r"the order is settled at Zerodha, .*(sells them now|are sold again)", "order_sold"),
+    (r"could not be sold before trading ended\. It expires today", "unsold_last"),
+    (r"KILL is not finished, so BUY", "kill_left"), (r"still works at Zerodha, so BUY", "unsure"), (r"is in no trade of the app, so BUY", "untracked"),
+    (r"cannot be read.*, so BUY", "guard"),
     (r"could NOT sell it yet, the engine tries", "stuck"), (r"^Range break is off today", "one_off"),
     # Zerodha, the computers, the account
     (r"overnight GTT", "login_stops"), (r"Kite session LOST", "signed_out"), (r"STILL NOT LOGGED IN", "login_late"), (r"[Nn]ot logged in yet", "login_first"),
@@ -393,7 +417,7 @@ TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     (r"does not know after the restart|orphaned LIVE row|NO owning group|UNTRACKED by the app", "untracked_more"),
     # KILL
     (r"KILL: (BUY|SELL) .*refused|it was killed on that side", "killed_wait"),
-    (r"KILL pressed", "kill_on"), (r"KILL ABORTED|kill aborted", "kill_stop"), (r"MODE FLIP FAILED|mode flip failed", "kill_mode"),
+    (r"KILL waits for ", "kill_waits"), (r"KILL pressed", "kill_on"), (r"KILL ABORTED|kill aborted", "kill_stop"), (r"MODE FLIP FAILED|mode flip failed", "kill_mode"),
     (r"look in Kite now", "kill_look"), (r"KILL.* is not running", "kill_off"), (r"now flat — mode|KILL.*mode → PAPER", "kill_ok"),
     (r"KILL.*(STILL OPEN|INCOMPLETE|FAILED|still not flat)", "kill_left"), (r"KILL: \d+ leg\(s\) closed", "kill_closed"),
     # an entry that was not sent, or not taken

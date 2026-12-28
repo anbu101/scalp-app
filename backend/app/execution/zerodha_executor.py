@@ -313,6 +313,28 @@ def _maybe_sent(e, direct: bool = False) -> bool:
         return False
 
 
+def _is_followed(tag) -> bool:
+    """── SNX_LIVE_SAFE_20261228 ── Does the sender follow this order itself (instance_guard.order_tag(follow=True))?"""
+    try:
+        from app.execution import instance_guard as _IG
+        return bool(tag) and _IG.followed(tag)
+    except Exception:
+        return False
+
+
+def _no_answer(e, direct: bool = False) -> bool:
+    """── SNX_LIVE_SAFE_20261228 ── Can the order be at the broker although this came back? For a followed order. Kite's own exceptions:
+    Network and Data = its order system gave no usable answer ("check the order book"); General = not known, except with
+    a 4xx code (margin is one); every other one is a clear no."""
+    name = getattr(e, "kite_exception", None) or type(e).__name__
+    if name in ("NetworkException", "DataException"):
+        return True
+    if name == "GeneralException":
+        code = getattr(e, "code", None)
+        return not (isinstance(code, int) and 400 <= code < 500)
+    return False if isinstance(e, RelayBrokerRejection) else _maybe_sent(e, direct)
+
+
 def _once_kw(tag, find) -> dict:
     """Only pass tag/find when set, so older 4-argument hooks keep working."""
     kw = {}
@@ -373,8 +395,10 @@ def _raise_relay_error(path: str, resp) -> None:
     except Exception:
         pass
     if isinstance(body, dict) and body.get("kite_exception") and resp.status_code in (422, 502):
-        raise RelayBrokerRejection(str(body["kite_exception"]),
-                                   _clean_broker_text(body.get("error", "")))
+        no = RelayBrokerRejection(str(body["kite_exception"]),
+                                  _clean_broker_text(body.get("error", "")))
+        no.code = body.get("code")                     # ── SNX_LIVE_SAFE_20261228 ──
+        raise no
     raise RuntimeError(
         f"Relay {path} failed HTTP {resp.status_code}: {resp.text[:200]}"
     )
@@ -595,11 +619,22 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         except Exception:
             pass
 
-    def _direct_once(self, direct_fn, find, op_name: str, symbol: str):
+    def _look_once(self, find, op_name: str, symbol: str, where: str, e, direct: bool = False) -> Optional[str]:
+        """── SNX_LIVE_SAFE_20261228 ── (DEF-343) A followed order got this answer. → its id when it is at the broker; else the answer
+        with .unclear = could it still arrive?"""
+        e.unclear = _no_answer(e, direct)
+        return self._find_after_unclear(find, op_name, symbol, where, e) if e.unclear else None
+
+    def _direct_once(self, direct_fn, find, op_name: str, symbol: str, follow: bool = False):
         """The direct (no relay) call, with the same lookup after an unclear failure."""
         try:
             return direct_fn()
         except Exception as e:
+            if follow:                                 # ── SNX_LIVE_SAFE_20261228 ──
+                got = self._look_once(find, op_name, symbol, "direct", e, direct=True)
+                if got:
+                    return got
+                raise
             if find is None or not _maybe_sent(e, direct=True):
                 raise
             got = self._find_after_unclear(find, op_name, symbol, "direct", e)
@@ -609,13 +644,21 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
             raise
     # ── ORDER_ONCE_20261115 END ────────────────────────────────────────────
 
+    @staticmethod
+    def _not_known(host: str, e) -> RelayUnavailableError:
+        """── SNX_LIVE_SAFE_20261228 ── For a followed order: it may have reached the broker, and is not in its list yet."""
+        out = RelayUnavailableError(f"[{host}] no clear answer to the order ({type(e).__name__}), and it is not in Zerodha's list yet")
+        out.unclear = True
+        return out
+
     def _relay_call_inner(self, relay_fn, direct_fn, op_name: str, symbol: str = "",
                           tag: Optional[str] = None, find=None):
         if find is None and tag:                       # ── ORDER_ONCE_20261115 ──
             find = lambda: self._find_orders_by_tag(tag)   # noqa: E731
+        follow = _is_followed(tag)                     # ── SNX_LIVE_SAFE_20261228 ── (DEF-343) sent once, its sender follows it
         cfg = _load_relay_config()
         if not cfg or not cfg.get("relays"):
-            return self._direct_once(direct_fn, find, op_name, symbol)
+            return self._direct_once(direct_fn, find, op_name, symbol, follow)
 
         kite = self._kite()
         if not kite:
@@ -655,6 +698,10 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                 write_audit_log(
                     f"[RELAY][{op_name}][BROKER_REJECT] {symbol} via {host}: {e}"
                 )
+                if follow:                             # ── SNX_LIVE_SAFE_20261228 ──
+                    got = self._look_once(find, op_name, symbol, host, e)
+                    if got:
+                        return got
                 raise
             except _RELAY_TRANSIENT_ERRORS as e:
                 # ── ORDER_ONCE_20261115 ── the request may have left: look first
@@ -662,6 +709,8 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                     got = self._find_after_unclear(find, op_name, symbol, host, e)
                     if got:
                         return got
+                    if follow:                         # ── SNX_LIVE_SAFE_20261228 ──
+                        raise self._not_known(host, e) from e
                     unclear = True
                 write_audit_log(
                     f"[RELAY][{op_name}] {host} unreachable ({type(e).__name__}) - next relay"
@@ -673,6 +722,8 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                     got = self._find_after_unclear(find, op_name, symbol, host, e)
                     if got:
                         return got
+                    if follow:                         # ── SNX_LIVE_SAFE_20261228 ──
+                        raise self._not_known(host, e) from e
                     unclear = True
                 write_audit_log(f"[RELAY][{op_name}] {host} error: {e} - next relay")
                 errors.append(f"[{host}] {_clean_broker_text(e, 160)}")
@@ -688,15 +739,19 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                 f"[RELAY][{op_name}][ALL_FAILED] {symbol} - NO direct fallback "
                 f"(writes are IP-gated); errors: {' | '.join(errors) or 'none'}"
             )
-            raise RelayUnavailableError(
+            none = RelayUnavailableError(
                 f"all {len(ordered)} relay(s) failed — "
                 + ("; ".join(errors) if errors else "no relay had url/secret")
             )
+            none.unclear = unclear                     # ── SNX_LIVE_SAFE_20261228 ── False = nothing can have left
+            raise none
 
         write_audit_log(
             f"[RELAY][{op_name}][ALL_FAILED] {symbol} - direct fallback "
             f"(allow_direct_fallback=true)"
         )
+        if follow:                                     # ── SNX_LIVE_SAFE_20261228 ──
+            return self._direct_once(direct_fn, find, op_name, symbol, follow)
         try:
             result = direct_fn()
         except Exception:

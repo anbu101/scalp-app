@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# backend/app/engine/snx_v1/test_sphinx_engine.py — ── SNX_V1_20261228 ── TC-SPH-0150…0209
+# backend/app/engine/snx_v1/test_sphinx_engine.py — ── SNX_V1_20261228 ── TC-SPH-0150…0210, 0240…0266, 0291, 0311, 0334…0339 (0240 on: ── SNX_LIVE_SAFE_20261228 ──)
 #
 # SNX_V1 "Sphinx" live: the real SphinxEngine, SphinxManager and SphinxLines trade the made-up market of test_sphinx_live.py
 # through a fake Kite at a simulated clock (one tick a second, prices moving inside each minute). Two whole sessions and the
@@ -13,6 +13,8 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -32,9 +34,11 @@ from app.engine.snx_v1 import sphinx_lines as SL                                
 from app.engine.snx_v1.sphinx_core import INDEXES, NB, SIDES, STEP, hm, mm       # noqa: E402
 import app.engine.snx_v1.sphinx_engine as EN                                     # noqa: E402
 import app.engine.snx_v1.sphinx_manager as MG                                    # noqa: E402
-from app.engine.snx_v1.sphinx_feed import EXCH, KEY, TOKEN, SphinxFeed           # noqa: E402
+from app.engine.snx_v1.sphinx_feed import EXCH, KEY, TOKEN, SphinxFeed, naive_ist    # noqa: E402
 from app.engine.snx_v1.test_sphinx_live import CFG, LOT, Market                  # noqa: E402
 from app.execution import broker_truth as BT                                     # noqa: E402
+from app.execution import instance_guard as IG                                   # noqa: E402
+from app.execution import order_notes as ON                                      # noqa: E402
 BT.DB_FALLBACK = False                                                           # other strategies' lots: only the views registered below
 
 IST = 5 * 3600 + 30 * 60
@@ -239,10 +243,26 @@ def fake_close(paper_trade_id, exit_price, exit_reason, **k):
 
 
 MG.insert_paper_trade, MG.close_paper_trade, MG.get_conn = fake_insert, fake_close, (lambda: BOOK)
+import app.db.paper_trades_repo as REPO                                          # noqa: E402
+
+
+def grow_in_book(*a, **k):                                     # the app's own statement, on this book
+    keep = REPO.get_conn, REPO._shadow
+    REPO.get_conn, REPO._shadow = (lambda: BOOK), None
+    try:
+        REPO.grow_open_trade(*a, **k)
+    finally:
+        REPO.get_conn, REPO._shadow = keep
+
+
+MG.grow_open_trade = grow_in_book
+NOTE, SOLD = MG.SphinxManager._note_file(), MG.SphinxManager._note_file("sale")
+assert str(NOTE).startswith(str(TMP)) and str(SOLD).startswith(str(TMP)), (NOTE, SOLD)
 MG._DEGRADED.clear()
 ALERTS, LOG = [], []
 MG.record_alert = lambda code, msg, **k: ALERTS.append((code, msg, k.get("severity"), k.get("mode")))
-MG.write_audit_log = EN.write_audit_log = LOG.append
+import app.engine.snx_v1.sphinx_orders as OR                                     # noqa: E402
+MG.write_audit_log = EN.write_audit_log = OR.write_audit_log = LOG.append
 
 
 class Notif:
@@ -259,6 +279,10 @@ def rows(where="1=1"):
 
 
 def wipe():
+    for f in (NOTE, SOLD):
+        f.unlink(missing_ok=True)
+    BT.reset_app_orders()
+    ON._reset_for_tests()
     BOOK.execute("DELETE FROM paper_trades")
     ALERTS.clear()
     LOG.clear()
@@ -269,6 +293,10 @@ for _d in M.days[core.RANGE_DAYS:-3]:
     for _ix in INDEXES:
         PAST[(_ix, _d)] = M.lines(_ix, _d)
 _N = [0]
+
+
+def codes_of(code):
+    return [a for a in ALERTS if a[0] == code]
 
 
 def trading(d):
@@ -390,29 +418,37 @@ def exit_wrong(kite, r):
 
 # ───────────────────────────── real orders, a fake broker ─────────────────────────────
 class FakeExec:
-    """how = what the next orders do, in turn: fill, part, dead, never (stays open, cannot be cancelled), refuse, unclear (no answer, but it
-    arrived), gone (no answer and it never arrived)."""
+    """how = what the next orders do, in turn: fill, part, dead, never (stays open, cannot be cancelled), half (as part, but its rest cannot be
+    cancelled), refuse, unclear (no answer, but it arrived), gone (no answer and it never arrived). As on the real order path an order carries
+    its tag, whose it is is noted for the day, and Zerodha lists the orders of today."""
+
+    dies = False                                               # the app is closed right after the next order has left
 
     def __init__(self, kite, how=()):
         self.kite, self.how, self.orders, self.held, self.blind = kite, list(how), {}, {}, False
-        self.sent, self.needs_ltp = [], False
+        self.sent, self.needs_ltp, self.hides = [], False, set()
 
     def _place(self, side, symbol, qty):
-        how = self.how.pop(0) if self.how else "fill"
+        tag, how = IG.take_tag_hint(), self.how.pop(0) if self.how else "fill"
+        assert tag and IG.followed(tag), "a real order goes out under its own tag, once"
         if how == "refuse":
             raise RuntimeError("INVALID_QTY refused by the test")
         if how == "gone":
             raise TimeoutError("read timed out")
-        n = {"fill": qty, "unclear": qty, "part": qty // 40 * 20, "dead": 0, "never": 0}[how]
+        n = {"fill": qty, "unclear": qty, "part": qty // 40 * 20, "half": qty // 40 * 20, "dead": 0, "never": 0}[how]
         oid = f"T{len(self.orders) + 1}"
-        p = self.kite.price(symbol, CLOCK())
+        p = self.kite.old.get(symbol) or self.kite.price(symbol, CLOCK())
         px = p[0] if p else 100.0
         self.sent.append((side, symbol, qty, how))
         self.held[symbol] = self.held.get(symbol, 0) + (n if side == "BUY" else -n)
-        self.orders[oid] = {"status": "COMPLETE" if n == qty else "OPEN", "avg_price": px if n else 0.0, "filled_qty": n, "pending_qty": qty - n,
-                            "found": True, "status_message": "", "how": how}
+        self.orders[oid] = {"status": "COMPLETE" if n == qty else "OPEN", "avg_price": px if n else 0.0, "filled_qty": n, "pending_qty": qty - n, "found": True, "status_message": "", "how": how,
+                            "order_id": oid, "tradingsymbol": symbol, "transaction_type": side, "tag": tag, "quantity": qty, "at": CLOCK()}
         if how == "unclear":
             raise TimeoutError("read timed out")
+        BT.note_order_owner(oid, "SNX_V1", side == "BUY")      # (as the router: only an order whose number came back)
+        if self.dies:
+            self.dies = False
+            raise SystemExit("the app is closed")
         return oid
 
     def place_buy(self, symbol, token, qty):
@@ -426,12 +462,18 @@ class FakeExec:
         assert self.held.get(symbol, 0) >= qty > 0, f"sells {qty} of {self.held.get(symbol, 0)}"
         return self._place("SELL", symbol, qty)
 
+    def get_orders(self):
+        if self.blind:
+            return []
+        return [{**o, "filled_quantity": o["filled_qty"], "average_price": o["avg_price"], "order_timestamp": naive_ist(o.get("at") or CLOCK.t)} for i, o in self.orders.items() if i not in self.hides]
+
     def get_order_fill(self, oid):
-        return dict(self.orders[oid])
+        return {"found": False, "status": None, "filled_qty": 0, "avg_price": 0.0} if self.blind or oid not in self.orders else dict(self.orders[oid])
 
     def cancel_order(self, oid, symbol=None):
         o = self.orders[oid]
-        if o["how"] != "never" and o["status"] == "OPEN":
+        o["cancels"] = o.get("cancels", 0) + 1
+        if o["how"] not in ("never", "half") and o["status"] == "OPEN":
             o["status"] = "CANCELLED"
 
     def get_open_positions_or_none(self):
@@ -674,6 +716,169 @@ def main():
     check("TC-SPH-0207", "Kite gives no price for one chain the whole day: the gauge reads the two others, and the range break goes on", sig and as_trades(D1, rows())[0][0] == sig[0]
           and abs(eng.gauge_x - X2c[eng.gauge_at]) < 1e-9 and any("BankNifty NOTHING" in x for x in LOG), (sig[:2], rows()[:1], eng.gauge_x))
 
+    got = {}
+    for mode in ("LIVE", "PAPER"):
+        wipe()
+        mgr, eng, k = build(D1, trade_execution_mode=mode)
+        good, mgr.open_rows_any_day = mgr.open_rows_any_day, lambda: 1 / 0
+        run(eng, at(D1, "09:05"), at(D1, "09:05", 40))
+        first = [d["message"] for n, d in mgr.notifier.sent if n == "notify_critical"]
+        run(eng, at(D1, "09:05", 40), at(D1, "09:10"))
+        pages, state = [d["message"] for n, d in mgr.notifier.sent if n == "notify_critical"], eng.phase()
+        mgr.open_rows_any_day = good
+        run(eng, at(D1, "09:10"), at(D1, "09:12"))
+        got[mode] = (first, len(pages), "cannot read its trade book" in "".join(pages), "ZeroDivision" in "".join(pages), state, eng.ready, eng.phase() == "NO_BOOK")
+    check("TC-SPH-0334", "the trade book cannot be read for minutes after a start: on LIVE the phone hears it once, from the second try on, in plain words, for a trade may be open that nobody watches; on PAPER only the bell. "
+          "The panel is told why nothing goes on, until the book can be read", got == {"LIVE": ([], 1, True, False, "NO_BOOK", True, False), "PAPER": ([], 0, False, False, "NO_BOOK", True, False)}, got)
+
+    print("the option prices of one index stop")
+    wipe()
+    mgr, eng, k = build(D1, morning_on=False, evening_on=False)
+    run(eng, at(D1, "09:05"), at(D1, "10:31"))                 # (the answer for 10:29 came at 10:30:01)
+    quiet0 = codes_of("SNX_GAUGE_OFF")
+    k.mute = {"B"}
+    run(eng, at(D1, "10:31"), at(D1, "10:35"))
+    early = codes_of("SNX_GAUGE_OFF")
+    run(eng, at(D1, "10:35"), at(D1, "11:10"))
+    a, note = codes_of("SNX_GAUGE_OFF"), eng.gauge_note()
+    bought = [hm(r["candle_ts"] // 60 - day0(D1) // 60 - 555) for r in rows() if r["candle_ts"] >= at(D1, "10:30")]
+    k.mute = set()
+    run(eng, at(D1, "11:10"), at(D1, "11:13"))
+    check("TC-SPH-0258", "BankNifty's option prices stop at 10:30: five minutes later one alert that names it and the time, the panel says the same, no range break meanwhile; when they are back the note goes",
+          quiet0 == [] and early == [] and len(a) == 1 and "BankNifty since 10:30" in a[0][1] and note == "no option prices of BankNifty since 10:30" and bought == [] and eng.gauge_note() is None, (quiet0, early, a, note, bought, eng.gauge_note()))
+    wipe()
+    mgr, eng, k = build(D1, morning_on=False, evening_on=False)
+    k.no_quote = (at(D1, "10:31"), at(D1, "10:41"))
+    run(eng, at(D1, "09:05"), at(D1, "10:45"))
+    a = codes_of("SNX_NO_PRICES")
+    check("TC-SPH-0259", "Kite gives no option price at all for ten minutes: one alert for the three together. It says that the range break waits, and that the two other trades are still tried, not that nothing is bought", len(a) == 1
+          and "Sensex, NIFTY and BankNifty since 10:30: the range break waits for them" in a[0][1] and "still tried, option by option" in a[0][1] and "buys nothing" not in a[0][1] and a[0][2] == "error"
+          and codes_of("SNX_GAUGE_OFF") == [], ALERTS)
+    got = []
+    wipe()
+    mgr, eng, k = build(D1, morning_on=False, evening_on=False)
+    run(eng, at(D1, "11:00", 20), at(D1, "11:08"))             # started late in a minute: the first question goes out with the next one
+    got.append((codes_of("SNX_GAUGE_OFF") + codes_of("SNX_NO_PRICES"), eng.gauge_at is not None))
+    wipe()
+    mgr, eng, k = build(D1, morning_on=False, evening_on=False)
+    run(eng, at(D1, "09:05"), at(D1, "10:00"))
+    for t in range(3, 27, 3):
+        run(eng, at(D1, f"10:{t:02d}", 20), at(D1, f"10:{t:02d}", 35))      # the Mac sleeps and is awake for a few seconds now and then
+    run(eng, at(D1, "10:30", 20), at(D1, "10:36"))
+    got.append((codes_of("SNX_GAUGE_OFF") + codes_of("SNX_NO_PRICES"), eng.gauge_at is not None))
+    wipe()
+    mgr, eng, k = build(D1, trade_execution_mode="OFF", morning_on=False, evening_on=False)
+    run(eng, at(D1, "09:05"), at(D1, "10:20", 20))
+    eng.flat["trade_execution_mode"] = "PAPER"
+    run(eng, at(D1, "10:20", 20), at(D1, "10:28"))
+    got.append((codes_of("SNX_GAUGE_OFF") + codes_of("SNX_NO_PRICES"), eng.gauge_at is not None))
+    check("TC-SPH-0311", "the app is started at 11:00:20, the Mac sleeps and wakes for a few seconds now and then, or Sphinx is switched from Off to Paper at 10:20:20: no alert that the range break is off or that "
+          "Kite gives no prices, only because nobody had asked yet; a few minutes later the gauge is there", got == [([], True)] * 3, got)
+    got = []
+    for off in (2, 12):                                        # started at 11:00:20, and Kite does not answer for so many minutes
+        wipe()
+        mgr, eng, k = build(D1, morning_on=False, evening_on=False)
+        k.no_quote = (at(D1, "11:00"), at(D1, "11:00") + 60 * off)
+        run(eng, at(D1, "11:00", 20), at(D1, "11:20"))
+        got.append(([a[1] for a in ALERTS], eng.gauge_at is not None))
+    check("TC-SPH-0336", "after a start in the middle of the day Kite's first answers fail: for one or two minutes nothing is said, after five the bell says since when there are no option prices", got[0] == ([], True)
+          and got[1][1] and len(got[1][0]) == 1 and "Kite gives no option prices since 11:0" in got[1][0][0], got)
+
+    wipe()
+    mgr, eng, k = build(D1, morning_on=False, evening_on=False)
+    run(eng, at(D1, "09:05"), at(D1, "10:31"))
+    ALERTS.clear()
+    k.mute = {"S"}
+    run(eng, at(D1, "10:31"), at(D1, "10:40"))
+    k.mute = {"S", "N"}
+    run(eng, at(D1, "10:40"), at(D1, "10:55"))
+    a = [x[0] for x in ALERTS]
+    k.mute = {"N"}
+    run(eng, at(D1, "10:55"), at(D1, "10:58"))
+    b2 = [x for x in ALERTS if x[0] == "SNX_GAUGE_OFF"]
+    check("TC-SPH-0338", "the option prices of Sensex stop, and nine minutes later those of NIFTY: one alert, for the range break waits already; when only NIFTY's stay away the bell says that", a == ["SNX_NO_PRICES"]
+          and len(b2) == 1 and "no option prices of NIFTY since 10:39" in b2[0][1], (a, b2, ALERTS))
+
+    wipe()
+    mgr, eng, k = build(D1, morning_on=False, evening_on=False)
+    answer, slow = k.quote, at(D1, "10:20")
+
+    def slowly(names):
+        x = answer(names)
+        if len(names) > 50 and slow <= CLOCK.t < slow + 30:    # Kite takes 40 seconds for this one
+            CLOCK.t += 40
+        return x
+    k.quote = slowly
+    seen4, g4, held, say4 = {}, eng._gauge, set(), eng._say_gauge
+    eng._gauge = lambda m: seen4.setdefault(m, g4(m))
+    eng._say_gauge = lambda m, x: (held.add(hm(m)) if eng.live.shaky else None, say4(m, x))      # (the minutes in which no range break is taken)
+    run(eng, at(D1, "09:05"), at(D1, "10:45"))
+    s, m = eng.chains["S"].snap, mm("10:19")
+    off = {hm(q): round(abs(x - X1[q]), 3) for q, x in seen4.items() if np.isfinite(x) and abs(x - X1[q]) > 1e-9}
+    check("TC-SPH-0335", "Kite's answer for 10:19 comes at 10:20:41: it is not used, for these prices may be of a later moment. The minute counts as missed, no range break is bought on it or on the next two, and from then "
+          "on the gauge is right again to within a tenth", bool(s[m - 1]) and not s[m] and bool(s[m + 1]) and eng.missed == 1 and {x for x in held if x > "09:35"} == {"10:19", "10:20", "10:21"} and off and max([v for q, v in off.items() if q > "10:21"], default=0) < .1
+          and min(off) >= "10:19", (bool(s[m]), eng.missed, held, off))
+
+    print("no price at the moment of a buy")
+    wipe()
+    mgr, eng, k = build(D1, morning_on=False, break_on=False, min_units=10 ** 9)
+    run(eng, at(D1, "15:00"), at(D1, "15:13", 30))
+    k.no_quote = (at(D1, "15:13", 30), at(D1, "15:18"))
+    run(eng, at(D1, "15:13", 30), at(D1, "15:17"))
+    say = [x for _, x in eng.live.seen]
+    check("TC-SPH-0337", "Kite's quotes fail at the evening buy, its candles come, and none of the ten options the app looks at traded enough: the panel says just that, and there is no alert that Kite gave no prices", rows() == []
+          and codes_of("NO_QUOTE") == [] and any("none of the 10 options looked at traded" in x for x in say) and not any("Kite did not give" in x for x in say), (say, ALERTS))
+    wipe()
+    mgr, eng, k = build(D1, morning_on=False, break_on=False)
+    run(eng, at(D1, "15:00"), at(D1, "15:13", 30))
+    k.no_quote, real_hist = (at(D1, "15:13", 30), at(D1, "15:18")), k.historical_data
+
+    def no_options(*p, **q):
+        if int(q.get("instrument_token", p[0] if p else 0)) >= 700000:
+            raise RuntimeError("Too many requests")
+        return real_hist(*p, **q)
+    k.historical_data = no_options
+    run(eng, at(D1, "15:13", 30), at(D1, "15:17"))
+    a = codes_of("NO_QUOTE")
+    check("TC-SPH-0260", "Kite gives no option prices at the evening buy: the panel and one alert say so (not that no option was cheap enough)", rows() == [] and len(a) == 1 and a[0][2] == "error"
+          and "Kite did not give the option prices" in a[0][1] and any("Kite did not give the option prices" in x for _, x in eng.live.seen) and not any("no option up to" in x for _, x in eng.live.seen), (a, eng.live.seen, ALERTS))
+
+    print("the phone")
+    from app.api import telegram_api as TA
+    wipe()
+    mgr, eng, k = build(D1, trade_execution_mode="LIVE")
+    mgr.notifier, was, gate, told = None, TA.notify_critical, threading.Event(), []
+    TA.notify_critical = lambda d: (gate.wait(20), told.append(d["message"]))
+    try:
+        t0 = time.monotonic()
+        for i in range(3):
+            with mgr._busy():
+                mgr._alert(f"X{i}", f"message {i}", "critical")
+        try:
+            with mgr._busy():
+                mgr._alert("X3", "message 3", "critical")
+                raise RuntimeError("something went wrong in the middle of a sale")
+        except RuntimeError:
+            pass
+        mgr._alert("X4", "message 4", "critical", raw="RuntimeError('x')")
+        took, waiting, one = time.monotonic() - t0, list(told), sum(t.name == "snx_v1_phone" for t in threading.enumerate())
+        gate.set()
+        for _ in range(200):
+            if len(told) == 5 and not mgr._mailing:
+                break
+            time.sleep(.01)
+        with mgr._busy():
+            mgr._alert("X5", "message 5", "critical")          # (and a later one starts the thread again)
+        for _ in range(200):
+            if len(told) == 6:
+                break
+            time.sleep(.01)
+    finally:
+        TA.notify_critical = was
+        gate.set()
+    check("TC-SPH-0339", "Telegram hangs for a while: buying, watching and selling go on, nothing waits for it. The messages come afterwards, all of them and in order, also the one from a sale in which something went wrong",
+          took < 2 and waiting == [] and one == 1 and told == [f"message {i}" for i in range(6)], (round(took, 2), waiting, one, told))
+
     print("OFF, KILL, a late decision, the backstops")
     wipe()
     mgr, eng, k = build(D1, trade_execution_mode="OFF")
@@ -805,33 +1010,19 @@ def main():
     check("TC-SPH-0192", "a buy nobody can confirm: loud, no position is made up, and no second real buy that day", a is None and b2 is None and len(ex.sent) == 1 and m.pos is None
           and codes() == ["FILL_TIMEOUT", "NO_NEW_TRADES"] and ALERTS[0][2] == "critical", (ALERTS, ex.sent))
     print("the app is restarted while a real order is not settled")
-    from app.execution import broker_truth as BTR
-
-    class Kept(FakeExec):
-        """As the real order path: whose order it is, is noted for the day, and Zerodha lists the orders of today."""
-
-        def _place(self, side, symbol, qty):
-            oid = f"T{len(self.orders) + 1}"
-            BTR.note_order_owner(oid, "SNX_V1", side == "BUY")
-            got = super()._place(side, symbol, qty)
-            self.orders[oid].update(order_id=oid, tradingsymbol=symbol, transaction_type=side)
-            return got
-
-        def get_orders(self):
-            return [] if self.blind else [{**o, "filled_quantity": o["filled_qty"]} for o in self.orders.values()]
-
     def start(ex):
         m, _, _ = build(D1, kite=k, executor=ex, trade_execution_mode="LIVE")
         CLOCK.t = max(CLOCK.t, at(D1, "12:00")) + 60
+        m.new_day()                                            # (the first thing the engine does)
         for r in m.open_rows_any_day()[:1]:
             m.resume_row(r)
         return m, lambda: m.open_trade(symbol=lsym, token=TOK[lsym], side="CE", leg="break", ltp=100.0, sig_ts=at(D1, "11:59"), stop_frac=.25, lot=20)
 
     def kept(*how):
         wipe()
-        BTR.reset_app_orders()
+        BT.reset_app_orders()
         CLOCK.t = at(D1, "11:59")
-        ex = Kept(k, how)
+        ex = FakeExec(k, how)
         return (ex,) + start(ex)
     ex, m, buy = kept("fill", "never")
     buy()
@@ -846,12 +1037,13 @@ def main():
           s1 is None and s2 is None and n2 == 2 and s3 == 111.0 and len(ex.sent) == 2 and ex.held[lsym] == 0 and m.pos is None, (s1, s2, s3, ex.sent, ex.held))
     ex, m, buy = kept("never")
     a = buy()
+    NOTE.unlink()                                              # (not written down, as before SNX_LIVE_SAFE_20261228: what is left is Zerodha's list)
     m, buy = start(ex)
     b2 = buy()
     ex.orders["T1"].update(status="COMPLETE", filled_qty=200, pending_qty=0, avg_price=100.0)
     m, buy = start(ex)
     c3 = buy()
-    check("TC-SPH-0241", "a real buy nobody could confirm: no second one after a restart either, while it works and when it has filled into no trade of the app",
+    check("TC-SPH-0241", "a real buy nobody could confirm and nothing wrote down: no second one after a restart either, while it works and when it has filled into no trade of the app",
           a is None and b2 is None and c3 is None and len(ex.sent) == 1 and codes() == ["FILL_TIMEOUT", "NO_NEW_TRADES", "NO_NEW_TRADES"], (a, b2, c3, ex.sent, ALERTS))
     ex, m, buy = kept()
     buy()
@@ -869,12 +1061,249 @@ def main():
     b2 = m.close_trade(reason="SL")
     check("TC-SPH-0243", "after a restart Zerodha cannot be read at the sale: no order, one alert, and it sells once as soon as it can", a is None and n2 == 1 and b2 and len(ex.sent) == 2
           and ex.held[lsym] == 0 and codes() == ["BROKER_UNREADABLE"], (a, b2, ex.sent, ALERTS))
-    ex, m, buy = kept("part")
-    ex.cancel_order = lambda oid, symbol=None: None        # the rest of the order cannot be cancelled: it still works
+    ex, m, buy = kept("half")
     a = buy()
-    check("TC-SPH-0244", "a real buy fills half and its rest still works: the half is the position, and the message says the rest may still fill (not that it was cancelled)",
-          bool(a) and m.pos.qty == 100 and codes() == ["FILL_TIMEOUT"] and "may still fill" in ALERTS[0][1], (a, ALERTS))
-    BTR.reset_app_orders()
+    check("TC-SPH-0244", "a real buy fills half and its rest still works: the half is the position, and the message says that the order is asked about until it is settled (not that it was cancelled)",
+          bool(a) and m.pos.qty == 100 and codes() == ["FILL_TIMEOUT"] and "until it is settled" in ALERTS[0][1] and m.late is not None, (a, ALERTS))
+
+    print("a real buy that is settled late (the engine follows it)")
+
+    def day(*how, d=D1, t0="11:58", t1="12:00", ex=None, **cfg):
+        """A running engine with real orders; buy() is an order of that moment."""
+        if ex is None:
+            wipe()
+            BT.reset_app_orders()
+            ex = FakeExec(FakeKite(), how)
+        ex.kite.old = {x: (100.0, 5, 100.0) for x in (lsym, esym)}      # these two trade at ₹100
+        m, e, kk = build(d, kite=ex.kite, executor=ex, trade_execution_mode="LIVE", **{**dict(evening_on=False, morning_on=False, break_on=False), **cfg})
+        run(e, at(d, t0), at(d, t1))
+
+        def buy(leg="break", sym=lsym):
+            sig = (int(CLOCK.t) // 60 - 1) * 60
+            px = m.open_trade(symbol=sym, token=TOK[sym], side="CE", leg=leg, ltp=100.0, sig_ts=sig, stop_frac=None if leg == "evening" else .25, lot=20)
+            if px is not None:
+                e._took(leg, 0, e._m(sig), px, e._m(int(CLOCK.t)))       # (as the engine's own buy does)
+            return px
+        return ex, m, e, buy
+
+    def later(ex, oid="T1", units=200, px=100.0, status="COMPLETE"):
+        """What Zerodha says of the order now: so many units in all."""
+        o = ex.orders[oid]
+        ex.held[o["tradingsymbol"]] = ex.held.get(o["tradingsymbol"], 0) + units - o["filled_qty"]
+        o.update(status=status, filled_qty=units, pending_qty=200 - units, avg_price=px)
+
+    def goes_on(e, s, px=None, sym=lsym):
+        if px is not None:
+            e.feed.kite_fn().old[sym] = (px, 5, px)
+        run(e, CLOCK.t, CLOCK.t + s)
+    sent = lambda ex: [o[:3] for o in ex.sent]
+
+    ex, m, e, buy = day("half")
+    a = buy()
+    goes_on(e, 20, a)
+    q1, n1 = m.pos.qty, ex.orders["T1"]["cancels"]
+    later(ex, px=102.0)
+    goes_on(e, 31, 102.0)
+    x = rows()
+    check("TC-SPH-0246", "a buy fills half, its rest cannot be cancelled and fills later: it joins the trade (units, average price, stop, the stored row), its cancel is asked for again meanwhile, "
+          "and when it is settled the app says so", q1 == 100 and n1 >= 3 and (m.pos.qty, m.pos.lots, m.pos.entry_px, m.pos.sl) == (200, 10, 102.0, 76.5) and len(x) == 1
+          and (x[0]["qty"], x[0]["lots"], x[0]["entry_price"], x[0]["sl_price"], x[0]["state"]) == (200, 10, 102.0, 76.5, "OPEN") and e.live.hold["entry"] == 102.0 and e.live.hold["stop"] == 76.5
+          and m.late is None and not NOTE.exists() and codes() == ["FILL_TIMEOUT", "SNX_ORDER_SETTLED"] and sent(ex) == [("BUY", lsym, 200)], (a, q1, n1, vars(m.pos), x, ALERTS))
+    m.close_trade(reason="TIME", ltp=100.0)
+    check("TC-SPH-0247", "…and its sale is one order of all its units", sent(ex)[1:] == [("SELL", lsym, 200)] and ex.held[lsym] == 0 and m.pos is None and rows()[0]["state"] == "CLOSED", ex.sent)
+
+    ex, m, e, buy = day("never")
+    a, none, b2 = buy(), m.pos is None, buy()
+    later(ex, px=100.0)
+    goes_on(e, 31, 100.0)
+    held = m.pos is not None and (m.pos.qty, m.pos.entry_px, m.pos.sl, m.pos.leg, rows()[0]["trade_mode"], e.live.hold is not None, [n for n, _ in m.notifier.sent])
+    goes_on(e, 3, 74.0)
+    x = rows()
+    c3 = buy()
+    check("TC-SPH-0248", "a buy of which nothing had filled fills later: it is the trade then, with its stop and its message to the phone; meanwhile no second buy goes out, afterwards the next one does",
+          a is None and none and b2 is None and held == (200, 100.0, 75.0, "break", "LIVE", True, ["notify_critical", "notify_trade_entry", "notify_critical"]) and x[0]["exit_reason"] == "SL" and bool(c3)
+          and sent(ex) == [("BUY", lsym, 200), ("SELL", lsym, 200), ("BUY", lsym, 200)] and codes() == ["FILL_TIMEOUT", "NO_NEW_TRADES", "SNX_ORDER_SETTLED"], (a, b2, held, x, c3, ex.sent, ALERTS))
+
+    ex, m, e, buy = day("never")
+    a = buy()
+    later(ex, units=0, px=0.0, status="CANCELLED")
+    goes_on(e, 31)
+    b2 = buy()
+    check("TC-SPH-0249", "a buy that ends cancelled with nothing filled: said, and the next signal buys", a is None and bool(b2) and codes() == ["FILL_TIMEOUT", "SNX_ORDER_SETTLED"]
+          and "nothing was bought" in ALERTS[1][1] and ALERTS[1][2] == "info" and len(ex.sent) == 2 and len(rows()) == 1, (a, b2, ALERTS, ex.sent))
+
+    ex, m, e, buy = day("half")
+    buy()
+    goes_on(e, 3, 70.0)
+    mid = rows()[0]["state"], ex.held[lsym], sent(ex)[1:], m.pos is None, e.live.losing["break"]
+    b2 = buy()
+    later(ex, px=100.0)
+    n1 = next(s for s in range(1, 40) if (goes_on(e, 1), m.late is None and m.pos is None)[1])       # its next question comes within 30 s, the sale right after it
+    x = rows()
+    check("TC-SPH-0250", "the stop is hit while the rest of the buy still works: the half is sold and its trade is closed; the late half is a trade of its own and sold at once, never more than the "
+          "account holds; no other buy before that; the two count as one losing trade", mid == ("CLOSED", 0, [("SELL", lsym, 100)], True, 1) and b2 is None and sent(ex)[2:] == [("SELL", lsym, 100)]
+          and ex.held[lsym] == 0 and [(r["qty"], r["state"], r["exit_reason"]) for r in x] == [(100, "CLOSED", "SL")] * 2 and e.live.losing["break"] == 1 and e.live.hold is None and n1 <= 32
+          and not NOTE.exists() and not SOLD.exists() and codes() == ["FILL_TIMEOUT", "NO_NEW_TRADES", "SNX_ORDER_SETTLED"], (mid, b2, n1, ex.sent, x, e.live.losing, ALERTS))
+
+    import app.engine.snx_v1.sphinx_runtime as RT2
+    from app.execution import kill_switch as KS
+    keep_left, KS._book_left, keep_mgr = KS._book_left, (lambda sid: 0), RT2._MANAGER
+    ex, m, e, buy = day("never")
+    RT2._MANAGER = m
+    buy()
+    k1, v1, c1 = m.kill_adapter(), KS._VERIFIERS["SNX_V1"](), ex.orders["T1"]["cancels"]
+    later(ex, px=100.0)
+    goes_on(e, 40, 100.0)
+    x, v2 = rows(), KS._VERIFIERS["SNX_V1"]()
+    RT2._MANAGER, KS._book_left = keep_mgr, keep_left
+    check("TC-SPH-0251", "KILL while a buy is not settled: it is cancelled once more and KILL says it is not done; what still fills is sold at once, then it is flat", k1["closed"] == 0 and k1["remaining"] == 1 and v1 == 1
+          and c1 >= 2 and sent(ex) == [("BUY", lsym, 200), ("SELL", lsym, 200)] and ex.held[lsym] == 0 and [r["exit_reason"] for r in x] == ["KILL"] and v2 == 0 and m.pos is None, (k1, v1, c1, ex.sent, x, v2, ALERTS))
+
+    ex, m, e, buy = day("fill")
+    down = RuntimeError("all 2 relay(s) failed")
+    down.unclear = False                                       # (the executor's word: nothing can have left)
+    real_sell, ex.place_market_sell = ex.place_market_sell, lambda s, q: (_ for _ in ()).throw(down)
+    buy()
+    a = m.kill_adapter()["remaining"]
+    ex.place_market_sell = real_sell
+    goes_on(e, 10, 100.0)
+    check("TC-SPH-0252", "KILL whose sale did not go out: the engine tries again by itself until it is sold, as the message says", a == 1 and m.pos is None and rows()[0]["exit_reason"] == "KILL"
+          and ex.held[lsym] == 0, (a, rows(), ALERTS))
+
+    wipe()
+    BT.reset_app_orders()
+    ex = FakeExec(FakeKite(), ["half"])
+    m, e, _ = build(D1, kite=ex.kite, executor=ex, trade_execution_mode="LIVE")
+    run(e, at(D1, "09:05"), at(D1, "09:19"))
+    q1 = [(r["qty"], r["trade_class"]) for r in rows()]
+    later(ex, px=ex.orders["T1"]["avg_price"])
+    run(e, at(D1, "09:19"), at(D1, "15:31"))
+    rl = rows()
+    check("TC-SPH-0262", "a whole live day whose first buy fills half and the rest a minute later: the same trades as on paper, all of 200 units, two messages in the bell, only the evening option left",
+          q1 == [(100, "morning")] and pair(rl) == pair(r1) and {r["qty"] for r in rl} == {200} and codes() == ["FILL_TIMEOUT", "SNX_ORDER_SETTLED"]
+          and {s: q for s, q in ex.held.items() if q} == {esym: 200} and [o[2] for o in ex.sent] == [200] * len(ex.sent), (q1, pair(rl), pair(r1), ex.sent, ex.held, ALERTS))
+
+    ex, m, e, buy = day("half")
+    a = buy()
+    later(ex, px=100.0)
+    good, MG.grow_open_trade = MG.grow_open_trade, lambda *p, **q: 1 / 0
+    goes_on(e, 31, 100.0)
+    mid = m.pos.qty, rows()[0]["qty"], NOTE.exists(), codes()
+    MG.grow_open_trade = good
+    ex, m, e, buy = day(ex=ex, t0="12:05", t1="12:05")
+    goes_on(e, 5, 100.0)
+    x = rows()
+    check("TC-SPH-0263", "the trade book cannot take the late units: said, the app watches all of them and the note stays, so that a restart still finds them and stores them", mid[:3] == (200, 100, True)
+          and mid[3] == ["FILL_TIMEOUT", "LIVE_ROW_FAIL", "SNX_ORDER_SETTLED"] and m.pos.qty == 200 and x[0]["qty"] == 200 and not NOTE.exists(), (mid, x, ALERTS))
+    BT.reset_app_orders()
+    m, ex, buy = live("dead")
+    real_drive, m._drive = m._drive, lambda *p: (real_drive(*p), ex.orders["T1"].update(status="CANCELLED", filled_qty=100, avg_price=0.0), ex.held.update({lsym: 100}),
+                                                 type("R", (), dict(outcome="DEAD", filled_qty=100, avg_price=0.0, status="CANCELLED", message=""))())[-1]
+    a = buy()
+    check("TC-SPH-0264", "a cancelled buy of which Zerodha shows units but no price yet: the units are the trade, at the price of the position", bool(a) and m.pos.qty == 100 and m.late is None
+          and codes() == ["FILL_TIMEOUT", "SNX_ORDER_SETTLED"], (a, ALERTS))
+
+    print("the app is closed in the middle of a real buy")
+    ex, m, e, buy = day("fill")
+    ex.dies = True
+    try:
+        buy()
+        a = "went on"
+    except SystemExit:
+        a = rows()
+    ex, m, e, buy = day(ex=ex, t0="12:05", t1="12:05", d=D1)
+    goes_on(e, 5, 100.0)
+    x = rows()
+    check("TC-SPH-0253", "closed right after the order had left, before its number was known: the new run finds it by its tag, it is the trade, and nothing is bought twice", a == [] and m.pos is not None
+          and (m.pos.qty, m.pos.leg, m.pos.mode) == (200, "break", "LIVE") and m.pos.entry_px == ex.orders["T1"]["avg_price"] and len(x) == 1 and x[0]["state"] == "OPEN" and e.live.hold is not None
+          and m.late is None and not NOTE.exists() and len(ex.sent) == 1 and "T1" in BT.order_owners(), (a, x, ALERTS, LOG[-6:]))
+    ex, m, e, buy = day("half")
+    a = buy()
+    later(ex, px=101.0)
+    ex, m, e, buy = day(ex=ex, t0="12:05", t1="12:05")
+    goes_on(e, 5, 101.0)
+    x = rows()
+    check("TC-SPH-0254", "closed with half of it in the book, the rest fills meanwhile: the new run joins the two, no unit is counted twice", len(x) == 1 and (x[0]["qty"], x[0]["entry_price"], x[0]["state"]) == (200, 101.0, "OPEN")
+          and m.pos.qty == 200 and e.live.hold["entry"] == 101.0 and len(ex.sent) == 1, (x, ALERTS))
+    ex, m, e, buy = day("never", t0="15:12", t1="15:15")
+    buy("evening", esym)
+    later(ex, px=100.0)
+    ex.orders.clear()                                          # Zerodha lists the orders of today only
+    BT.reset_app_orders()
+    ALERTS.clear()
+    ex, m, e, buy = day(ex=ex, d=D2, t0="09:05", t1="09:16", evening_on=True)
+    held = m.pos is not None and (m.pos.qty, m.pos.leg, m.pos.carried, m.pos.entry_px, e.phase())
+    run(e, at(D2, "09:16"), at(D2, "09:17"))
+    x = rows()
+    check("TC-SPH-0255", "an evening buy fills after the app was closed: next morning the holdings show it, it is taken up and sold at 09:16 like any evening trade", held == (200, "evening", True, 100.0, "HOLDING_OVERNIGHT")
+          and len(x) == 1 and x[0]["exit_reason"] == "NEXT_MORNING" and x[0]["exit_time"] - at(D2, "09:16") in range(0, 3) and ex.held[esym] == 0 and codes() == ["SNX_ORDER_SETTLED"], (held, x, ex.sent, ALERTS, LOG[-5:]))
+
+    ex, m, e, buy = day("never", t0="15:12", t1="15:15")
+    buy("evening", esym)
+    later(ex, px=100.0)
+    ex.orders.clear()
+    BT.reset_app_orders()
+    ALERTS.clear()
+    units, ex.held[esym] = ex.held[esym], 0
+    ex, m, e, buy = day(ex=ex, d=D2, t0="09:05", t1="09:16", evening_on=True)
+    p1 = (m.late is not None, m.pos)
+    ex.held[esym] = units
+    run(e, at(D2, "09:16"), at(D2, "09:18"))
+    x = rows()
+    check("TC-SPH-0291", "the same morning, but Zerodha's positions are still empty in the first minute: one empty answer is not taken for \"nothing was bought\"; when they show the units, these are taken up and sold",
+          p1 == (True, None) and len(x) == 1 and (x[0]["qty"], x[0]["state"], x[0]["exit_reason"]) == (200, "CLOSED", "NEXT_MORNING") and ex.held[esym] == 0 and m.late is None, (p1, x, ex.sent, ALERTS, LOG[-5:]))
+
+    ex, m, e, buy = day("gone")
+    a = buy()
+    goes_on(e, 200)
+    b2, n1 = buy(), codes()
+    goes_on(e, 130)
+    c3 = buy()
+    check("TC-SPH-0256", "an order without an answer that Zerodha does not list: after five minutes it counts as never arrived, and the next signal buys", a is None and b2 is None
+          and n1 == ["FILL_TIMEOUT", "NO_NEW_TRADES"] and bool(c3) and codes()[2:] == ["SNX_ORDER_SETTLED"], (a, b2, c3, ALERTS))
+    ex, m, e, buy = day("never")
+    ex.blind = False
+    buy()
+    ex.blind = True
+    goes_on(e, 700)
+    n = codes()
+    ex.blind = False
+    later(ex, units=0, px=0.0, status="CANCELLED")
+    goes_on(e, 31)
+    check("TC-SPH-0257", "Zerodha cannot be read for ten minutes after an unconfirmed buy: one more loud alert after five, asked at most every 30 seconds, and settled as soon as it answers",
+          n == ["FILL_TIMEOUT", "SNX_ORDER_OPEN"] and "the buy order of 28 Dec, 12:00 is still not settled" in ALERTS[1][1] and ALERTS[1][2] == "critical" and codes()[2:] == ["SNX_ORDER_SETTLED"]
+          and 20 <= sum(1 for x in LOG if "[LATE_BUY]" in x and "asked again in" in x) <= 32, (ALERTS, sum(1 for x in LOG if "[LATE_BUY]" in x)))
+    ex, m, e, buy = day("never")                           # the phone: what needs a look into Kite
+    phone = lambda: [(d["severity"], d["message"].split(": ")[1][:35], d["mode"]) for n, d in m.notifier.sent if n == "notify_critical"]   # noqa: E731
+    free = []
+    class Phone(Notif):                                    # noqa: E306
+        def __getattr__(self, n):
+            free.append(m._who)
+            return super().__getattr__(n)
+    m.notifier = Phone()
+    buy()
+    p1 = phone()
+    goes_on(e, 280)
+    p2 = phone()
+    later(ex, units=0, px=0.0, status="CANCELLED")
+    goes_on(e, 31)
+    p3 = phone()
+    for _ in range(3):
+        m._alert("SNX_EXIT_STUCK", f"{lsym}: the sale did not go through", "critical")
+        CLOCK.t += 200
+    p4 = phone()
+    CLOCK.t += 500
+    m._alert("SNX_EXIT_STUCK", f"{lsym}: the sale did not go through", "critical")
+    p5 = phone()
+    m._alert("SNX_NO_PRICES", f"{lsym}: only an error", "error")
+    m.cfg_fn = lambda: dict(core.FLAT_DEFAULTS, trade_execution_mode="PAPER")
+    CLOCK.t += 700
+    m._alert("EOD_BACKSTOP", f"{lsym}: a paper trade", "critical")
+    check("TC-SPH-0266", "with real orders the phone hears what needs a look into Kite: that an order is not settled, and how it ended; the same kind of trouble at most every ten minutes, always "
+          "after the buy or sale is through; nothing for a paper trade, and nothing that is no more than an error in the bell",
+          [x[0] for x in p1] == ["error"] and "is not settled" in p1[0][1] and p2 == p1 and len(p3) == 2 and p3[1][0] == "info" and "is settled at Zerodha" in p3[1][1]
+          and len(p4) == 3 and len(p5) == 4 and phone() == p5 and {x[2] for x in p5} == {"LIVE"} and set(free) == {None}, (p1, p2, p3, p4, p5, phone(), free))
+    BT.reset_app_orders()
 
     print("the candles of NIFTY and BankNifty come late at 15:14")
     wipe()
@@ -897,7 +1326,8 @@ def main():
 
     m, ex, buy = live("unclear")
     a = buy()
-    check("TC-SPH-0193", "no answer to the order, but the holdings show it: taken as this trade", a and m.pos.qty == 200 and len(ex.sent) == 1 and codes() == ["FILL_TIMEOUT"], (a, ALERTS))
+    check("TC-SPH-0193", "no answer to the order, but Zerodha lists it with all its units: taken as this trade, and settled", a and m.pos.qty == 200 and len(ex.sent) == 1 and m.late is None
+          and codes() == ["FILL_TIMEOUT", "SNX_ORDER_SETTLED"], (a, ALERTS))
     m, ex, buy = live("gone", held={lsym: 60})
     a = buy()
     check("TC-SPH-0194", "…what the account held before is not taken for it", a is None and m.pos is None and codes() == ["FILL_TIMEOUT"], ALERTS)
@@ -942,18 +1372,31 @@ def main():
     CLOCK.t += 61
     c2 = m.close_trade(reason="TIME", ltp=70.0)
     check("TC-SPH-0197", "a sale that is not confirmed: no second order, it is asked about again, and booked at its own price when it is settled", a is None and b2 is None and n1 == 2
-          and c2 == 71.5 and len(ex.sent) == 2 and rows()[0]["exit_price"] == 71.5 and set(codes()) == {"SNX_EXIT_STUCK"}, (a, b2, c2, ex.sent, ALERTS))
+          and c2 == 71.5 and len(ex.sent) == 2 and rows()[0]["exit_price"] == 71.5 and set(codes()) == {"SNX_SALE_OUT"}, (a, b2, c2, ex.sent, ALERTS))
     m, ex, buy = live()
     buy()
+    m.pos.carried = True                                                          # (of an earlier day: the orders of today do not tell what is left of it)
     ex.blind = True
     a = m.close_trade(reason="SL", ltp=70.0)
     k1 = m.kill_adapter()
     ex.blind = False
     ex.held[lsym] = 0
-    CLOCK.t += 61
-    b2 = m.close_trade(reason="SL", ltp=70.0)
-    check("TC-SPH-0198", "holdings that cannot be read: no sale is sent and KILL says it is not done; sold in Kite by hand: only the row is closed", a is None and k1["remaining"] == 1 and b2 == 70.0
-          and len(ex.sent) == 1 and rows()[0]["exit_reason"] == "BROKER_FLAT" and codes().count("BROKER_UNREADABLE") == 2 and codes()[-1] == "BROKER_FLAT", (a, k1, b2, ex.sent, ALERTS))
+    got = []
+    for _ in range(4):
+        CLOCK.t += 61
+        got.append(m.close_trade(reason="KILL", ltp=70.0, again=True))
+    x = rows()[0]
+    check("TC-SPH-0198", "an option of an earlier day, and holdings that cannot be read: no sale is sent and KILL says it is not done; then they show nothing of it, and no sale explains that: believed after two minutes, only the "
+          "row is closed", a is None and k1["remaining"] == 1 and got == [None, None, 70.0, None] and len(ex.sent) == 1 and (x["exit_reason"], x["exit_price"]) == ("KILL", 70.0)
+          and codes() == ["BROKER_UNREADABLE", "SNX_NOT_THERE", "BROKER_FLAT"], (a, k1, got, ex.sent, ALERTS))
+    m, ex, buy = live()
+    buy()
+    CLOCK.t += 300
+    ex.held[lsym] = 0
+    ex.orders["K9"] = {**ex.orders["T1"], "order_id": "K9", "transaction_type": "SELL", "tag": None, "at": CLOCK.t - 60}
+    a = m.close_trade(reason="SL", ltp=70.0)
+    check("TC-SPH-0265", "sold in Kite by hand: Zerodha's list shows that sale, so the row is closed at once and no order is sent", a == 70.0 and len(ex.sent) == 1 and rows()[0]["exit_reason"] == "BROKER_FLAT"
+          and codes() == ["BROKER_FLAT"], (a, ex.sent, ALERTS))
 
     # ── the app's own files ──
     print("the app's own files (in the throw-away HOME)")
@@ -999,6 +1442,29 @@ def main():
     check("TC-SPH-0209", "with the app's own settings and paper book: PAPER, 10 lots, a buy, the restart, the sale, its result after charges", cfg == load_strategy_config("SNX_V1") and cfg["lots"] == 10
           and m.mode() == "PAPER" and a == 400.0 and len(day) == len(op) == 1 and op[0]["trade_class"] == "evening" and b2 == 460.0 and left == [] and r["exit_reason"] == "NEXT_MORNING"
           and r["qty"] == 200 and r["pnl_value"] == 12000.0 and 11500 < r["net_pnl"] < 12000 and abs(r["net_pnl"] - m2.last_net) < 1, (cfg, r, m2.last_net))
+
+    from app.risk import execution_modes as XM
+    keep_active, XM.shadow_active = XM.shadow_active, lambda sid: True
+    try:
+        for q, tid in ((100, "L1"), (100, "L2")):
+            PR.insert_paper_trade(paper_trade_id=tid, strategy_name="SNX_V1", trade_mode="LIVE", symbol=esym, token=1, side="CE", entry_price=100.0, candle_ts=at(D3, "10:00"), sl_price=75.0,
+                                  tp_price=0.0, rr=0.0, lots=5, lot_size=20, qty=q, group_id="SNX", trade_class="break")
+        twin = [PR._shadow.link_for(t) for t in ("L1", "L2")]
+        app_conn().execute("UPDATE paper_trades SET qty=40, lots=2 WHERE paper_trade_id=?", (twin[1],))      # a twin with a size of its own
+        app_conn().commit()
+        for tid in ("L1", "L2"):
+            PR.grow_open_trade(tid, qty=200, lots=10, entry_price=102.0, sl_price=76.5, tp_price=0.0)
+        PR.close_paper_trade(paper_trade_id="L1", exit_price=110.0, exit_reason="TIME")
+        try:
+            PR.grow_open_trade("L1", qty=400, lots=20, entry_price=1.0, sl_price=0.0, tp_price=0.0)
+            shut = "grew"
+        except RuntimeError:
+            shut = "refused"
+        got = {r["paper_trade_id"]: (r["qty"], r["lots"], r["entry_price"], r["sl_price"], r["pnl_value"]) for r in map(dict, app_conn().execute("SELECT * FROM paper_trades WHERE candle_ts=?", (at(D3, "10:00"),)))}
+    finally:
+        XM.shadow_active = keep_active
+    check("TC-SPH-0261", "in the app's own trade book: a real trade that grows takes its paper twin along when they had the same size, a twin of its own size stays, the result is that of all units, and a closed "
+          "trade does not grow", got["L1"] == (200, 10, 102.0, 76.5, 1600.0) and got[twin[0]][:4] == (200, 10, 102.0, 76.5) and got["L2"][:3] == (200, 10, 102.0) and got[twin[1]][:3] == (40, 2, 100.0) and shut == "refused", (got, twin, shut))
 
     # ── the state route ──
     print("the state route")

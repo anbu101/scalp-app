@@ -25,6 +25,7 @@ from typing import Dict, List, Optional
 from app.execution import order_notes as ON
 
 ONE_LEG = ("SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "BB_V1", "BB_V2", "ORB_V1", "EMC_V1", "BRK_V1", "BB_V3", "SNX_V1")   # ── BB3_PAPER_20261226 ── BB_V3 ── SNX_V1_20261228 ── SNX_V1
+FOLLOWS = ON.FOLLOWS                                       # ── SNX_LIVE_SAFE_20261228 ── these close although their entry order has not ended
 # A short and its hedge. The short is bought back first, and stays in the book until the hedge is sold too.
 PAIR = ("TMA_V1", "TMA_V2", "VET_V1")
 # What KILL waits for, in this order, and how long at most. "order": an order without an end. "calls": its threads are
@@ -449,15 +450,15 @@ def _settle(sid: str, out: dict) -> None:
         if why not in since:
             since[why] = _clock()
             _audit(f"[KILL][{sid}] waits: {why}")
-        limit = ORDER_WAIT_OPEN_S if why == "order" and _open(sid) - {n.symbol for n in ON.unresolved(sid)} else WAIT[why]
+        limit = ORDER_WAIT_OPEN_S if why == "order" and (sid in FOLLOWS or _open(sid) - {n.symbol for n in ON.unresolved(sid)}) else WAIT[why]      # ── SNX_LIVE_SAFE_20261228 ──
         if _clock() - since[why] >= limit:
             over.add(why)
         else:
             _sleep(POLL_S)
     late = [n for n in ON.unresolved(sid) if n.opens]
-    out["texts"] = [f"The entry order {n.text()} still waits at the broker, and the app could not cancel it. "
-                    "Cancel it in Kite, then press KILL again." for n in late]
-    out["run"] = not late or bool(_open(sid) - {n.symbol for n in late})
+    then = "Cancel it in Kite. The app sells at once what it still buys." if sid in FOLLOWS else "Cancel it in Kite, then press KILL again."      # ── SNX_LIVE_SAFE_20261228 ──
+    out["texts"] = [f"The entry order {n.text()} still waits at the broker, and the app could not cancel it. {then}" for n in late]
+    out["run"] = sid in FOLLOWS or not late or bool(_open(sid) - {n.symbol for n in late})
 
 
 def push(sid: str) -> None:

@@ -23,9 +23,10 @@ def snx_live_eod_job():
         if pos is None or getattr(pos, "leg", None) == "evening":
             return
         sym = pos.symbol
+        own = "" if getattr(pos, "leaving", None) else " — the engine's own sale did not run; investigate"      # ── SNX_LIVE_SAFE_20261228 ── (it is at it, and has not got through)
         done = mgr.close_trade(reason="EOD")               # at what it sells for now, else the last price seen
         mgr._alert("EOD_BACKSTOP", f"{sym}: the 15:23 check " + ("sold it" if done is not None else "could NOT sell it yet, the engine tries "
-                   "again; look at Positions in Kite") + " — the engine's own sale did not run; investigate", "critical")
+                   "again; look at Positions in Kite") + own, "critical")
     except Exception as e:
         write_audit_log(f"[SNX][EOD_JOB][ERR] {e!r}")
         job_failed("snx_v1_eod_backstop")

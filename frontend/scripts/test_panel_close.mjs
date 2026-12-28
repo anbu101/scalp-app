@@ -164,6 +164,7 @@ const KILLS = [
   ["not known, not running", STUCK({ remaining: -1, not_running: true, detail: ["manager not running", "The strategy is not running, so the app cannot close it: close it in Kite. Delete its stop order (GTT) there too, if it has one: left behind, it opens a new position when it fires."] }), "bad", "It is not known whether everything is closed, and Velvet is still LIVE.", ["The strategy is not running, so the app cannot close what is still open: close it in Kite (or Angel One), and delete any order for it that still waits there."]],
   ["closed there, not written down here", STUCK({ remaining: 1, detail: ["SELL 195 NIFTY26N2424700PE: closed at the broker, and the app has not written that down yet. Look in Kite, and do not close it a second time.", "watching: flips to PAPER when flat"] }), "bad", "Velvet is still LIVE: the app has not written down yet that its trade is closed.", ["Sold 24,700 PE 24 Nov (195): closed at the broker", "do not close it a second time."]],
   ["an order that waits", STUCK({ remaining: -1, detail: ["The entry order BUY 65 NIFTY26N2425450CE still waits at the broker, and the app could not cancel it. Cancel it in Kite, then press KILL again."] }), "bad", null, ["Cancel it in Kite, then try again."]],
+  ["a buy without an answer", STUCK({ remaining: 1, detail: ["SNX_V1 closed 0", "a buy order is not settled: SENSEX26DEC84300CE", "watching: mode switches to PAPER by itself once flat (up to 30 min)"] }), "bad", "One buy order has no end yet, and Velvet is still LIVE.", ["No trade is open. Look at Orders in Kite; you need not close it again.", "Zerodha has not said yet how the order for 84,300 CE ended. The app asks again, and sells at once what it still buys.", "goes to paper by itself"]],
   ["a stop order in the way", STUCK({ detail: ["GTT 41230019 on NIFTY26N2425450CE (L1) STILL ARMED — delete in Kite, then retry", "2 open IC row(s) still in trades DB"] }), "bad", null, ["The stop order for 25,450 CE is still active at the broker, so nothing was sent for it. Delete it in Kite, then try again."]],
   ["running", { ok: false, error: "IN_FLIGHT" }, "warn", "Velvet is already being closed.", ["up to three minutes"]],
   ["not live", { ok: false, error: "NOT_LIVE", mode: "PAPER" }, "warn", "Nothing was sent: Velvet is on PAPER already.", []],
@@ -443,6 +444,52 @@ await tc("TC-UIPAN-0174", "the old KILL bar: the result of a KILL is there after
       await until(() => tap("KILL"), "the bar"); tap("KILL").click(); await until(() => tap("CONFIRM KILL"), "armed"); tap("CONFIRM KILL").click(); await until(() => posts().length === 1, "it was sent");
       app.routes["GET /api/kill/eligibility"] = TOLD({ in_flight: true }); await h.reopen(); await until(() => tap("KILLING"), "it says that it runs");
       app.routes["GET /api/kill/eligibility"] = TOLD({ last: { ...rep, id: 12 } }); end(); await until(() => text().includes(words), words); same(posts(), ["POST /api/kill/VET_V1"]);
+    });
+  }
+});
+
+// ── SNX_LIVE_SAFE_20261228 ── (DEF-343)
+await tc("TC-UIPAN-0175", "a real Sphinx trade is closed while a part of its buy order has no answer from Zerodha: the page says so and what happens to the rest, not just \"Closed.\"; a trade that is still open is said first", async () => {
+  const w = (a, left = 0) => { const x = M.closing.resultWords({ what: "close", at: NOW, answer: { ok: true, ...a } }, { name: "Sphinx", mode: "LIVE", book: "LIVE", left, now: NOW + 2000, done: false }); return `${x.tone}: ${x.title} ${x.text}`; };
+  same([w({ closed: 1, waits: true }), w({ closed: 1, waits: false }), w({ closed: 1, waits: true }, 1), w({ closed: 0, waits: true })],
+    ["warn: Closed, but its buy order is not confirmed yet. What it still buys is sold at once. If Sphinx goes on waiting for it, look at Orders in Kite.", "good: Closed. Sphinx stays LIVE and may trade again today.",
+      "info: The orders to close are out. Waiting for 1 leg to close.", "good: It was already closed. "]);
+  const r = { ...LIVE("SNX_V1"), "POST /api/snx/square_off": () => answer({ ok: true, closed: 1, waits: true }) };
+  await page("panel", { ...props("SNX_V1"), m: model("SNX_V1", { mode: "LIVE", position: { ...SNX.position, mode: "LIVE" } }) }, r, async (h) => {
+    await until(() => button("Close this trade"), "the button"); button("Close this trade").click(); await until(dialog, "the question"); inDialog("Close this trade").click(); await until(result, "what happened");
+    h.again({ m: model("SNX_V1", { mode: "LIVE", position: null, trades: [] }) }); await until(() => result()?.textContent.includes("its buy order is not confirmed yet"), "the words"); same(posts(), ["POST /api/snx/square_off"]);
+  });
+});
+
+await tc("TC-UIPAN-0176", "the sale of a real Sphinx trade has no answer from Zerodha yet: \"Close this trade\" and KILL say that it is on its way, that the app sells what is left by itself, and not to sell it in Kite meanwhile; once the trade is gone the words are the usual ones", async () => {
+  const w = (a, left = 1, mode = "LIVE") => { const x = M.closing.resultWords({ what: "close", at: NOW, answer: { ok: true, ...a } }, { name: "Sphinx", mode, book: "LIVE", left, now: NOW + 2000, done: false }); return `${x.tone}: ${x.title} ${x.text}`; };
+  const NOT = "Do not sell it in Kite meanwhile, or it may be sold twice.";
+  same([w({ closed: 0, sale: true }), w({ closed: 0, sale: true }, null), w({ closed: 0, sale: true }, 0), w({ closed: 0, sale: false }).includes("Nothing was closed."), w({ closed: 1, sale: false }, 0)],
+    [`warn: Its sale is not confirmed yet. The app asks Zerodha again, and sells by itself what is left. ${NOT}`, `warn: Its sale is not confirmed yet. The app asks Zerodha again, and sells by itself what is left. ${NOT}`, "good: It was already closed. ", true, "good: Closed. Sphinx stays LIVE and may trade again today."]);
+  for (const admin of [true, false]) {
+    const k = M.killWords(STUCK({ remaining: 1, detail: ["its sale is not settled: SENSEX26N1984300CE", "Still open: BUY 200 SENSEX26N1984300CE."] }), { name: "Sphinx", admin }), b = M.killWords(STUCK({ remaining: 1, detail: ["a buy order is not settled: SENSEX26N1984300CE"] }), { name: "Sphinx", admin });
+    same([k.tone, k.title, k.text, k.lines[0]], ["bad", "Not everything is closed, and Sphinx is still LIVE.", `Its sale is on the way. ${NOT}`, "The sale of 84,300 CE is not confirmed yet. The app asks Zerodha again, and sells by itself what is left."], admin ? "admin" : "standard");
+    same([b.text, b.lines[0]], ["No trade is open. Look at Orders in Kite; you need not close it again.", "Zerodha has not said yet how the order for 84,300 CE ended. The app asks again, and sells at once what it still buys."]);
+  }
+  const r = { ...LIVE("SNX_V1"), "POST /api/snx/square_off": () => answer({ ok: true, closed: 0, sale: true }) };
+  await page("panel", { ...props("SNX_V1"), m: model("SNX_V1", { mode: "LIVE", position: { ...SNX.position, mode: "LIVE" } }) }, r, async () => {
+    await until(() => button("Close this trade"), "the button"); button("Close this trade").click(); await until(dialog, "the question"); inDialog("Close this trade").click();
+    await until(() => result()?.textContent.includes("Its sale is not confirmed yet."), "the words"); ok(result().textContent.includes(NOT), result().textContent); same(posts(), ["POST /api/snx/square_off"]);
+  });
+});
+
+await tc("TC-UIPAN-0177", "KILL while one real order of Sphinx has no end yet: its words are about that order and say that the app does the rest; that Sphinx is still LIVE is said only when it is, a trade that is open as well is never left out, and the old KILL bar tells the same", async () => {
+  const buy = "a buy order is not settled: SENSEX26N1984300CE", sale = "its sale is not settled: SENSEX26N1984300CE", open = "still open: SENSEX26N1984300CE", w = (detail, mode, remaining = 1) => { const k = M.killWords(STUCK({ remaining, detail, mode }), { name: "Sphinx", admin: false }); return `${k.title} ${k.text}`; };
+  same([w([buy], "LIVE"), w([buy], "PAPER"), w([sale], "LIVE"), w([sale], "PAPER"), w([sale, buy], "LIVE", 2), w([open, buy], "LIVE", 2).startsWith("Not everything is closed, and Sphinx is still LIVE."), w([open, buy], "LIVE", 2).includes("still open")],
+    ["One buy order has no end yet, and Sphinx is still LIVE. No trade is open. Look at Orders in Kite; you need not close it again.", "One buy order has no end yet. No trade is open. Look at Orders in Kite; you need not close it again.",
+      "Not everything is closed, and Sphinx is still LIVE. Its sale is on the way. Do not sell it in Kite meanwhile, or it may be sold twice.", "Not everything is closed. Its sale is on the way. Do not sell it in Kite meanwhile, or it may be sold twice.",
+      "Not everything is closed, and Sphinx is still LIVE. Its sale is on the way. Do not sell it in Kite meanwhile, or it may be sold twice.", true, true]);
+  for (const detail of [[buy], [sale]]) {
+    const rep = STUCK({ remaining: 1, detail, mode: "LIVE" });
+    await page("bar", { id: "SNX_V1" }, { ...LIVE("SNX_V1"), "POST /api/kill/SNX_V1": () => answer(rep) }, async () => {
+      const tap = (t) => [...document.querySelectorAll("#it button")].find((b) => b.textContent.startsWith(t));
+      await until(() => tap("KILL"), "the bar"); tap("KILL").click(); await until(() => tap("CONFIRM KILL"), "armed"); tap("CONFIRM KILL").click();
+      await until(() => text().includes("It waits for one order that Zerodha has not answered. The app does the rest by itself"), "the bar's words"); ok(!text().includes("position(s) still open"), text()); same(posts(), ["POST /api/kill/SNX_V1"]);
     });
   }
 });

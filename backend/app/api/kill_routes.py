@@ -51,7 +51,8 @@ def kill_eligibility():
         e["last"] = kill_switch.last(sid)       # ── ACCOUNT_GUARD_20261224 ── for a page whose own request broke off
     if _admin():
         return out
-    return {sid: dict(e, last=e["last"] and _plain(e["last"]), reason="a LIVE trade is still open" if e["reason"].startswith("LIVE group") else e["reason"]) for sid, e in out.items()}
+    # ── SNX_LIVE_SAFE_20261228 ── "LIVE trade": Sphinx with real money still out while its setting is PAPER or OFF
+    return {sid: dict(e, last=e["last"] and _plain(e["last"]), reason="a LIVE trade is still open" if e["reason"].startswith(("LIVE group", "LIVE trade")) else e["reason"]) for sid, e in out.items()}
 
 
 @router.post("/api/kill/{strategy_id}")

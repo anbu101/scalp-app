@@ -9,15 +9,11 @@
 #     candle, sl_price / tp_price = stop / target (0 = none);
 #   * one lock around every buy and sale: the engine, KILL, "square off" and the 15:23 job may come at the same moment, and
 #     only one of them may send an order.
-# LIVE (off until Anbu switches it on in Settings):
+# LIVE (off until Anbu switches it on in Settings): the real orders are SphinxOrders' (sphinx_orders.py, ── SNX_LIVE_SAFE_20261228 ──):
 #   * a buy is sent once. Confirmed: a position. Cancelled with a part filled: a position of that part. Nothing filled: no
-#     trade. Not to be settled at all: no position is guessed, a loud alert, and no more real buys that day;
-#   * a sale reads the holdings first (cannot be read = no order, tried again; nothing there = only the row is closed),
-#     then sells what is there and follows the order until it is settled. An order nobody could settle is asked about
-#     again before anything else is sent;
-#   * after a restart of the app the orders it sent earlier in the day are looked up first (broker_truth keeps whose order it
-#     is): a sale that still works is followed, never sent twice; a buy that still works, or that filled and is in no trade,
-#     stops real buys for the day;
+#     trade. Not settled in half a minute: followed until it is, and nothing else is bought before;
+#   * a trade is closed in the book as soon as everything it has bought so far is sold. What its buy order still brings is a trade
+#     of its own, sold at once; for the day's count of losing trades the parts of one buy are one trade;
 #   * no stop order at the broker: stop, target and the timed sales are the engine's, while the app runs.
 # Against the backtest: the paper fill is the price of the moment (the backtest pays the next minute's close and a small
 # slippage); the stop sells at the first price seen at or under it, looked at every 2 seconds (the backtest: at the stop);
@@ -27,9 +23,10 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from typing import Callable, List, Optional, Tuple
 
-from app.engine.snx_v1.sphinx_feed import day_start
+from app.engine.snx_v1.sphinx_orders import SphinxOrders
 
 try:
     from app.risk import execution_modes as _xm
@@ -42,9 +39,10 @@ except Exception:                                          # standalone tests
 
 STRATEGY_ID = "SNX_V1"
 GROUP = "SNX"
+PAGE_S = 600.0                     # ── SNX_LIVE_SAFE_20261228 ── the same kind of trouble with a real order goes to the phone at most this often
+RING_S = 300.0                     # and trouble with a sale that stays rings in the bell this often, not with every try (each is in the log)
+STAYS = frozenset({"SNX_EXIT_STUCK", "SNX_SALE_OUT", "SNX_SECOND_SALE", "BROKER_UNREADABLE"})
 INDEX_LOT = 20                     # Sensex units a lot, only when neither Settings nor the contract says it
-NEEDS = ("place_buy", "place_market_sell", "get_order_fill", "cancel_order", "get_open_positions_or_none")
-FILL_S, SETTLE_S = 20.0, 8.0       # a real buy: so long to fill, then cancelled and so long to settle
 LEG_WORDS = {"evening": "Evening trade", "morning": "Morning breakout", "break": "Range break"}
 EXIT_WORDS = {"SL": "stop", "TP": "target", "TIME": "time exit", "NEXT_MORNING": "09:16 sale",
               "MAKE_ROOM": "sold for the evening trade", "EOD": "square-off", "KILL": "KILL", "MANUAL": "closed by hand",
@@ -69,10 +67,10 @@ except ImportError:
         print("ALERT", a, k)
 
 try:
-    from app.db.paper_trades_repo import insert_paper_trade, close_paper_trade, get_conn
+    from app.db.paper_trades_repo import insert_paper_trade, close_paper_trade, grow_open_trade, get_conn
 except ImportError:
     _DEGRADED.append("paper_trades_repo")
-    insert_paper_trade = close_paper_trade = get_conn = None  # type: ignore
+    insert_paper_trade = close_paper_trade = grow_open_trade = get_conn = None  # type: ignore
 
 try:
     from app.config.strategy_loader import load_strategy_config
@@ -90,20 +88,24 @@ except ImportError:
 
 class SphinxPosition:
     def __init__(self, **k):
-        self.sell_order: Optional[str] = None              # a real sale nobody could settle yet
+        self.sale: Optional[dict] = None                   # ── SNX_LIVE_SAFE_20261228 ── a real sale that was sent and has no end yet: tag, order, units
+        self.booked_at = -1e9                              # when its units were last taken from Zerodha's list of orders
         self.sold_units, self.sold_value = 0, 0.0          # the part of a real position that is sold already
         self.priced = False                                # mark is a price really seen, not the buying price
         self.resumed = False                               # taken up after a restart: an earlier sale may still be at Zerodha
+        self.leaving: Optional[str] = None                 # it has to go: tried until it is gone, whatever the price does
+        self.stored = True                                 # the row in the trade book has all its units
         self.__dict__.update(k)
 
 
-class SphinxManager:
+class SphinxManager(SphinxOrders):
     """One instance per process. The engine calls open_trade / close_trade; the state route reads pos and day_stats;
     kill_switch calls kill_adapter()."""
 
     _LOUD_WHEN_OFF = frozenset({"STALE_ROW", "STALE_FAIL", "CLOSE_ROW_FAIL", "PERSIST_DOWN", "ROW_FAIL", "LIVE_ROW_FAIL",
-                                "DOUBLE_ENTRY", "EOD_BACKSTOP", "SNX_EXIT_STUCK", "BROKER_UNREADABLE", "BROKER_FLAT",
-                                "FILL_TIMEOUT"})
+                                "DOUBLE_ENTRY", "EOD_BACKSTOP", "SNX_EXIT_STUCK", "SNX_SALE_OUT", "SNX_SHORT", "SNX_UNSOLD", "BROKER_UNREADABLE", "BROKER_FLAT",
+                                "FILL_TIMEOUT", "SNX_ORDER_SETTLED", "SNX_ORDER_OPEN", "SNX_SOLD_TWICE", "SNX_SECOND_SALE", "SNX_NOTE_BAD",
+                                "SNX_NOT_THERE"})
 
     def __init__(self, executor=None, *, cfg_fn: Optional[Callable] = None, notifier=None,
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep):
@@ -118,9 +120,50 @@ class SphinxManager:
         self.day_stats = {"entries": 0, "exits": {}, "refused": None}
         self._said = set()
         self.last_net: Optional[float] = None
-        self.no_live: Optional[str] = None                 # why no more real buys today
-        self._wait_n, self._wait_until = 0, 0.0            # back-off of a real sale
-        self._buys_known = False                           # this run has looked for buys of today from before a restart
+        self._deep, self._out, self._who = 0, [], None     # phone messages wait until the lock is free
+        self._mail, self._mail_lock, self._mailing = [], threading.Lock(), False
+        self._paged, self._rang = {}, {}
+        self.closed = 0                                    # trades closed in this run, whoever closed them
+        self._orders_init()
+
+    @contextmanager
+    def _busy(self):
+        """── SNX_LIVE_SAFE_20261228 ── One lock around every buy and sale. The phone messages of it go out after it, in order."""
+        out: list = []
+        try:
+            with self.lock:
+                self._deep, self._who = self._deep + 1, threading.get_ident()
+                try:
+                    yield
+                finally:
+                    self._deep -= 1
+                    if not self._deep:
+                        out, self._out, self._who = self._out, [], None
+        finally:                                           # (also when something went wrong in the middle)
+            self._post(out)
+
+    def _post(self, out: list) -> None:
+        """── SNX_LIVE_SAFE_20261228 ── Telegram may take 10 seconds for each chat, and the engine looks at what it holds every 2: so the messages go out from a
+        thread of their own, in order."""
+        if self.notifier is not None:                      # (tests)
+            for x in out:
+                self._notify(*x)
+            return
+        with self._mail_lock:
+            self._mail += out
+            if self._mailing or not self._mail:
+                return
+            self._mailing = True
+        threading.Thread(target=self._mailman, name="snx_v1_phone", daemon=True).start()
+
+    def _mailman(self) -> None:
+        while True:
+            with self._mail_lock:
+                if not self._mail:
+                    self._mailing = False
+                    return
+                x = self._mail.pop(0)
+            self._notify(*x)
 
     # ── config / mode ──
     def cfg(self) -> dict:
@@ -155,32 +198,56 @@ class SphinxManager:
         return round((float(exit_px) - float(entry)) * int(qty) - ch, 2)
 
     # ── alerts ──
-    def _alert(self, code, msg, severity="warning"):
+    def live_left(self) -> bool:
+        """── SNX_LIVE_SAFE_20261228 ── Is real money in it: a LIVE trade, or a real buy that is not settled. Also when the setting is PAPER or OFF by now."""
+        return self.late is not None or (self.pos is not None and self.pos.mode == "LIVE")
+
+    def _alert(self, code, msg, severity="warning", real=False, raw=""):
+        """real = it is about a real order, whatever the setting says by now (after a KILL it says PAPER). raw = what the machine said: for the log and
+        the bell's second line, not for the phone."""
+        plain, msg = msg, f"{msg} ({raw})" if raw else msg
         write_audit_log(f"[SNX][{code}] {msg}")
+        if code in STAYS:
+            was = self._rang.get(code)
+            if was and was[1] == severity and self.clock() - was[0] < RING_S:
+                return
+            self._rang[code] = (self.clock(), severity)
         try:
             m = str(self.mode() or "PAPER").upper()
         except Exception:
             m = "PAPER"
-        pos = self.pos
-        if m == "OFF" and pos is None and code not in self._LOUD_WHEN_OFF:
+        if m == "OFF" and self.pos is None and self.late is None and code not in self._LOUD_WHEN_OFF:
             write_audit_log(f"[SNX][{code}][OFF_QUIET] strategy OFF and flat — kept out of the bell")
             return
-        live = m == "LIVE" or (pos is not None and pos.mode == "LIVE")
+        live = real or m == "LIVE" or self.live_left()     # ── SNX_LIVE_SAFE_20261228 ── (a real order may be out under PAPER)
         try:
             record_alert(code, msg, severity=severity, strategy_id=STRATEGY_ID, mode="live" if live else m.lower())
         except Exception:
             pass
+        if live and severity == "critical":                # ── SNX_LIVE_SAFE_20261228 ── what needs a look into Kite goes to the phone too
+            self._page(code, plain)
 
-    def alert_once(self, key, code, msg, severity="warning"):
+    def _page(self, code, msg, severity="error"):
+        t = self.clock()
+        if t - self._paged.get(code, -1e9) < PAGE_S:
+            return
+        self._paged[code] = t
+        x = ("notify_critical", {"severity": severity, "message": msg, "strategy_id": STRATEGY_ID, "mode": "LIVE"})
+        if self._who == threading.get_ident():             # in the middle of a buy or a sale: after it
+            self._out.append(x)
+        else:
+            self._post([x])
+
+    def alert_once(self, key, code, msg, severity="warning", raw=""):
         if key in self._said:
             return
         self._said.add(key)
-        self._alert(code, msg, severity)
+        self._alert(code, msg, severity, raw=raw)
 
     def new_day(self):
         self.day_stats = {"entries": 0, "exits": {}, "refused": None}
         self._said = set()
-        self.no_live = None
+        self._notes_of_before()                            # ── SNX_LIVE_SAFE_20261228 ── orders from before a restart, or of an earlier day
 
     def _notify(self, fn_name, payload):
         target = self.notifier
@@ -199,7 +266,7 @@ class SphinxManager:
                    stop_frac: Optional[float] = None, target_frac: Optional[float] = None, lot: Optional[int] = None,
                    note: str = "") -> Optional[float]:
         """Buy one option. Returns the fill price, or None when nothing was bought (each refusal alerts)."""
-        with self.lock:
+        with self._busy():
             if _DEGRADED and not self._allow_degraded:
                 self._alert("PERSIST_DOWN", f"degraded imports {_DEGRADED} — REFUSING to trade (never trade from memory)",
                             "critical")
@@ -214,281 +281,90 @@ class SphinxManager:
             if not ltp or float(ltp) <= 0:
                 self._alert("NO_QUOTE", f"{symbol}: no price for the option right now — nothing bought", "error")
                 return None
-            lots, lot_size, qty = self.qty(lot)
-            fill, part = round(float(ltp), 2), False
+            # ── SNX_LIVE_SAFE_20261228 ── one trade at a time, also while nobody knows what the last order bought; and KILL is a stop
+            wait = (f"the order for {self.late['symbol']} is not settled at Zerodha yet" if self.late is not None else
+                    "KILL is not finished" if self.killed is not None and mode == "LIVE" else None)      # (the contract the alert is about stands first)
+            if wait:
+                self._alert("NO_NEW_TRADES", f"Sphinx: {wait}, so BUY {symbol} was not sent.", "error")
+                return None
+            _, lot_size, qty = self.qty(lot)
+            b = {"symbol": symbol, "token": int(token or 0), "side": side, "leg": leg, "sig_ts": int(sig_ts), "stop": stop_frac,
+                 "target": target_frac, "lot_size": lot_size, "qty": qty}
+            got: Optional[Tuple[float, int]] = (float(ltp), qty)
             if mode == "LIVE":
-                got = self._buy_live(symbol, token, qty, leg)
+                got = self._buy_live(b)
                 if got is None:
-                    return None
-                fill, bought = round(got[0], 2), int(got[1])
-                part, qty = bought < qty, bought
-                lots = max(1, qty // lot_size)
-            stop = fill * (1 - stop_frac) if stop_frac else None
-            target = fill * (1 + target_frac) if target_frac else None
-            stop_px, target_px = (round(x, 2) if x else None for x in (stop, target))
-            pid = str(uuid.uuid4())
-            try:
-                insert_paper_trade(
-                    paper_trade_id=pid, strategy_name=STRATEGY_ID, trade_mode=mode, symbol=symbol, token=int(token or 0),
-                    side=side, entry_price=fill, candle_ts=int(sig_ts), sl_price=float(stop_px or 0.0),
-                    tp_price=float(target_px or 0.0), rr=round(target_frac / stop_frac, 2) if stop_frac and target_frac else 0.0,
-                    lots=lots, lot_size=lot_size, qty=qty, trade_direction="LONG", group_id=GROUP, trade_class=leg)
-            except Exception as e:
-                if mode != "LIVE":
-                    self._alert("ROW_FAIL", f"{symbol}: {e!r} — paper entry not stored, nothing bought", "error")
-                    return None
-                self._alert("LIVE_ROW_FAIL", f"{symbol}: {e!r} — {qty} units are OPEN AT ZERODHA and could not be saved. The app "
-                            "watches them until it is closed; after a restart it would not know them.", "critical")
-                pid = None
-            self.pos = SphinxPosition(row_id=pid, symbol=symbol, token=int(token or 0), side=side, leg=leg, entry_px=fill, qty=qty,
-                                      lots=lots, mode=mode, sl=stop, tp=target, entry_ts=int(self.clock()), sig_ts=int(sig_ts),
-                                      mark=fill, priced=True, carried=False)
-            self.day_stats["entries"] += 1
-            write_audit_log(f"[SNX][ENTRY][{mode}] {leg} {symbol} @ {fill} stop={stop_px} target={target_px} qty={qty} {note}")
-            if part and not self.no_live:                  # (an unsettled order has said so itself: its rest may still fill)
-                self._alert("SNX_PART_FILL", f"{symbol}: only {qty} units were bought, the rest of the order was cancelled. The app "
+                    if self.late is not None:              # an order nobody could settle: what it bought so far is the trade
+                        self.follow(now=True)
+                    return self.pos.entry_px if self.pos is not None else None
+            if not self._book(b, mode, *got, note=note):
+                return None
+            if mode == "LIVE" and self.pos.row_id:
+                self._write_note(None)                     # bought, and the trade is in the book
+            if got[1] < qty:
+                self._alert("SNX_PART_FILL", f"{symbol}: only {got[1]} units were bought, the rest of the order was cancelled. The app "
                             "goes on with these.", "warning")
-        self._notify("notify_trade_entry", {
-            "strategy_id": STRATEGY_ID, "mode": mode, "symbol": symbol, "side": side, "entry_price": fill, "quantity": qty,
-            "sl": stop_px, "tp": target_px, "note": f"Sphinx · {LEG_WORDS.get(leg, leg)} · {note}".strip(" ·")})
-        return fill
+            return self.pos.entry_px
 
-    # ── LIVE orders ──
-    @staticmethod
-    def _sure_no(e) -> bool:
-        """True = the order certainly never reached Zerodha, or Zerodha said no."""
-        if type(e).__name__ in ("TradingDisabledError", "OpenRefused", "CloseRefused", "RelayBrokerRejection", "InputException",
-                                "OrderException", "MarginException", "TokenException", "PermissionException"):
-            return True
-        return str(e).startswith(("INVALID_", "SELL_INVALID_QTY", "BROKER_NOT_READY", "LTP unavailable", "TRADING_DISABLED",
-                                  "OPEN_GUARD", "ACCOUNT_GUARD", "KILL"))
-
-    def _held(self, symbol: str) -> Optional[int]:
-        """Units of the option in the account, None = the positions could not be read."""
+    def _book(self, b: dict, mode: str, fill: float, qty: int, note: str = "") -> bool:
+        """The option that was bought becomes the open trade: its row, the position, the phone message. -> False = a paper trade that
+        could not be stored."""
+        symbol, side, leg, fill, lots = b["symbol"], b["side"], b["leg"], round(float(fill), 2), max(1, int(qty) // b["lot_size"])
+        stop, target = self._levels(b, fill)
+        stop_px, target_px = (round(x, 2) if x else None for x in (stop, target))
+        pid = str(uuid.uuid4())
         try:
-            rows = self.executor.get_open_positions_or_none()
+            insert_paper_trade(
+                paper_trade_id=pid, strategy_name=STRATEGY_ID, trade_mode=mode, symbol=symbol, token=b["token"],
+                side=side, entry_price=fill, candle_ts=b["sig_ts"], sl_price=float(stop_px or 0.0),
+                tp_price=float(target_px or 0.0), rr=round(b["target"] / b["stop"], 2) if b["stop"] and b["target"] else 0.0,
+                lots=lots, lot_size=b["lot_size"], qty=int(qty), trade_direction="LONG", group_id=GROUP, trade_class=leg)
         except Exception as e:
-            write_audit_log(f"[SNX][HOLDINGS] {symbol}: {e!r}")
-            return None
-        if rows is None:
-            return None
-        return sum(int(p.get("quantity") or p.get("qty") or 0) for p in rows if (p.get("tradingsymbol") or p.get("symbol")) == symbol)
-
-    def _sent_today(self, opens: bool) -> Optional[List[dict]]:
-        """This strategy's own real orders of today (buys or sales), as Zerodha lists them now, also those from before a restart
-        of the app. [] = it sent none; None = the list could not be read."""
-        try:
-            from app.execution import broker_truth as BT
-            mine = {oid for oid, (who, op) in BT.order_owners().items() if who == STRATEGY_ID and op == opens}
-            if not mine:
-                return []
-            listed = self.executor.get_orders() or []      # an empty list although it sent some = not read (no session)
-            return [o for o in listed if str(o.get("order_id")) in mine] if listed else None
-        except Exception as e:
-            write_audit_log(f"[SNX][ORDERS] {e!r}")
-            return None
+            if mode != "LIVE":
+                self._alert("ROW_FAIL", f"{symbol}: {e!r} — paper entry not stored, nothing bought", "error")
+                return False
+            self._alert("LIVE_ROW_FAIL", f"{symbol}: {qty} units are OPEN AT ZERODHA and could not be saved in the trade book. The app watches and sells them, "
+                        "also after a restart. Is the disk full?", "critical", raw=repr(e))
+            pid = None
+        self.pos = SphinxPosition(row_id=pid, symbol=symbol, token=b["token"], side=side, leg=leg, entry_px=fill, qty=int(qty),
+                                  lots=lots, mode=mode, sl=stop, tp=target, entry_ts=int(self.clock()), sig_ts=b["sig_ts"],
+                                  mark=fill, priced=True, carried=False, booked_at=self.clock())
+        self.day_stats["entries"] += not b.get("booked")   # (a late part of the same buy is no second entry)
+        b["booked"], b["paid"] = int(b.get("booked") or 0) + int(qty), float(b.get("paid") or 0) + int(qty) * fill
+        write_audit_log(f"[SNX][ENTRY][{mode}] {leg} {symbol} @ {fill} stop={stop_px} target={target_px} qty={qty} {note}")
+        self._out.append(("notify_trade_entry", {
+            "strategy_id": STRATEGY_ID, "mode": mode, "symbol": symbol, "side": side, "entry_price": fill, "quantity": int(qty),
+            "sl": stop_px, "tp": target_px, "note": f"Sphinx · {LEG_WORDS.get(leg, leg)} · {note}".strip(" ·")}))
+        return True
 
     @staticmethod
-    def _works(o: dict) -> bool:
-        return str(o.get("status") or "").upper() not in ("COMPLETE", "REJECTED", "CANCELLED", "LAPSED")
+    def _levels(b: dict, fill: float) -> Tuple[Optional[float], Optional[float]]:
+        return fill * (1 - b["stop"]) if b["stop"] else None, fill * (1 + b["target"]) if b["target"] else None
 
-    def _loose_buy(self) -> Optional[str]:
-        """A real buy of today from before a restart that nobody follows. -> what is wrong, None = nothing."""
-        sent = self._sent_today(True)
-        if sent is None:
-            return "Zerodha's list of today's orders cannot be read"
-        booked: dict = {}
-        if sent:
-            try:
-                for r in self._rows("SELECT symbol, qty FROM paper_trades WHERE strategy_name=? AND trade_mode='LIVE' AND candle_ts >= ?"
-                                    " AND paper_trade_id NOT LIKE 'SHD:%'", (STRATEGY_ID, day_start(int(self.clock())))):
-                    booked[r["symbol"]] = booked.get(r["symbol"], 0) + int(r["qty"])
-            except Exception as e:
-                return f"the trade book cannot be read ({e!r})"
-        for o in sent:
-            sym = str(o.get("tradingsymbol"))
-            booked[sym] = booked.get(sym, 0) - int(o.get("filled_quantity") or 0)
-            if self._works(o):
-                return f"the order {o.get('order_id')} for {sym} from before the restart still works at Zerodha"
-        lost = next((s for s, n in booked.items() if n < 0), None)
-        return f"{lost} was bought before the restart and is in no trade of the app" if lost else None
-
-    def _drive(self, order_id, symbol: str, side: str):
-        from app.execution.exit_order_driver import drive_exit_order
-        kw = dict(chase_s=FILL_S, settle_s=SETTLE_S, repeg=False) if side == "BUY" else {}
-        return drive_exit_order(self.executor, str(order_id), symbol=symbol, side=side, log=write_audit_log, sleep=self.sleep,
-                                clock=self.clock, **kw)
-
-    def _buy_live(self, symbol: str, token: int, qty: int, leg: str) -> Optional[Tuple[float, int]]:
-        """One real buy order. -> (average price, units bought) or None: nothing bought, or nothing that is certain."""
-        if self.executor is None:
-            self._alert("NO_EXECUTOR", f"{symbol}: Live is on, but the app has no order connection — nothing bought", "error")
-            return None
-        missing = [m for m in NEEDS if not callable(getattr(self.executor, m, None))]
-        if missing:
-            self._alert("EXEC_CONTRACT", f"LIVE blocked — the executor has no {missing}; no order was sent", "error")
-            return None
-        if self.no_live:
-            self._alert("NO_NEW_TRADES", f"Sphinx: BUY {symbol} not sent, no more real buys today ({self.no_live}).", "error")
-            return None
-        before = self._held(symbol)
-        if before is None:
-            self._alert("OPEN_GUARD_UNKNOWN", f"{symbol}: the positions at Zerodha cannot be read — no order was sent", "error")
-            return None
-        if not self._buys_known:                           # the first real buy of this run: is one from before a restart left?
-            loose = self._loose_buy()
-            if loose:
-                self._alert("NO_NEW_TRADES", f"Sphinx: BUY {symbol} not sent ({loose}). Look at Orders and Positions in Kite.", "critical")
-                return None
-            self._buys_known = True
-        # the account-wide rule (OPEN_GUARD_20261217, CL-27): a contract another strategy is short on this account is not
-        # bought, nothing is bought while the holdings cannot be read, and a free one is claimed. place_buy asks once more.
+    def _store_units(self, p: SphinxPosition) -> None:
+        if not p.row_id:
+            return
         try:
-            from app.execution import broker_truth as _BT
-            og = _BT.open_claim(symbol, STRATEGY_ID, "BUY", int(qty))
-        except Exception as e:                             # never open blind
-            _BT, og = None, f"the open-order check is unavailable ({e!r})"
-        if og:
-            if _BT is not None:
-                _BT.open_refused(STRATEGY_ID, "BUY", symbol, og, where="signal skipped", final=True)
-            else:
-                self._alert("OPEN_GUARD_UNKNOWN", f"{symbol}: {og} — no order was sent", "error")
-            return None
-        try:
-            order_id, _, _ = self.executor.place_buy(symbol, int(token or 0), int(qty))
+            grow_open_trade(p.row_id, qty=p.qty, lots=p.lots, entry_price=p.entry_px, sl_price=round(p.sl or 0.0, 2), tp_price=round(p.tp or 0.0, 2))
+            p.stored = True
         except Exception as e:
-            if self._sure_no(e):
-                self._alert("BUY_FAIL", f"{symbol}: {e!r} — no order", "error")
-                return None
-            return self._settle_unknown(symbol, qty, before, f"no clear answer to the order ({e!r})")
-        r = self._drive(order_id, symbol, "BUY")
-        if r.outcome == "FILLED" and r.avg_price > 0:
-            return r.avg_price, int(r.filled_qty or qty)
-        if r.outcome == "DEAD":
-            if r.filled_qty > 0 and r.avg_price > 0:
-                return r.avg_price, int(r.filled_qty)
-            self._alert("BUY_DEAD", f"{symbol} order {order_id} {r.status}: {r.message or 'not filled, cancelled'}", "error")
-            return None
-        return self._settle_unknown(symbol, qty, before, f"order {order_id} is not settled (status {r.status})", r)
-
-    def _settle_unknown(self, symbol: str, qty: int, before: int, why: str, r=None) -> Optional[Tuple[float, int]]:
-        """Nobody knows how a buy order ended: what the account holds more than before is ours; no real buy after it today."""
-        self.no_live = f"the order for {symbol} was never confirmed"
-        now = self._held(symbol)
-        more = None if now is None else max(0, now - before)
-        if more:
-            px = float(getattr(r, "avg_price", 0) or 0) or self._bought_at(symbol) or 0.0
-            if px > 0:
-                self._alert("FILL_TIMEOUT", f"{symbol}: {why}. Zerodha shows {more} units more than before: the app takes them as "
-                            "this trade and watches them." + ("" if more >= int(qty) else " The rest of the order may still fill: cancel it "
-                            "in Kite under Orders.") + " No more real buys today.", "critical")
-                return px, min(more, int(qty))
-        self._alert("FILL_TIMEOUT", f"{symbol}: {why}. The app has no trade from it and sends no second order. Look at Orders and "
-                    "Positions in Kite: a late fill would be a position the app does not know. No more real buys today.", "critical")
-        return None
-
-    def _bought_at(self, symbol: str) -> Optional[float]:
-        try:
-            for p in self.executor.get_open_positions_or_none() or []:
-                if (p.get("tradingsymbol") or p.get("symbol")) == symbol:
-                    return float(p.get("average_price") or p.get("avg_price") or 0) or None
-        except Exception:
-            pass
-        return None
-
-    def _wait(self) -> float:
-        self._wait_n += 1
-        s = min(60.0, 5.0 * self._wait_n)
-        self._wait_until = self.clock() + s
-        return s
-
-    def _sell_live(self, pos: SphinxPosition, px: float, reason: str) -> Optional[Tuple[float, str]]:
-        """The real sale. -> (price of the whole position, reason to store), None = not (fully) sold yet: tried again."""
-        if self.executor is None:
-            self.alert_once(f"noexec{pos.symbol}", "NO_EXECUTOR", f"{pos.symbol} cannot be sold: the app has no order connection. "
-                            "Sell it in Kite.", "critical")
-            self._wait()
-            return None
-        if pos.resumed and not pos.sell_order:             # was a sale sent before the restart? It may still work at Zerodha
-            sent = self._sent_today(False)
-            if sent is None:
-                s = self._wait()
-                self._alert("BROKER_UNREADABLE", f"{pos.symbol}: Zerodha's list of today's orders cannot be read — no order sent, tried "
-                            f"again in {s:.0f} s", "error")
-                return None
-            pos.resumed = False
-            pos.sell_order = next((str(o.get("order_id")) for o in sent if o.get("tradingsymbol") == pos.symbol and self._works(o)), None)
-        if pos.sell_order:                                 # an earlier sale nobody could settle: ask first, send nothing
-            r = self._drive(pos.sell_order, pos.symbol, "SELL")
-            if r.outcome == "UNRESOLVED":
-                s = self._wait()
-                self._alert("SNX_EXIT_STUCK", f"{pos.symbol}: the sale {pos.sell_order} is still not settled at Zerodha "
-                            f"(status {r.status}); no second order is sent, asked again in {s:.0f} s", "critical")
-                return None
-            pos.sell_order = None
-            if self._sold_part(pos, r):
-                return self._average(pos), reason
-        held = self._held(pos.symbol)
-        if held is None:
-            s = self._wait()
-            self._alert("BROKER_UNREADABLE", f"{pos.symbol}: the positions at Zerodha cannot be read — no order sent, tried again "
-                        f"in {s:.0f} s", "error")
-            return None
-        rest = pos.qty - pos.sold_units
-        if held <= 0:
-            self._alert("BROKER_FLAT", f"{pos.symbol}: Zerodha shows no holding — only the row is closed, no order is sent",
-                        "warning")
-            pos.sold_units, pos.sold_value = pos.qty, pos.sold_value + rest * px
-            return self._average(pos), "BROKER_FLAT" if reason not in ("KILL", "MANUAL") else reason
-        if held < rest:
-            self._alert("SNX_PART_FILL", f"{pos.symbol}: Zerodha shows {held} units, the app {rest}. It sells the {held} that are "
-                        "there; the others were closed outside the app.", "warning")
-            pos.sold_units, pos.sold_value = pos.sold_units + rest - held, pos.sold_value + (rest - held) * px
-            rest = held
-        try:
-            order_id = self.executor.place_market_sell(pos.symbol, rest)
-        except Exception as e:
-            s = self._wait()
-            self._alert("SNX_EXIT_STUCK", f"{pos.symbol}: the sale did not go through ({e!r}); tried again in {s:.0f} s", "critical")
-            return None
-        r = self._drive(order_id, pos.symbol, "SELL")
-        if r.outcome == "UNRESOLVED":
-            pos.sell_order = str(order_id)
-            s = self._wait()
-            self._alert("SNX_EXIT_STUCK", f"{pos.symbol}: the sale {order_id} is not confirmed (status {r.status}). It may still "
-                        f"work at Zerodha: no second order is sent, asked again in {s:.0f} s", "critical")
-            return None
-        if self._sold_part(pos, r, rest, px):
-            return self._average(pos), reason
-        s = self._wait()
-        self._alert("SNX_EXIT_STUCK", f"{pos.symbol}: the sale {order_id} ended {r.status or r.outcome} with {r.filled_qty} of {rest} "
-                    f"units sold; the rest is tried again in {s:.0f} s. {r.message}", "critical")
-        return None
-
-    @staticmethod
-    def _sold_part(pos: SphinxPosition, r, rest: Optional[int] = None, px: float = 0.0) -> bool:
-        """Book what a settled sale order sold. -> is everything sold now?"""
-        rest = pos.qty - pos.sold_units if rest is None else rest
-        n = int(r.filled_qty or (rest if r.outcome == "FILLED" else 0))
-        n = min(n, rest)
-        if n > 0:
-            pos.sold_units += n
-            pos.sold_value += n * float(r.avg_price or px or pos.mark or pos.entry_px)
-        return pos.sold_units >= pos.qty
+            p.stored = False
+            self._alert("LIVE_ROW_FAIL", f"{p.symbol}: the trade has {p.qty} units AT ZERODHA, but the trade book could not be told. The app "
+                        "watches all of them, and tries to save them again at the sale.", "critical", raw=repr(e))
 
     @staticmethod
     def _average(pos: SphinxPosition) -> float:
         return pos.sold_value / pos.sold_units if pos.sold_units else float(pos.mark or pos.entry_px)
 
     # ── exit ──
-    def close_trade(self, *, reason: str, ltp: Optional[float] = None) -> Optional[float]:
+    def close_trade(self, *, reason: str, ltp: Optional[float] = None, again: bool = False) -> Optional[float]:
         """Close the open position (paper: at ltp, else what it sells for now, else its last price). Returns the price, or
-        None when nothing was open or a real sale is not through yet (the caller tries again)."""
-        with self.lock:
+        None when nothing was open or a real sale is not through yet (the engine tries again: again=True keeps to the pauses)."""
+        with self._busy():
             pos = self.pos
             if pos is None:
                 return None
-            if pos.mode == "LIVE" and reason not in ("KILL", "MANUAL") and self.clock() < self._wait_until:
+            if pos.mode == "LIVE" and (again or reason not in ("KILL", "MANUAL")) and self.clock() < self._wait_until:
                 return None
             px = float(ltp or 0) or None
             if px is None and self.price_fn is not None:
@@ -501,12 +377,19 @@ class SphinxManager:
                 if not pos.priced:
                     write_audit_log(f"[SNX][EXIT] {pos.symbol}: no price seen since the restart, booked at the buying price")
             if pos.mode == "LIVE":
+                # ── SNX_LIVE_SAFE_20261228 ── it has to go, also after a restart: the engine goes on until it is gone (a KILL is the last word)
+                pos.leaving = reason if reason == "KILL" else pos.leaving or reason
+                self._keep_sale(pos)
+                if self.late is not None:
+                    self.follow(now=True)                  # what came late is sold with the rest
                 got = self._sell_live(pos, px, reason)
                 if got is None:
                     return None
                 px, reason = got
             self._wait_n, self._wait_until = 0, 0.0
             px = round(px, 2)
+            if not pos.stored:
+                self._store_units(pos)
             if pos.row_id:
                 try:
                     close_paper_trade(paper_trade_id=pos.row_id, exit_price=px, exit_reason=reason)
@@ -516,13 +399,21 @@ class SphinxManager:
             net = self.net_of(pos.entry_px, px, pos.qty, pos.symbol)
             write_audit_log(f"[SNX][EXIT][{pos.mode}] {reason} {pos.leg} {pos.symbol} @ {px} net={net:,.0f}")
             self.last_net = net
-            self.pos = None
-        fn = {"SL": "notify_sl_exit", "TP": "notify_tp_exit"}.get(reason, "notify_manual_exit")
-        self._notify(fn, {"strategy_id": STRATEGY_ID, "mode": pos.mode, "symbol": pos.symbol, "side": pos.side,
-                          "entry_price": pos.entry_px, "exit_price": px, "quantity": pos.qty,
-                          "pnl": round((px - pos.entry_px) * pos.qty, 2), "exit_reason": reason,
-                          "reason": EXIT_WORDS.get(reason, reason)})
-        return px
+            self.pos, self.closed = None, self.closed + 1
+            if pos.mode == "LIVE":
+                self._keep_sale(None)
+                self._watch_minus(pos.symbol)
+                self._rang = {}                            # (the next trade's trouble is a new one, in the bell and on the phone)
+                self._paged = {k: t for k, t in self._paged.items() if k in ("FILL_TIMEOUT", "SNX_ORDER_OPEN")}
+                if self.late is not None:                  # ── SNX_LIVE_SAFE_20261228 ── what its buy order still brings is sold at once
+                    self.late["leave"] = pos.leaving
+                self._write_note(self.late)
+            fn = {"SL": "notify_sl_exit", "TP": "notify_tp_exit"}.get(reason, "notify_manual_exit")
+            self._out.append((fn, {"strategy_id": STRATEGY_ID, "mode": pos.mode, "symbol": pos.symbol, "side": pos.side,
+                                   "entry_price": pos.entry_px, "exit_price": px, "quantity": pos.qty,
+                                   "pnl": round((px - pos.entry_px) * pos.qty, 2), "exit_reason": reason,
+                                   "reason": EXIT_WORDS.get(reason, reason)}))
+            return px
 
     # ── restart ──
     def _rows(self, sql, args) -> list:
@@ -556,7 +447,11 @@ class SphinxManager:
             leg=str(r.get("trade_class") or "morning"), entry_px=float(r["entry_price"]), qty=int(r["qty"]),
             lots=int(r.get("lots") or 1), mode=str(r.get("trade_mode") or "PAPER").upper(), sl=sl, tp=tp,
             entry_ts=int(r.get("entry_time") or r.get("candle_ts") or 0), sig_ts=int(r.get("candle_ts") or 0),
-            mark=float(r["entry_price"]), carried=bool(carried), resumed=True)
+            mark=float(r["entry_price"]), carried=bool(carried), resumed=True, booked_at=float(r.get("entry_time") or 0))
+        if self.pos.mode == "LIVE":
+            self._take_up_sale(self.pos)                   # ── SNX_LIVE_SAFE_20261228 ── it was being sold when the app was closed
+            if self.killed is not None:
+                self.pos.leaving = "KILL"
         write_audit_log(f"[SNX][RESUME] open {self.pos.leg} {self.pos.symbol} @ {self.pos.entry_px} ({self.pos.mode})"
                         f"{' (from an earlier session)' if carried else ''} stop={sl} target={tp}")
         return self.pos
@@ -575,15 +470,32 @@ class SphinxManager:
                     f"STALE at its buying price; {why}" + (". IT MAY STILL BE OPEN AT ZERODHA: look in Kite." if live else ""),
                     "critical" if live else "error")
 
-    # ── KILL ──
+    # ── KILL, and "Close this trade" ──
+    def _all_out(self, reason: str) -> int:
+        """── SNX_LIVE_SAFE_20261228 ── The open trade is sold. A real buy that is not settled is taken back, and what it still buys is sold at once."""
+        with self._busy():
+            if self.late is not None:
+                self.late["leave"] = reason
+                self._write_note(self.late)
+                self.follow(now=True)
+            return 1 if self.close_trade(reason=reason) is not None else 0
+
+    def close_by_hand(self) -> int:
+        return self._all_out("MANUAL")
+
     def kill_all(self) -> int:
-        n = 1 if self.close_trade(reason="KILL") is not None else 0
+        n = self._all_out("KILL")
         write_audit_log(f"[SNX][KILL] flattened {n} position(s)")
         return n
+
+    def open_left(self) -> int:
+        """What a KILL has to wait for: an open trade, or a real buy that is not settled."""
+        return int(self.pos is not None or self.late is not None)
 
     def kill_adapter(self) -> dict:
         """kill_switch contract: {"closed", "remaining", "detail"}."""
         n = self.kill_all()
-        p = self.pos
-        return {"closed": n, "remaining": 0 if p is None else 1,
-                "detail": [f"SNX_V1 closed {n}"] + ([f"still open: {p.symbol}"] if p else [])}
+        p, b = self.pos, self.late
+        return {"closed": n, "remaining": self.open_left(),
+                "detail": [f"SNX_V1 closed {n}"] + ([f"its sale is not settled: {p.symbol}" if p.sale else f"still open: {p.symbol}"] if p else [])
+                + ([f"a buy order is not settled: {b['symbol']}"] if b else [])}

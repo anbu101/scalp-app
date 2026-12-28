@@ -17,6 +17,14 @@ TOKEN = {"S": 265, "N": 256265, "B": 260105}
 KEY = {"S": "BSE:SENSEX", "N": "NSE:NIFTY 50", "B": "NSE:NIFTY BANK"}
 NAME = {"S": "SENSEX", "N": "NIFTY", "B": "BANKNIFTY"}
 SAY = {"S": "Sensex", "N": "NIFTY", "B": "BankNifty"}
+
+
+def in_words(names) -> str:
+    """── SNX_LIVE_SAFE_20261228 ── "Sensex, NIFTY and BankNifty"."""
+    xs = [SAY.get(n, n) for n in names]
+    return " and ".join([", ".join(xs[:-1])] * (len(xs) > 1) + xs[-1:])
+
+
 EXCH = {"S": "BFO", "N": "NFO", "B": "NFO"}
 WARM_DAYS = 59                     # calendar days of minutes asked for (Kite gives up to 60 a request)
 QUOTE_KEYS = 400                   # names in one quote call at most (Kite's limit is 500)

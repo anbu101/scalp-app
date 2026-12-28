@@ -317,6 +317,25 @@ def _v_pos(module: str, sid: str) -> Callable[[], int]:   # ── ACCOUNT_GUARD
     return lambda: _book_left(sid) if getattr(_runtime_mgr(module), "pos", None) is None else 1
 
 
+def _snx(do: Callable, say: bool = True):   # ── SNX_LIVE_SAFE_20261228 ── asks Sphinx's manager; None when it does not run or cannot answer
+    try:
+        m = _runtime_mgr("app.engine.snx_v1.sphinx_runtime")
+        return do(m) if m is not None else None
+    except Exception as e:                       # (the KILL of every strategy asks here: nothing of Sphinx may stop it)
+        if say:
+            write_audit_log(f"[KILL][SNX_V1] {e!r}")
+        return None
+
+
+def _snx_kills() -> int:   # ── SNX_LIVE_SAFE_20261228 ── how many of its trades KILL has sold today
+    return _snx(lambda m: int(m.day_stats["exits"].get("KILL", 0))) or 0
+
+
+def _v_snx() -> int:   # ── SNX_LIVE_SAFE_20261228 ── (DEF-343) a real buy that is not settled can still fill: not flat before it is
+    m = _runtime_mgr("app.engine.snx_v1.sphinx_runtime")
+    return (m.open_left() if m is not None else 0) or _book_left("SNX_V1")
+
+
 def _v_tsg_mgr(m, sid: str) -> int:
     # ── TSG_CRASH_20261224 ── (DEF-245) WAS: the manager's memory alone, so after a restart
     # that lost the entry a KILL settled as flat with the legs still at the broker. Now the
@@ -358,7 +377,7 @@ _VERIFIERS: Dict[str, Callable[[], int]] = {
     "TSG_V1":   _v_tsg,
     "TSG_V2":   _v_tsg2,   # ── TSG_V2_20261216 ──
     "BB_V3":    _v_pos("app.engine.bb_v3.beacon_runtime", "BB_V3"),   # ── BB3_PAPER_20261226 ──
-    "SNX_V1":   _v_pos("app.engine.snx_v1.sphinx_runtime", "SNX_V1"),   # ── SNX_V1_20261228 ──
+    "SNX_V1":   _v_snx,   # ── SNX_V1_20261228 ── ── SNX_LIVE_SAFE_20261228 ──
     # ── STRAT_PRUNE_20261216 ── LVB_V1 and GC_V1 verifiers gone with the strategies
 }
 
@@ -433,6 +452,26 @@ def _watch_and_flip(sid: str, gen: int) -> None:
             _checked("unwatched", sid, None)
 
 
+def now_flat(sid: str) -> None:
+    """It is flat now: the mode goes to PAPER, and that is said. (── SNX_LIVE_SAFE_20261228 ── a function of its own: Sphinx calls it for a KILL
+    that was not through when the app was closed.)"""
+    flipped = _flip_to_paper(sid)
+    if flipped and sid == "SNX_V1":
+        _snx(lambda m: m.kill_pressed(False))
+    write_audit_log(f"[KILL][{sid}][WATCH] flat now — "
+                    f"mode_flipped={flipped}")
+    record_alert("KILL_SWITCH",
+                 f"{sid}: now flat — "
+                 + ("mode → PAPER" if flipped else
+                    "MODE FLIP FAILED, set PAPER in Settings"),
+                 severity="info" if flipped else "error",
+                 strategy_id=sid)
+    if not flipped:
+        _notify_critical(f"{sid} KILL: flat, but the PAPER mode "
+                         f"flip failed — set it manually.")
+    _at_the_broker(sid)                             # ── ACCOUNT_GUARD_20261224 ──
+
+
 def _watch(sid: str, gen: int) -> None:
     """Background: flip to PAPER once the strategy reads flat. Stops when a
     newer KILL starts, when the mode is no longer live, or after WATCH_SECS."""
@@ -447,19 +486,7 @@ def _watch(sid: str, gen: int) -> None:
                             f"stopped watching")
             return
         if _verify(sid) == 0:
-            flipped = _flip_to_paper(sid)
-            write_audit_log(f"[KILL][{sid}][WATCH] flat now — "
-                            f"mode_flipped={flipped}")
-            record_alert("KILL_SWITCH",
-                         f"{sid}: now flat — "
-                         + ("mode → PAPER" if flipped else
-                            "MODE FLIP FAILED, set PAPER in Settings"),
-                         severity="info" if flipped else "error",
-                         strategy_id=sid)
-            if not flipped:
-                _notify_critical(f"{sid} KILL: flat, but the PAPER mode "
-                                 f"flip failed — set it manually.")
-            _at_the_broker(sid)                     # ── ACCOUNT_GUARD_20261224 ──
+            now_flat(sid)
             return
     write_audit_log(f"[KILL][{sid}][WATCH] still not flat after "
                     f"{int(WATCH_SECS // 60)} min — mode left as it is")
@@ -706,6 +733,8 @@ def eligibility() -> Dict[str, dict]:
                 and _ic_live_group_open(sid):
             eligible = True
             reason = f"LIVE group open (mode {mode})"
+        elif sid == "SNX_V1" and not eligible and _snx(lambda m: m.live_left(), say=False):      # ── SNX_LIVE_SAFE_20261228 ── the same for Sphinx's real trade or order
+            eligible, reason = True, f"LIVE trade or order open (mode {mode})"
         out[sid] = {"eligible": eligible, "mode": mode, "reason": reason,
                     "in_flight": _LOCKS[sid].locked()}
     return out
@@ -739,6 +768,9 @@ def _kill(strategy_id: str) -> dict:
         record_alert("KILL_SWITCH", f"{sid}: KILL pressed — closing all live "
                      f"exposure and switching to PAPER.",
                      severity="error", strategy_id=sid, mode="live")
+        sold = _snx_kills() if sid == "SNX_V1" else None      # ── SNX_LIVE_SAFE_20261228 ──
+        if sold is not None:
+            _snx(lambda m: m.kill_pressed())        # before anything is waited for: it buys nothing more, and a restart goes on with this KILL
         pre = _checked("before", sid, {"held": set(), "run": True, "texts": []})      # ── ACCOUNT_GUARD_20261224 ── what is on its way ends first
         try:
             res = _ADAPTERS[sid]() if pre["run"] else {"remaining": -1, "no_settle": True}
@@ -769,7 +801,12 @@ def _kill(strategy_id: str) -> dict:
                                 f"{waited:.1f}s")
 
         if remaining == 0:
+            if sold is not None:                    # ── SNX_LIVE_SAFE_20261228 ── its buy and its sale have ended meanwhile: what was said about them is over
+                closed = max(closed, _snx_kills() - sold)
+                detail = [d for d in detail if d not in pre["texts"] and not d.startswith(("a buy order is not settled", "its sale is not settled", "still open"))]
             flipped = _flip_to_paper(sid)
+            if flipped and sold is not None:
+                _snx(lambda m: m.kill_pressed(False))      # ── SNX_LIVE_SAFE_20261228 ──
             if not flipped:
                 detail.append("positions flat but MODE FLIP FAILED — "
                               "flip to PAPER manually in Settings")
@@ -805,6 +842,13 @@ def _kill(strategy_id: str) -> dict:
         write_audit_log(f"[KILL][{sid}][STUCK] closed={closed} "
                         f"remaining={remaining} waited={waited:.1f}s "
                         f"watching={watching} detail={detail}")
+        waits = (_snx(lambda m: m.kill_waits()) or "") if sold is not None else ""      # ── SNX_LIVE_SAFE_20261228 ── one order without an end: another press would not help
+        if waits:
+            detail = [d for d in detail if _mode(sid) != "PAPER" or not d.startswith("watching: ")]
+            _notify_critical(f"{sid}: KILL waits for {waits}" + "".join(f" {t}" for t in pre["texts"]))
+            record_alert("KILL_SWITCH", f"{sid}: KILL waits for {waits}", severity="error", strategy_id=sid)
+            return {"ok": False, "strategy_id": sid, "closed": closed, "held": len(pre["held"]), "remaining": remaining, "mode_flipped": False,
+                    "detail": detail, "watching": watching, "mode": _mode(sid)}
         _notify_critical(f"{sid} KILL INCOMPLETE — "
                          f"{'unverified' if remaining < 0 else remaining} "
                          f"position(s) still open. Mode NOT flipped"
