@@ -80,20 +80,28 @@ export function ember(id, d, c) {
     ] });
 }
 
-/* ── Beacon ── GET /api/bb_v3/state: one BankNifty monthly option at a time, PAPER only for now (BB3_PAPER_20261226, TD-370) */
-const BEACON_ENDS = { SL: "stop", XOVER: "SuperTrend", SLOW: "slow exit", EOD: "end of day", WEEKEND: "morning sale", KILL: "by you", MANUAL: "by you", STALE: "app closed" };
+/* ── Beacon ── GET /api/bb_v3/state: one BankNifty monthly option at a time (BB3_PAPER_20261226, TD-370; real orders: BB3_LIVE_20261229, TD-409) */
+const BEACON_ENDS = { SL: "stop", XOVER: "SuperTrend", SLOW: "slow exit", EOD: "end of day", WEEKEND: "morning sale", KILL: "by you", MANUAL: "by you", STALE: "app closed", BROKER_FLAT: "closed at the broker" };
 const LEG_WORD = { call: "call", put: "put", weekend: "weekend call" };
+/** ── BB3_LIVE_20261229 ── (from Sphinx's panel: SNX_LIVE_SAFE_20261228) a real order nobody has confirmed, and a trade book that cannot be read: Beacon and Sphinx say the same */
+const orderNotes = (u, p, lost, mode, name) => [
+  lost && note("amber", "The app cannot read its own trades yet.", `It tries again every minute, and buys nothing until then.${mode === "LIVE" ? ` Look at Positions in Kite: an option of ${name} that is open there is not watched now.` : ""}`),
+  u?.action === "BUY" && note("amber", p ? "A part of its buy order is not confirmed yet." : "Zerodha has not said how the buy order ended.", "The app asks again until it knows, and sells everything that was bought when its time comes. If this stays for minutes, look at Orders in Kite."),
+  u && u.action !== "BUY" && note("amber", "Its sale is not confirmed yet.", "The app asks Zerodha again, and sells by itself what is left. Do not sell it in Kite meanwhile, or it may be sold twice.")];
+const unsettledRow = (u) => ["Order without an answer", `${u.action === "BUY" ? "buy" : "sale"} of ${u.qty} units of ${strikeWords(u.symbol)}, sent at ${fmtTime(u.entry_ts, { seconds: true })}${u.order ? `, number ${u.order}` : ", not in Zerodha's list yet"}`];
 export function beacon(id, d, c) {
   const p = d.position, a = c.admin, cfg = d.cfg || {}, day = d.day || {}, mode = modeOf(d.running ? d.mode : c.mode), net = (t) => (t.net_pnl != null ? t.net_pnl : gross(t)), done = closedRows(d.trades, net), ph = d.phase, lv = d.levels;
   const l = p && leg(c, { symbol: p.symbol, cp: p.side, qty: p.qty, entry: p.entry, now: tick(c, p.symbol) ?? p.mark, stop: p.sl }), money = (v) => fmtMoney(v, { sign: false });
   const bad = (!!d.refused && ph === "REFUSED") || ph === "PAUSED", eod = cfg.eod_square_off || "15:20", n = cfg.candle_min ?? 2, losing = day.losing || {};
-  const wait = bad ? "No trades today" : d.ready === false && !a ? "Not ready yet: no new trades until its prices are loaded" : !a ? "Waiting for the next entry"
+  const u = d.unsettled, buying = u?.action === "BUY", lost = d.running && ph === "NO_BOOK";     // ── BB3_LIVE_20261229 ── a real order without a clear answer; its own trades cannot be read
+  const wait = lost ? "The app cannot read its own trades yet" : buying ? `Waiting for Zerodha's answer to the order for ${strikeWords(u.symbol)}: nothing else is bought before that` : bad ? "No trades today" : d.ready === false && !a ? "Not ready yet: no new trades until its prices are loaded" : !a ? "Waiting for the next entry"
     : { PRE_OPEN: "Waiting for the market to open", BOOTING: "Reading the BankNifty price history", DONE: "Done for today" }[ph]
     || (lv ? `Waiting for a ${n}-minute BankNifty close over ${fmtPrice(lv.r1)} (a call) or under ${fmtPrice(lv.s1)} (a put), with its band and RSI` : "Waiting for the first BankNifty candles");
   const sigs = (d.signals || []).map((s) => `${LEG_WORD[s.leg] || s.leg} ${s.at}${s.watched ? " (watched only)" : ""}${s.exit ? `, out ${s.exit}` : ""}`).join("; ");
   const seen = (d.seen || []).slice(-3).map((s) => s.text).join("; ");
   return oneContract(id, d, c, { p, l, mode, done, after: true, since: p?.entry_ts, waiting: wait, bars: p ? [boughtBar(c, l, null)] : [],
-    notes: () => [bad && note("amber", "Paused by a safety check: no new trades today.", p ? "The open trade still closes by itself." : ""),
+    notes: (book) => [bad && note("amber", "Paused by a safety check: no new trades today.", p ? "The open trade still closes by itself." : ""),
+      ...orderNotes(u, p, lost, mode, "Beacon"), p && book === "LIVE" && ownExits(),
       a && p?.leg === "weekend" && note("quiet", `The weekend call: held overnight, sold at ${cfg.weekend_sell || "09:20"} of the next session.`),
       a && p && day.armed && note("quiet", `Slow exit armed: it now leaves on a ${cfg.put_slow_min ?? 10}-minute SuperTrend, or at ${eod}.`)],
     details: [
@@ -104,11 +112,12 @@ export function beacon(id, d, c) {
       cfg.weekend_on !== false && ["Weekend call", `before a break of ${cfg.weekend_gap_days ?? 2} days or more, when BankNifty is up ${cfg.weekend_up ?? 0.4} day ranges since the open and rose no more than ${cfg.weekend_quiet ?? 0.2} of one in the last hour: a call of at most ${money(cfg.weekend_cap ?? 500)} at ${cfg.weekend_buy || "15:21"}, sold at ${cfg.weekend_sell || "09:20"} of the next session`],
       ["Limits", `one trade at a time; ${num(cfg.call_max_losing) ? `no more calls after ${count(cfg.call_max_losing, "losing call")}` : "no limit on losing calls"}${num(cfg.put_max_losing) ? `, no more puts after ${count(cfg.put_max_losing, "losing put")}` : ""}`],
       ["BankNifty", `${d.spot ? `${fmtPrice(d.spot.close)} at ${fmtTime(d.spot.ts)}` : "no candle yet"}${lv ? `; R1 ${fmtPrice(lv.r1)}, S1 ${fmtPrice(lv.s1)}, usual day range ${fmtPrice(lv.atr)}` : ""}`],
+      u && unsettledRow(u),
       ["Signals today", sigs || "none"], seen && ["Last seen", seen],
       ["Trades today", `${day.entries ?? 0}; at a loss: ${count(losing.call ?? 0, "call")}, ${count(losing.put ?? 0, "put")}`], ["Ended today", words(day.exits, (k) => BEACON_ENDS[k] || endWord(k))],
       d.next_session && ["Next session", `${d.next_session.date}, a break of ${count(d.next_session.break_days, "day")}`],
       d.heartbeat_ts && ["Last check", fmtTime(d.heartbeat_ts, { seconds: true })], bad && ["Why no trades", d.refused || "a safety check"],
-      ["Edition", "1 (26 Dec 2026): the BB3 study's candidate L; PAPER until its paper weeks are done. More: BB3_Beacon_Bible_Ed3_20261226.pdf"],
+      ["Edition", "1 (26 Dec 2026): the BB3 study's candidate L; real orders since 29 Dec 2026. More: BB3_Beacon_Bible_Ed3_20261226.pdf"],
     ] });
 }
 
@@ -161,9 +170,7 @@ export function sphinx(id, d, c) {
   const share = (v) => `${signed(num(v) * 100, 2)}%`, said = e.said === "call" || e.said === "put" ? `it says ${e.said}` : e.said === "no" ? "it says no" : "";
   return oneContract(id, d, c, { p, l, mode, done, after: true, since: p?.entry_ts, waiting: wait, bars: p ? [boughtBar(c, l, target)] : [],
     notes: (book) => [bad && note("amber", "Paused by a safety check: no new trades today.", p ? "The open trade still closes by itself." : ""),
-      lost && note("amber", "The app cannot read its own trades yet.", `It tries again every minute, and buys nothing until then.${mode === "LIVE" ? " Look at Positions in Kite: an option of Sphinx that is open there is not watched now." : ""}`),
-      buying && note("amber", p ? "A part of its buy order is not confirmed yet." : "Zerodha has not said how the buy order ended.", "The app asks again until it knows, and sells everything that was bought when its time comes. If this stays for minutes, look at Orders in Kite."),
-      u && !buying && note("amber", "Its sale is not confirmed yet.", "The app asks Zerodha again, and sells by itself what is left. Do not sell it in Kite meanwhile, or it may be sold twice."),
+      ...orderNotes(u, p, lost, mode, "Sphinx"),
       p && book === "LIVE" && ownExits(),
       a && p?.leg === "weekend" && note("quiet", `Weekend trade: held over the break, sold at ${cfg.weekend_sell || "09:20"} of the next session. It has no stop.`),   // ── SNX_WEEKEND_20261229 ──
       a && p?.leg === "evening" && note("quiet", `Evening trade: held overnight, sold at ${sold} of the next session. It has no stop.`),
@@ -182,7 +189,7 @@ export function sphinx(id, d, c) {
       ["Option", `the weekly Sensex contract${d.expiry ? ` of ${fmtDay(d.expiry, { now: c.now })}` : ""}, from ${cfg.itm_steps ?? 10} strikes in the money outward: the first that traded ${cfg.min_units ?? 200} units in the signal minute and costs at most ${has ? `${cfg.weekend_cap_pct ?? 0.6}% of Sensex in the weekend trade, ${cfg.evening_cap_pct ?? 0.5}%` : `${cfg.evening_cap_pct ?? 0.5}% of Sensex`} in the evening, ${cfg.morning_cap_pct ?? 0.875}% during the day; stop and target looked at every 2 seconds`],
       ["Limits", `one trade at a time; an option still held is sold first when the ${has ? "weekend or the evening" : "evening"} trade comes${most ? `; no more morning breakouts after ${count(most, "losing one", "losing ones")} of a day, and the same for range breaks` : ""}`],
       ["Sensex", `${d.spot ? `${fmtPrice(d.spot.close)} at ${fmtTime(d.spot.ts)}` : "no candle yet"}${lv && num(lv.r1) !== null ? `; R1 ${fmtPrice(lv.r1)}, S1 ${fmtPrice(lv.s1)}${num(lv.atr) === null ? "" : `, usual day range ${fmtPrice(lv.atr)}`}` : ""}`],
-      u && ["Order without an answer", `${buying ? "buy" : "sale"} of ${u.qty} units of ${strikeWords(u.symbol)}, sent at ${fmtTime(u.entry_ts, { seconds: true })}${u.order ? `, number ${u.order}` : ", not in Zerodha's list yet"}`],
+      u && unsettledRow(u),
       ["Signals today", sigs || "none"], seen && ["Last seen", seen],
       ["Trades today", `${day.entries ?? 0}; at a loss: ${count(losing.morning ?? 0, "morning breakout")}, ${count(losing.break ?? 0, "range break")}`], ["Ended today", words(day.exits, (k) => SPHINX_ENDS[k] || endWord(k))],
       hist && ["Gauge history", `sessions it is read against: ${hist}`],

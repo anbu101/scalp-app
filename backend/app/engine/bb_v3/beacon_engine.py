@@ -1,15 +1,18 @@
 # backend/app/engine/bb_v3/beacon_engine.py
 #
-# ── BB3_PAPER_20261226 ── (TD-370) BB_V3 "Beacon": the live day loop (PAPER).
+# ── BB3_PAPER_20261226 ── (TD-370) BB_V3 "Beacon": the live day loop. ── BB3_LIVE_20261229 ── (TD-409) PAPER and LIVE.
 #
 # Shape: EmcEngine's (Ember): its own daemon thread, REST only (no new KiteTicker), one tick() a second:
-#   1. while a trade is open, the held option's price every 2 seconds: at or under the stop it sells;
+#   1. while a trade is open, the held option's price every 2 seconds: at or under the stop it sells. Nothing below can keep this
+#      from running (it needs no warm-up and no chain); a sale that has to be made is tried until it is through (pos.leaving).
+#      What is held from an earlier session is sold here too: the weekend call at 09:20, any other real option at 09:16;
 #   2. every COMPLETED minute, in order, never skipped: Kite's 1-minute candles of the BankNifty index
 #      (NSE:NIFTY BANK, the candles the backtest's Dhan download holds) go into LiveDay (beacon_live.py),
 #      which answers with what to do now (sell, buy). A buy picks the option on the signal minute's candles:
 #      10 strikes in the money first, then outward, the first monthly option at or under the price ceiling that
 #      traded at least 300 units in that minute (Kite's own 1-minute option candles, volume included);
-#   3. a backstop: anything bought today but the weekend call is sold from 15:22.
+#   3. a backstop: anything bought today but the weekend call is sold from 15:22. A real position that will not go is tried
+#      until 15:44, and then said (NFO options trade to 15:45).
 # Fail-closed rules (each alerts): the warm-up (the index's sessions before today) short, the settings refused by
 # the backtest's own check, no BankNifty monthly chain → the DAY is refused (an open position is still managed);
 # a decision taken more than LATE_S after its minute closed buys nothing (sells still go); a minute that does not
@@ -25,7 +28,7 @@ from app.event_bus.audit_logger import write_audit_log
 from app.services.still_working import beat
 from app.engine.bb_v3 import beacon_core as core
 from app.engine.bb_v3.beacon_core import NB, mm
-from app.engine.bb_v3.beacon_live import LiveDay, MIN_CANDLES
+from app.engine.bb_v3.beacon_live import LEGS, LiveDay, MIN_CANDLES
 from app.engine.bb_v3.beacon_manager import BeaconManager
 
 IST = 5 * 3600 + 30 * 60
@@ -43,6 +46,9 @@ WARM_DAYS = 59                     # calendar days asked for (Kite gives up to 6
 PICK_FETCHES = 6                   # option candles asked for at most, per pick
 CEIL_SLACK = 1.10                  # a strike whose price now is over 1.1 x the ceiling is not asked for
 BACKSTOP_MIN = 15 * 60 + 22        # anything bought today but the weekend call: sold from 15:22
+WINDOW = (9 * 60 + 5, 15 * 60 + 31)
+LIVE_UNTIL = 15 * 60 + 44          # ── BB3_LIVE_20261229 ── a real order or position that is not over: looked after until then
+PRICE_WAIT_S = 30                  # a sale that waits so long for a price: said, and a real one goes out without it
 REASON = {"lane": "XOVER", "slow": "SLOW", "eod": "EOD", "weekend": "WEEKEND"}
 
 
@@ -204,8 +210,8 @@ class BeaconEngine:
         self._thread: Optional[threading.Thread] = None
         self.last_poll_ts: Optional[int] = None
         self._saw: Optional[bool] = None
-        self._at_bid = False
         self._reset_day(None)
+        manager.price_fn = lambda sym: self._sale(sym)[1]            # ── BB3_LIVE_20261229 ── (KILL and "Close this trade" sell at a price of now)
 
     def _reset_day(self, day: Optional[date]):
         self.day = day
@@ -226,6 +232,8 @@ class BeaconEngine:
         self.boot_alerted = False
         self.now_i = 0
         self._last_exit_poll = 0
+        self._adopted = False                              # ── BB3_LIVE_20261229 ── the open rows of the trade book were read
+        self._closed = self.gm.closed                      # the closed trades it knows of
         self.diag: Dict[str, int] = {}
         self.picks: List[dict] = []
         self.spot: Optional[dict] = None
@@ -234,6 +242,22 @@ class BeaconEngine:
 
     def _bump(self, k: str, n: int = 1):
         self.diag[k] = self.diag.get(k, 0) + n
+
+    def _m(self, now_i: int) -> int:
+        """The session minute the clock stands in (09:15 = 0)."""
+        return (int(now_i) - self.ds) // 60 - OPEN_MIN
+
+    def _try(self, what: str, fn, *a):
+        """── BB3_LIVE_20261229 ── One part of the tick: a fault in it is logged (once a minute) and never stops the parts after it."""
+        try:
+            return fn(*a)
+        except Exception as e:
+            self._bump("faults")
+            k = (what, self.now_i // 60)
+            if self.__dict__.get("_fault") != k:
+                self._fault = k
+                write_audit_log(f"[BB3][{what}][ERR] {e!r}")
+            return None
 
     def _is_trading_day(self, d: date) -> bool:
         if d.weekday() >= 5:
@@ -287,40 +311,29 @@ class BeaconEngine:
         self.last_poll_ts = now_i
         d = _naive_ist(now_i).date()
         hm = minute_of_day(now_i)
-        if not self._is_trading_day(d) or hm < 9 * 60 + 5 or hm > 15 * 60 + 31:
+        if not self._is_trading_day(d) or not WINDOW[0] <= hm <= (LIVE_UNTIL if self.gm.live_left() else WINDOW[1]):
             return
         if self.day != d:
             self._reset_day(d)
             self.ds = day_start_epoch_of(now_i)
         if not self.ready:
-            self._try_boot(now_i)
-        pos = self.gm.pos
-        # 1 ── the stop
-        if pos is not None and now_i - self._last_exit_poll >= EXIT_POLL_S:
-            self._last_exit_poll = now_i
-            last, px = self._sale(pos.symbol)
-            if px:
-                pos.mark = px
-            if last and pos.sl is not None and last <= pos.sl:      # the stop reads trades only, as the backtest does
-                self._sell("SL", px)
-        # 3 ── the backstop (also on a refused day that adopted a position)
-        pos = self.gm.pos
-        if pos is not None and hm >= BACKSTOP_MIN and not (pos.leg == "weekend"):
-            self.gm._alert("EOD_BACKSTOP", f"{pos.symbol} still open at {hm // 60:02d}:{hm % 60:02d} — sold now; the "
-                           "15:21 square-off did not run", "critical")
-            self._sell("EOD", self._sale(pos.symbol)[1])
-        if pos is not None and pos.leg == "weekend" and pos.carried and not self.ready \
-                and hm >= OPEN_MIN + mm(core.DEFAULTS["weekend"]["sell"]) + 5:
-            self.gm.alert_once("wk_refused", "WEEKEND_EXIT", f"{pos.symbol}: the weekend call is sold now "
-                               "(the day is refused, so its 09:20 sale was not taken)", "error")
-            self._sell("WEEKEND", self._sale(pos.symbol)[1])
-        if not self.ready:
-            return
-        # 2 ── decisions, completed minutes in order
+            self._try("BOOT", self._try_boot, now_i)
+        self._try("LATE_BUY", self._follow, now_i)
+        self._try("HELD", self._held, now_i)
+        if self.ready:
+            self._try("DECIDE", self._decide, now_i)
+
+    def _decide(self, now_i: int) -> None:
+        """2 ── decisions, completed minutes in order."""
         while self.next_m < NB and now_i >= self._boundary(self.next_m) + SETTLE_S:
             if not self._process_minute(self.next_m, now_i):
                 break
             self.next_m += 1
+
+    def _see(self, m: int, text: str) -> None:
+        """One line for the panel's list of what it saw today."""
+        if self.live is not None:
+            self.live.seen.append((max(0, min(NB - 1, m)), text))
 
     def _ltp(self, sym: str) -> Optional[float]:
         try:
@@ -335,17 +348,129 @@ class BeaconEngine:
         except Exception:
             last, px = None, None
         self._saw = px is not None
-        self._at_bid = bool(px) and px != last
         return last, px
 
-    def _sell(self, reason: str, ltp: Optional[float]) -> Optional[float]:
-        px = self.gm.close_trade(reason=reason, ltp=ltp)
-        if px is not None and self._at_bid:
+    # ── 1: what is held ── BB3_LIVE_20261229 ── (Sphinx's loop, sphinx_engine.py, with Beacon's times)
+    def _follow(self, now_i: int) -> None:
+        """A real buy nobody could settle: what it bought meanwhile is the open trade, or joins it."""
+        if not self._adopted:                              # (the rows of the trade book are taken up first)
+            return
+        b = self.gm.late
+        did, p, live = self.gm.follow(), self.gm.pos, self.live
+        if not did or live is None:
+            return
+        m, leg = self._m(now_i), self.gm.LEG_WORDS.get(b["leg"], b["leg"])
+        if p is None or did == "nothing":
+            self._see(m, f"{leg}: its order is over, nothing was bought")
+            return
+        self._took(p)
+        self._see(m, f"{leg}: its order filled late, {p.qty} units " + ("are sold at once" if p.leaving else "now"))
+
+    def _took(self, p) -> None:
+        """The open trade goes into the day's rules: its stop, and the put's slow exit (once armed it stays armed)."""
+        h = self.live.hold
+        armed = bool(h and h["leg"] == p.leg and h["armed"])
+        if p.carried:                                      # (bought on an earlier session: only the way out counts)
+            sig, entry_m = mm(self.ncfg["eod"]), mm(self.ncfg["weekend"]["buy"])
+        else:
+            sig, entry_m = self._m(p.sig_ts), self._m(p.entry_ts)
+        p.sl = self.live.adopt(p.leg, p.side, sig, p.entry_px, entry_m, carried=p.carried, armed=armed)["stop"]
+
+    def _held(self, now_i: int) -> None:
+        pos, live = self.gm.pos, self.live
+        if pos is None:
+            if live is not None and (live.hold is not None or self.gm.closed != self._closed):      # closed outside the engine (KILL, the panel, the 15:23 job)
+                self._sold()
+            return
+        m, at = self._m(now_i), minute_of_day(now_i)
+        why = pos.leaving
+        if pos.carried:
+            out = self.gm._carried_at(pos.leg)
+            if m < out and why not in ("KILL", "MANUAL"):
+                why = None                                 # (also one that could not be sold yesterday: not in the first minute)
+            elif why is None:
+                why = "WEEKEND" if pos.leg == "weekend" else "EOD"
+                if self.refused:
+                    self.gm.alert_once(f"refused{pos.symbol}", "WEEKEND_EXIT", f"{pos.symbol}: sold now, although no new trades are taken today", "error")
+        elif why is None and at >= BACKSTOP_MIN and pos.leg != "weekend":
+            why = "EOD"
+            self.gm.alert_once(f"backstop{pos.symbol}", "EOD_BACKSTOP", f"{pos.symbol} still open at {at // 60:02d}:{at % 60:02d} — sold now; the "
+                               "15:21 square-off did not run", "critical")
+        if why:
+            pos.leaving = why                              # once it has to go it goes, whatever the price does meanwhile
+        if m < 0 or now_i - self._last_exit_poll < EXIT_POLL_S:
+            return
+        self._last_exit_poll = now_i
+        last, px = self._sale(pos.symbol)
+        if px:
+            pos.mark, pos.priced = px, True
+        if why is None and not pos.carried and last and pos.sl is not None and last <= pos.sl:      # the stop reads trades only, as the backtest does
+            why = pos.leaving = "SL"
+        if why is not None:
+            self._out(pos, why, last, px)
+
+    def _out(self, pos, why: str, last: Optional[float], px: Optional[float]) -> None:
+        """It has to go: sold at px, or it waits for a price (a real order finds one of its own after PRICE_WAIT_S)."""
+        now_i = int(self.clock())
+        if not px:
+            self._bump("no_sale_price")
+            pos.waits = getattr(pos, "waits", None) or now_i
+            if now_i - pos.waits >= PRICE_WAIT_S:
+                self.gm.alert_once(f"noprice{pos.symbol}{pos.sig_ts}{why}", "BROKER_UNREADABLE", f"{pos.symbol}: its sale "
+                                   f"({self.gm.EXIT_WORDS.get(why, why)}) waits for a price: Kite gives none. Tried again every 2 seconds.", "error")
+            if pos.mode != "LIVE" or now_i - pos.waits < PRICE_WAIT_S:
+                self._unsold(pos)
+                return
+        else:
+            pos.waits = None
+        if self._sell(why, px, last) is None:
+            self._unsold(pos)
+
+    def _unsold(self, pos) -> None:
+        """The last minute of the day, and a real option that had to go is still there."""
+        n = pos.qty - pos.sold_units - int((pos.sale or {}).get("done") or 0)
+        if minute_of_day(int(self.clock())) >= LIVE_UNTIL and pos.mode == "LIVE" and self.gm.pos is pos and n > 0:
+            self.gm.alert_once(f"unsold{pos.symbol}{pos.sig_ts}", "SNX_UNSOLD", f"{pos.symbol}: {n} units could not be sold before trading ended. " + (
+                "It expires today: the exchange settles it at its closing price." if self.expiry == self.day else
+                "The app sends no more orders today and sells them on the next trading day, right after the market opens. Look at Positions in Kite."), "critical")
+
+    def _sell(self, reason: str, px: Optional[float], last: Optional[float] = None) -> Optional[float]:
+        """-> the price, or None: a real sale is not through yet (_held goes on with it)."""
+        pos = self.gm.pos
+        if pos is not None:
+            pos.leaving = pos.leaving or reason
+        got = self.gm.close_trade(reason=reason, ltp=px, again=True)
+        if got is None:
+            return None
+        if px and px != last:
             self._bump("sold_at_bid")
             write_audit_log(f"[BB3][EXIT] ₹{px} is the best bid: the option had not traded for over {STALE_S} s")
-        if px is not None and self.live is not None:
-            self.live.sold(getattr(self.gm, "last_net", None))
-        return px
+        if self.live is not None:
+            self._sold()
+        return got
+
+    def _sold(self) -> None:
+        """The open trade is gone. The parts of one buy count as one trade among the day's losing ones."""
+        unseen, self._closed = self.live.hold is None, self.gm.closed      # (its late buy came and was sold in one go: the engine never saw it)
+        self.live.sold(self.gm.last_net)
+        if self.gm.parts or unseen:
+            try:
+                self.live.losing = self._losing(self.gm.today_rows(self.ds))
+            except Exception as e:
+                write_audit_log(f"[BB3][EXIT] the day's losing trades could not be counted again: {e!r}")
+
+    def _losing(self, rows: list) -> Dict[str, int]:
+        """Today's closed trades that lost money, per kind of trade; rows of the same contract and signal are one trade."""
+        net: Dict[tuple, float] = {}
+        for r in rows:
+            if r.get("exit_price") is None or str(r.get("exit_reason") or "") == "STALE":
+                continue
+            k = (str(r.get("trade_class") or self.gm._leg_of(r)), r["symbol"], r.get("candle_ts"))
+            net[k] = net.get(k, 0.0) + self.gm.net_of(r["entry_price"], r["exit_price"], int(r["qty"]), r["symbol"])
+        out = {leg: 0 for leg in LEGS}
+        for (leg, _, _), v in net.items():
+            out[leg] = out.get(leg, 0) + (v < 0)
+        return out
 
     # ── boot: settings, warm-up, chain, restart ──
     def _try_boot(self, now_i: int) -> None:
@@ -356,8 +481,10 @@ class BeaconEngine:
         self.boot_attempts += 1
         self.boot_last_try = now_i
         hm = minute_of_day(now_i)
-        if self.boot_attempts == 1:
-            self._adopt_open()
+        if not self._adopted:
+            self._adopted = self._adopt_open()
+            if not self._adopted:
+                return                                     # ── BB3_LIVE_20261229 ── tried again in a minute; nothing is bought until they can be read
         flat = self.gm.cfg() or {}
         if not flat:
             return self._refuse("CFG_MISSING", "strategy settings empty — the loader path is broken?", "critical")
@@ -401,13 +528,11 @@ class BeaconEngine:
             if hm >= 15 * 60:
                 self._refuse("NO_CHAIN", "no BankNifty monthly options by 15:00 — not trading today", "error")
             return
-        lots = {v["lot"] for v in self.strikes.values() if v.get("lot")}
-        if len(lots) == 1:
-            self.gm.lot_size = lots.pop()
         self.next_day = self._next_session(self.day)
         gap = (self.next_day - self.day).days if self.next_day else None
         self.live = LiveDay(self.ncfg, prior, next_gap_days=gap,
                             expires_before_next=bool(self.next_day and self.expiry and self.expiry < self.next_day))
+        self._gone_contract()
         self._restore()
         # today's minutes so far: decided again without buying (a sale they call for is made now)
         try:
@@ -420,14 +545,21 @@ class BeaconEngine:
         self._catch_up(last, now_i)
         self.next_m = last + 1
         self.ready = True
-        write_audit_log(f"[BB3][BOOT] armed: mode={self.gm.mode()} lots={self.gm.qty()[0]} lot={self.gm.qty()[1]} "
+        q = self.gm.qty(self._lot())
+        write_audit_log(f"[BB3][BOOT] armed: mode={self.gm.mode()} lots={q[0]} lot={q[1]} "
                         f"warm-up {len(prior)} sessions, monthly {self.expiry} ({len(self.strikes)} options), next session "
                         f"{self.next_day} (break {gap} days); {last + 1} minutes of today already decided"
                         f"{', 1 open' if self.gm.pos else ''}")
 
+    def _lot(self) -> int:
+        """Units a lot, as the contracts say it (0 = they do not agree or do not say)."""
+        lots = {v["lot"] for v in self.strikes.values() if v.get("lot")}
+        return lots.pop() if len(lots) == 1 else 0
+
     def _catch_up(self, last: int, now_i: int) -> None:
         """Today's minutes before the start, decided again in order without buying. A sale they call for, or the
-        stop the held option went through meanwhile, is made now."""
+        stop the held option went through meanwhile, is made now. ── BB3_LIVE_20261229 ── Once it has to go (a real sale may
+        take a while: _held goes on with it) no other exit is looked for."""
         p, by = self.gm.pos, {}
         if p is not None and not p.carried:
             try:
@@ -437,28 +569,39 @@ class BeaconEngine:
                 write_audit_log(f"[BB3][BOOT] {p.symbol} candles failed: {e!r} — its slow exit arms from now on")
         for m in range(0, last + 1):
             h, c = self.live.hold, by.get(m)
-            if h is not None and self.gm.pos is not None and c is not None and m >= h["minute"]:
+            stays = self.gm.pos is not None and not self.gm.pos.leaving
+            if h is not None and stays and c is not None and m >= h["minute"]:
                 if h["stop"] is not None and c["low"] <= h["stop"]:
                     self.gm._alert("LATE_EXIT", f"{self.gm.pos.symbol}: its stop {h['stop']:.2f} was passed at "
                                    f"{core.hm(m)} while the app was closed — sold now", "warning")
-                    self._sell("SL", self._sale(self.gm.pos.symbol)[1])
+                    self._sell_now("SL")
                 elif m > h["minute"]:
                     self.live.option_minute(m, (c["open"], c["high"], c["low"], c["close"]))
             for a in self.live.step(m):
-                if a["do"] == "sell" and self.gm.pos is not None:
+                if a["do"] == "sell" and self.gm.pos is not None and not self.gm.pos.leaving:
                     self.gm._alert("LATE_EXIT", f"{self.gm.pos.symbol}: its exit came at {core.hm(m + 1)} while the "
                                    "app was closed — sold now", "warning")
-                    self._sell(REASON.get(a["why"], "XOVER"), self._sale(self.gm.pos.symbol)[1])
+                    self._sell_now(REASON.get(a["why"], "XOVER"))
         self.opt_fed = last
+
+    def _sell_now(self, reason: str) -> None:
+        """A sale the day's rules call for. Not through, or no price: _held goes on with it every 2 seconds."""
+        pos = self.gm.pos
+        pos.leaving = pos.leaving or reason
+        last, px = self._sale(pos.symbol)
+        if px:
+            pos.mark, pos.priced = px, True
+        self._out(pos, pos.leaving, last, px)
 
     def _refuse(self, code: str, msg: str, severity: str) -> None:
         self.refused = f"{code}: {msg}"
         self.gm.day_stats["refused"] = self.refused
         self.gm._alert(code, f"day refused — {msg}", severity)
 
-    def _adopt_open(self) -> None:
-        """Restart, first thing: an open row of today, or a weekend call from an earlier session, is taken up (its
-        stop and the backstops work from now on, even on a day that is refused); any other open row is STALE."""
+    def _adopt_open(self) -> bool:
+        """First thing of a day: an open row of today, or a weekend call of an earlier session, is taken up (its stop and its sale work
+        from now on, even on a day that is refused). ── BB3_LIVE_20261229 ── A real position of an earlier session is always taken up and
+        sold; a paper call or put of an earlier session is STALE. -> could the rows be read?"""
         p = self.gm.pos
         if p is not None and day_start_epoch_of(int(p.sig_ts or 0)) != self.ds:
             p.carried = True                    # held since an earlier session in this same run (the weekend call)
@@ -467,36 +610,47 @@ class BeaconEngine:
                 same = day_start_epoch_of(int(r.get("candle_ts") or 0)) == self.ds
                 if self.gm.pos is not None and self.gm.pos.row_id == r.get("paper_trade_id"):
                     continue
-                if (same or r.get("trade_class") == "weekend") and self.gm.pos is None:
-                    self.gm.resume_row(r, carried=not same)
-                elif same or r.get("trade_class") == "weekend":
+                live = str(r.get("trade_mode") or "").upper() == "LIVE"
+                if self.gm.pos is not None:
                     self.gm.mark_stale(r, "a second open row (one trade at a time)")
+                elif same or live or r.get("trade_class") == "weekend":
+                    self.gm.resume_row(r, carried=not same)
                 else:
                     self.gm.mark_stale(r, "an intraday trade, the app was closed through its exit")
+            if self.gm.pos is None:
+                self.gm._keep_sale(None)                             # (a note of a sale that is over)
+            return True
         except Exception as e:
-            self.gm._alert("RESUME_FAIL", f"open rows could not be read: {e!r}", "error")
+            self.gm.alert_once("rows", "RESUME_FAIL", f"open rows could not be read: {e!r} — tried again every minute, nothing is bought until then", "error")
+            if self.boot_attempts > 1 and (self.gm.mode() == "LIVE" or self.gm.live_left()):      # a minute later: a real trade may hang on it
+                self.gm.alert_once("rows2", "RESUME_FAIL", "Beacon: the app cannot read its trade book, so it does not know whether a trade is open. Look at Positions in Kite: "
+                                   "a BankNifty option of Beacon that is open there is not watched now. Tried again every minute.", "critical", raw=repr(e))
+            return False
+
+    def _gone_contract(self) -> None:
+        """A paper weekend call whose contract is not listed any more has expired while the app was closed: nobody can price it. (A real
+        one stays: its sale asks Zerodha, and what is not there any more is booked as closed there.)"""
+        p = self.gm.pos
+        if p is None or not p.carried or p.mode == "LIVE" or p.symbol in {v["sym"] for v in self.strikes.values()}:
+            return
+        self.gm.mark_stale({"paper_trade_id": p.row_id, "symbol": p.symbol, "trade_class": p.leg, "entry_price": p.entry_px,
+                            "trade_mode": p.mode}, "its contract has expired while the app was closed")
+        self.gm.pos = None
 
     def _restore(self) -> None:
         """Restart, once armed: today's losing trades, and the open trade into the day's rules."""
-        ds, live = self.ds, self.live
+        live = self.live
         try:
-            rows = self.gm.today_rows(ds)
+            rows = self.gm.today_rows(self.ds)
         except Exception as e:
             self.gm._alert("RESUME_FAIL", f"{e!r} — the day's losing-trade count starts at 0", "error")
-            return
-        for r in rows:
-            if r.get("exit_price") is None or str(r.get("exit_reason") or "") == "STALE":
-                continue
-            if self.gm.net_of(r["entry_price"], r["exit_price"], int(r["qty"])) < 0:
-                leg = str(r.get("trade_class") or "call")
-                live.losing[leg] = live.losing.get(leg, 0) + 1
-        self.gm.day_stats["entries"] = len(rows)
+            rows = []
+        live.losing, self._closed = self._losing(rows), self.gm.closed
+        self.gm.day_stats["entries"] = n = len({(r["symbol"], r.get("candle_ts")) for r in rows})
+        self.gm.parts = self.gm.parts or len(rows) > n     # a real buy of before the restart came in parts
         p = self.gm.pos
         if p is not None:
-            sig = (p.sig_ts - ds) // 60 - OPEN_MIN if not p.carried else mm(self.ncfg["eod"])
-            entry_m = (p.entry_ts - ds) // 60 - OPEN_MIN if not p.carried else mm(self.ncfg["weekend"]["buy"])
-            live.adopt(p.leg, p.side, sig, p.entry_px, entry_m, carried=p.carried)
-            p.sl = live.hold["stop"]
+            self._took(p)
         if rows or p:
             write_audit_log(f"[BB3][RESUME] today: {len(rows)} entries, losing {live.losing}"
                             f"{', 1 open' if p else ''}")
@@ -537,18 +691,20 @@ class BeaconEngine:
                                        f"{SPOT_WAIT_S}s — decisions wait for it (the stop still works)", "error")
                 return False
         if self.gm.pos is None and self.live.hold is not None:       # closed outside the engine (KILL, the panel)
-            self.live.sold(getattr(self.gm, "last_net", None))
+            self._sold()
         self._feed_option(now_i)
-        late = now_i - self._boundary(m) > LATE_S
         for a in self.live.step(m):
             if a["do"] == "sell":
-                if self.gm.pos is not None:
-                    self._sell(REASON.get(a["why"], "XOVER"), self._sale(self.gm.pos.symbol)[1])
-            elif self.gm.pos is None:
-                if late:
+                if self.gm.pos is not None and not self.gm.pos.leaving:
+                    self._sell_now(REASON.get(a["why"], "XOVER"))
+            elif self.gm.pos is not None:                  # ── BB3_LIVE_20261229 ── its sale is not through at Zerodha
+                self._see(m, f"{a['leg']} {core.hm(a['sig'])}: the trade before it is not sold yet - not bought")
+            else:
+                late = int(self.clock()) - self._boundary(m)      # (a real sale just before may have taken its time)
+                if late > LATE_S:
                     self._bump("late_buys")
                     self.gm.alert_once(f"late{m}", "LATE_DECISION", f"{a['leg']} signal of {core.hm(a['sig'])} decided "
-                                       f"{now_i - self._boundary(m)}s late — not bought", "warning")
+                                       f"{late}s late — not bought", "warning")
                     continue
                 if self._buy(a, m):
                     self.opt_fed = m
@@ -613,12 +769,16 @@ class BeaconEngine:
         lane = self.live.lane_of(a["leg"])
         if lane is not None and a["leg"] != "weekend":
             stop_frac = lane["stop"]
-        stop = ltp * (1 - stop_frac) if (ltp and stop_frac) else None
         note = (f"signal {core.hm(a['sig'])}, BankNifty {a['spot']:,.0f}, strike {K} ({'ITM' if off < 0 else 'OTM' if off > 0 else 'ATM'}"
                 f"{abs(off) if off else ''}), ceiling ₹{a['cap']:g}")
         px = self.gm.open_trade(symbol=meta["sym"], token=meta["token"], side=a["side"], leg=a["leg"], ltp=ltp,
-                                sig_ts=self.ds + (OPEN_MIN + a["sig"]) * 60, stop=stop, entry_spot=a["spot"], note=note)
+                                sig_ts=self.ds + (OPEN_MIN + a["sig"]) * 60, stop_frac=stop_frac, lot=meta["lot"], note=note)
         if px is None:
+            b = self.gm.late                               # ── BB3_LIVE_20261229 ── an order whose end nobody knows is not "did not go through"
+            if b is not None:
+                mine = b["leg"] == a["leg"] and b["sig_ts"] == self.ds + (OPEN_MIN + a["sig"]) * 60
+                self._see(m, f"{a['leg']} {core.hm(a['sig'])}: " + ("its order is not settled at Zerodha yet" if mine else
+                                                                   f"no order sent, the one for {b['symbol']} is not settled at Zerodha yet"))
             return False
         h = self.live.bought(a["leg"], a["side"], a["sig"], px, m + 1)
         self.gm.pos.sl = h["stop"]
@@ -628,13 +788,13 @@ class BeaconEngine:
     def phase(self) -> str:
         if self.day is None:
             return "PRE_OPEN"
-        if self.refused and self.gm.pos is None:
-            return "REFUSED"
-        if not self.ready:
-            return "BOOTING"
         p = self.gm.pos
+        if self.refused and p is None:
+            return "REFUSED"
         if p is not None:
             return "HOLDING_OVERNIGHT" if p.leg == "weekend" else "IN_POSITION"
+        if not self.ready:
+            return "BOOTING" if self._adopted or not self.boot_attempts else "NO_BOOK"      # ── BB3_LIVE_20261229 ── (its own trades cannot be read)
         hm = minute_of_day(self.now_i)
         if hm >= OPEN_MIN + mm(self.ncfg.get("weekend", {}).get("buy", "15:21")) + 1:
             return "DONE"

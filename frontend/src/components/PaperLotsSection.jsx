@@ -37,7 +37,7 @@ export function adminPaperRows(id, cfg) {
     case "SCALP_V1": case "SCALP_V3": case "SCALP_V5": case "HA_V1":
     case "VET_V1": case "BRK_V1":
       return [R("quantity.lots", "Lots")];
-    case "ORB_V1": case "EMC_V1": case "SNX_V1":   // ── SNX_V1_20261228 ──
+    case "ORB_V1": case "EMC_V1": case "SNX_V1": case "BB_V3":   // ── BB3_LIVE_20261229 ── ── SNX_V1_20261228 ──
       return [R("lots", "Lots")];
     case "BB_V1":
       return [R("lots", "Total lots")];

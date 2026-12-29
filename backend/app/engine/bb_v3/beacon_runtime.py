@@ -1,7 +1,8 @@
 # backend/app/engine/bb_v3/beacon_runtime.py
 #
 # ── BB3_PAPER_20261226 ── (TD-370) BB_V3 "Beacon": the async entrypoint (Ember's pattern). Never raises out;
-# the kill adapter is registered at boot. PAPER only: no executor is built.
+# the kill adapter is registered at boot. ── BB3_LIVE_20261229 ── (TD-409) The order connection for LIVE is built at boot and
+# tried again every minute until it is there (PAPER does not need it), as Sphinx's.
 from __future__ import annotations
 
 import asyncio
@@ -23,6 +24,11 @@ def get_bb3_engine() -> Optional[BeaconEngine]:
     return _ENGINE
 
 
+def _executor():
+    from app.execution.executor_factory import get_executor_for_strategy
+    return get_executor_for_strategy(STRATEGY_ID)
+
+
 async def bb_v3_runtime(broker_manager, *args, **kwargs):
     global _MANAGER, _ENGINE
     try:
@@ -30,7 +36,13 @@ async def bb_v3_runtime(broker_manager, *args, **kwargs):
         if _MANAGER is not None:
             write_audit_log("[BB3][RUNTIME] already initialized — ignoring")
             return
-        _MANAGER = BeaconManager()
+        executor = None
+        try:
+            executor = _executor()
+            write_audit_log("[BB3][RUNTIME] executor pre-built")
+        except Exception as e:
+            write_audit_log(f"[BB3][RUNTIME] executor build failed ({e!r}) — PAPER unaffected; LIVE will say so at the entry")
+        _MANAGER = BeaconManager(executor=executor)
         _ENGINE = BeaconEngine(_MANAGER, broker_manager)
         _ENGINE.start()
         try:
@@ -39,9 +51,15 @@ async def bb_v3_runtime(broker_manager, *args, **kwargs):
             write_audit_log("[BB3][RUNTIME] kill adapter registered")
         except Exception as e:
             write_audit_log(f"[BB3][RUNTIME] kill adapter failed: {e!r}")
-        write_audit_log("[BB3][RUNTIME] BB_V3 runtime up (engine on, PAPER only)")
+        write_audit_log(f"[BB3][RUNTIME] BB_V3 runtime up (engine on, mode {_MANAGER.mode()})")
         while True:
-            await asyncio.sleep(3600)
+            await asyncio.sleep(60)
+            if _MANAGER.executor is None:
+                try:
+                    _MANAGER.attach_executor(_executor())
+                    write_audit_log("[BB3][RUNTIME] executor attached")
+                except Exception:
+                    pass
     except Exception as e:
         write_audit_log(f"[BB3][RUNTIME][FATAL] {e!r}")
         try:

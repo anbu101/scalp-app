@@ -317,23 +317,29 @@ def _v_pos(module: str, sid: str) -> Callable[[], int]:   # ── ACCOUNT_GUARD
     return lambda: _book_left(sid) if getattr(_runtime_mgr(module), "pos", None) is None else 1
 
 
-def _snx(do: Callable, say: bool = True):   # ── SNX_LIVE_SAFE_20261228 ── asks Sphinx's manager; None when it does not run or cannot answer
+# ── SNX_LIVE_SAFE_20261228 ── Sphinx, and ── BB3_LIVE_20261229 ── (TD-409) Beacon: one manager class, the same questions
+_SNX_LIKE = {"SNX_V1": "app.engine.snx_v1.sphinx_runtime", "BB_V3": "app.engine.bb_v3.beacon_runtime"}
+
+
+def _snx(sid: str, do: Callable, say: bool = True):   # asks its manager; None when it does not run or cannot answer
     try:
-        m = _runtime_mgr("app.engine.snx_v1.sphinx_runtime")
+        m = _runtime_mgr(_SNX_LIKE[sid])
         return do(m) if m is not None else None
-    except Exception as e:                       # (the KILL of every strategy asks here: nothing of Sphinx may stop it)
+    except Exception as e:                       # (the KILL of every strategy asks here: nothing of these two may stop it)
         if say:
-            write_audit_log(f"[KILL][SNX_V1] {e!r}")
+            write_audit_log(f"[KILL][{sid}] {e!r}")
         return None
 
 
-def _snx_kills() -> int:   # ── SNX_LIVE_SAFE_20261228 ── how many of its trades KILL has sold today
-    return _snx(lambda m: int(m.day_stats["exits"].get("KILL", 0))) or 0
+def _snx_kills(sid: str) -> int:   # how many of its trades KILL has sold today
+    return _snx(sid, lambda m: int(m.day_stats["exits"].get("KILL", 0))) or 0
 
 
-def _v_snx() -> int:   # ── SNX_LIVE_SAFE_20261228 ── (DEF-343) a real buy that is not settled can still fill: not flat before it is
-    m = _runtime_mgr("app.engine.snx_v1.sphinx_runtime")
-    return (m.open_left() if m is not None else 0) or _book_left("SNX_V1")
+def _v_snx(sid: str) -> Callable[[], int]:   # (DEF-343) a real buy that is not settled can still fill: not flat before it is
+    def _f() -> int:
+        m = _runtime_mgr(_SNX_LIKE[sid])
+        return (m.open_left() if m is not None else 0) or _book_left(sid)
+    return _f
 
 
 def _v_tsg_mgr(m, sid: str) -> int:
@@ -376,8 +382,8 @@ _VERIFIERS: Dict[str, Callable[[], int]] = {
     "EMC_V1":   _v_pos("app.engine.emc.emc_runtime", "EMC_V1"),
     "TSG_V1":   _v_tsg,
     "TSG_V2":   _v_tsg2,   # ── TSG_V2_20261216 ──
-    "BB_V3":    _v_pos("app.engine.bb_v3.beacon_runtime", "BB_V3"),   # ── BB3_PAPER_20261226 ──
-    "SNX_V1":   _v_snx,   # ── SNX_V1_20261228 ── ── SNX_LIVE_SAFE_20261228 ──
+    "BB_V3":    _v_snx("BB_V3"),   # ── BB3_PAPER_20261226 ── ── BB3_LIVE_20261229 ──
+    "SNX_V1":   _v_snx("SNX_V1"),   # ── SNX_V1_20261228 ── ── SNX_LIVE_SAFE_20261228 ──
     # ── STRAT_PRUNE_20261216 ── LVB_V1 and GC_V1 verifiers gone with the strategies
 }
 
@@ -456,8 +462,8 @@ def now_flat(sid: str) -> None:
     """It is flat now: the mode goes to PAPER, and that is said. (── SNX_LIVE_SAFE_20261228 ── a function of its own: Sphinx calls it for a KILL
     that was not through when the app was closed.)"""
     flipped = _flip_to_paper(sid)
-    if flipped and sid == "SNX_V1":
-        _snx(lambda m: m.kill_pressed(False))
+    if flipped and sid in _SNX_LIKE:
+        _snx(sid, lambda m: m.kill_pressed(False))
     write_audit_log(f"[KILL][{sid}][WATCH] flat now — "
                     f"mode_flipped={flipped}")
     record_alert("KILL_SWITCH",
@@ -733,7 +739,7 @@ def eligibility() -> Dict[str, dict]:
                 and _ic_live_group_open(sid):
             eligible = True
             reason = f"LIVE group open (mode {mode})"
-        elif sid == "SNX_V1" and not eligible and _snx(lambda m: m.live_left(), say=False):      # ── SNX_LIVE_SAFE_20261228 ── the same for Sphinx's real trade or order
+        elif sid in _SNX_LIKE and not eligible and _snx(sid, lambda m: m.live_left(), say=False):      # ── SNX_LIVE_SAFE_20261228 ── the same for Sphinx's (and Beacon's) real trade or order
             eligible, reason = True, f"LIVE trade or order open (mode {mode})"
         out[sid] = {"eligible": eligible, "mode": mode, "reason": reason,
                     "in_flight": _LOCKS[sid].locked()}
@@ -768,9 +774,9 @@ def _kill(strategy_id: str) -> dict:
         record_alert("KILL_SWITCH", f"{sid}: KILL pressed — closing all live "
                      f"exposure and switching to PAPER.",
                      severity="error", strategy_id=sid, mode="live")
-        sold = _snx_kills() if sid == "SNX_V1" else None      # ── SNX_LIVE_SAFE_20261228 ──
+        sold = _snx_kills(sid) if sid in _SNX_LIKE else None      # ── SNX_LIVE_SAFE_20261228 ──
         if sold is not None:
-            _snx(lambda m: m.kill_pressed())        # before anything is waited for: it buys nothing more, and a restart goes on with this KILL
+            _snx(sid, lambda m: m.kill_pressed())        # before anything is waited for: it buys nothing more, and a restart goes on with this KILL
         pre = _checked("before", sid, {"held": set(), "run": True, "texts": []})      # ── ACCOUNT_GUARD_20261224 ── what is on its way ends first
         try:
             res = _ADAPTERS[sid]() if pre["run"] else {"remaining": -1, "no_settle": True}
@@ -802,11 +808,11 @@ def _kill(strategy_id: str) -> dict:
 
         if remaining == 0:
             if sold is not None:                    # ── SNX_LIVE_SAFE_20261228 ── its buy and its sale have ended meanwhile: what was said about them is over
-                closed = max(closed, _snx_kills() - sold)
+                closed = max(closed, _snx_kills(sid) - sold)
                 detail = [d for d in detail if d not in pre["texts"] and not d.startswith(("a buy order is not settled", "its sale is not settled", "still open"))]
             flipped = _flip_to_paper(sid)
             if flipped and sold is not None:
-                _snx(lambda m: m.kill_pressed(False))      # ── SNX_LIVE_SAFE_20261228 ──
+                _snx(sid, lambda m: m.kill_pressed(False))      # ── SNX_LIVE_SAFE_20261228 ──
             if not flipped:
                 detail.append("positions flat but MODE FLIP FAILED — "
                               "flip to PAPER manually in Settings")
@@ -842,7 +848,7 @@ def _kill(strategy_id: str) -> dict:
         write_audit_log(f"[KILL][{sid}][STUCK] closed={closed} "
                         f"remaining={remaining} waited={waited:.1f}s "
                         f"watching={watching} detail={detail}")
-        waits = (_snx(lambda m: m.kill_waits()) or "") if sold is not None else ""      # ── SNX_LIVE_SAFE_20261228 ── one order without an end: another press would not help
+        waits = (_snx(sid, lambda m: m.kill_waits()) or "") if sold is not None else ""      # ── SNX_LIVE_SAFE_20261228 ── one order without an end: another press would not help
         if waits:
             detail = [d for d in detail if _mode(sid) != "PAPER" or not d.startswith("watching: ")]
             _notify_critical(f"{sid}: KILL waits for {waits}" + "".join(f" {t}" for t in pre["texts"]))

@@ -164,7 +164,7 @@ def _clock() -> float:
     return time.time()
 
 
-SAYS_ITS_MODE = ("SNX_V1",)        # ── SNX_LIVE_SAFE_20261228 ── (DEF-343) its alerts say themselves whether real money is in them: a real order that is still out is
+SAYS_ITS_MODE = ("SNX_V1", "BB_V3")        # ── BB3_LIVE_20261229 ── BB_V3 ── SNX_LIVE_SAFE_20261228 ── (DEF-343) its alerts say themselves whether real money is in them: a real order that is still out is
                                    # told although the strategy was set to PAPER meanwhile
 
 

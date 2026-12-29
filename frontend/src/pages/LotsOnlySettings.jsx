@@ -277,7 +277,7 @@ function StrategyDetail({ id, shown, busy, maxLots, canLive, askSave, forms, onS
         ) : (<>
         {/* ── AUDIT_FIXES_20261224 END ── */}
         <Field label="Mode" helper="OFF: no new trades. PAPER: practice. LIVE: real orders. PAPER + LIVE: both. Counts from the next trade.">
-          <ModeToggle value={mode} onChange={setMode} modes={id === "BB_V3" ? ["OFF", "PAPER"] : id === "SNX_V1" ? ["OFF", "PAPER", "LIVE"] : undefined} />   {/* ── BB3_PAPER_20261226 ── Beacon is PAPER only for now ── SNX_V1_20261228 ── Sphinx has no PAPER + LIVE */}
+          <ModeToggle value={mode} onChange={setMode} modes={id === "BB_V3" || id === "SNX_V1" ? ["OFF", "PAPER", "LIVE"] : undefined} />   {/* ── SNX_V1_20261228 ── ── BB3_LIVE_20261229 ── Sphinx and Beacon have no PAPER + LIVE */}
         </Field>
         {/* ── UI_SAY_IT_20261225 ── the server saves PAPER then (config_routes._whitelist_merge); it did so without a word */}
         {!canLive && isLiveMode(mode) && (

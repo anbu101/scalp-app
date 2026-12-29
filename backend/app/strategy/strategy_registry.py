@@ -239,8 +239,8 @@ STRATEGIES = {
     },
     # ── EMC_V1_LIVE_20261011 END ──
     # ── BB3_PAPER_20261226 ── BEGIN — BB_V3 "Beacon" (TD-370): BankNifty monthly options bought on BankNifty index signals, the
-    # BB3 study's candidate L. Own runtime (engine/bb_v3), REST only (no new KiteTicker), PAPER only until its paper
-    # weeks are done. Admin licences only (license_server ADMIN_ONLY).
+    # BB3 study's candidate L. Own runtime (engine/bb_v3), REST only (no new KiteTicker). Real orders since
+    # BB3_LIVE_20261229 (TD-409), by Sphinx's order code. Admin licences only (license_server ADMIN_ONLY).
     "BB_V3": {
         "enabled": True,
         "broker": "ZERODHA",

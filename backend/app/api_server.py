@@ -1420,7 +1420,7 @@ async def _run_heavy_startup():
             _supervise(asyncio.create_task(emc_v1_runtime(zerodha_manager)), "emc_v1_runtime")
             write_audit_log("[SYSTEM] EMC_V1 standalone runtime launched")
     # ── EMC_V1_LIVE_20261011 END ──
-    # ── BB3_PAPER_20261226 ── BEGIN — BB_V3 "Beacon" (TD-370): BankNifty monthly options on BankNifty index signals, PAPER only. Own
+    # ── BB3_PAPER_20261226 ── BEGIN — BB_V3 "Beacon" (TD-370): BankNifty monthly options on BankNifty index signals. Own
     # _boot_guard + lazy import: a Beacon failure never aborts the others.
     with _boot_guard("launch BB_V3"):
         if STRATEGIES.get("BB_V3", {}).get("enabled", False) and \

@@ -210,7 +210,7 @@ const DEFAULT_EMC_CONFIG = {
   dte_lot_mult: {},
 };
 // ── EMC_V1_LIVE_20261011 END ──
-// ── BB3_PAPER_20261226 ── BEGIN ── BB_V3 "Beacon": fixed rules (the BB3 study's L); only mode (OFF or PAPER for now) and lots change
+// ── BB3_PAPER_20261226 ── BEGIN ── BB_V3 "Beacon": fixed rules (the BB3 study's L); only mode (OFF, PAPER or LIVE: ── BB3_LIVE_20261229 ──) and lots change
 // here, every other key survives saves untouched (the form starts from the loaded config).
 const DEFAULT_BB3_CONFIG = {
   trade_execution_mode: "PAPER",
@@ -2269,10 +2269,10 @@ function AdminSettings() {
               {/* ── EMC_V1_LIVE_20261011 END ── */}
             </>);
       case "BB_V3": return (<>
-              {/* ── BB3_PAPER_20261226 ── BEGIN ── Beacon: fixed rules; PAPER only until its paper weeks are done. */}
+              {/* ── BB3_PAPER_20261226 ── BEGIN ── Beacon: fixed rules; mode and lots. ── BB3_LIVE_20261229 ── (TD-409) with LIVE */}
               <Group title="Mode and size" top>
-                <Field label="Mode" helper="OFF: no new trades. PAPER: practice. LIVE comes after its paper weeks, at one lot. Counts from the next trade.">
-                  <ModeToggle value={bb3Config.trade_execution_mode} modes={["OFF", "PAPER"]} onChange={(v) => updateBB3("trade_execution_mode", v)} />
+                <Field label="Mode" helper="OFF: no new trades. PAPER: practice. LIVE: real orders. Counts from the next trade.">
+                  <ModeToggle value={bb3Config.trade_execution_mode} modes={["OFF", "PAPER", "LIVE"]} onChange={(v) => updateBB3("trade_execution_mode", v)} />
                 </Field>
                 {between}
                 <Field label="Lots" helper="1 lot = 30 BankNifty units. Counts from the next trade.">
@@ -2285,11 +2285,12 @@ function AdminSettings() {
               <More key={id} {...more} title="Fixed rules">
                 <Note>Calls: a 2-minute BankNifty candle closes above its upper Bollinger band (20, 1.5) and above R1 with RSI 14 over 70, from 09:15 to 15:10. It sells when a candle closes under SuperTrend (7, 2). After two losing calls, no more calls that day.</Note>
                 <Note>Puts: the mirror, under the lower band (20, 2) and S1 with RSI under 25, only on a day that opened at or under the last close, not after 12:30. It sells when a candle closes above SuperTrend (10, 2). Once a put has closed 20% over its buying price, it sells on a 10-minute SuperTrend (10, 3) instead.</Note>
-                <Note>Signals from 10:00 to 11:15 are watched, not traded. One trade at a time. Stops: 15% under the buy for a call, 10% for a put, looked at every 2 seconds. Everything bought in the day is sold by 15:20.</Note>
+                <Note>Signals from 10:00 to 11:15 are watched, not traded. One trade at a time. Stops: 15% under the buy for a call, 10% for a put, looked at every 2 seconds. Everything bought in the day is sold by 15:21, except the weekend call.</Note>
                 <Note>The option: the current monthly BankNifty contract, from 10 strikes in the money outward, the first at ₹800 or less that traded 300 units in the signal minute.</Note>
                 <Note>The weekend call: on the last session before a break of two days or more, when BankNifty is up 0.4 of its usual day range since the open and rose no more than 0.2 of it in the last hour, it buys a call of ₹500 or less at 15:21 and sells it at 09:20 of the next session.</Note>
                 <Note>Backtest on the app's own runner, October 2021 to December 2026 at 10 lots: ₹78.4 lakh after ₹2 slippage a leg and charges. The study: about ₹15 lakh a year, the worst fall ₹1.74 lakh, 6 losing months of 61.</Note>
-                <Note>PAPER only for now: LIVE comes after a few weeks of paper trades that match the backtest, and then at one lot. Mode and lots count from the next trade. While the app is closed nothing watches the trade.</Note>
+                <Note>A real buy is a limit order: 1% over the best offer, never more than 3% over the last trade. What is not filled after 20 seconds is cancelled. Start with one lot.</Note>
+                <Note>Mode and lots count from the next trade; an open one keeps the mode and size it has. While the app is closed nothing watches the trade: no stop stands at the broker.</Note>
                 <Note>More: BB3_Beacon_Bible_Ed3_20261226.pdf.</Note>
               </More>
               {/* ── BB3_PAPER_20261226 ── END */}

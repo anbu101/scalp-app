@@ -51,7 +51,9 @@ BINDABLE_STRATEGIES = (
 # They cannot be bound (above), but they do get the same guarded executor as the others (executor_factory): the Stop
 # button, the loss limit, KILL and "contract held the other way" stop their entries too. Not in STRATEGY_SIDE below: no
 # other strategy trades Sensex contracts, so nothing can net against them.
-ZERODHA_ONLY_STRATEGIES = ("SNX_V1",)
+# ── BB3_LIVE_20261229 ── (TD-409) Beacon buys BankNifty monthly options with Sphinx's order code (snx_v1/sphinx_orders.py), which
+# settles an order by its tag in Zerodha's own list: Account 1 only as well.
+ZERODHA_ONLY_STRATEGIES = ("SNX_V1", "BB_V3")
 
 # Buy-side = net long options; Sell-side = net short options.
 # Used ONLY for the D8 warning — never to block.

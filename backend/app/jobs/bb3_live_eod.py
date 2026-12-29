@@ -20,18 +20,14 @@ def bb3_live_eod_job():
     try:
         from app.engine.bb_v3.beacon_runtime import get_bb3_manager
         mgr = get_bb3_manager()
-        if mgr is None or mgr.pos is None or getattr(mgr.pos, "leg", None) == "weekend":
+        pos = getattr(mgr, "pos", None)
+        if pos is None or getattr(pos, "leg", None) == "weekend":
             return
-        sym = getattr(mgr.pos, "symbol", None)
-        ltp = None
-        try:
-            from app.marketdata.ltp_store import LTPStore
-            ltp = LTPStore.get(sym)
-        except Exception:
-            pass
-        mgr.close_trade(reason="EOD", ltp=ltp)
-        mgr._alert("EOD_BACKSTOP", f"backstop closed {sym} at 15:23 — the engine's square-off did not run; investigate",
-                   "critical")
+        sym = pos.symbol
+        own = "" if getattr(pos, "leaving", None) else " — the engine's own square-off did not run; investigate"      # ── BB3_LIVE_20261229 ── (it is at it, and has not got through)
+        done = mgr.close_trade(reason="EOD")               # at what it sells for now, else the last price seen
+        mgr._alert("EOD_BACKSTOP", f"{sym}: the 15:23 check " + ("sold it" if done is not None else "could NOT sell it yet, the engine tries "
+                   "again; look at Positions in Kite") + own, "critical")
     except Exception as e:
         write_audit_log(f"[BB3][EOD_JOB][ERR] {e!r}")
         job_failed("bb_v3_eod_backstop")

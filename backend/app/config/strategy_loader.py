@@ -785,7 +785,7 @@ DEFAULT_STRATEGY_CONFIGS = {
     # ── EMC_V1_LIVE_20261011 END ──
     # ── BB3_PAPER_20261226 ── BEGIN — BB_V3 "Beacon" (TD-370): the BB3 study's candidate L, the backtest runner's own defaults
     # (engine/bb_v3/beacon_core.FLAT_DEFAULTS; test_beacon_engine checks they agree). Only mode and lots change in
-    # Settings. PAPER only: the engine refuses LIVE until its paper weeks are done.
+    # Settings; the mode can be OFF, PAPER or LIVE (BB3_LIVE_20261229, TD-409). PAPER by default.
     "BB_V3": {
         "trade_execution_mode": "PAPER",
         "candle_min": 2, "bb_len": 20, "rsi_len": 14, "max_signals": 10,

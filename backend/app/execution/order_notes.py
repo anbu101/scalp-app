@@ -28,7 +28,7 @@ AFTER_KILL_S = 120.0
 RECENT_S = 60.0
 # ── SNX_LIVE_SAFE_20261228 ── (DEF-343) These follow an entry order of theirs that does not end: they cancel it again and again, sell what it
 # has filled, and at once what it still fills.
-FOLLOWS = ("SNX_V1",)
+FOLLOWS = ("SNX_V1", "BB_V3")   # ── BB3_LIVE_20261229 ── (TD-409) Beacon: the same order code
 
 _IST = timezone(timedelta(minutes=330))
 _LOCK = threading.RLock()

@@ -13,7 +13,8 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 _EMPTY = {"ok": True, "running": False, "strategy": "BB_V3", "mode": "OFF", "phase": "OFFLINE", "ready": False,
           "position": None, "spot": None, "day": {}, "cfg": {}, "heartbeat_ts": None, "trades": [], "refused": None,
-          "signals": [], "seen": [], "picks": [], "expiry": None, "next_session": None, "levels": None}
+          "signals": [], "seen": [], "picks": [], "expiry": None, "next_session": None, "levels": None,
+          "unsettled": None}               # ── BB3_LIVE_20261229 ── a real order nobody has confirmed yet
 _RULES = ("candle_min", "bb_len", "rsi_len", "max_signals", "call_on", "call_bb_k", "call_rsi", "call_st_len", "call_st_mult",
           "call_from", "call_until", "call_cap", "call_stop_pct", "call_max_losing", "put_max_losing", "put_on", "put_bb_k", "put_rsi",
           "put_st_len", "put_st_mult", "put_from", "put_until", "put_cap", "put_stop_pct", "put_gap_filter",
@@ -34,7 +35,8 @@ def bb3_state():
         out = dict(_EMPTY)
         cfg = mgr.cfg() or {}
         out.update({"running": True, "mode": mgr.mode(), "heartbeat_ts": getattr(eng, "last_poll_ts", None),
-                    "cfg": {k: cfg.get(k) for k in _RULES if k in cfg}, "day": dict(mgr.day_stats or {})})
+                    "cfg": {k: cfg.get(k) for k in _RULES if k in cfg}, "day": dict(mgr.day_stats or {}),
+                    "unsettled": mgr.unsettled()})
         if eng is not None:
             out["phase"] = eng.phase()
             out["ready"] = bool(getattr(eng, "ready", False))
@@ -79,8 +81,8 @@ def bb3_state():
             rows = get_conn().execute(on_book(get_conn(),
                 "SELECT paper_trade_id, symbol, side, trade_mode, entry_price, exit_price, exit_reason, qty, state,"
                 " entry_time, exit_time, sl_price, pnl_value, net_pnl, trade_class FROM paper_trades"
-                " WHERE strategy_name='BB_V3' AND (candle_ts >= ? OR exit_price IS NULL)"
-                " AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY candle_ts DESC LIMIT 20"), (day0,)).fetchall()
+                " WHERE strategy_name='BB_V3' AND (candle_ts >= ? OR exit_price IS NULL OR exit_time >= ?)"
+                " AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY candle_ts DESC LIMIT 20"), (day0, day0)).fetchall()
             out["trades"] = [dict(r) for r in rows]
         except Exception:
             pass
@@ -97,6 +99,7 @@ def bb3_square_off():
         mgr = get_bb3_manager()
         if mgr is None:
             return {"ok": False, "error": "runtime not up"}
-        return {"ok": True, "closed": 1 if mgr.close_trade(reason="MANUAL") is not None else 0}
+        n = mgr.close_by_hand()                            # ── BB3_LIVE_20261229 ── with the rest of a real buy that is still on its way; waits: that one has no end yet
+        return {"ok": True, "closed": n, "waits": mgr.late is not None, "sale": bool(getattr(mgr.pos, "sale", None))}
     except Exception as e:
         return {"ok": False, "error": repr(e)}

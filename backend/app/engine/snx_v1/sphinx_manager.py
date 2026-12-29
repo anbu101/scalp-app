@@ -107,6 +107,8 @@ class SphinxManager(SphinxOrders):
                                 "DOUBLE_ENTRY", "EOD_BACKSTOP", "SNX_EXIT_STUCK", "SNX_SALE_OUT", "SNX_SHORT", "SNX_UNSOLD", "BROKER_UNREADABLE", "BROKER_FLAT",
                                 "FILL_TIMEOUT", "SNX_ORDER_SETTLED", "SNX_ORDER_OPEN", "SNX_SOLD_TWICE", "SNX_SECOND_SALE", "SNX_NOTE_BAD",
                                 "SNX_NOT_THERE"})
+    # ── BB3_LIVE_20261229 ── (TD-409) what is Sphinx's own; Beacon's manager says its own
+    GROUP, LEG_WORDS, EXIT_WORDS, INDEX_LOT = GROUP, LEG_WORDS, EXIT_WORDS, INDEX_LOT
 
     def __init__(self, executor=None, *, cfg_fn: Optional[Callable] = None, notifier=None,
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep):
@@ -155,7 +157,7 @@ class SphinxManager(SphinxOrders):
             if self._mailing or not self._mail:
                 return
             self._mailing = True
-        threading.Thread(target=self._mailman, name="snx_v1_phone", daemon=True).start()
+        threading.Thread(target=self._mailman, name=f"{self.SID.lower()}_phone", daemon=True).start()
 
     def _mailman(self) -> None:
         while True:
@@ -173,7 +175,7 @@ class SphinxManager(SphinxOrders):
         if load_strategy_config is None:
             return {}
         try:
-            return load_strategy_config(STRATEGY_ID) or {}
+            return load_strategy_config(self.SID) or {}
         except Exception:
             return {}
 
@@ -187,7 +189,7 @@ class SphinxManager(SphinxOrders):
     def qty(self, lot: Optional[int] = None) -> Tuple[int, int, int]:
         cfg = self.cfg()
         lots = max(1, int(cfg.get("lots") or 1))
-        lot_size = int(cfg.get("lot_size") or 0) or int(lot or 0) or INDEX_LOT
+        lot_size = int(cfg.get("lot_size") or 0) or int(lot or 0) or self.INDEX_LOT
         return lots, lot_size, lots * lot_size
 
     def net_of(self, entry: float, exit_px: float, qty: int, symbol: str = "SENSEX") -> float:
@@ -207,7 +209,7 @@ class SphinxManager(SphinxOrders):
         """real = it is about a real order, whatever the setting says by now (after a KILL it says PAPER). raw = what the machine said: for the log and
         the bell's second line, not for the phone."""
         plain, msg = msg, f"{msg} ({raw})" if raw else msg
-        write_audit_log(f"[SNX][{code}] {msg}")
+        write_audit_log(f"[{self.TAG}][{code}] {msg}")
         if code in STAYS:
             was = self._rang.get(code)
             if was and was[1] == severity and self.clock() - was[0] < RING_S:
@@ -218,11 +220,11 @@ class SphinxManager(SphinxOrders):
         except Exception:
             m = "PAPER"
         if m == "OFF" and self.pos is None and self.late is None and code not in self._LOUD_WHEN_OFF:
-            write_audit_log(f"[SNX][{code}][OFF_QUIET] strategy OFF and flat — kept out of the bell")
+            write_audit_log(f"[{self.TAG}][{code}][OFF_QUIET] strategy OFF and flat — kept out of the bell")
             return
         live = real or m == "LIVE" or self.live_left()     # ── SNX_LIVE_SAFE_20261228 ── (a real order may be out under PAPER)
         try:
-            record_alert(code, msg, severity=severity, strategy_id=STRATEGY_ID, mode="live" if live else m.lower())
+            record_alert(code, msg, severity=severity, strategy_id=self.SID, mode="live" if live else m.lower())
         except Exception:
             pass
         if live and severity == "critical":                # ── SNX_LIVE_SAFE_20261228 ── what needs a look into Kite goes to the phone too
@@ -233,7 +235,7 @@ class SphinxManager(SphinxOrders):
         if t - self._paged.get(code, -1e9) < PAGE_S:
             return
         self._paged[code] = t
-        x = ("notify_critical", {"severity": severity, "message": msg, "strategy_id": STRATEGY_ID, "mode": "LIVE"})
+        x = ("notify_critical", {"severity": severity, "message": msg, "strategy_id": self.SID, "mode": "LIVE"})
         if self._who == threading.get_ident():             # in the middle of a buy or a sale: after it
             self._out.append(x)
         else:
@@ -260,7 +262,7 @@ class SphinxManager(SphinxOrders):
         try:
             getattr(target, fn_name)(payload)
         except Exception as e:
-            write_audit_log(f"[SNX][NOTIFY_FAIL] {fn_name}: {e!r}")
+            write_audit_log(f"[{self.TAG}][NOTIFY_FAIL] {fn_name}: {e!r}")
 
     # ── entry ──
     def open_trade(self, *, symbol: str, token: int, side: str, leg: str, ltp: Optional[float], sig_ts: int,
@@ -277,7 +279,7 @@ class SphinxManager(SphinxOrders):
                 return None
             mode = self.mode()
             if mode == "OFF":
-                write_audit_log(f"[SNX][MODE_OFF] {leg} {symbol} entry ignored — strategy OFF")
+                write_audit_log(f"[{self.TAG}][MODE_OFF] {leg} {symbol} entry ignored — strategy OFF")
                 return None
             if not ltp or float(ltp) <= 0:
                 self._alert("NO_QUOTE", f"{symbol}: no price for the option right now — nothing bought", "error")
@@ -286,11 +288,11 @@ class SphinxManager(SphinxOrders):
             wait = (f"the order for {self.late['symbol']} is not settled at Zerodha yet" if self.late is not None else
                     "KILL is not finished" if self.killed is not None and mode == "LIVE" else None)      # (the contract the alert is about stands first)
             if wait:
-                self._alert("NO_NEW_TRADES", f"Sphinx: {wait}, so BUY {symbol} was not sent.", "error")
+                self._alert("NO_NEW_TRADES", f"{self.NAME}: {wait}, so BUY {symbol} was not sent.", "error")
                 return None
             _, lot_size, qty = self.qty(lot)
             b = {"symbol": symbol, "token": int(token or 0), "side": side, "leg": leg, "sig_ts": int(sig_ts), "stop": stop_frac,
-                 "target": target_frac, "lot_size": lot_size, "qty": qty}
+                 "target": target_frac, "lot_size": lot_size, "qty": qty, "ltp": float(ltp)}
             got: Optional[Tuple[float, int]] = (float(ltp), qty)
             if mode == "LIVE":
                 got = self._buy_live(b)
@@ -316,10 +318,10 @@ class SphinxManager(SphinxOrders):
         pid = str(uuid.uuid4())
         try:
             insert_paper_trade(
-                paper_trade_id=pid, strategy_name=STRATEGY_ID, trade_mode=mode, symbol=symbol, token=b["token"],
+                paper_trade_id=pid, strategy_name=self.SID, trade_mode=mode, symbol=symbol, token=b["token"],
                 side=side, entry_price=fill, candle_ts=b["sig_ts"], sl_price=float(stop_px or 0.0),
                 tp_price=float(target_px or 0.0), rr=round(b["target"] / b["stop"], 2) if b["stop"] and b["target"] else 0.0,
-                lots=lots, lot_size=b["lot_size"], qty=int(qty), trade_direction="LONG", group_id=GROUP, trade_class=leg)
+                lots=lots, lot_size=b["lot_size"], qty=int(qty), trade_direction="LONG", group_id=self.GROUP, trade_class=leg)
         except Exception as e:
             if mode != "LIVE":
                 self._alert("ROW_FAIL", f"{symbol}: {e!r} — paper entry not stored, nothing bought", "error")
@@ -332,10 +334,10 @@ class SphinxManager(SphinxOrders):
                                   mark=fill, priced=True, carried=False, booked_at=self.clock())
         self.day_stats["entries"] += not b.get("booked")   # (a late part of the same buy is no second entry)
         b["booked"], b["paid"] = int(b.get("booked") or 0) + int(qty), float(b.get("paid") or 0) + int(qty) * fill
-        write_audit_log(f"[SNX][ENTRY][{mode}] {leg} {symbol} @ {fill} stop={stop_px} target={target_px} qty={qty} {note}")
+        write_audit_log(f"[{self.TAG}][ENTRY][{mode}] {leg} {symbol} @ {fill} stop={stop_px} target={target_px} qty={qty} {note}")
         self._out.append(("notify_trade_entry", {
-            "strategy_id": STRATEGY_ID, "mode": mode, "symbol": symbol, "side": side, "entry_price": fill, "quantity": int(qty),
-            "sl": stop_px, "tp": target_px, "note": f"Sphinx · {LEG_WORDS.get(leg, leg)} · {note}".strip(" ·")}))
+            "strategy_id": self.SID, "mode": mode, "symbol": symbol, "side": side, "entry_price": fill, "quantity": int(qty),
+            "sl": stop_px, "tp": target_px, "note": f"{self.NAME} · {self.LEG_WORDS.get(leg, leg)} · {note}".strip(" ·")}))
         return True
 
     @staticmethod
@@ -376,7 +378,7 @@ class SphinxManager(SphinxOrders):
             if px is None:
                 px = float(pos.mark or pos.entry_px)
                 if not pos.priced:
-                    write_audit_log(f"[SNX][EXIT] {pos.symbol}: no price seen since the restart, booked at the buying price")
+                    write_audit_log(f"[{self.TAG}][EXIT] {pos.symbol}: no price seen since the restart, booked at the buying price")
             if pos.mode == "LIVE":
                 # ── SNX_LIVE_SAFE_20261228 ── it has to go, also after a restart: the engine goes on until it is gone (a KILL is the last word)
                 pos.leaving = reason if reason == "KILL" else pos.leaving or reason
@@ -398,7 +400,7 @@ class SphinxManager(SphinxOrders):
                     self._alert("CLOSE_ROW_FAIL", f"{pos.symbol}: {e!r}", "error")
             self.day_stats["exits"][reason] = self.day_stats["exits"].get(reason, 0) + 1
             net = self.net_of(pos.entry_px, px, pos.qty, pos.symbol)
-            write_audit_log(f"[SNX][EXIT][{pos.mode}] {reason} {pos.leg} {pos.symbol} @ {px} net={net:,.0f}")
+            write_audit_log(f"[{self.TAG}][EXIT][{pos.mode}] {reason} {pos.leg} {pos.symbol} @ {px} net={net:,.0f}")
             self.last_net = net
             self.pos, self.closed = None, self.closed + 1
             if pos.mode == "LIVE":
@@ -410,10 +412,10 @@ class SphinxManager(SphinxOrders):
                     self.late["leave"] = pos.leaving
                 self._write_note(self.late)
             fn = {"SL": "notify_sl_exit", "TP": "notify_tp_exit"}.get(reason, "notify_manual_exit")
-            self._out.append((fn, {"strategy_id": STRATEGY_ID, "mode": pos.mode, "symbol": pos.symbol, "side": pos.side,
+            self._out.append((fn, {"strategy_id": self.SID, "mode": pos.mode, "symbol": pos.symbol, "side": pos.side,
                                    "entry_price": pos.entry_px, "exit_price": px, "quantity": pos.qty,
                                    "pnl": round((px - pos.entry_px) * pos.qty, 2), "exit_reason": reason,
-                                   "reason": EXIT_WORDS.get(reason, reason)}))
+                                   "reason": self.EXIT_WORDS.get(reason, reason)}))
             return px
 
     # ── restart ──
@@ -429,23 +431,28 @@ class SphinxManager(SphinxOrders):
     def today_rows(self, day_start: int) -> list:
         """Today's rows (opened today), oldest first; twins left out."""
         return self._rows(f"SELECT {self._COLS} FROM paper_trades WHERE strategy_name=? AND candle_ts >= ?"
-                          " AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY candle_ts", (STRATEGY_ID, int(day_start)))
+                          " AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY candle_ts", (self.SID, int(day_start)))
 
     def open_rows_any_day(self) -> list:
         return self._rows(f"SELECT {self._COLS} FROM paper_trades WHERE strategy_name=? AND exit_price IS NULL"
-                          " AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY candle_ts", (STRATEGY_ID,))
+                          " AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY candle_ts", (self.SID,))
 
     def last_sale(self, day_start: int) -> Optional[int]:
         """When this strategy sold last today (epoch), whatever day it was bought; None = not yet."""
         r = self._rows("SELECT MAX(exit_time) AS t FROM paper_trades WHERE strategy_name=? AND exit_time >= ?"
-                       " AND paper_trade_id NOT LIKE 'SHD:%'", (STRATEGY_ID, int(day_start)))
+                       " AND paper_trade_id NOT LIKE 'SHD:%'", (self.SID, int(day_start)))
         return int(r[0]["t"]) if r and r[0]["t"] else None
+
+    @staticmethod
+    def _leg_of(r: dict) -> str:
+        """The leg of a row that does not say it."""
+        return "morning"
 
     def resume_row(self, r: dict, carried: bool = False) -> SphinxPosition:
         sl, tp = (float(r[k]) if r.get(k) else None for k in ("sl_price", "tp_price"))
         self.pos = SphinxPosition(
             row_id=r.get("paper_trade_id"), symbol=r["symbol"], token=int(r.get("token") or 0), side=r["side"],
-            leg=str(r.get("trade_class") or "morning"), entry_px=float(r["entry_price"]), qty=int(r["qty"]),
+            leg=str(r.get("trade_class") or self._leg_of(r)), entry_px=float(r["entry_price"]), qty=int(r["qty"]),
             lots=int(r.get("lots") or 1), mode=str(r.get("trade_mode") or "PAPER").upper(), sl=sl, tp=tp,
             entry_ts=int(r.get("entry_time") or r.get("candle_ts") or 0), sig_ts=int(r.get("candle_ts") or 0),
             mark=float(r["entry_price"]), carried=bool(carried), resumed=True, booked_at=float(r.get("entry_time") or 0))
@@ -453,7 +460,7 @@ class SphinxManager(SphinxOrders):
             self._take_up_sale(self.pos)                   # ── SNX_LIVE_SAFE_20261228 ── it was being sold when the app was closed
             if self.killed is not None:
                 self.pos.leaving = "KILL"
-        write_audit_log(f"[SNX][RESUME] open {self.pos.leg} {self.pos.symbol} @ {self.pos.entry_px} ({self.pos.mode})"
+        write_audit_log(f"[{self.TAG}][RESUME] open {self.pos.leg} {self.pos.symbol} @ {self.pos.entry_px} ({self.pos.mode})"
                         f"{' (from an earlier session)' if carried else ''} stop={sl} target={tp}")
         return self.pos
 
@@ -486,7 +493,7 @@ class SphinxManager(SphinxOrders):
 
     def kill_all(self) -> int:
         n = self._all_out("KILL")
-        write_audit_log(f"[SNX][KILL] flattened {n} position(s)")
+        write_audit_log(f"[{self.TAG}][KILL] flattened {n} position(s)")
         return n
 
     def open_left(self) -> int:
@@ -498,5 +505,5 @@ class SphinxManager(SphinxOrders):
         n = self.kill_all()
         p, b = self.pos, self.late
         return {"closed": n, "remaining": self.open_left(),
-                "detail": [f"SNX_V1 closed {n}"] + ([f"its sale is not settled: {p.symbol}" if p.sale else f"still open: {p.symbol}"] if p else [])
+                "detail": [f"{self.SID} closed {n}"] + ([f"its sale is not settled: {p.symbol}" if p.sale else f"still open: {p.symbol}"] if p else [])
                 + ([f"a buy order is not settled: {b['symbol']}"] if b else [])}

@@ -159,7 +159,7 @@ _bb3 = NS(mode=lambda: "PAPER", day_stats={"entries": 2, "exits": {"SL": 1}, "re
                        "guard_from": "10:00", "guard_until": "11:15", "weekend_buy": "15:21", "weekend_sell": "09:20", "eod_square_off": "15:20",
                        "lots": 10},
           pos=NS(symbol=CE, side="CE", mode="PAPER", entry_px=170.0, qty=650, lots=10, sl=144.5, entry_ts=NOW - 900, mark=181.5,
-                 row_id="r3", leg="call", carried=False), close_trade=lambda reason=None, ltp=None: 1)
+                 row_id="r3", leg="call", carried=False), close_by_hand=lambda: 1, late=None, unsettled=lambda: {"action": "SELL", "symbol": CE, "qty": 650, "entry_ts": NOW - 40, "order": "445566"})   # ── BB3_LIVE_20261229 ── and a real sale nobody has confirmed
 _bb3_live = NS(losing={"call": 1, "put": 0, "weekend": 0}, seen=[(625, "call 10:25: signal in the watch-only window, watched")],
                cfg={"guard": {"on": True, "start": "10:00", "end": "11:15"}}, hold={"armed": False},
                lanes=[{"leg": "call", "sigs": [{"sig": 625, "exit": 650}, {"sig": 702, "exit": None}]}],
@@ -332,7 +332,7 @@ ROUTES = [
       "trades.0.symbol": ANY, "trades.0.net_pnl": ANY}),
     ("TC-UIRUL-0046", "Beacon", "bb3_state_routes.py", "/state", BB3S.bb3_state,   # ── BB3_PAPER_20261226 ──
      "candle_min call_bb_k call_rsi call_st_len call_stop_pct put_until guard_from guard_until weekend_buy weekend_sell eod_square_off "
-     "sl leg row_id signals seen picks levels diag losing armed refused next_session spot entries exits",
+     "sl leg row_id signals seen picks levels diag losing armed refused next_session spot entries exits order",
      {"running": True, "mode": "PAPER", "phase": "IN_POSITION", "position.symbol": CE, "position.side": "CE", "position.entry": 170.0,
       "position.qty": 650, "position.lots": 10, "position.mark": 181.5, "position.entry_ts": ANY, "cfg.lots": 10,
       "trades.0.symbol": ANY, "trades.0.net_pnl": ANY}),
@@ -596,7 +596,7 @@ def main():
 
 
     _orb.kill_all = _emc.kill_all = _brk.close_trade = _ic.force_square_off_all = _ts.square_off_all = _boom
-    _bb3.close_trade = _snx.close_by_hand = _boom   # ── BB3_PAPER_20261226 ──, ── SNX_V1_20261228 ──, ── SNX_LIVE_SAFE_20261228 ── its own way now
+    _bb3.close_by_hand = _snx.close_by_hand = _boom   # ── BB3_PAPER_20261226 ──, ── SNX_V1_20261228 ──, ── SNX_LIVE_SAFE_20261228 ── its own way now
     bad_s = {n: as_("standard", fn) for n, fn in OFF}
     bad_a = {n: as_("admin", fn) for n, fn in OFF}
     check("TC-UIRUL-0019 when it fails a standard user gets a sentence and where to look, not the engine's words",

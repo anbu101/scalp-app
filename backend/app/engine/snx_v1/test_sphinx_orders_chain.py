@@ -387,7 +387,7 @@ def main():
     after = KS.eligibility()["SNX_V1"]["eligible"]
     check("TC-SPH-0275", "Sphinx was set to PAPER while its real trade is open: KILL still works for it, and is not offered any more once the trade is sold", can["eligible"]
           and can["reason"] == "LIVE trade or order open (mode PAPER)" and r["ok"] and r["closed"] == 1 and K.account() == 0 and not after, (can, r, after, state()))
-    check("TC-SPH-0276", "a strategy that does not follow its buy orders is waited for as before: only Sphinx closes with an entry order that has not ended", KC.FOLLOWS == ("SNX_V1",))
+    check("TC-SPH-0276", "a strategy that does not follow its buy orders is waited for as before: only Sphinx (and Beacon, with the same order code) closes with an entry order that has not ended", KC.FOLLOWS == ("SNX_V1", "BB_V3"))
 
     print("a real sale")
     got = []

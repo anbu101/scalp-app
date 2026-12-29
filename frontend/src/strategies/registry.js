@@ -176,13 +176,13 @@ export const STRATEGY_REGISTRY = [
     },
   },
   // ── EMC_V1_LIVE_20261011 END ──
-  // ── BB3_PAPER_20261226 ── BEGIN — BB_V3 "Beacon": BankNifty monthly options on BankNifty index signals, PAPER only for now
+  // ── BB3_PAPER_20261226 ── BEGIN — BB_V3 "Beacon": BankNifty monthly options on BankNifty index signals   ── BB3_LIVE_20261229 ── PAPER and LIVE
   {
     id: "BB_V3",
     label: "BB V3",
     broker: "ZERODHA",
     timeframe: "1m",                    // 2-minute BankNifty candles made from 1m closes
-    modeSupported: ["PAPER"],
+    modeSupported: ["PAPER", "LIVE"],
     capabilities: {
       hasSelection: true,   // monthly contract, from 10 strikes in the money outward, under a price ceiling
       hasSlots:     false,  // BeaconManager owns all state (paper_trades)

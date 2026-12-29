@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # backend/app/engine/bb_v3/test_beacon_engine.py — ── BB3_PAPER_20261226 ── TC-BB3-0080…0093
 #
+# ── BB3_LIVE_20261229 ── (TD-409) the manager is Sphinx's now (its real orders: test_beacon_orders.py, test_beacon_orders_chain.py).
+#
 # BB_V3 "Beacon" on PAPER: the real BeaconEngine and BeaconManager trade the made-up BankNifty market of
 # fixture_bnf.py through a fake Kite at a simulated clock (one tick a second, prices moving inside each minute),
 # and the paper rows are compared, trade by trade, with the backtest's walk in its live fill mode. Then: the stop,
@@ -33,6 +35,7 @@ from app.engine.bb_v3 import beacon_core as core                                
 from app.engine.bb_v3.beacon_core import NB, mm                                  # noqa: E402
 import app.engine.bb_v3.beacon_manager as MG                                     # noqa: E402
 import app.engine.bb_v3.beacon_engine as EN                                      # noqa: E402
+import app.engine.snx_v1.sphinx_manager as SM                                    # noqa: E402  (what books the trades)
 
 IST = 5 * 3600 + 30 * 60
 TZ = timezone(timedelta(hours=5, minutes=30))
@@ -174,17 +177,17 @@ def instruments():
 BOOK = sqlite3.connect(":memory:", check_same_thread=False)
 BOOK.execute("""CREATE TABLE paper_trades (paper_trade_id TEXT, strategy_name TEXT, trade_mode TEXT, symbol TEXT,
   token INTEGER, side TEXT, entry_price REAL, exit_price REAL, exit_reason TEXT, qty INTEGER, lots INTEGER,
-  sl_price REAL, candle_ts INTEGER, entry_time INTEGER, exit_time INTEGER, state TEXT, trade_class TEXT,
+  sl_price REAL, tp_price REAL, lot_size INTEGER, candle_ts INTEGER, entry_time INTEGER, exit_time INTEGER, state TEXT, trade_class TEXT,
   group_id TEXT, pnl_value REAL, net_pnl REAL)""")
 CLOCK = Clock()
 
 
 def fake_insert(**k):
     BOOK.execute("INSERT INTO paper_trades (paper_trade_id, strategy_name, trade_mode, symbol, token, side, entry_price, "
-                 "qty, lots, sl_price, candle_ts, entry_time, state, trade_class, group_id) "
-                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 "qty, lots, lot_size, sl_price, tp_price, candle_ts, entry_time, state, trade_class, group_id) "
+                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                  (k["paper_trade_id"], k["strategy_name"], k["trade_mode"], k["symbol"], k["token"], k["side"],
-                  k["entry_price"], k["qty"], k["lots"], k["sl_price"], k["candle_ts"], int(CLOCK()), "OPEN",
+                  k["entry_price"], k["qty"], k["lots"], k["lot_size"], k["sl_price"], k["tp_price"], k["candle_ts"], int(CLOCK()), "OPEN",
                   k["trade_class"], k["group_id"]))
 
 
@@ -193,10 +196,14 @@ def fake_close(paper_trade_id, exit_price, exit_reason, **k):
                  (exit_price, exit_reason, int(CLOCK()), paper_trade_id))
 
 
-MG.insert_paper_trade, MG.close_paper_trade, MG.get_conn = fake_insert, fake_close, (lambda: BOOK)
-MG._DEGRADED.clear()
+def fake_grow(paper_trade_id, **k):
+    BOOK.execute(f"UPDATE paper_trades SET {', '.join(c + '=?' for c in k)} WHERE paper_trade_id=?", (*k.values(), paper_trade_id))
+
+
+SM.insert_paper_trade, SM.close_paper_trade, SM.grow_open_trade, SM.get_conn = fake_insert, fake_close, fake_grow, (lambda: BOOK)
+SM._DEGRADED.clear()
 ALERTS = []
-MG.record_alert = lambda code, msg, **k: ALERTS.append((code, msg, k.get("severity")))
+SM.record_alert = lambda code, msg, **k: ALERTS.append((code, msg, k.get("severity")))
 SESSION_DAYS = set(DAYS)
 
 
@@ -369,6 +376,7 @@ def main():
                      (pid, "BB_V3", "PAPER", s, TOK[s], s[-2:], 100.0, 300, 10, 0.0 if leg == "weekend" else 90.0,
                       at(fri, "15:20"), at(fri, "15:21", 4), "OPEN", leg, "BB3"))
     mgr, eng, kite = build(dict(L, weekend_on=False))
+    kite.old = {sym: (120.0, 5, 119.0)}                 # (the made-up market has no price for these strikes)
     CLOCK.t = at(mon, "09:05")
     while CLOCK.t < at(mon, "09:19", 50):
         eng.tick(CLOCK.t)
@@ -384,8 +392,8 @@ def main():
           and minute(end["wk1"]["exit_time"]) == mm("09:20") and end["old1"]["exit_reason"] == "STALE"
           and end["old1"]["exit_price"] == 100.0 and any(a[0] == "STALE_ROW" for a in ALERTS), (mid, end))
 
-    # ── 5. LIVE and OFF buy nothing ──
-    for tc, m, code in (("TC-BB3-0088", "LIVE", "LIVE_REFUSED"), ("TC-BB3-0088", "PAPER_LIVE", "LIVE_REFUSED"),
+    # ── 5. LIVE without an order connection, and OFF, buy nothing ──
+    for tc, m, code in (("TC-BB3-0088", "LIVE", "NO_EXECUTOR"), ("TC-BB3-0088", "PAPER_LIVE", "NO_EXECUTOR"),
                         ("TC-BB3-0089", "OFF", None)):
         wipe()
         mgr, eng, kite = build(dict(L, trade_execution_mode=m))
@@ -409,10 +417,11 @@ def main():
     # ── 7. the backstops; KILL ──
     wipe()
     mgr, eng, kite = build(L)
+    kite.old = {put: (100.0, 5, 99.0), sym: (50.0, 5, 49.0)}
     d = A
     CLOCK.t = at(d, "15:21", 30)
     eng.tick(CLOCK.t)                                   # boots: today's minutes decided, nothing bought late
-    mgr.open_trade(symbol=put, token=TOK[put], side="PE", leg="put", ltp=100.0, sig_ts=at(d, "15:00"), stop=90.0)
+    mgr.open_trade(symbol=put, token=TOK[put], side="PE", leg="put", ltp=100.0, sig_ts=at(d, "15:00"), stop_frac=0.10)
     CLOCK.t = at(d, "15:22", 1)
     eng.tick(CLOCK.t)
     r = rows()[-1]
@@ -425,18 +434,18 @@ def main():
     keep = MH.is_trading_day
     MH.is_trading_day = lambda d: True
     try:
-        mgr.open_trade(symbol=sym, token=TOK[sym], side="CE", leg="weekend", ltp=50.0, sig_ts=at(d, "15:20"), stop=None)
+        mgr.open_trade(symbol=sym, token=TOK[sym], side="CE", leg="weekend", ltp=50.0, sig_ts=at(d, "15:20"))
         bb3_live_eod_job()
         kept = mgr.pos is not None
         mgr.close_trade(reason="MANUAL")
-        mgr.open_trade(symbol=put, token=TOK[put], side="PE", leg="put", ltp=100.0, sig_ts=at(d, "15:00"), stop=90.0)
+        mgr.open_trade(symbol=put, token=TOK[put], side="PE", leg="put", ltp=100.0, sig_ts=at(d, "15:00"), stop_frac=0.10)
         rid = mgr.pos.row_id
         bb3_live_eod_job()
         gone = mgr.pos is None and by_id(rid)["exit_reason"] == "EOD"
     finally:
         MH.is_trading_day = keep
     check("TC-BB3-0091", "the 15:23 job keeps the weekend call and sells any other trade", kept and gone, (kept, rows()))
-    mgr.open_trade(symbol=put, token=TOK[put], side="PE", leg="put", ltp=100.0, sig_ts=at(d, "15:00"), stop=90.0)
+    mgr.open_trade(symbol=put, token=TOK[put], side="PE", leg="put", ltp=100.0, sig_ts=at(d, "15:00"), stop_frac=0.10)
     rid = mgr.pos.row_id
     eng.live.bought("put", "PE", 345, 100.0, 346)
     k = mgr.kill_adapter()
@@ -458,7 +467,7 @@ def main():
           "old, the old trade when there is no bid",
           got_q == [(1025.0, 1025.0), (1025.0, 1858.0), (1025.0, 1025.0), (None, 1858.0)], got_q)
     kite.old = {put: (100.0, 3600, 85.0)}
-    mgr.open_trade(symbol=put, token=TOK[put], side="PE", leg="put", ltp=100.0, sig_ts=at(d, "15:00"), stop=90.0)
+    mgr.open_trade(symbol=put, token=TOK[put], side="PE", leg="put", ltp=100.0, sig_ts=at(d, "15:00"), stop_frac=0.10)
     CLOCK.t = at(d, "15:21", 40)
     eng.tick(CLOCK.t)
     held = mgr.pos is not None and mgr.pos.mark == 85.0
