@@ -384,6 +384,24 @@ r = TJ.run(now=NOW + 3600, replay=stub_replay, force=True, notify=False)
 check("TC-TRUST-0077", "force runs it again; the day is still stored once",
       r["state"] == "ok" and len(sent) == 1
       and len([x for x in TS.day_rows(SRC) if x["strategy"] == "TMA_V2" and x["day"] == DAY]) == 1)
+# ── LIVE_DAY1_20261229 ── "Run now" of the page: worked out again, not sent to the channel again
+r = TJ.run(now=NOW + 3700, replay=stub_replay, force=True)
+check("TC-TRUST-0128", "\"Run now\" on a copy whose report was sent works it out again and sends nothing", r["state"] == "ok" and len(sent) == 1, (r, sent))
+meta_f = home / "meta.json"
+meta_f.write_text(json.dumps({"id": SRC, "label": "VPS test", "latest_at": MIRROR_AT + 60}))
+r = TJ.run(now=NOW + 3800, replay=stub_replay, force=True)
+r2 = TJ.run(now=NOW + 3900, replay=stub_replay)
+check("TC-TRUST-0128", "\"Run now\" before the evening run: that one sends the report, the evening run not once more", r["state"] == "ok" and r2["state"] == "current" and len(sent) == 2, (r, r2, len(sent)))
+meta_f.write_text(json.dumps({"id": SRC, "label": "VPS test", "latest_at": MIRROR_AT + 120}))
+TJ._notify = lambda text: (sent.append(text), False)[1]         # no such channel, or Telegram refuses
+r = TJ.run(now=NOW + 4000, replay=stub_replay)
+TJ._notify = lambda text: (sent.append(text), True)[1]
+r2 = TJ.run(now=NOW + 4100, replay=stub_replay, force=True)
+r3 = TJ.run(now=NOW + 4200, replay=stub_replay, force=True)
+check("TC-TRUST-0128", "the channel did not get the evening's report: \"Run now\" sends it, once", len(sent) == 4 and r2["state"] == r3["state"] == "ok", (r, r2, r3, len(sent)))
+TJ._notify = lambda text: sent.append(text)
+meta_f.write_text(json.dumps({"id": SRC, "label": "VPS test", "latest_at": MIRROR_AT}))
+del sent[1:]
 
 
 def boom(*a, **k):

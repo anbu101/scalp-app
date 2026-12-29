@@ -153,6 +153,8 @@ def _legs(sid: str, warnings: list) -> List[dict]:
                 d = dict(r)
                 if d.get("lots") is None:
                     d.pop("trade_class", None)                 # the slot names the leg, as before
+                else:
+                    d.pop("slot", None)                        # ── LIVE_DAY1_20261229 ── here it is only the row's id: a trade without a leg name has none
                 legs.append(_norm(d, book="LIVE", rid=d["trade_id"], open_=d["exit_time"] is None))
         except Exception as e:
             if "no such table" not in str(e):

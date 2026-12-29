@@ -290,7 +290,7 @@ class SphinxEngine:
         if why:
             pos.leaving = why                                        # once it has to go it goes, whatever the price does meanwhile
         every = EVENING_POLL_S if pos.leg in core.NIGHTS and why is None else EXIT_POLL_S
-        if now_i - self._poll_at < every or (why is None and pos.carried) or m < 0:
+        if 0 <= now_i - self._poll_at < every or (why is None and pos.carried) or m < 0:      # ── LIVE_DAY1_20261229 ── (0 <=: the computer's clock may be set back)
             return
         self._poll_at = now_i
         last, px = self._sale(pos.symbol)

@@ -125,7 +125,8 @@ check("TC-RPLV-0025", "an old SCALP_V2 trade keeps its three legs", got == four(
 print("── 3. nobody else writes one word for all trades")
 # file → what it writes as group_id. A new writer, or a new expression, fails here until somebody looks: one word for every trade belongs in
 # LR.ONE_OPTION (or the strategy has an index of its own); an id per position needs nothing.
-WORD = {"emc_manager.py": "'EMC'", "orb_manager.py": "'ORB'", "brk_manager.py": "tag", "beacon_manager.py": "GROUP", "sphinx_manager.py": "GROUP"}
+WORD = {"emc_manager.py": "'EMC'", "orb_manager.py": "'ORB'", "brk_manager.py": "tag", "sphinx_manager.py": "self.GROUP"}
+THROUGH = {"beacon_manager.py"}                             # ── LIVE_DAY1_20261229 ── Beacon's manager is Sphinx's, with a word of its own
 PER_TRADE = {"ic_group_manager.py": "group_id", "tsg_manager.py": "self._group_id", "tma_common.py": "row.get('group_id')", "tma2_common.py": "row.get('group_id')",
              "vet_common.py": "row.get('group_id')", "shadow_book.py": "group_id"}
 APPDIR, seen, sids = Path(__file__).resolve().parents[2], {}, {}
@@ -133,6 +134,8 @@ for f in [*(APPDIR / "engine").rglob("*.py"), *(APPDIR / "trading").rglob("*.py"
     if f.name.startswith("test_"):
         continue
     t = f.read_text(encoding="utf-8")
+    if f.name in WORD or f.name in THROUGH:
+        sids[f.name] = re.search(r'^STRATEGY_ID\s*=\s*"(\w+)"', t, re.M).group(1)
     if not re.search(r"insert_paper_trade|insert_trade|mirror_open", t):
         continue
     for n in ast.walk(ast.parse(t)):
@@ -140,8 +143,6 @@ for f in [*(APPDIR / "engine").rglob("*.py"), *(APPDIR / "trading").rglob("*.py"
             for k in n.keywords:
                 if k.arg == "group_id" and not (isinstance(k.value, ast.Constant) and k.value.value is None):
                     seen.setdefault(f.name, set()).add(ast.unparse(k.value))
-    if f.name in WORD:
-        sids[f.name] = re.search(r'^STRATEGY_ID\s*=\s*"(\w+)"', t, re.M).group(1)
 check("TC-RPLV-0026", "who writes which group is known", seen == {k: {v} for k, v in {**WORD, **PER_TRADE}.items()}, seen)
 check("TC-RPLV-0026", "… and the replay takes each of those that write one word as one option a trade", len(sids) == 5 and all(s in LR.ONE_OPTION or LR._own_index(s) for s in sids.values()), sids)
 

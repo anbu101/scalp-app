@@ -2288,7 +2288,7 @@ function AdminSettings() {
                 <Note>Signals from 10:00 to 11:15 are watched, not traded. One trade at a time. Stops: 15% under the buy for a call, 10% for a put, looked at every 2 seconds. Everything bought in the day is sold by 15:21, except the weekend call.</Note>
                 <Note>The option: the current monthly BankNifty contract, from 10 strikes in the money outward, the first at ₹800 or less that traded 300 units in the signal minute.</Note>
                 <Note>The weekend call: on the last session before a break of two days or more, when BankNifty is up 0.4 of its usual day range since the open and rose no more than 0.2 of it in the last hour, it buys a call of ₹500 or less at 15:21 and sells it at 09:20 of the next session.</Note>
-                <Note>Backtest on the app's own runner, October 2021 to December 2026 at 10 lots: ₹78.4 lakh after ₹2 slippage a leg and charges. The study: about ₹15 lakh a year, the worst fall ₹1.74 lakh, 6 losing months of 61.</Note>
+                <Note>Backtest on the app's own runner, October 2021 to December 2026 at 10 lots: ₹75.7 lakh after ₹2 slippage a leg and charges: about ₹14.5 lakh a year, the worst fall ₹1.74 lakh, 7 losing months of 61.</Note>
                 <Note>A real buy is a limit order: 1% over the best offer, never more than 3% over the last trade. What is not filled after 20 seconds is cancelled. Start with one lot.</Note>
                 <Note>Mode and lots count from the next trade; an open one keeps the mode and size it has. While the app is closed nothing watches the trade: no stop stands at the broker.</Note>
                 <Note>More: BB3_Beacon_Bible_Ed3_20261226.pdf.</Note>

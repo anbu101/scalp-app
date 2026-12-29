@@ -37,6 +37,8 @@ class BeaconManager(SphinxManager):
 
     SID, TAG, NAME = STRATEGY_ID, "BB3", "Beacon"
     GROUP, LEG_WORDS, EXIT_WORDS, INDEX_LOT = GROUP, LEG_WORDS, EXIT_WORDS, INDEX_LOT
+    ALONE = True                       # ── LIVE_DAY1_20261229 ── Bobbin and Baobab buy BankNifty options too: a sale asks Zerodha how many units the
+                                       # account holds, and in a shared contract it could sell theirs, so a contract they hold is not bought
 
     def _carried_at(self, leg: str) -> int:
         """The minute an option of an earlier session is sold at: the weekend call 09:20 (Settings), a call or put that should not be there 09:16."""

@@ -320,7 +320,8 @@ class SphinxOrders:
         # bought, nothing is bought while the holdings cannot be read, and a free one is claimed. place_buy asks once more.
         try:
             from app.execution import broker_truth as BT
-            og = BT.open_claim(symbol, self.SID, "BUY", int(qty))
+            others = BT.LEDGER.holders(symbol, self.SID) if self.ALONE else None      # ── LIVE_DAY1_20261229 ──
+            og = f"{', '.join(sorted(others))} holds it on the same account" if others else BT.open_claim(symbol, self.SID, "BUY", int(qty))
         except Exception as e:                             # never open blind
             BT, og = None, f"the open-order check is unavailable ({e!r})"
         if og and BT is not None:

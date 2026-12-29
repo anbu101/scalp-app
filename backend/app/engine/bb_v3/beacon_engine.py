@@ -46,8 +46,10 @@ WARM_DAYS = 59                     # calendar days asked for (Kite gives up to 6
 PICK_FETCHES = 6                   # option candles asked for at most, per pick
 CEIL_SLACK = 1.10                  # a strike whose price now is over 1.1 x the ceiling is not asked for
 BACKSTOP_MIN = 15 * 60 + 22        # anything bought today but the weekend call: sold from 15:22
-WINDOW = (9 * 60 + 5, 15 * 60 + 31)
-LIVE_UNTIL = 15 * 60 + 44          # ── BB3_LIVE_20261229 ── a real order or position that is not over: looked after until then
+WINDOW = (9 * 60 + 5, 15 * 60 + 44)     # ── LIVE_DAY1_20261229 ── to 15:44 (was 15:31), as Sphinx's: options trade until 15:45, and an app started at 15:33 has to find
+                                        # its open trade first, sell it, and look at the account after the sale
+LIVE_UNTIL = WINDOW[1]
+DECIDE_UNTIL = 15 * 60 + 31         # later only what is open is looked after: no warm-up, no decisions
 PRICE_WAIT_S = 30                  # a sale that waits so long for a price: said, and a real one goes out without it
 REASON = {"lane": "XOVER", "slow": "SLOW", "eod": "EOD", "weekend": "WEEKEND"}
 
@@ -311,7 +313,7 @@ class BeaconEngine:
         self.last_poll_ts = now_i
         d = _naive_ist(now_i).date()
         hm = minute_of_day(now_i)
-        if not self._is_trading_day(d) or not WINDOW[0] <= hm <= (LIVE_UNTIL if self.gm.live_left() else WINDOW[1]):
+        if not self._is_trading_day(d) or not WINDOW[0] <= hm <= WINDOW[1]:
             return
         if self.day != d:
             self._reset_day(d)
@@ -320,7 +322,7 @@ class BeaconEngine:
             self._try("BOOT", self._try_boot, now_i)
         self._try("LATE_BUY", self._follow, now_i)
         self._try("HELD", self._held, now_i)
-        if self.ready:
+        if self.ready and hm <= DECIDE_UNTIL:
             self._try("DECIDE", self._decide, now_i)
 
     def _decide(self, now_i: int) -> None:
@@ -398,7 +400,7 @@ class BeaconEngine:
                                "15:21 square-off did not run", "critical")
         if why:
             pos.leaving = why                              # once it has to go it goes, whatever the price does meanwhile
-        if m < 0 or now_i - self._last_exit_poll < EXIT_POLL_S:
+        if m < 0 or 0 <= now_i - self._last_exit_poll < EXIT_POLL_S:      # ── LIVE_DAY1_20261229 ── (0 <=: the computer's clock may be set back)
             return
         self._last_exit_poll = now_i
         last, px = self._sale(pos.symbol)
@@ -485,6 +487,8 @@ class BeaconEngine:
             self._adopted = self._adopt_open()
             if not self._adopted:
                 return                                     # ── BB3_LIVE_20261229 ── tried again in a minute; nothing is bought until they can be read
+        if hm > DECIDE_UNTIL:
+            return
         flat = self.gm.cfg() or {}
         if not flat:
             return self._refuse("CFG_MISSING", "strategy settings empty — the loader path is broken?", "critical")

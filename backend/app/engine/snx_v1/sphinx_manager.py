@@ -106,9 +106,10 @@ class SphinxManager(SphinxOrders):
     _LOUD_WHEN_OFF = frozenset({"STALE_ROW", "STALE_FAIL", "CLOSE_ROW_FAIL", "PERSIST_DOWN", "ROW_FAIL", "LIVE_ROW_FAIL",
                                 "DOUBLE_ENTRY", "EOD_BACKSTOP", "SNX_EXIT_STUCK", "SNX_SALE_OUT", "SNX_SHORT", "SNX_UNSOLD", "BROKER_UNREADABLE", "BROKER_FLAT",
                                 "FILL_TIMEOUT", "SNX_ORDER_SETTLED", "SNX_ORDER_OPEN", "SNX_SOLD_TWICE", "SNX_SECOND_SALE", "SNX_NOTE_BAD",
-                                "SNX_NOT_THERE"})
+                                "SNX_NOT_THERE", "RESUME_FAIL"})        # ── LIVE_DAY1_20261229 ── (RESUME_FAIL: a real trade may be open that the app cannot read)
     # ── BB3_LIVE_20261229 ── (TD-409) what is Sphinx's own; Beacon's manager says its own
     GROUP, LEG_WORDS, EXIT_WORDS, INDEX_LOT = GROUP, LEG_WORDS, EXIT_WORDS, INDEX_LOT
+    ALONE = False                                          # ── LIVE_DAY1_20261229 ── a contract that another strategy holds is not bought (Beacon)
 
     def __init__(self, executor=None, *, cfg_fn: Optional[Callable] = None, notifier=None,
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep):
@@ -434,8 +435,10 @@ class SphinxManager(SphinxOrders):
                           " AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY candle_ts", (self.SID, int(day_start)))
 
     def open_rows_any_day(self) -> list:
-        return self._rows(f"SELECT {self._COLS} FROM paper_trades WHERE strategy_name=? AND exit_price IS NULL"
+        """Oldest first, ── LIVE_DAY1_20261229 ── a real one before any paper one: the first is taken up, a second one is not watched."""
+        rows = self._rows(f"SELECT {self._COLS} FROM paper_trades WHERE strategy_name=? AND exit_price IS NULL"
                           " AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY candle_ts", (self.SID,))
+        return sorted(rows, key=lambda r: str(r.get("trade_mode") or "").upper() != "LIVE")
 
     def last_sale(self, day_start: int) -> Optional[int]:
         """When this strategy sold last today (epoch), whatever day it was bought; None = not yet."""

@@ -154,6 +154,12 @@ buy("f1")
 check("TC-LTAB-0029", "without the view a LIVE trade is still stored and read, the old way; the LIVE rows of trades stay readable (a copy of the two tables, as the slippage report's export makes)",
       one("SELECT trade_mode FROM paper_trades WHERE paper_trade_id='f1'")[0] == "LIVE" and LR.book(get_conn()).startswith("(SELECT ")
       and {"f1", "t1"} <= {r[0] for r in get_conn().execute(f"SELECT paper_trade_id FROM {LR.book(get_conn())}")})
+LR.ensure(get_conn())                                 # ── LIVE_DAY1_20261229 ──
+buy("t3", sid="ORB_V1", sym="NIFTY26DEC26100CE", lots=1, size=65, cls=None)
+check("TC-LTAB-0034", "a trade whose strategy names no leg has none in the panel and in the broker check, never its row id", [l["leg"] for l in CR._legs("ORB_V1", []) if l["id"] == "LIVE:t3"] == [None], CR._legs("ORB_V1", []))
+get_conn().execute("DROP VIEW trade_book")
+PR.close_paper_trade(paper_trade_id="t3", exit_price=125.0, exit_reason="EOD")
+check("TC-LTAB-0033", "a LIVE trade of trades is closed there also when the view is missing at that start", one("SELECT exit_price, exit_reason FROM trades WHERE trade_id='t3'")[:] == (125.0, "EOD"))
 LR.ensure(get_conn())
 get_conn().execute("CREATE TRIGGER no_insert BEFORE INSERT ON trades BEGIN SELECT RAISE(ABORT, 'disk'); END")
 buy("f2")

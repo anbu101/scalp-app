@@ -11,6 +11,7 @@
 #
 # One switch for all of it: the view is there. A database without it (the upgrade failed, or a hand-made one of a suite) works as before.
 
+import sqlite3
 import time
 
 from app.event_bus.audit_logger import write_audit_log
@@ -126,8 +127,12 @@ def drop_view(conn) -> None:
 
 def where(conn, row_id: str):
     """(table, id column, test for open) of a trade stored through paper_trades_repo."""
-    if ready(conn) and conn.execute("SELECT 1 FROM trades WHERE trade_id = ? AND lots IS NOT NULL", (row_id,)).fetchone():
-        return "trades", "trade_id", "exit_time IS NULL"
+    try:                                                   # ── LIVE_DAY1_20261229 ── also without the view: a trade that is sold is closed where it stands
+        if conn.execute("SELECT 1 FROM trades WHERE trade_id = ? AND lots IS NOT NULL", (row_id,)).fetchone():
+            return "trades", "trade_id", "exit_time IS NULL"
+    except sqlite3.OperationalError as e:                  # no such column or table: a database that never held one
+        if "no such" not in str(e):
+            raise
     return "paper_trades", "paper_trade_id", "state = 'OPEN'"
 
 

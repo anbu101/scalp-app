@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# backend/app/engine/bb_v3/test_beacon_orders.py — ── BB3_LIVE_20261229 ── (TD-409) TC-BB3-0129…0150
+# backend/app/engine/bb_v3/test_beacon_orders.py — ── BB3_LIVE_20261229 ── (TD-409) TC-BB3-0129…0150, 0159…0165
 #
 # BB_V3 "Beacon" with real orders: the real BeaconEngine and BeaconManager (Sphinx's order code) on the made-up BankNifty market of
 # test_beacon_engine.py, with a stand-in for the broker at a simulated clock. A whole stretch of days against PAPER; restarts in a call, a
@@ -427,6 +427,94 @@ def main():
         BOOK.row_factory = None
     check("TC-BB3-0150", "the panel's data say that a real order is not settled; \"Close this trade\" takes it back and says that it waits", bool(st.get("unsettled")) and st["mode"] == "LIVE" and sq[0].get("ok") and sq[0].get("waits") is True
           and sq[1] == "MANUAL", (st.get("unsettled"), sq))
+
+    # ── LIVE_DAY1_20261229 ── what the review found
+    print("late in the day, the clock, a second row, another strategy")
+
+    def late_start(t, mode="LIVE", **kw):
+        wipe()
+        row("call", cs, d=d, t="14:00", mode=mode)
+        got = live(dict(L, trade_execution_mode="LIVE"), **kw)
+        got[2].old, got[3].held = {cs: (100.0, 5, 99.0)}, {cs: QTY} if mode == "LIVE" else {}
+        CLOCK.t = at(d, t)
+        return got
+    out = []
+    for t in ("15:30", "15:33", "15:40"):
+        mgr, eng, kite, ex = late_start(t)
+        ticks(eng, at(d, t, 45))
+        out.append((ex.left(), rows()[0]["exit_time"] is not None and rows()[0]["exit_time"] - at(d, t) < 45, len(ex.sent)))
+    check("TC-BB3-0159", "the app is started at 15:30, 15:33 or 15:40 with a real call open: it is taken up and sold within a minute (options trade until 15:45)", out == [({}, True, 1)] * 3, out)
+
+    mgr, eng, kite, ex = late_start("15:20")
+    ex.closed = True
+    ticks(eng, at(d, "15:33"))
+    held, ex.closed, real = ex.left(), False, ex.place_market_sell
+
+    def both(symbol, qty):                                 # the user sells it in Kite in the same moment
+        oid = real(symbol, qty)
+        ex.held[symbol] -= qty
+        return oid
+    ex.place_market_sell = both
+    ticks(eng, at(d, "15:40"))
+    check("TC-BB3-0160", "a sale that goes through only at 15:33, when the user has just sold the same units in Kite: the account is short, and it is said the same day", held == {cs: QTY} and ex.held[cs] == -QTY and "SNX_SHORT" in codes(), (held, ex.held, codes()))
+
+    wipe()
+    row("call", cs, d=d, t=hhmm(c["candle_ts"]))            # (a minute after its buy: no exit signal yet)
+    mgr, eng, kite, ex = live()
+    kite.old, ex.held = {cs: (100.0, 5, 99.0)}, {cs: QTY}
+    CLOCK.t = c["entry_time"] + 90
+    ticks(eng, CLOCK.t + 20)
+    assert ex.left() == {cs: QTY} and mgr.pos is not None, (ex.left(), rows())
+    CLOCK.t -= 300
+    kite.old = {cs: (60.0, 1, 59.0)}
+    t0 = CLOCK.t
+    ticks(eng, t0 + 4)
+    check("TC-BB3-0161", "the computer's clock is set back five minutes with a real trade open: its stop still acts within seconds", not ex.left() and rows()[0]["exit_reason"] == "SL", (ex.left(), rows()))
+
+    wipe()
+    row("put", pe, d=d, t="09:16", mode="PAPER", pid="pap")
+    row("call", cs, d=d, t=hhmm(c["candle_ts"]), pid="real")
+    mgr, eng, kite, ex = live()
+    kite.old, ex.held = {cs: (100.0, 5, 99.0), pe: (100.0, 5, 99.0)}, {cs: QTY}
+    CLOCK.t = c["entry_time"] + 90
+    ticks(eng, CLOCK.t + 5)
+    a = (mgr.pos and mgr.pos.symbol, {r["paper_trade_id"]: r["exit_reason"] for r in rows()}, ex.left())
+    kite.old[cs] = (60.0, 1, 59.0)
+    ticks(eng, CLOCK.t + 4)
+    check("TC-BB3-0162", "an older paper trade of the day that was never closed stands before the real one: the real one is watched, and sold at its stop",
+          a == (cs, {"pap": "STALE", "real": None}, {cs: QTY}) and not ex.left() and {r["paper_trade_id"]: r["exit_reason"] for r in rows()}["real"] == "SL", (a, rows()))
+
+    out = []
+    for other in ({cs: 60}, {}):
+        wipe()
+        mgr, eng, kite, ex = live()
+        kite.old = {cs: (100.0, 5, 99.0)}
+        CLOCK.t = at(d, "11:30")
+        BT.LEDGER.register("BB_V1", lambda other=other: other)
+        BT._REFUSED_SEEN.clear()
+        try:
+            r = mgr.open_trade(symbol=cs, token=TOK[cs], side=cs[-2:], leg="call", ltp=100.0, sig_ts=at(d, "11:29"), stop_frac=.15, lot=LOT)
+        finally:
+            BT.LEDGER.unregister("BB_V1")
+        out.append((bool(r), len(ex.sent), mgr.pos is not None))
+    check("TC-BB3-0163", "a contract that Bobbin holds on the same account is not bought (a sale could not tell the units apart); without him it is", out == [(False, 0, False), (True, 1, True)], out)
+
+    mgr, eng, kite, ex = late_start("14:10")
+    mgr.cfg_fn, was = (lambda: dict(L, trade_execution_mode="OFF")), mgr.cfg_fn
+    real, T.SM.get_conn = T.SM.get_conn, lambda: 1 / 0
+    try:
+        ticks(eng, CLOCK.t + 5)
+    finally:
+        T.SM.get_conn = real
+    check("TC-BB3-0164", "set to OFF, the app restarts and cannot read its trade book: the bell says it, because a real trade may be open", mgr.mode() == "OFF" and "RESUME_FAIL" in codes(), (mgr.mode(), codes()))
+
+    wipe()
+    mgr, eng, kite, ex = live()
+    asked = []
+    eng.feed.index_sessions = lambda day: (asked.append(day), {})[1]
+    CLOCK.t = at(d, "15:35")
+    ticks(eng, at(d, "15:46"))
+    check("TC-BB3-0165", "first started at 15:35 with nothing open: quiet, no price history is asked for, no order", ALERTS == [] and asked == [] and ex.sent == [] and rows() == [], (ALERTS[:3], len(asked)))
 
     print(f"\n{'FAILED: ' + ', '.join(T.FAILS) if T.FAILS else 'all passed'}")
     return 1 if T.FAILS else 0

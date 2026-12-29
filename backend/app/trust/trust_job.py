@@ -21,6 +21,7 @@
 #   clean, note) and marks.csv (day, strategy, symbol, which, cls, cause); same columns as the Mac-month study.
 from __future__ import annotations
 
+import json
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -381,13 +382,31 @@ def line_for(summary: dict, label: str = "VPS") -> str:
     return trust_words.evening(summary, _codename)
 
 
-def _notify(text: str) -> None:
+def _sent(sid: str, value: Optional[int] = None) -> Optional[int]:
+    """── LIVE_DAY1_20261229 ── The copy (its time) whose report the channel got last; 0 = the last one did not get there; None = not known. value: remember it."""
+    p = _trust_dir() / "sent.json"
+    try:
+        d = json.loads(p.read_text())
+    except Exception:
+        d = {}
+    if value is not None:
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps({**d, sid: value}))
+        except Exception as e:
+            _audit(f"sent.json not written: {type(e).__name__}")
+        return value
+    return d.get(sid)
+
+
+def _notify(text: str) -> bool:
     """── SLIP_REPORT_20261229 ── To the channel of the trust settings, "Market Makers" unless they name another."""
     try:
         from app.api.telegram_api import notify_channel_report
-        notify_channel_report(text, str(_settings().get("telegram_channel") or "Market Makers"))
+        return bool(notify_channel_report(text, str(_settings().get("telegram_channel") or "Market Makers")))
     except Exception as e:
         _audit(f"report not sent: {type(e).__name__}")
+        return False
 
 
 def run(source: Optional[str] = None, now: Optional[float] = None, pull: bool = True,
@@ -432,8 +451,12 @@ def run(source: Optional[str] = None, now: Optional[float] = None, pull: bool = 
                           summary, notes, res, int(now))
         text = line_for(summary, label)
         _audit("evening job: " + text.replace("\n", " | "))
-        if notify and st.get("telegram", True):
-            _notify(text)
+        # ── LIVE_DAY1_20261229 ── the channel gets the report of a copy once: "Run now" works it out again, and sends only what did not get there
+        had = _sent(sid)
+        if had is None and last:
+            had = last.get("mirror_at")
+        if notify and st.get("telegram", True) and (mirror_at is None or had != mirror_at):
+            _sent(sid, 0 if _notify(text) is False else int(mirror_at or 0))
         return {"state": "ok", "id": sid, "run_id": rid, "from": d_from.isoformat(), "to": d_to.isoformat(),
                 "line": text, "notes": notes}
     except Exception as e:
