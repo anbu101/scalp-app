@@ -35,10 +35,20 @@ def pick(views: Optional[dict], metric: str) -> dict:
     return (views or {}).get(pick_view(views, metric)) or {} if views else {}
 
 
-def _price(per_lot: float) -> str:
-    if round(per_lot) == 0:
-        return "the same as the backtest's"
-    return f"{_amount(per_lot)} {'worse' if per_lot > 0 else 'better'} than the backtest's"
+def slippage(sid: str, per_unit: float) -> str:
+    """── SLIP_WORDS_20261229 ── (TD-420) An order's slippage and what was planned for it. Beacon's and Sphinx's backtests take it off
+    every price themselves; the backtests of the NIFTY strategies take off nothing, so for them it is our own limit."""
+    lot = TC.lot_units(sid)
+    cost, plan = round(per_unit * lot), round(TC.plan_of(sid) * lot)
+    counted = TC.family(sid) in TC.PLAN
+    said = f"The backtest counts {_amount(plan)}" if counted else f"Our limit is {_amount(plan)}"
+    if cost < 0:
+        return f"none, our price was {_amount(cost)} better. {said}"
+    if cost == plan:
+        return f"{_amount(cost)}. {said}, so just as planned"
+    if counted:
+        return f"{_amount(cost)}. {said}, so {_amount(plan - cost)} {'better' if cost < plan else 'worse'} than planned"
+    return f"{_amount(cost)}. {said}, so {_amount(plan - cost)} {'under' if cost < plan else 'over'} it"
 
 
 def _result(per_lot: float) -> str:
@@ -54,10 +64,10 @@ def verdict(S: dict, plan: float) -> str:
         return f"⏳ Too early to judge: {n} of {need_n} orders, {k} of {need_k} days"
     lo, hi = S.get("lo"), S.get("hi")
     if hi is not None and hi <= plan:
-        return "✅ Good: orders cost no more than we allow"
+        return "✅ Good: slippage is within the plan"
     if lo is not None and lo > plan:
-        return "❌ Bad: orders cost more than we allow"
-    return "➖ Not clear yet: close to what we allow"
+        return "❌ Bad: slippage is more than planned"
+    return "➖ Not clear yet: slippage is close to the plan"
 
 
 def evening(summary: dict, name: Callable[[str], str]) -> str:
@@ -69,9 +79,9 @@ def evening(summary: dict, name: Callable[[str], str]) -> str:
     blocks: List[str] = []
     for sid in sorted(set(s_all) | set(g_all), key=name):
         S, G = pick(s_all.get(sid), "S").get("S") or {}, pick(g_all.get(sid), "G")
-        lot, plan, out = TC.lot_units(sid), TC.plan_of(sid), []
+        out: List[str] = []
         if S.get("value") is not None:
-            out += [verdict(S, plan), f"Price of an order: {_price(S['value'] * lot)} (we allow {_amount(plan * lot)})"]
+            out += [verdict(S, TC.plan_of(sid)), f"Slippage per order: {slippage(sid, S['value'])}"]
         no_ref = int((checks.get(sid) or {}).get("no_ref") or 0)
         if no_ref:
             out.append(f"No market price for {_n(no_ref, 'order')}, so not compared")
@@ -93,7 +103,8 @@ def evening(summary: dict, name: Callable[[str], str]) -> str:
         return "\n".join(head[:1] + [f"{span}. No real trades to compare yet."])
     foot = ["What this means",
             "The backtest is our test of each strategy on recorded market prices. This report checks that real trading keeps up with it.",
-            "Price of an order: what we really paid or got, against the price the backtest uses for the same order.",
+            "Slippage per order: how much worse our real price was than the market price at the planned time. The backtests of Beacon and "
+            "Sphinx already take off an amount for it. The other backtests take off nothing, so there we set a limit.",
             "Result of a day: our average profit or loss, against the backtest on the same days."]
     return "\n\n".join(["\n".join(head)] + blocks + ["\n".join(foot)])
 
@@ -116,7 +127,7 @@ def week(summary: dict, day_rows: List[dict], today: date, name: Callable[[str],
             out.append(f"Result of a day this week: {_result(sum(float(r.get('g') or 0) for r in mine) / lots)} ({_n(len(mine), 'day')})")
         S = pick((summary.get("S") or {}).get(sid), "S").get("S") or {}
         if S.get("value") is not None:
-            out.append(f"Price of an order so far: {_price(S['value'] * TC.lot_units(sid))} (we allow {_amount(TC.plan_of(sid) * TC.lot_units(sid))})")
+            out.append(f"Slippage per order so far: {slippage(sid, S['value'])}")
         blocks.append("\n".join([name(sid)] + out))
     head = f"📊 {TITLE}: the week\n{_day(mon.isoformat())} to {_day(today.isoformat(), True)}. All amounts are for 1 lot."
     return "\n\n".join([head] + (blocks or ["No real trades to compare this week."]))

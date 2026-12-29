@@ -152,11 +152,16 @@ t = TW.evening(summ, TJ._codename)
 print("\n".join("      " + x for x in t.split("\n")))
 check("TC-TRUST-0124", "good, bad, not clear and too early are said in words, with rupees for one lot",
       "Velvet\n✅ Good" in t and "Icefield\n❌ Bad" in t and "Timberwolf\n➖ Not clear yet" in t and "Sphinx\n⏳ Too early to judge: 8 of 30 orders, 3 of 10 days" in t
-      and "₹24 worse than the backtest's (we allow ₹40)" in t and "₹764 more than the backtest" in t and "₹355 less than the backtest" in t)
+      and "₹24. The backtest counts ₹40, so ₹16 better than planned" in t and "₹58. Our limit is ₹32, so ₹26 over it" in t and "₹764 more than the backtest" in t and "₹355 less than the backtest" in t)
+check("TC-TRUST-0130", "slippage beside what is planned for it, never as worse than the backtest: under, over, just as planned, a better price",
+      [TW.slippage(*a) for a in (("SNX_V1", 0.4), ("BB_V3", 3.0), ("SNX_V1", 2.0), ("VET_V1", 1.18), ("IC_V4", -0.04))] == [
+          "₹8. The backtest counts ₹40, so ₹32 better than planned", "₹90. The backtest counts ₹60, so ₹30 worse than planned",
+          "₹40. The backtest counts ₹40, so just as planned", "₹77. Our limit is ₹32, so ₹45 over it", "none, our price was ₹3 better. Our limit is ₹32"]
+      and "backtest's" not in t)      # ── SLIP_WORDS_20261229 ──
 check("TC-TRUST-0124", "Sphinx: the day is not compared yet, orders without a price are counted; Beacon LIVE without a trade is named",
       "Result of a day: not compared yet" in t and "No market price for 2 orders" in t and "Beacon\nTrades with real money; no finished trade" in t)
 check("TC-TRUST-0124", "no word only the app's makers know, and nothing that points to an account",
-      not re.search(r"lot-session|fills|early:|live − backtest|CRITICAL|VPS|slippage|VET_V1|SNX|unit|leg", t), t)
+      not re.search(r"lot-session|fills|early:|live − backtest|CRITICAL|VPS|VET_V1|SNX|unit|leg", t), t)
 check("TC-TRUST-0124", "nothing to compare: it says so in one line", TW.evening({"window": {"to": D}}, TJ._codename).endswith("No real trades to compare yet."))
 
 print("the channel")

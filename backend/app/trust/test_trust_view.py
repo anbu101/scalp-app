@@ -234,7 +234,7 @@ rows = [{"strategy": "VET_V1", "day": "2026-12-14", "live_net": 500.0, "g": -100
 w = TJ.week_text(run, rows, date(2026, 12, 18))
 check("TC-TRUST-0093", "the week counts Monday to today only, for one lot, and never tells the account's own profit",
       "14 Dec to 18 Dec 2026" in w and "Result of a day this week: ₹75 less than the backtest (2 days)" in w
-      and "Price of an order so far: ₹22 worse" in w and "300" not in w, w)
+      and "Slippage per order so far: ₹22. Our limit is ₹32, so ₹10 under it" in w and "300" not in w, w)
 sent.clear()
 t1 = TJ.friday_job(now=FRI)
 t2 = TJ.friday_job(now=FRI + 600)
