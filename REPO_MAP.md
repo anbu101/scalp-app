@@ -28,9 +28,9 @@ Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core
 ## Dual tree
 - `backend/` ↔ `desktop/src-tauri/backend/`, `frontend/` ↔ `desktop/src-tauri/frontend/`: the copies are git-ignored, re-synced by `./desktop/build-scalp.sh frontend|backend|both`. Edit the source; apply scripts also write the copy when it exists (`BUILD_COPIES`).
 
-## Tests — 325 backend scripts (exit code) + 31 pytest files
+## Tests — 326 backend scripts (exit code) + 31 pytest files
 - Failures + summary only: `python3 scripts/run_suites.py PATH...` — runs each suite its own way: scripts from backend/; pytest files (E/ic, backend/app/config, backend/app/db, backend/app/execution) via `-m pytest` from their folder; 2 BRK suites from the root. A pytest file run as a plain script exits 0 untested.
-- 442 suites (under backend/app/ unless shown): api/ 34 · backtest/ 83 · config/ 4 · db/ 4 · engine/ 105 · execution/ 31 · jobs/ 5 · license/ 5 · marketdata/ 5 · monitor/ 5 · parity/ 13 · recon/ 4 · recorder/ 6 · risk/ 6 · services/ 6 · slippage/ 4 · tests/ 4 · trust/ 9 · utils/ 12 · frontend/uitest/ 44 · license_server/ 13 · monitor_server/ 11 · scripts/ 12 · vps/ 4 · 13 more in 9 small folders
+- 443 suites (under backend/app/ unless shown): api/ 34 · backtest/ 83 · config/ 4 · db/ 4 · engine/ 105 · execution/ 32 · jobs/ 5 · license/ 5 · marketdata/ 5 · monitor/ 5 · parity/ 13 · recon/ 4 · recorder/ 6 · risk/ 6 · services/ 6 · slippage/ 4 · tests/ 4 · trust/ 9 · utils/ 12 · frontend/uitest/ 44 · license_server/ 13 · monitor_server/ 11 · scripts/ 12 · vps/ 4 · 13 more in 9 small folders
 - Fleet, one fake Kite account: `python3 scripts/run_suites.py E/test_fleet_adversarial.py E/test_fleet_live.py E/test_safety_layers.py`
 - Before a release: `python3 scripts/run_suites.py backend/app/execution/test_execution_router_contract.py` (E/ B/ A/ J/ prefixes work).
 - UI (Playwright, app closed): `cd frontend && CI=false npm run build && PYTHONPATH=../backend python3 uitest/test_ui_<name>.py` (frontend/uitest/README.md).
@@ -41,7 +41,7 @@ Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core
 - `execution/execution_router.py` ExecutionRouter:19 — strategies get this, not the executor; every method they call needs a forward
 - `execution/zerodha_executor.py` — Kite orders/GTTs (+angel_, base_, executor_factory, strategy_executor)
 - `execution/exit_order_driver.py` drive_exit_order:70 — live exit re-peg/cancel/confirm until flat, never a model price
-- `execution/broker_truth.py` LEDGER:868 — strict reads (BrokerUnreadable, never [] = flat); LEDGER = who holds what on a shared contract
+- `execution/broker_truth.py` LEDGER:878 — strict reads (BrokerUnreadable, never [] = flat); LEDGER = who holds what on a shared contract
 - `execution/kill_switch.py` — per-strategy kill: close, cancel GTTs, verify flat
 - `api/telegram_api.py` notify_critical:1727 — critical alerts: bell always, Telegram never for PAPER
 - `api_server.py` BackgroundScheduler:898 — routes, launches (_boot_guard), APScheduler (misfire 3600, coalesce); jobs/scheduler_observability.py

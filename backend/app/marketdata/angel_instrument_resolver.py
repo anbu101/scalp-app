@@ -81,6 +81,11 @@ _WEEKLY_RE = re.compile(
     r"(?P<strike>\d+)(?P<opt>CE|PE)$")
 
 
+_ANGEL_RE = re.compile(                    # ── ANGEL_STRICT_20261229 ── NIFTY05JAN2726000CE: day, month, year, strike
+    r"^(?P<name>NIFTY|BANKNIFTY)(?P<dd>\d{2})(?P<mon>[A-Z]{3})(?P<yy>\d{2})"
+    r"(?P<strike>\d+)(?P<opt>CE|PE)$")
+
+
 class AngelInstrumentError(RuntimeError):
     pass
 
@@ -297,6 +302,39 @@ class AngelInstrumentResolver:
             if self._ondemand_sync(f"{kite_symbol} not in the cached list"):
                 return self._lookup(name, expiry, strike, opt)
             raise
+
+
+    # ── ANGEL_STRICT_20261229 ── (TD-414) the other way round, for Angel One's list of positions
+    def _expiries(self, name: str, month: str) -> set:
+        with self._lock:
+            return {e for n, e, _, _ in self._index if n == name and e[:7] == month}
+
+    def kite_name(self, angel_symbol: str) -> Optional[str]:
+        """Angel One's contract name (NIFTY05JAN2726000CE) -> the app's (Kite's). The last expiry of a month carries the
+        month's name (NIFTY27JAN26000CE), an earlier one its day (NIFTY2710526000CE). None = it cannot be told: a name of
+        another form, or a contract that Angel One's list does not have.
+        The list at hand serves, also an old one (a month's last expiry is listed months ahead), so that a read of the
+        positions does not wait for a download. Only when it lacks the contract is a fresh list asked for, and one synced
+        today or yesterday counts as fresh: then the answer stays None (not told) until the next sync."""
+        m = _ANGEL_RE.match(str(angel_symbol or "").upper())
+        if not m or m.group("mon") not in _MONTHS:
+            return None
+        try:
+            expiry = dt.date(2000 + int(m.group("yy")), _MONTHS[m.group("mon")], int(m.group("dd")))
+        except ValueError:
+            return None
+        name, day = m.group("name"), expiry.isoformat()
+        days = self._expiries(name, day[:7])
+        if day not in days:
+            try:
+                self.ensure_fresh_for_live()
+            except Exception:
+                return None
+            days = self._expiries(name, day[:7])
+        if day not in days:
+            return None
+        code = m.group("mon") if day == max(days) else f"{'123456789OND'[expiry.month - 1]}{expiry.day:02d}"
+        return f"{name}{m.group('yy')}{code}{m.group('strike')}{m.group('opt')}"
 
 
 # ── ANGEL_SCRIP_SYNC_20261030 ── ONE resolver per process, shared by the

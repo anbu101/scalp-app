@@ -216,6 +216,10 @@ class ExecutionRouter(BaseOrderExecutor):
         return fn() if callable(fn) else None
     # ── GTT_RACE_STRICT_20260814 END ──
 
+    @property
+    def IS_ANGEL(self) -> bool:                      # ── ANGEL_STRICT_20261229 ── so the account facade can tell too
+        return bool(getattr(self._executor, "IS_ANGEL", False))
+
     def get_positions_raw_or_none(self):            # ── ACCOUNT_GUARD_20261224 ── with today's flows (kill_check.py)
         fn = getattr(self._executor, "get_positions_raw_or_none", None)
         return fn() if callable(fn) else None

@@ -15,6 +15,7 @@ from app.event_bus.log_bus import log_bus
 from app.event_bus.audit_logger import write_audit_log
 from app.risk.strategy_max_loss_guard import check_strategy_max_loss
 from app.risk import account_guard as _AG            # ── ACCOUNT_GUARD_20261224 ──
+from app.execution import broker_truth as _BT         # ── ANGEL_STRICT_20261229 ──
 from app.trading.signal_snapshot import update_signal
 from app.db.trades_repo import insert_trade, close_trade, update_gtt
 from app.db.sqlite import get_conn
@@ -330,6 +331,7 @@ class TradeStateManager:
             if hasattr(self.executor, "get_open_positions_or_none"):
                 positions = self.executor.get_open_positions_or_none()
                 if positions is None:
+                    self._flat_since = None          # ── ANGEL_STRICT_20261229 ── the two flat minutes are unbroken ones
                     return
             else:
                 positions = self.executor.get_open_positions()
@@ -351,7 +353,21 @@ class TradeStateManager:
                 break
 
         if position_found:
+            self._flat_since = None
             return
+
+        # ── ANGEL_STRICT_20261229 ── (TD-414) Angel One: until now this check never ran there. It does not book a trade
+        # closed on one flat read: only in the session, and after two minutes of them.
+        if _BT.is_angel(self.executor):
+            if not _BT.session_open():
+                self._flat_since = None
+                return
+            seen = getattr(self, "_flat_since", None)
+            if not seen or seen[0] != self.active_trade.trade_id:
+                self._flat_since = (self.active_trade.trade_id, time.time())
+                return
+            if time.time() - seen[1] < 120:
+                return
 
         trade_id  = self.active_trade.trade_id
         direction = self.active_trade.trade_direction or "LONG"

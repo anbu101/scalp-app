@@ -54,6 +54,11 @@ FENCE = "BROKER_TRUTH_20261114"
 
 
 # ── strict reads ───────────────────────────────────────────────────────────
+def is_angel(executor) -> bool:
+    """── ANGEL_STRICT_20261229 ── Angel One: only its positions are read in the app's form. Its orders carry no tag."""
+    return bool(getattr(getattr(executor, "_executor", executor), "IS_ANGEL", False))
+
+
 def read_positions(executor) -> Optional[Dict[str, int]]:
     """{tradingsymbol: net qty} from a SUCCESSFUL read; None = unreadable.
     An executor without a strict read is unreadable by definition."""
@@ -97,7 +102,8 @@ def read_gtts(executor) -> Optional[List[dict]]:
 # EXCEPTION as "cannot tell → do nothing this cycle", so the drop-in readers
 # below turn an unreadable answer into exactly that exception.
 #   * a broker with strict readers (Zerodha): None → BrokerUnreadable;
-#   * a broker without them (Angel, Dhan, test stubs): the old call, unchanged;
+#   * a broker without them (Dhan, test stubs): the old call, unchanged. Angel One reads its positions strictly
+#     since ANGEL_STRICT_20261229; its GTT list has no strict reader, and through the account facade it stays unreadable;
 #   * in_session_only=True (the periodic monitors): outside the derivatives
 #     session nothing may be inferred — a GTT cannot fire then.
 class BrokerUnreadable(Exception):
@@ -132,6 +138,10 @@ def positions_strict(executor, *, in_session_only: bool = False) -> list:
 def gtts_strict(executor, *, in_session_only: bool = False) -> list:
     """Drop-in for executor.get_gtts(): the same list, or raises BrokerUnreadable."""
     if not _strict_capable(executor, "get_gtts_or_none"):
+        # ── ANGEL_STRICT_20261229 ── (TD-414) Angel One: its get_gtts() raises when it cannot read, and the session rule
+        # of the monitors holds for it as for every broker whose positions are read strictly.
+        if in_session_only and _strict_capable(executor, "get_open_positions_or_none") and not session_open():
+            raise BrokerUnreadable("outside the derivatives session — nothing inferred")
         return list(executor.get_gtts() or [])
     if in_session_only and not session_open():
         raise BrokerUnreadable("outside the derivatives session — nothing inferred")

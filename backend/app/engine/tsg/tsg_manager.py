@@ -1079,6 +1079,10 @@ class TsgManager:
             pos = _BT.read_positions(self.executor) if self.executor is not None else None
             if pos is None:
                 return None, "the broker cannot be read"
+            # ── ANGEL_STRICT_20261229 ── (TD-414) Angel One's orders carry no tag: "not found" would say the order never
+            # went, while it may still be working there.
+            if _BT.is_angel(self.executor):
+                return None, "Angel One's order book cannot be searched for that order"
             o, readable = _BT.find_tagged(self.executor, w.get("tag"))
             if not readable:
                 return None, "the broker's order book cannot be read"

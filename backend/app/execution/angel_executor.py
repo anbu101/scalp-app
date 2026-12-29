@@ -662,10 +662,18 @@ class AngelOneExecutor(BaseOrderExecutor):
 
     # ---- order status (reads; always allowed) ----
 
-    def get_orders(self) -> List[Dict]:
-        body = self._get(EP_ORDERBOOK, "ORDER_BOOK")
+    # ── ANGEL_STRICT_20261229 ── (TD-414, DEF-399) a refusal ({"status": false, "data": null}) is no answer. WAS: an empty
+    # list, "no orders" and "nothing held". data null with status true is what a flat account looks like.
+    def _read_ok(self, url: str, op: str) -> list:
+        body = self._get(url, op)
         data = body.get("data")
-        return data if isinstance(data, list) else []   # null-guard
+        if body.get("status") is not True or not (data is None or data == "" or isinstance(data, list)):
+            raise RuntimeError(f"[{op}] Angel One could not be read: {body.get('errorcode') or body.get('errorCode') or ''} "
+                               f"{body.get('message') or ''}".strip())
+        return data or []
+
+    def get_orders(self) -> List[Dict]:
+        return self._read_ok(EP_ORDERBOOK, "ORDER_BOOK")
 
     def get_order_fill(self, order_id: str) -> Dict:
         """Contract-identical to ZerodhaOrderExecutor.get_order_fill:
@@ -707,9 +715,40 @@ class AngelOneExecutor(BaseOrderExecutor):
     # ---- positions / funds (reads; dashboard + recovery) ----
 
     def get_open_positions(self) -> List[Dict]:
-        body = self._get(EP_POSITION, "POSITIONS")
-        data = body.get("data")
-        return data if isinstance(data, list) else []   # OBSERVED: null when flat
+        """Angel One's own rows (netqty, its contract names): for the pages. Whatever decides about orders reads the strict
+        one below. Raises when it cannot be read."""
+        return self._read_ok(EP_POSITION, "POSITIONS")
+
+    # ── ANGEL_STRICT_20261229 BEGIN ── (TD-414, DEF-399) the same promise as Zerodha's: None = not read, a list = what is
+    # held. The rows come in the form every check of the app reads: its own contract name, `quantity`, NRML / MIS. Passed
+    # through as Angel One sends them (netqty, NIFTY05JAN27...), a held position is "not there" to all of them.
+    _PRODUCT = {"CARRYFORWARD": "NRML", "INTRADAY": "MIS"}
+    # the order book and the stop list are NOT in the app's form (no tag, Angel One's names): callers ask is_angel()
+    IS_ANGEL = True
+
+    def get_open_positions_or_none(self) -> Optional[List[Dict]]:
+        try:
+            return [p for p in (self._app_row(r) for r in self.get_open_positions()) if p is not None]
+        except Exception as e:
+            write_audit_log(f"[ANGEL_EXEC][WARN] positions not read ERR={e}")
+            return None
+
+    def _app_row(self, r: dict) -> Optional[dict]:
+        """One row in the app's form; None = closed (quantity 0). Raises when it cannot be said what it is."""
+        qty = int(float(r["netqty"] if "netqty" in r else r["netquantity"]))
+        if not qty:
+            return None
+        symbol = str(r.get("tradingsymbol") or "")
+        # an option of an index the app trades MUST get the app's name; anything else cannot be a contract of the app
+        if re.match(r"(NIFTY|BANKNIFTY)\d.*(CE|PE)$", symbol):
+            symbol = self._resolver.kite_name(symbol)
+        if not symbol:
+            raise RuntimeError(f"position in {r.get('tradingsymbol')!r}: its name in the app cannot be told")
+        product = str(r.get("producttype") or "").upper()
+        return {"tradingsymbol": symbol, "quantity": qty, "product": self._PRODUCT.get(product, product),
+                "exchange": r.get("exchange"), "average_price": self._f(r.get("netprice") or r.get("avgnetprice")),
+                "last_price": self._f(r.get("ltp"))}
+    # ── ANGEL_STRICT_20261229 END ──
 
     # ── ANGEL_SLOW_20261229 ── for pages: a refusal ({"status": false, "data": null}) is not "no positions" and not ₹0
     def _get_ok(self, url: str, op: str) -> dict:

@@ -1198,6 +1198,8 @@ class Angel:
     def cancel_order(self, order_id): self.k.cancel_order(order_id)
     def get_last_avg_price(self, order_id): return self.get_order_fill(order_id)["avg_price"]
     def get_open_positions(self): return [{"tradingsymbol": s, "netqty": str(q)} for s, q in self.k.net.items() if q]
+    # ── ANGEL_STRICT_20261229 ── the real one reads them strictly now, in the app's form
+    def get_open_positions_or_none(self): return [{"tradingsymbol": s, "quantity": q} for s, q in self.k.net.items() if q]
 
     def place_market_sell(self, symbol, qty):
         if self.margin and self.k.net.get(symbol, 0) < qty:
@@ -1243,7 +1245,7 @@ def told_angel(r, locked=False):
 def t_angel_normal(tc, sid, name):
     from app.execution.angel_executor import AngelOneExecutor
     more = [n for n in vars(Angel) if not n.startswith("__") and not hasattr(AngelOneExecutor, n)]
-    lacks = [n for n in ("get_open_positions_or_none", "get_gtts_or_none", "gtt_last_state", "modify_order") if hasattr(AngelOneExecutor, n)]
+    lacks = [n for n in ("get_gtts_or_none", "gtt_last_state", "modify_order") if hasattr(AngelOneExecutor, n)]
     check(f"{tc} {name}: the Angel One of this test has only what the real one has", not more and not lacks, (more, lacks))
     for how in ("signal", "the price watcher", "end of day"):
         r = angel(sid)
@@ -1273,9 +1275,11 @@ def t_angel_fired(tc, sid, name):
     r.a.margin = True
     r.close("SIG_SL" if r.v3 else "SL")
     later()
-    check(f"{tc} {name} at Angel One: its stop order has sold and the app's own sale is refused: one try, booked, told",
-          len(r.k.sales()) == 1 and r.k.net[SYM] == 0 and not r.open and r.booked()[2] == ("SIG_SL" if r.v3 else "SL") and told_angel(r),
-          (r.k.net[SYM], len(r.k.sales()), r.booked(), r.critical(), r.bells()))
+    # ── ANGEL_STRICT_20261229 ── the positions are read now: nothing is there, so no sale goes out. WAS: one sale, which only the
+    # margin check of Angel One kept from opening a short.
+    check(f"{tc} {name} at Angel One: its stop order has sold: the app sends no sale of its own, books the trade, told",
+          len(r.k.sales()) == 0 and r.k.net[SYM] == 0 and not r.open and r.booked()[2] == ("HEDGE_SL" if r.v3 else "SL")
+          and any("does not show" in b for b in r.bells()), (r.k.net[SYM], len(r.k.sales()), r.booked(), r.critical(), r.bells()))
 
 
 def t_angel_refused(tc, sid, name):

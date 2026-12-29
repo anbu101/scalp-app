@@ -108,8 +108,13 @@ def _ask(ex, name: str):
 
 
 def _can(ex, name: str) -> bool:
-    """Does the broker behind this executor have the read at all? (Angel One has none that says "I could not read".)"""
+    """Does the broker behind this executor have the read at all? (Angel One has none for its stop orders.)"""
     return callable(getattr(getattr(ex, "_executor", ex), name, None))
+
+
+def _can_check(ex) -> bool:
+    """── ANGEL_STRICT_20261229 ── What is left can be checked only where positions AND stop orders are read strictly."""
+    return _can(ex, "get_open_positions_or_none") and _can(ex, "get_gtts_or_none")
 
 
 def _orders(ex) -> Optional[Dict[str, dict]]:
@@ -584,7 +589,7 @@ def left(sid: str, once: bool = False) -> dict:
         if not _HELD.get(sid) and not ON.today(sid) and not ON.gtts(sid) and sid not in {who for who, _ in BT.order_owners().values()}:
             return {"left": [], "known": True}      # nothing of today, so nothing to ask the broker
         ex, t0, asked = _ex(sid), _clock(), {}
-        while _can(ex, "get_open_positions_or_none"):
+        while _can_check(ex):
             out = _look(sid, ex, asked) or {**out, "known": False}
             if (out["known"] and not out["left"]) or once or _clock() - t0 >= LEFT_WAIT_S:
                 break
@@ -600,7 +605,7 @@ def left(sid: str, once: bool = False) -> dict:
 def can_ask(sid: str) -> bool:
     """Does its broker say what is left at all? Angel One does not: there "not checked" is the last word. False only when that is sure."""
     try:
-        return _can(_ex(sid), "get_open_positions_or_none")
+        return _can_check(_ex(sid))
     except Exception:
         return True
 
