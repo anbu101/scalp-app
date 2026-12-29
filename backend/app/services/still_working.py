@@ -218,6 +218,12 @@ def _stops_stand(sid: str) -> bool:
             from app.engine.brk.brk_runtime import get_brk_manager
             pos = get_brk_manager().pos
             return pos.mode == "LIVE" and bool(pos.gtt_id)
+        if sid in ("SNX_V1", "BB_V3"):                     # ── SNX_BROKER_STOP_20261229 ──
+            if sid == "SNX_V1":
+                from app.engine.snx_v1.sphinx_runtime import get_snx_manager as get
+            else:
+                from app.engine.bb_v3.beacon_runtime import get_bb3_manager as get
+            return get().stop_at_zerodha()
     except Exception:
         pass
     return False

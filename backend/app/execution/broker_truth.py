@@ -1294,6 +1294,17 @@ class GttKillList:
         with self._lock:
             return list(self._items)
 
+    def symbols(self) -> set:
+        """── SNX_BROKER_STOP_20261229 ── The contracts that still have one."""
+        with self._lock:
+            return {str(v.get("symbol")) for v in self._items.values()}
+
+    def drop(self, gtt_id) -> None:
+        """── SNX_BROKER_STOP_20261229 ── It needs no more taking off (it fired on an earlier day)."""
+        with self._lock:
+            if self._items.pop(str(gtt_id), None) is not None:
+                self._save()
+
     SPENT_MAX_TRIES = 20
 
     def add(self, gtt_id, symbol: str, why: str = "", *, spent: bool = False) -> None:

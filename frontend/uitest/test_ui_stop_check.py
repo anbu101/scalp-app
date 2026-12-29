@@ -137,7 +137,7 @@ with sync_playwright() as p:
     check("TC-SAUD-0204", badge(pg) == "Zerodha: 1 difference" and "1 item differs from Zerodha" in pg.locator(CARD).inner_text(),
           "a difference in the position alone", badge(pg))
     pg.context.close()
-    for name, body, line in (("ok", recon(), "Stops at Zerodha: 3 of 3 sold contracts covered · checked 13:02:35"),
+    for name, body, line in (("ok", recon(), "Stops at Zerodha: 3 of 3 contracts covered · checked 13:02:35"),
                              ("none", recon(last={"ts": NOW - 145, "ok": True, "contracts": 0, "covered": 0}), "Stops at Zerodha: none needed now · checked 13:02:35"),
                              ("failed", recon(last={"ts": NOW - 145, "ok": False, "error": "Zerodha could not be read"}),
                               "Stops could not be checked at 13:02:35: Zerodha could not be read"),

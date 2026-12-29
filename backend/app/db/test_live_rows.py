@@ -138,6 +138,19 @@ SQ.square_off_open_paper_trades()
 check("TC-LTAB-0027", "the 15:25 sweep reaches Breaker's LIVE row as before, and leaves Sphinx's", one("SELECT state FROM trades WHERE trade_id='b1'")[0] == "CLOSED"
       and one("SELECT exit_time FROM trades WHERE trade_id='s2'")[0] is None)
 
+# ── SNX_BROKER_STOP_20261229 ── the number of its stop order at Zerodha
+from app.execution import kill_check as KC                                     # noqa: E402
+buy("g1", lots=1)
+LR.set_stop(get_conn(), "g1", "777")
+own = [str(r.get("sl_order_id")) for r in TR.get_open_trades_for_strategy("SNX_V1") if r["trade_id"] == "g1"]
+can_grow = raises("UPDATE trades SET qty = 40, lots = 2 WHERE trade_id='g1'")
+LR.set_stop(get_conn(), "ic1", "777")
+check("TC-LTAB-0035", "the stop order's number of a LIVE trade is kept in trades, where KILL reads it; the rest of its buy may still join the trade, and a condor leg is not touched",
+      LR.get_stop(get_conn(), "g1") == "777" and own == ["777"] and can_grow == "" and one("SELECT sl_order_id FROM trades WHERE trade_id='ic1'")[0] is None, (own, can_grow))
+PR.close_paper_trade(paper_trade_id="g1", exit_price=90.0, exit_reason="SL")
+check("TC-LTAB-0036", "closed by it: price and reason stand in trades, and it is no open trade's stop any more", one("SELECT exit_price, exit_reason FROM trades WHERE trade_id='g1'")[:] == (90.0, "SL")
+      and LR.get_stop(get_conn(), "g1") is None)
+
 # the paper twin of Paper + Live
 from app.risk import execution_modes as EM                                     # noqa: E402
 was, EM.shadow_active = EM.shadow_active, (lambda sid: True)

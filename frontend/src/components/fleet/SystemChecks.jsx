@@ -183,12 +183,13 @@ function ValueRow({ iss, isAdminUi, meta }) {
 function StopRow({ iss, isAdminUi, meta }) {
   const names = Object.keys(iss.who || {}).map((sid) => tradeName(sid, isAdminUi)).join(", ");
   const by = names ? ` (${names})` : "";
+  const deal = iss.long ? "Bought" : "Sold";      // ── SNX_BROKER_STOP_20261229 ── Sphinx and Beacon buy
   let text;
-  if (iss.kind === "PART_STOP") text = <>Sold <b>{iss.need}</b>{by}, but the stops at Zerodha cover only <b>{iss.covered}</b>. Cover the rest in Kite or close it.</>;
+  if (iss.kind === "PART_STOP") text = <>{deal} <b>{iss.need}</b>{by}, but the stops at Zerodha cover only <b>{iss.covered}</b>. Cover the rest in Kite or close it.</>;
   else if (iss.kind === "NO_STOP") {
     text = iss.fired
-      ? <>Sold <b>{iss.need}</b>{by}. Its stop fired at {hhmmss(iss.fired)}, but the position is still open. Close it in Kite.</>
-      : <>Sold <b>{iss.need}</b>{by}, no active stop at Zerodha. Place one in Kite or close the position.</>;
+      ? <>{deal} <b>{iss.need}</b>{by}. Its stop fired at {hhmmss(iss.fired)}, but the position is still open. Close it in Kite.</>
+      : <>{deal} <b>{iss.need}</b>{by}, no active stop at Zerodha. Place one in Kite or close the position.</>;
   } else {
     text = <>{iss.app_open ? `The app still counts it as open${by}, Zerodha shows no position` : "Nobody holds this contract"}. If its stop
       order (GTT) fires, it opens a new position. Delete it in Kite if it is not needed.</>;
@@ -210,7 +211,7 @@ function stopLine(check) {
   if (!last || istDay(last.ts) !== istDay(Date.now() / 1000)) return null;
   if (!last.ok) return `Stops could not be checked at ${hhmmss(last.ts)}: ${last.error || "error"}`;
   return last.contracts
-    ? `Stops at Zerodha: ${last.covered} of ${last.contracts} sold contract${last.contracts > 1 ? "s" : ""} covered · checked ${hhmmss(last.ts)}`
+    ? `Stops at Zerodha: ${last.covered} of ${last.contracts} contract${last.contracts > 1 ? "s" : ""} covered · checked ${hhmmss(last.ts)}`
     : `Stops at Zerodha: none needed now · checked ${hhmmss(last.ts)}`;
 }
 

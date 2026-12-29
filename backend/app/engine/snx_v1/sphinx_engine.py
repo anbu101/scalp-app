@@ -483,6 +483,8 @@ class SphinxEngine:
         p = self.gm.pos
         if p is None or not p.carried or p.symbol in {v["sym"] for v in self.chains["S"].listed.values()}:
             return
+        if self.gm.stop_at_zerodha():                      # ── SNX_BROKER_STOP_20261229 ── its stop order may have sold it before it expired: Zerodha tells, from 09:15 on
+            return
         self.gm.mark_stale({"paper_trade_id": p.row_id, "symbol": p.symbol, "trade_class": p.leg, "entry_price": p.entry_px,
                             "trade_mode": p.mode}, "its contract has expired while the app was closed")
         self.gm.pos = None

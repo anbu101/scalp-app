@@ -310,12 +310,12 @@ for _kind, _codes in {
     "untracked": "TMA_UNWIND_FAIL", "untracked_more": "TSG_ORPHAN_POSITION TSG_UNKNOWN_ROWS IC_ORPHAN_LIVE",
     "unsure": "TMA_ENTRY_UNRESOLVED TMA2_ENTRY_UNRESOLVED TMA2_KICKER_UNRESOLVED TMA2_KICKER_ERR TSG_ENTRY_ORDER_UNRESOLVED "
               "TSG_ENTRY_UNKNOWN IC_EXIT_FILL_REFUSED SNX_ORDER_OPEN SNX_NOTE_BAD",
-    "mismatch": "TMA_RECON_MISMATCH SNX_NOT_THERE", "sold_twice": "SNX_SOLD_TWICE", "open_order": "SNX_SECOND_SALE", "sale_out": "SNX_SALE_OUT", "on_now": "STRATEGY_ON", "on_next": "STRATEGY_ON_NEXT",      # ── SNX_LIVE_SAFE_20261228 ──
+    "mismatch": "TMA_RECON_MISMATCH SNX_NOT_THERE", "sold_twice": "SNX_SOLD_TWICE", "open_order": "SNX_SECOND_SALE SNX_STOP_OPEN", "sale_out": "SNX_SALE_OUT", "on_now": "STRATEGY_ON", "on_next": "STRATEGY_ON_NEXT",      # ── SNX_LIVE_SAFE_20261228 ──
     "short_now": "SNX_SHORT",
     "partial": "PARTIAL_FILL V3_PARTIAL_FILL V5_PARTIAL_FILL",
     "more_groups": "TMA_MULTI_GROUP RESUME_DOUBLE", "row_unsaved": "LIVE_ROW_FAIL TMA2_KICKER_DB", "paper_unsaved": "PAPER_ROW_FAIL",
     "old_row": "STALE_ROW STALE_FAIL TSG_STALE_SWEEP", "eod_dead": "EOD_JOB",
-    "no_stop": "GTT_FAIL IC_GTT_FAIL TMA_GTT_FAIL V3_GTT_FAIL V5_GTT_FAIL", "stop_back": "IC_GTT_RETRY_OK",
+    "no_stop": "GTT_FAIL IC_GTT_FAIL TMA_GTT_FAIL V3_GTT_FAIL V5_GTT_FAIL", "stop_back": "IC_GTT_RETRY_OK SNX_STOP_BACK", "old_stop_gone": "SNX_STOP_GONE", "extra_pos": "SNX_STOP_LATE",      # ── SNX_BROKER_STOP_20261229 ──
     "old_stop": "GTT_CANCEL_FAIL", "wait_stop": "TMA_GTT_STUCK", "login_stops": "IC_PREMARKET_GTT",
     "closed_there": "TMA_BUYBACK_SKIPPED IC_FLATTEN_SKIPPED BROKER_FLAT",
     "fired_there": "TMA_GTT_ALREADY_FIRED IC_GTT_ALREADY_FIRED",

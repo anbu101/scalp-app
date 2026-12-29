@@ -181,6 +181,7 @@ def adopt(sid: str, opens: bool, o: dict, router, old: bool = True) -> None:
 
 def adopt_gtt(sid: str, gid, symbol: str, router) -> None:
     """The stop order of a trade that was open before the app was restarted (the strategy keeps its number)."""
+    router = router._router(router.broker) if hasattr(type(router), "_router") else router     # ── SNX_BROKER_STOP_20261229 ── (a strategy hands in its facade)
     with _LOCK:
         if not any(g["id"] == str(gid) for g in _GTTS.get(sid, [])):
             _GTTS.setdefault(sid, []).append({"id": str(gid), "symbol": symbol, "router": router, "t": _clock(), "gone": False})

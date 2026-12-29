@@ -1998,7 +1998,7 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         gtt_params = dict(
             trigger_type=kite.GTT_TYPE_SINGLE,
             tradingsymbol=symbol,
-            exchange=kite.EXCHANGE_NFO,
+            exchange=_fo_exchange(symbol),   # ── SNX_BROKER_STOP_20261229 ── (DEF-404: a Sensex option is on BFO; "NFO" for every NSE symbol)
             trigger_values=[sl_trigger],
             last_price=safe_last,
             orders=[
@@ -2187,6 +2187,10 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
         "missing", "cancelled", …) — no broker call. Lets an exit learn that
         its GTT had already fired without a second read of the GTT list."""
         return self._gtt_last_state.get(str(gtt_id))
+
+    def keep_gtt(self, gtt_id) -> None:
+        """── SNX_BROKER_STOP_20261229 ── The strategy has found this GTT, whose answer was lost, in Zerodha's list and goes on with it: _watch_late() leaves it alone."""
+        self.__dict__.setdefault("_gtts_given", set()).add(str(gtt_id))
 
     def cancel_gtt_verified(self, gtt_id: str, retries: int = 4) -> bool:
             """

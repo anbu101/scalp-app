@@ -153,3 +153,14 @@ def insert(conn, k: dict) -> bool:
     except Exception as e:
         write_audit_log(f"[DB][LIVE_ROWS][ERROR] {k.get('strategy_name')} {k.get('symbol')}: not stored in trades ({e!r}), stored the old way")
         return False
+
+
+# ── SNX_BROKER_STOP_20261229 ── (TD-418) the number of its stop order (GTT) at Zerodha: KILL (kill_check._own_gtts) and Analytics read it from here
+def set_stop(conn, row_id: str, gtt_id) -> None:
+    conn.execute("UPDATE trades SET sl_order_id = ? WHERE trade_id = ? AND lots IS NOT NULL AND exit_time IS NULL", (gtt_id, row_id))
+    conn.commit()
+
+
+def get_stop(conn, row_id: str):
+    r = conn.execute("SELECT sl_order_id FROM trades WHERE trade_id = ? AND lots IS NOT NULL AND exit_time IS NULL", (row_id,)).fetchone()
+    return str(r[0]) if r and r[0] else None

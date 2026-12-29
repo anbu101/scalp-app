@@ -125,6 +125,12 @@ class ExecutionRouter(BaseOrderExecutor):
         fn = getattr(self._executor, "gtt_last_state", None)
         return fn(gtt_id) if callable(fn) else None
 
+    # ── SNX_BROKER_STOP_20261229 ── a GTT whose answer was lost was found, and the strategy goes on with it
+    def keep_gtt(self, gtt_id) -> None:
+        fn = getattr(self._executor, "keep_gtt", None)
+        if callable(fn):
+            fn(gtt_id)
+
     # ── ROUTER_GTT_FORWARDS_20261026 BEGIN ── (2026-10-26 TMA_V2 incident:
     # "'ExecutionRouter' object has no attribute 'place_gtt_sl_only_short'"
     # — the live short ran with NO broker-side SL.) Same bug class as

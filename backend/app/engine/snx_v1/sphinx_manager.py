@@ -14,7 +14,8 @@
 #     trade. Not settled in half a minute: followed until it is, and nothing else is bought before;
 #   * a trade is closed in the book as soon as everything it has bought so far is sold. What its buy order still brings is a trade
 #     of its own, sold at once; for the day's count of losing trades the parts of one buy are one trade;
-#   * no stop order at the broker: stop, target and the timed sales are the engine's, while the app runs.
+#   * ── SNX_BROKER_STOP_20261229 ── the stop is an order at Zerodha too (sphinx_stop.py), which works while the app is closed; target and timed sales are the
+#     engine's, while the app runs.
 # Against the backtest: the paper fill is the price of the moment (the backtest pays the next minute's close and a small
 # slippage); the stop sells at the first price seen at or under it, looked at every 2 seconds (the backtest: at the stop);
 # while the app is closed nothing watches the position.
@@ -95,6 +96,8 @@ class SphinxPosition:
         self.priced = False                                # mark is a price really seen, not the buying price
         self.resumed = False                               # taken up after a restart: an earlier sale may still be at Zerodha
         self.leaving: Optional[str] = None                 # it has to go: tried until it is gone, whatever the price does
+        self.by_stop = False                               # ── SNX_BROKER_STOP_20261229 ── its stop order at Zerodha has fired and sold it
+        self.stop_tried, self.stop_lost, self.let_stop = False, 0, None      # one was sent; how often it was gone; the one that was given up, it may have sold
         self.stored = True                                 # the row in the trade book has all its units
         self.__dict__.update(k)
 
@@ -106,7 +109,7 @@ class SphinxManager(SphinxOrders):
     _LOUD_WHEN_OFF = frozenset({"STALE_ROW", "STALE_FAIL", "CLOSE_ROW_FAIL", "PERSIST_DOWN", "ROW_FAIL", "LIVE_ROW_FAIL",
                                 "DOUBLE_ENTRY", "EOD_BACKSTOP", "SNX_EXIT_STUCK", "SNX_SALE_OUT", "SNX_SHORT", "SNX_UNSOLD", "BROKER_UNREADABLE", "BROKER_FLAT",
                                 "FILL_TIMEOUT", "SNX_ORDER_SETTLED", "SNX_ORDER_OPEN", "SNX_SOLD_TWICE", "SNX_SECOND_SALE", "SNX_NOTE_BAD",
-                                "SNX_NOT_THERE", "RESUME_FAIL"})        # ── LIVE_DAY1_20261229 ── (RESUME_FAIL: a real trade may be open that the app cannot read)
+                                "SNX_NOT_THERE", "RESUME_FAIL", "GTT_FAIL", "GTT_CANCEL_FAIL", "SNX_STOP_LATE", "SNX_STOP_GONE"})        # ── LIVE_DAY1_20261229 ── (RESUME_FAIL: a real trade may be open that the app cannot read)
     # ── BB3_LIVE_20261229 ── (TD-409) what is Sphinx's own; Beacon's manager says its own
     GROUP, LEG_WORDS, EXIT_WORDS, INDEX_LOT = GROUP, LEG_WORDS, EXIT_WORDS, INDEX_LOT
     ALONE = False                                          # ── LIVE_DAY1_20261229 ── a contract that another strategy holds is not bought (Beacon)
@@ -287,7 +290,8 @@ class SphinxManager(SphinxOrders):
                 return None
             # ── SNX_LIVE_SAFE_20261228 ── one trade at a time, also while nobody knows what the last order bought; and KILL is a stop
             wait = (f"the order for {self.late['symbol']} is not settled at Zerodha yet" if self.late is not None else
-                    "KILL is not finished" if self.killed is not None and mode == "LIVE" else None)      # (the contract the alert is about stands first)
+                    "KILL is not finished" if self.killed is not None and mode == "LIVE" else
+                    "the stop order (GTT) of an earlier trade in this option is still at Zerodha and would sell this one too" if mode == "LIVE" and self._old_stop_in_the_way(symbol) else None)      # ── SNX_BROKER_STOP_20261229 ── (the contract the alert is about stands first)
             if wait:
                 self._alert("NO_NEW_TRADES", f"{self.NAME}: {wait}, so BUY {symbol} was not sent.", "error")
                 return None
@@ -300,11 +304,14 @@ class SphinxManager(SphinxOrders):
                 if got is None:
                     if self.late is not None:              # an order nobody could settle: what it bought so far is the trade
                         self.follow(now=True)
+                        self._tend_stop(True)              # ── SNX_BROKER_STOP_20261229 ──
                     return self.pos.entry_px if self.pos is not None else None
             if not self._book(b, mode, *got, note=note):
                 return None
             if mode == "LIVE" and self.pos.row_id:
                 self._write_note(None)                     # bought, and the trade is in the book
+            if mode == "LIVE":
+                self._tend_stop(True)                      # ── SNX_BROKER_STOP_20261229 ── its stop order goes to Zerodha
             if got[1] < qty:
                 self._alert("SNX_PART_FILL", f"{symbol}: only {got[1]} units were bought, the rest of the order was cancelled. The app "
                             "goes on with these.", "warning")
@@ -465,12 +472,15 @@ class SphinxManager(SphinxOrders):
                 self.pos.leaving = "KILL"
         write_audit_log(f"[{self.TAG}][RESUME] open {self.pos.leg} {self.pos.symbol} @ {self.pos.entry_px} ({self.pos.mode})"
                         f"{' (from an earlier session)' if carried else ''} stop={sl} target={tp}")
-        return self.pos
+        p = self.pos
+        self._stop_back(p)                                 # ── SNX_BROKER_STOP_20261229 ── (its stop may have sold it meanwhile)
+        return p
 
     def mark_stale(self, r: dict, why: str) -> None:
         """A row that cannot be watched (an intraday trade the app was closed through, or a second open one): closed at its
         buying price as STALE, never adopted."""
         rid = r.get("paper_trade_id")
+        self._stop_of_row(r)                               # ── SNX_BROKER_STOP_20261229 ── no stop order outlives its row
         if close_paper_trade is not None and rid:
             try:
                 close_paper_trade(paper_trade_id=rid, exit_price=float(r["entry_price"]), exit_reason="STALE")

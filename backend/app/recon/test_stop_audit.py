@@ -124,6 +124,13 @@ def ic(sym, qty, *, sid="IC_V2", leg="L1", at=None, sl=140.0, short=True, exit_a
     DB.commit()
 
 
+def snx(sym, qty, *, sid="SNX_V1", at=None, sl=75.0):
+    """── SNX_BROKER_STOP_20261229 ── A bought option of Sphinx or Beacon in `trades`, as live_rows writes it."""
+    ic(sym, qty, sid=sid, leg="morning", at=at, sl=sl, short=False)
+    DB.execute("UPDATE trades SET lots=1, lot_size=?, state='BUY_PLACED' WHERE trade_id=(SELECT trade_id FROM trades ORDER BY rowid DESC LIMIT 1)", (qty,))
+    DB.commit()
+
+
 def tma(sym, qty, *, tbl="tma2_trades", mode="LIVE", at=None, sl=190.0, side="SELL"):
     DB.execute(f"INSERT INTO {tbl} (group_id, mode, direction, tradingsymbol, qty, entry_ts, entry_price, sl, status) "
                "VALUES ('G', ?, ?, ?, ?, ?, 170.0, ?, 'OPEN')", (mode, side, sym, qty, at or ts_of(D, 9, 45), sl))
@@ -618,6 +625,40 @@ KNOWN = {"engine/ic/ic_group_manager.py": {"IC_V1", "IC_V2", "IC_V4"}, "engine/t
 check("TC-SAUD-0034 every engine that puts a stop for a sold option at the broker is known here "
       "(a new one: add its strategy to stop_audit.AT_BROKER and to this list)", hit == set(KNOWN), hit ^ set(KNOWN))
 check("TC-SAUD-0034 and the check watches exactly those strategies", set(SA.AT_BROKER) == set().union(*KNOWN.values()), SA.AT_BROKER)
+
+print("── the stop of a BOUGHT option (Sphinx, Beacon) ──")                    # ── SNX_BROKER_STOP_20261229 ──
+S, BN = "SENSEX26N1785000CE", "BANKNIFTY26NOV56000PE"
+
+
+def low(sym, qty, exch="BFO", trig=75.0, last=100.0, **kw):
+    g = gtt(sym, qty, side="SELL", exch=exch, **kw)
+    g["condition"].update(trigger_values=[trig], last_price=last)
+    return g
+
+
+LIVE2 = dict(SNX_V1="LIVE", BB_V3="LIVE")
+fresh(**LIVE2); snx(S, 20); snx(BN, 30, sid="BB_V3"); B.pos = [pos(S, 20, "BFO"), pos(BN, 30)]; B.gtts = [low(S, 20), low(BN, 30, "NFO")]
+r = at(10, 0), at(10, 4)
+check("TC-SAUD-0042 a bought option of Sphinx and one of Beacon, each with its selling stop: covered, nobody told", all(x["ok"] and not x["found"] for x in r) and (r[1]["contracts"], r[1]["covered"]) == (2, 2)
+      and not BELL, (r, BELL))
+B.gtts = [low(S, 20)]; at(10, 8); at(10, 12)
+check("TC-SAUD-0043 Beacon's stop is gone: told once, as a BOUGHT option, with its contract and quantity", len(crit()) == 1 and BN in crit()[0] and "30 bought" in crit()[0] and "no active stop" in crit()[0], BELL)
+B.gtts.append(low(BN, 30, "NFO")); at(10, 16); at(10, 20)
+check("TC-SAUD-0043 and when it is back: fixed", len(info()) == 1 and BN in info()[0], BELL)
+fresh(**LIVE2); snx(S, 40); B.pos = [pos(S, 40, "BFO")]; B.gtts = [low(S, 20)]; at(10, 0); at(10, 4)
+check("TC-SAUD-0044 the stop covers only half of the units: told", len(crit()) == 1 and "40 bought" in crit()[0] and "20" in crit()[0], BELL)
+fresh(**LIVE2); snx(S, 20); B.pos = [pos(S, 20, "BFO")]; B.gtts = [low(S, 20, trig=200.0)]; at(10, 0); at(10, 4)
+check("TC-SAUD-0044 a selling order at a target far above is no stop: told", len(crit()) == 1, BELL)
+fresh(**LIVE2); snx(S, 20, sl=0.0); B.pos = [pos(S, 20, "BFO")]; r = at(10, 0), at(10, 4)
+check("TC-SAUD-0045 a trade without a stop by design (evening, weekend) is never asked for one", not r[1]["found"] and not BELL, (r, BELL))
+fresh(**LIVE2); snx(S, 20, at=ts_of(date(2026, 11, 12), 14, 0)); B.pos = [pos(S, 20, "BFO")]; r = at(9, 24), at(9, 28)
+check("TC-SAUD-0045 nor is a trade of yesterday that is sold in the first minutes", not BELL, (r, BELL))
+fresh(**LIVE2); snx(S, 20); B.pos = [pos(S, 20, "BFO")]; B.gtts = [low(S, 20, status="triggered", updated=f"{D} 10:03:30")]; at(10, 4)
+check("TC-SAUD-0046 its stop has fired a moment ago, and the sale is being booked: left alone", not BELL and not SA.view()["issues"], SA.view())
+fresh(**LIVE2); snx(S, 20, sid="SNX_V1"); DB.execute("UPDATE trades SET exit_time=?, exit_price=99", (ts_of(D, 10, 0),)); DB.commit(); B.gtts = [low(S, 20)]
+at(10, 10); at(10, 14)
+check("TC-SAUD-0047 the trade is closed and its stop still active: it would open a new position, told", len(crit()) == 1 and S in crit()[0], BELL)
+check("TC-SAUD-0048 who buys and keeps a stop at the broker is known here", SA.BOUGHT_AT_BROKER == ("SNX_V1", "BB_V3"))
 
 print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")
 if FAILS:

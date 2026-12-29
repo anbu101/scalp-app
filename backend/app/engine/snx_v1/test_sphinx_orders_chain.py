@@ -36,9 +36,11 @@ IG.start_poll = lambda *a, **k: None                                            
 class Zerodha:
     """The account: a list of orders, their fills, and positions that may be `lag` seconds behind them."""
     VARIETY_REGULAR, ORDER_TYPE_LIMIT, PRODUCT_NRML, TRANSACTION_TYPE_BUY, TRANSACTION_TYPE_SELL = "regular", "LIMIT", "NRML", "BUY", "SELL"
+    GTT_TYPE_SINGLE = "single"                                                    # ── SNX_BROKER_STOP_20261229 ── the stop orders (GTT) of the account
     api_key, access_token = "k", "t"
 
     def __init__(self):
+        self.gtts, self.fires, self.gtt_blind, self.gtt_can_go, self.gtt_late, self.order_late, self.gtt_fill, self.deletes = [], False, False, True, 0, 0, "all", 0
         self.book, self.coming, self.fills, self.can_cancel, self.n, self.lag, self.blind, self.hidden, self.cancels, self.ahead = [], [], [], True, 0, 0, False, False, 0, 0
 
     def new(self, kw, after=0.0):
@@ -88,6 +90,56 @@ class Zerodha:
     def ltp(self, k):
         return {k: {"last_price": 100.0}}
 
+    # ── GTT ── (fires: the price moves of a test fire them. gtt_late: the list shows it "active" for so long after it fired, and its order's number not at all.
+    # order_late: its order is listed so much later. gtt_fill: what its order does: all, none, a number of units, "refused". gtt_can_go: a delete works)
+    def new_gtt(self, kw):
+        self.n += 1
+        g = dict(id=7000 + self.n, status="active", created_at=naive_ist(CLOCK.t), updated_at=naive_ist(CLOCK.t), fired=None,
+                 condition=dict(exchange=kw["exchange"], tradingsymbol=kw["tradingsymbol"], trigger_values=list(kw["trigger_values"]), last_price=kw["last_price"]),
+                 orders=[dict(o, exchange=kw["exchange"], tradingsymbol=kw["tradingsymbol"], result=None) for o in kw["orders"]])
+        self.gtts.append(g)
+        return g
+
+    def active(self):
+        return [g for g in self.gtts if g["status"] == "active"]
+
+    def get_gtts(self):
+        happens(CLOCK.t)
+        if self.gtt_blind:
+            raise RuntimeError("gtt: 502")
+        out = []
+        for g in self.gtts:
+            g = json.loads(json.dumps(g, default=str))
+            if g["fired"] and CLOCK.t < g["fired"] + self.gtt_late:
+                g["status"], g["orders"][0]["result"] = "active", None
+            out.append(g)
+        return out
+
+    def delete_gtt(self, gid):
+        happens(CLOCK.t)
+        self.deletes += 1
+        for g in self.gtts:
+            if g["id"] == gid and g["status"] == "active" and self.gtt_can_go:
+                g["status"] = "deleted"
+
+    def market(self, sym, px):
+        """The option trades at px."""
+        for g in self.active() if self.fires else []:
+            if g["condition"]["tradingsymbol"] == sym and px <= g["condition"]["trigger_values"][0]:
+                self.fire(g, px)
+
+    def fire(self, g, px):
+        g.update(status="triggered", fired=CLOCK.t, updated_at=naive_ist(CLOCK.t))
+        leg = g["orders"][0]
+        if self.gtt_fill == "refused":
+            leg["result"] = {"timestamp": str(naive_ist(CLOCK.t)), "order_result": {"status": "failed", "order_id": "", "rejection_reason": "Insufficient holdings"}}
+            return
+        o = self.new({k: leg[k] for k in ("tradingsymbol", "transaction_type", "quantity", "price")}, self.order_late)
+        n = {"all": leg["quantity"], "none": 0}.get(self.gtt_fill, self.gtt_fill)
+        if n and px >= leg["price"]:
+            self.fill(o, n, px)
+        leg["result"] = {"timestamp": str(naive_ist(CLOCK.t)), "order_result": {"status": "success", "order_id": o["order_id"], "rejection_reason": ""}}
+
 
 class Answer:
     def __init__(self, code, body):
@@ -102,11 +154,37 @@ def relay(url, json=None, headers=None, timeout=None):
     if url.endswith("/relay/cancel_order"):
         K.cancel(json["order_id"])
         return Answer(200, {"ok": True})
+    if url.endswith("/relay/place_gtt"):                                         # ── SNX_BROKER_STOP_20261229 ──
+        kw = {k: v for k, v in json.items() if k not in ("api_key", "access_token")}
+        CUR.setdefault("gtt", []).append(kw)
+        how = HOW.get("GTT") or gtt_taken
+        return (how.pop(0) if isinstance(how, list) and len(how) > 1 else how[0] if isinstance(how, list) else how)(K, kw)
     assert url.endswith("/relay/place_order"), url
     kw = {k: v for k, v in json.items() if k not in ("api_key", "access_token")}
     CUR["sent"].append((host, kw["transaction_type"], kw["quantity"]))
     how = HOW.get(host) or HOW.get(kw["transaction_type"]) or at_once
     return (how.pop(0) if isinstance(how, list) and len(how) > 1 else how[0] if isinstance(how, list) else how)(K, kw)
+
+
+def relay_delete(url, params=None, headers=None, timeout=None):                   # ── SNX_BROKER_STOP_20261229 ──
+    if HOW.get("GTT_OFF"):
+        return HOW["GTT_OFF"](CUR["z"], int(url.rsplit("/", 1)[1]))
+    CUR["z"].delete_gtt(int(url.rsplit("/", 1)[1]))
+    return Answer(200, {"ok": True})
+
+
+def gtt_taken(K, kw):
+    return Answer(200, {"trigger_id": K.new_gtt(kw)["id"]})
+
+
+def gtt_lost(arrives=None):
+    """No answer to a GTT; it is there `arrives` seconds later (None: never)."""
+    def go(K, kw):
+        CLOCK.t += 10
+        if arrives is not None:
+            EVENTS.append((CLOCK.t + arrives, lambda: K.new_gtt(kw)))
+        raise ZE.requests.exceptions.ReadTimeout("read timed out")
+    return go
 
 
 # ── what a relay or Zerodha can answer ──
@@ -161,7 +239,7 @@ def chain(relays=("relay-1", "relay-2"), keep=None, t0="11:58", t1="12:00"):
     if keep is None:
         wipe()
         BT.reset_app_orders()
-        CUR.update(z=Zerodha(), sent=[])
+        CUR.update(z=Zerodha(), sent=[], gtt=[])
         HOW.clear()
         EVENTS.clear()
     ON._reset_for_tests()
@@ -195,6 +273,7 @@ def goes_on(e, s, px=None):
     if px is not None:
         e.feed.kite_fn().old[SYM] = (px, 5, px)
         LTPStore.update(SYM, px)
+        CUR["z"].market(SYM, px)
     end = CLOCK.t + s
     while CLOCK.t < end:
         t = CLOCK.t
@@ -257,7 +336,7 @@ def state():
 
 
 def main():
-    ZE.requests = types.SimpleNamespace(post=relay, exceptions=ZE.requests.exceptions)
+    ZE.requests = types.SimpleNamespace(post=relay, delete=relay_delete, exceptions=ZE.requests.exceptions)
     ZE.time = types.SimpleNamespace(sleep=lambda s: setattr(CLOCK, "t", CLOCK.t + s), time=ZE.time.time, monotonic=ZE.time.monotonic)
     ZE.write_audit_log = SAY
 

@@ -17,6 +17,7 @@
 #   * for three minutes after a real sale the account is looked at: when it is short of the option, that is said;
 #   * a sale sells what is there: Zerodha's list of positions may be half a minute behind its list of orders, so a smaller holding
 #     is not believed right after the units were booked, and "nothing there" needs a proof (broker_truth.flat_proven);
+#   * ── SNX_BROKER_STOP_20261229 ── (TD-418) the stop of a real trade is an order at Zerodha as well (a GTT, sphinx_stop.py): it is gone, or its order is taken over, before a sale is sent;
 #   * a trade that has to go stays so over a restart, with the part that is sold already; an unfinished KILL too: no new real
 #     buy, and the mode goes to PAPER once nothing is left.
 # Mixed into SphinxManager, which has the position, the rows and the alerts. ── BB3_LIVE_20261229 ── (TD-409) Beacon's real orders are this code too
@@ -31,6 +32,7 @@ from typing import Dict, List, Optional, Tuple
 from app.engine.snx_v1 import sphinx_core as core
 from app.engine.snx_v1.sphinx_feed import day_start, minute_of_day, naive_ist
 from app.engine.snx_v1.sphinx_live import carried_out
+from app.engine.snx_v1.sphinx_stop import SphinxStop
 
 try:
     from app.event_bus.audit_logger import write_audit_log
@@ -56,7 +58,7 @@ OVER = ("COMPLETE", "REJECTED", "CANCELLED", "LAPSED")
 MEMORY = ("booked", "paid", "ask", "n", "none", "blind", "seen")      # of a buy, this run only: after a restart the trade book says what is booked
 
 
-class SphinxOrders:
+class SphinxOrders(SphinxStop):
     """Needs of the manager: executor, clock, sleep, pos, _alert, alert_once, _rows, _book, _levels, _store_units, mode. The manager books every fill
     and announces it there (notify_trade_entry; notify_sl_exit, notify_tp_exit, notify_manual_exit)."""
 
@@ -82,6 +84,7 @@ class SphinxOrders:
         self._sold_at = self._lost_at = -1e9               # when units were sold last; when the given-up sales were looked for last
         self.came: set = set()                             # options in which a sale that was given up came after all: a minus there is the app's own doing (in this run)
         self.after: List[dict] = []                        # the options that were sold last, looked at for a minus (_watch_minus)
+        self._stop_init()                                  # ── SNX_BROKER_STOP_20261229 ──
         self._buys_known = False                           # this run has looked for buys of today from before a restart
 
     # ── the notes on disk ──
@@ -139,6 +142,7 @@ class SphinxOrders:
             if self.late is not None:
                 write_audit_log(f"[{self.TAG}][BUY_NOTE] the real buy of {self.late['qty']} {self.late['symbol']} was not settled when the app was closed: "
                                 "it is looked up")
+        self._stop_of_before()                             # ── SNX_BROKER_STOP_20261229 ──
         if self.late is not None:
             self.late.update(ask=0.0, n=0, none=None, blind=None)
         n = self._read_note("sale") or {}
@@ -442,6 +446,8 @@ class SphinxOrders:
             self._look_for_lost()
             self._look_for_minus()
             did = None if self.late is None or (not now and self.clock() < self.late.get("ask", 0.0)) else self._ask_for_it(self.late)
+            if not now:
+                self._tend_stop(did is not None)           # ── SNX_BROKER_STOP_20261229 ── (now: in the middle of a buy or a sale)
             flat = self._kill_is_over()
         if flat:
             self._to_paper()
@@ -609,13 +615,17 @@ class SphinxOrders:
             return None
         if pos.resumed and not self._sold_before(pos):
             return self._unreadable(pos, "the list of today's orders")
+        if not self._stop_off(pos, reason):                # ── SNX_BROKER_STOP_20261229 ── its stop order at Zerodha: gone, or the order it sent is pos.sale now
+            return None
+        if pos.by_stop and reason not in ("KILL", "MANUAL"):
+            reason = "SL"
         if pos.sale and not (self._settle_sale if day_start(int(pos.sale["sent"])) == day_start(int(self.clock())) else self._sale_of_before)(pos):
             return None                                    # one was sent and nobody knows how it ended: asked first, nothing sent
         self._look_for_lost(now=True)                      # one that was given up may have come after all
         if pos.sold_units >= pos.qty:
             return self._average(pos), reason
         held, rest = self._held(pos.symbol), pos.qty - pos.sold_units
-        if held is None or held < rest:                    # not readable, behind, or empty by mistake: the orders of today tell what is left of a trade of today
+        if held is None or held < rest and not self._orders_behind(pos):      # (── SNX_BROKER_STOP_20261229 ── its stop order may have sold them, and for a minute only the holdings show it) not readable, behind, or empty by mistake: the orders of today tell what is left of a trade of today
             told = self._by_orders(pos)
             if told is not None and told > (held or 0):
                 write_audit_log(f"[{self.TAG}][HOLDINGS] {pos.symbol}: Zerodha's positions say {held}, its orders of today {told} units: the orders count")

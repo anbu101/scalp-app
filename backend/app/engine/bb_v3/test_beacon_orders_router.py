@@ -35,10 +35,11 @@ naive = lambda t: datetime(1970, 1, 1) + timedelta(seconds=int(t) + 19800)      
 
 class Zerodha:
     VARIETY_REGULAR, ORDER_TYPE_LIMIT, PRODUCT_NRML, TRANSACTION_TYPE_BUY, TRANSACTION_TYPE_SELL = "regular", "LIMIT", "NRML", "BUY", "SELL"
+    GTT_TYPE_SINGLE = "single"                                                    # ── SNX_BROKER_STOP_20261229 ──
     api_key, access_token = "k", "t"
 
     def __init__(self):
-        self.book, self.last, self.best = [], 100.0, 101.0
+        self.book, self.last, self.best, self.gtts = [], 100.0, 101.0, []
 
     def new(self, kw, n=None):
         n = kw["quantity"] if n is None else n
@@ -47,6 +48,9 @@ class Zerodha:
                  average_price=(self.best if kw["transaction_type"] == "BUY" else self.last - 1) if n else 0.0, status_message="", order_timestamp=naive(CLOCK.t))
         self.book.append(o)
         return Answer(200, {"order_id": o["order_id"]})
+
+    def get_gtts(self):
+        return [dict(g) for g in self.gtts]
 
     def orders(self):
         return [dict(o) for o in self.book]
@@ -81,6 +85,10 @@ def relay(url, json=None, headers=None, timeout=None):
                 o["status"] = "CANCELLED"
         return Answer(200, {"ok": True})
     kw = {k: v for k, v in json.items() if k not in ("api_key", "access_token")}
+    if url.endswith("/relay/place_gtt"):                                         # ── SNX_BROKER_STOP_20261229 ──
+        K.gtts.append(dict(id=len(K.gtts) + 1, status="active", exchange=kw["exchange"], orders=kw["orders"],
+                           condition=dict(tradingsymbol=kw["tradingsymbol"], exchange=kw["exchange"], trigger_values=kw["trigger_values"], last_price=kw["last_price"])))
+        return Answer(200, {"trigger_id": len(K.gtts)})
     CUR["sent"].append(kw)
     how = CUR["how"].pop(0) if CUR["how"] else "fill"
     if how == "refuse":
@@ -89,6 +97,11 @@ def relay(url, json=None, headers=None, timeout=None):
     if how == "lost":
         raise ZE.requests.exceptions.ReadTimeout("read timed out")
     return got
+
+
+def relay_delete(url, params=None, headers=None, timeout=None):
+    CUR["z"].gtts[int(url.rsplit("/", 1)[1]) - 1]["status"] = "deleted"
+    return Answer(200, {"ok": True})
 
 
 def app(*how, lots=3, best=101.0):
@@ -121,14 +134,21 @@ def app(*how, lots=3, best=101.0):
 
 
 def main():
-    ZE.requests.post = relay
+    ZE.requests.post, ZE.requests.delete = relay, relay_delete
     print("BB_V3 Beacon: a real order from the engine down to Zerodha")
     K, m, e, px = app()
     s = CUR["sent"][0]
     check("TC-BB3-0154", "the buy that goes out: a limit order on NFO, NRML, 3 lots = 90 units, 1% over the best offer on a price step of 5 paise, with a tag of its own; the best offer was asked for that contract",
           px == 101.0 and (s["exchange"], s["product"], s["transaction_type"], s["quantity"], s["order_type"], s["tradingsymbol"]) == ("NFO", "NRML", "BUY", 90, "LIMIT", CE) and 102.0 <= s["price"] <= 102.05 and
           abs(s["price"] * 20 - round(s["price"] * 20)) < 1e-6 and s.get("tag") and CUR["asked"] == [f"NFO:{CE}"] and m.pos.qty == 90 and abs(m.pos.sl - 101 * .85) < 1e-6 and K.held() == 90, (px, s, CUR["asked"], m.pos))
-    m.close_trade(reason="SL")
+    g = K.gtts[0]                                                                 # ── SNX_BROKER_STOP_20261229 ──
+    check("TC-BB3-0166", "its stop goes to Zerodha with the buy: a GTT on NFO that sells the 90 units at exactly 15% under the price paid, on a price step, NRML, limit 5% under it",
+          len(K.gtts) == 1 and g["exchange"] == "NFO" and g["condition"]["trigger_values"] == [85.85] and [(o["transaction_type"], o["quantity"], o["product"], o["price"]) for o in g["orders"]] == [("SELL", 90, "NRML", 81.75)], K.gtts)
+    for _ in range(6):                                                            # (at the stop Zerodha gets 2 seconds to sell by itself)
+        if m.pos is not None:
+            m.close_trade(reason="SL")
+            CLOCK.t += 1
+    check("TC-BB3-0167", "Zerodha does not sell at the stop: the GTT is taken off, then the app sells", K.gtts[0]["status"] == "deleted" and len(CUR["sent"]) == 2, (K.gtts, CUR["sent"]))
     check("TC-BB3-0155", "its sale: one order of the same size on NFO; the account ends empty, the row has the real price", len(CUR["sent"]) == 2 and (CUR["sent"][1]["exchange"], CUR["sent"][1]["transaction_type"], CUR["sent"][1]["quantity"]) == ("NFO", "SELL", 90)
           and K.held() == 0 and m.pos is None and rows()[0]["exit_price"] == 99.0, (CUR["sent"], rows()))
     K, m, e, px = app(best=130.0)

@@ -63,7 +63,7 @@ def chain(day=A, t0="11:58", t1="12:00", keep=False, still=True, **cfg):
     if not keep:
         wipe()
         BT.reset_app_orders()
-        CUR.update(z=Account(), sent=[])
+        CUR.update(z=Account(), sent=[], gtt=[])
         HOW.clear()
         EVENTS.clear()
         for f in NOTES.values():
@@ -105,6 +105,7 @@ def goes_on(s, px=None, step=1):
         for x in (CALL, PUT):
             CUR["fk"].old[x] = (px, 5, px)
             C.LTPStore.update(x, px)
+            CUR["z"].market(x, px)                                               # ── SNX_BROKER_STOP_20261229 ──
     end = CLOCK.t + s
     while CLOCK.t < end:
         t = CLOCK.t
@@ -157,7 +158,7 @@ def state():
 
 
 def main():
-    ZE.requests = types.SimpleNamespace(post=C.relay, exceptions=ZE.requests.exceptions)
+    ZE.requests = types.SimpleNamespace(post=C.relay, delete=C.relay_delete, exceptions=ZE.requests.exceptions)
     ZE.time = types.SimpleNamespace(sleep=lambda s: setattr(CLOCK, "t", CLOCK.t + s), time=ZE.time.time, monotonic=ZE.time.monotonic)
     ZE.write_audit_log = lambda s: None
     seen = []                                                                    # every text the bell got, for the last case
@@ -217,6 +218,34 @@ def main():
     a = buy()
     seen += [x[1] for x in ALERTS]
     check("TC-BB3-0114", "Zerodha refuses the buy (too little money): said, nothing is open, nothing is waited for", a is None and rows() == [] and m.late is None and codes() == ["BUY_FAIL"], state())
+
+    print("its stop at Zerodha")                                                  # ── SNX_BROKER_STOP_20261229 ── (every case of it: test_sphinx_stop.py)
+    got = []
+    for leg, px in (("put", 89.0), ("call", 84.0), ("weekend", 60.0)):
+        K, m, e, buy = chain()
+        K.fires = True
+        buy(leg)
+        gtt = [(g["exchange"], g["trigger_values"], g["orders"][0]["quantity"]) for g in CUR["gtt"]]
+        goes_on(5, 100.0)
+        goes_on(20, px)
+        got.append((gtt, sent(), closed(), len(K.active()), codes()))
+        seen += [x[1] for x in ALERTS]
+    b = [("BUY", 300)]
+    check("TC-BB3-0168", "the put's stop is a GTT on NFO at 10% under the price paid, the call's at 15%, and Zerodha sells there; the weekend call gets none",
+          got == [([("NFO", [90.0], 300)], b, [(300, "CLOSED", "SL")], 0, []), ([("NFO", [85.0], 300)], b, [(300, "CLOSED", "SL")], 0, []), ([], b, [(300, "OPEN", None)], 0, [])], (got, state()))
+    K, m, e, buy = chain()
+    HOW["GTT"] = C.refused("InputException", 422, 400)
+    buy()
+    goes_on(30, 100.0)
+    HOW.pop("GTT")
+    goes_on(60, 100.0)
+    K.gtt_can_go = False
+    goes_on(60, 84.0)
+    K.gtt_can_go = True
+    goes_on(60, 84.0)
+    seen += [x[1] for x in ALERTS]
+    check("TC-BB3-0169", "Beacon's GTT is refused, later taken, and at the sale it cannot be taken off for a while: all of that is said, one sale, and no GTT is left", codes()[:3] == ["GTT_FAIL", "SNX_STOP_BACK", "GTT_CANCEL_FAIL"]
+          and sent() == b + [("SELL", 300)] and K.account() == 0 and not K.active(), state())
 
     print("a real sale")
     K, m, e, buy = chain()

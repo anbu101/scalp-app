@@ -282,6 +282,8 @@ def rows(where="1=1"):
 def wipe():
     for f in (NOTE, SOLD):
         f.unlink(missing_ok=True)
+    for f in [*NOTE.parent.glob("*_stop.json"), *BT._kill_dir().glob("*_gtt_kill.json")]:      # ── SNX_BROKER_STOP_20261229 ──
+        f.unlink()
     BT.reset_app_orders()
     ON._reset_for_tests()
     BOOK.execute("DELETE FROM paper_trades")

@@ -14,6 +14,8 @@
 # Icefield one per leg, Timberwolf one per sold leg), and only for a leg that has a stop price. The others are
 # protected by the app only, by design (Tigris and Tigris 2: a rupee stop on the basket; Velvet: exits on its
 # signal), and so are bought wings and a leg whose stop is switched off in Settings. They are never asked for one.
+# ── SNX_BROKER_STOP_20261229 ── (TD-418) Sphinx and Beacon (BOUGHT_AT_BROKER) buy an option and put its stop there: an order that sells. Asked for from
+# ENTRY_S after the buy to the end of that day; their weekend and evening trades have no stop price.
 #
 # TWO CHECKS IN A ROW, at least CONFIRM_S apart, before anything is said, and as many before "fixed". Then one
 # alert per finding and day (told again only if it came back after a "fixed" note). Memory in a small file, so a
@@ -53,6 +55,7 @@ POS_REUSE_S = 60
 CLOSED_S = 7 * 86400                        # ── ACCOUNT_GUARD_20261224 ── a LIVE trade closed since then is still looked after
 
 AT_BROKER = ("IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA_V2", "SCALP_V1")
+BOUGHT_AT_BROKER = ("SNX_V1", "BB_V3")      # ── SNX_BROKER_STOP_20261229 ──
 
 _lock = threading.Lock()
 _MEM: Dict[str, dict] = {}
@@ -146,6 +149,18 @@ def stops_due(sids: List[str]) -> Dict[str, Dict[str, int]]:
     return out
 
 
+def bought_due(sids: List[str]) -> Dict[str, Dict[str, int]]:
+    """── SNX_BROKER_STOP_20261229 ── The same for the options they have bought."""
+    from app.api import fleet_today_routes as F
+    out: Dict[str, Dict[str, int]] = {}
+    with closing(sqlite3.connect(str(F._db_path()), timeout=30)) as c:
+        for sid in [s for s in BOUGHT_AT_BROKER if s in sids]:
+            for sym, n in c.execute("SELECT symbol, SUM(qty) FROM trades WHERE strategy_id=? AND exit_time IS NULL AND trade_direction='LONG' "
+                                    "AND COALESCE(sl_price, 0) > 0 GROUP BY 1", (sid,)).fetchall():
+                out.setdefault(str(sym), {})[sid] = int(n)
+    return out
+
+
 def _cfg(sid: str) -> dict:
     from app.config.strategy_loader import load_strategy_config
     return load_strategy_config(sid) or {}
@@ -204,11 +219,18 @@ def _is_stop(g: dict) -> bool:
     return not (len(t) == 1 and float(t[0]) < float(c.get("last_price") or 0))
 
 
+def _is_sell_stop(g: dict) -> bool:
+    """── SNX_BROKER_STOP_20261229 ── For a bought option: False for one that only sells at a target, above the price it was placed at."""
+    c = g.get("condition") or {}
+    t = c.get("trigger_values") or []
+    return not (len(t) == 1 and float(t[0]) > float(c.get("last_price") or 0) > 0)
+
+
 def _written_down() -> str:
     """The files in which the strategies keep the ids of their GTTs."""
     from app.utils.app_paths import STATE_DIR
     out = []
-    for pat in ("*_gtt_kill.json", "*_session.json", "*_carry.json"):
+    for pat in ("*_gtt_kill.json", "*_session.json", "*_carry.json", "*_stop.json"):      # ── SNX_BROKER_STOP_20261229 ── _stop.json
         for p in Path(STATE_DIR).glob(pat):
             try:
                 out.append(p.read_text(encoding="utf-8"))
@@ -227,7 +249,7 @@ def _app_made(g: dict, hist: List[dict]) -> bool:
 
 # ───────────────────────────── the comparison ─────────────────────────────
 def judge(now: int, legs: List[Tuple[str, dict]], due: Dict[str, Dict[str, int]], gtts: List[dict],
-          net: Dict[str, int]) -> Tuple[List[dict], set, Tuple[int, int]]:
+          net: Dict[str, int], bought: Optional[Dict[str, Dict[str, int]]] = None) -> Tuple[List[dict], set, Tuple[int, int]]:
     """(findings, contracts left alone, (contracts that need a stop, of those covered)). Reads nothing at the broker."""
     m, today = RC.mod_of(now), RC.ist(now).date()
     held: Dict[str, List[Tuple[str, dict]]] = {}
@@ -236,12 +258,15 @@ def judge(now: int, legs: List[Tuple[str, dict]], due: Dict[str, Dict[str, int]]
             held.setdefault(l["symbol"], []).append((sid, l))
     active: Dict[str, List[dict]] = {}
     fired: Dict[str, Tuple[int, int]] = {}                   # contract -> (when, how much) of the last stop that fired
+    fired_sale: Dict[str, Tuple[int, int]] = {}              # ── SNX_BROKER_STOP_20261229 ── the same for a stop that sells
     for g in gtts:
         sym, st = _gtt_sym(g), str(g.get("status") or "").lower()
         if sym and st == "active":
             active.setdefault(sym, []).append(g)
         elif sym and st == "triggered" and _buys(g):
             fired[sym] = max(fired.get(sym, (0, 0)), (RC._ts(g.get("updated_at")) or 0, _buys(g)))
+        elif sym and st == "triggered" and _buys(g, "SELL"):
+            fired_sale[sym] = max(fired_sale.get(sym, (0, 0)), (RC._ts(g.get("updated_at")) or 0, _buys(g, "SELL")))
 
     def entering(sym):
         return any(now - l["entry_ts"] < ENTRY_S for _, l in held.get(sym, []))
@@ -273,6 +298,22 @@ def judge(now: int, legs: List[Tuple[str, dict]], due: Dict[str, Dict[str, int]]
         found.append({"key": "STOP:" + sym, "symbol": sym, "kind": "PART_STOP" if cov else "NO_STOP", "need": need,
                       "covered": cov, "who": who, "gtts": [], "app_open": True,
                       "fired": at if own else None})
+    for sym, who in sorted((bought or {}).items()):          # ── SNX_BROKER_STOP_20261229 ──
+        at, fired_qty = fired_sale.get(sym, (0, 0))
+        since = max((l["entry_ts"] for _, l in held.get(sym, [])), default=now)
+        if entering(sym) or now - at < FIRED_S or RC.ist(since).date() < today or (m >= EXPIRY_CLOSE and expired(sym)):
+            alone.add("STOP:" + sym)
+            continue
+        need = min(sum(who.values()), net.get(sym, 0))       # what Zerodha still shows as held
+        if need <= 0:
+            continue
+        need_n += 1
+        cov = sum(_buys(g, "SELL") for g in active.get(sym, []) if _is_sell_stop(g))
+        if cov >= need:
+            ok_n += 1
+            continue
+        found.append({"key": "STOP:" + sym, "symbol": sym, "kind": "PART_STOP" if cov else "NO_STOP", "need": need, "covered": cov, "who": who, "gtts": [],
+                      "app_open": True, "fired": at if not cov and fired_qty == need and at > since else None, "long": True})
     for sym, gs in sorted(active.items()):
         n, mine = net.get(sym, 0), held.get(sym, [])
         both = len({l["short"] for _, l in mine}) > 1        # sold by one, bought by another: Zerodha may show 0
@@ -305,14 +346,14 @@ def _text(f: dict) -> str:
     if f["who"] and RC.is_admin():
         from app.config.strategy_display import codename
         names = " (" + ", ".join(codename(s) for s in sorted(f["who"])) + ")"
-    sym = f["symbol"]
+    sym, deal = f["symbol"], "bought" if f.get("long") else "sold"      # ── SNX_BROKER_STOP_20261229 ──
     if f["kind"] == "NO_STOP":
         what = (f"its stop fired at {RC.ist(f['fired']):%H:%M}, but the position is still open"
                 if f.get("fired") else "there is no active stop at Zerodha")
-        return (f"Stop check: {sym}\n{f['need']} sold{names}, and {what}.\n"
+        return (f"Stop check: {sym}\n{f['need']} {deal}{names}, and {what}.\n"
                 "Check it in Kite: place a stop or close the position.")
     if f["kind"] == "PART_STOP":
-        return (f"Stop check: {sym}\n{f['need']} sold{names}, but the stops at Zerodha cover only {f['covered']}.\n"
+        return (f"Stop check: {sym}\n{f['need']} {deal}{names}, but the stops at Zerodha cover only {f['covered']}.\n"
                 "Check it in Kite: cover the rest or close it.")
     if f["kind"] == "LOOSE_GTT":
         who = (f"The app still counts this position as open{names}, but Zerodha shows none"
@@ -324,7 +365,7 @@ def _text(f: dict) -> str:
 
 
 def _fixed_text(iss: dict, due: dict, net: Dict[str, int]) -> str:
-    sym, sold = iss["symbol"], -net.get(iss["symbol"], 0)
+    sym, sold = iss["symbol"], net.get(iss["symbol"], 0) * (1 if iss.get("long") else -1)      # ── SNX_BROKER_STOP_20261229 ── long
     if iss["kind"] == "LOOSE_GTT":
         what = "No stop order (GTT) can open a position in it any more."
     elif sold <= 0:
@@ -332,7 +373,7 @@ def _fixed_text(iss: dict, due: dict, net: Dict[str, int]) -> str:
     elif sym in due:
         what = "The position is covered by its stop again."
     else:                                   # held by a strategy without a stop at the broker, or by the user
-        what = f"The position that needed the stop is closed. Zerodha still shows {sold} sold in this contract."
+        what = f"The position that needed the stop is closed. Zerodha still shows {sold} {'bought' if iss.get('long') else 'sold'} in this contract."
     return f"✅ Stop check: fixed\n{sym}: {what}"
 
 
@@ -410,11 +451,11 @@ def run_once(now: Optional[int] = None) -> dict:
             if (not any(l["open"] or now - (l["exit_ts"] or 0) < CLOSED_S for _, l in legs)
                     and not st["issues"] and not RC.any_live_mode(sids)):
                 return {"ran": False, "reason": "no strategy is LIVE on Zerodha, nothing is held and nothing was closed lately"}
-            due, ex = stops_due(sids), _executor()
+            due, bought, ex = stops_due(sids), bought_due(sids), _executor()      # ── SNX_BROKER_STOP_20261229 ── bought
             gtts = BT.gtts_strict(ex)
             net = _net(ex, now)
-            found, alone, (need, ok) = judge(now, legs, due, gtts, net)
-            told = _track(st, found, alone, due, net, now)
+            found, alone, (need, ok) = judge(now, legs, due, gtts, net, bought)
+            told = _track(st, found, alone, {**due, **bought}, net, now)
             st["last"] = {"ts": now, "ok": True, "contracts": need, "covered": ok}
         except Exception as e:                               # unreadable: nothing told, nothing "fixed"
             why = "Zerodha could not be read" if isinstance(e, BT.BrokerUnreadable) else f"{type(e).__name__}: {e}"[:300]
@@ -432,7 +473,7 @@ def view() -> dict:
     """For /api/recon/status: the last check and every finding that was told and is not fixed."""
     st = _state()
     return {"every_min": EVERY_MIN, "last": st["last"],
-            "issues": [{k: i.get(k) for k in ("symbol", "kind", "need", "covered", "who", "gtts", "app_open", "fired", "at", "clear")}
+            "issues": [{k: i.get(k) for k in ("symbol", "kind", "need", "covered", "who", "gtts", "app_open", "fired", "at", "clear", "long")}
                        for i in list(st["issues"].values()) if i["told"]]}
 
 

@@ -35,6 +35,7 @@ from app.engine.bb_v3 import beacon_core as core                                
 from app.engine.bb_v3.beacon_core import NB, mm                                  # noqa: E402
 import app.engine.bb_v3.beacon_manager as MG                                     # noqa: E402
 import app.engine.bb_v3.beacon_engine as EN                                      # noqa: E402
+from app.execution import broker_truth                                             # noqa: E402
 import app.engine.snx_v1.sphinx_manager as SM                                    # noqa: E402  (what books the trades)
 
 IST = 5 * 3600 + 30 * 60
@@ -253,6 +254,8 @@ def by_id(rid):
 
 
 def wipe():
+    for f in [*MG.BeaconManager._note_file("stop").parent.glob("*_stop.json"), *broker_truth._kill_dir().glob("*_gtt_kill.json")]:      # ── SNX_BROKER_STOP_20261229 ──
+        f.unlink()
     BOOK.execute("DELETE FROM paper_trades")
     ALERTS.clear()
 
