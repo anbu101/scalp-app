@@ -73,7 +73,7 @@ export function SphinxLegs({ trades, Card }) {
   return (
     <Card style={{ marginBottom: spacing.lg }}>
       <div data-snx-by-leg style={{ marginBottom: spacing.lg }}><Table head="Kind of trade" rows={legs} first="All trades" /></div>
-      <div data-snx-by-year><Table head="Year" rows={years} first="All years" /></div>
+      <div data-snx-by-year><Table head="Year bought" rows={years} first="All years" /></div>
     </Card>
   );
 }

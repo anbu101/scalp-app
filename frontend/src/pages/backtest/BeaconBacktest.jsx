@@ -98,7 +98,7 @@ export function BeaconLegs({ trades, Card }) {
   return (
     <Card style={{ marginBottom: spacing.lg }}>
       <div data-bb3-by-leg style={{ marginBottom: spacing.lg }}><Table head="Leg" rows={legs} first="All legs" /></div>
-      <div data-bb3-by-year><Table head="Year" rows={years} first="All years" /></div>
+      <div data-bb3-by-year><Table head="Year bought" rows={years} first="All years" /></div>
     </Card>
   );
 }

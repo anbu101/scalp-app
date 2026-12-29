@@ -811,8 +811,8 @@ def _footers(doc: Doc, p: dict):
                 family=SANS)
         if i == 1:
             ax.text(MX, BOTTOM + 9.4,
-                    fit("Backtest composition of independently run strategies. P&L is booked at each trade’s exit; "
-                        "figures are simulated, net of modelled charges, and are not a forecast.", CW, 6.0),
+                    fit("Separate backtests combined. The curve counts a trade at its exit, days and months at its entry. "
+                        "Simulated, net of modelled charges; not a forecast.", CW, 6.0),
                     fontsize=6.0, color=FAINT, ha="left", va="top", family=SANS)
 
 

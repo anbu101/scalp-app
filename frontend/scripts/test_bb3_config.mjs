@@ -25,7 +25,7 @@ tc("TC-BB3-0041", "a blank number is 0, on / off stay true / false, times stay t
   eq([c.call_cap, c.put_on, c.weekend_on, c.call_until, c.call_rsi], [0, false, true, "14:30", 72]);
 });
 tc("TC-BB3-0042", "the chips of the study's L name the legs and the size only; a change shows up by its label, a hidden field does not", () => {
-  eq(V.bb3Describe(cfg()), [["Legs", "calls on · puts on · weekend on"], ["Slippage", "₹2.00 per fill"], ["Lots", "10"]]);
+  eq(V.bb3Describe(cfg()), [["Legs", "calls on · puts on · weekend on"], ["Buys and timed sales", "next minute's open (as live)"], ["Slippage", "₹2.00 per fill"], ["Lots", "10"]]);
   const d = V.bb3Describe(cfg({ call_rsi: 75, put_on: false, put_rsi: 30 }));
   ok(d.some(([k, v]) => k === "RSI above" && v === "75") && !d.some(([k]) => k === "RSI under"), JSON.stringify(d));
   ok(d[0][1] === "calls on · puts off · weekend on");
@@ -57,6 +57,9 @@ tc("TC-BB3-0045", "results by leg and by year: trades, won, net, worst trade and
   eq(legs.map((r) => [r.key, r.trades, r.wins, r.net, r.worst, r.dd]),
     [["Calls", 2, 1, 600, -400, 400], ["Puts", 1, 0, -300, -300, 300], ["Weekend calls", 1, 1, 500, 0, 0], ["All", 4, 2, 800, -400, 700]]);
   eq(V.bb3ByYear(T).map((r) => [r.key, r.trades, r.net]), [["2025", 3, 300], ["2026", 1, 500], ["All", 4, 800]]);
+  // ── BOUGHT_DAY_20261229 ── bought on 31 Dec 2025, sold on 1 Jan 2026: a trade of 2025
+  const Y = [{ condition: "Weekend call · signal 15:20 · x", net_pnl: 700, entry_ts: 1767174300, exit_ts: 1767239160 }, { condition: "Call · signal 10:47 · x", net_pnl: -50, entry_ts: 1767260700, exit_ts: 1767262000 }];
+  eq(V.bb3ByYear(Y).map((r) => [r.key, r.trades, r.net]), [["2025", 1, 700], ["2026", 1, -50], ["All", 2, 650]]);
   eq(V.bb3ByLeg([]), []);
 });
 console.log(`\n${pass} passed, ${fail} failed`);

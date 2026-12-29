@@ -28,14 +28,14 @@ tc("TC-SPHUI-0021", "the form starts with the rules both engines use: every key 
   const core = Object.fromEntries([...body.matchAll(/"(\w+)": ("[^"]*"|True|False|[\d.]+)/g)].map(([, k, v]) => [k, v === "True" ? true : v === "False" ? false : v.startsWith('"') ? v.slice(1, -1) : Number(v)]));
   ok(Object.keys(core).length >= 36, `read ${Object.keys(core).length} settings`);
   const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
-  eq(sorted(cfg()), sorted({ ...core, slippage_pct: 0.0025 }));
+  eq(sorted(cfg()), sorted({ ...core, slippage_pct: 0.0025, fill_moment: "open" }));   // ── BOUGHT_DAY_20261229 ── the fill setting of LIVE_FILL_20261229 is known to these tests too
 });
 tc("TC-SPHUI-0022", "a blank number is 0, on / off stay true / false, times stay text", () => {
   const c = cfg({ morning_target_pct: "", break_on: "", evening_on: 1, morning_until: "12:30", rsi_high: "72" });
   eq([c.morning_target_pct, c.break_on, c.evening_on, c.morning_until, c.rsi_high], [0, false, true, "12:30", 72]);
 });
 tc("TC-SPHUI-0023", "the chips of the study's rules name the four trades and the size only; a change shows up by its label, a hidden field does not", () => {
-  eq(V.snxDescribe(cfg()), [["Trades", "weekend on · evening on · morning on · range break on"], ["Slippage", "0.0025% of Sensex per fill"], ["Lots", "10"]]);
+  eq(V.snxDescribe(cfg()), [["Trades", "weekend on · evening on · morning on · range break on"], ["Buys and timed sales", "next minute's open (as live)"], ["Slippage", "0.0025% of Sensex per fill"], ["Lots", "10"]]);
   const d = V.snxDescribe(cfg({ break_gauge: 1.5, morning_on: false, morning_stop_pct: 20, evening_price_check: false }));
   ok(d.some(([k, v]) => k === "Gauge at least" && v === "1.5") && d.some(([k, v]) => k === "Price check" && v === "Off") && !d.some(([k]) => k === "Stop % under the buy"), JSON.stringify(d));
   eq(d[0][1], "weekend on · evening on · morning off · range break on");
@@ -73,6 +73,9 @@ tc("TC-SPHUI-0027", "results by kind of trade and by year: trades, won, net, wor
   eq(V.snxByLeg(T).map((r) => [r.key, r.trades, r.wins, r.net, r.worst, r.dd]),
     [["Weekend trades", 1, 1, 900, 0, 0], ["Evening trades", 1, 1, 500, 0, 0], ["Morning breakouts", 2, 1, 600, -400, 400], ["Range breaks", 1, 0, -300, -300, 300], ["All", 5, 3, 1700, -400, 700]]);
   eq(V.snxByYear(T).map((r) => [r.key, r.trades, r.net]), [["2025", 3, 300], ["2026", 2, 1400], ["All", 5, 1700]]);
+  // ── BOUGHT_DAY_20261229 ── bought on 31 Dec 2025, sold on 1 Jan 2026: a trade of 2025
+  const Y = [{ condition: "Evening trade · signal 15:14 · x", net_pnl: 700, entry_ts: 1767174300, exit_ts: 1767239160 }, { condition: "Evening trade · signal 15:14 · x", net_pnl: -50, entry_ts: 1767260700, exit_ts: 1767325560 }];
+  eq(V.snxByYear(Y).map((r) => [r.key, r.trades, r.net]), [["2025", 1, 700], ["2026", 1, -50], ["All", 2, 650]]);
   eq(V.snxByLeg([]), []);
 });
 tc("TC-SPHUI-0028", "the kinds of trade are read from the words the runner writes", () => {
@@ -81,20 +84,20 @@ tc("TC-SPHUI-0028", "the kinds of trade are read from the words the runner write
   eq(words.map((x) => V.snxLegOf({ condition: `${x} · signal 10:00 · at the money | x` })), ["Weekend trades", "Evening trades", "Morning breakouts", "Range breaks"]);
 });
 // ── SNX_WEEKEND_20261229 ── a run as it was stored before the weekend trade and the yesterday rule existed: neither key is in it
-const OLD = () => { const c = cfg({ morning_until: "13:30", morning_target_pct: 75 }); for (const k of ["weekend_on", "weekend_cap_pct", "weekend_sell", "weekend_ema", "weekend_gap_days", "yesterday_max"]) delete c[k]; return c; };
+const OLD = () => { const c = cfg({ morning_until: "13:30", morning_target_pct: 75 }); for (const k of ["weekend_on", "weekend_cap_pct", "weekend_sell", "weekend_ema", "weekend_gap_days", "yesterday_max", "fill_moment"]) delete c[k]; return c; };
 tc("TC-SPHUI-0084", "a run stored before the weekend trade is still a Sphinx run; chips, one-liner and sentence say weekend off and yesterday rule off, never 'undefined' and never 'on', and the stored config is not changed", () => {
   const c = OLD(), was = JSON.stringify(c), d = V.snxDescribe(c), line = V.snxParamSummary(c), s = V.snxSentence(c);
   ok(V.isSnxConfig(c));
-  eq(d, [["Trades", "weekend off · evening on · morning on · range break on"], ["Last signal", "13:30"], ["Target % over the buy", "75"], ["Yesterday rule (x day range)", "off"], ["Slippage", "0.0025% of Sensex per fill"], ["Lots", "10"]]);
-  eq(line, "wkd off · mUntil 13:30 · mTP 75 · yday off");
+  eq(d, [["Trades", "weekend off · evening on · morning on · range break on"], ["Last signal", "13:30"], ["Target % over the buy", "75"], ["Yesterday rule (x day range)", "off"], ["Buys and timed sales", "next minute's close (older runs)"], ["Slippage", "0.0025% of Sensex per fill"], ["Lots", "10"]]);
+  eq(line, "wkd off · mUntil 13:30 · mTP 75 · yday off · fill close");
   ok(s.startsWith("Weekend trade off. Evening trade: at 15:14 ") && !s.includes("Yesterday"), s);
   ok(!/undefined|null|NaN/.test(JSON.stringify([d, line, s])), JSON.stringify([d, line, s])); eq(JSON.stringify(c), was);
 });
 tc("TC-SPHUI-0085", "Compare Runs holds such a run against a new one: weekend 'off' and yesterday 0, not 'not set'; it equals a run of today with both switched off", () => {
-  const src = read("pages/backtest/RunComparison.jsx"); ok(src.includes("config: isSnxConfig(r.config) ? snxStored(r.config) : r.config"), "forDiff");
+  const src = read("pages/backtest/RunComparison.jsx"); ok(src.includes("isSnxConfig(r.config) ? snxStored(r.config)"), "forDiff");
   const run = (id, config) => ({ id, group: "SNX_V1", config: V.snxStored(config) }), m = R.runDiffs([run("old", OLD()), run("new", cfg())]), t = R.partsText(m.get("old").parts);
   ok(t.includes("Weekend on off") && t.includes("Yesterday max 0") && !t.includes("Weekend on not set") && !t.includes("undefined"), t);
-  const off = { weekend_on: false, yesterday_max: 0, morning_until: "13:30", morning_target_pct: 75 }, k = R.differing([run("a", OLD()), run("b", cfg(off))]).keys.get("SNX_V1");
+  const off = { weekend_on: false, yesterday_max: 0, fill_moment: "close", morning_until: "13:30", morning_target_pct: 75 }, k = R.differing([run("a", OLD()), run("b", cfg(off))]).keys.get("SNX_V1");
   eq(k.filter((x) => !x.startsWith("weekend_")), []);
 });
 tc("TC-SPHUI-0086", "'Read at' shows with the weekend or the evening trade on, the weekend fields only with the weekend trade, the yesterday rule with the morning breakout or the range break", () => {

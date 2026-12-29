@@ -167,7 +167,7 @@ def main():
               "Run backtest runs the form's settings on Sensex, 200 units a trade, and stores the run", (status["error"], run.get("underlying"), len(tr), {t["qty"] for t in tr}))
         check("TC-SPHUI-0063", sorted(rows) == sorted(legs) and all(int(r[1]) == legs[k][0] and abs(num(r[3]) - legs[k][1]) <= 1 for k, r in rows.items()),
               "the table by kind of trade adds up to the stored trades", (rows, legs))
-        years = {r[0]: r for r in table(pg, "[data-snx-by-year]") if len(r) == 6 and r[0].lower() != "year"}
+        years = {r[0]: r for r in table(pg, "[data-snx-by-year]") if len(r) == 6 and r[0].lower() != "year bought"}
         check("TC-SPHUI-0063", sorted(years) == ["2024", "All years"] and int(years["All years"][1]) == len(tr), "and the table by year", years)
         shot(pg, "snx-result")
         body = pg.locator("body").inner_text()

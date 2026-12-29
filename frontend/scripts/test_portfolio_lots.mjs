@@ -295,6 +295,24 @@ await tc("TC-PFLOTS-0007", "Net by day, week, month, quarter, year, financial ye
     && near(cs.avg, 8 / 5, 1e-9) && near(cs.avgRed, -2, 1e-9) && near(cs.avgGreen, 7, 1e-9) && near(cs.pctGreen, 40, 1e-9), JSON.stringify(cs));
 });
 
+await tc("TC-PFLOTS-0017", "A trade entered on 28 Mar and closed on 2 Apr counts on 28 Mar: in the day, week, month and quarter tables, the worst day, the page's "
+  + "months and the combination finder. The financial year goes by the closing day (the tax does), and the curve and its drawdown stay in order of closing", async () => {   // ── BOUGHT_DAY_20261229 ──
+  const mk = (a, b, net) => ({ tradingsymbol: `X${a}`, direction: "BUY", entry_ts: ts(a, 15, 14), exit_ts: ts(b, 9, 16), entry_price: 100, exit_price: 90, qty: 130, pnl: net, charges: 0, net_pnl: net });
+  const es = [{ run: runOf("A", 2), trades: [mk("2024-03-28", "2024-04-02", -9000), mk("2024-04-01", "2024-04-01", 5000)] },
+    { run: runOf("B", 2), trades: [mk("2024-03-28", "2024-03-28", 1000), mk("2024-04-03", "2024-04-03", 400)] }];
+  const { pf } = compose(es, { TMA_V2: 2, IC_V4: 2 });
+  const rows = (u) => L.periodTable(pf, u).rows.filter((r) => r.traded).map((r) => `${r.key}:${Math.round(r.total)}`).join(" ");
+  ok(rows("day") === "2024-03-28:-8000 2024-04-01:5000 2024-04-03:400", rows("day"));
+  ok(rows("week") === "2024-03-25:-8000 2024-04-01:5400", rows("week"));
+  ok(rows("month") === "2024-03:-8000 2024-04:5400" && pf.monthly.map((m) => `${m.month}:${Math.round(m.total)}`).join(" ") === rows("month"), rows("month"));
+  ok(rows("quarter") === "2024-Q1:-8000 2024-Q2:5400" && rows("year") === "2024:-2600", rows("quarter"));
+  ok(rows("fy") === "2023:1000 2024:-3600", rows("fy"));
+  ok(pf.worstCombinedDay.day === "2024-03-28" && Math.round(pf.worstCombinedDay.total) === -8000 && pf.redDays === 1, JSON.stringify(pf.worstCombinedDay));
+  ok(Math.round(pf.combinedMaxDD) === 9000 && pf.combined.map((p) => Math.round(p.value)).join(" ") === "1000 6000 -3000 -2600", pf.combined.map((p) => p.value).join(" "));
+  const r = L.scoreLots(L.lotsModelOf(es), [2, 2]);
+  ok(near(r.worstMonth, -8000, 1e-6) && near(r.worstDay, -8000, 1e-6) && near(r.maxDD, pf.combinedMaxDD, 1e-6), `finder ${r.worstMonth} ${r.worstDay} ${r.maxDD}`);
+});
+
 await tc("TC-PFLOTS-0008", "Drawdowns: the deepest fall is the page's Combined Max DD over the same dates; each strategy's share from the high to the low "
   + "adds up to the depth; a fall that never got back reads 'not yet'; a loss before any profit is a fall from the start", async () => {
   const { pf } = three();

@@ -173,7 +173,7 @@ export function lotsModelOf(entries) {
       let g, f;
       if (t.pnl == null) { g = (t.net_pnl != null ? num(t.net_pnl) : -num(t.charges)) / L0; f = 0; }
       else { f = flatFeeOf(t, sid); g = (num(t.pnl) - (num(t.charges) - f)) / L0; }
-      own.push({ ts: Number(t.exit_ts), si, g, f });
+      own.push({ ts: Number(t.exit_ts), ets: Number(t.entry_ts) || Number(t.exit_ts), si, g, f });
       const e0 = Number(t.entry_ts) || Number(t.exit_ts);
       if (firstTs == null || e0 < firstTs) firstTs = e0;
       if (lastTs == null || Number(t.exit_ts) > lastTs) lastTs = Number(t.exit_ts);
@@ -188,7 +188,7 @@ export function lotsModelOf(entries) {
   const dayOfEv = new Int32Array(n), monthOfEv = new Int32Array(n);
   evs.forEach((e, i) => {
     evSi[i] = e.si; evG[i] = e.g; evF[i] = e.f;
-    const d = dayOfTs(e.ts), m = d.slice(0, 7);
+    const d = dayOfTs(e.ets), m = d.slice(0, 7);         // ── BOUGHT_DAY_20261229 ── by the day it was entered, as the page
     if (!dayIdx.has(d)) dayIdx.set(d, dayIdx.size);
     if (!monthIdx.has(m)) monthIdx.set(m, monthIdx.size);
     dayOfEv[i] = dayIdx.get(d); monthOfEv[i] = monthIdx.get(m);

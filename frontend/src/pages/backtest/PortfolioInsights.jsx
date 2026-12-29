@@ -164,8 +164,8 @@ export function PeriodsTab({ ui, pf }) {
             entered and with what it booked when it closed. A day is a day on which a trade was entered at that DTE; its figure is the combined net of
             those trades.{rows.some((r) => r.key === DTE_UNKNOWN) ? " Unknown: trades whose contract expiry could not be placed on the trading calendar." : ""}</>
           : unit === "day"
-            ? "A day here is a day on which at least one strategy closed a trade; a trade is counted on the day it closed."
-            : `A trade is counted in the ${noun.replace(/s$/, "")} it closed. Where one strategy's red is covered by another's green the mix is working; a period with every column red is the risk that remains.`}
+            ? "A day here is a day on which at least one strategy entered a trade; a trade is counted on the day it was entered."   /* ── BOUGHT_DAY_20261229 ── */
+            : `A trade is counted in the ${noun.replace(/s$/, "")} it ${unit === "fy" ? "closed, as for the tax" : "was entered"}. Where one strategy's red is covered by another's green the mix is working; a period with every column red is the risk that remains.`}
       </div>
     </Card>
   );
@@ -256,7 +256,7 @@ export function DrawdownsTab({ ui, pf }) {
           </tbody>
         </table>
         <div style={{ marginTop: spacing.md, fontSize: 11, color: c.text.tertiary, lineHeight: 1.5 }}>
-          Every stretch of that many calendar days in a row inside the run (one starting each day), on day-end totals.
+          Every stretch of that many calendar days in a row inside the run (one starting each day). A trade counts on the day it was entered.
           Worst is what the unluckiest start would have shown after that long; "in profit" is how often a start ended the stretch above ₹0.
         </div>
       </Card>

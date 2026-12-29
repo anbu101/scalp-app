@@ -153,7 +153,7 @@ def main():
               "Run backtest runs the form's settings on BankNifty and stores the run", (status["error"], run.get("underlying"), len(tr)))
         check("TC-BB3-0053", sorted(rows) == sorted(legs) and all(int(r[1]) == legs[k][0] and abs(num(r[3]) - legs[k][1]) <= 1 for k, r in rows.items()),
               "the table by leg adds up to the stored trades", (rows, legs))
-        years = {r[0]: r for r in table(pg, "[data-bb3-by-year]") if len(r) == 6 and r[0].lower() != "year"}
+        years = {r[0]: r for r in table(pg, "[data-bb3-by-year]") if len(r) == 6 and r[0].lower() != "year bought"}
         check("TC-BB3-0053", sorted(years) == ["2024", "All years"] and int(years["All years"][1]) == len(tr), "and the table by year", years)
         shot(pg, "bb3-result")
         body = pg.locator("body").inner_text()

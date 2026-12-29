@@ -100,7 +100,7 @@ export function columnStats(keys, vals, traded) {
 
 // Net per strategy and combined, by period. Week, month, quarter, year and FY
 // are calendar-continuous (a period nobody traded is shown, so red runs are real
-// consecutive periods); day lists the days somebody realised a trade; dte
+// consecutive periods); day lists the days somebody entered a trade; dte
 // is Monday…Friday (plus a weekend day if a special session traded).
 export function periodTable(pf, unit = "month", fyMonth = 4) {
   const k = pf.perStrat.length;
@@ -116,7 +116,7 @@ export function periodTable(pf, unit = "month", fyMonth = 4) {
   const dayTot = new Map();                              // dte unit: "<key>|<entry day>" -> combined net
   pf.perStrat.forEach((s, i) => {
     for (const e of s.events) {
-      const d = istDayOf(e.ts);
+      const d = istDayOf(unit === "fy" ? e.ts : e.ets || e.ts);   // ── BOUGHT_DAY_20261229 ── the day it was entered; the financial year goes by the exit, as the tax does
       const key = isDte ? dteKeyOf(e.dte) : periodKeyOf(d, unit, fyMonth);
       const r = rowOf(key);
       r.per[i] += e.net; r.n[i] += 1; r.total += e.net;

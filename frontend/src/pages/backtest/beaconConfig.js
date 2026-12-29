@@ -165,7 +165,8 @@ export const bb3LegOf = (t) => {
   const m = /^(Weekend call|Call|Put) · /.exec(t?.condition || "");
   return m ? LEG[m[1]] : null;
 };
-const yearOf = (t) => String(new Date((Number(t.exit_ts) + 19800) * 1000).getUTCFullYear());
+// ── BOUGHT_DAY_20261229 ── a trade counts in the year it was bought (the signal's day); the falls stay in order of sale
+const yearOf = (t) => String(new Date((Number(t.entry_ts) + 19800) * 1000).getUTCFullYear());
 function rows(trades, keyOf, order) {
   const by = {}, all = { key: "All", trades: 0, wins: 0, net: 0, dd: 0, worst: 0 };
   const list = (trades || []).filter((t) => keyOf(t) !== null).sort((a, b) => a.exit_ts - b.exit_ts || a.entry_ts - b.entry_ts);

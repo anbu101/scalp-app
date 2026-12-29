@@ -20,6 +20,8 @@
 // distort the combined drawdown — the one number this page exists for. As a
 // consequence, the per-strategy Max DD shown HERE can differ slightly from
 // the same run's own Advanced tab (which steps its curve at entry_ts).
+// ── BOUGHT_DAY_20261229 ── (TD-421) figures by day, week, month, quarter or year count a trade on the day it
+// was ENTERED, as a run's own tabs do. By exit stay: the curve, every drawdown, the tax and the financial year.
 //
 // Selection rules: 2–3 runs · one run per strategy · identical
 // date_from/date_to · status "done". Composition is blocked (with the exact
@@ -96,7 +98,7 @@ const netOf = (t) => (t.net_pnl != null ? safeNum(t.net_pnl) : safeNum(t.pnl) - 
    reads). The portfolio spreads each FY's tax over that FY's trades pro rata:
    every trade closed in the FY is scaled by (FY net − FY tax) ÷ FY net. So
      • the strategy total = net − tax withdrawn − tax due = Compare's figure,
-     • no month changes sign (the factor is > 0: tax ≤ rate × FY net),
+     • no trade changes sign (the factor is > 0: tax ≤ rate × FY net),
      • a loss inside a profitable year shrinks too (it saved tax),
      • a losing FY has no tax (its loss carries forward, as in the engine).
    Runs without a schedule stay pre-tax. */
@@ -283,7 +285,7 @@ export function composePortfolio(entries, opts = {}) {
     });
     const daily = new Map();
     for (const e of events) {
-      const k = istDayKey(e.ts);
+      const k = istDayKey(e.ets || e.ts);                // ── BOUGHT_DAY_20261229 ── the day it was entered
       daily.set(k, (daily.get(k) || 0) + e.net);
     }
     return { run, closed, events, curve, net: eq, maxDD: dd, tradeCount: closed.length, daily,
@@ -309,7 +311,7 @@ export function composePortfolio(entries, opts = {}) {
       s.events.filter((e) => e.ts > ddPeakTs && e.ts <= ddTroughTs)
         .reduce((a, b) => a + b.net, 0));
 
-  // day table over the union of realization days
+  // day table over the union of the days a trade was entered (BOUGHT_DAY_20261229)
   const dayKeys = [...new Set(perStrat.flatMap((s) => [...s.daily.keys()]))].sort();
   const days = dayKeys.map((k) => {
     const per = perStrat.map((s) => s.daily.get(k) || 0);
@@ -355,7 +357,7 @@ export function composePortfolio(entries, opts = {}) {
   }
   perStrat.forEach((s, i) => {
     for (const e of s.events) {
-      const row = monthMap.get(istDayKey(e.ts).slice(0, 7));
+      const row = monthMap.get(istDayKey(e.ets || e.ts).slice(0, 7));   // ── BOUGHT_DAY_20261229 ──
       if (!row) continue;
       row.per[i] += e.net;
       row.n[i] += 1;
@@ -1509,7 +1511,7 @@ export default function Portfolio({
                 {pf.afterTax
                   ? <>All figures below are <b style={{ color: c.text.secondary }}>net after tax</b> for {pf.perStrat.filter((x) => x.taxed).map((x) => STRAT_LABEL[x.run.strategy_id] || x.run.strategy_id).join(", ")}
                       {pf.perStrat.some((x) => !x.taxAvailable) ? <> and pre-tax net for {pf.perStrat.filter((x) => !x.taxAvailable).map((x) => STRAT_LABEL[x.run.strategy_id] || x.run.strategy_id).join(", ")} (no tax option on those runs)</> : null}
-                      {" "}— each FY's tax ({money(-pf.combinedTax)} in all) is spread over that FY's trades pro rata, so totals match Compare's "Net after tax" and no month flips sign.</>
+                      {" "}— each FY's tax ({money(-pf.combinedTax)} in all) is spread over that FY's trades pro rata, so totals match Compare's "Net after tax".</>
                   : <>All figures below are <b style={{ color: c.text.secondary }}>pre-tax net</b> — switch the basis to see them after tax.</>}
                 {pf.perStrat.some((x) => x.taxUnplaced > 0) && <> ⚠ {money(pf.perStrat.reduce((a, x) => a + x.taxUnplaced, 0))} of stamped tax had no matching FY profit in the loaded trades and was not deducted.</>}
               </div>
@@ -1793,7 +1795,7 @@ export default function Portfolio({
                   </tbody>
                 </table>
                 <div style={{ marginTop: spacing.md, fontSize: 11, color: c.text.tertiary, lineHeight: 1.5 }}>
-                  Computed over the union of the pair's realization days (a day only one side traded counts as 0 for the other).
+                  Computed over the days either of the pair entered a trade (a day only one side traded counts as 0 for the other).
                   Low or negative correlation means their loss days don't coincide — that's structural DD reduction.
                   High positive correlation means the reduction you see may be luck of the sample.
                 </div>
