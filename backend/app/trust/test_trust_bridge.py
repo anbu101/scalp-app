@@ -357,6 +357,9 @@ sent, pulls = [], []
 state = {"admin": True, "pull": {"state": "pulled", "id": SRC}}
 TJ.is_admin = lambda: state["admin"]
 TJ._notify = lambda text: sent.append(text)
+SET = TM.settings_path()
+SET.parent.mkdir(parents=True, exist_ok=True)
+SET.write_text(json.dumps({"sender": True}))               # ── SLIP_SENDER_20261229 ──
 TJ._recorder = lambda: REC
 TM.pull = lambda source=None, now=None: (pulls.append(source), dict(state["pull"]))[1]
 NOW = ts(DAY, "17:10:00")
@@ -374,8 +377,8 @@ last = TS.last_run(SRC, status="ok")
 check("TC-TRUST-0077", "a new copy is analysed, stored and one line is sent",
       r["state"] == "ok" and last and last["mirror_at"] == MIRROR_AT and last["d_from"] == DAY and last["d_to"] == DAY
       and len(sent) == 1 and len(TS.day_rows(SRC)) >= 1, r)
-check("TC-TRUST-0077", "the report names the strategy, the slippage of an order and the result of a day, never the machine",
-      "VPS test" not in sent[0] and "Timberwolf" in sent[0] and "Slippage per order: ₹23. Our limit is ₹32, so ₹9 under it" in sent[0] and "Result of a day: " in sent[0], sent[0])
+check("TC-TRUST-0077", "the report names the strategy, the slippage of an order and the result of a day, and on which machine the trades were",
+      "\nReal-money trades on: VPS test\n" in sent[0] and "Timberwolf" in sent[0] and "Slippage per order: ₹23. Our limit is ₹32, so ₹9 under it" in sent[0] and "Result of a day: " in sent[0], sent[0])
 state["pull"] = {"state": "current", "id": SRC}
 r = TJ.run(now=NOW + 3600, replay=stub_replay)
 check("TC-TRUST-0077", "the same copy is not worked on twice: no second run, no second line",
@@ -400,6 +403,31 @@ r2 = TJ.run(now=NOW + 4100, replay=stub_replay, force=True)
 r3 = TJ.run(now=NOW + 4200, replay=stub_replay, force=True)
 check("TC-TRUST-0128", "the channel did not get the evening's report: \"Run now\" sends it, once", len(sent) == 4 and r2["state"] == r3["state"] == "ok", (r, r2, r3, len(sent)))
 TJ._notify = lambda text: sent.append(text)
+# ── SLIP_SENDER_20261229 ── one Mac sends; a restart in between
+del sent[1:]
+for i, cfg in enumerate(({}, {"sender": False}, {"sender": True, "telegram": False})):
+    SET.write_text(json.dumps(cfg))
+    meta_f.write_text(json.dumps({"id": SRC, "label": "VPS test", "latest_at": MIRROR_AT + 180 + i}))
+    r = TJ.run(now=NOW + 4300 + i, replay=stub_replay)
+    check("TC-TRUST-0131", f"a Mac that is not the sender ({cfg}) works the report out and sends nothing",
+          r["state"] == "ok" and len(sent) == 1 and TS.last_run(SRC)["mirror_at"] == MIRROR_AT + 180 + i, (r, len(sent)))
+SET.write_text(json.dumps({"sender": True}))
+meta_f.write_text(json.dumps({"id": SRC, "label": "VPS test", "latest_at": MIRROR_AT + 200}))
+
+
+def closing(*a, **k):
+    raise ImportError("the app was swapped")
+
+
+_line = TJ.line_for
+TJ.line_for = closing
+r = TJ.run(now=NOW + 4400, replay=stub_replay)
+TJ.line_for = _line
+r2 = TJ.run(now=NOW + 4500, replay=stub_replay)
+r3 = TJ.run(now=NOW + 4600, replay=stub_replay)
+check("TC-TRUST-0132", "the app is restarted before the report is sent: the next try of the evening sends it, once",
+      r["state"] == "failed" and r2["state"] == r3["state"] == "current" and len(sent) == 2 and "Real-money trades on: VPS test" in sent[1]
+      and "Timberwolf" in sent[1], (r, r2, r3, len(sent)))
 meta_f.write_text(json.dumps({"id": SRC, "label": "VPS test", "latest_at": MIRROR_AT}))
 del sent[1:]
 

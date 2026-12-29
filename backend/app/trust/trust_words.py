@@ -70,11 +70,16 @@ def verdict(S: dict, plan: float) -> str:
     return "➖ Not clear yet: slippage is close to the plan"
 
 
-def evening(summary: dict, name: Callable[[str], str]) -> str:
+def whose(label: str) -> str:
+    """── SLIP_SENDER_20261229 ── (DEF-411) whose trades: they are not those of the Mac whose bot sends the message."""
+    return f"Real-money trades on: {label}\n" if label else ""
+
+
+def evening(summary: dict, name: Callable[[str], str], label: str = "") -> str:
     w = summary.get("window") or {}
     first, last = w.get("from"), w.get("to")
     span = _day(last, True) if not first or first == last else f"{_day(first)} to {_day(last, True)}"
-    head = [f"📊 {TITLE}", f"{span}. All amounts are for 1 lot."]
+    head = [f"📊 {TITLE}", f"{whose(label)}{span}, all these days together. All amounts are for 1 lot."]
     s_all, g_all, checks = summary.get("S") or {}, summary.get("G") or {}, summary.get("checks") or {}
     blocks: List[str] = []
     for sid in sorted(set(s_all) | set(g_all), key=name):
@@ -91,6 +96,9 @@ def evening(summary: dict, name: Callable[[str], str]) -> str:
             out.append(f"Result of a day: {_result(G['G_per_lot_session'])}")
         elif TC.family(sid) in TC.LOTS:
             out.append("Result of a day: not compared yet, only the price is")
+        day = (summary.get("last_day") or {}).get(sid)
+        if out and day and last and day < last:            # ── SLIP_SENDER_20261229 ── it is in the report by its earlier trades
+            out.insert(0, f"No trade on {_day(last)}, the last one was on {_day(day)}")
         if out:
             blocks.append("\n".join([name(sid)] + out))
     for sid in summary.get("live_now") or []:
@@ -100,7 +108,7 @@ def evening(summary: dict, name: Callable[[str], str]) -> str:
     if unc:
         blocks.append("Real trades not compared yet: " + ", ".join(name(sid) for sid in sorted(unc)))
     if not blocks:
-        return "\n".join(head[:1] + [f"{span}. No real trades to compare yet."])
+        return "\n".join(head[:1] + [f"{whose(label)}{span}. No real trades to compare yet."])
     foot = ["What this means",
             "The backtest is our test of each strategy on recorded market prices. This report checks that real trading keeps up with it.",
             "Slippage per order: how much worse our real price was than the market price at the planned time. The backtests of Beacon and "
@@ -109,7 +117,7 @@ def evening(summary: dict, name: Callable[[str], str]) -> str:
     return "\n\n".join(["\n".join(head)] + blocks + ["\n".join(foot)])
 
 
-def week(summary: dict, day_rows: List[dict], today: date, name: Callable[[str], str]) -> str:
+def week(summary: dict, day_rows: List[dict], today: date, name: Callable[[str], str], label: str = "") -> str:
     mon = today - timedelta(days=today.weekday())
     rows: Dict[str, List[dict]] = {}
     for r in day_rows:
@@ -129,5 +137,5 @@ def week(summary: dict, day_rows: List[dict], today: date, name: Callable[[str],
         if S.get("value") is not None:
             out.append(f"Slippage per order so far: {slippage(sid, S['value'])}")
         blocks.append("\n".join([name(sid)] + out))
-    head = f"📊 {TITLE}: the week\n{_day(mon.isoformat())} to {_day(today.isoformat(), True)}. All amounts are for 1 lot."
+    head = f"📊 {TITLE}: the week\n{whose(label)}{_day(mon.isoformat())} to {_day(today.isoformat(), True)}. All amounts are for 1 lot."
     return "\n\n".join([head] + (blocks or ["No real trades to compare this week."]))

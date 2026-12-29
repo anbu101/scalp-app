@@ -14,7 +14,9 @@
 #   settings (~/.scalp-app/trust/settings.json, all optional):
 #     "era_start": "2026-12-16"   first LIVE session of the machine being mirrored
 #     "mirror_source": "<id or label>"   which backup, when more than one is offered
-#     "telegram": true            the evening line
+#     "sender": true              ── SLIP_SENDER_20261229 ── this Mac sends the reports. Without it a Mac works them out for its own Trust
+#                                 page and sends nothing: every admin's Mac runs this job, and the channel wants one report, not two
+#     "telegram": true            false = the sender sends nothing for now
 #     "enabled": true             the evening job
 #     "telegram_channel": "Market Makers"   the name of the channel the reports go to
 #   the admin's own notes, beside it: calendar.csv (day, strategy, live_status, lots, flags, defect_ids,
@@ -241,6 +243,9 @@ def analyse(tree, d_from: str, d_to: str, recorder=None, replay: Optional[Callab
     s["replays"] = replays
     s["S_split"] = split_delay_spread(out["fills"], stamps)
     s["checks"] = check_rows(out["fills"], fills, recorder, prices)
+    s["last_day"] = {}                                     # ── SLIP_SENDER_20261229 ── the last day each strategy really traded
+    for x in out["fills"]:
+        s["last_day"][x["strategy"]] = max(x["day"], s["last_day"].get(x["strategy"], ""))
     s["live_now"] = sorted({sid for (d, sid), row in cal.items() if d == max(k[0] for k in cal)
                             and str(row.get("live_status", "")).upper().startswith("LIVE")})   # ── SLIP_REPORT_20261229 ──
     s["inputs"].update({"day_books": len(books), "order_stamps": len(stamps),
@@ -377,13 +382,13 @@ def _codename(sid: str) -> str:
 
 
 def line_for(summary: dict, label: str = "VPS") -> str:
-    """── SLIP_REPORT_20261229 ── The evening report (trust_words.py). The machine's label is not in it: a channel reads it."""
+    """── SLIP_REPORT_20261229 ── The evening report (trust_words.py); its second line names the machine that traded (── SLIP_SENDER_20261229 ──)."""
     from app.trust import trust_words
-    return trust_words.evening(summary, _codename)
+    return trust_words.evening(summary, _codename, label)
 
 
 def _sent(sid: str, value: Optional[int] = None) -> Optional[int]:
-    """── LIVE_DAY1_20261229 ── The copy (its time) whose report the channel got last; 0 = the last one did not get there; None = not known. value: remember it."""
+    """── LIVE_DAY1_20261229 ── The copy (its time) whose report the channel got last; 0 = the last one did not get there; -1 = the app stopped before it was sent (── SLIP_SENDER_20261229 ──); None = not known. value: remember it."""
     p = _trust_dir() / "sent.json"
     try:
         d = json.loads(p.read_text())
@@ -397,6 +402,12 @@ def _sent(sid: str, value: Optional[int] = None) -> Optional[int]:
             _audit(f"sent.json not written: {type(e).__name__}")
         return value
     return d.get(sid)
+
+
+def _sends() -> bool:
+    """── SLIP_SENDER_20261229 ── (TD-425) Is this the one Mac that sends the reports?"""
+    st = _settings()
+    return st.get("sender") is True and st.get("telegram", True) is not False
 
 
 def _notify(text: str) -> bool:
@@ -438,6 +449,8 @@ def run(source: Optional[str] = None, now: Optional[float] = None, pull: bool = 
         mirror_at = int(meta.get("latest_at") or 0) or None
         last = TS.last_run(sid, status="ok")
         if last and not force and last.get("mirror_at") == mirror_at:
+            if notify and _sends() and _sent(sid) == -1:   # ── SLIP_SENDER_20261229 ── (DEF-412) worked out, then the app was closed
+                _sent(sid, 0 if _notify(line_for(last.get("summary") or {}, label)) is False else int(mirror_at or 0))
             return {"state": "current", "id": sid, "run_id": last["id"]}
         d_to = datetime.fromtimestamp(mirror_at or now, IST).date()
         d_from = max(date.fromisoformat(str(st.get("era_start") or ERA_START)), _sessions_back(d_to, MAX_SESSIONS))
@@ -447,15 +460,18 @@ def run(source: Optional[str] = None, now: Optional[float] = None, pull: bool = 
         res = analyse(tree, d_from.isoformat(), d_to.isoformat(), replay=replay, calendar_csv=tdir / "calendar.csv",
                       marks_csv=tdir / "marks.csv", label=label)
         summary, notes = res["summary"], res["notes"]
+        had = _sent(sid)
+        if had is None and last:
+            had = last.get("mirror_at")
+        send = notify and _sends() and (mirror_at is None or had != mirror_at)
+        if send:
+            _sent(sid, -1)                                 # ── SLIP_SENDER_20261229 ── before the run is stored: a later try of the evening sends it
         rid = TS.save_run(sid, label, d_from.isoformat(), d_to.isoformat(), mirror_at, "ok", time.time() - t0,
                           summary, notes, res, int(now))
         text = line_for(summary, label)
         _audit("evening job: " + text.replace("\n", " | "))
         # ── LIVE_DAY1_20261229 ── the channel gets the report of a copy once: "Run now" works it out again, and sends only what did not get there
-        had = _sent(sid)
-        if had is None and last:
-            had = last.get("mirror_at")
-        if notify and st.get("telegram", True) and (mirror_at is None or had != mirror_at):
+        if send:
             _sent(sid, 0 if _notify(text) is False else int(mirror_at or 0))
         return {"state": "ok", "id": sid, "run_id": rid, "from": d_from.isoformat(), "to": d_to.isoformat(),
                 "line": text, "notes": notes}
@@ -544,7 +560,7 @@ def import_async(folder, d_from: str, d_to: str, source: str, label: str) -> boo
 def week_text(run: dict, day_rows: List[dict], today: date) -> str:
     """The Friday report: each strategy's week (Mon..today) from the stored days (── SLIP_REPORT_20261229 ── trust_words.py)."""
     from app.trust import trust_words
-    return trust_words.week(run.get("summary") or {}, day_rows, today, _codename)
+    return trust_words.week(run.get("summary") or {}, day_rows, today, _codename, str(run.get("label") or ""))
 
 
 def friday_job(now: Optional[float] = None) -> Optional[str]:
@@ -552,7 +568,7 @@ def friday_job(now: Optional[float] = None) -> Optional[str]:
     machine, never a VPS, once per week (a marker file), nothing when there is no good run yet."""
     try:
         from app.trust import trust_store as TS
-        if on_vps() or not is_admin() or _settings().get("telegram", True) is False:
+        if on_vps() or not is_admin() or not _sends():
             return None
         now = time.time() if now is None else now
         today = datetime.fromtimestamp(now, IST).date()

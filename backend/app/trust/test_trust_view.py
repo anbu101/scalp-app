@@ -236,10 +236,14 @@ check("TC-TRUST-0093", "the week counts Monday to today only, for one lot, and n
       "14 Dec to 18 Dec 2026" in w and "Result of a day this week: ₹75 less than the backtest (2 days)" in w
       and "Slippage per order so far: ₹22. Our limit is ₹32, so ₹10 under it" in w and "300" not in w, w)
 sent.clear()
+from app.trust import trust_mirror as TMI  # noqa: E402
+TMI.settings_path().parent.mkdir(parents=True, exist_ok=True)
+check("TC-TRUST-0131", "the week's report: a Mac that is not the sender sends nothing", TJ.friday_job(now=FRI) is None and sent == [])
+TMI.settings_path().write_text('{"sender": true}')         # ── SLIP_SENDER_20261229 ──
 t1 = TJ.friday_job(now=FRI)
 t2 = TJ.friday_job(now=FRI + 600)
 check("TC-TRUST-0093", "it goes out once a week, for the mirrored machine (not an imported kit)",
-      t1 and "VPS" not in t1 and "Velvet" in t1 and t2 is None and len(sent) == 1, (t1, t2))
+      t1 and "\nReal-money trades on: " in t1 and "Velvet" in t1 and t2 is None and len(sent) == 1, (t1, t2))
 os.environ["SCALP_SUPERVISED"] = "systemd"
 check("TC-TRUST-0093", "never on a VPS", TJ.friday_job(now=FRI + 8 * 86400) is None and len(sent) == 1)
 os.environ.pop("SCALP_SUPERVISED")

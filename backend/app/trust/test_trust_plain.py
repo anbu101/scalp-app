@@ -158,6 +158,10 @@ check("TC-TRUST-0130", "slippage beside what is planned for it, never as worse t
           "₹8. The backtest counts ₹40, so ₹32 better than planned", "₹90. The backtest counts ₹60, so ₹30 worse than planned",
           "₹40. The backtest counts ₹40, so just as planned", "₹77. Our limit is ₹32, so ₹45 over it", "none, our price was ₹3 better. Our limit is ₹32"]
       and "backtest's" not in t)      # ── SLIP_WORDS_20261229 ──
+t2 = TW.evening({**summ, "last_day": {"VET_V1": "2026-12-28", "SNX_V1": D}}, TJ._codename, "Dhivakar VPS")   # ── SLIP_SENDER_20261229 ──
+check("TC-TRUST-0133", "whose trades and which days; a strategy that did not trade on the last day says when it did",
+      t2.split("\n")[1] == "Real-money trades on: Dhivakar VPS" and "all these days together" in t2.split("\n")[2]
+      and "Velvet\nNo trade on 29 Dec, the last one was on 28 Dec\n✅ Good" in t2 and t2.count("No trade on") == 1, t2)
 check("TC-TRUST-0124", "Sphinx: the day is not compared yet, orders without a price are counted; Beacon LIVE without a trade is named",
       "Result of a day: not compared yet" in t and "No market price for 2 orders" in t and "Beacon\nTrades with real money; no finished trade" in t)
 check("TC-TRUST-0124", "no word only the app's makers know, and nothing that points to an account",
