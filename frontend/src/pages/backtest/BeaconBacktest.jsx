@@ -6,6 +6,7 @@
 import React from "react";
 import { colors, spacing, typography, pnlStyle } from "../../tokens";
 import { fmtMoney, fmtPct, fmtPrice } from "../../components/kit/format";
+import { DataNotes } from "./DataNotes";   // ── INDEX_RECORDER_20261229 ──
 import { BB3_DEFAULTS, BB3_SECTIONS, bb3ByLeg, bb3ByYear, bb3ConfigOf, bb3Sentence } from "./beaconConfig";
 
 const LS_KEY = "scalp_backtest_bb_v3";
@@ -92,11 +93,12 @@ export function Table({ head, rows, first }) {   // ── SNX_V1_20261228 ─�
 }
 
 // Calls, puts and the weekend call each on a line, then the run year by year.
-export function BeaconLegs({ trades, Card }) {
+export function BeaconLegs({ trades, Card, diag }) {
   const legs = bb3ByLeg(trades), years = bb3ByYear(trades);
-  if (!legs.length) return null;
+  if (!legs.length) return <DataNotes diag={diag} />;
   return (
     <Card style={{ marginBottom: spacing.lg }}>
+      <DataNotes diag={diag} />
       <div data-bb3-by-leg style={{ marginBottom: spacing.lg }}><Table head="Leg" rows={legs} first="All legs" /></div>
       <div data-bb3-by-year><Table head="Year bought" rows={years} first="All years" /></div>
     </Card>

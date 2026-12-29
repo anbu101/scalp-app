@@ -37,6 +37,7 @@ import { FibForm, FibPoints, loadFibForm, saveFibForm } from "./backtest/FibBack
 import { fibConfigOf, fibDescribe, fibPointsByRule, fibPointsByYear, isFibConfig } from "./backtest/fibConfig";   // ── FIB_V1_20261224 ──
 import { BeaconForm, BeaconLegs, loadBb3Form, saveBb3Form } from "./backtest/BeaconBacktest";   // ── BB3_BACKTEST_20261226 ──
 import { bb3ConfigOf, bb3Describe, isBb3Config } from "./backtest/beaconConfig";   // ── BB3_BACKTEST_20261226 ──
+import { notesCsv } from "./backtest/notesText";   // ── INDEX_RECORDER_20261229 ──
 import { SphinxForm, SphinxLegs, loadSnxForm, saveSnxForm } from "./backtest/SphinxBacktest";   // ── SNX_V1_20261228 ──
 import { snxConfigOf, snxDescribe, isSnxConfig } from "./backtest/sphinxConfig";   // ── SNX_V1_20261228 ──
 import { emcFormFromSaved } from "../strategies/emc/emcFormDefaults";   // ── EMC_FORM_EDE_20261215 ──
@@ -1076,6 +1077,7 @@ function buildCsv(trades, summary, metrics, strategyId, config, diag) {   // ─
     lines.push(`Max drawdown,${summary.max_drawdown != null ? Math.round(summary.max_drawdown) : ""}`);
     lines.push("");
   }
+  lines.push(...notesCsv(diag, csvEscape));   // ── INDEX_RECORDER_20261229 ── days without candles, in words
 
   // ── CBO_PARAMS_EXPORT_20260830 ── the file must SAY what produced it:
   // full flattened config (strategy-agnostic; nested objects become dotted
@@ -5531,8 +5533,8 @@ export default function Backtest() {
               </div>
 
               {resultStrategy === "FIB_V1" && <FibPoints trades={trades} config={resultConfig} Card={Card} />}   {/* ── FIB_V1_20261224 ── */}
-              {resultStrategy === "BB_V3" && <BeaconLegs trades={trades} Card={Card} />}   {/* ── BB3_BACKTEST_20261226 ── */}
-              {resultStrategy === "SNX_V1" && <SphinxLegs trades={trades} Card={Card} />}   {/* ── SNX_V1_20261228 ── */}
+              {resultStrategy === "BB_V3" && <BeaconLegs trades={trades} Card={Card} diag={runDiagOf(s)} />}   {/* ── BB3_BACKTEST_20261226 ── */}
+              {resultStrategy === "SNX_V1" && <SphinxLegs trades={trades} Card={Card} diag={runDiagOf(s)} />}   {/* ── SNX_V1_20261228 ── */}
               <Card>
                 <div style={{ overflowX: "auto" }}>
                   <table style={{ width: "100%", borderCollapse: "collapse", ...typography.bodyMedium }}>

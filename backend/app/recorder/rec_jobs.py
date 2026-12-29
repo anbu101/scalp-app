@@ -18,6 +18,8 @@
 #   outside 09:00–15:45  catch-up: up to 3 past sessions (last 14 days, never
 #            before the 2026-09-01 cutover) that have no final pull yet
 #   after the final pull  one consistent backup copy of NIFTY.db per day
+#   15:50    Sensex and BankNifty into files of their own (INDEX_RECORDER_20261229, rec_index.py); the Mac is kept
+#            awake until 16:10 for it, and until 17:25 when a try failed; a day that stays incomplete is told on Telegram
 #   when no recording is due  (REC_COMPACT_20261227) a file in the usual format is changed,
 #            once, to the smaller one (rec_compact.py)
 #
@@ -41,6 +43,7 @@ from app.recorder import rec_pull as RP
 FENCE = RD.FENCE
 CONFIG_MIN = 9 * 60 + 14
 AWAKE_FROM, AWAKE_UNTIL = 9 * 60, 15 * 60 + 45
+AWAKE_FOR_INDEX = 16 * 60 + 10          # ── INDEX_RECORDER_20261229 ── awake until the Sensex and BankNifty pull of 15:50 is through
 BURST_FROM, BURST_UNTIL = 9 * 60 + 13, 9 * 60 + 18
 INCR_FROM = 9 * 60 + 45
 INCR_EVERY_S = 30 * 60
@@ -380,7 +383,7 @@ def run_pass(now: Optional[int] = None, *, kite_factory=None, force_day: Optiona
                 "SELECT 1 FROM session_config WHERE day=? LIMIT 1", (today.isoformat(),)).fetchone():
             done["steps"].append(("session_config", capture_session_config(conn, today, now)))
         if trading and AWAKE_FROM <= mod < AWAKE_UNTIL:
-            ensure_awake(now)
+            ensure_awake(now, AWAKE_FOR_INDEX)
         if BURST_FROM <= mod < BURST_UNTIL:
             return done
         if now < STATE.kite_backoff_until:
@@ -726,5 +729,8 @@ def _driver_pass() -> None:
     # older file is changed to the smaller format once, when no recording is due (rec_compact.py). Needs no Kite.
     run_pass()
     watch_missed()
+    from app.recorder import rec_index as RX          # ── INDEX_RECORDER_20261229 ── Sensex and BankNifty, evenings only, on this same worker
+    RX.run()
+    RX.watch()
     from app.recorder import rec_compact as RC
     RC.auto()

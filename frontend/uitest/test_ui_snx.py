@@ -11,6 +11,7 @@ import json
 import os
 import re
 import socket
+import sqlite3
 import sys
 import time
 import urllib.request
@@ -226,6 +227,31 @@ def main():
         pg.context.close()
         pg = open_page(b, 1440, 900, "dark", stored=("scalp_backtest_snx_v2", {"lots": 10}))
         check("TC-SPHUI-0100", field(pg, "Option, size and limits", "Buys and timed sales at").input_value() == "open", "an untouched form kept from before opens on the live moment")
+        pg.context.close()
+
+        print("Days without candles")                                      # ── INDEX_RECORDER_20261229 ──
+        c = sqlite3.connect(APP_HOME / "backtest" / "corpus" / "BANKNIFTY.db")
+        for d in DAYS[-3:]:
+            c.execute("DELETE FROM bt_c1m WHERE ts>=? AND ts<? AND grp_id<>(SELECT grp_id FROM bt_groups WHERE instrument_type='SPOT')", (FX.t915(d) - 600, FX.t915(d) + 86400 - 600 * 60))
+        c.commit(), c.close()
+        pg = open_page(b, 1440, 1000, "dark")
+        run_now(pg)
+        note = pg.locator("[data-run-notes]").inner_text()
+        check("TC-SPHUI-0110", "Some market data is missing." in note and "BankNifty candles are missing for 21, 22 and 23 Aug 2024. The range break was judged on two indexes instead of three" in note
+              and "Download them on Backtest, Backfill." in note, "the result names the days without BankNifty candles and says what the run did", note)
+        with pg.expect_download() as dl:
+            pg.get_by_role("button", name=re.compile("Download CSV")).first.click()
+        csv = open(dl.value.path(), encoding="utf-8").read()
+        check("TC-SPHUI-0111", "DATA NOTES\n\"BankNifty candles are missing for 21, 22 and 23 Aug 2024." in csv, "the CSV of the run says the same", csv[:900])
+        for w, theme in ((1440, "dark"), (1100, "light"), (390, "dark")):
+            pg.set_viewport_size({"width": w, "height": 900})
+            pg.evaluate("t => document.documentElement.setAttribute('data-theme', t)", theme)
+            pg.wait_for_timeout(400)
+            box = pg.locator("[data-run-notes]").bounding_box()
+            check("TC-SPHUI-0112", box["x"] >= 0 and box["x"] + box["width"] <= w + 1 and pg.errors == [], f"{w} px: the box stays on the page", (box, pg.errors))
+            if SHOTS:
+                pg.locator("[data-run-notes]").scroll_into_view_if_needed()
+                pg.screenshot(path=os.path.join(SHOTS, f"snx-notes-{w}.png"))
         pg.context.close()
 
         print("Widths, themes and the standard licence")

@@ -19,6 +19,8 @@
 #       both fills. Charges at BSE's exchange rate (0.0325 % of the premium).
 #   R5  The run reads up to 59 sessions before date_from (the price check and the gauge look back) and the session after
 #       date_to (it sells the last weekend or evening option). No trade is opened there.
+#   R7  ── INDEX_RECORDER_20261229 ── (DEF-410) Days whose candles are not stored are named in diag "data_notes", with what that
+#       means for the run (_notes). A weekend or evening option whose next session is not stored is left out, never sold a day later.
 #   R6  lot_size 0 = the contract's own lot: 20 units, 25 from the expiry of 7 Jan 2027 on.
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from typing import Callable, Dict, List, Optional
 
 from app.backtest.snx import sphinx_data as data
 from app.backtest.snx import sphinx_sim as sim
+from app.backtest.util import index_days as idd
 from app.engine.snx_v1 import sphinx_core as core
 from app.engine.snx_v1 import sphinx_lines as lines
 
@@ -282,7 +285,7 @@ def _impl(db_path, strategy_id, date_from, date_to, config_override, progress_cb
 
         lot = lot_of(cfg)
         res = sim.run(src, store, cfg, start=date_from, end=date_to, first_day=data.FIRST_DAY, lot_of=lot,
-                      slip_pct=float(cfg["slippage_pct"]), left_of=left_of(src.sessions), progress=prog, cancelled=cancel_cb,
+                      slip_pct=float(cfg["slippage_pct"]), left_of=left_of(src.sessions), progress=prog, cancelled=cancel_cb, sold_in=_sold_in(src, begin, date_to),
                       charges=lambda a, b, q: charges_for_long_trade(entry_price=a, exit_price=b, qty=q, exchange="BSE").total_charges)
     finally:
         if store is not None:
@@ -299,6 +302,16 @@ def _impl(db_path, strategy_id, date_from, date_to, config_override, progress_cb
     for ix, n in res["missing"].items():
         if n:
             diag[f"days_no_{data.WORDS[ix].lower()}_chain"] = n
+    for ix in core.INDEXES:                                # ── INDEX_RECORDER_20261229 ── only when there is something to say
+        n = sum(d in src.recorded.get(ix, ()) for d in res["span"])
+        if n:
+            diag[f"days_recorded_{data.WORDS[ix].lower()}"] = n
+        n = len(res["live"].get(ix, ()))                   # also of the sessions the first days look back on
+        if n:
+            diag[f"days_gauge_seen_by_app_{data.WORDS[ix].lower()}"] = n
+    notes = _notes(src, res, cfg, begin, date_to)
+    if notes:
+        diag["data_notes"] = notes
     for leg, n in res["signals"].items():
         diag[f"signals_{leg}"] = n
     for t in trades:
@@ -312,6 +325,90 @@ def _impl(db_path, strategy_id, date_from, date_to, config_override, progress_cb
                     f"net {summary['net_pnl']:,.0f}, DD {summary['max_drawdown']:,.0f}")
     return {"run_id": str(uuid.uuid4()), "summary": summary, "config": cfg, "trades": trades,
             "strategy_id": strategy_id}
+
+
+def _not_there(src, a: date, b: date) -> set:
+    """── INDEX_RECORDER_20261229 ── The trading days from a to b without Sensex candles: the exchange's calendar knows them, or the
+    other two indexes have them (not the special sessions of a Saturday or Sunday: the app does not trade them)."""
+    held = {d for ix in ("N", "B") for d, n in src._n[ix].items() if n >= core.MIN_CANDLES and a <= d <= b and d.weekday() < 5}
+    return (held | set(idd.finished_sessions(a, b))) - set(src.sessions)
+
+
+def _sold_in(src, begin: date, end: date) -> Dict[date, date]:
+    """── INDEX_RECORDER_20261229 ── {a tested session: the trading day after it}, only where that day is not stored."""
+    from app.utils.market_hours import is_trading_day
+    s, out = src.sessions, {}
+    gone = sorted(_not_there(src, begin, s[-1]))
+    for d, nxt in zip(s, s[1:] + [None]):
+        if not begin <= d <= end:
+            continue
+        x = next((g for g in gone if d < g), None) if nxt else d + timedelta(days=1)
+        while nxt is None and not is_trading_day(x):
+            x += timedelta(days=1)
+        if x is not None and (nxt is None or x < nxt):
+            out[d] = x
+    return out
+
+
+def _notes(src, res: dict, cfg: dict, begin: date, end: date) -> List[str]:
+    """── INDEX_RECORDER_20261229 ── What the run says about candles that are not stored, in words: which days, what it did there."""
+    out: List[str] = []
+    span, gaps, live = [d for d in res["span"] if d.weekday() < 5], res["gaps"], res["live"]
+    USUAL = "no usual range yet"
+
+    def cause(ix, d) -> set:
+        """The days whose candles are missing when index ix cannot be read on day d: that day, or some of those its usual day range is made of."""
+        if (ix, d) not in gaps:
+            return set()
+        if gaps[(ix, d)] != USUAL:
+            return {d}
+        i = src._pos[d]
+        return {x for x in src.sessions[max(0, i - core.RANGE_DAYS):i] if src.index_day(ix, x) is None}
+
+    # Sensex: a session without it is not there at all; a session without its options is not tested.
+    lost = _not_there(src, begin, end) | {d for d in span if gaps.get(("S", d), USUAL) != USUAL}
+    if lost:
+        out.append(f"Sensex candles are missing for {idd.days_words(lost)}: {idd.these(lost)} {'was' if len(lost) == 1 else 'were'} not tested, "
+                   f"and the days after can differ from live. {idd.GET_THEM}")
+    night = " and ".join(w for w, on in (("weekend", cfg["weekend_on"]), ("evening", cfg["evening_on"])) if on)
+    named = {"S": set(lost)}
+    for ix in ("N", "B"):
+        by = {d: cause(ix, d) for d in span if d not in lost}
+        by = {d: c for d, c in by.items() if c}
+        why = named[ix] = set().union(*by.values())       # the days without candles
+        late = {d for d in by if gaps[(ix, d)] == USUAL}  # the days that only miss the usual day range because of them
+        seen = {d for d in by if d in live.get(ix, ())}
+        blind = set(by) - seen
+        other = "B" if ix == "N" else "N"
+        few = "one index" if any((other, d) in gaps and d not in live.get(other, ()) for d in blind) else "two indexes"
+        say = []
+        if cfg["break_on"] and blind:
+            on = f" on {idd.days_words(blind)}" if seen else ""
+            which = "the days after can" if not blind & why else f"{idd.these(blind & why)} {'and the days after ' if blind & late else ''}can"
+            say.append(f"The range break was judged on {few} instead of three{on}, so {which} differ from live.")
+        if cfg["break_on"] and seen:
+            say.append(f"The range break used what the app itself had read while it ran{' on ' + idd.days_words(seen) if blind else ''}.")
+        if night and any(gaps[(ix, d)] in ("no index candles", USUAL) for d in by):
+            say.append(f"The {night} trade was judged without {data.WORDS[ix]}{' as well' if say else ', so it can differ from live'}.")
+        if say:
+            out.append(f"{data.WORDS[ix]} candles are missing for {idd.days_words(why)}. {' '.join(say)} {idd.GET_THEM}")
+    # what the first days look back on: the gauge over 20 sessions, the evening trade's price check over 59
+    for ix in core.INDEXES:
+        far = core.USUAL_BACK if ix == "S" and cfg["evening_on"] and cfg["evening_price_check"] else core.GAUGE_DAYS if cfg["break_on"] else 0
+        past = [d for d in res["before"][-far:] if d.weekday() < 5] if far else []
+        if not past:
+            continue
+        seen = {d for d in past if cause(ix, d) and d in live.get(ix, ())}
+        blind = set().union(*(cause(ix, d) for d in past if d not in seen)) | (_not_there(src, past[0], begin - timedelta(days=1)) if ix == "S" else set())
+        for days, words in ((blind - named[ix], "Sphinx compares each day with the sessions before it, so the first trades of this run can differ from live."),
+                            (set().union(*(cause(ix, d) for d in seen)) - blind - named[ix], "The range break used what the app itself had read while it ran.")):
+            if days:
+                out.append(f"{data.WORDS[ix]} candles are missing for {idd.days_words(days)}, before the first day of this run. {words} {idd.GET_THEM}")
+    if res["unsold"]:
+        n = len(res["unsold"])
+        out.append(f"Sphinx asked for a trade on the evening of {idd.days_words(res['unsold'])}. {'It is' if n == 1 else 'They are'} left out: "
+                   f"the session{'' if n == 1 else 's'} {'it' if n == 1 else 'they'} would be sold in {'is' if n == 1 else 'are'} not stored.")
+    return out
 
 
 def _reason(t: dict) -> str:

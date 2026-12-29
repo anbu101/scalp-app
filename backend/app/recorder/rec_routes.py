@@ -30,6 +30,11 @@ def status(days: int = 15):
            "last_error": RJ.STATE.last_error, "backup_dir": str(folder), "backup_off_machine": off,
            "keep": int(RJ.load_settings().get("keep") or RJ.BACKUP_KEEP_DEFAULT), "enabled": RJ.enabled(), "days": [],
            "health": RJ.health()}                # ── REC_SWITCH_20261226 ── is it recording, who decides, the days missed
+    try:                                         # ── INDEX_RECORDER_20261229 ── the last Sensex and BankNifty day
+        from app.recorder import rec_index as RX
+        out["index"] = RX.status() if out["enabled"] else None
+    except Exception:
+        out["index"] = None
     if not p.exists():
         return out
     try:                                         # ── REC_COMPACT_20261227 ── usual or smaller format, and the note of the change

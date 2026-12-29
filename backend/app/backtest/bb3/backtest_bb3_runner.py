@@ -26,6 +26,9 @@
 #       to warm them up (no trade there). A weekend call bought on the last day is sold on the next
 #       session when it is stored.
 #   R6  One trade open at a time, whatever the leg.
+#   R7  ── INDEX_RECORDER_20261229 ── (DEF-410) A day the download does not have is read from recorder/BANKNIFTY.db beside
+#       db_path when this computer recorded it whole (the index alone also from a day recorded in part). Days that are
+#       stored nowhere are named in diag "data_notes"; a run over whole days has no such entry.
 
 from __future__ import annotations
 
@@ -38,6 +41,8 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from app.backtest.bb3 import beacon_sim as sim
+from app.backtest.util import index_days as idd
+from app.backtest.util.day_source import dhan_chain_whole
 from app.engine.bb_v3 import beacon_core as core
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -249,9 +254,12 @@ def early_day(d: date, minutes) -> bool:
 
 
 class Corpus:
-    """Read-only access to the BankNifty download."""
+    """Read-only access to the BankNifty download, and to the days this computer recorded itself (R7)."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, own: Optional[Path] = None):
+        self.own = Corpus(own) if own is not None and _spot_group(own) is not None else None      # ── INDEX_RECORDER_20261229 ──
+        self.whole = idd.whole_days(own) if self.own else set()
+        self.recorded: set = set()                        # the days read from there, options and index
         self.conn = _ro(path)
         self.spot = _spot_group(path)
         g = self.conn.execute("SELECT grp_id, expiry, instrument_type FROM bt_groups WHERE underlying=? "
@@ -266,6 +274,22 @@ class Corpus:
 
     def close(self):
         self.conn.close()
+        if self.own:
+            self.own.close()
+
+    def _add_recorded(self, out: Dict[date, dict], d0: date, d1: date) -> None:
+        """R7: the download goes first, one source a day."""
+        for d, day in self.own.spot_days(d0, d1).items():
+            if len(day) < sim.MIN_CANDLES:
+                continue
+            there = len(out.get(d, {})) >= sim.MIN_CANDLES
+            if there and dhan_chain_whole(self.conn, d, UNDERLYING):      # (a download that was cut off has too few strikes)
+                continue
+            if d.isoformat() in self.whole:
+                out[d] = day
+                self.recorded.add(d)
+            elif not there:
+                out[d] = day
 
     def spot_days(self, d0: date, d1: date) -> Dict[date, dict]:
         """{session date: {minute: (o, h, l, c)}} from d0 to d1, R1 applied."""
@@ -288,10 +312,14 @@ class Corpus:
             day = {m: v for m, v in by.items() if 0 <= m < core.NB}
             if day:
                 out[d] = day
+        if self.own:
+            self._add_recorded(out, d0, d1)
         return out
 
     def front_expiry(self, d: date) -> Optional[str]:
         """R2: the nearest expiry with option candles that day."""
+        if d in self.recorded:
+            return self.own.front_expiry(d)
         t0 = _day_epoch(d) + 555 * 60
         lo = (d - timedelta(days=7)).isoformat()
         for e in self.expiries:
@@ -305,6 +333,8 @@ class Corpus:
 
     def option_day(self, d: date, expiry: str):
         """-> ({(strike, side): {minute: (o, h, l, c, volume)}}, {(strike, side): tradingsymbol})."""
+        if d in self.recorded:
+            return self.own.option_day(d, expiry)
         t0 = _day_epoch(d) + 555 * 60
         g = self.groups.get(expiry) or {}
         side_of = {gid: typ for typ, gid in g.items()}
@@ -363,7 +393,7 @@ def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override,
     qty = int(cfg["lots"]) * lot_size
     ncfg = core.nested(cfg)
     slip = float(cfg["slippage_rs"])
-    src = Corpus(path)
+    src = Corpus(path, idd.recorded_path(db_path, UNDERLYING))
     diag: dict = {"underlying": UNDERLYING, "lot_size": lot_size, "corpus_db": path.name,
                   "days_total": 0, "days_traded": 0, "days_wrong_contract": 0, "days_no_options": 0,
                   "days_shifted": 0, "days_short": 0, "signals_watched": 0,
@@ -395,6 +425,10 @@ def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override,
         diag["days_total"] = len(inrange)
         diag["days_wrong_contract"] = sum(1 for s in inrange if s["date"].isoformat() in WRONG_CONTRACT_DAYS)
         diag["days_no_options"] = sum(1 for s in inrange if s["expiry"] is None)
+        n_rec = sum(1 for s in inrange if s["date"] in src.recorded)      # ── INDEX_RECORDER_20261229 ──
+        if n_rec:
+            diag["days_recorded"] = n_rec
+        _sold_in(sessions)
         first = next((i for i, s in enumerate(sessions) if s["date"] >= date_from), len(sessions))
         n_in = max(1, len(inrange))
 
@@ -406,6 +440,10 @@ def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override,
         res = sim.run(sessions, ncfg, slip=slip, qty=qty, live=cfg["fill_moment"] == "open",
                       charges=lambda a, b, q: charges_for_long_trade(entry_price=a, exit_price=b, qty=q).total_charges,
                       start=date_from, end=date_to, progress=prog, cancelled=cancel_cb)
+        nights = {t["day"] for t in res["trades"] if t["leg"] == "weekend"}
+        notes = _notes(sessions, inrange, date_from, date_to, [d for d in res["unsold"] if d not in nights])
+        if notes:                                                         # ── INDEX_RECORDER_20261229 ──
+            diag["data_notes"] = notes
     finally:
         src.close()
 
@@ -425,6 +463,40 @@ def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override,
                     f"net {summary['net_pnl']:,.0f}, DD {summary['max_drawdown']:,.0f}")
     return {"run_id": str(uuid.uuid4()), "summary": summary, "config": cfg, "trades": trades,
             "strategy_id": strategy_id}
+
+
+def _sold_in(sessions: list) -> None:
+    """── INDEX_RECORDER_20261229 ── s["sold_in"] = the trading day after a session, only where that day is not stored."""
+    from app.utils.market_hours import is_trading_day
+    if not sessions:
+        return
+    gone = sorted(set(idd.finished_sessions(sessions[0]["date"], sessions[-1]["date"])) - {s["date"] for s in sessions})
+    for s, nxt in zip(sessions, sessions[1:]):
+        x = next((g for g in gone if s["date"] < g), None)
+        if x is not None and x < nxt["date"]:
+            s["sold_in"] = x
+    x = sessions[-1]["date"] + timedelta(days=1)
+    while not is_trading_day(x):
+        x += timedelta(days=1)
+    sessions[-1]["sold_in"] = x
+
+
+def _notes(sessions: list, inrange: list, d0: date, d1: date, unsold: List[date]) -> List[str]:
+    """── INDEX_RECORDER_20261229 ── What the run says about candles that are not stored, in words (R7). unsold = the days on
+    which a weekend call was asked for whose next session is not stored."""
+    out: List[str] = []
+    lost = set(idd.finished_sessions(d0, d1)) - {s["date"] for s in sessions}
+    if lost:
+        out.append(f"BankNifty candles are missing for {idd.days_words(lost)}: {idd.these(lost)} {'was' if len(lost) == 1 else 'were'} not tested, "
+                   f"and the signals of the days after can differ from live. {idd.GET_THEM}")
+    bare = {s["date"] for s in inrange if s["expiry"] is None and s["date"].isoformat() not in WRONG_CONTRACT_DAYS}
+    if bare:
+        out.append(f"BankNifty option candles are missing for {idd.days_words(bare)}: no trade could be made on {idd.these(bare)}. {idd.GET_THEM}")
+    if unsold:
+        n = len(unsold)
+        out.append(f"Beacon asked for a weekend call on {idd.days_words(unsold)}. {'It is' if n == 1 else 'They are'} left out: "
+                   f"the session{'' if n == 1 else 's'} {'it' if n == 1 else 'they'} would be sold in {'is' if n == 1 else 'are'} not stored.")
+    return out
 
 
 def _reason(t: dict, eod: int) -> str:

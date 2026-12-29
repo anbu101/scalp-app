@@ -23,10 +23,12 @@ rule is still read then, because the weekend trade is left out when it asks for 
 from __future__ import annotations
 
 from datetime import date
+from types import SimpleNamespace
 from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from app.backtest.snx.sphinx_data import NOT_A_GAP
 from app.engine.snx_v1 import sphinx_core as core
 from app.engine.snx_v1 import sphinx_lines as SL
 from app.engine.snx_v1.sphinx_core import NB, mm
@@ -38,10 +40,23 @@ EPS = 1e-6
 
 class Reader:
     """The days' lines out of the store, kept in memory for as long as the gauge and the price check look back. Only days
-    worked out from the stored candles: what the running app saw itself (src "live") would make two machines differ."""
+    worked out from the stored candles: what the running app saw itself (src "live") would make two machines differ.
+    ── INDEX_RECORDER_20261229 ── Only the gauge, and only on a day whose candles are not stored anywhere (gaps), reads what the
+    running app saw: a reading that is there is nearer to live than none. The run says so."""
 
     def __init__(self, store):
         self.store, self._seen = store, {}
+        self.gaps: Dict[tuple, str] = {}                  # (index, day) -> why no candles
+        self.live: Dict[str, set] = {}                    # {index: the days read as the app saw them}
+
+    def seen(self, ix, d):
+        """The day's lines for the gauge."""
+        x = self.get(ix, d)
+        if x is None and (ix, d) in self.gaps:
+            x = self.store.get(ix, d)
+            if x is not None:
+                self.live.setdefault(ix, set()).add(d)
+        return x
 
     def get(self, ix, d):
         k = (ix, d)
@@ -132,19 +147,32 @@ def weekend_reading(src, days: List[date], i: int, A: list, evening: Optional[in
     return {**r, "side": side, "why": f"weekend: {why}" if why else None}
 
 
+def asks_for_a_night(src, lines, days: List[date], i: int, A: list, cfg: dict, left_of: Callable[[date, str], int]) -> bool:
+    """── INDEX_RECORDER_20261229 ── Do the rules want a weekend or evening option on session i? days = the sessions, with the one
+    it would be sold in also when its candles are not stored."""
+    r = evening_reading(src, lines, days, i, cfg, left_of)
+    wk = weekend_reading(src, days, i, A, r["side"], cfg) if cfg["weekend_on"] else {"night": False, "side": None}
+    return wk["side"] is not None or bool(cfg["evening_on"] and not wk["night"] and r["side"] is not None)
+
+
 def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_of: Callable[[str], int], slip_pct: float,
         charges: Callable[[float, float, int], float], left_of: Callable[[date, str], int],
+        sold_in: Optional[Dict[date, date]] = None,
         progress: Optional[Callable[[int, int, date, int], None]] = None, cancelled: Optional[Callable[[], bool]] = None) -> dict:
     """-> {"trades", "skipped": {words: count}, "days", "days_traded", "cancelled", "built", "read", "signals": {leg: n}}.
+    ── INDEX_RECORDER_20261229 ── sold_in = {a session: the one after it, when that one is not stored}: a weekend or evening trade
+    asked for there is left out and its day is in "unsold", and is never sold on a later day.
     src = sphinx_data.Stores with the index loaded; store = the LinesStore. Trades open on sessions from start to end; the
     sessions before start are only read, the one after end only sells a weekend or evening option."""
     days, rules, moment = src.sessions, core.leg_rules(cfg), cfg.get("fill_moment", "close")
     at = 0 if moment == "open" else 3                     # the index at the buy and at a timed sale; at a stop or target the minute's close
     lines, skipped, trades = Reader(store), {}, []
+    gauge_days = SimpleNamespace(get=lines.seen)
     out = {"trades": trades, "skipped": skipped, "days": 0, "cancelled": False, "built": 0, "read": 0,
-           "signals": {leg: 0 for leg in core.LEGS}, "missing": {ix: 0 for ix in core.INDEXES}, "no_options": 0, "no_gauge": 0}
+           "signals": {leg: 0 for leg in core.LEGS}, "missing": {ix: 0 for ix in core.INDEXES}, "no_options": 0, "no_gauge": 0,
+           "gaps": lines.gaps, "live": lines.live, "span": [], "before": [], "unsold": []}
     span = [i for i, d in enumerate(days) if max(start, first_day) <= d <= end]
-    out["days"] = len(span)
+    out["days"], out["span"] = len(span), [days[i] for i in span]
     if not span:
         return out
 
@@ -155,10 +183,13 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
         for ix, how in SL.build_day(store, src, days[i]).items():
             out["built"] += how == "built"
             out["missing"][ix] += how not in ("built", "kept") and i >= span[0]
+            if how not in ("built", "kept") and how not in NOT_A_GAP:
+                lines.gaps[(ix, days[i])] = how           # ── INDEX_RECORDER_20261229 ──
         out["read"] += 1
 
     # what the first day looks back on
     back = range(max(0, span[0] - core.USUAL_BACK), span[0])
+    out["before"] = [days[i] for i in back]
     for i in back:
         if cancelled and cancelled():
             return {**out, "cancelled": True}
@@ -184,7 +215,7 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
         if cancelled and cancelled():
             out["cancelled"] = True
             break
-        d, lost = days[i], {leg: 0 for leg in core.LEGS}
+        d, lost, asked = days[i], {leg: 0 for leg in core.LEGS}, False
         if progress:
             progress(n + 1, len(span), d, len(trades))
         read(i)
@@ -196,6 +227,11 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
         if rules["evening"]["on"] or rules["weekend"]["on"]:
             r = evening_reading(src, lines, days, i, cfg, left_of)
             wk = weekend_reading(src, days, i, A, r["side"], cfg) if rules["weekend"]["on"] else {"night": False, "side": None, "why": None}
+            to = (sold_in or {}).get(d)                    # ── INDEX_RECORDER_20261229 ──
+            if to is not None:
+                asked = asks_for_a_night(src, lines, days[:i + 1] + [to], i, A, cfg, left_of)
+                if i + 1 < len(days):
+                    r, wk = {"side": None, "why": None}, {"night": True, "side": None, "why": "weekend and evening: the next session is not stored" if asked else None}
             why = wk["why"] if wk["night"] else r["why"] if rules["evening"]["on"] else None
             if why:
                 skip(why)
@@ -206,7 +242,7 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
         if marks is not None and levels[i] is not None:
             S += [(m, 1, s, "morning", "") for m, s in core.morning_signals(*marks[i], levels[i], src.usual("S", d), cfg)]
         if rules["break"]["on"]:
-            X = core.gauge({ix: lines.get(ix, d) for ix in core.INDEXES}, SL.recent(lines, days[:i]))
+            X = core.gauge({ix: lines.seen(ix, d) for ix in core.INDEXES}, SL.recent(gauge_days, days[:i]))
             if not np.isfinite(X[mm(cfg["break_from"]):mm(cfg["break_until"]) + 1]).any():
                 out["no_gauge"] += 1
             S += [(m, 2, s, "break", f"gauge {X[m]:+.2f}") for m, s in core.break_signals(A[i], X, cfg)]
@@ -229,6 +265,7 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
             nxt = options(i + 1) if leg in core.NIGHTS else None
             if leg in core.NIGHTS and nxt is None:
                 skip(f"{leg}: the next session has no option candles")
+                asked = True
                 continue
             spot = float(A[i][m, 3])
             k = core.pick_strike(spot, side, R["cap"] * spot, opt.quote(side, m), cfg)
@@ -250,5 +287,7 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
                            "idx_in": float(A[i][w["m_in"], at]), "idx_out": float(A[j][w["m_out"], at if w["why"] == "time" else 3])})
             free = (j, w["m_out"])
             lost[leg] += net < 0
+        if asked and (i, mm(cfg["evening_read"])) > free and not any(t["day"] == d and t["leg"] in core.NIGHTS for t in trades[-2:]):
+            out["unsold"].append(d)
     out["days_traded"] = len({t["day"] for t in trades})
     return out

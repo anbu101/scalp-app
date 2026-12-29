@@ -11,7 +11,7 @@ import { getApiBase } from "../../api/base";
 import { colors, spacing, typography } from "../../tokens";
 import { fmtDay, fmtTime, fmtWhen } from "../../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
 import { Segmented, useAsk } from "../../components/kit/ui";   // ── REC_SWITCH_20261226 ──
-import { REC_OFF_ASK, recAlert, recCanSwitch, recLine, recMissed, recTone } from "./recorderText";
+import { REC_OFF_ASK, recAlert, recCanSwitch, recIndexLine, recLine, recMissed, recTone } from "./recorderText";
 
 const F = { fmtDay, fmtTime, fmtWhen };
 const TONE = { good: "var(--c-success)", warn: "var(--c-warning)", off: "var(--c-text-secondary)", wait: "var(--c-text-secondary)" };
@@ -113,6 +113,10 @@ export default function RecorderPanel({ Card, btn, inputStyle }) {
         <div data-testid="rec-missed" style={{ fontSize: 12.5, lineHeight: 1.5, color: colors.warning, marginBottom: spacing.md }}>
           {missed} {recAlert(h, F)}
         </div>
+      )}
+      {/* ── INDEX_RECORDER_20261229 ── Sensex and BankNifty, once an evening */}
+      {h?.on && recIndexLine(st.index, F) && (
+        <div data-testid="rec-index" style={{ fontSize: 13, lineHeight: 1.5, color: colors.text.secondary, marginBottom: spacing.md }}>{recIndexLine(st.index, F)}</div>
       )}
       {err && <div style={{ fontSize: 12, color: colors.loss, marginBottom: spacing.sm }}>{err}</div>}
       {st?.last_error && <div style={{ fontSize: 12, color: colors.warning, marginBottom: spacing.sm }}>Last pass stopped: {st.last_error}</div>}

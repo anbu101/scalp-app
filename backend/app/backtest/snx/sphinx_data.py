@@ -7,7 +7,9 @@
   N  NIFTY index and weekly options           backtest.db; its gaps from recorder/NIFTY.db (options from 1 Sep 2026)
   B  BankNifty index and monthly options      corpus/BANKNIFTY.db
 
-all beside db_path. A file may be in the usual or in the smaller format (compact_store.py). In the smaller one a price that
+and, for a Sensex or BankNifty day the download does not have, the candles this computer recorded itself (recorder/SENSEX.db,
+recorder/BANKNIFTY.db; ── INDEX_RECORDER_20261229 ──): the options of days recorded whole only, one source a day, the download
+goes first. All beside db_path. A file may be in the usual or in the smaller format (compact_store.py). In the smaller one a price that
 is a whole number is paise, any other is rupees; both occur inside one day.
 
 Repairs, part of the rules because results depend on them (study TD-386):
@@ -29,7 +31,8 @@ from typing import Callable, Dict, List, Optional, Tuple, Union
 import numpy as np
 
 from app.backtest.util import compact_store as _cs
-from app.backtest.util.day_source import open_ro
+from app.backtest.util import index_days as _id
+from app.backtest.util.day_source import dhan_chain_whole, open_ro
 from app.engine.snx_v1 import sphinx_core as core
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -38,6 +41,7 @@ WORDS = {"S": "Sensex", "N": "NIFTY", "B": "BankNifty"}
 FIRST_DAY = date(2023, 8, 1)               # Sensex weekly options are whole from here on; no chain before it is read
 RECORDER_FROM = date(2026, 9, 1)           # NIFTY options: gaps of the download come from the recorder
 NOT_MONTHLY = frozenset(("2024-01-25", "2024-04-24"))
+NOT_A_GAP = ("before 1 Aug 2023", "not the monthly contract")      # ── INDEX_RECORDER_20261229 ── chain_of: no download changes these
 SIDES = ("CE", "PE")
 BIG = 20.0                                 # rupees: smaller option candles are left as they are
 WHOLE = core.mm("15:20")                   # a stored day that stops before this (a download in market hours) is not read yet
@@ -267,8 +271,10 @@ class Options:
 class Stores:
     """The three histories beside one db_path. load() or load_last() first; then day by day."""
 
-    def __init__(self, files: Dict[str, _File], recorder: Optional[_File]):
+    def __init__(self, files: Dict[str, _File], recorder: Optional[_File], own: Optional[Dict[str, _File]] = None):
         self.files, self.recorder = files, recorder
+        self.own = own or {}                              # ── INDEX_RECORDER_20261229 ── Sensex and BankNifty as recorded here
+        self.recorded: Dict[str, set] = {ix: set() for ix in self.own}       # the days read from there, options and index
         self.sessions: List[date] = []
         self.moved = 0                                    # NIFTY days that were a minute early
         self._ix: Dict[str, Dict[date, np.ndarray]] = {ix: {} for ix in core.INDEXES}
@@ -281,7 +287,7 @@ class Stores:
             self.expiries["N"] = sorted({*self.expiries.get("N", []), *recorder.expiries})
 
     def close(self) -> None:
-        for f in (*self.files.values(), self.recorder):
+        for f in (*self.files.values(), self.recorder, *self.own.values()):
             if f is not None:
                 f.close()
 
@@ -297,6 +303,8 @@ class Stores:
                 for d, by in self.recorder.index_rows(d0, d1).items():
                     if d not in early:
                         raw[d] = {**by, **raw.get(d, {})}
+            if f is not None and ix in self.own:
+                self._take_recorded(ix, d0, d1, raw)
             for d, by in raw.items():
                 k = 1 if d in early else 0
                 A = core.index_day({m + k: r for m, r in by.items()})
@@ -308,6 +316,29 @@ class Stores:
         self._pos = {d: i for i, d in enumerate(self.sessions)}
         self._usual.clear()
         return self.sessions
+
+    def _take_recorded(self, ix: str, d0: date, d1: date, raw: Dict[date, Dict[int, tuple]]) -> None:
+        """── INDEX_RECORDER_20261229 ── A day the download does not have whole (a download that was cut off: too few strikes) is read
+        from what this computer recorded, when that is whole. The index alone is also taken from a day recorded in part: there is
+        no other. Whole is judged as the recorder judges it (rec_index.corpus_has)."""
+        f, whole = self.own[ix], _id.whole_days(self.own[ix].path)
+        self.recorded[ix] = set()
+        until = lambda by: max((m for m in by if 0 <= m < core.NB), default=-1)      # noqa: E731
+        for d, by in f.index_rows(d0, d1).items():
+            if until(by) < WHOLE:
+                continue
+            there = until(raw.get(d, {})) >= WHOLE
+            if there and dhan_chain_whole(self.files[ix].conn, d, NAMES[ix]):
+                continue
+            if d.isoformat() in whole:
+                raw[d] = by
+                self.recorded[ix].add(d)
+            elif not there:
+                raw[d] = by
+
+    def _of(self, ix: str, d: date) -> _File:
+        """The file the options of that day are read from."""
+        return self.own[ix] if d in self.recorded.get(ix, ()) else self.files[ix]
 
     def load_last(self, upto: date, n: int) -> List[date]:
         """The last n sessions up to and including `upto`, ready for chain_of / chain."""
@@ -330,7 +361,9 @@ class Stores:
     def expiry(self, ix: str, d: date) -> Optional[str]:
         """The nearest expiry on or after the day."""
         s = d.isoformat()
-        return next((e for e in self.expiries.get(ix, []) if e >= s), None)
+        mine = self.own[ix].expiries if ix in self.own else []                 # ── INDEX_RECORDER_20261229 ──
+        known = mine if d in self.recorded.get(ix, ()) else self.expiries.get(ix, [])
+        return next((e for e in known if e >= s), None) or next((e for e in mine if e >= s), None)
 
     def chain_of(self, ix: str, d: date) -> Union[Tuple[str, str], str]:
         """(expiry, how many candles that day has) or, in words, why there is nothing to read."""
@@ -345,14 +378,16 @@ class Stores:
             return "no contract stored"
         if ix == "B" and e in NOT_MONTHLY:
             return "not the monthly contract"
-        n, r = self.files[ix].count(e, d), 0
+        n, r = self._of(ix, d).count(e, d), 0
+        if d in self.recorded.get(ix, ()):                # ── INDEX_RECORDER_20261229 ── (another number once the day is downloaded: it is read again)
+            n, r = 0, n
         if ix == "N" and self.recorder is not None and d >= RECORDER_FROM:
             r = self.recorder.count(e, d)
         return (e, f"{n}+{r}") if n + r else "no option candles"
 
     def chain(self, ix: str, d: date, expiry: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """(strikes, close, volume, open interest) of one day, each (strikes, 2, 375): what sphinx_core.chain_lines reads."""
-        a = self.files[ix].day_rows(expiry, d)
+        a = self._of(ix, d).day_rows(expiry, d)
         if ix == "N" and self.recorder is not None and d >= RECORDER_FROM:
             r = self.recorder.day_rows(expiry, d)
             if len(r):
@@ -368,7 +403,7 @@ class Stores:
     def options(self, d: date) -> Optional[Options]:
         """The Sensex weekly options of a day, for trading; None when the store has none."""
         how = self.chain_of("S", d)
-        return None if isinstance(how, str) else Options(self.files["S"], d, how[0])
+        return None if isinstance(how, str) else Options(self._of("S", d), d, how[0])
 
 
 def _file(p: Path, underlying: str) -> Optional[_File]:
@@ -402,4 +437,5 @@ def open_stores(db_path) -> Optional[Stores]:
     files = {ix: f for ix, f in found.items() if f is not None}
     if "N" not in files and rec is not None:             # a machine that only records
         files["N"], rec = rec, None
-    return Stores(files, rec) if files else None
+    own = {ix: _file(_id.recorded_path(main, NAMES[ix]), NAMES[ix]) for ix in ("S", "B") if ix in files}     # ── INDEX_RECORDER_20261229 ──
+    return Stores(files, rec, {ix: f for ix, f in own.items() if f is not None}) if files else None

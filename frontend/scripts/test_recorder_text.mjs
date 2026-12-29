@@ -57,5 +57,16 @@ tc("TC-REC-0201", "missed days are named with what happened, and whether the Tel
   eq(V.recAlert(H({ missed: m, alert: { at: at(8, 30), sent: false } }), F), "A Telegram message could not be sent: no Telegram chat on Connections has Personal Alerts ticked.");
   eq([V.recMissed(H({}), F), V.recAlert(H({}), F), V.recMissed(H({ on: false, missed: m }), F), V.recMissed(null, F)], ["", "", "", ""]);
 });
+// ── INDEX_RECORDER_20261229 ── (TD-423)
+tc("TC-REC-0253", "Sensex and BankNifty: the last evening of each in words, and why the last try failed", () => {
+  const x = (say, day, quality, open = false) => ({ say, day, quality, open });
+  eq(V.recIndexLine({ why: null, files: { SENSEX: x("Sensex", "2026-12-15", "clean"), BANKNIFTY: x("BankNifty", "2026-12-15", "partial", true) } }, F),
+    "Sensex and BankNifty are fetched every trading day from 15:50. Sensex: Tue 15 Dec is recorded whole. BankNifty: Tue 15 Dec is recorded only in part, the app tries again.");
+  eq(V.recIndexLine({ why: "login", files: { SENSEX: x("Sensex", null, null), BANKNIFTY: x("BankNifty", "2026-12-15", "lost") } }, F),
+    "Sensex and BankNifty are fetched every trading day from 15:50. Sensex: nothing is recorded yet. BankNifty: Tue 15 Dec is not recorded. The last try failed: there is no Zerodha login.");
+  eq(V.recIndexLine({ why: null, files: { SENSEX: { ...x("Sensex", "2026-12-18", "clean"), missed: [{ day: "2026-12-17", why: "partial" }] }, BANKNIFTY: { ...x("BankNifty", "2026-12-18", "clean"), missed: [] } } }, F),
+    "Sensex and BankNifty are fetched every trading day from 15:50. Sensex: 18 Dec is recorded whole. BankNifty: 18 Dec is recorded whole. Sensex is not whole for 17 Dec: a backtest needs a download for that day.");
+  eq([V.recIndexLine(null, F), V.recIndexLine(undefined, F), V.recIndexLine({}, F)], ["", "", ""]);
+});
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

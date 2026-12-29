@@ -94,18 +94,18 @@ def _snapshot_dir() -> Path:
         return RD.app_home() / "state" / "instruments_history"
 
 
-def _rows_from_df(df) -> List[dict]:
+def _rows_from_df(df, name: str = RD.UNDERLYING, exch: str = "NFO") -> List[dict]:   # ── INDEX_RECORDER_20261229 ── also SENSEX (BFO) and BANKNIFTY
     out = []
     if df is None or getattr(df, "empty", True):
         return out
     for r in df.to_dict("records"):
         try:
-            if str(r.get("name") or "").upper() != RD.UNDERLYING:
+            if str(r.get("name") or "").upper() != name:
                 continue
             if str(r.get("instrument_type") or "") not in ("CE", "PE"):
                 continue
-            seg = str(r.get("segment") or "NFO-OPT")
-            if not seg.startswith("NFO"):
+            seg = str(r.get("segment") or f"{exch}-OPT")
+            if not seg.startswith(exch):
                 continue
             exp = r.get("expiry")
             if hasattr(exp, "isoformat"):
@@ -172,7 +172,7 @@ def expiry_kinds(rows: List[dict], d: date) -> Dict[str, str]:
     return out
 
 
-def app_contracts(d: date) -> set:
+def app_contracts(d: date, name: str = RD.UNDERLYING) -> set:   # ── INDEX_RECORDER_20261229 ── name: SENSEX, BANKNIFTY
     """── PARITY_CAPTURE_20261029 ── every NIFTY option any strategy held at
     any time on day d, paper or live, open or closed — read through the
     dashboard's leg reader. These are always recorded, even when far outside
@@ -189,8 +189,8 @@ def app_contracts(d: date) -> set:
             continue
         for l in legs:
             sym = str(l.get("symbol") or "")
-            if not sym.startswith(RD.UNDERLYING) or sym[len(RD.UNDERLYING):len(RD.UNDERLYING) + 1].isalpha():
-                continue                                   # NIFTY only (not NIFTYNXT50 etc.)
+            if not sym.startswith(name) or sym[len(name):len(name) + 1].isalpha():
+                continue                                   # this index only (not NIFTYNXT50 etc.)
             et, xt = int(l.get("entry_ts") or 0), l.get("exit_ts")
             if et and et < de and (xt is None or int(xt) >= ds):
                 out.add(sym)

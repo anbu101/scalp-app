@@ -28,7 +28,7 @@ BASE = {"on": True, "admin": True, "switch": "default", "state": "ok", "code": "
 STATE = {"health": dict(BASE), "posts": [], "gate": 200}
 DAYS = [{"day": "2026-12-24", "band_n": 280, "pulled_n": 280, "lost_n": 0, "error_n": 0, "bars": 105000, "spot_bars": 375, "completeness": 1.0, "quality": "clean",
          "last_pull_at": NOW - 600, "final_at": NOW - 600, "attempts": 1, "notes": None}]
-OVER = """() => [...document.querySelectorAll('[data-testid=rec-check], [data-testid=rec-check] *, [data-testid=rec-missed]')]
+OVER = """() => [...document.querySelectorAll('[data-testid=rec-check], [data-testid=rec-check] *, [data-testid=rec-missed], [data-testid=rec-index]')]
   .filter(e => e.getBoundingClientRect().right > innerWidth + 1).map(e => e.tagName + ' ' + e.textContent.slice(0, 40))"""
 
 
@@ -42,7 +42,9 @@ def check(tc, ok, name, note=""):
 def status():
     return {"ok": True, "db_path": "~/.scalp-app/backtest/recorder/NIFTY.db", "exists": True, "cutover": "2026-09-01", "busy": False, "last_pass": None,
             "last_error": None, "backup_dir": "~/iCloud/ScalpRecorder", "backup_off_machine": True, "keep": 7, "enabled": STATE["health"]["on"], "days": DAYS,
-            "health": STATE["health"], "size_mb": 1270.0}
+            "health": STATE["health"], "size_mb": 1270.0,
+            "index": {"why": None, "files": {"SENSEX": {"say": "Sensex", "day": DAYS[0]["day"], "quality": "clean", "at": NOW, "open": False, "missed": [{"day": "2026-12-17", "why": "partial"}]},     # ── INDEX_RECORDER_20261229 ──
+                                             "BANKNIFTY": {"say": "BankNifty", "day": None, "quality": None, "at": None, "open": False, "missed": []}}}}
 
 
 def on_settings(route):
@@ -103,6 +105,9 @@ def main():
               and sw.locator("button[aria-pressed=true]").inner_text() == "On" and pg.locator("[data-testid=rec-missed]").count() == 0,
               "the recorder card says in one line that it records, with the switch on On and no missed day", line(pg))
         shot(pg, "rec-on-1440-dark")
+        ix = pg.locator("[data-testid=rec-index]").inner_text()               # ── INDEX_RECORDER_20261229 ──
+        check("TC-REC-0254", ix.startswith("Sensex and BankNifty are fetched every trading day from 15:50. Sensex: ") and " is recorded whole. BankNifty: nothing is recorded yet. Sensex is not whole for " in ix and "a backtest needs a download for that day." in ix,
+              "the card says what was last recorded of Sensex and BankNifty", ix)
         sw.get_by_role("button", name="Off").click()
         ask = pg.locator("[data-testid=ask]")
         ask.wait_for()

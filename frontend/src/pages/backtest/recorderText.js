@@ -53,6 +53,16 @@ export function recAlert(h, f) {
   return "A Telegram message could not be sent: no Telegram chat on Connections has Personal Alerts ticked.";
 }
 
+// ── INDEX_RECORDER_20261229 ── the last evening of Sensex and BankNifty (GET /api/recorder/status, "index")
+const INDEX_DAY = { clean: "is recorded whole", partial: "is recorded only in part", lost: "is not recorded" };
+export function recIndexLine(ix, f) {
+  if (!ix || !ix.files) return "";
+  const say = Object.values(ix.files).filter(Boolean).map((x) => (!x.day ? `${x.say}: nothing is recorded yet.`
+    : `${x.say}: ${f.fmtDay(x.day)} ${INDEX_DAY[x.quality] || INDEX_DAY.partial}${x.open && x.quality !== "clean" ? ", the app tries again" : ""}.`));
+  const gone = Object.values(ix.files).filter((x) => x?.missed?.length).map((x) => `${x.say} is not whole for ${x.missed.map((m) => f.fmtDay(m.day)).join(", ")}: a backtest needs a download for ${x.missed.length === 1 ? "that day" : "those days"}.`);
+  return ["Sensex and BankNifty are fetched every trading day from 15:50.", ...say, ...gone, ix.why ? `The last try failed: ${TRY[ix.why] || TRY.other}.` : ""].filter(Boolean).join(" ");
+}
+
 export const REC_OFF_ASK = {
   title: "Switch recording off?",
   text: "Market data is then no longer stored on this computer, and no alert tells you about a missed day.\n\n"

@@ -291,7 +291,7 @@ def run(sessions, cfg=None, slip=2.0, qty=300, charges=None, late=0, live=False,
             cache[i] = Chain(dict(sessions[i], opt=(o() if callable(o) else o) or {}))
         return cache[i]
 
-    cand = []
+    cand, unsold = [], []
     stopped = False
     for i in range(N):
         if cancelled and cancelled():
@@ -334,12 +334,21 @@ def run(sessions, cfg=None, slip=2.0, qty=300, charges=None, late=0, live=False,
                 t = mk(i, i, K, off, px, bx, fb, m_in, qx, leg, side, why, mi)
                 t["shadow"] = core.guarded(cfg, a); t["sigm"] = a
                 cand.append(t)
+        to = sessions[i].get("sold_in")                   # ── INDEX_RECORDER_20261229 ── the next trading day, when it is not stored
+        if to is not None:
+            if core.weekend_ok(cfg, days[i], lv[i], (to - sessions[i]["date"]).days, str(sessions[i].get("expiry") or "") < to.isoformat()):
+                unsold.append(sessions[i]["date"])
+                if i + 1 < N:
+                    skip("weekend call: the next session is not stored")
+            if i + 1 < N:                                 # never sold on a later day
+                continue
         if w.get("on") and i + 1 < N:
             gap = (sessions[i + 1]["date"] - sessions[i]["date"]).days
             exp_change = sessions[i].get("expiry") != sessions[i + 1].get("expiry")
             if core.weekend_ok(cfg, days[i], lv[i], gap, exp_change):
                 ch, ch2 = chain(i), chain(i + 1)
                 if not ch.opt or not ch2.opt:
+                    unsold += [sessions[i]["date"]] if ch.opt else []
                     skip("weekend call: no option candles"); continue
                 k = core.pick_strike(days[i]["c"][em], "CE", ch.quote("CE", em), float(w["cap"]), cfg["pick"])
                 if k is None:
@@ -378,4 +387,4 @@ def run(sessions, cfg=None, slip=2.0, qty=300, charges=None, late=0, live=False,
             continue
         res.append(t); book.opened(t["free_ts"]); book.closed(t["leg"], t["day"], t["net"])
     return {"trades": res, "skipped": skipped, "days": N, "cancelled": stopped,
-            "watched": sum(1 for t in cand if t["shadow"])}
+            "watched": sum(1 for t in cand if t["shadow"]), "unsold": unsold}

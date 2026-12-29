@@ -6,6 +6,7 @@
 import React from "react";
 import { colors, spacing } from "../../tokens";
 import { Table } from "./BeaconBacktest";
+import { DataNotes } from "./DataNotes";   // ── INDEX_RECORDER_20261229 ──
 import { SNX_DEFAULTS, SNX_SECTIONS, snxByLeg, snxByYear, snxConfigOf, snxSentence } from "./sphinxConfig";
 
 const LS_KEY = "scalp_backtest_snx_v2";   // ── SNX_WEEKEND_20261229 ── a new name: everybody starts from the new rules
@@ -67,11 +68,12 @@ export function SphinxForm({ form, setForm, Field, inputStyle, sectionLabel }) {
 }
 
 // Each kind of trade on a line, then the run year by year.
-export function SphinxLegs({ trades, Card }) {
+export function SphinxLegs({ trades, Card, diag }) {
   const legs = snxByLeg(trades), years = snxByYear(trades);
-  if (!legs.length) return null;
+  if (!legs.length) return <DataNotes diag={diag} />;
   return (
     <Card style={{ marginBottom: spacing.lg }}>
+      <DataNotes diag={diag} />
       <div data-snx-by-leg style={{ marginBottom: spacing.lg }}><Table head="Kind of trade" rows={legs} first="All trades" /></div>
       <div data-snx-by-year><Table head="Year bought" rows={years} first="All years" /></div>
     </Card>
