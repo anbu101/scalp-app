@@ -196,6 +196,7 @@ BY_HAND = [
     # ── SNX_V1_20261228 ── Sphinx: one code with two meanings, told apart by the text
     ("SNX_PART_FILL", "SENSEX26D3185000CE: only 120 units were bought, the rest of the order was cancelled. The app goes on with these.", "part_bought"),
     ("SNX_PART_FILL", "SENSEX26D3185000CE: Zerodha shows 120 units, the app 200. It sells the 120 that are there; the others were closed outside the app. At what price is not known: ₹70.00 is counted for them, compare the result with Kite.", "part_there"),
+    ("SNX_GAUGE_SHORT", "The range break is judged without NIFTY today: of the 8 earlier days needed, 0 are stored. A backtest can show other trades.", "one_short"),      # ── THIN_HISTORY_20261229 ──
     # ── SNX_LIVE_SAFE_20261228 ── a buy that is not settled is followed
     ("FILL_TIMEOUT", "SENSEX26D3185000CE: order 1 is not settled (status OPEN). The app asks Zerodha again until it is settled, cancels its rest, and watches and sells what it has "
                      "bought. No other buy before that.", "buy_open"),

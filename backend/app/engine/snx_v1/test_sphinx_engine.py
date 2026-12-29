@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# backend/app/engine/snx_v1/test_sphinx_engine.py — ── SNX_V1_20261228 ── TC-SPH-0150…0210, 0240…0266, 0291, 0311, 0334…0339 (0240 on: ── SNX_LIVE_SAFE_20261228 ──), 0350…0365 (── SNX_WEEKEND_20261229 ──)
+# backend/app/engine/snx_v1/test_sphinx_engine.py — ── SNX_V1_20261228 ── TC-SPH-0150…0210, 0240…0266, 0291, 0311, 0334…0339 (0240 on: ── SNX_LIVE_SAFE_20261228 ──), 0350…0365 (── SNX_WEEKEND_20261229 ──), 0415, 0418 (── THIN_HISTORY_20261229 ──)
 #
 # SNX_V1 "Sphinx" live: the real SphinxEngine, SphinxManager and SphinxLines trade the made-up market of test_sphinx_live.py
 # through a fake Kite at a simulated clock (one tick a second, prices moving inside each minute). Two whole sessions and the
@@ -1624,7 +1624,12 @@ def main():
             for e in days:
                 for s in ("CE", "PE", "FUT"):
                     w.writerow([hash((name, e, s)) % 10 ** 7, 5, f"{name}{e}{s}", name, 0, e, 85000 if s != "FUT" else 0, .05, lot, s, ex + "-OPT", ex])
-    ch = SphinxFeed(lambda: None).chains(D1)
+    import app.fetcher.zerodha_instruments as ZI                # ── THIN_HISTORY_20261229 ── the list leaves out expired contracts by the clock:
+    real_now, ZI._now = ZI._now, lambda: datetime(D1.year, D1.month, D1.day, 9, 5, tzinfo=ZI.IST)     # hold it at D1, or this fails from 30 Dec 2026 on
+    try:
+        ch = SphinxFeed(lambda: None).chains(D1)
+    finally:
+        ZI._now = real_now
     check("TC-SPH-0208", "the contracts out of the instrument file as the app keeps it: Sensex 31 Dec (lot 20), NIFTY 29 Dec, BankNifty 29 Dec, calls and puts only",
           {ix: (str(e), sorted(v), {x["lot"] for x in v.values()}) for ix, (e, v) in ch.items()} == {ix: (e, [(85000.0, 0), (85000.0, 1)], {lot}) for ix, e, lot in
            (("S", "2026-12-31", 20), ("N", "2026-12-29", 65), ("B", "2026-12-29", 30))}, ch)
@@ -1714,6 +1719,32 @@ def main():
     RT._MANAGER = RT._ENGINE = None
     e = as_("admin")
     check("TC-SPH-0201", "before the engine is up the route answers with the same fields, all empty", e["ok"] and not e["running"] and set(adm) == set(e), set(adm) ^ set(e))
+
+    # ── THIN_HISTORY_20261229 ── (TD-422, DEF-409)
+    d = date(2026, 12, 29)
+    thin = {"sessions": 60, "last": "2026-12-28", "built": 1, "kept": 150, "missing": {"S": [], "N": ["2026-12-24", "2026-12-28"], "B": ["2026-12-28"]},
+            "thin": {"S": [], "N": ["2026-12-24", "2026-12-28"], "B": []}, "why": None}
+    said = []
+    for r in (thin, {**thin, "thin": {"S": [], "N": [], "B": []}}):
+        _, eng, _ = build(d, history=lambda s, u, r=r: r)
+        del LOG[:]
+        eng._history_start(d)
+        said.append(next((x for x in LOG if x.startswith("[SNX][HISTORY]")), ""))
+    check("TC-SPH-0415", "the log line of the option history says how many days of which index the store holds too little of; with none of them it is the line it was",
+          "missing {'NIFTY': 2, 'BankNifty': 1}; too little of the option chain stored for {'NIFTY': 2}, any lines the app kept itself stay; complete;" in said[0]
+          and "too little" not in said[1] and "missing {'NIFTY': 2, 'BankNifty': 1}; complete;" in said[1], said)
+    got = {}
+    for n in (0, 8):
+        wipe()
+        st = new_store(D1)
+        for d_ in st.days("N")[:-n or None]:
+            st.drop("N", d_)
+        mgr, eng, k = build(D1, store=st, morning_on=False, evening_on=False)
+        run(eng, at(D1, "09:05"), at(D1, "10:10"))
+        got[n] = (len(eng.past["N"]), eng.gauge_at is not None, [a[1] for a in ALERTS if a[0] == "SNX_GAUGE_SHORT"], codes_of("SNX_GAUGE_OFF"))
+    check("TC-SPH-0418", "NIFTY has no earlier days while Sensex and BankNifty have theirs: the gauge reads without it, and that is said once, in words; with 8 days nothing is said",
+          got[0][:2] == (0, True) and len(got[0][2]) == 1 and "without NIFTY today: of the 8 earlier days needed, 0 are stored" in got[0][2][0] and got[0][3] == []
+          and got[8] == (8, True, [], []), got)
 
     print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'all passed'}")
     return 1 if FAILS else 0

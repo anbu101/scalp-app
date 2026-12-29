@@ -118,6 +118,7 @@ _k("paper_only", "warning", "{N}: Paper only for now", "It does not trade live y
 # ── SNX_V1_20261228 ── Sphinx: one of its trades has no prices to read; live: a part of the buy, a buy that nobody confirmed but that stands in the account
 _k("one_off", "warning", "{N}: one of its trades is off today", "The option prices it needs are not complete. The other trades go on, and it comes back by itself.",
    std=("{N}: some prices are missing", "One part of the strategy waits for prices. The rest goes on."))
+_k("one_short", "warning", "{N}: range break with less data", "{raw}", std=("{N}: some history is missing", "One part of the strategy has less data than usual. The rest goes on."))   # ── THIN_HISTORY_20261229 ──
 _k("part_bought", "warning", "{N}: only part of the order filled", "The rest was cancelled. The app goes on with the part of {sym} that it has.")
 # ── SNX_LIVE_SAFE_20261228 ── (DEF-343) WAS "taken_over", which ended Sphinx's live day: now the order is followed until it is settled
 _k("buy_open", "error", "{N}: a buy is not confirmed yet", "Zerodha has not said how the order{for_sym} ended. The app asks again until it knows, sells what was bought when its time comes, and buys nothing else before that.")
@@ -343,7 +344,7 @@ for _kind, _codes in {
     "disk": "DISK_LOW DISK_CRITICAL", "disk_ok": "DISK_OK", "backup": "BACKUP_PROBLEM", "angel_list": "ANGEL_SCRIP_STALE", "contract_list": "CONTRACT_LIST_OLD",
     "sizer": "LIVE_SIZER", "holidays": "MARKET_CALENDAR", "support": "SUPPORT_CHANGE", "paper_late": "STALE_EOD_SWEEP",
     "stop_check": "STOP_MISSING", "stop_loose": "GTT_LOOSE", "stop_foreign": "GTT_NOT_OURS", "stop_fixed": "STOP_FIXED",
-    "close_all": "CLOSE_ALL",
+    "close_all": "CLOSE_ALL", "one_short": "SNX_GAUGE_SHORT",
 }.items():
     CODES.update(dict.fromkeys(_codes.split(), _kind))
 

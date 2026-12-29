@@ -10,6 +10,10 @@ The file is sphinx_lines.db beside the backtest stores (~/.scalp-app/backtest/sp
 cannot be worked out again: it may be deleted at any time.
   history   worked out from the stored candles (ensure_history, or a backtest)
   live      what the running app saw itself, minute by minute; a history day takes its place, never the other way round
+── THIN_HISTORY_20261229 ── (TD-422, DEF-409) A stored day that holds under 75 % of the strikes the rules read (a recorder
+that keeps only a few), or that has fewer than 338 minutes with option candles (it stopped, or has a hole), is no history
+day: it is not kept, takes no live day's place, and one kept by an older version goes. A stored day without open interest
+is kept, but does not take the place of a live day that has it.
 A history day carries a signature (the rules' number, the contract, how many candles that day has in the store, the index
 day it was read against), so a store that was filled or repaired since is read again."""
 from __future__ import annotations
@@ -28,7 +32,10 @@ from app.engine.snx_v1 import sphinx_core as core
 
 FILE_NAME = "sphinx_lines.db"
 KEEP = ("c", "g", "h", "p")
-RULES = 1                                # one more whenever chain_lines or the reading of the stores changes: all days are read again
+RULES = 2                                # one more whenever chain_lines or the reading of the stores changes: all days are read again
+ENOUGH = 0.75                            # ── THIN_HISTORY_20261229 ── held_share of a day that counts; the leanest whole day since Aug 2023 has 0.85
+MINUTES = 338                            # as the running app: a day with fewer known minutes is not kept; the leanest since Aug 2023 has 350
+THIN = "too little of the option chain stored"
 HISTORY, LIVE = "history", "live"
 _SIZE = core.NB * 8                      # one line, bytes
 
@@ -153,6 +160,23 @@ def signature_of(expiry: str, candles: int, ix_day: np.ndarray, ur: float) -> st
     return f"{RULES}|{expiry}|{candles}|{zlib.crc32(np.asarray(ix_day, '<f8').tobytes()):08x}|{ur:.4f}"
 
 
+def filled_minutes(K: np.ndarray, close: np.ndarray, ix: np.ndarray, step: int) -> int:
+    """── THIN_HISTORY_20261229 ── In how many minutes a quarter or more of the ten strikes each side has a candle of its own: held_share
+    counts a price until the end of the day, so it does not see candles that stop at noon."""
+    near = np.abs(np.asarray(K, float)[:, None] - step * np.round(ix / step)[None, :]) <= 10 * step + 1e-6
+    return int(((np.isfinite(close).sum(1) * near).sum(0) >= 0.25 * 2 * 21).sum())
+
+
+def held_share(K: np.ndarray, close: np.ndarray, ix: np.ndarray, step: int) -> float:
+    """── THIN_HISTORY_20261229 ── How much of what core.chain_lines reads a stored day holds, 0 .. 1: of the strikes within 1 % of
+    the index (open interest) and of the ten each side (rupees traded), calls and puts, minute by minute, the part that has had a
+    price that day; the smaller of the two."""
+    dist = np.abs(np.asarray(K, float)[:, None] - step * np.round(ix / step)[None, :])
+    has = np.isfinite(core.carry(close)).sum(1)            # (strikes, 375): 0, 1 or 2 sides
+    return min(float((has * (dist <= n * step + 1e-6)).sum()) / (2 * (2 * n + 1) * core.NB)
+               for n in (max(1, round(0.01 * float(ix[0]) / step)), 10))
+
+
 def build_day(store: LinesStore, src, day: date) -> Dict[str, str]:
     """One session of all three indexes, worked out only where it is missing or its store has changed.
     src = app.backtest.snx.sphinx_data.Stores. -> {index: "kept" | "built" | why there is nothing}."""
@@ -174,6 +198,17 @@ def build_day(store: LinesStore, src, day: date) -> Dict[str, str]:
             out[ix] = "kept"
             continue
         K, close, vol, oi = src.chain(ix, day, expiry)
+        # ── THIN_HISTORY_20261229 ── too little to read: a live day stays as it is, a history day goes
+        I, step = A[:, 3], core.STEP[ix]
+        if held_share(K, close, I, step) < ENOUGH or filled_minutes(K, close, I, step) < MINUTES:
+            if store.signature(ix, day) is not None:
+                store.drop(ix, day)
+            out[ix] = THIN
+            continue
+        seen = store.get(ix, day)
+        if seen and seen["src"] == LIVE and np.isfinite(seen["c"]).any() and held_share(K, np.where(oi > 0, oi, np.nan), I, step) < ENOUGH:
+            out[ix] = THIN                                # the live day has open interest, the stored one does not
+            continue
         store.put(ix, day, core.chain_lines(K, close, vol, oi, A[:, 3], ur, core.STEP[ix]), expiry=expiry, src=HISTORY, sig=sig)
         out[ix] = "built"
     return out
@@ -183,8 +218,9 @@ def ensure_history(store: LinesStore, db_path, upto, sessions: int = 60, progres
                    cancelled: Optional[Callable[[], bool]] = None) -> dict:
     """Work out what is missing for the last so many sessions up to and including `upto`, from the backtest stores beside
     db_path. Never raises: {"built": days x indexes worked out now, "kept": found there already, "sessions": looked at,
-    "last": the last session the stores have, "missing": {index: [days without a reading]}, "why": words or None}."""
-    out = {"built": 0, "kept": 0, "sessions": 0, "last": None, "missing": {ix: [] for ix in core.INDEXES}, "why": None}
+    "last": the last session the stores have, "missing": {index: [days without a reading]}, "thin": those of them with too little
+    of the option chain stored, "why": words or None}."""
+    out = {"built": 0, "kept": 0, "sessions": 0, "last": None, "missing": {ix: [] for ix in core.INDEXES}, "thin": {ix: [] for ix in core.INDEXES}, "why": None}
     src = None
     try:
         from app.backtest.snx import sphinx_data as SD
@@ -207,6 +243,8 @@ def ensure_history(store: LinesStore, db_path, upto, sessions: int = 60, progres
                     out[how] += 1
                 else:
                     out["missing"][ix].append(d.isoformat())
+                    if how == THIN:
+                        out["thin"][ix].append(d.isoformat())
             if progress:
                 progress(i + 1, len(days))
     except Exception as e:                                # a reading that cannot be had is no reason to stop anybody

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # backend/app/backtest/snx/test_snx_runner.py — ── SNX_V1_20261228 ── TC-SPH-0030…0059, 0062…0067 (0057 on: ── SNX_WEEKEND_20261229 ──),
-# 0405…0409 (── LIVE_FILL_20261229 ── buys and timed sales at the live moment, and the older way)
+# 0405…0409 (── LIVE_FILL_20261229 ── buys and timed sales at the live moment, and the older way), 0410…0414, 0416, 0417 (── THIN_HISTORY_20261229 ──)
 #
 # SNX_V1 "Sphinx" with option prices, on a made-up market of three indexes and 40 sessions (fixture_snx.py). The same
 # trades are worked out a second time by study() below: the study's own program (TD-386, pk1; the weekend trade and the
@@ -616,6 +616,117 @@ check("TC-SPH-0056", "a stored day that stops at 13:00 is not read and takes no 
       h5["missing"]["S"] == [DAYS[-1].isoformat()] and hs.get("S", DAYS[-1])["src"] == "live" and hs.get("B", DAYS[17])["src"] == "live" and pr["summary"]["diag_snx"]["days_no_options"] == 15
       and [KEY(t) for t in pr["trades"]] == [KEY(t) for t in T if t.entry_ts < eve], (h5, pr["summary"]["diag_snx"], len(pr["trades"]), len([t for t in T if t.entry_ts < eve])))
 hs.close(), shutil.rmtree(half)
+
+# ── THIN_HISTORY_20261229 ── (TD-422, DEF-409) a store that holds too little of the option chain
+few = TMP / "few"
+shutil.copytree(BT, few)
+fdb, few_day, late_day, no_oi = str(few / "backtest.db"), DAYS[-3], DAYS[-4], DAYS[-2]      # NIFTY options of these days are only in the recorder
+sc = SD.open_stores(DB)
+sc.load(DAYS[0], DAYS[-1])
+atm = 50 * round(float(sc.index_day("N", few_day)[0, 3]) / 50)
+wc = sqlite3.connect(few / "recorder" / "NIFTY.db")
+OF = "instrument_type IN ('CE','PE') AND ts>=? AND ts<?"
+on_day = lambda d, a=0, b=375: (FX.t915(d) + a * 60, FX.t915(d) + b * 60)      # noqa: E731
+wc.execute(f"DELETE FROM backtest_candles_1m WHERE {OF} AND strike NOT IN (?,?,?,?)", (*on_day(few_day), atm - 50, atm, atm + 50, atm + 100))      # 8 contracts, as the server had them
+wc.execute(f"DELETE FROM backtest_candles_1m WHERE {OF}", on_day(late_day, 0, 120))                      # the recorder was started at 11:15
+wc.execute(f"UPDATE backtest_candles_1m SET oi=0, volume=0 WHERE {OF}", on_day(no_oi))                   # as the recorder wrote them in September 2026
+left_ = wc.execute(f"SELECT COUNT(*) FROM backtest_candles_1m WHERE {OF}", on_day(few_day)).fetchone()[0]
+wc.commit(), wc.close()
+wc = sqlite3.connect(few / "corpus" / "BANKNIFTY.db")
+wc.execute("DELETE FROM bt_c1m WHERE ts>=? AND ts<? AND (rowid % 5)=0 AND grp_id IN (SELECT grp_id FROM bt_groups WHERE instrument_type<>'SPOT')", on_day(few_day))
+wc.commit(), wc.close()
+(few / SL.FILE_NAME).unlink()
+fs = SL.LinesStore(few / SL.FILE_NAME)
+seen_live = {k: np.full(375, 0.25) for k in "cghp"}
+kept_as = lambda ix, d: (fs.get(ix, d) or {}).get("src")                                             # noqa: E731
+is_live = lambda: kept_as("N", few_day) == "live" and all(np.array_equal(fs.get("N", few_day)[k], seen_live[k]) for k in "cghp")      # noqa: E731
+fs.put("N", few_day, seen_live, expiry="x", src="live")
+f1 = SL.ensure_history(fs, fdb, DAYS[-1], sessions=10)
+f2 = SL.ensure_history(fs, fdb, DAYS[-1], sessions=10)
+check("TC-SPH-0410", "a day the store holds only 8 option contracts of never takes the place of the lines the running app kept, today or on the next start; it is named as a day with too few strikes",
+      2000 < left_ < 3000 and is_live() and f1.get("thin", {}).get("N") == f2["thin"]["N"] == [late_day.isoformat(), few_day.isoformat()] == f1["missing"]["N"] and f1["thin"]["S"] == f1["thin"]["B"] == []
+      and f1["built"] == 28 and f2["kept"] == 28 and f1["why"] is None, (left_, kept_as("N", few_day), f1, f2))
+old_sig = lambda rules: f"{rules}|{FX.expiry('N', few_day)}|0+{left_}|00000000|1.0000"               # noqa: E731
+gone = []
+for rules in (1, SL.RULES):
+    fs.drop("N", few_day)
+    fs.put("N", few_day, {k: np.zeros(375) for k in "cghp"}, expiry="x", src="history", sig=old_sig(rules))
+    SL.ensure_history(fs, fdb, DAYS[-1], sessions=5)
+    gone.append(kept_as("N", few_day))
+back = fs.put("N", few_day, seen_live, expiry="x", src="live")
+SL.ensure_history(fs, fdb, DAYS[-1], sessions=5)
+check("TC-SPH-0411", "such a day that an older version had kept as history is taken out, so the good lines can be put back, and they stay",
+      gone == [None, None] and back and is_live() and SL.RULES > 1, (gone, back, SL.RULES))
+check("TC-SPH-0412", "a day whose recorder began at 11:15 is not read; a whole chain without open interest and volume is, and so is a BankNifty day with a fifth of its candles missing",
+      kept_as("N", late_day) is None and kept_as("N", no_oi) == "history" and not np.isfinite(fs.get("N", no_oi)["c"]).any() and np.isfinite(fs.get("N", no_oi)["g"]).all()
+      and kept_as("B", few_day) == "history", (kept_as("N", late_day), kept_as("N", no_oi), kept_as("B", few_day)))
+
+
+def held_by_hand(K, close, ixc, step):
+    """The share of the strikes the rules read that has had a price, minute by minute with plain loops."""
+    out = []
+    for each in (max(1, round(0.01 * ixc[0] / step)), 10):
+        n = 0
+        for i, k in enumerate(K):
+            for s in (0, 1):
+                m0 = next((m for m in range(375) if close[i, s, m] == close[i, s, m]), 375)
+                n += sum(abs(k - step * round(ixc[m] / step)) <= each * step + 1e-6 for m in range(m0, 375))
+        out.append(n / (2 * (2 * each + 1) * 375))
+    return min(out)
+
+
+sf = SD.open_stores(fdb)
+sf.load(DAYS[0], DAYS[-1])
+shares = []
+for src_, d_ in ((sc, few_day), (sf, few_day), (sf, late_day)):
+    K_, cl_, _, _ = src_.chain("N", d_, FX.expiry("N", d_))
+    ic_ = src_.index_day("N", d_)[:, 3]
+    shares.append((SL.held_share(K_, cl_, ic_, 50) if hasattr(SL, "held_share") else -1, held_by_hand(K_, cl_, ic_, 50)))
+K_, cl_, _, _ = sc.chain("N", few_day, FX.expiry("N", few_day))
+ic_, near_ = sc.index_day("N", few_day)[:, 3], np.abs(K_ - atm) > 100
+hole = SL.held_share(K_[near_], cl_[near_], ic_, 50) if hasattr(SL, "held_share") else 1
+sc.close(), sf.close()
+check("TC-SPH-0413", "the share of the chain that is held, worked out a second time by hand: whole day over 99 %, 8 contracts under 20 %, from 11:15 on about two thirds; a hole around the index counts although most of the ten strikes each side are there; the limit is 75 %",
+      all(abs(a - b) < 1e-9 for a, b in shares) and shares[0][0] > .99 and shares[1][0] < .2 and .6 < shares[2][0] < .72 and hole < .75 and getattr(SL, "ENOUGH", 0) == .75, (shares, hole))
+# candles that stop, or have a hole of hours: every strike has had a price, so only the minutes show it
+hole_day, stop_day = DAYS[-6], DAYS[-7]
+for d_, a_, b_ in ((hole_day, 60, 100), (stop_day, 45, 375), (DAYS[-8], 60, 90)):        # 40 minutes, from 10:00 on, half an hour
+    for f_ in ("backtest.db", "recorder/NIFTY.db"):
+        wc = sqlite3.connect(few / f_)
+        if wc.execute("SELECT 1 FROM sqlite_master WHERE name='bt_c1m' AND type='table'").fetchone():
+            wc.execute("DELETE FROM bt_c1m WHERE ts>=? AND ts<? AND grp_id IN (SELECT grp_id FROM bt_groups WHERE instrument_type<>'SPOT')", on_day(d_, a_, b_))
+        else:
+            wc.execute(f"DELETE FROM backtest_candles_1m WHERE {OF}", on_day(d_, a_, b_))
+        wc.commit(), wc.close()
+for d_ in (hole_day, stop_day, DAYS[-8]):
+    fs.drop("N", d_), fs.put("N", d_, seen_live, expiry="x", src="live")
+s2 = SD.open_stores(fdb)
+s2.load(DAYS[0], DAYS[-1])
+mins = []
+for d_ in (hole_day, stop_day, DAYS[-8]):
+    K_, cl_, _, _ = s2.chain("N", d_, FX.expiry("N", d_))
+    ic_ = s2.index_day("N", d_)[:, 3]
+    by_hand = sum(sum(cl_[i, s, m] == cl_[i, s, m] for i, k in enumerate(K_) for s in (0, 1) if abs(k - 50 * round(ic_[m] / 50)) <= 500) >= 10.5 for m in range(375))
+    mins.append((SL.filled_minutes(K_, cl_, ic_, 50) if hasattr(SL, "filled_minutes") else -1, by_hand, SL.held_share(K_, cl_, ic_, 50) if hasattr(SL, "held_share") else -1))
+s2.close()
+f3 = SL.ensure_history(fs, fdb, DAYS[-1], sessions=10)
+check("TC-SPH-0416", "a day whose option candles stop at 10:00, or have a hole of 40 minutes, takes no live day's place although every strike has had a price; a gap of half an hour is no reason to leave a day out",
+      [kept_as("N", d_) for d_ in (hole_day, stop_day, DAYS[-8])] == ["live", "live", "history"] and {hole_day.isoformat(), stop_day.isoformat()} <= set(f3.get("thin", {}).get("N", []))
+      and [m[0] for m in mins] == [m[1] for m in mins] == [335, 45, 345] and all(m[2] > .95 for m in mins), (f3, mins))
+with_oi, without = dict(seen_live), {**seen_live, "c": np.full(375, np.nan)}
+got_ = []
+for x in (with_oi, without):
+    fs.drop("N", no_oi), fs.put("N", no_oi, x, expiry="x", src="live")
+    f4 = SL.ensure_history(fs, fdb, DAYS[-1], sessions=3)
+    got_.append((kept_as("N", no_oi), no_oi.isoformat() in f4.get("thin", {}).get("N", [])))
+check("TC-SPH-0417", "a stored day without open interest does not take the place of a live day that has it; one that has none either is replaced",
+      got_ == [("live", True), ("history", False)], got_)
+fs.close()
+fr = run(db=fdb)
+before_ = FX.t915(stop_day)
+check("TC-SPH-0414", "a backtest leaves the thin days of that index out, says how many, and trades every day before them as with the whole store",
+      fr["summary"]["diag_snx"].get("days_no_nifty_chain", 0) == dg.get("days_no_nifty_chain", 0) + 4 and [KEY(t) for t in fr["trades"] if t.exit_ts < before_] == [KEY(t) for t in T if t.exit_ts < before_], fr["summary"]["diag_snx"])
+shutil.rmtree(few)
 fresh.close(), store.close()
 
 

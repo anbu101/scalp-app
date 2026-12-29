@@ -17,7 +17,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 NAMES = {"S": "SENSEX", "N": "NIFTY", "B": "BANKNIFTY"}
 LEVEL = {"S": 50000.0, "N": 15000.0, "B": 30000.0}
 STEP = {"S": 100, "N": 50, "B": 100}
-SIDE_STRIKES = {"S": 10, "N": 6, "B": 5}           # stored each side of the money, minute by minute (as Dhan has them)
+SIDE_STRIKES = {"S": 10, "N": 10, "B": 10}         # stored each side of the money, minute by minute (as Dhan has them; ── THIN_HISTORY_20261229 ── all three)
 HOLIDAY, SATURDAY, SHORT = date(2024, 7, 17), date(2024, 7, 20), date(2024, 8, 3)
 FIRST, LAST = date(2024, 7, 1), date(2024, 8, 23)
 EARLY, EARLY_PRINT = date(2024, 7, 26), date(2024, 8, 9)       # NIFTY index a minute early; on the second the 15:30 print stands at 15:29
@@ -100,7 +100,7 @@ class _Store:
         self.c.close()
 
 
-def market(folder, seed=3, recorder_plain=True):
+def market(folder, seed=1, recorder_plain=True):
     """Writes the four files into folder. -> {"db": path of backtest.db, "early": {day: close of the candle at 09:15}}."""
     folder, g = Path(folder), np.random.default_rng(seed)
     files = {"S": _Store(folder / "corpus" / "SENSEX.db", "SENSEX"), "N": _Store(folder / "backtest.db", "NIFTY"),

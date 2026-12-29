@@ -552,9 +552,10 @@ class SphinxEngine:
             try:
                 r = self._history_fn(st, d - timedelta(days=1)) or {}
                 self.hist_note = r.get("why")
-                miss = {SAY[ix]: len(v) for ix, v in (r.get("missing") or {}).items() if v}
+                miss, thin = ({SAY[ix]: len(v) for ix, v in (r.get(k) or {}).items() if v} for k in ("missing", "thin"))
+                few = f"; too little of the option chain stored for {thin}, any lines the app kept itself stay" if thin else ""      # ── THIN_HISTORY_20261229 ──
                 write_audit_log(f"[SNX][HISTORY] {r.get('sessions', 0)} sessions looked at, last {r.get('last')}; {r.get('built', 0)} days "
-                                f"worked out, {r.get('kept', 0)} known; missing {miss or 'none'}; {r.get('why') or 'complete'}; "
+                                f"worked out, {r.get('kept', 0)} known; missing {miss or 'none'}{few}; {r.get('why') or 'complete'}; "
                                 f"{time.monotonic() - t0:.0f} s")
             except Exception as e:
                 self.hist_note = "the option history could not be read"
@@ -887,6 +888,12 @@ class SphinxEngine:
         return "the option prices cannot be read against the days before"
 
     def _say_gauge(self, m: int, x: float) -> None:
+        if GAUGE_SAY_M <= m <= mm(self.cfg["break_until"]) and np.isfinite(x) and self.live.legs["break"]["on"] and not self._hist_busy:
+            # ── THIN_HISTORY_20261229 ── the gauge reads, but an index has too few days behind it and takes no part: said once
+            few = {SAY[ix]: len(self.past[ix]) for ix in self.chains if len(self.past[ix]) < core.GAUGE_MIN}
+            if few:
+                self.gm.alert_once("gauge_short", "SNX_GAUGE_SHORT", f"The range break is judged without {in_words(few)} today: of the {core.GAUGE_MIN} earlier days "
+                                   f"needed, {' and '.join(str(n) for n in few.values())} are stored. A backtest can show other trades.", "warning")
         if m < GAUGE_SAY_M or m > mm(self.cfg["break_until"]) or np.isfinite(x) or self.gauge_at is not None:
             return
         if not self.answers:                                         # ── SNX_LIVE_SAFE_20261228 ── not one answer since the first question of this run
