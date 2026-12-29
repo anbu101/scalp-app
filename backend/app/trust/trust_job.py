@@ -5,7 +5,8 @@
 # it: pulls the read-only copy (trust_mirror), reads what LIVE did from it (trust_live), replays the same
 # sessions here at the settings each session ran with (trust_replay), prices every fill and builds the bridge
 # (trust_core), splits S into delay and spread from the order stamps, checks bookings and prints, stores the
-# result in trust.db (trust_store) and sends one line to the admin's Personal Alerts.
+# result in trust.db (trust_store) and sends the report to the Telegram channel "Market Makers" (trust_words.py has its
+# words, telegram_api.notify_channel_report the way there; ── SLIP_REPORT_20261229 ──, TD-407: it was a personal alert).
 #
 # Admin licence only; a standard licence, a holiday or a copy already worked on is a no-op. Never raises into
 # the scheduler. Nothing here touches the LIVE machine or this machine's own trades.
@@ -15,6 +16,7 @@
 #     "mirror_source": "<id or label>"   which backup, when more than one is offered
 #     "telegram": true            the evening line
 #     "enabled": true             the evening job
+#     "telegram_channel": "Market Makers"   the name of the channel the reports go to
 #   the admin's own notes, beside it: calendar.csv (day, strategy, live_status, lots, flags, defect_ids,
 #   clean, note) and marks.csv (day, strategy, symbol, which, cls, cause); same columns as the Mac-month study.
 from __future__ import annotations
@@ -126,7 +128,7 @@ def split_delay_spread(fill_rows: List[dict], stamps: Dict[str, dict]) -> Dict[s
     return out
 
 
-def check_rows(fill_rows: List[dict], fills: List[dict], recorder) -> Dict[str, dict]:
+def check_rows(fill_rows: List[dict], fills: List[dict], recorder, prices=None) -> Dict[str, dict]:
     """Bookings and prints per strategy: sides with no broker fill found (unlinked), sides the app booked at
     another price than the broker's (booking_diff, and the ₹ that is), fills outside the recorder's candle of
     their minute (odd_print), sides with no recorder candle to price against (no_ref)."""
@@ -135,7 +137,7 @@ def check_rows(fill_rows: List[dict], fills: List[dict], recorder) -> Dict[str, 
     for f in fills:
         by_oid.setdefault(str(f.get("order_id") or ""), []).append(f)
     out: Dict[str, dict] = {}
-    bars = TC.Bars(recorder)
+    bars = TC.Bars(recorder, prices)
     try:
         for r in fill_rows:
             o = out.setdefault(r["strategy"], {"sides": 0, "unlinked": 0, "booking_diff": 0, "booking_rs": 0.0,
@@ -212,6 +214,9 @@ def analyse(tree, d_from: str, d_to: str, recorder=None, replay: Optional[Callab
     used_cfg: Dict[str, Dict[str, dict]] = {}              # ── TRUST_EDITION_20261218 ── the settings each replay ran with
     run = replay or (lambda sid, a, b, by_day: TR.replay_window(sid, a, b, by_day, lots=1))
     for sid in sids:
+        if sid in TL.PRICE_ONLY:                           # ── SLIP_REPORT_20261229 ──
+            notes.append(f"{sid}: its orders are measured; its days are not replayed (this computer has no daily BankNifty or Sensex history)")
+            continue
         by_day = {k: v for k, v in (cfgs.get(sid) or {}).items() if k <= d_to}
         if not by_day:
             notes.append(f"{sid}: no settings recorded for these sessions; S is measured, the bridge is not")
@@ -227,12 +232,16 @@ def analyse(tree, d_from: str, d_to: str, recorder=None, replay: Optional[Callab
         notes += [f"{sid}: {x}" if not str(x).startswith(sid) else str(x) for x in res.get("notes") or []]
     recorder = Path(recorder) if recorder else _recorder()
     tag = {"era": label.lower(), "machine": label, "study": 0, "config_src": config_src}
-    out = TC.compute(legs, fills, cal, marks, bt, str(recorder), tag, replay_files=len(bt))
+    from app.trust import trust_prices                     # ── SLIP_REPORT_20261229 ──
+    prices = trust_prices.gather(tree / "slippage" / "raw", legs, notes)
+    out = TC.compute(legs, fills, cal, marks, bt, str(recorder), tag, replay_files=len(bt), prices=prices)
     s = out["summary"]
     s["window"] = {"from": d_from, "to": d_to}
     s["replays"] = replays
     s["S_split"] = split_delay_spread(out["fills"], stamps)
-    s["checks"] = check_rows(out["fills"], fills, recorder)
+    s["checks"] = check_rows(out["fills"], fills, recorder, prices)
+    s["live_now"] = sorted({sid for (d, sid), row in cal.items() if d == max(k[0] for k in cal)
+                            and str(row.get("live_status", "")).upper().startswith("LIVE")})   # ── SLIP_REPORT_20261229 ──
     s["inputs"].update({"day_books": len(books), "order_stamps": len(stamps),
                         "sessions_recorded": len(sessions)})
     worst = max((abs(float(r.get("unexplained") or 0)) for r in out["days"]), default=0.0)
@@ -358,46 +367,6 @@ def pick_view(views: dict, metric: str = "S") -> str:
     return "ALL"
 
 
-def _rs(x: float, nd: int = 0) -> str:
-    """₹ with the sign in front: −₹304, +₹373, ₹0.34."""
-    return ("−" if x < 0 else "+" if nd == 0 and x > 0 else "") + f"₹{abs(x):,.{nd}f}"
-
-
-def line_for(summary: dict, label: str = "VPS") -> str:
-    """The evening line: S and G per strategy, the clean view where there is one."""
-    w = summary.get("window") or {}
-    try:
-        day = date.fromisoformat(w.get("to")).strftime("%d %b")
-    except Exception:
-        day = str(w.get("to") or "")
-    lines = [f"🔎 Backtest trust · {label} · to {day}"]
-    names = {"VET_V1": "Velvet", "IC_V2": "Icarus", "IC_V4": "Icefield", "TMA_V2": "Timberwolf", "TSG_V2": "Tigris 2"}
-    for sid in sorted(set(summary.get("S") or {}) | set(summary.get("G") or {})):
-        parts = []
-        sv = (summary.get("S") or {}).get(sid)
-        if sv:
-            v = pick_view(sv, "S")
-            S = sv[v]["S"]
-            if S["value"] is not None:
-                read = "early" if str(S["read"]).startswith("early") else S["read"]
-                parts.append(f"slippage {_rs(S['value'], 2)} a unit ({S['n']} fills, {read})")
-        gv = (summary.get("G") or {}).get(sid)
-        if gv:
-            v = pick_view(gv, "G")
-            g = gv[v]
-            if g.get("G_per_lot_session") is not None:
-                parts.append(f"live − backtest {_rs(g['G_per_lot_session'])} a lot-session ({g['sessions']} sessions)")
-        if parts:
-            lines.append(f"{names.get(sid, sid)}: " + " · ".join(parts))
-    if len(lines) == 1:
-        lines.append("no LIVE trades to measure yet")
-    unc = summary.get("uncovered") or {}
-    if unc:                                                # ── TRUST_WIDEN_20261217 ──
-        lines.append("Not measured yet (traded LIVE): "
-                     + ", ".join(f"{_codename(sid)} {n} leg(s)" for sid, n in sorted(unc.items())))
-    return "\n".join(lines)
-
-
 def _codename(sid: str) -> str:
     try:
         from app.config.strategy_display import codename
@@ -406,12 +375,19 @@ def _codename(sid: str) -> str:
         return sid
 
 
+def line_for(summary: dict, label: str = "VPS") -> str:
+    """── SLIP_REPORT_20261229 ── The evening report (trust_words.py). The machine's label is not in it: a channel reads it."""
+    from app.trust import trust_words
+    return trust_words.evening(summary, _codename)
+
+
 def _notify(text: str) -> None:
+    """── SLIP_REPORT_20261229 ── To the channel of the trust settings, "Market Makers" unless they name another."""
     try:
-        from app.api.telegram_api import notify_critical
-        notify_critical({"severity": "info", "message": text, "mode": "LIVE", "personal": True})
-    except Exception:
-        pass
+        from app.api.telegram_api import notify_channel_report
+        notify_channel_report(text, str(_settings().get("telegram_channel") or "Market Makers"))
+    except Exception as e:
+        _audit(f"report not sent: {type(e).__name__}")
 
 
 def run(source: Optional[str] = None, now: Optional[float] = None, pull: bool = True,
@@ -543,31 +519,9 @@ def import_async(folder, d_from: str, d_to: str, source: str, label: str) -> boo
 
 
 def week_text(run: dict, day_rows: List[dict], today: date) -> str:
-    """The Friday line: each strategy's week (Mon..today) from the stored days, beside its standing S."""
-    mon = today - timedelta(days=today.weekday())
-    names = {"VET_V1": "Velvet", "IC_V2": "Icarus", "IC_V4": "Icefield", "TMA_V2": "Timberwolf", "TSG_V2": "Tigris 2"}
-    summ = run.get("summary") or {}
-    lines = [f"🔎 Backtest trust · {run.get('label') or 'VPS'} · week of {mon.strftime('%d %b')}"]
-    week = [r for r in day_rows if mon.isoformat() <= r["day"] <= today.isoformat()]
-    for sid in sorted({r["strategy"] for r in week} | set(summ.get("S") or {})):
-        mine = [r for r in week if r["strategy"] == sid]
-        live = sum(float(r.get("live_net") or 0) for r in mine)
-        g = sum(float(r.get("g") or 0) for r in mine)
-        parts = [f"live {_rs(live)}, {_rs(g)} against the backtest over {len(mine)} session(s)"] if mine else ["no LIVE session this week"]
-        sv = (summ.get("S") or {}).get(sid)
-        if sv:
-            S = sv[pick_view(sv, "S")]["S"]
-            if S.get("value") is not None:
-                parts.append(f"slippage {_rs(S['value'], 2)} a unit over {S['n']} fills")
-        sp = (summ.get("S_split") or {}).get(sid)
-        if sp:
-            parts.append(f"delay {_rs(sp['S_delay'], 2)} + spread {_rs(sp['S_spread'], 2)}")
-        lines.append(f"{names.get(sid, sid)}: " + " · ".join(parts))
-    ck = summ.get("checks") or {}
-    odd = sum(int(v.get("booking_diff") or 0) for v in ck.values())
-    if odd:
-        lines.append(f"{odd} fill(s) booked at another price than the broker's")
-    return "\n".join(lines)
+    """The Friday report: each strategy's week (Mon..today) from the stored days (── SLIP_REPORT_20261229 ── trust_words.py)."""
+    from app.trust import trust_words
+    return trust_words.week(run.get("summary") or {}, day_rows, today, _codename)
 
 
 def friday_job(now: Optional[float] = None) -> Optional[str]:

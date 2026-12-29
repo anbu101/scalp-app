@@ -41,6 +41,8 @@ TABLES = (
      (("entry_order_id", "entry"),)),
     ("tma_trades", "TMA_V1", "tradingsymbol", "direction", "entry_ts", "exit_ts", None,
      (("entry_order_id", "entry"),)),
+    # ── SLIP_REPORT_20261229 ── Sphinx, Ember, Outrider, Breaker (and Beacon one day): LIVE rows of the paper table, no order ids; bought options, no hedges
+    ("paper_trades", None, "symbol", "trade_direction", "entry_time", "exit_time", None, ()),
     ("scalp_v3_trades", "SCALP_V3", None, None, None, None, None,
      (("hedge_order_id", "entry"), ("exit_order_id", "exit"))),
     ("scalpv5_trades", "SCALP_V5", None, None, None, None, None,
@@ -84,15 +86,17 @@ def read_book(conn: sqlite3.Connection, since: float) -> Tuple[Dict[str, tuple],
             continue
         cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         id_cols = [(c, w) for c, w in id_cols if c in cols]
-        if fixed is None and "strategy_id" not in cols:
+        c_sid = "strategy_name" if table == "paper_trades" else "strategy_id"      # ── SLIP_REPORT_20261229 ──
+        c_mode = "trade_mode" if table == "paper_trades" else "mode"
+        if fixed is None and c_sid not in cols:
             continue
         timed = bool(c_sym and c_in and {c_sym, c_dir, c_in} <= cols)
         cur = conn.execute(f"SELECT * FROM {table}")
         names = [d[0] for d in cur.description]
         for row in cur:
             r = dict(zip(names, row))
-            sid = str(fixed or r.get("strategy_id") or "")
-            if not sid or ("mode" in cols and str(r.get("mode") or "").upper() != "LIVE"):
+            sid = str(fixed or r.get(c_sid) or "")
+            if not sid or (c_mode in cols and str(r.get(c_mode) or "").upper() != "LIVE"):
                 continue
             short = str(r.get(c_dir) or "").upper() in ("SHORT", "SELL") if c_dir else False
             role = _role(sid, r.get(c_role) if c_role else None, short)

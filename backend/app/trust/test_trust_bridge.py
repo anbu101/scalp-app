@@ -374,8 +374,8 @@ last = TS.last_run(SRC, status="ok")
 check("TC-TRUST-0077", "a new copy is analysed, stored and one line is sent",
       r["state"] == "ok" and last and last["mirror_at"] == MIRROR_AT and last["d_from"] == DAY and last["d_to"] == DAY
       and len(sent) == 1 and len(TS.day_rows(SRC)) >= 1, r)
-check("TC-TRUST-0077", "the line names the copy, the strategy, S and the gap",
-      "VPS test" in sent[0] and "Timberwolf" in sent[0] and "₹0.35" in sent[0] and "lot-session" in sent[0], sent[0])
+check("TC-TRUST-0077", "the report names the strategy, the price of an order and the result of a day, never the machine",
+      "VPS test" not in sent[0] and "Timberwolf" in sent[0] and "Price of an order: ₹23 worse" in sent[0] and "Result of a day: " in sent[0], sent[0])
 state["pull"] = {"state": "current", "id": SRC}
 r = TJ.run(now=NOW + 3600, replay=stub_replay)
 check("TC-TRUST-0077", "the same copy is not worked on twice: no second run, no second line",
@@ -421,15 +421,15 @@ summ = {"window": {"to": DAY}, "S": {"VET_V1": {
     "ALL": {"S": {"value": 0.762, "n": 91, "read": "above ₹0.50"}}},
     "IC_V4": {"CLEAN": {"S": {"value": None, "n": 0, "read": "no fills"}},
               "EXCL_KILL": {"S": {"value": None, "n": 0, "read": "no fills"}},
-              "ALL": {"S": {"value": -0.231, "n": 8, "read": "early: n 8/30, sessions 2/10"}}}},
+              "ALL": {"S": {"value": -0.231, "n": 8, "sessions": 2, "read": "early: n 8/30, sessions 2/10"}}}},
     "G": {"VET_V1": {"CLEAN": {"sessions": 13, "G_per_lot_session": -126.8}, "ALL": {"sessions": 24, "G_per_lot_session": -1073.4}}}}
 line = TJ.line_for(summ, "VPS")
-check("TC-TRUST-0079", "the clean view is shown where it has fills; money carries its sign in front",
-      "Velvet: slippage ₹0.34 a unit (54 fills, not clear of ₹0.50) · live − backtest −₹127 a lot-session (13 sessions)" in line, line)
+check("TC-TRUST-0079", "the clean view is shown where it has fills, in rupees for one lot",
+      "Price of an order: ₹22 worse than the backtest's (we allow ₹32)\nResult of a day: ₹127 less than the backtest" in line, line)
 check("TC-TRUST-0079", "with no clean fills the widest view is shown, marked early",
-      "Icefield: slippage −₹0.23 a unit (8 fills, early)" in line, line)
+      "Icefield\n⏳ Too early to judge: 8 of 30 orders, 2 of 10 days\nPrice of an order: ₹15 better" in line, line)
 check("TC-TRUST-0079", "no trades: the line says so",
-      "no LIVE trades to measure yet" in TJ.line_for({"window": {"to": DAY}, "S": {}, "G": {}}))
+      "No real trades to compare yet" in TJ.line_for({"window": {"to": DAY}, "S": {}, "G": {}}))
 
 # ── TC-TRUST-0080: the study script runs the same engine ──
 print("one engine")

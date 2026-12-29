@@ -1789,6 +1789,41 @@ Time: {datetime.now().strftime('%H:%M:%S')}
             reply_markup=_buttons_markup(alert_data))   # ── KITE_LOGIN_NUDGE_20261027 ──
 
 
+# ── SLIP_REPORT_20261229 ── (TD-407) a report for ONE channel, found by its name
+def _channel_named(name: str) -> Optional[str]:
+    """The chat id of the switched-on channel or group with this name, in Settings or on Telegram itself. Never a private chat."""
+    want = " ".join(str(name or "").split()).casefold()
+    token = _bot_token()
+    if not want or not token:
+        return None
+    rows = [ch for ch in _channels() if ch.get("enabled") and str(ch.get("chat_id") or "").strip()[:1] in ("-", "@")]
+    for title_of in (lambda ch: ch.get("name"), lambda ch: lookup_chat(token, str(ch["chat_id"]).strip()).get("title")):
+        for ch in rows:
+            if " ".join(str(title_of(ch) or "").split()).casefold() == want:
+                return str(ch["chat_id"]).strip()
+    return None
+
+
+def notify_channel_report(text: str, channel: str) -> bool:
+    """Send `text` as it is (its first line bold) to the channel called `channel`, and put it in the bell. The channel's ticks and hours are
+    for alerts and do not count here. When it cannot be sent there, the user's own chat gets it with the reason; other
+    channels never do. -> did the channel get it?"""
+    try:
+        from app.event_bus.inapp_events import record_alert
+        record_alert("CRITICAL", text, severity="info", strategy_id="", mode="live")
+    except Exception as e:
+        write_audit_log(f"[TELEGRAM][REPORT][INAPP_FAIL] {e!r}")
+    first, _, rest = html.escape(text, quote=False).partition("\n")
+    body = f"<b>{first}</b>\n{rest}"
+    chat = _channel_named(channel)
+    if chat and send_telegram_message(_bot_token(), chat, body):
+        return True
+    why = "Telegram did not take it" if chat else "no switched-on channel with that name is in Connections"
+    write_audit_log(f"[TELEGRAM][REPORT] not sent to the channel {channel!r}: {why}")
+    _fanout(NOTIF_PERSONAL_ALERTS, f"This report was not sent to {html.escape(channel, quote=False)}: {why}.\n\n{body}")
+    return False
+
+
 def notify_order_rejection(alert_data: dict):
     """
     Order-rejection alert (Zerodha REJECTED postback). Routed under the

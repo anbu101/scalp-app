@@ -366,7 +366,7 @@ MIXED = {
 
 _TEST = re.compile(r"^TEST[: ]|TEST CRITICAL ALERT|\(test send\)|\(simulated\)")
 TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
-    (r"Parity ·|Backtest trust", "report"),
+    (r"Parity ·|Backtest trust|Real trades against the backtest", "report"),   # ── SLIP_REPORT_20261229 ──
     (r"(day budget|losing-trade count) starts at 0", "budget"),      # ── SNX_V1_20261228 ── (DEF-342) Ember, Beacon, Sphinx: today's closed trades, not an open one
     # ── CLOSE_WORDS_20261225 (with HA_RESTART_20261225) ── (DEF-267, 295, 296, 300, 302) a LIVE trade that is being closed or watched again. First, because
     # these texts quote what the broker answered, and that can hold any word of the lines below.

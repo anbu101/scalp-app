@@ -75,8 +75,8 @@ print("evening line")
 base = {"window": {"from": "2026-12-16", "to": "2026-12-17"}, "S": {}, "G": {}}
 line = TJ.line_for(dict(base, uncovered={"EMC_V1": 2, "HA_V1": 1}))
 check("TC-TRUST-0103", "the line names what traded LIVE and is not measured",
-      "Not measured yet (traded LIVE): " in line and "2 leg(s)" in line and "1 leg(s)" in line, line)
-check("TC-TRUST-0103", "nothing outside the bridge: no such line", "Not measured" not in TJ.line_for(base))
+      "Real trades not compared yet: Ember, Harbor" in line, line)
+check("TC-TRUST-0103", "nothing outside the bridge: no such line", "not compared yet" not in TJ.line_for(base))
 state = {"admin": True}
 TJ.is_admin = lambda: state["admin"]
 TJ._notify = lambda t: None

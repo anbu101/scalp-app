@@ -17,7 +17,10 @@ from typing import Dict, List, Optional, Tuple
 
 FENCE = "TRUST_BRIDGE_20261217"
 IST = timezone(timedelta(hours=5, minutes=30))
-SIDS = ("VET_V1", "IC_V2", "IC_V4", "TMA_V2", "TSG_V2")   # ── TRUST_TSG2_20261218 ── + Tigris 2 ·          # strategies the bridge can replay and price today
+# ── SLIP_REPORT_20261229 ── (TD-407) Beacon and Sphinx: their orders are priced, their days are not replayed: the backtest reads
+# BankNifty's and Sensex's downloads, which nobody makes every day, and a replay without them would call every LIVE trade "extra"
+PRICE_ONLY = ("BB_V3", "SNX_V1")
+SIDS = ("VET_V1", "IC_V2", "IC_V4", "TMA_V2", "TSG_V2") + PRICE_ONLY   # ── TRUST_TSG2_20261218 ── + Tigris 2 · strategies the bridge can price today
 LOT = 65
 
 
@@ -57,6 +60,25 @@ def _leg(sid, row_id, label, direction, symbol, qty, e_ts, e_px, x_ts, x_px, rea
             # the app's export books the minute; the second is kept beside it
             "entry_dt": _minute(en), "exit_dt": _minute(ex), "entry_seen": en, "exit_seen": ex,
             "entry_order_id": str(e_oid or ""), "exit_order_id": str(x_oid or "")}
+
+
+def _planned(lg: dict, signal: Optional[datetime]) -> None:
+    """── SLIP_REPORT_20261229 ── The minutes the backtest prices this trade at: it buys at the close of the minute after the signal
+    minute, and Sphinx sells at a fixed minute. A late order is measured against these, so that being late counts as a cost."""
+    if signal is not None and lg["entry_dt"] is not None and signal.date() == lg["entry_dt"].date():
+        lg["entry_rule_dt"] = _minute(signal) + timedelta(minutes=1)
+    x = lg["exit_dt"]
+    if lg["strategy"] != "SNX_V1" or x is None or lg["entry_dt"] is None:
+        return
+    from app.engine.snx_v1.sphinx_core import FLAT_DEFAULTS as F
+    same = x.date() == lg["entry_dt"].date()
+    key = {("TIME", True, "morning"): "morning_out", ("TIME", True, "break"): "break_out", ("NEXT_MORNING", False, "weekend"): "weekend_sell",
+           ("NEXT_MORNING", False, "evening"): "evening_sell"}.get((lg["reason"], same, lg["leg"]))
+    if key:
+        h, m = F[key].split(":")
+        t = x.replace(hour=int(h), minute=int(m))
+        if t <= x:
+            lg["exit_rule_dt"] = t
 
 
 def read_legs(app_db, sids=SIDS, d_from: Optional[str] = None) -> Tuple[List[dict], List[str]]:
@@ -107,6 +129,20 @@ def read_legs(app_db, sids=SIDS, d_from: Optional[str] = None) -> Tuple[List[dic
                                  "SHORT" if short else "LONG", r["tradingsymbol"], r["qty"], r["entry_ts"],
                                  r["entry_price"], r["exit_ts"], r["exit_price"], r["exit_reason"],
                                  r["entry_order_id"], None, r["group_id"]))
+        if "paper_trades" in have and any(s in sids for s in PRICE_ONLY):      # ── SLIP_REPORT_20261229 ── their LIVE rows are here
+            for r in c.execute("SELECT * FROM paper_trades WHERE upper(trade_mode)='LIVE' AND strategy_name IN (?,?) "
+                               "AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY entry_time, rowid", PRICE_ONLY):
+                sid = r["strategy_name"]
+                if sid not in sids:
+                    continue
+                if str(r["state"] or "").upper() != "CLOSED" or not r["exit_time"]:
+                    still_open[sid] = still_open.get(sid, 0) + 1
+                    continue
+                lg = _leg(sid, f"paper_trades:{r['paper_trade_id']}", r["trade_class"], "LONG", r["symbol"], r["qty"], r["entry_time"],
+                          r["entry_price"], r["exit_time"], r["exit_price"], r["exit_reason"], None, None, r["paper_trade_id"])
+                lg["token"] = r["token"]
+                _planned(lg, _dt(r["candle_ts"]))
+                legs.append(lg)
     finally:
         c.close()
     if d_from:

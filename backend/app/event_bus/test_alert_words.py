@@ -46,7 +46,8 @@ def one(evt, admin=True):
 # ───────────────────────────── every alert in the source ─────────────────────────────
 APP = Path(AW.__file__).resolve().parents[1]
 RAISE = {"record_alert", "record_alert_once", "_alert", "_alert_once", "alert_once", "_bell", "_refuse", "_close_failed", "_tell", "_page", "_wk_page",
-         "_blind"}                                            # ── SNX_V1_20261228 ── Sphinx: what the day needs is not there yet
+         "_blind",                                            # ── SNX_V1_20261228 ── Sphinx: what the day needs is not there yet
+         "notify_channel_report"}                             # ── SLIP_REPORT_20261229 ── the evening report (its text is in BY_HAND)
 CODE = re.compile(r"(?!LIVE$|PAPER$)[A-Z][A-Z0-9]*(_[A-Z0-9]+)+|WARMUP|FROZEN")
 is_code = lambda t: bool(CODE.fullmatch(t)) and t not in STRATEGY_DISPLAY
 called = lambda c: c.func.id if isinstance(c.func, ast.Name) else getattr(c.func, "attr", "")
@@ -176,6 +177,7 @@ BY_HAND = [
                  f"closed at once:\n  L3 BUY {SYM} 4.10 → 4.00\n  Unwind result ₹-13 before charges.\nNo live position is open.\nNo further live entry today.", "undone"),
     ("CRITICAL", f"IC_V2 LIVE entry failed — L2 SELL {SYM} was REJECTED by Zerodha.\n⚠ NOT confirmed closed — check Kite Positions NOW: L3 BUY {SYM}\nNo further live entry today.", "undone_open"),
     ("CRITICAL", "🔎 Backtest trust · VPS · to 17 Nov\nIcarus: ₹0.31 a unit (24 fills)", "report"),
+    ("CRITICAL", "📊 Real trades against the backtest\n16 to 28 Dec 2026. All amounts are for 1 lot.\n\nVelvet\nNo order to compare: only orders at a planned time count, not a stop", "report"),   # ── SLIP_REPORT_20261229 ──
     ("CRITICAL", "🧪 Parity · 17 Nov\nVelvet 4 of 4", "report"),
     ("CRITICAL", f"🔎 Broker check — ORPHAN\nBroker holds -65 of {SYM}; no strategy holds it.\nCheck Kite.", "recon_orphan"),
     ("CRITICAL", f"🔎 Broker check — GHOST\nIcarus hold -65 of {SYM}, but the broker is flat.\nIt may have been closed outside the app.", "recon_ghost"),

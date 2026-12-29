@@ -247,7 +247,7 @@ def _render(data: dict) -> Optional[bytes]:
              "was sent, GTT exits vs their trigger (− = paid away) · n = measured fills · Δ = mean over paired legs"   # ── SLIP_GTT_20261031 ──
              if has_live else
              "vs Backtest = paper − backtest · Δ = mean over paired legs · LIVE is measured in the evening "
-             "\"Backtest trust\" line, not here"), 6.8, C.TXT_FAINT)
+             "report \"Real trades against the backtest\", not here"), 6.8, C.TXT_FAINT)   # ── SLIP_REPORT_20261229 ──
     buf = io.BytesIO()
     fig.savefig(buf, format="png", facecolor=C.BG_CARD)
     plt.close(fig)

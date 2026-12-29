@@ -232,15 +232,14 @@ rows = [{"strategy": "VET_V1", "day": "2026-12-14", "live_net": 500.0, "g": -100
         {"strategy": "VET_V1", "day": "2026-12-17", "live_net": -200.0, "g": -50.0},
         {"strategy": "VET_V1", "day": "2026-12-11", "live_net": 9999.0, "g": 9999.0}]
 w = TJ.week_text(run, rows, date(2026, 12, 18))
-check("TC-TRUST-0093", "the week counts Monday to today only, with S, its split and the booking differences",
-      "week of 14 Dec" in w and "Velvet: live +₹300, −₹150 against the backtest over 2 session(s)" in w
-      and "slippage ₹0.34 a unit over 54 fills" in w and "delay ₹0.42 + spread −₹0.08" in w
-      and "2 fill(s) booked at another price" in w, w)
+check("TC-TRUST-0093", "the week counts Monday to today only, for one lot, and never tells the account's own profit",
+      "14 Dec to 18 Dec 2026" in w and "Result of a day this week: ₹75 less than the backtest (2 days)" in w
+      and "Price of an order so far: ₹22 worse" in w and "300" not in w, w)
 sent.clear()
 t1 = TJ.friday_job(now=FRI)
 t2 = TJ.friday_job(now=FRI + 600)
 check("TC-TRUST-0093", "it goes out once a week, for the mirrored machine (not an imported kit)",
-      t1 and "VPS" in t1 and t2 is None and len(sent) == 1, (t1, t2))
+      t1 and "VPS" not in t1 and "Velvet" in t1 and t2 is None and len(sent) == 1, (t1, t2))
 os.environ["SCALP_SUPERVISED"] = "systemd"
 check("TC-TRUST-0093", "never on a VPS", TJ.friday_job(now=FRI + 8 * 86400) is None and len(sent) == 1)
 os.environ.pop("SCALP_SUPERVISED")

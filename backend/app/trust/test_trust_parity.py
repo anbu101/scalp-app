@@ -182,7 +182,7 @@ try:
           png and "Backtest · Paper" in t_no and "Live" not in t_no and "Σ Live" not in t_no
           and "Slippage" not in t_no and "Σ Slippage" not in t_no and "vs Backtest" in t_no, t_no)
     check("TC-TRUST-0086", "the paper gap is still shown, and the footnote points to the trust line",
-          any("₹" in s and "10" in s for s in t_no) and any("Backtest trust" in s for s in t_no))
+          any("₹" in s and "10" in s for s in t_no) and any("Real trades against the backtest" in s for s in t_no))
     check("TC-TRUST-0086", "a machine with a LIVE book keeps every column as before",
           png2 and "Backtest · Paper · Live" in t_live and "Live" in t_live and "Σ Live" in t_live
           and "Slippage" in t_live and any(s.startswith("L ") for s in t_live), t_live)

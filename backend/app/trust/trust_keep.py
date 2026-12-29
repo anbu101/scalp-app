@@ -20,6 +20,8 @@
 #             allow-listed fields only — never the client id (placed_by / user_id
 #             / account_id are dropped and scrubbed from broker messages).
 #             slippage/ is in the backup's slim copy.
+#   prices    ~/.scalp-app/slippage/raw/prices-<YYYY-MM-DD>.json   (── SLIP_REPORT_20261229 ──)
+#             The day's 1-minute candles of the BankNifty and Sensex options traded (trust_prices.save_prices).
 
 from __future__ import annotations
 
@@ -392,6 +394,9 @@ def prune_raw(now: int) -> int:
             if p.stem < cut:
                 p.unlink()
                 n += 1
+        for p in raw_dir().glob("prices-????-??-??.json"):  # ── SLIP_REPORT_20261229 ──
+            if p.stem[7:] < cut:
+                p.unlink()
     except Exception:
         pass
     return n
@@ -437,14 +442,19 @@ def _fill_job(now: Optional[int] = None, kite=None) -> Optional[dict]:
         if "error" in fills:
             return {"error": fills["error"]}
         raw = save_day_book(book, now)
-        whole = (not raw["errors"] and raw["open_orders"] == 0 and not fills.get("pending")
+        try:                                                # ── SLIP_REPORT_20261229 ── (TD-407) before the contracts expire
+            from app.trust import trust_prices
+            prices = trust_prices.save_prices(raw_dir(), kite, book.trades(), now)
+        except Exception as e:
+            prices = {"contracts": 0, "missing": 1, "error": type(e).__name__}
+        whole = (not raw["errors"] and raw["open_orders"] == 0 and not fills.get("pending") and not prices["missing"]
                  and (raw["saved"] or raw.get("empty") or raw.get("kept_fuller")))
         if whole:
             _DONE.clear()
             _DONE[day] = True
             prune_raw(now)
         _audit(f"broker day book {day}: {raw['orders']} orders, {raw['trades']} trades, {raw['gtts']} GTTs"
-               f"{'' if raw['saved'] else ' (nothing written)'}; fills {fills}; {'whole' if whole else 'tried again in 5 min'}")
+               f"{'' if raw['saved'] else ' (nothing written)'}; fills {fills}; option prices {prices}; {'whole' if whole else 'tried again in 5 min'}")
         return {"fills": fills, "raw": raw, "done": bool(whole)}
     except Exception as e:
         _audit(f"broker day book not saved: {type(e).__name__}: {e}")

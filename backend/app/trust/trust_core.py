@@ -38,6 +38,10 @@
 #   TSG_V2  every rule-priced side (basket, re-entered short, adjustment and noon buy entries; EOD,
 #           MTM_TARGET, MTM_BANK, ADJ_SL / ADJ_TP / ADJ_TRAIL, NOON_TIME) close of the candle stamped t-1
 #           (── TRUST_TSG2_20261218 ── the engine decides on a 1-minute close and books the minute the order goes out)
+#   BB_V3, SNX_V1  (── SLIP_REPORT_20261229 ──) entry .......... close of the minute after the signal minute
+#           planned sales ..................................... close of the minute of the sale (Sphinx: of its fixed minute)
+#           a minute without a trade: the next one that has one, as their backtests do (5 minutes for a buy, 15 for a sale)
+#           never the price before it; their candles: trust_prices.py
 # A missing candle falls back to the latest close within 180 s (STALE); none = NO_REF.
 #
 # SIGN. c = g·(F − D), g = +1 for a BUY fill and −1 for a SELL fill; c > 0 is a cost. F is the broker
@@ -102,6 +106,12 @@ RULE_EXITS = {
     # ── TRUST_TSG2_20261218 ── Tigris 2: closes decided on a 1-minute close
     "TSG": {"EOD", "MTM_TARGET", "MTM_TRAIL", "MTM_BANK", "BANK", "ADJ_SL", "ADJ_TP", "ADJ_TRAIL", "NOON_TIME"},
 }
+# ── SLIP_REPORT_20261229 ── Beacon and Sphinx. What is not named here (Sphinx's MAKE_ROOM and EOD, STALE, BROKER_FLAT) has no price in the backtest
+RULE_EXITS["BB3"] = {"XOVER", "SLOW", "EOD", "WEEKEND"}
+RULE_EXITS["SNX"] = {"TIME", "NEXT_MORNING"}
+LOTS = {"BB3": 30, "SNX": 20}               # units of a lot; NIFTY = LOT
+PLAN = {"BB3": 2.0, "SNX": 2.0}             # ₹ a unit an order may cost: what the backtest itself charges (Beacon ₹2, Sphinx 0.0025% of Sensex); others BANDS[1]
+BUY_WAIT, SELL_WAIT = 5, 16                 # minutes looked at, the planned one included (sphinx_sim, beacon_sim)
 T_UPPER_90 = {1: 3.078, 2: 1.886, 3: 1.638, 4: 1.533, 5: 1.476, 6: 1.440, 7: 1.415, 8: 1.397, 9: 1.383,
               10: 1.372, 11: 1.363, 12: 1.356, 13: 1.350, 14: 1.345, 15: 1.341, 16: 1.337, 17: 1.333,
               18: 1.330, 19: 1.328}
@@ -117,7 +127,15 @@ def family(sid: str):
         return "TMA"
     if s == "TSG_V2":                                      # ── TRUST_TSG2_20261218 ── Tigris 2 only; Tigris (V1) is not bridged
         return "TSG"
-    return None
+    return {"BB_V3": "BB3", "SNX_V1": "SNX"}.get(s)        # ── SLIP_REPORT_20261229 ──
+
+
+def lot_units(sid: str) -> int:
+    return LOTS.get(family(sid), LOT)
+
+
+def plan_of(sid: str) -> float:
+    return PLAN.get(family(sid), BANDS[1])
 
 
 # ── symbols ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -371,13 +389,16 @@ def link_fills(legs, fills, before_s=120, after_s=180):
 class Bars:
     """1-minute candles of one contract-day from the recorder, opened read-only."""
 
-    def __init__(self, path):
+    def __init__(self, path, extra=None):
         self.path = Path(path)
+        self.extra = extra or {}                           # ── SLIP_REPORT_20261229 ── trust_prices.gather: contracts of the other indexes
         self.con = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
         self.cache = {}
 
     def day(self, sym, d):
         k = (sym, d)
+        if sym in self.extra:                              # ── SLIP_REPORT_20261229 ──
+            return self.extra[sym].get(d.isoformat()) or {}
         if k not in self.cache:
             d0 = int(datetime(d.year, d.month, d.day, tzinfo=IST).timestamp())
             self.cache[k] = {r[0]: (r[1], r[2], r[3], r[4]) for r in self.con.execute(
@@ -395,6 +416,15 @@ class Bars:
 
 def _epoch(dt):
     return int(dt.replace(tzinfo=IST).timestamp())
+
+
+def next_traded(bars, sym, t, wait):
+    """── SLIP_REPORT_20261229 ── Close of the first minute from t on in which the option traded, `wait` minutes looked at."""
+    day, ts = bars.day(sym, t.date()), _epoch(t)
+    for q in range(wait):
+        if ts + 60 * q in day:
+            return day[ts + 60 * q][3], "EXACT" if q == 0 else "LATER"
+    return None, "NO_REF"
 
 
 def price_at(bars, sym, t, kind, offset):
@@ -422,6 +452,8 @@ def leg_role(lg):
     adjustments, VET LONG/L2 wings; every Timberwolf buy is its hedge; the replay's condition says the same
     ('L3', 'L1·ADJ'). Only a long leg with no label falls back to the ₹5 line (WING_MAX)."""
     fam = family(lg.get("strategy"))
+    if fam in LOTS:
+        return "MAIN"                                      # ── SLIP_REPORT_20261229 ── one bought option, whatever it costs
     lab = str(lg.get("leg") or "").upper()
     cond = str(lg.get("condition") or "").upper()
     if fam == "IC" and ("ADJ" in cond or re.fullmatch(r"L\dA", lab)):
@@ -488,6 +520,8 @@ def rule_for(lg, which):
         return ("C", 0)
     if fam == "TMA":
         return ("C", -1) if which == "entry" else ("C", 0)
+    if fam in LOTS:                                        # ── SLIP_REPORT_20261229 ── (build_fills looks for the next traded minute)
+        return ("C", 0)
     if fam == "TSG":                                       # ── TRUST_TSG2_20261218 ──
         return ("C", -1)
     if fam == "IC":
@@ -519,7 +553,11 @@ def build_fills(legs, links, bars, marks=None):
             rule = rule_for(lg, which) if cls == "RULE" else None
             if cls == "RULE" and rule is None:
                 cls, cause = "UNPRICED", "no rule"
-            if rule:
+            if rule and family(lg["strategy"]) in LOTS:    # ── SLIP_REPORT_20261229 ──
+                d_px, ref = next_traded(bars, lg["symbol"], lg.get(which + "_rule_dt") or t, BUY_WAIT if which == "entry" else SELL_WAIT)
+                if d_px is None:
+                    flags.append("NO_REF")
+            elif rule:
                 d_px, ref = price_at(bars, lg["symbol"], t, *rule)
                 if d_px is None:
                     flags.append("NO_REF")
@@ -585,18 +623,18 @@ def bootstrap(rows, key="day", seed=SEED, n=RESAMPLES):
     return point, lo, hi
 
 
-def band_text(point, lo, hi, n, k, gate):
+def band_text(point, lo, hi, n, k, gate, bands=BANDS):
     if point is None:
         return "no fills"
     if n < gate[0] or k < gate[1]:
         return f"early: n {n}/{gate[0]}, sessions {k}/{gate[1]}"
-    if hi is not None and hi <= BANDS[0]:
-        return "below ₹0.25"
-    if lo is not None and lo > BANDS[1]:
-        return "above ₹0.50"
-    if hi is not None and hi <= BANDS[1]:
-        return "below ₹0.50"
-    return "not clear of ₹0.50"
+    if hi is not None and hi <= bands[0]:
+        return f"below ₹{bands[0]:.2f}"
+    if lo is not None and lo > bands[1]:
+        return f"above ₹{bands[1]:.2f}"
+    if hi is not None and hi <= bands[1]:
+        return f"below ₹{bands[1]:.2f}"
+    return f"not clear of ₹{bands[1]:.2f}"
 
 
 def s_table(fills, kills, cal):
@@ -616,7 +654,7 @@ def s_table(fills, kills, cal):
                              "rupees": round(sum(r["c"] * r["qty"] for r in rows), 2),
                              "median": _r(_median([r["c"] for r in rows])),
                              "booked_share": _r(sum(1 for r in rows if "BOOKED" in r["flags"]) / n) if n else None,
-                             "read": band_text(point, lo, hi, n, k, GATE[metric])}
+                             "read": band_text(point, lo, hi, n, k, GATE[metric], (plan_of(sid) / 2, plan_of(sid)))}
             allx = [f for f in fills if f["strategy"] == sid and in_view(view, f["day"], sid, kills, cal)]
             v["excluded"] = {c: sum(1 for f in allx if f["cls"] == c)
                              for c in ("TRIGGER", "HUMAN", "OPS", "UNPRICED", "OPEN")}
@@ -644,10 +682,11 @@ def _charges_mod():
     return charges_model
 
 
-def leg_pnl(direction, entry, exit_, qty, cm):
+def leg_pnl(direction, entry, exit_, qty, cm, symbol=""):
     """Gross, LOCKED v4 charges and net of one closed leg (both sides charged the same way)."""
     fn = cm.charges_for_short_trade if direction == "SHORT" else cm.charges_for_long_trade
-    r = fn(entry_price=float(entry), exit_price=float(exit_), qty=int(qty))
+    kw = {"exchange": "BSE"} if str(symbol).startswith("SENSEX") else {}      # ── SLIP_REPORT_20261229 ──
+    r = fn(entry_price=float(entry), exit_price=float(exit_), qty=int(qty), **kw)
     sgn = -1 if direction == "SHORT" else 1
     gross = sgn * (float(exit_) - float(entry)) * int(qty)
     return round(gross, 2), round(r.total_charges, 2), round(gross - r.total_charges, 2)
@@ -1002,11 +1041,11 @@ def default_out(machine):
     return Path.home() / ".scalp-app" / "trust" / "study" / f"{stamp}-{machine}"
 
 
-def compute(legs, fills, cal, marks, bt_by_sid, recorder, tag, calib=None, replay_files=0):
+def compute(legs, fills, cal, marks, bt_by_sid, recorder, tag, calib=None, replay_files=0, prices=None):
     """The whole calculation, no files written: legs (LIVE, the readers' shape), broker fills, the day
     calendar, marks and the replay's legs per strategy -> {"summary", "fills", "legs", "days", "pairs"}."""
     links = link_fills(legs, fills) if fills else {}
-    bars = Bars(recorder)
+    bars = Bars(recorder, prices)
     try:
         frows = build_fills(legs, links, bars, marks)
     finally:
@@ -1031,7 +1070,7 @@ def compute(legs, fills, cal, marks, bt_by_sid, recorder, tag, calib=None, repla
                     "gap": round(r["live_net"] - r["bt_net"], 2)} for r in detail]
     leg_rows = []
     for i, lg in enumerate(legs):
-        g, c, n = (leg_pnl(lg["direction"], lg["entry_px"], lg["exit_px"], lg["qty"], cm)
+        g, c, n = (leg_pnl(lg["direction"], lg["entry_px"], lg["exit_px"], lg["qty"], cm, lg["symbol"])
                    if lg["exit_px"] is not None and lg["entry_px"] is not None else (None, None, None))
         leg_rows.append({**tag, "i": i, "src": lg["src"], "src_row": lg["src_row"], "strategy": lg["strategy"],
                          "leg": lg["leg"], "symbol": lg["symbol"], "direction": lg["direction"], "qty": lg["qty"],
@@ -1096,7 +1135,7 @@ def lots_by_day(legs):
     for lg in legs:
         if lg["entry_dt"] and leg_role(lg) == "MAIN":
             k = (lg["strategy"], lg["entry_dt"].date().isoformat())
-            out[k] = max(out.get(k, 0), max(1, lg["qty"] // LOT))
+            out[k] = max(out.get(k, 0), max(1, lg["qty"] // lot_units(lg["strategy"])))
     return out
 
 
