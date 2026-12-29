@@ -361,6 +361,19 @@ class CandleSource:
         ).fetchone()
         return float(row["close"]) if row else None
 
+    def spot_open_at(self, underlying: str, ts: int) -> Optional[float]:
+        """Open of the index candle stamped ts: the first price of that minute, so
+        already known at ts. The stand-in for spot_at(ts) on a day whose history has
+        no candle before ts (INDEX_HISTORY_20261228). None when there is no candle."""
+        row = self._c.execute(
+            """
+            SELECT open FROM backtest_candles_1m
+            WHERE underlying = ? AND instrument_type = 'SPOT' AND ts = ?
+            """,
+            (underlying, int(ts)),
+        ).fetchone()
+        return float(row["open"]) if row and row["open"] is not None else None
+
     def option_premium_at(self, tradingsymbol: str, ts: int) -> Optional[float]:
         """The contract's price at the minute containing ts (the 1m candle close
         of that minute). This is the backtest analogue of the live selector's

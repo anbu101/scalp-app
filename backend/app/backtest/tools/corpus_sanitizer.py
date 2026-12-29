@@ -56,6 +56,21 @@
 #      download may bring some too; Beacon, the only reader, leaves every
 #      weekend out by itself. List them here before a strategy takes its days
 #      from such a file.)
+#   R4 NIFTY INDEX HISTORY ── INDEX_HISTORY_20261228 ── (DEF-339, DEF-153,
+#      TD-389): the index candles as an old download left them, put right.
+#      a. Candles from outside 09:15-15:29 (evenings and nights of Aug 2021 to
+#         May 2022, one lone 15:30 candle on other days) are set aside: the
+#         runners made bars of them that live trading never sees. Real evening
+#         sessions stay (EXTRA_SESSIONS, and any day with no candle in trading
+#         hours), so does the closing session from 3 Aug 2026, and nothing from
+#         1 Sep 2026 on, the app's own recording, is looked at.
+#      b. A second candle of one minute, a second past it, is set aside (27 days
+#         of Aug and Sep 2021). It is the wrong one of the two.
+#      c. A day stored one minute early (EARLY_DAYS) moves to its own minutes.
+#      All of it in ONE transaction: a alone would make the start-up repair
+#      (spot_stamp_repair.py) move days at the next app start, and every
+#      backtest would change a second time without a word. Looked through once
+#      per store, then again only when new candles have come.
 # ══════════════════════════════════════════════════════════════════════
 
 from __future__ import annotations
@@ -64,6 +79,7 @@ import sqlite3
 import time
 from datetime import datetime
 from typing import Dict, Optional
+from app.backtest.tools.index_history_days import EARLY_DAYS, EXTRA_SESSIONS   # ── INDEX_HISTORY_20261228 ──
 from app.backtest.util import compact_store as _cs   # ── COMPACT_CANDLES_20261225 ──
 
 SANITIZER_VERSION = 1
@@ -75,6 +91,14 @@ ABS_FLOOR = 20.0     # ...and by at least this many rupees
 INTERLEAVE_MIN = 3   # R1 flags in one symbol-day that escalate to R2
 # ── MOCK_DAYS_20261227 ── R3: (underlying, day) of the exchange's test sessions
 MOCK_DAYS = (("NIFTY", "2021-08-07"), ("NIFTY", "2021-11-13"))
+# ── INDEX_HISTORY_20261228 ── R4
+INDEX_KEY = "index_history_20261228"     # bt_meta: this store was looked through
+CLOSING_SESSION_FROM = "2026-08-03"      # from here candles up to 15:44 are real
+RECORDED_FROM = "2026-09-01"             # from here nothing is touched
+_INDEX = "underlying='NIFTY' AND expiry='' AND instrument_type='SPOT'"
+_CLOCK = "(ts+19800)%86400"              # seconds since midnight IST
+_OPEN, _CLOSE = 33300, 55800             # 09:15 and 15:30 on that clock
+_FAR = 10 ** 10                          # where a day waits while it moves
 
 _COLS = ("underlying,tradingsymbol,instrument_type,strike,expiry,"
          "ts,open,high,low,close,volume,oi")
@@ -125,6 +149,19 @@ def _ensure_tables(c: sqlite3.Connection) -> None:
         open REAL, high REAL, low REAL, close REAL,
         volume INTEGER, oi INTEGER,
         reason TEXT, sanitizer_version INTEGER, quarantined_at INTEGER)""")
+    c.execute("CREATE TABLE IF NOT EXISTS bt_meta(key TEXT PRIMARY KEY, value TEXT)")
+
+
+def _day_start(day: str) -> int:
+    return int(datetime.fromisoformat(day + "T00:00:00+05:30").timestamp())
+
+
+def _note_taken_out(conn: sqlite3.Connection, n: int) -> None:
+    """Adds to the stamp's total. The watermark follows when these were the
+    newest rows (freed rowids are used again, see the stamp below)."""
+    conn.execute(f"UPDATE {META_TABLE} SET rows_quarantined_total="
+                 "rows_quarantined_total+?, rowid_watermark="
+                 "MIN(rowid_watermark, ?)", (n, _cs.max_rowid(conn)))
 
 
 def _take_out_mock_days(conn: sqlite3.Connection, now: int, dry_run: bool) -> int:
@@ -136,7 +173,7 @@ def _take_out_mock_days(conn: sqlite3.Connection, now: int, dry_run: bool) -> in
              "AND ts>=? AND ts<?")
     found = []
     for und, day in MOCK_DAYS:
-        lo = int(datetime.fromisoformat(day + "T00:00:00+05:30").timestamp())
+        lo = _day_start(day)
         a = (und, lo, lo + 86400)
         n = conn.execute(f"SELECT COUNT(*) FROM backtest_candles_1m WHERE {where}",
                          a).fetchone()[0]
@@ -152,15 +189,114 @@ def _take_out_mock_days(conn: sqlite3.Connection, now: int, dry_run: bool) -> in
             conn.execute(f"DELETE FROM backtest_candles_1m WHERE {where}", a)
     total = sum(n for _d, n in found)
     if found and not dry_run:
-        # the watermark follows when these were the newest rows (freed rowids
-        # are used again, see the stamp below)
-        conn.execute(f"UPDATE {META_TABLE} SET rows_quarantined_total="
-                     "rows_quarantined_total+?, rowid_watermark="
-                     "MIN(rowid_watermark, ?)", (total, _cs.max_rowid(conn)))
+        _note_taken_out(conn, total)
         conn.commit()
         _audit("[CORPUS_SANITIZER] exchange test sessions taken out of the "
                "history: " + ", ".join(f"{d} ({n} candles)" for d, n in found))
     return total
+
+
+def _opens_early(day: Dict[int, sqlite3.Row]) -> bool:
+    """R4 for a day the list does not settle (`day` = its candles by clock second):
+    is its 09:14 candle the first of the session? Not when it is flat: then it is from
+    before the open. Not when the 15:29 candle moves: then the session ends where it
+    should. And not when it is the 09:15 candle once more, within a point: then a newer
+    download put the day right and left the old one behind. (In the history of 2020-26
+    the first minute moved on all 1,528 days and was never closer than 3 points to the
+    next one; on all 164 early days with a 09:14 candle 15:29 was flat or missing.)"""
+    first, second, last = (day.get(s) for s in (_OPEN - 60, _OPEN, _CLOSE - 60))
+    if first is None or first["high"] <= first["low"]:
+        return False
+    if last is not None and last["high"] > last["low"]:
+        return False
+    return second is None or any(abs(first[k] - second[k]) >= 1 for k in ("open", "high", "low", "close"))
+
+
+def _index_faults(conn: sqlite3.Connection) -> list:
+    """R4, reading only: [(start of the day, stored early?, rowids outside the
+    trading minutes, rowids of second copies)], one entry per day to put right."""
+    early, right = set(), set()           # the price of the list stands at 14:30, or at 14:31
+    for day, paise in EARLY_DAYS.items():
+        t = _day_start(day)
+        for clock, found in ((52200, early), (52260, right)):
+            r = conn.execute(f"SELECT close FROM backtest_candles_1m WHERE {_INDEX} "
+                             "AND ts=?", (t + clock,)).fetchone()
+            if r is not None and round(r["close"] * 100) == paise:
+                found.add(t)
+                break
+    odd = {r[0] for r in conn.execute(
+        f"SELECT DISTINCT ts-{_CLOCK} FROM backtest_candles_1m WHERE {_INDEX} AND ts<? "
+        f"AND ({_CLOCK}<? OR {_CLOCK}>=? OR ts%60<>0)",
+        (_day_start(RECORDED_FROM), _OPEN, _CLOSE))}
+    leave = {_day_start(d) for d in EXTRA_SESSIONS} | {_day_start(d) for _u, d in MOCK_DAYS}   # R3 takes those
+    todo = []
+    for t in sorted((early | odd) - leave):
+        day = {r["ts"] - t: r for r in conn.execute(
+            f"SELECT rowid AS rid, ts, open, high, low, close FROM backtest_candles_1m "
+            f"WHERE {_INDEX} AND ts>=? AND ts<?", (t, t + 86400))}
+        if not any(_OPEN - 60 <= s < _CLOSE for s in day):
+            continue                      # an evening session and nothing else
+        is_early = t in early or (t not in right and _opens_early(day))
+        lo, hi = _OPEN, _CLOSE + 900 * (t >= _day_start(CLOSING_SESSION_FROM))
+        if is_early:                      # on its own clock, and to 15:29 only
+            lo, hi = _OPEN - 60, _CLOSE - 60
+        outside = [r["rid"] for s, r in day.items() if not lo <= s < hi]
+        second = [r["rid"] for s, r in day.items()
+                  if lo <= s < hi and s % 60 and s - s % 60 in day]
+        if is_early or outside or second:
+            todo.append((t, is_early, outside, second))
+    return todo
+
+
+def _put_index_right(conn: sqlite3.Connection, now: int, dry_run: bool) -> tuple:
+    """── INDEX_HISTORY_20261228 ── R4. -> (candles set aside, days moved)."""
+    seen = conn.execute("SELECT 1 FROM bt_meta WHERE key=?", (INDEX_KEY,)).fetchone()
+    m = conn.execute(f"SELECT sanitizer_version, rowid_watermark FROM {META_TABLE} "
+                     "WHERE id=1").fetchone()
+    if seen and m is not None and m[0] == SANITIZER_VERSION and m[1] >= _cs.max_rowid(conn):
+        return 0, 0
+    mark = "INSERT OR REPLACE INTO bt_meta(key, value) VALUES (?, '1')"
+    todo = _index_faults(conn)
+    if not todo:
+        if not seen and not dry_run:
+            conn.execute("PRAGMA busy_timeout=0")      # never wait for a download that is writing
+            try:
+                conn.execute(mark, (INDEX_KEY,))
+                conn.commit()
+            except sqlite3.OperationalError:
+                conn.rollback()                        # the next backtest looks again
+            conn.execute("PRAGMA busy_timeout=30000")
+        return 0, 0
+    if not dry_run:
+        conn.execute("BEGIN IMMEDIATE")
+        todo = _index_faults(conn)       # again: another backtest may have done it while this one waited
+        for t, is_early, outside, second in todo:
+            for why, rids in (("OUTSIDE_HOURS", outside), ("SECOND_COPY", second)):
+                for i in range(0, len(rids), 500):
+                    part = rids[i:i + 500]
+                    ph = ",".join("?" * len(part))
+                    conn.execute(
+                        f"INSERT INTO {QUAR_TABLE}({_COLS},reason,sanitizer_version,"
+                        f"quarantined_at) SELECT {_COLS},?,?,? "
+                        f"FROM backtest_candles_1m WHERE rowid IN ({ph})",
+                        (why, SANITIZER_VERSION, now, *part))
+                    conn.execute("DELETE FROM backtest_candles_1m WHERE rowid IN "
+                                 f"({ph})", part)
+            if is_early:     # by way of a far-off time: the next minute is taken until its own candle has moved
+                for step, a in ((60 + _FAR, t), (-_FAR, t + _FAR)):
+                    conn.execute(f"UPDATE backtest_candles_1m SET ts=ts+? WHERE {_INDEX} "
+                                 "AND ts>=? AND ts<?", (step, a, a + 86400))
+    n = sum(len(o) + len(s) for _t, _e, o, s in todo)
+    moved = sum(e for _t, e, _o, _s in todo)
+    if not dry_run:
+        _note_taken_out(conn, n)
+        conn.execute(mark, (INDEX_KEY,))
+        conn.commit()
+        if todo:
+            _audit(f"[CORPUS_SANITIZER] NIFTY index history put right: {n} candles set "
+                   f"aside (outside trading hours or a second copy), {moved} days moved "
+                   "one minute later")
+    return n, moved
 
 
 def ensure_corpus_sane(db_path: str, *, dry_run: bool = False) -> Dict:
@@ -169,7 +305,7 @@ def ensure_corpus_sane(db_path: str, *, dry_run: bool = False) -> Dict:
     Returns a report dict; never raises (ok=False on internal failure)."""
     t0 = time.time()
     report: Dict = {"ok": True, "scanned_days": 0, "flagged_rows": 0,
-                    "quarantined_rows": 0, "reingest_symbol_days": [],
+                    "quarantined_rows": 0, "index_days_moved": 0, "reingest_symbol_days": [],
                     "dry_run": dry_run, "elapsed_ms": 0}
     conn: Optional[sqlite3.Connection] = None
     try:
@@ -185,7 +321,8 @@ def ensure_corpus_sane(db_path: str, *, dry_run: bool = False) -> Dict:
             return report
         _ensure_tables(c)
         mock = _take_out_mock_days(conn, int(t0), dry_run)   # ── MOCK_DAYS_20261227 ──
-        report["quarantined_rows"] = mock
+        aside, report["index_days_moved"] = _put_index_right(conn, int(t0), dry_run)   # ── INDEX_HISTORY_20261228 ──
+        report["quarantined_rows"] = aside = mock + aside
         meta = c.execute(f"SELECT * FROM {META_TABLE} WHERE id=1").fetchone()
         max_rid = _cs.max_rowid(conn)
 
@@ -266,7 +403,7 @@ def ensure_corpus_sane(db_path: str, *, dry_run: bool = False) -> Dict:
         # silently skip scanning (caught by the incremental regression
         # test). Post-deletion max guarantees fresh inserts exceed it.
         max_rid = _cs.max_rowid(conn)
-        prev_total = meta["rows_quarantined_total"] if meta is not None else mock
+        prev_total = meta["rows_quarantined_total"] if meta is not None else aside
         c.execute(f"""INSERT INTO {META_TABLE}
                       (id, sanitizer_version, rowid_watermark, last_run_ts,
                        rows_quarantined_total)

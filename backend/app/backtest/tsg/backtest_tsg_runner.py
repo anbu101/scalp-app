@@ -1728,6 +1728,8 @@ def _run_tsg_backtest_impl(
         _n_ts = day_start + noon_min * 60
         if noon_on and minutes and minutes[0] <= _n_ts <= minutes[-1]:
             _s0, _s1 = src.spot_at(underlying, entry_ts), src.spot_at(underlying, _n_ts)
+            if _s0 is None:   # ── INDEX_HISTORY_20261228 ── no index candle before the entry (162 old days lack their 09:15):
+                _s0 = src.spot_open_at(underlying, entry_ts)   # the entry minute's own open, about a point away; live has a second source too
             _mv = ((_s1 / _s0 - 1.0) * 100.0) if (_s0 and _s1) else 0.0
             if _mv != 0.0 and abs(_mv) >= noon_move:
                 def _noon_pick(m_at: int, ot: str, cap: float, held: set):

@@ -6,8 +6,11 @@
 # checks the settings and books the trades the way every runner does.
 #
 #   R1  Data: the BankNifty download (backtest/corpus/BANKNIFTY.db), opened read-only. Index candles
-#       stored a minute early (DEF-310: any candle before 09:15, or none at 15:29) are moved a minute
-#       later. Only 09:15..15:29 on weekdays; a session with fewer than 300 index candles is left out.
+#       stored a minute early (DEF-310: any candle before 09:15; in Aug 2021, whose days start at 09:59,
+#       none at 15:29) are moved a minute later. ── INDEX_HISTORY_20261228 ── until 28 Dec 2026 a missing
+#       15:29 candle did it on any day and moved 11 right days (DEF-340); and a first download left copies
+#       of 1-17 Sep 2021 a minute early between the candles of the second, which are not read (DEF-341).
+#       Only 09:15..15:29 on weekdays; a session with fewer than 300 index candles is left out.
 #   R2  Contract: the current monthly (the nearest expiry with candles that day). On the days in
 #       WRONG_CONTRACT_DAYS the stored candles are another contract (DEF-315): no trade, the index still counts.
 #   R3  Fills as in the study: buy at the close of the next minute the option traded (signal + 1 .. + 5);
@@ -39,6 +42,8 @@ UNDERLYING = "BANKNIFTY"
 INDEX_LOT = 30                          # BankNifty lot (units); lot_size 0 = this
 WARMUP_DAYS = 60                        # R5
 SHIFT_EARLY = 60                        # R1, seconds
+EARLY_BY_ITS_END = date(2021, 9, 1)     # R1: before this day, no candle at 15:29 = stored a minute early
+COPIES_UNTIL = date(2021, 9, 17)        # R1: the last day with copies of the first download
 MIN_PRICE = 0.05
 
 # R2 (DEF-315): Dhan's "monthly" series in Jan and Apr 2024 is a weekly that expired after the monthly,
@@ -229,9 +234,9 @@ def _px(v):
     return v / 100.0 if isinstance(v, int) else round(float(v), 2)
 
 
-def early_day(minutes) -> bool:
+def early_day(d: date, minutes) -> bool:
     """R1 (DEF-310): a day whose index candles were stored a minute early."""
-    return any(m < 0 for m in minutes) or (core.NB - 1) not in minutes
+    return any(m < 0 for m in minutes) or (d < EARLY_BY_ITS_END and (core.NB - 1) not in minutes)
 
 
 class Corpus:
@@ -257,15 +262,18 @@ class Corpus:
         """{session date: {minute: (o, h, l, c)}} from d0 to d1, R1 applied."""
         rows = self.conn.execute("SELECT ts, o, h, l, c FROM bt_c1m WHERE grp_id=? AND ts>=? AND ts<? ORDER BY ts",
                                  (self.spot, _day_epoch(d0), _day_epoch(d1) + 86400)).fetchall()
+        at = {ts: v for ts, *v in rows}
         raw: Dict[date, dict] = {}
         for ts, o, h, l, c in rows:
             t = datetime.fromtimestamp(ts, IST)
+            if t.date() <= COPIES_UNTIL and h != l and at.get(ts + 60) == [o, h, l, c]:
+                continue                                    # the same candle a minute early (DEF-341)
             raw.setdefault(t.date(), {})[t.hour * 60 + t.minute - 555] = (_px(o), _px(h), _px(l), _px(c))
         out = {}
         for d, by in raw.items():
             if d.weekday() >= 5:
                 continue
-            if early_day(by):
+            if early_day(d, by):
                 self.shifted += 1
                 by = {m + 1: v for m, v in by.items()}
             day = {m: v for m, v in by.items() if 0 <= m < core.NB}

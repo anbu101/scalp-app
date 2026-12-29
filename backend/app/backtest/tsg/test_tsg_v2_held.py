@@ -5,7 +5,7 @@
 # they land, as live's TsgV2DayCore.pick leaves out every open or pending leg (the noon
 # buy included). TSG_V1 picks as before. The pure core (simulate_tsg_day), the live pick
 # side by side, and the runner end to end on a synthetic day (a temp DB, never
-# backtest.db). TC-TSG2-0054 … TC-TSG2-0060.
+# backtest.db). TC-TSG2-0054 … TC-TSG2-0060, TC-TSG2-0075.
 #
 # Run: python3 backend/app/backtest/tsg/test_tsg_v2_held.py
 
@@ -320,6 +320,44 @@ def test_tc_tsg2_0060_runner_end_to_end():
         cs._backtest_db_path = saved
         import shutil
         shutil.rmtree(td, ignore_errors=True)
+
+
+def test_tc_tsg2_0075_noon_buy_without_the_opening_candle():
+    """TC-TSG2-0075: the index history of the day has no 09:15 candle (162 old days, INDEX_HISTORY_20261228): the noon
+    buy measures the move from the open of the 09:16 candle. 24,000 to 23,900 (−0.42 %) buys the same put as on a
+    whole day; 23,950 to 23,900 (−0.21 %) buys nothing. With the 09:15 candle there, its close counts, not that open."""
+    import shutil
+    import app.backtest.data.candle_source as cs
+    from app.backtest.engine.expiry_calendar import expected_expiry_for_day
+    d = date(2026, 1, 21)
+    while expected_expiry_for_day(d) == d:
+        d += timedelta(days=1)
+    first = _ds(d) + (9 * 60 + 15) * 60
+    td = tempfile.mkdtemp(prefix="tsg_open_")
+    saved = cs._backtest_db_path
+    got = {}
+    try:
+        for name, opening, second_open in (("whole day", True, 24000.0), ("no 09:15", False, 24000.0),
+                                           ("no 09:15, small move", False, 23950.0), ("whole day, other open", True, 23950.0)):
+            dbp = os.path.join(td, name.replace(" ", "_") + ".db")
+            build_day(dbp, d)
+            conn = sqlite3.connect(dbp)
+            if not opening:
+                conn.execute("DELETE FROM backtest_candles_1m WHERE instrument_type='SPOT' AND ts=?", (first,))
+            conn.execute("UPDATE backtest_candles_1m SET open=? WHERE instrument_type='SPOT' AND ts=?", (second_open, first + 60))
+            conn.commit()
+            conn.close()
+            cs._backtest_db_path = lambda p=dbp: Path(p)
+            r = run_tsg_backtest(db_path=dbp, strategy_id="TSG_V2", underlying="NIFTY", date_from=d, date_to=d,
+                                 config_override=dict(TSG_V2_BT_DEFAULTS, iv_sl_delta_pts=0, iv_sl_pct=0, min_entry_iv=0, mtm_check="close"))
+            assert not r.get("aborted"), r.get("reason")
+            got[name] = next((t.tradingsymbol for t in r["trades"] if t.condition == "NOON"), None)
+    finally:
+        cs._backtest_db_path = saved
+        shutil.rmtree(td, ignore_errors=True)
+    want = got["whole day"]
+    assert want and want.endswith("23800PE"), got
+    assert got == {"whole day": want, "no 09:15": want, "no 09:15, small move": None, "whole day, other open": want}, got
 
 
 if __name__ == "__main__":

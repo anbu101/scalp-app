@@ -2232,7 +2232,8 @@ function AdminSettings() {
                   <Note>Buys weekly NIFTY options when NIFTY leaves the range of its first 15 minutes. New trades until 12:00, everything is closed by 13:00.</Note>
                   <Note>The stop follows NIFTY: a move of 0.04% against the trade, looked at on each 1-minute close.</Note>
                   <Note>Two trades a day at most. Do not lower that: each of the two makes up for the bad periods of the other.</Note>
-                  <Note>Before LIVE: at least two expiry cycles on PAPER that match the backtest. More: docs/ORB_V1_BIBLE.pdf.</Note>
+                  {/* ── INDEX_HISTORY_20261228 ── was: Before LIVE: at least two expiry cycles on PAPER that match the backtest. More: docs/ORB_V1_BIBLE.pdf. */}
+                  <Note>Keep it OFF until it has been studied again. Most of the profit in its study came from a fault in the stored NIFTY history. Corrected backtest, August 2020 to December 2026 at 10 lots: profit ₹11.9 lakh, deepest drop ₹9.02 lakh. With ₹0.50 slippage on each order it loses money.</Note>
                 </Group>
               </More>
               {/* ── ORB_V1 END ── */}
@@ -2288,7 +2289,8 @@ function AdminSettings() {
                 <Note>Signals from 10:00 to 11:15 are watched, not traded. One trade at a time. Stops: 15% under the buy for a call, 10% for a put, looked at every 2 seconds. Everything bought in the day is sold by 15:21, except the weekend call.</Note>
                 <Note>The option: the current monthly BankNifty contract, from 10 strikes in the money outward, the first at ₹800 or less that traded 300 units in the signal minute.</Note>
                 <Note>The weekend call: on the last session before a break of two days or more, when BankNifty is up 0.4 of its usual day range since the open and rose no more than 0.2 of it in the last hour, it buys a call of ₹500 or less at 15:21 and sells it at 09:20 of the next session.</Note>
-                <Note>Backtest on the app's own runner, October 2021 to December 2026 at 10 lots: ₹75.7 lakh after ₹2 slippage a leg and charges: about ₹14.5 lakh a year, the worst fall ₹1.74 lakh, 7 losing months of 61.</Note>
+                {/* ── INDEX_HISTORY_20261228 ── the app's own runner today: the deep exits of 26 Dec (Bible section 14) and the corrected index days (DEF-340) in */}
+                <Note>Backtest on the app's own runner, October 2021 to December 2026 at 10 lots: ₹75.9 lakh after ₹2 slippage a leg and charges: about ₹14.5 lakh a year, the worst fall ₹1.74 lakh, 7 losing months of 61.</Note>
                 <Note>A real buy is a limit order: 1% over the best offer, never more than 3% over the last trade. What is not filled after 20 seconds is cancelled. Start with one lot.</Note>
                 <Note>Mode and lots count from the next trade; an open one keeps the mode and size it has. While the app is closed nothing watches the trade: no stop stands at the broker.</Note>
                 <Note>More: BB3_Beacon_Bible_Ed3_20261226.pdf.</Note>
@@ -2498,13 +2500,13 @@ function AdminSettings() {
                     style={{ maxWidth: 90 }} />
                 </Field>
               </Group>
-              {/* ── VET_SELL_SEAL_20261016 ── one sealed config · ── VET_ED31_20261213 ── Edition 3.1 text · ── MOCK_DAYS_20261227 ── figures without the two test Saturdays (DEF-329), data to 24 Dec 2026 */}
+              {/* ── VET_SELL_SEAL_20261016 ── one sealed config · ── VET_ED31_20261213 ── Edition 3.1 text · ── MOCK_DAYS_20261227 ── figures without the two test Saturdays (DEF-329), data to 24 Dec 2026 · ── INDEX_HISTORY_20261228 ── and on the corrected index history (DEF-339) */}
               <Group title="The tested setup">
                 <Note><b>Edition 3.1, the default.</b> Sells and keeps overnight, with a wing of ₹4 or less. Trend length 36. ATM offset −1, by days to expiry 0:0 and 4+:−3.
                   Opening flip guard 09:25 to 11:00. Two entries a day at most, no new trade from 14:30. No stop, no target, no daily stop.</Note>
-                <Note>Backtest from 1 January 2020 to 24 December 2026 at 10 lots: profit ₹110.1 lakh, deepest drop ₹5.85 lakh, reached in December 2026. Plan for more than that.</Note>
+                <Note>Backtest from 1 January 2020 to 24 December 2026 at 10 lots: profit ₹96.1 lakh, deepest drop ₹5.85 lakh, reached in December 2026. Plan for more than that.</Note>
                 <Note>Since 22 December 2026 also a minimum premium of ₹30, to hold the risk down: the study's result is about the same with and without it.</Note>
-                <Note>The same years with Edition 3 (no limit on entries, new trades until 15:00): ₹126.0 lakh, deepest drop ₹8.59 lakh. Edition 2: ₹91.3 lakh, ₹6.69 lakh.</Note>
+                <Note>The same years with Edition 3 (no limit on entries, new trades until 15:00): ₹112.4 lakh, deepest drop ₹8.67 lakh. Edition 2: ₹79.3 lakh, ₹7.55 lakh.</Note>
                 <Note>About half the wings of the study had a worked-out price. In LIVE it buys only real ones, so with ₹4 it trades less often than the backtest.</Note>
                 <Note>No longer used: NIFTY Buy A, NIFTY Buy B, DIXON Monthly Buy. More: VET_V1_Strategy_Bible_Ed3 PDF; the Edition 3.1 table is in the QA Register (TD-207, 13 December 2026).</Note>
               </Group>

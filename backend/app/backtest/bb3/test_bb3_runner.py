@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # backend/app/backtest/bb3/test_bb3_runner.py — ── BB3_BACKTEST_20261226 ── TC-BB3-0020…0038
+# ── INDEX_HISTORY_20261228 ── TC-BB3-0105…0108
 #
 # BB_V3 "Beacon" with option prices, on a made-up BankNifty market of 29 sessions (fixture_bnf.py). Every price of
 # every trade is looked up again in the price table with plain SQL and every rupee is worked out again here. Then
@@ -25,7 +26,7 @@ for _v in ("SCALP_APP_HOME", "DB_PATH", "SCALP_DATA_DIR"):
 REPO = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(REPO / "backend"))
 
-from app.backtest.bb3.backtest_bb3_runner import DEFAULTS, WRONG_CONTRACT_DAYS, merge_cfg, run_bb3_backtest   # noqa: E402
+from app.backtest.bb3.backtest_bb3_runner import DEFAULTS, WRONG_CONTRACT_DAYS, Corpus, merge_cfg, run_bb3_backtest   # noqa: E402
 from app.backtest.bb3.fixture_bnf import market, t0                     # noqa: E402
 from app.engine.bb_v3 import beacon_core as core                         # noqa: E402
 
@@ -162,6 +163,40 @@ check("TC-BB3-0025", "no trade on a day whose stored candles are another contrac
       and not any(day_of(t.entry_ts) == DAYS[-1] for t in T), dg)
 check("TC-BB3-0026", "index candles stored a minute early are read at their own minute (DEF-310); those stored right are left alone",
       dg["days_shifted"] == len([d for d in DAYS if d not in EXACT]) and dg["days_short"] == 0, dg)
+
+print("── index days the first download left behind ──")
+SEP, AUG, NOV, LATE = date(2021, 9, 15), date(2021, 8, 18), date(2022, 11, 3), date(2021, 9, 20)
+ODD_DB = TMP / "OLD.db"
+market(str(ODD_DB), days=[DAYS[0]])                                   # the file's layout; the index days below are added to it
+real = {d: {m: (4500000 + 100 * m + i, 4500000 + 100 * m + 90, 4500000 + 100 * m - 90, 4500000 + 100 * m + 50) for m in range(375)}
+        for i, d in enumerate((SEP, AUG, NOV, LATE))}
+real[AUG][100] = real[AUG][101] = (4511000,) * 4                      # two minutes in a row without a trade: flat, at one price
+put = []
+for m, v in real[SEP].items():                                        # the second download, its odd minutes a second late; the first one, a minute early, in the gaps
+    put.append((SEP, m, m % 2, v))
+    if m and m % 2:
+        put.append((SEP, m - 1, 1, v))
+        put = [x for x in put if x[:3] != (SEP, m, 1)] + [(SEP, m, 1, v)]
+put += [(SEP, 400, 0, (1, 1, 1, 1)), (SEP, 401, 0, (1, 1, 1, 1))]
+put += [(AUG, m - 1, 0, v) for m, v in real[AUG].items() if m >= 45]
+put += [(NOV, m, 0, v) for m, v in real[NOV].items() if m < 374]
+put += [(LATE, m, 0, real[LATE][m] if m != 11 else real[LATE][10]) for m in range(375)]
+c = sqlite3.connect(ODD_DB)
+c.executemany("INSERT INTO bt_c1m (contract_id, grp_id, ts, o, h, l, c) VALUES (1, 1, ?, ?, ?, ?, ?)",
+              [(t0(d) + (555 + m) * 60 + sec, *v) for d, m, sec, v in put])
+c.commit()
+c.close()
+src = Corpus(ODD_DB)
+got = src.spot_days(date(2021, 8, 1), date(2022, 12, 31))
+src.close()
+rs = lambda day, keep: {m: tuple(x / 100 for x in v) for m, v in day.items() if keep(m)}      # noqa: E731
+check("TC-BB3-0105", "a day whose 15:29 candle is missing is left at its own minutes (DEF-340)", got[NOV] == rs(real[NOV], lambda m: m < 374))
+check("TC-BB3-0106", "a day of August 2021, which starts at 09:59 and ends at 15:28, is still moved a minute later", got[AUG] == rs(real[AUG], lambda m: m >= 45))
+check("TC-BB3-0107", "up to 17 Sep 2021 the first download's copies, a minute early, are not read and the candles a second past the minute are (DEF-341); after that a repeated candle stays",
+      got[SEP] == rs(real[SEP], lambda m: True) and got[LATE] == {**rs(real[LATE], lambda m: True), 11: tuple(x / 100 for x in real[LATE][10])},
+      ([(m, got[SEP].get(m), real[SEP][m]) for m in range(375) if got[SEP].get(m) != tuple(x / 100 for x in real[SEP][m])][:3], len(got[SEP])))
+
+check("TC-BB3-0108", "two flat candles in a row at one price are two minutes, not a copy: both stay", got[AUG].get(100) == got[AUG].get(101) == (45110.0,) * 4, (got[AUG].get(100), got[AUG].get(101)))
 
 print("── settings ──")
 tight = run(call_stop_pct=1, put_stop_pct=1)
