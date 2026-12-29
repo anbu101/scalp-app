@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # backend/app/backtest/bb3/test_bb3_runner.py — ── BB3_BACKTEST_20261226 ── TC-BB3-0020…0038
 # ── INDEX_HISTORY_20261228 ── TC-BB3-0105…0108
+# ── LIVE_FILL_20261229 ── TC-BB3-0170…0179 (buys and timed sales at the live moment, and the older way)
 #
 # BB_V3 "Beacon" with option prices, on a made-up BankNifty market of 29 sessions (fixture_bnf.py). Every price of
 # every trade is looked up again in the price table with plain SQL and every rupee is worked out again here. Then
@@ -84,16 +85,17 @@ def recheck(r, stop_pct=None):
     for t in r["trades"]:
         d, d2 = day_of(t.entry_ts), day_of(t.exit_ts)
         mi, mo = minute(t.entry_ts), minute(t.exit_ts)
-        raw_in = bar(t.tradingsymbol, t.entry_ts)[3]
+        at = 0 if r["config"]["fill_moment"] == "open" else 3      # ── LIVE_FILL_20261229 ── the price of a buy and a planned sale
+        raw_in = bar(t.tradingsymbol, t.entry_ts)[at]
         b = bar(t.tradingsymbol, t.exit_ts)
         if t.exit_reason == "SL":
             sl = raw_in * (1 - stop_pct[t.leg] / 100)
             raw_out = b[0] if b[0] < sl else sl
         else:
-            raw_out = b[3]
+            raw_out = b[at]
         en, ex = raw_in + SLIP, max(.05, raw_out - SLIP)
         gross, ch = (ex - en) * QTY, fees(en, ex, QTY)
-        s_in, s_out = TRUTH[(d, mi)][3], TRUTH[(d2, mo)][3]
+        s_in, s_out = TRUTH[(d, mi)][at], TRUTH[(d2, mo)][3 if t.exit_reason == "SL" else at]
         sign = 1 if t.instrument_type == "CE" else -1
         ok = (t.direction == "BUY" and t.qty == QTY and abs(t.entry_price - en) < .011 and abs(t.exit_price - ex) < .011
               and abs(t.pnl - gross) < .02 and abs(t.charges - ch) < .021 and abs(t.net_pnl - (gross - ch)) < .03
@@ -109,7 +111,7 @@ print("── every trade again from the price table ──")
 base = run()
 T = base["trades"]
 legs = {x: [t for t in T if t.leg == x] for x in ("call", "put", "weekend")}
-check("TC-BB3-0020", f"each of the {len(T)} trades buys at the close of the minute after its signal and sells at the close of its exit minute, "
+check("TC-BB3-0020", f"each of the {len(T)} trades buys at the open of the minute after its signal and sells at the open of its exit minute, "
       "less ₹2 a unit each way; its charges, net, index levels and points are worked out again here",
       len(T) >= 10 and all(legs.values()) and recheck(base) == [], recheck(base)[:3])
 
@@ -164,6 +166,23 @@ check("TC-BB3-0025", "no trade on a day whose stored candles are another contrac
 check("TC-BB3-0026", "index candles stored a minute early are read at their own minute (DEF-310); those stored right are left alone",
       dg["days_shifted"] == len([d for d in DAYS if d not in EXACT]) and dg["days_short"] == 0, dg)
 
+# ── LIVE_FILL_20261229 ──
+print("── the fill moment ──")
+late_ = run(fill_moment="close")
+sold_ = lambda r: {(t.entry_ts, t.tradingsymbol): t for t in r["trades"]}      # noqa: E731
+A_, B_ = sold_(base), sold_(late_)
+both_ = [(A_[k], B_[k]) for k in A_.keys() & B_.keys()]
+check("TC-BB3-0170", "the older way buys and sells at the close of the same minutes, every price, charge and rupee worked out again; the two ways take mostly the same trades at other prices",
+      recheck(late_) == [] and base["config"]["fill_moment"] == "open" and late_["config"]["fill_moment"] == "close" and len(both_) >= .7 * len(T)
+      and all(a.entry_price != b.entry_price for a, b in both_) and {t.leg for t, _ in both_} == set(legs), (recheck(late_)[:2], len(both_), len(T)))
+old_form = {k: v for k, v in DEFAULTS.items() if k != "fill_moment"}
+read_as = {n: merge_cfg(o)[0]["fill_moment"] for n, o in (("whole", old_form), ("whole, changed", {**old_form, "lots": 3}), ("whole, named", {**old_form, "fill_moment": "open"}),
+                                                       ("none", None), ("empty", {}), ("a few fields", {"lots": 3}), ("typed", {"fill_moment": " Close "}))}
+again = run(**old_form)
+check("TC-BB3-0171", "a stored run or form from before the setting repeats with its own fill, the minute's close; no settings or only a few have the live moment; another word is refused",
+      read_as == {"whole": "close", "whole, changed": "close", "whole, named": "open", "none": "open", "empty": "open", "a few fields": "open", "typed": "close"}
+      and [vars(t) for t in again["trades"]] == [vars(t) for t in late_["trades"]] and "fill_moment must be open" in merge_cfg({"fill_moment": "best"})[1], read_as)
+
 print("── index days the first download left behind ──")
 SEP, AUG, NOV, LATE = date(2021, 9, 15), date(2021, 8, 18), date(2022, 11, 3), date(2021, 9, 20)
 ODD_DB = TMP / "OLD.db"
@@ -202,7 +221,7 @@ print("── settings ──")
 tight = run(call_stop_pct=1, put_stop_pct=1)
 sls = [t for t in tight["trades"] if t.exit_reason == "SL"]
 check("TC-BB3-0027", f"a 1% stop: {len(sls)} trades stopped, each at its stop or at the open of a minute that opened under it, all rechecked",
-      len(sls) >= 3 and recheck(tight, {"call": 1, "put": 1}) == [] and all(t.sl is not None for t in sls), recheck(tight, {"call": 1, "put": 1})[:3])
+      len(sls) >= 3 and any(t.entry_ts == t.exit_ts for t in sls) and recheck(tight, {"call": 1, "put": 1}) == [] and all(t.sl is not None for t in sls), recheck(tight, {"call": 1, "put": 1})[:3])
 none = run(min_volume=600)
 nolegs = run(call_on=False, weekend_on=False, guard_on=False)
 check("TC-BB3-0028", "a volume floor nobody meets: no calls or puts, and the run says why; calls and the weekend call off: puts only, nothing watched",

@@ -171,5 +171,71 @@ real = SIM.exit_px(chain(strikes=range(44000, 47600, 100)), IX, 47500, "PE", 100
 check("TC-BB3-0017", "without calls to compare with, the study's rule is used, from the index; with no option at all the plain difference; a stored price is always taken as it is",
       2490 < v0 < 2700 and none == 2500 and real == (true(47500, "PE"), None), (v0, none, real))
 
+# ── LIVE_FILL_20261229 ── one trade by hand: 47,000 put or call, minute by minute (open, high, low, close, units)
+def one_opt(cells, side="CE", K=45000):
+    return SIM.Chain({"date": date(2024, 3, 7), "expiry": "2024-03-27", "opt": {(K, side): cells}})
+
+
+flat = {m: (100.0, 102.0, 99.0, 101.0, 500) for m in range(10, 60)}
+go = lambda cells, live, mo=40, stop=.15: SIM.walk(one_opt(cells), IX, 45000, "CE", 11, mo, stop, None, None, 365, live=live)      # noqa: E731
+dip = {**flat, 11: (100.0, 110.0, 84.0, 108.0, 500)}
+check("TC-BB3-0172", "a stop touched in the buying minute sells at the stop in that minute, also when the minute closes above the buy; the older way buys at that minute's close and looks from the next minute on",
+      go(dip, True) == (100.0, 85.0, 11, "stop", None, 11) and go(dip, False)[2:4] == (40, "time") and go(dip, False)[0] == 108.0, (go(dip, True), go(dip, False)))
+gap = {m: v for m, v in flat.items() if m not in (11, 12)}
+gap[13], gap[14] = (90.0, 95.0, 89.0, 94.0, 0), (91.0, 96.0, 90.0, 95.0, 500)
+none5 = {m: v for m, v in flat.items() if m > 15}
+check("TC-BB3-0173", "an option that did not trade in the next minute is bought at the open of the first one it traded in (a candle nobody traded at is none), up to five after the signal, and that is its buying minute; none, or not before the exit = no trade",
+      go(gap, True)[0] == 91.0 and go(gap, True)[5] == 14 and go({m: v for m, v in flat.items() if m >= 15}, True)[5] == 15 and go(none5, True) is None and go(gap, True, mo=14) is None, go(gap, True))
+stop_at_exit = {**flat, 40: (100.0, 101.0, 50.0, 60.0, 500)}
+check("TC-BB3-0174", "a planned sale at the open of its minute comes before a stop met later in that minute; the older way meets the stop",
+      go(stop_at_exit, True)[1:4] == (100.0, 40, "time") and go(stop_at_exit, False)[3] == "stop" and go({**flat, 40: None}, True)[1:5] == (100.0, 40, "time", "late"), go(stop_at_exit, True))
+
+# a sale without a candle: the opens of the minute, nothing later. Every close of minute 100 and all of 101 and 102 are wild
+wild = chain()
+for k_, cs in wild.opt.items():
+    cs[100] = (cs[100][0], 9999.0, 0.05, 9999.0, 500)
+    cs[101] = cs[102] = (9999.0,) * 4 + (500,)
+v_open = SIM._open_exit(wild, IX, 47500, "PE", 100)
+few = SIM.Chain({"date": date(2024, 3, 7), "expiry": "2024-03-27", "opt": {(46000, "PE"): {99: (true(46000, "PE"),) * 4 + (500,), 101: (9999.0,) * 4 + (500,)}}})
+v_few = SIM._open_exit(few, IX, 47500, "PE", 100)
+check("TC-BB3-0175", "a sale price that has to be worked out uses the opens of its minute, else prices from before it: closes of that minute and later prices change nothing",
+      v_open[1] == v_few[1] == "modelled" and abs(v_open[0] - true(47500, "PE")) < 1 and 2490 < v_few[0] < 2700, (v_open, v_few, true(47500, "PE")))
+
+# whole days: which trade may follow which, and the weekend call
+import app.engine.bb_v3.beacon_core as BC                                # noqa: E402
+D1, D2 = date(2024, 3, 8), date(2024, 3, 11)
+spot_ = {m: (45000.0 + m, 45001.0 + m, 44999.0 + m, 45000.5 + m) for m in range(375)}
+day_ = lambda d, opt: {"date": d, "epoch": 0 if d == D1 else 3 * 86400, "spot": spot_, "expiry": "2024-03-27", "opt": opt}      # noqa: E731
+
+
+def world(sigs, opt1, opt2=None, weekend=False, live=True):
+    """The simulation with the signals given by hand: [(signal minute, exit candle's minute)] for calls of the first day."""
+    keep_ = BC.lane_day, BC.weekend_ok, BC.pick_strike
+    calls_ = iter([[{"sig": a, "exit": b} for a, b in sigs], []])
+    BC.lane_day, BC.weekend_ok, BC.pick_strike = lambda *a, **k: next(calls_, []), lambda *a, **k: weekend, lambda *a, **k: (45000, 0)
+    try:
+        return SIM.run([day_(D1, opt1), day_(D2, opt2 or {})], {"puts": {"on": False}, "guard": {"on": False}}, slip=0.0, qty=1, live=live, start=D1, end=D1)
+    finally:
+        BC.lane_day, BC.weekend_ok, BC.pick_strike = keep_
+
+
+mins = lambda r: [(t["entry_ts"] // 60 - 555, t["exit_ts"] // 60 % 1440 - 555, t["why"]) for t in r["trades"]]      # noqa: E731
+C1 = {(45000, "CE"): {m: (100.0, 102.0, 99.0, 101.0, 500) for m in range(375)}}
+hit = {(45000, "CE"): {**C1[(45000, "CE")], 50: (100.0, 100.0, 60.0, 70.0, 500)}}
+check("TC-BB3-0176", "after a stop in minute 50 the signal acted on at the start of 50 is gone (the option was still held), the one acted on at 51 counts; after a planned sale at the open of 50 a buy in the same minute does",
+      mins(world([(20, 200), (49, 90)], hit)) == [(21, 50, "stop")] and mins(world([(20, 200), (50, 90)], hit)) == [(21, 50, "stop"), (51, 91, "time")]
+      and mins(world([(20, 49), (49, 90)], C1)) == [(21, 50, "time"), (50, 91, "time")], mins(world([(20, 200), (49, 90)], hit)))
+N1 = {(45000, "CE"): {**C1[(45000, "CE")], 366: (120.0, 130.0, 110.0, 125.0, 500)}}
+N2 = {(45000, "CE"): {4: (1.0, 1.0, 1.0, 1.0, 500), 5: (150.0, 170.0, 140.0, 160.0, 500)}}
+w_ = lambda o2, live=True, o1=N1: world([], o1, o2, weekend=True, live=live)["trades"]      # noqa: E731
+other = {(k, sd): {5: (true(k, sd),) * 4 + (500,)} for k in range(45100, 46500, 100) for sd in ("CE", "PE")}
+late1 = {(45000, "CE"): {m: v for m, v in N1[(45000, "CE")].items() if m not in (366, 367)}}
+got_ = [w_(N2)[0], w_(N2, live=False)[0], w_(N2, o1=late1)[0], w_(other)[0]]
+check("TC-BB3-0177", "the weekend call is bought at the open of 15:21 (or of the first minute it trades in after it) and sold at the open of 09:20; the older way at both closes",
+      [(t["raw_in"], t["raw_out"]) for t in got_[:3]] == [(120.0, 150.0), (125.0, 160.0), (100.0, 150.0)] and got_[2]["entry_ts"] // 60 - 555 == 368
+      and (got_[0]["idx_in"], got_[0]["idx_out"]) == (45366.0, 45005.0), [(t["raw_in"], t["raw_out"]) for t in got_])
+check("TC-BB3-0178", "a weekend call whose strike has left the stored history by the next session is sold at a worked-out price: live could not have known it; the older way left the trade out",
+      got_[3]["fallback"] == "modelled" and 0 < got_[3]["raw_out"] < 1000 and w_(other, live=False) == [], got_[3])
+
 print(f"{'FAILED ' + ' '.join(FAILS) if FAILS else 'all passed'}")
 sys.exit(1 if FAILS else 0)

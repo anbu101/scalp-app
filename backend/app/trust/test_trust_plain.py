@@ -134,6 +134,11 @@ sl = next(x for x in F if x.get("leg") == "break" and x["side"] == "SELL")
 bb = [x for x in F if x["symbol"] == B1]
 check("TC-TRUST-0123", "a stop is not compared, and an order without a market price counts nowhere",
       sl["cls"] == "TRIGGER" and all(x["c"] is None and "NO_REF" in x["flags"] for x in bb), (sl, bb))
+# ── LIVE_FILL_20261229 ── the backtest of the two buys and sells on time at the open of the minute
+apart = {s: {d: {t: (o, 9000.0, 1.0, 5000.0) for t, (o, _h, _l, _c) in m.items()} for d, m in v.items()} for s, v in prices.items()}
+F2 = TC.compute(legs, [], {}, [], {}, str(REC), {}, prices=apart)["fills"]
+check("TC-TRUST-0129", "the backtest's price is the open of its minute: a high, low or close far away changes no comparison",
+      len(F2) == len(F) and [x["c"] for x in F2] == [x["c"] for x in F] and sum(x["c"] is not None for x in F) >= 4, [(x["c"], y["c"]) for x, y in zip(F, F2)])
 check("TC-TRUST-0123", "one lot is 20 units for Sphinx and 30 for Beacon",
       TC.lots_by_day(legs)[("SNX_V1", D)] == 1 and TC.lots_by_day(legs)[("BB_V3", D)] == 1 and TC.lot_units("VET_V1") == 65)
 

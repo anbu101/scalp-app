@@ -11,12 +11,17 @@ Input: a list of sessions, each a dict
 Sessions with fewer than 300 index candles are left out by the caller (they do not count for the
 day levels either). A session with no option candles still counts for the index levels.
 
-Fills, as the study priced them: a decision at the close of minute m buys at the close of the next
-minute in which the option traded (m + 1 .. m + 5); a planned exit at minute q sells at the close of
-the first traded minute from q (up to 4 later, else up to 15 later, else a value worked out from the
-other prices of that minute, see modelled()). A resting stop fills at the stop, or at the minute's open when it opened
-through it. "live" = the price of the moment instead: buy at the open of minute m + 1, sell at the
-open of the minute after the exit candle.
+Fills. A resting stop fills at the stop, or at the minute's open when it opened through it. The rest has two ways:
+
+live=True (── LIVE_FILL_20261229 ── what the runner uses unless the settings say otherwise), the moment the live engine trades:
+  * a decision at the close of minute m buys at the open of the first minute m + 1 .. m + 5 the option traded in
+  * the stop counts from the buying minute on (its low comes after its open)
+  * a planned exit at minute q sells at the open of the first minute q .. q + 15 the option traded in, before a stop met later
+    in q; without one, at a value worked out from the opens of minute q, see modelled()
+  * after a stop in minute q the next buy is minute q + 1's: the signal acted on at the start of q found the option still held
+  * the weekend call the same way; one whose strike is not stored the next session is sold at the worked-out value
+live=False, as the study priced them (runs from before 29 Dec 2026): the same decisions at the CLOSE of those minutes, up to a
+minute after the live engine has traded; the stop counts from the minute after the buy.
 """
 import math
 from datetime import date
@@ -28,8 +33,9 @@ from app.engine.bb_v3.beacon_core import NB, mm
 MIN_CANDLES = 300              # a session with fewer index candles is left out (and does not count for the levels)
 
 
-def _traded(c):
-    return c is not None and (c[4] or 0) > 0 and c[3] is not None and math.isfinite(c[3])
+def _traded(c, at=3):
+    """Did the option trade in this candle? at: the price that must be there, 3 the close, 0 the open."""
+    return c is not None and (c[4] or 0) > 0 and c[at] is not None and math.isfinite(c[at])
 
 
 class Chain:
@@ -59,9 +65,20 @@ class Chain:
             return None, None
         for q in range(m, min(m + fwd + 1, NB)):
             c = a.get(q)
-            if c is not None and (c[4] or 0) > 0 and c[0] is not None and math.isfinite(c[0]):
+            if _traded(c, 0):
                 return float(c[0]), (None if q == m else "late")
         return None, None
+
+    def first_open(self, K, side, m, wait=4):
+        """── LIVE_FILL_20261229 ── the first minute m .. m + wait the option traded in, or None."""
+        return next((q for q in range(m, min(m + wait + 1, NB)) if _traded(self.cell(K, side, q), 0)), None)
+
+    def seen_px(self, K, side, m):
+        """── LIVE_FILL_20261229 ── the price known at the start of minute m: its open, else the last close of the two minutes before."""
+        c = self.cell(K, side, m)
+        if _traded(c, 0):
+            return float(c[0])
+        return next((float(c[3]) for c in (self.cell(K, side, q) for q in (m - 1, m - 2)) if _traded(c)), None)
 
     def quote(self, side, m):
         def f(K):
@@ -92,32 +109,34 @@ def _vol(S, k, T, call, price, lo=.02, hi=2.0):
     return v
 
 
-def future(ch, S, q):
+def future(ch, S, q, at=3):
     """── BB3_DEEP_EXIT_20261226 ── (DEF-323) What the options of this expiry are priced on: strike + call - put, the
-    middle value of the strikes within 300 points of the index where both traded in minute q. None below three."""
+    middle value of the strikes within 300 points of the index where both traded in minute q. None below three.
+    at: 3 the closes of the minute, 0 its opens."""
     v = []
     for (k, sd) in ch.opt:
         if sd == "CE" and abs(k - S) <= 300:
             a, b = ch.cell(k, "CE", q), ch.cell(k, "PE", q)
-            if _traded(a) and _traded(b):
-                v.append(k + float(a[3]) - float(b[3]))
+            if _traded(a, at) and _traded(b, at):
+                v.append(k + float(a[at]) - float(b[at]))
     return median(v) if len(v) >= 3 else None
 
 
-def modelled(ch, spot_c, K, side, q):
+def modelled(ch, spot_c, K, side, q, at=3):
     """Value of a strike that has no candle around minute q (a winner more than ten strikes in the money has left
     Dhan's history).
     ── BB3_DEEP_EXIT_20261226 ── (DEF-323) From the future, by put-call parity: a put is worth strike - future + the call at
     that strike (a call the mirror), and that far option takes the volatility of the nearest one of its side that
     traded. On 11,572 known prices this is closer than the study's rule, which priced the strike from the index and
     came out too high, most on puts. The study's rule (volatility of the nearest strike of the same side, on the index)
-    stays for a minute without three call-and-put pairs near the money."""
+    stays for a minute without three call-and-put pairs near the money.
+    ── LIVE_FILL_20261229 ── at=0: from the opens of minute q (spot_c = the index opens), so from nothing later than the sale."""
     s = ch.s; S = float(spot_c[q]); call = side == "CE"
     T = max((date.fromisoformat(s["expiry"]) - s["date"]).days + (NB - q) / NB, .02) / 365
-    fut = future(ch, S, q)
+    fut = future(ch, S, q, at)
     if fut is not None:
-        far = [(abs(k - K), k, float(c[3])) for k, c in ((k, ch.cell(k, "PE" if call else "CE", q))
-                                                         for (k, sd) in ch.opt if sd != side) if _traded(c)]
+        far = [(abs(k - K), k, float(c[at])) for k, c in ((k, ch.cell(k, "PE" if call else "CE", q))
+                                                         for (k, sd) in ch.opt if sd != side) if _traded(c, at)]
         _, k0, p0 = min(far)                              # never empty: future() found pairs
         v = _vol(fut, k0, T, not call, p0, .01, 3.0)
         return max(.05, ((fut - K) if call else (K - fut)) + _bs(fut, K, T, v, not call))
@@ -125,7 +144,7 @@ def modelled(ch, spot_c, K, side, q):
     for (k, sd) in ch.opt:
         if sd != side:
             continue
-        p0 = ch.px(k, side, q, fwd=2)
+        p0 = ch.px(k, side, q, fwd=2) if at == 3 else ch.seen_px(k, side, q)
         if p0 is not None and p0 > max(0.0, (S - k) if call else (k - S)) + 1:
             near.append((abs(k - K), k, p0))
     if not near:
@@ -144,22 +163,24 @@ def exit_px(ch, spot_c, K, side, q):
     return modelled(ch, spot_c, K, side, q), "modelled"
 
 
-def _open_exit(ch, spot_c, K, side, q):
+def _open_exit(ch, spot_o, K, side, q):
+    """── LIVE_FILL_20261229 ── a sale at the start of minute q. spot_o: the index opens."""
     b, how = ch.open_px(K, side, q)
     if b is not None:
         return b, how
-    return exit_px(ch, spot_c, K, side, q)
+    return modelled(ch, spot_o, K, side, q, at=0), "modelled"
 
 
 def walk(ch, spot_c, K, side, mi, mo, stop_frac, slow, slow_dir, eod, live=False, worst=False):
     """Hold strike K bought at minute mi until the planned exit mo, the stop, or the slow exit.
+    spot_c: the index closes, with live the index opens (only a worked-out price reads them).
     slow_dir(q) -> True / False / None: the n-minute spot candle completed at minute q closed above
-    its SuperTrend. -> (entry, exit, exit minute, reason, how) or None."""
+    its SuperTrend. -> (entry, exit, exit minute, reason, how, entry minute) or None."""
     if live:
-        c = ch.cell(K, side, mi)
-        if c is None or not (c[4] or 0) > 0 or c[0] is None or not math.isfinite(c[0]):
+        mi = ch.first_open(K, side, mi)                   # ── LIVE_FILL_20261229 ── as long as the study's fill waits
+        if mi is None or mi >= mo:
             return None
-        px = float(c[0])
+        px = float(ch.cell(K, side, mi)[0])
     else:
         px = ch.px(K, side, mi)
     if px is None:
@@ -171,7 +192,7 @@ def walk(ch, spot_c, K, side, mi, mo, stop_frac, slow, slow_dir, eod, live=False
         c = ch.cell(K, side, q)
         cnd = (c[0], c[1], c[2], c[3]) if _traded(c) else None
         if live and q == mi:
-            if cnd is not None and h.stop is not None and cnd[2] <= h.stop and cnd[3] < px:
+            if cnd is not None and h.stop is not None and cnd[2] <= h.stop:
                 res = (h.stop, q, "stop", None); break
             continue
         r = None
@@ -201,7 +222,7 @@ def walk(ch, spot_c, K, side, mi, mo, stop_frac, slow, slow_dir, eod, live=False
         c = ch.cell(K, side, qx)
         if why != "stop" and c is not None and (c[4] or 0) > 0:
             b = float(c[2])
-    return px, b, qx, why, fb
+    return px, b, qx, why, fb, mi
 
 
 def run(sessions, cfg=None, slip=2.0, qty=300, charges=None, late=0, live=False, worst=False,
@@ -225,7 +246,9 @@ def run(sessions, cfg=None, slip=2.0, qty=300, charges=None, late=0, live=False,
     def ts(i, m):
         return sessions[i]["epoch"] + (555 + m) * 60
 
-    def mk(i, j, K, off, a, b, fb, m_in, m_out, leg, side, why):
+    def mk(i, j, K, off, a, b, fb, m_in, m_out, leg, side, why, first):
+        """first: the minute the order goes in; m_in: the one it was filled in."""
+        ii = days[i]["o" if live else "c"]; io = days[j]["o" if live and why != "stop" else "c"]
         bi, so = a + slip, max(.05, b - slip)
         chg = float(charges(bi, so, qty)) if charges else 0.0
         return {"day": sessions[i]["date"], "exit_day": sessions[j]["date"], "entry_ts": ts(i, m_in),
@@ -233,7 +256,8 @@ def run(sessions, cfg=None, slip=2.0, qty=300, charges=None, late=0, live=False,
                 "strike": K, "off": off, "charges": chg, "gross": (so - bi) * qty,
                 "net": (so - bi) * qty - chg, "fallback": fb, "leg": leg, "side": side, "why": why,
                 "expiry": sessions[i]["expiry"], "qty": qty,
-                "idx_in": days[i]["c"][min(m_in, NB - 1)], "idx_out": days[j]["c"][min(m_out, NB - 1)]}
+                "from_ts": ts(i, first), "free_ts": ts(j, m_out) + (60 if live and why == "stop" else 0),
+                "idx_in": ii[min(m_in, NB - 1)], "idx_out": io[min(m_out, NB - 1)]}
 
     # indicators first (index only), then the sessions one by one, so at most two option chains are in memory
     lanes = []
@@ -303,11 +327,11 @@ def run(sessions, cfg=None, slip=2.0, qty=300, charges=None, late=0, live=False,
                     skip("no option under the price ceiling with volume"); continue
                 K, off = k
                 mi = a + 1 + late; mo = min(b + 1 + late, NB - 1)
-                wk = walk(ch, days[i]["c"], K, side, mi, mo, stop_frac, slow, sdir, eod, live=live, worst=worst)
+                wk = walk(ch, days[i]["o" if live else "c"], K, side, mi, mo, stop_frac, slow, sdir, eod, live=live, worst=worst)
                 if wk is None:
                     skip("option not traded after the signal"); continue
-                px, bx, qx, why, fb = wk
-                t = mk(i, i, K, off, px, bx, fb, mi, qx, leg, side, why)
+                px, bx, qx, why, fb, m_in = wk
+                t = mk(i, i, K, off, px, bx, fb, m_in, qx, leg, side, why, mi)
                 t["shadow"] = core.guarded(cfg, a); t["sigm"] = a
                 cand.append(t)
         if w.get("on") and i + 1 < N:
@@ -321,30 +345,37 @@ def run(sessions, cfg=None, slip=2.0, qty=300, charges=None, late=0, live=False,
                 if k is None:
                     skip("weekend call: no option under the price ceiling"); continue
                 K, off = k
-                mi = bm + late
-                px = ch.px(K, "CE", mi)
-                if px is None or not ch2.has(K, "CE"):
+                mi = m_in = bm + late
+                if live:                                  # ── LIVE_FILL_20261229 ── the opens, and no look at what is stored tomorrow
+                    m_in = ch.first_open(K, "CE", mi)
+                    px = None if m_in is None else float(ch.cell(K, "CE", m_in)[0])
+                else:
+                    px = ch.px(K, "CE", mi)
+                if px is None or not (live or ch2.has(K, "CE")):
                     skip("weekend call: not traded"); continue
-                q, fb = exit_px(ch2, days[i + 1]["c"], K, "CE", sm + late)
+                if live:
+                    q, fb = _open_exit(ch2, days[i + 1]["o"], K, "CE", sm + late)
+                else:
+                    q, fb = exit_px(ch2, days[i + 1]["c"], K, "CE", sm + late)
                 if worst:
-                    c = ch.cell(K, "CE", mi)
+                    c = ch.cell(K, "CE", m_in)
                     if c is not None and (c[4] or 0) > 0:
                         px = float(c[1])
                     c = ch2.cell(K, "CE", sm + late)
                     if c is not None and (c[4] or 0) > 0:
                         q = float(c[2])
-                t = mk(i, i + 1, K, off, px, q, fb, mi, sm + late, "weekend", "CE", "time")
+                t = mk(i, i + 1, K, off, px, q, fb, m_in, sm + late, "weekend", "CE", "time", mi)
                 t["shadow"] = False; t["sigm"] = em
                 cand.append(t)
-    cand.sort(key=lambda t: t["entry_ts"])
+    cand.sort(key=lambda t: t["from_ts"])
     book = core.Book(cfg); res = []
     for t in cand:
         if t["shadow"]:
             continue
-        if not book.free(t["entry_ts"]):
+        if not book.free(t["from_ts"]):
             continue
         if not book.allowed(t["leg"], t["day"]):
             continue
-        res.append(t); book.opened(t["exit_ts"]); book.closed(t["leg"], t["day"], t["net"])
+        res.append(t); book.opened(t["free_ts"]); book.closed(t["leg"], t["day"], t["net"])
     return {"trades": res, "skipped": skipped, "days": N, "cancelled": stopped,
             "watched": sum(1 for t in cand if t["shadow"])}

@@ -271,7 +271,7 @@ def main():
     A, B = DAYS[16], DAYS[-2]                   # 16 sessions before A warm the engine up (it needs 15)
     print("BB_V3 Beacon on PAPER: the engine against the backtest")
 
-    # ── 1. no stops: every price the backtest's live fill (a weekend call: same days and strike) ──
+    # ── 1. no stops: every price the backtest's live fill ──
     flat = dict(FLAT, trade_execution_mode="PAPER", call_stop_pct=0.0, put_stop_pct=0.0, weekend_up=0.0,
                 weekend_quiet=5.0, weekend_cap=2000.0, put_slow_arm_pct=5.0, put_gap_filter=False, guard_on=False)
     assert merge_cfg(flat)[1] in (None, ""), merge_cfg(flat)[1]
@@ -290,12 +290,10 @@ def main():
           and "slow" in {x[5] for x in w}, (len(w), len(g), [x for x in zip(w, g) if x[0] != x[1]][:3], ALERTS[:3])
           if g != w else ({x[1] for x in w}, {x[5] for x in w}))
     px_bad = []
-    for t, r in zip(want, got):
-        if t["leg"] == "weekend":
-            continue
+    for t, r in zip(want, got):                             # ── LIVE_FILL_20261229 ── the weekend call too: the backtest takes opens there now
         if abs(t["raw_in"] - r["entry_price"]) > 1e-6 or abs(t["raw_out"] - r["exit_price"]) > 1e-6:
             px_bad.append((t["day"], t["leg"], t["raw_in"], r["entry_price"], t["raw_out"], r["exit_price"]))
-    check("TC-BB3-0081", "each call and put was bought and sold at the backtest's price of the moment (the minute's open)",
+    check("TC-BB3-0081", "each call, put and weekend call was bought and sold at the backtest's price of the moment (the minute's open)",
           not px_bad and len(want) == len(got) > 0, px_bad[:4])
     one = rows()[0]
     check("TC-BB3-0082", "a paper row: BB_V3, PAPER, group BB3, its leg, 10 lots of 30 = 300, the signal minute's candle",

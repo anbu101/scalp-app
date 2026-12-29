@@ -16,7 +16,7 @@
 #     of its own, sold at once; for the day's count of losing trades the parts of one buy are one trade;
 #   * ── SNX_BROKER_STOP_20261229 ── the stop is an order at Zerodha too (sphinx_stop.py), which works while the app is closed; target and timed sales are the
 #     engine's, while the app runs.
-# Against the backtest: the paper fill is the price of the moment (the backtest pays the next minute's close and a small
+# Against the backtest: the paper fill is the price of the moment (the backtest pays the next minute's open, LIVE_FILL_20261229, and a small
 # slippage); the stop sells at the first price seen at or under it, looked at every 2 seconds (the backtest: at the stop);
 # while the app is closed nothing watches the position.
 from __future__ import annotations

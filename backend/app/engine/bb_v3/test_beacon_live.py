@@ -62,8 +62,8 @@ def load(path, d0, d1):
 
 def replay(sessions, cfg=None, start=None, end=None):
     """LiveDay, minute by minute, filled at the price of the moment as the backtest's live mode prices it:
-    a buy at the open of the minute that starts, a sell at the open of the first traded minute from it, a stop at
-    the stop (at the open when the minute opened through it), the weekend call at the closes the backtest uses.
+    a buy at the open of the minute that starts (── LIVE_FILL_20261229 ── the weekend call too), a sell at the open of the first
+    traded minute from it, a stop at the stop, from the buying minute on (at the open when a later minute opened through it).
     -> trades as dicts (day, leg, side, strike, m_in, m_out, why, net)."""
     cfg = core.merged(cfg)
     days = [core.clean_day(s["spot"]) for s in sessions]
@@ -96,8 +96,7 @@ def replay(sessions, cfg=None, start=None, end=None):
                 stop = day.hold["stop"]
                 if sim._traded(c) and c[2] <= stop:
                     if m == pos["m_in"]:
-                        if c[3] < pos["raw_in"]:
-                            close(m, stop, "stop")
+                        close(m, stop, "stop")
                     else:
                         close(m, c[0] if c[0] < stop else stop, "stop")
             day.add(m, s["spot"].get(m))
@@ -109,27 +108,18 @@ def replay(sessions, cfg=None, start=None, end=None):
                 break
             for a in day.step(m):
                 if a["do"] == "sell" and pos is not None:
-                    if a["why"] == "weekend":
-                        b, _ = sim.exit_px(ch, days[i]["c"], pos["K"], "CE", m + 1)
-                        close(m + 1, b, "time")
-                    else:
-                        b, _ = sim._open_exit(ch, days[i]["c"], pos["K"], pos["side"], m + 1)
-                        close(m + 1, b, "slow" if a["why"] == "slow" else "time")
+                    b, _ = sim._open_exit(ch, days[i]["o"], pos["K"], pos["side"], m + 1)
+                    close(m + 1, b, "slow" if a["why"] == "slow" else "time")
                 elif a["do"] == "buy" and pos is None:
                     k = core.pick_strike(a["spot"], a["side"], ch.quote(a["side"], a["sig"]), a["cap"], pick)
                     if k is None:
                         continue
                     K, off = k
                     mi = m + 1
-                    if a["leg"] == "weekend":
-                        px = ch.px(K, "CE", mi)
-                        if px is None or nxt is None or not sim.Chain(nxt).has(K, "CE"):
-                            continue
-                    else:
-                        c = ch.cell(K, a["side"], mi)
-                        if c is None or not (c[4] or 0) > 0 or c[0] is None:
-                            continue
-                        px = float(c[0])
+                    c = ch.cell(K, a["side"], mi)
+                    if c is None or not (c[4] or 0) > 0 or c[0] is None:
+                        continue
+                    px = float(c[0])
                     pos = {"day": s["date"], "leg": a["leg"], "side": a["side"], "K": K, "sig": a["sig"],
                            "m_in": mi, "raw_in": px}
                     day.bought(a["leg"], a["side"], a["sig"], px, mi)

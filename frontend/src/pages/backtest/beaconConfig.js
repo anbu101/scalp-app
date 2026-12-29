@@ -21,7 +21,7 @@ export const BB3_DEFAULTS = {
   itm_steps: 10, min_volume: 300,
   eod_square_off: "15:20",
   lots: 10, lot_size: 0,
-  slippage_rs: 2,
+  slippage_rs: 2, fill_moment: "open",   // ── LIVE_FILL_20261229 ──
 };
 
 const on = (k) => (f) => !!f[k];
@@ -83,6 +83,7 @@ export const BB3_SECTIONS = [
     F("itm_steps", "Start strikes in the money", "ITM", "4, 6, 10", "The search starts this many 100-point strikes in the money and moves outward.", { min: 0 }),
     F("min_volume", "Traded at least (units)", "vol", "0, 300, 1000", "In the signal minute."),
     F("eod_square_off", "Square-off", "sq", "15:15, 15:20", "HH:MM. Calls and puts close here.", { time: 1 }),
+    F("fill_moment", "Buys and timed sales at", "fill", "open, close", "Which price a buy or a timed sale gets. Live trades within seconds of the signal: that is the open of the next minute. Until 29 December 2026 the backtest took that minute's close.", { o: [["open", "Next open (as live)"], ["close", "Next close (older)"]] }),   // ── LIVE_FILL_20261229 ──
     F("slippage_rs", "Slippage ₹ per fill", "slip", "0.5, 1, 2", "Taken off the buy and the sell of every trade.", { step: 0.25 }),
     F("lots", "Lots", "lots", "1, 5, 10", "", { min: 1 }),
     F("lot_size", "Lot size (0 = 30)", "lot", "", "Units per lot. 0 = BankNifty's 30.", { noSweep: 1 }),
@@ -103,35 +104,45 @@ export function bb3ConfigOf(form) {
 
 export const isBb3Config = (c) => !!c && c.call_bb_k != null && c.put_bb_k != null && c.weekend_up != null;
 
+// ── LIVE_FILL_20261229 ── A stored config as it ran: one from before the setting was filled at the minute's close.
+export const bb3Stored = (c) => ({ ...c, fill_moment: c.fill_moment ?? "close" });
+
+// ── LIVE_FILL_20261229 ── the fill in words
+const fillWords = (c) => (c.fill_moment === "close"
+  ? "Buys and timed sales get the close of the minute after the signal, as in runs before 29 December 2026; live trades up to a minute earlier."
+  : "Buys and timed sales get the open of the minute after the signal, the moment live trades.");
+const fillChip = (c) => ["Buys and timed sales", c.fill_moment === "close" ? "next minute's close (older runs)" : "next minute's open (as live)"];
+
 const legOn = (c, p) => (c[`${p}_on`] ? "on" : "off");
-export function bb3Sentence(c) {
+export function bb3Sentence(cfg) {
+  const c = bb3Stored(cfg);
   const calls = c.call_on ? `Calls: a ${c.candle_min}-minute candle closes above the Bollinger band (${c.bb_len}, ${c.call_bb_k}) and R1 with RSI above ${c.call_rsi}, ${c.call_from} to ${c.call_until}; out under SuperTrend (${c.call_st_len}, ${c.call_st_mult})${Number(c.call_stop_pct) ? `, stop ${c.call_stop_pct}%` : ""}.` : "Calls off.";
   const puts = c.put_on ? `Puts: the mirror under S1 with RSI under ${c.put_rsi}, ${c.put_from} to ${c.put_until}${c.put_gap_filter ? ", on a day that opened at or under the gap limit" : ""}${Number(c.put_slow_arm_pct) ? `; after a ${c.put_slow_arm_pct}% gain out on a ${c.put_slow_min}-minute SuperTrend (${c.put_slow_st_len}, ${c.put_slow_st_mult})` : ""}${Number(c.put_stop_pct) ? `, stop ${c.put_stop_pct}%` : ""}.` : "Puts off.";
   const watch = c.guard_on ? ` Signals after ${c.guard_from} up to ${c.guard_until} are watched, not traded.` : "";
   const wk = c.weekend_on ? ` Weekend call bought at ${c.weekend_buy}, sold ${c.weekend_sell} next session.` : "";
-  return `${calls} ${puts}${watch}${wk} One trade at a time; calls and puts close by ${c.eod_square_off}.`;
+  return `${calls} ${puts}${watch}${wk} One trade at a time; calls and puts close by ${c.eod_square_off}. ${fillWords(c)}`;
 }
 
 // The chips above a run's results: what differs from the defaults, then the size.
-export function bb3Describe(c) {
-  const out = [["Legs", `calls ${legOn(c, "call")} · puts ${legOn(c, "put")} · weekend ${legOn(c, "weekend")}`]];
+export function bb3Describe(cfg) {
+  const c = bb3Stored(cfg), out = [["Legs", `calls ${legOn(c, "call")} · puts ${legOn(c, "put")} · weekend ${legOn(c, "weekend")}`]];
   for (const f of FIELDS) {
-    if (/_on$/.test(f.k) || f.k === "lots" || f.k === "slippage_rs" || (f.show && !f.show(c))) continue;
+    if (/_on$/.test(f.k) || f.k === "lots" || f.k === "slippage_rs" || f.k === "fill_moment" || (f.show && !f.show(c))) continue;
     if (String(c[f.k] ?? "") !== String(BB3_DEFAULTS[f.k])) out.push([f.l, f.o ? (f.o.find(([v]) => !!v === !!c[f.k]) || [])[1] ?? String(c[f.k]) : String(c[f.k])]);
   }
-  out.push(["Slippage", `${fmtMoney(c.slippage_rs, { sign: false, dp: 2 })} per fill`], ["Lots", String(c.lots)]);
+  out.push(fillChip(c), ["Slippage", `${fmtMoney(c.slippage_rs, { sign: false, dp: 2 })} per fill`], ["Lots", String(c.lots)]);
   return out;
 }
 
 // Queue / Compare one-liner: "the study's L" when nothing differs, else what does.
-export function bb3ParamSummary(c) {
-  if (!c) return "—";
-  const p = [];
+export function bb3ParamSummary(cfg) {
+  if (!cfg) return "—";
+  const c = bb3Stored(cfg), p = [];
   for (const f of FIELDS) {
-    if (f.noSweep || (f.show && !f.show(c)) || String(c[f.k] ?? "") === String(BB3_DEFAULTS[f.k])) continue;
+    if (f.noSweep || f.k === "fill_moment" || (f.show && !f.show(c)) || String(c[f.k] ?? "") === String(BB3_DEFAULTS[f.k])) continue;
     p.push(f.bool ? `${f.s} ${c[f.k] ? "on" : "off"}` : `${f.s} ${c[f.k]}`);
   }
-  return p.length ? p.join(" · ") : "L (study defaults)";
+  return (p.length ? p.join(" · ") : "L (study defaults)") + (c.fill_moment === "close" ? " · fill close" : "");
 }
 
 // Every setting but the lot size can be swept.
@@ -140,6 +151,7 @@ export const BB3_AXES = FIELDS.filter((f) => !f.noSweep).map((f) => ({
   parse: (tok) => {
     const t = tok.trim();
     if (f.bool) return /^(on|off)$/i.test(t) ? { v: /^on$/i.test(t) } : { err: `"${t}" must be on or off` };
+    if (f.o) return f.o.some(([id]) => id === t.toLowerCase()) ? { v: t.toLowerCase() } : { err: `"${t}" must be ${f.o.map(([id]) => id).join(" or ")}` };   // ── LIVE_FILL_20261229 ──
     if (f.time) return /^\d{1,2}:\d{2}$/.test(t) ? { v: t } : { err: `"${t}" must be HH:MM` };
     return t !== "" && Number.isFinite(Number(t)) ? { v: Number(t) } : { err: `"${t}" is not a number` };
   },

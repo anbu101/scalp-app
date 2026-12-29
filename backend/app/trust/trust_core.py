@@ -38,8 +38,9 @@
 #   TSG_V2  every rule-priced side (basket, re-entered short, adjustment and noon buy entries; EOD,
 #           MTM_TARGET, MTM_BANK, ADJ_SL / ADJ_TP / ADJ_TRAIL, NOON_TIME) close of the candle stamped t-1
 #           (── TRUST_TSG2_20261218 ── the engine decides on a 1-minute close and books the minute the order goes out)
-#   BB_V3, SNX_V1  (── SLIP_REPORT_20261229 ──) entry .......... close of the minute after the signal minute
-#           planned sales ..................................... close of the minute of the sale (Sphinx: of its fixed minute)
+#   BB_V3, SNX_V1  (── SLIP_REPORT_20261229 ──) entry .......... open of the minute after the signal minute
+#           planned sales ..................................... open of the minute of the sale (Sphinx: of its fixed minute)
+#           (── LIVE_FILL_20261229 ── as their backtests fill now; until then the close of those minutes)
 #           a minute without a trade: the next one that has one, as their backtests do (5 minutes for a buy, 15 for a sale)
 #           never the price before it; their candles: trust_prices.py
 # A missing candle falls back to the latest close within 180 s (STALE); none = NO_REF.
@@ -419,11 +420,12 @@ def _epoch(dt):
 
 
 def next_traded(bars, sym, t, wait):
-    """── SLIP_REPORT_20261229 ── Close of the first minute from t on in which the option traded, `wait` minutes looked at."""
+    """── SLIP_REPORT_20261229 ── Open (── LIVE_FILL_20261229 ──) of the first minute from t on in which the option traded, `wait`
+    minutes looked at."""
     day, ts = bars.day(sym, t.date()), _epoch(t)
     for q in range(wait):
         if ts + 60 * q in day:
-            return day[ts + 60 * q][3], "EXACT" if q == 0 else "LATER"
+            return day[ts + 60 * q][0], "EXACT" if q == 0 else "LATER"
     return None, "NO_REF"
 
 
@@ -521,7 +523,7 @@ def rule_for(lg, which):
     if fam == "TMA":
         return ("C", -1) if which == "entry" else ("C", 0)
     if fam in LOTS:                                        # ── SLIP_REPORT_20261229 ── (build_fills looks for the next traded minute)
-        return ("C", 0)
+        return ("O", 0)                                    # ── LIVE_FILL_20261229 ── the moment their backtests fill
     if fam == "TSG":                                       # ── TRUST_TSG2_20261218 ──
         return ("C", -1)
     if fam == "IC":

@@ -163,14 +163,14 @@ class _File:
         return a
 
     def minute_rows(self, expiry: str, side: int, d: date, m: int) -> Dict[float, tuple]:
-        """{strike: (close, volume)} of one side in one minute."""
+        """{strike: (close, volume, open)} of one side in one minute."""
         if self.compact:
             g = (self.groups.get(expiry) or {}).get(SIDES[side])
-            return {float(k): (c, v or 0) for k, c, v in self.conn.execute(
-                f"SELECT k.strike, {_rupees('x.c')}, x.volume FROM bt_c1m x JOIN bt_contracts k ON k.contract_id = x.contract_id WHERE x.grp_id=? AND x.ts=? ORDER BY x.rowid",
+            return {float(k): (c, v or 0, o) for k, c, v, o in self.conn.execute(
+                f"SELECT k.strike, {_rupees('x.c')}, x.volume, {_rupees('x.o')} FROM bt_c1m x JOIN bt_contracts k ON k.contract_id = x.contract_id WHERE x.grp_id=? AND x.ts=? ORDER BY x.rowid",
                 (g, epoch(d, m)))} if g is not None else {}
-        return {float(k): (c, v or 0) for k, c, v in self.conn.execute(
-            "SELECT strike, close, volume FROM backtest_candles_1m WHERE underlying=? AND expiry=? AND ts=? AND instrument_type=? ORDER BY rowid",
+        return {float(k): (c, v or 0, o) for k, c, v, o in self.conn.execute(
+            "SELECT strike, close, volume, open FROM backtest_candles_1m WHERE underlying=? AND expiry=? AND ts=? AND instrument_type=? ORDER BY rowid",
             (self.und, expiry, epoch(d, m), SIDES[side]))}
 
     def strike_rows(self, expiry: str, side: int, strike: float, d: date) -> Tuple[list, str]:
@@ -228,6 +228,7 @@ class Options:
     def __init__(self, file: _File, d: date, expiry: str):
         self.file, self.date, self.expiry = file, d, expiry
         self._minute: Dict[Tuple[int, int], Dict[float, tuple]] = {}
+        self._opens: Dict[Tuple[int, int], Dict[float, float]] = {}
         self._day: Dict[Tuple[float, int], Option] = {}
         self._strikes: Optional[List[float]] = None
 
@@ -247,14 +248,20 @@ class Options:
     def quote(self, side: int, m: int) -> Callable[[float], Optional[Tuple[float, float]]]:
         """strike -> (close, units) of minute m when the option traded in it: what sphinx_core.pick_strike asks."""
         if (side, m) not in self._minute:
-            self._minute[(side, m)] = {k: (float(c), float(v)) for k, (c, v) in self.file.minute_rows(self.expiry, side, self.date, m).items()
-                                       if c is not None and v > 0}
+            rows = self.file.minute_rows(self.expiry, side, self.date, m)
+            self._minute[(side, m)] = {k: (float(c), float(v)) for k, (c, v, _) in rows.items() if c is not None and v > 0}
+            self._opens[(side, m)] = {k: float(o) for k, (_, v, o) in rows.items() if o is not None and v > 0}
         return self._minute[(side, m)].get
 
     def px(self, strike: float, side: int, m: int) -> Optional[float]:
         """The close of a minute the option traded in (sphinx_core.Price)."""
         q = self.quote(side, m)(float(strike))
         return q[0] if q else None
+
+    def open_px(self, strike: float, side: int, m: int) -> Optional[float]:
+        """── LIVE_FILL_20261229 ── the open of a minute the option traded in (sphinx_core.Price, for a sale at the start of a minute)."""
+        self.quote(side, m)
+        return self._opens[(side, m)].get(float(strike))
 
 
 class Stores:

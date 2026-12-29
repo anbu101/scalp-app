@@ -9,7 +9,7 @@ Chain    one index's option chain of today as it comes in: what one Kite answer 
 LiveDay  the index minutes of today and the rules: step(m) is called when minute m has completed (at the start of minute
          m + 1) and says what to do now. Every rule is a function of sphinx_core; nothing is decided a second way here.
 
-Timing against the backtest (its CLOSE rule buys at the close of minute m + 1): the engine buys at the price of the moment a
+Timing against the backtest (it buys at the open of minute m + 1, LIVE_FILL_20261229; its older way at that minute's close): the engine buys at the price of the moment a
 few seconds after minute m closed, and sells a timed exit when the minute before it has closed."""
 from __future__ import annotations
 

@@ -9,8 +9,8 @@ backtest uses (the sessions before today, then today so far), so a signal, its l
 slow exit, the square-off and the weekend call are the backtest's own.
 
 Timing. step(m) is called when minute m has completed, i.e. at the START of minute m + 1, and its
-actions are done at once. The backtest prices the same action at the CLOSE of minute m + 1 (its
-"live" fill mode at the open of m + 1, the price this engine meets):
+actions are done at once. The backtest prices the same action at the OPEN of minute m + 1, the
+price this engine meets (LIVE_FILL_20261229; its older way, still a setting there, at the close of m + 1):
   entry      a signal on the candle that ends with minute a       -> buy at the start of a + 1
   lane exit  the candle ending with m closes past its SuperTrend   -> sell at the start of m + 1
   slow exit  the 10-minute candle ending with m closes above ST    -> sell at the start of m + 1

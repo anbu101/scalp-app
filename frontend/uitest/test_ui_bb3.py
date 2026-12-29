@@ -69,13 +69,15 @@ def field(pg, section, label):
                             f"//span[normalize-space(text())='{label}']/following::*[self::input or self::select][1]")
 
 
-def open_page(b, w, h, theme, level="admin"):
+def open_page(b, w, h, theme, level="admin", stored=None):
     ctx = b.new_context(viewport={"width": w, "height": h}, timezone_id="Asia/Kolkata")
     pg = ctx.new_page()
     pg.set_default_timeout(8000)
     pg.errors = []
     pg.on("pageerror", lambda e: pg.errors.append(str(e)))
     pg.add_init_script(f"localStorage.setItem('scalp.theme', '{theme}');")
+    if stored:                                                         # ── LIVE_FILL_20261229 ── what this browser kept from before
+        pg.add_init_script(f"localStorage.setItem({json.dumps(stored[0])}, {json.dumps(json.dumps(stored[1]))});")
     pg.route("**/system/license", lambda r: r.fulfill(json=dict(U.LICENSE, status="VALID", valid=True, ui_level=level)))
     pg.route("**/api/app/settings", lambda r: r.fulfill(json={"theme": theme, "settings": {"pages": {"backtest": True}}, "pages": {"backtest": True}}))
     pg.goto("http://preview.test:47321/#/backtest")
@@ -171,14 +173,32 @@ def main():
             pg.get_by_role("button", name=re.compile("^BB V3")).click()
         field(pg, "Calls", "RSI above").fill("75")
         run_now(pg)
+        # ── LIVE_FILL_20261229 ── a run stored before the fill setting: the first run again, without it
+        runs = api("/api/backtest/runs")
+        c0 = runs["runs"][-1]["config"]
+        c1 = {k: v for k, v in (json.loads(c0) if isinstance(c0, str) else c0).items() if k != "fill_moment"}
+        runs["runs"].append(dict(runs["runs"][-1], run_id="before-the-fill-setting", config=json.dumps(c1) if isinstance(c0, str) else c1))
+        pg.route(re.compile(r"/api/backtest/runs(\?.*)?$"), lambda r: r.fulfill(json=runs))
         pg.get_by_role("button", name="Compare Runs", exact=True).click()
         pg.wait_for_timeout(700)
         pg.get_by_role("button", name="Show the main settings", exact=True).first.click()
         pg.wait_for_timeout(300)
         text = pg.locator("body").inner_text()
         check("TC-BB3-0056", "L (study defaults)" in text and "cRSI 75" in text and "BB3" in text, "Compare Runs names the study's L, and the other run by what differs", text[:700])
+        check("TC-BB3-0180", cfg["fill_moment"] == "open" and "L (study defaults) · fill close" in text, "a run stores its fill; a run stored before the setting says 'fill close'", text[:1200])
         shot(pg, "bb3-compare")
         check("TC-BB3-0056", pg.errors == [], "no script errors there", pg.errors)
+        pg.context.close()
+
+        print("The fill moment")                                           # ── LIVE_FILL_20261229 ──
+        pg = open_page(b, 1440, 900, "dark", stored=("scalp_backtest_bb_v3", {"call_rsi": 72}))
+        sel = field(pg, "Option and size", "Buys and timed sales at")
+        check("TC-BB3-0179", sel.input_value() == "close" and "get the close of the minute after the signal" in said(pg), "a form with settings of its own, kept from before the setting, stays on the minute's close and says so", said(pg)[-300:])
+        sel.select_option(label="Next open (as live)")
+        check("TC-BB3-0179", "get the open of the minute after the signal, the moment live trades" in said(pg), "one choice brings the live moment", said(pg)[-300:])
+        pg.context.close()
+        pg = open_page(b, 1440, 900, "dark", stored=("scalp_backtest_bb_v3", {"lots": 10}))
+        check("TC-BB3-0179", field(pg, "Option and size", "Buys and timed sales at").input_value() == "open", "an untouched form kept from before opens on the live moment")
         pg.context.close()
 
         print("Widths, themes and the standard licence")

@@ -9,8 +9,8 @@
 #   * rows: group_id "BB3", trade_class = the leg (call, put, weekend), candle_ts = the signal minute's candle, sl_price = the stop
 #     (0 for the weekend call), no target;
 #   * its notes about real orders: state/bb_v3_buy.json, bb_v3_sale.json, bb_v3_kill.json.
-# Against the backtest: (1) the paper fill is the price of the moment (the backtest pays the next minute's close + Rs 2; its "live"
-# mode the next minute's open), a real buy is a limit order at the best offer (_buy_kw); (2) the stop sells at the first price seen
+# Against the backtest: (1) the paper fill is the price of the moment (the backtest pays the next minute's open + Rs 2,
+# LIVE_FILL_20261229), a real buy is a limit order at the best offer (_buy_kw); (2) the stop sells at the first price seen
 # at or under it, looked at every 2 seconds (the backtest: at the stop); (3) while the app is closed nothing watches a paper trade.
 # ── SNX_BROKER_STOP_20261229 ── A real one has its stop as an order at Zerodha too (snx_v1/sphinx_stop.py).
 from __future__ import annotations

@@ -65,7 +65,7 @@ def _leg(sid, row_id, label, direction, symbol, qty, e_ts, e_px, x_ts, x_px, rea
 
 
 def _planned(lg: dict, signal: Optional[datetime]) -> None:
-    """── SLIP_REPORT_20261229 ── The minutes the backtest prices this trade at: it buys at the close of the minute after the signal
+    """── SLIP_REPORT_20261229 ── The minutes the backtest prices this trade at: it buys at the open of the minute after the signal
     minute, and Sphinx sells at a fixed minute. A late order is measured against these, so that being late counts as a cost."""
     if signal is not None and lg["entry_dt"] is not None and signal.date() == lg["entry_dt"].date():
         lg["entry_rule_dt"] = _minute(signal) + timedelta(minutes=1)

@@ -3,14 +3,16 @@
 # ── SNX_V1_20261228 ── (TD-390) SNX_V1 "Sphinx": the session-by-session simulation over the stored candles.
 """Every signal comes from engine/snx_v1/sphinx_core.py; here are only the fills, the walk of one trade and the book.
 
-Fills, as the study priced them (its CLOSE rule):
-  * a signal at the close of minute m buys at the close of the first minute m + 1 .. m + 5 the option traded in; none = no trade
-  * from the minute after the fill on: a minute that opens at or under the stop sells at that open, one whose low touches
+Fills. ── LIVE_FILL_20261229 ── moment "open" (the default of the settings) is when the live engine trades, "close" is the study's
+CLOSE rule (runs from before 29 Dec 2026), up to a minute later:
+  * a signal at the close of minute m buys at the open (close) of the first minute m + 1 .. m + 5 the option traded in; none = no
+    trade
+  * from the buying minute on, whose low and high come after its open ("close": from the minute after the buy): a minute that opens at or under the stop sells at that open, one whose low touches
     the stop sells at the stop; then a high that touches the target sells at the target (at the open when that is higher)
   * a minute without a candle, more than 9.5 strikes in the money (outside the stored strikes): the target is met when the
     worked-out price reaches it
-  * the timed sale at minute t: the close of the first minute t .. t + 15 the option traded in ("late" after t), else the
-    worked-out price at t ("modelled")
+  * the timed sale at minute t: the open (close) of the first minute t .. t + 15 the option traded in ("late" after t), else the
+    price worked out from the opens (closes) of minute t ("modelled"): nothing in it is later than the sale
   * slippage: a share of the index at the signal minute, against the trade on both fills; charges at BSE's rate.
 One position at a time: a signal while something is held is gone, one counts again from the minute after the sale on. Morning
 and break trades each stop for the day after so many of their own trades of that day lost money after charges.
@@ -52,19 +54,21 @@ class Reader:
         return self._seen[k]
 
 
-def walk(opt, opt2, ix: np.ndarray, ix2: Optional[np.ndarray], m: int, side: int, strike: float, rules: dict) -> Optional[dict]:
+def walk(opt, opt2, ix: np.ndarray, ix2: Optional[np.ndarray], m: int, side: int, strike: float, rules: dict,
+         moment: str = "close") -> Optional[dict]:
     """One option bought on a signal at minute m, up to its sale. opt2 / ix2 = the next session, where a weekend or evening
-    trade is sold (rules["stop"] and ["target"] are None then). -> raw prices, minutes, why; None = never traded after the signal."""
-    q1 = opt.option(strike, side)
-    fill = next((q for q in range(m + 1, min(NB, m + 1 + BUY_WAIT)) if q1.real[q]), None)
+    trade is sold (rules["stop"] and ["target"] are None then). -> raw prices, minutes, why; None = never traded after the signal.
+    moment: "open" or "close" of the minutes a buy and a timed sale are filled in."""
+    q1, live = opt.option(strike, side), moment == "open"
+    fill = next((q for q in range(m + 1, min(NB, m + 1 + BUY_WAIT)) if q1.real[q] and np.isfinite(q1.o[q])), None)
     if fill is None:
         return None
-    buy, out = float(q1.c[fill]), rules["out"]
+    buy, out = float((q1.o if live else q1.c)[fill]), rules["out"]
     t = {"m_in": fill, "raw_in": buy, "stop": buy * (1 - rules["stop"]) if rules["stop"] else None,
          "target": buy * (1 + rules["target"]) if rules["target"] else None, "how": None}
     over = opt2 is not None
     if not over:
-        for q in range(fill + 1, out):
+        for q in range(fill if live else fill + 1, out):
             if q1.real[q]:
                 o, h, lo = float(q1.o[q]), float(q1.h[q]), float(q1.l[q])
                 if t["stop"] is not None and o <= t["stop"] + EPS:
@@ -81,8 +85,9 @@ def walk(opt, opt2, ix: np.ndarray, ix2: Optional[np.ndarray], m: int, side: int
     q2 = b.option(strike, side)
     for q in range(out, min(NB, out + SELL_WAIT + 1)):
         if q2.real[q]:
-            return {**t, "m_out": q, "raw_out": float(q2.c[q]), "why": "time", "how": "late" if q > out else None}
-    return {**t, "m_out": out, "raw_out": core.worked_price(b.strikes, b.px, bx[:, 3], out, strike, side), "why": "time", "how": "modelled"}
+            return {**t, "m_out": q, "raw_out": float((q2.o if live else q2.c)[q]), "why": "time", "how": "late" if q > out else None}
+    return {**t, "m_out": out, "raw_out": core.worked_price(b.strikes, b.open_px if live else b.px, bx[:, 0 if live else 3], out, strike, side),
+            "why": "time", "how": "modelled"}
 
 
 def evening_reading(src, lines, days: List[date], i: int, cfg: dict, left_of: Callable[[date, str], int]) -> dict:
@@ -133,7 +138,8 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
     """-> {"trades", "skipped": {words: count}, "days", "days_traded", "cancelled", "built", "read", "signals": {leg: n}}.
     src = sphinx_data.Stores with the index loaded; store = the LinesStore. Trades open on sessions from start to end; the
     sessions before start are only read, the one after end only sells a weekend or evening option."""
-    days, rules = src.sessions, core.leg_rules(cfg)
+    days, rules, moment = src.sessions, core.leg_rules(cfg), cfg.get("fill_moment", "close")
+    at = 0 if moment == "open" else 3                     # the index at the buy and at a timed sale; at a stop or target the minute's close
     lines, skipped, trades = Reader(store), {}, []
     out = {"trades": trades, "skipped": skipped, "days": 0, "cancelled": False, "built": 0, "read": 0,
            "signals": {leg: 0 for leg in core.LEGS}, "missing": {ix: 0 for ix in core.INDEXES}, "no_options": 0, "no_gauge": 0}
@@ -229,7 +235,7 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
             if k is None:
                 skip("no option under the price limit that traded enough")
                 continue
-            w = walk(opt, nxt, A[i], A[i + 1] if nxt is not None else None, m, side, k[0], R)
+            w = walk(opt, nxt, A[i], A[i + 1] if nxt is not None else None, m, side, k[0], R, moment)
             if w is None:
                 skip("the option did not trade after the signal")
                 continue
@@ -241,7 +247,7 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
             trades.append({**w, "leg": leg, "side": side, "strike": k[0], "off": k[1], "day": d, "exit_day": days[j], "m_sig": m,
                            "expiry": opt.expiry, "symbol": opt.option(k[0], side).symbol, "qty": qty, "entry_price": bi, "exit_price": so,
                            "gross": (so - bi) * qty, "charges": chg, "net": net, "words": words,
-                           "idx_in": float(A[i][w["m_in"], 3]), "idx_out": float(A[j][w["m_out"], 3])})
+                           "idx_in": float(A[i][w["m_in"], at]), "idx_out": float(A[j][w["m_out"], at if w["why"] == "time" else 3])})
             free = (j, w["m_out"])
             lost[leg] += net < 0
     out["days_traded"] = len({t["day"] for t in trades})

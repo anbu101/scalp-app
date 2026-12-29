@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# backend/app/backtest/snx/test_snx_runner.py — ── SNX_V1_20261228 ── TC-SPH-0030…0059, 0062…0067 (0057 on: ── SNX_WEEKEND_20261229 ──)
+# backend/app/backtest/snx/test_snx_runner.py — ── SNX_V1_20261228 ── TC-SPH-0030…0059, 0062…0067 (0057 on: ── SNX_WEEKEND_20261229 ──),
+# 0405…0409 (── LIVE_FILL_20261229 ── buys and timed sales at the live moment, and the older way)
 #
 # SNX_V1 "Sphinx" with option prices, on a made-up market of three indexes and 40 sessions (fixture_snx.py). The same
 # trades are worked out a second time by study() below: the study's own program (TD-386, pk1; the weekend trade and the
@@ -69,7 +70,8 @@ KEY = lambda t: (t.leg, t.entry_ts, t.exit_ts, t.tradingsymbol, t.exit_reason, t
 
 
 # ── the study's program, shortened: rules4.md section by section, plain loops, its own reading of the files ──
-def study(folder, cfg_units=200, average=50):
+def study(folder, cfg_units=200, average=50, pr=0):
+    """pr: the price a buy and a timed sale get, 0 the open of the minute (── LIVE_FILL_20261229 ──), 3 its close as in the study."""
     folder, und = Path(folder), {"S": "SENSEX", "N": "NIFTY", "B": "BANKNIFTY"}
     con = {k: sqlite3.connect(folder / f) for k, f in (("S", "corpus/SENSEX.db"), ("N", "backtest.db"), ("B", "corpus/BANKNIFTY.db"), ("R", "recorder/NIFTY.db"))}
     step = {"S": 100, "N": 50, "B": 100}
@@ -216,11 +218,11 @@ def study(folder, cfg_units=200, average=50):
         X[..., 2][lo], X[..., 1][hi] = 0.9 * a[lo], 1.1 * b[hi]
         return {"d": d, "K": K, "X": X, "at": {float(k): i for i, k in enumerate(K)}}
 
-    def worked(o, m, k, s):
-        ix, f = IX["S"][o["d"]][:, 3], None
+    def worked(o, m, k, s, at_=3):
+        ix, f = IX["S"][o["d"]][:, at_], None
         for q in range(m, max(-1, m - 6), -1):
             three = sorted(range(len(o["K"])), key=lambda i: (abs(o["K"][i] - ix[q]), o["K"][i]))[:3]
-            v = [o["K"][i] + o["X"][i, 0, q, 3] - o["X"][i, 1, q, 3] for i in three if real(o, i, 0, q) and real(o, i, 1, q)]
+            v = [o["K"][i] + o["X"][i, 0, q, at_] - o["X"][i, 1, q, at_] for i in three if real(o, i, 0, q) and real(o, i, 1, q)]
             if v:
                 f = float(np.median(v)) + ix[m] - ix[q]
                 break
@@ -229,7 +231,7 @@ def study(folder, cfg_units=200, average=50):
         if v > 0:
             return v
         n = [(abs(o["K"][i] - k), i) for i in range(len(o["K"])) if real(o, i, s, m)]
-        return max(.05, .5 * o["X"][min(n)[1], s, m, 3]) if n else .05
+        return max(.05, .5 * o["X"][min(n)[1], s, m, at_]) if n else .05
     LEG = {"weekend": (.006, None, None, 5), "evening": (.005, None, None, 1), "morning": (.00875, .12, 1.0, 346), "break": (.00875, .25, None, 356)}
     night = ("weekend", "evening")
 
@@ -256,11 +258,11 @@ def study(folder, cfg_units=200, average=50):
         fm = next((q for q in range(m + 1, min(375, m + 6)) if real(o, i, s, q)), None)
         if fm is None:
             return None
-        k, buy, why, sale, sm = float(o["K"][i]), float(o["X"][i, s, fm, 3]), None, None, None
+        k, buy, why, sale, sm = float(o["K"][i]), float(o["X"][i, s, fm, pr]), None, None, None
         o2 = o if leg not in night else nxt
         if leg not in night:
             stop, tgt = buy * (1 - sl), buy * (1 + tg) if tg else None
-            for q in range(fm + 1, out):
+            for q in range(fm if pr == 0 else fm + 1, out):
                 if real(o, i, s, q):
                     op, h, l = o["X"][i, s, q, :3]
                     if op <= stop + 1e-6:
@@ -278,7 +280,7 @@ def study(folder, cfg_units=200, average=50):
         if sale is None:
             j, why = o2["at"].get(k), "NEXT_MORNING" if leg in night else "TIME"
             sm = next((q for q in range(out, min(375, out + 16)) if j is not None and real(o2, j, s, q)), None)
-            sale, sm = (float(o2["X"][j, s, sm, 3]), sm) if sm is not None else (worked(o2, out, k, s), out)
+            sale, sm = (float(o2["X"][j, s, sm, pr]), sm) if sm is not None else (worked(o2, out, k, s, pr), out)
         slip = 2 / 80000 * ix[m]
         b, z, U = buy + slip, max(.05, sale - slip), 200
         ex, se = .000325 * (b + z) * U, .000001 * (b + z) * U
@@ -337,15 +339,20 @@ print("── the study's program and the app's, trade by trade ──")
 base = run()
 T, dg = base["trades"], base["summary"]["diag_snx"]
 C = {n: sqlite3.connect(f"file:{BT / f}?mode=ro", uri=True) for n, f in (("S", "corpus/SENSEX.db"), ("N", "backtest.db"))}
-SPOT = {}                                                                # the Sensex closes, by plain SQL
-for ts, c in C["S"].execute("SELECT ts, close FROM backtest_candles_1m WHERE instrument_type='SPOT' ORDER BY ts"):
-    SPOT[at(ts)] = c
+SPOT, OPENS = {}, {}                                                     # the Sensex closes and opens, by plain SQL
+for ts, c, o_ in C["S"].execute("SELECT ts, close, open FROM backtest_candles_1m WHERE instrument_type='SPOT' ORDER BY ts"):
+    SPOT[at(ts)], OPENS[at(ts)] = c, o_
 
 
 def spot(d, m):
     while (d, m) not in SPOT:
         m -= 1
     return SPOT[(d, m)]
+
+
+def begins(d, m):
+    """The index at the start of a minute (a minute that never came: the last close)."""
+    return OPENS.get((d, m)) or spot(d, m)
 
 
 def sig_minute(t):
@@ -393,33 +400,98 @@ def fees(first, last, q, rate=.000325):
     return round((40 + rate * t + .000001 * t) * 1.18 + .0015 * last * q + .00003 * first * q, 2)
 
 
-bad, repaired, worked_out = [], 0, 0
-for t in T:
-    (d, bm), (d2, sm), m = at(t.entry_ts), at(t.exit_ts), sig_minute(t)
-    slip = 0.0025 / 100 * spot(d, m)
-    b = bar(t.tradingsymbol, t.entry_ts)
-    x = bar(t.tradingsymbol, t.exit_ts)
-    stop = {"morning": .88, "break": .75}.get(t.leg)
-    ok = b[4] > 0 and abs(t.entry_price - b[3] - slip) < .011 and 1 <= bm - m <= 5 and (t.sl is None) == (t.leg in core.NIGHTS) and (t.tp is None) == (t.leg != "morning")
-    ok = ok and (t.sl is None or abs(t.sl - b[3] * stop) < .011) and (t.tp is None or abs(t.tp - b[3] * 2) < .011)
-    if t.exit_reason == "SL":
-        ok = ok and abs(t.exit_price + slip - (x[0] if x[0] < b[3] * stop else b[3] * stop)) < .011 and x[4] > 0
-    elif t.exit_reason == "TP" and not t.ambiguous_fill:
-        ok = ok and abs(t.exit_price + slip - max(b[3] * 2, x[0])) < .011 and x[1] >= b[3] * 2 - .01
-    elif t.ambiguous_fill:
-        worked_out += 1
-        ok = ok and (x is None or x[4] == 0) and t.ambiguous
-    else:
-        ok = ok and abs(t.exit_price + slip - x[3]) < .011
-    gross = (t.exit_price - t.entry_price) * 200
-    pts = (spot(d2, sm) - spot(d, bm)) * (1 if t.instrument_type == "CE" else -1)
-    ok = (ok and t.direction == "BUY" and t.qty == 200 and abs(t.pnl - gross) < 2.1 and abs(t.charges - fees(t.entry_price, t.exit_price, 200)) < .021
-          and abs(t.net_pnl - (t.pnl - t.charges)) < .02 and abs(t.points - pts) < .021 and abs(t.entry_spot - spot(d, bm)) < .011 and t.hold_min == (t.exit_ts - t.entry_ts) // 60
-          and t.tradingsymbol.endswith(t.instrument_type) and t.expiry == FX.expiry("S", d))
-    if not ok:
-        bad.append((t.leg, t.tradingsymbol, str(d), bm, sm, t.exit_reason, t.entry_price, t.exit_price, b, x))
-check("TC-SPH-0031", f"each buy is the close of the first minute the option traded after its signal, each sale the stop, the target or the close of its minute, less 0.0025 % of the index each way; charges at 0.0325 % and the net again ({worked_out} sales worked out, marked so)",
+def again_(T, pr):
+  """Every trade of a run from the price table. pr: 0 bought and sold on time at the open of the minute, 3 at its close. -> (wrong ones, worked out)"""
+  bad, worked_out, level = [], 0, begins if pr == 0 else spot
+  for t in T:
+      (d, bm), (d2, sm), m = at(t.entry_ts), at(t.exit_ts), sig_minute(t)
+      slip = 0.0025 / 100 * spot(d, m)
+      b = bar(t.tradingsymbol, t.entry_ts)
+      x = bar(t.tradingsymbol, t.exit_ts)
+      stop = {"morning": .88, "break": .75}.get(t.leg)
+      ok = b[4] > 0 and abs(t.entry_price - b[pr] - slip) < .011 and 1 <= bm - m <= 5 and (t.sl is None) == (t.leg in core.NIGHTS) and (t.tp is None) == (t.leg != "morning")
+      ok = ok and (t.sl is None or abs(t.sl - b[pr] * stop) < .011) and (t.tp is None or abs(t.tp - b[pr] * 2) < .011)
+      if t.exit_reason == "SL":
+          ok = ok and abs(t.exit_price + slip - (x[0] if x[0] < b[pr] * stop else b[pr] * stop)) < .011 and x[4] > 0
+      elif t.exit_reason == "TP" and not t.ambiguous_fill:
+          ok = ok and abs(t.exit_price + slip - max(b[pr] * 2, x[0])) < .011 and x[1] >= b[pr] * 2 - .01
+      elif t.ambiguous_fill:
+          worked_out += 1
+          ok = ok and (x is None or x[4] == 0) and t.ambiguous
+      else:
+          ok = ok and abs(t.exit_price + slip - x[pr]) < .011
+      gross = (t.exit_price - t.entry_price) * 200
+      out_ = level(d2, sm) if t.exit_reason in ("TIME", "NEXT_MORNING") else spot(d2, sm)
+      pts = (out_ - level(d, bm)) * (1 if t.instrument_type == "CE" else -1)
+      ok = (ok and t.direction == "BUY" and t.qty == 200 and abs(t.pnl - gross) < 2.1 and abs(t.charges - fees(t.entry_price, t.exit_price, 200)) < .021
+            and abs(t.net_pnl - (t.pnl - t.charges)) < .02 and abs(t.points - pts) < .021 and abs(t.entry_spot - level(d, bm)) < .011 and t.hold_min == (t.exit_ts - t.entry_ts) // 60
+            and t.tradingsymbol.endswith(t.instrument_type) and t.expiry == FX.expiry("S", d))
+      if not ok:
+          bad.append((t.leg, t.tradingsymbol, str(d), bm, sm, t.exit_reason, t.entry_price, t.exit_price, b, x))
+  return bad, worked_out
+
+
+bad, worked_out = again_(T, 0)
+check("TC-SPH-0031", f"each buy is the open of the first minute the option traded after its signal, each sale the stop, the target or the open of its minute, less 0.0025 % of the index each way; charges at 0.0325 % and the net again ({worked_out} sales worked out, marked so)",
       not bad and worked_out == dg["exit_estimates"] == base["summary"]["ambiguous_fills"] > 0, bad[:3])
+
+
+# ── LIVE_FILL_20261229 ──
+late_ = run(fill_moment="close")
+ST_, T_ = study(BT, pr=3), late_["trades"]
+bad_, n_ = again_(T_, 3)
+check("TC-SPH-0405", f"the older way (the close of the same minutes): the {len(ST_)} trades of the study's own program one by one, and every price, charge and rupee again from the price table",
+      len(T_) == len(ST_) >= 30 and not apart(ST_, T_) and not bad_ and n_ == late_["summary"]["ambiguous_fills"] and [KEY(t) for t in T_] != [KEY(t) for t in T], (len(T_), len(ST_), apart(ST_, T_)[:2], bad_[:2]))
+in_buy = [t for t in T if t.entry_ts == t.exit_ts]
+tight_ = run(morning_stop_pct=1, break_stop_pct=1)
+in_buy += [t for t in tight_["trades"] if t.entry_ts == t.exit_ts]
+waited = [t for t in T if at(t.entry_ts)[1] - sig_minute(t) > 1]
+check("TC-SPH-0406", f"with the live moment a stop touched in the buying minute sells in that minute, at the stop ({len(in_buy)} times with stops of 1% as well), never with the older way; {len(waited)} options that did not trade in the next minute are bought in the first one they did",
+      in_buy and all(t.exit_reason == "SL" and abs(t.exit_price + 0.0025 / 100 * spot(at(t.entry_ts)[0], sig_minute(t)) - t.sl) < .011 for t in in_buy) and not [t for t in T_ if t.entry_ts == t.exit_ts] and waited,
+      [(t.entry_price, t.sl, t.exit_price, t.exit_reason) for t in in_buy][:3])
+old_form = {k: v for k, v in RUN.DEFAULTS.items() if k != "fill_moment"}
+older = {k: v for k, v in old_form.items() if not k.startswith("weekend_") and k != "yesterday_max"}
+read_as = [RUN.merge_cfg(o)[0]["fill_moment"] for o in (old_form, {**old_form, "lots": 3}, older, {**older, "fill_moment": "open"}, None, {}, {"lots": 3}, {"fill_moment": " Close "})]
+rep = run(**old_form)
+check("TC-SPH-0407", "a stored run or form from before the setting repeats with its own fill, the minute's close (also one from before the weekend trade, still without that trade); no settings or only a few have the live moment; another word is refused",
+      read_as == ["close"] * 3 + ["open"] * 4 + ["close"] and [vars(t) for t in rep["trades"]] == [vars(t) for t in T_] and RUN.merge_cfg(older)[0]["weekend_on"] is False
+      and RUN.merge_cfg({**older, "fill_moment": "open"})[0]["weekend_on"] is False and "fill_moment must be open" in RUN.merge_cfg({"fill_moment": "best"})[1], read_as)
+
+
+# one option by hand; its minute 40 has no candle, and what comes after a minute's open is wild
+class Opt:
+    strikes = [49900.0, 50000.0, 50100.0]
+    symbol = "X"
+
+    def __init__(self, cells, wild=False):
+        self.a, self.wild = SD.Option([(m, *v) for m, v in cells.items()], "X"), wild
+
+    def option(self, k, s):
+        return self.a
+
+    def open_px(self, k, s, m):
+        return None if k == 48000.0 else max(0.0, (50000.0 - k) * (1 if s == 0 else -1)) + 100.0
+
+    def px(self, k, s, m):
+        return 9999.0 if self.wild and s == 0 else self.open_px(k, s, m)
+
+
+ix_ = np.full((375, 4), 50000.0)
+wild_ix = ix_.copy()
+wild_ix[:, 1:] = 60000.0
+cells = {m: (100.0, 102.0, 99.0, 101.0, 500) for m in range(8, 35)}
+rules_ = {"stop": .12, "target": 1.0, "out": 40}
+wk_ = lambda c, moment="open", opt2=None, r=rules_: SIM.walk(Opt(c), opt2, ix_, wild_ix if opt2 else None, 10, 0, 48000.0, r, moment)      # noqa: E731
+both_hit = wk_({**cells, 11: (100.0, 210.0, 80.0, 150.0, 500)})
+tp_hit = wk_({**cells, 11: (100.0, 210.0, 95.0, 150.0, 500)})
+check("TC-SPH-0408", "in the buying minute: stop and target both touched counts as the stop, the target alone sells at the target",
+      (both_hit["why"], both_hit["m_out"], both_hit["raw_out"]) == ("stop", 11, 88.0) and (tp_hit["why"], tp_hit["m_out"], tp_hit["raw_out"]) == ("target", 11, 200.0), (both_hit, tp_hit))
+night = {"stop": None, "target": None, "out": 1}
+n1 = wk_(cells, opt2=Opt({3: (300.0, 310.0, 290.0, 305.0, 500)}, wild=True), r=night)
+n2 = wk_(cells, opt2=Opt({30: (300.0, 310.0, 290.0, 305.0, 500)}, wild=True), r=night)
+n3 = wk_(cells, "close", opt2=Opt({3: (300.0, 310.0, 290.0, 305.0, 500)}), r=night)
+check("TC-SPH-0409", "a night trade is sold at the open of the first minute it trades in the next session; one that does not trade is priced from the opens of its minute alone (its closes and the index after it are wild here)",
+      (n1["raw_out"], n1["m_out"], n1["how"]) == (300.0, 3, "late") and (n2["raw_out"], n2["m_out"], n2["how"]) == (2000.0, 1, "modelled") and n3["raw_out"] == 305.0, (n1, n2, n3))
 
 
 def first_ok(t):
@@ -559,7 +631,7 @@ lots = run(lots=3, lot_size=50, slippage_pct=0)
 check("TC-SPH-0044", "no stop and no target: morning and break trades run to their time; nobody trades ten million units a minute: no trades and the run says why; lots and lot size are taken as given, slippage can be 0",
       {t.exit_reason for t in tight["trades"]} == {"TIME", "NEXT_MORNING"} and all(t.sl is None and t.tp is None for t in tight["trades"]) and none["trades"] == []
       and none["summary"]["diag_snx"].get("skip: no option under the price limit that traded enough", 0) > 0 and {t.qty for t in lots["trades"]} == {150}
-      and all(abs(t.entry_price - bar(t.tradingsymbol, t.entry_ts)[3]) < .006 for t in lots["trades"]))
+      and all(abs(t.entry_price - bar(t.tradingsymbol, t.entry_ts)[0]) < .006 for t in lots["trades"]))
 
 # ── SNX_WEEKEND_20261229 ── the weekend trade and the yesterday rule, setting by setting
 # on a second made-up market, whose Sensex contracts end on Tuesdays: only then can an option be held over a weekend
@@ -649,7 +721,7 @@ wrong_set = {
 }
 said = {k: RUN.merge_cfg(o)[1] for k, (o, _) in wrong_set.items()}
 check("TC-SPH-0046", "settings that cannot work are refused in words; the defaults pass and are the study's",
-      all(said[k] == w for k, (_, w) in wrong_set.items()) and RUN.merge_cfg(None) == ({**core.FLAT_DEFAULTS, "slippage_pct": 0.0025}, "")
+      all(said[k] == w for k, (_, w) in wrong_set.items()) and RUN.merge_cfg(None) == ({**core.FLAT_DEFAULTS, "slippage_pct": 0.0025, "fill_moment": "open"}, "")
       and RUN.merge_cfg({"evening_on": "off", "lots": "7"})[0]["lots"] == 7, {k: v for k, v in said.items() if v != wrong_set[k][1]})
 
 

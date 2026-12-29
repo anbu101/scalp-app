@@ -17,7 +17,7 @@ export const SNX_DEFAULTS = {
   break_on: true, break_from: "09:35", break_until: "13:30", break_lookback: 40, break_gauge: 1.25, break_stop_pct: 25, break_out: "15:11", break_cap_pct: 0.875,
   itm_steps: 10, min_units: 200, max_losing: 2, yesterday_max: 1.2,
   lots: 10, lot_size: 0,
-  slippage_pct: 0.0025,
+  slippage_pct: 0.0025, fill_moment: "open",   // ── LIVE_FILL_20261229 ──
 };
 
 const on = (k) => (f) => !!f[k];
@@ -72,6 +72,7 @@ export const SNX_SECTIONS = [
     F("max_losing", "Stop after losers", "maxL", "0, 1, 2, 3", "The morning breakout and the range break each stop for the day after this many losing trades of their own. 0 = off."),
     F("yesterday_max", "Yesterday rule (x day range)", "yday", "0, 1, 1.2, 1.5", "When Sensex closed yesterday more than this many usual day ranges higher, no puts today; when it closed that much lower, no calls. For the morning breakout and the range break. 0 = off.",
       { step: 0.1, zeroOff: 1, show: (f) => !!f.morning_on || !!f.break_on }),   // ── SNX_WEEKEND_20261229 ──
+    F("fill_moment", "Buys and timed sales at", "fill", "open, close", "Which price a buy or a timed sale gets. Live trades within seconds of the signal: that is the open of the next minute. Until 29 December 2026 the backtest took that minute's close.", { o: [["open", "Next open (as live)"], ["close", "Next close (older)"]] }),   // ── LIVE_FILL_20261229 ──
     F("slippage_pct", "Slippage (% of Sensex) per fill", "slip", "0.00125, 0.0025, 0.005", "Taken off the buy and the sell of every trade. 0.0025% of 80,000 is ₹2.", { step: 0.0005 }),
     F("lots", "Lots", "lots", "1, 5, 10", "", { min: 1 }),
     F("lot_size", "Lot size (0 = the contract's)", "lot", "", "Units per lot. 0 = 20, and 25 from the contract that expires on 7 January 2027.", { noSweep: 1 }),
@@ -91,7 +92,14 @@ export function snxConfigOf(form) {
 }
 
 // ── SNX_WEEKEND_20261229 ── A stored config as it ran: one from before this change has neither the weekend trade nor the yesterday rule.
-export const snxStored = (c) => ({ ...c, weekend_on: c.weekend_on ?? false, yesterday_max: c.yesterday_max ?? 0 });
+// ── LIVE_FILL_20261229 ── and one from before that setting was filled at the minute's close
+export const snxStored = (c) => ({ ...c, weekend_on: c.weekend_on ?? false, yesterday_max: c.yesterday_max ?? 0, fill_moment: c.fill_moment ?? "close" });
+
+// ── LIVE_FILL_20261229 ── the fill in words
+const fillWords = (c) => (c.fill_moment === "close"
+  ? "Buys and timed sales get the close of the minute after the signal, as in runs before 29 December 2026; live trades up to a minute earlier."
+  : "Buys and timed sales get the open of the minute after the signal, the moment live trades.");
+const fillChip = (c) => ["Buys and timed sales", c.fill_moment === "close" ? "next minute's close (older runs)" : "next minute's open (as live)"];
 
 export const isSnxConfig = (c) => !!c && c.evening_move != null && c.break_gauge != null && c.morning_near != null;
 
@@ -104,7 +112,7 @@ export function snxSentence(cfg) {
   const mor = c.morning_on ? `Morning breakout: until ${c.morning_until} a 3 to 6-minute Sensex candle closes outside its band (${c.bb_len}, ${c.bb_mult}) and beyond R1 or S1, with RSI over ${c.rsi_high} or under ${c.rsi_low}; ${exits(c.morning_stop_pct, c.morning_target_pct)}, out by ${c.morning_out}.` : "Morning breakout off.";
   const brk = c.break_on ? `Range break: from ${c.break_from} to ${c.break_until} Sensex leaves its first range or that of the last ${c.break_lookback} minutes, and the gauge reads ${c.break_gauge} or more that way; ${exits(c.break_stop_pct)}, out by ${c.break_out}.` : "Range break off.";
   const yday = Number(c.yesterday_max) && (c.morning_on || c.break_on) ? ` Yesterday rule for the morning breakout and the range break: after a close more than ${c.yesterday_max} usual day ranges higher no puts, after one that much lower no calls.` : "";
-  return `${wkd} ${eve} ${mor} ${brk}${yday} One trade at a time.`;
+  return `${wkd} ${eve} ${mor} ${brk}${yday} One trade at a time. ${fillWords(c)}`;
 }
 
 // The chips above a run's results: what differs from the defaults, then the size.
@@ -112,10 +120,10 @@ const valueOf = (f, v) => (f.zeroOff && !Number(v) ? "off" : String(v));   // �
 export function snxDescribe(cfg) {
   const c = snxStored(cfg), out = [["Trades", `weekend ${legOn(c, "weekend")} · evening ${legOn(c, "evening")} · morning ${legOn(c, "morning")} · range break ${legOn(c, "break")}`]];
   for (const f of FIELDS) {
-    if (["weekend_on", "evening_on", "morning_on", "break_on", "lots", "slippage_pct"].includes(f.k) || (f.show && !f.show(c))) continue;
+    if (["weekend_on", "evening_on", "morning_on", "break_on", "lots", "slippage_pct", "fill_moment"].includes(f.k) || (f.show && !f.show(c))) continue;
     if (String(c[f.k] ?? "") !== String(SNX_DEFAULTS[f.k])) out.push([f.l, f.o ? (f.o.find(([v]) => !!v === !!c[f.k]) || [])[1] ?? String(c[f.k]) : valueOf(f, c[f.k])]);
   }
-  out.push(["Slippage", `${fmtPct(c.slippage_pct, { dp: 4 })} of Sensex per fill`], ["Lots", String(c.lots)]);
+  out.push(fillChip(c), ["Slippage", `${fmtPct(c.slippage_pct, { dp: 4 })} of Sensex per fill`], ["Lots", String(c.lots)]);
   return out;
 }
 
@@ -124,10 +132,10 @@ export function snxParamSummary(cfg) {
   if (!cfg) return "—";
   const c = snxStored(cfg), p = [];
   for (const f of FIELDS) {
-    if (f.noSweep || (f.show && !f.show(c)) || String(c[f.k] ?? "") === String(SNX_DEFAULTS[f.k])) continue;
+    if (f.noSweep || f.k === "fill_moment" || (f.show && !f.show(c)) || String(c[f.k] ?? "") === String(SNX_DEFAULTS[f.k])) continue;
     p.push(f.bool ? `${f.s} ${c[f.k] ? "on" : "off"}` : `${f.s} ${valueOf(f, c[f.k])}`);
   }
-  return p.length ? p.join(" · ") : "Edition 1 (study defaults)";
+  return (p.length ? p.join(" · ") : "Edition 1 (study defaults)") + (c.fill_moment === "close" ? " · fill close" : "");
 }
 
 // Every setting but the lot size can be swept.
@@ -136,6 +144,7 @@ export const SNX_AXES = FIELDS.filter((f) => !f.noSweep).map((f) => ({
   parse: (tok) => {
     const t = tok.trim();
     if (f.bool) return /^(on|off)$/i.test(t) ? { v: /^on$/i.test(t) } : { err: `"${t}" must be on or off` };
+    if (f.o) return f.o.some(([id]) => id === t.toLowerCase()) ? { v: t.toLowerCase() } : { err: `"${t}" must be ${f.o.map(([id]) => id).join(" or ")}` };   // ── LIVE_FILL_20261229 ──
     if (f.time) return /^\d{1,2}:\d{2}$/.test(t) ? { v: t } : { err: `"${t}" must be HH:MM` };
     return t !== "" && Number.isFinite(Number(t)) ? { v: Number(t) } : { err: `"${t}" is not a number` };
   },

@@ -9,8 +9,15 @@ import { Table } from "./BeaconBacktest";
 import { SNX_DEFAULTS, SNX_SECTIONS, snxByLeg, snxByYear, snxConfigOf, snxSentence } from "./sphinxConfig";
 
 const LS_KEY = "scalp_backtest_snx_v2";   // ── SNX_WEEKEND_20261229 ── a new name: everybody starts from the new rules
+// ── LIVE_FILL_20261229 ── A form saved before the fill setting: untouched it takes today's default; with settings of its own it keeps
+// the fill it was run with (the minute's close), and the form shows that.
+const saved = () => {
+  const f = JSON.parse(localStorage.getItem(LS_KEY)) || {};
+  if (f.fill_moment === undefined && Object.keys(f).some((k) => k in SNX_DEFAULTS && String(f[k] ?? "") !== String(SNX_DEFAULTS[k]))) f.fill_moment = "close";
+  return f;
+};
 export function loadSnxForm() {
-  try { return { ...SNX_DEFAULTS, ...(JSON.parse(localStorage.getItem(LS_KEY)) || {}) }; } catch { return { ...SNX_DEFAULTS }; }
+  try { return { ...SNX_DEFAULTS, ...saved() }; } catch { return { ...SNX_DEFAULTS }; }
 }
 export function saveSnxForm(f) {
   try { localStorage.setItem(LS_KEY, JSON.stringify(f)); } catch { /* private window */ }
@@ -22,7 +29,8 @@ export function SphinxForm({ form, setForm, Field, inputStyle, sectionLabel }) {
   const input = (f) => {
     const v = form[f.k];
     if (f.o) return (
-      <select style={{ ...inputStyle, width: "100%" }} value={v ? "1" : ""} title={f.t} onChange={(e) => set(f.k, !!e.target.value)}>
+      <select style={{ ...inputStyle, width: "100%" }} value={f.bool ? (v ? "1" : "") : v} title={f.t}
+        onChange={(e) => set(f.k, f.bool ? !!e.target.value : e.target.value)}>
         {f.o.map(([id, l]) => <option key={id} value={id}>{l}</option>)}
       </select>);
     return <input type={f.time ? "text" : "number"} style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }} title={f.t} value={v ?? ""}

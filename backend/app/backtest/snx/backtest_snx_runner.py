@@ -11,7 +11,10 @@
 #   R2  Contract: the nearest weekly expiry on or after the day. The option chains of all three indexes are read once and
 #       kept in sphinx_lines.db beside the stores (engine/snx_v1/sphinx_lines.py): the first run over years takes a few
 #       minutes, later ones do not. The file is a cache: it may be deleted.
-#   R3  Fills, stops, the timed sale and the one-position book: see sphinx_sim.py (the study's CLOSE rule).
+#   R3  Fills, stops, the timed sale and the one-position book: see sphinx_sim.py. ── LIVE_FILL_20261229 ── fill_moment "open" (default) = buys
+#       and timed sales at the open of the minute after the signal, when the live engine trades; "close" = at that minute's
+#       close, as the study did and every run did until 29 Dec 2026. A whole form or stored run without the field is such a run
+#       and keeps "close"; a call that names only a few fields has the default.
 #   R4  Slippage: slippage_pct of the index at the signal minute (0.0025 % = Rs 2 a unit at 80,000), against the trade on
 #       both fills. Charges at BSE's exchange rate (0.0325 % of the premium).
 #   R5  The run reads up to 59 sessions before date_from (the price check and the gauge look back) and the session after
@@ -37,11 +40,12 @@ LOT, NEW_LOT, NEW_LOT_FROM = 20, 25, "2027-01-07"      # R6: units a lot, by the
 BACK_DAYS = 125                            # calendar days that hold 59 + 14 sessions (R5)
 AFTER_DAYS = 14
 
-DEFAULTS: dict = {**core.FLAT_DEFAULTS, "slippage_pct": 0.0025}
+DEFAULTS: dict = {**core.FLAT_DEFAULTS, "slippage_pct": 0.0025, "fill_moment": "open"}
+FILL_MOMENTS = ("open", "close")           # ── LIVE_FILL_20261229 ── the open of a minute = when the live engine trades; its close = runs from before
 _BOOLS = tuple(k for k, v in DEFAULTS.items() if isinstance(v, bool))
 _INTS = tuple(k for k, v in DEFAULTS.items() if isinstance(v, int) and not isinstance(v, bool))
 _FLOATS = tuple(k for k, v in DEFAULTS.items() if isinstance(v, float))
-_TIMES = tuple(k for k, v in DEFAULTS.items() if isinstance(v, str))
+_TIMES = tuple(k for k, v in DEFAULTS.items() if isinstance(v, str) and k != "fill_moment")
 LEG_WORDS = {"weekend": "Weekend trade", "evening": "Evening trade", "morning": "Morning breakout", "break": "Range break"}
 
 
@@ -97,7 +101,10 @@ def merge_cfg(override: Optional[dict]) -> tuple:
     """-> (config, reason). A value that cannot be read is an error, never a silent default."""
     cfg = {**DEFAULTS, **{k: v for k, v in (override or {}).items() if k in DEFAULTS}}
     new = {"weekend_on", "weekend_cap_pct", "weekend_sell", "weekend_ema", "weekend_gap_days", "yesterday_max"}
-    if override and not new & set(override) and set(DEFAULTS) - new <= set(override):
+    whole = bool(override) and set(DEFAULTS) - new - {"fill_moment"} <= set(override)
+    if whole and "fill_moment" not in override:
+        cfg["fill_moment"] = "close"                      # ── LIVE_FILL_20261229 ── a run from before the setting repeats as it was
+    if whole and not new & set(override):
         cfg.update(weekend_on=False, yesterday_max=0)     # ── SNX_WEEKEND_20261229 ── a whole form of before these rules: its run as it was meant
     bad: List[str] = []
     for k in _BOOLS:
@@ -128,6 +135,9 @@ def merge_cfg(override: Optional[dict]) -> tuple:
             bad.append(f"{k} must be a time from 09:15 to 15:29 like 09:45 (got {cfg[k]!r})")
         else:
             cfg[k] = core.hm(m)
+    cfg["fill_moment"] = str(cfg["fill_moment"] or "").strip().lower()      # ── LIVE_FILL_20261229 ──
+    if cfg["fill_moment"] not in FILL_MOMENTS:
+        bad.append(f"fill_moment must be open (the moment live trades) or close (the minute's close, older runs) (got {cfg['fill_moment']!r})")
     return cfg, (bad[0] if bad else _refuse(cfg))
 
 

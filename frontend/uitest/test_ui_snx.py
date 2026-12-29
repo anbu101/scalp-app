@@ -195,7 +195,7 @@ def main():
         # ── SNX_WEEKEND_20261229 ── a run stored before the weekend trade: the first run again, without the new settings
         runs = api("/api/backtest/runs")
         c0 = runs["runs"][-1]["config"]
-        new = ("weekend_on", "weekend_cap_pct", "weekend_sell", "weekend_ema", "weekend_gap_days", "yesterday_max")
+        new = ("weekend_on", "weekend_cap_pct", "weekend_sell", "weekend_ema", "weekend_gap_days", "yesterday_max", "fill_moment")
         c1 = {k: v for k, v in (json.loads(c0) if isinstance(c0, str) else c0).items() if k not in new}
         runs["runs"].append(dict(runs["runs"][-1], run_id="before-the-weekend-trade", config=json.dumps(c1) if isinstance(c0, str) else c1))
         pg.route(re.compile(r"/api/backtest/runs(\?.*)?$"), lambda r: r.fulfill(json=runs))
@@ -204,6 +204,7 @@ def main():
         pg.get_by_role("button", name="Show the main settings", exact=True).first.click()
         pg.wait_for_timeout(300)
         text = pg.locator("body").inner_text()
+        check("TC-SPHUI-0101", cfg["fill_moment"] == "open" and "yday off · fill close" in text, "a run stores its fill; a run stored before the setting says 'fill close'", text[:1200])
         check("TC-SPHUI-0066", "Edition 1 (study defaults)" in text and "bGauge 1.5" in text and "SNX" in text, "Compare Runs names the study's rules, and the other run by what differs", text[:900])
         check("TC-SPHUI-0096", "wkd off" in text and "yday off" in text and "undefined" not in text, "a run stored before the weekend trade says that it ran without it and without the yesterday rule", text[:1200])
         shot(pg, "snx-compare")
@@ -214,6 +215,17 @@ def main():
         pg = open_page(b, 1440, 900, "dark", stored=("scalp_backtest_snx_v1", {"morning_until": "13:30", "morning_target_pct": 75, "evening_on": False}))
         check("TC-SPHUI-0097", form(pg).get_by_role("button", name="The study's rules", exact=True).count() == 1 and "target 100%" in said(pg) and said(pg).startswith("Weekend trade: "),
               "is left alone: the page opens on the rules of today", said(pg))
+        pg.context.close()
+
+        print("The fill moment")                                           # ── LIVE_FILL_20261229 ──
+        pg = open_page(b, 1440, 900, "dark", stored=("scalp_backtest_snx_v2", {"morning_stop_pct": 15}))
+        sel = field(pg, "Option, size and limits", "Buys and timed sales at")
+        check("TC-SPHUI-0100", sel.input_value() == "close" and "get the close of the minute after the signal" in said(pg), "a form with settings of its own, kept from before the setting, stays on the minute's close and says so", said(pg)[-300:])
+        sel.select_option(label="Next open (as live)")
+        check("TC-SPHUI-0100", "get the open of the minute after the signal, the moment live trades" in said(pg), "one choice brings the live moment", said(pg)[-300:])
+        pg.context.close()
+        pg = open_page(b, 1440, 900, "dark", stored=("scalp_backtest_snx_v2", {"lots": 10}))
+        check("TC-SPHUI-0100", field(pg, "Option, size and limits", "Buys and timed sales at").input_value() == "open", "an untouched form kept from before opens on the live moment")
         pg.context.close()
 
         print("Widths, themes and the standard licence")

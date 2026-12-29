@@ -9,8 +9,15 @@ import { fmtMoney, fmtPct, fmtPrice } from "../../components/kit/format";
 import { BB3_DEFAULTS, BB3_SECTIONS, bb3ByLeg, bb3ByYear, bb3ConfigOf, bb3Sentence } from "./beaconConfig";
 
 const LS_KEY = "scalp_backtest_bb_v3";
+// ── LIVE_FILL_20261229 ── A form saved before the fill setting: untouched it takes today's default; with settings of its own it keeps
+// the fill it was run with (the minute's close), and the form shows that.
+const saved = () => {
+  const f = JSON.parse(localStorage.getItem(LS_KEY)) || {};
+  if (f.fill_moment === undefined && Object.keys(f).some((k) => k in BB3_DEFAULTS && String(f[k] ?? "") !== String(BB3_DEFAULTS[k]))) f.fill_moment = "close";
+  return f;
+};
 export function loadBb3Form() {
-  try { return { ...BB3_DEFAULTS, ...(JSON.parse(localStorage.getItem(LS_KEY)) || {}) }; } catch { return { ...BB3_DEFAULTS }; }
+  try { return { ...BB3_DEFAULTS, ...saved() }; } catch { return { ...BB3_DEFAULTS }; }
 }
 export function saveBb3Form(f) {
   try { localStorage.setItem(LS_KEY, JSON.stringify(f)); } catch { /* private window */ }

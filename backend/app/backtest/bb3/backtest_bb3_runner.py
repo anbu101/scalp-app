@@ -13,10 +13,13 @@
 #       Only 09:15..15:29 on weekdays; a session with fewer than 300 index candles is left out.
 #   R2  Contract: the current monthly (the nearest expiry with candles that day). On the days in
 #       WRONG_CONTRACT_DAYS the stored candles are another contract (DEF-315): no trade, the index still counts.
-#   R3  Fills as in the study: buy at the close of the next minute the option traded (signal + 1 .. + 5);
-#       sell at the close of the first traded minute from the exit minute (up to 4 later, else up to 15
-#       later = "late", else worked out from the future, the calls and the puts of that minute = "estimated",
-#       marked Amb; ── BB3_DEEP_EXIT_20261226 ── before 26 Dec 2026 from the index, which was too high, DEF-323).
+#   R3  Fills (beacon_sim.py). ── LIVE_FILL_20261229 ── fill_moment "open" (default): buy at the open of the first
+#       minute the option traded in (signal + 1 .. + 5), sell at the open of the exit minute, the moments the
+#       live engine trades. "close": at those minutes' closes, as in the study and in every run until 29 Dec 2026;
+#       a whole form or stored run without the field is such a run and keeps "close", a call that names only a
+#       few fields has the default. A sale waits up to 15 minutes for a candle (after the first minute, with
+#       "close" after the fourth = "late"), else the price is worked out from the future, the calls and the puts
+#       of that minute = "estimated", marked Amb; ── BB3_DEEP_EXIT_20261226 ── before 26 Dec 2026 from the index, which was too high, DEF-323).
 #       A resting stop fills at the stop, or at the minute's open when it opened through it.
 #   R4  slippage_rs is charged against the trade on both fills (study: Rs 2 a unit).
 #   R5  The indicators run on across sessions: the run reads WARMUP_DAYS calendar days before date_from
@@ -57,11 +60,12 @@ WRONG_CONTRACT_DAYS = frozenset((
     "2024-04-09", "2024-04-10", "2024-04-12", "2024-04-15", "2024-04-16", "2024-04-18", "2024-04-19",
     "2024-04-22", "2024-04-23", "2024-04-24", "2024-04-25", "2024-04-26", "2024-04-29", "2024-04-30"))
 
-DEFAULTS: dict = {**core.FLAT_DEFAULTS, "slippage_rs": 2.0}
+DEFAULTS: dict = {**core.FLAT_DEFAULTS, "slippage_rs": 2.0, "fill_moment": "open"}
+FILL_MOMENTS = ("open", "close")           # ── LIVE_FILL_20261229 ── the open of a minute = when the live engine trades; its close = runs from before
 _BOOLS = tuple(k for k, v in DEFAULTS.items() if isinstance(v, bool))
 _INTS = tuple(k for k, v in DEFAULTS.items() if isinstance(v, int) and not isinstance(v, bool))
 _FLOATS = tuple(k for k, v in DEFAULTS.items() if isinstance(v, float))
-_TIMES = tuple(k for k, v in DEFAULTS.items() if isinstance(v, str))
+_TIMES = tuple(k for k, v in DEFAULTS.items() if isinstance(v, str) and k != "fill_moment")
 LEG_WORDS = {"call": "Call", "put": "Put", "weekend": "Weekend call"}
 
 
@@ -116,6 +120,8 @@ def _minute(s) -> Optional[int]:
 def merge_cfg(override: Optional[dict]) -> tuple:
     """-> (config, reason). A value that cannot be read is an error, never a silent default."""
     cfg = {**DEFAULTS, **{k: v for k, v in (override or {}).items() if k in DEFAULTS}}
+    if override and "fill_moment" not in override and set(DEFAULTS) - {"fill_moment"} <= set(override):
+        cfg["fill_moment"] = "close"        # ── LIVE_FILL_20261229 ── a run from before the setting repeats as it was
     bad: List[str] = []
     for k in _BOOLS:
         v = cfg[k]
@@ -145,6 +151,9 @@ def merge_cfg(override: Optional[dict]) -> tuple:
             bad.append(f"{k} must be a time from 09:15 to 15:29 like 09:45 (got {cfg[k]!r})")
         else:
             cfg[k] = core.hm(m)
+    cfg["fill_moment"] = str(cfg["fill_moment"] or "").strip().lower()      # ── LIVE_FILL_20261229 ──
+    if cfg["fill_moment"] not in FILL_MOMENTS:
+        bad.append(f"fill_moment must be open (the moment live trades) or close (the minute's close, older runs) (got {cfg['fill_moment']!r})")
     return cfg, (bad[0] if bad else _refuse(cfg))
 
 
@@ -394,7 +403,7 @@ def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override,
                 k = min(i - first + 1, n_in)
                 progress_cb({"day": k, "total_days": n_in, "date": sessions[i]["date"].isoformat(), "trades": 0})
 
-        res = sim.run(sessions, ncfg, slip=slip, qty=qty,
+        res = sim.run(sessions, ncfg, slip=slip, qty=qty, live=cfg["fill_moment"] == "open",
                       charges=lambda a, b, q: charges_for_long_trade(entry_price=a, exit_price=b, qty=q).total_charges,
                       start=date_from, end=date_to, progress=prog, cancelled=cancel_cb)
     finally:
