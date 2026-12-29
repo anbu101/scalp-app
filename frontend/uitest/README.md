@@ -51,6 +51,10 @@ save a mode or lots calls `useLiveConfirm()` (src/components/LiveConfirm.jsx) be
 
     PYTHONPATH=../backend python3 uitest/test_ui_settings_load.py  # 16 checks; its own port, so it may run while Scalp is open
 
+## Parity: another computer's days beside this Mac's (VPS_PARITY_20261229)
+
+    PYTHONPATH=../backend python3 uitest/test_ui_vps_parity.py  # 17 checks; its own port, so it may run while Scalp is open
+
 ## The Payoff card at the end of the Dashboard (PAYOFF_20261224)
 
     PYTHONPATH=../backend python3 uitest/test_ui_payoff.py      # 38 checks; its own port, so it may run while Scalp is open

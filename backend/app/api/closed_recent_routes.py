@@ -68,7 +68,8 @@ def _day_start(now: int) -> int:
 
 def _db_path() -> str:
     from app.db.sqlite import DB_PATH
-    return str(DB_PATH)
+    from app.api.trade_history_routes import READ_DB   # ── VPS_PARITY_20261229 ── a copy, for the call that set it only
+    return str(READ_DB.get() or DB_PATH)
 
 
 def _is_admin() -> bool:

@@ -226,11 +226,13 @@ def walk(ch, spot_c, K, side, mi, mo, stop_frac, slow, slow_dir, eod, live=False
 
 
 def run(sessions, cfg=None, slip=2.0, qty=300, charges=None, late=0, live=False, worst=False,
-        start=None, end=None, progress=None, cancelled=None):
+        start=None, end=None, progress=None, cancelled=None, held_into=None):
     """-> dict(trades=[...], skipped={reason: count}, days=n, cancelled=bool).
     cfg: the core's (nested) settings. charges(entry, exit, qty) -> rupees. Trades open on sessions
     from start to end; sessions before start only warm the indicators up, and the session after end
-    only closes a weekend call."""
+    only closes a weekend call.
+    ── VPS_PARITY_20261229 ── held_into = the session after the last one given: a weekend call bought on that last
+    day comes back as why "open", with no sale. None (every normal run) = it is left out, as before."""
     cfg = core.merged(cfg)
     days = [core.clean_day(s["spot"]) for s in sessions]
     keep = [i for i, d in enumerate(days) if d is not None and d["n"] >= MIN_CANDLES]
@@ -342,12 +344,14 @@ def run(sessions, cfg=None, slip=2.0, qty=300, charges=None, late=0, live=False,
                     skip("weekend call: the next session is not stored")
             if i + 1 < N:                                 # never sold on a later day
                 continue
-        if w.get("on") and i + 1 < N:
-            gap = (sessions[i + 1]["date"] - sessions[i]["date"]).days
-            exp_change = sessions[i].get("expiry") != sessions[i + 1].get("expiry")
+        still = held_into is not None and i + 1 == N and held_into > sessions[i]["date"]      # ── VPS_PARITY_20261229 ──
+        if w.get("on") and (i + 1 < N or still):
+            gap = ((held_into if still else sessions[i + 1]["date"]) - sessions[i]["date"]).days
+            exp_change = (str(sessions[i].get("expiry") or "") < held_into.isoformat() if still
+                          else sessions[i].get("expiry") != sessions[i + 1].get("expiry"))
             if core.weekend_ok(cfg, days[i], lv[i], gap, exp_change):
-                ch, ch2 = chain(i), chain(i + 1)
-                if not ch.opt or not ch2.opt:
+                ch, ch2 = chain(i), None if still else chain(i + 1)
+                if not ch.opt or not (still or ch2.opt):
                     unsold += [sessions[i]["date"]] if ch.opt else []
                     skip("weekend call: no option candles"); continue
                 k = core.pick_strike(days[i]["c"][em], "CE", ch.quote("CE", em), float(w["cap"]), cfg["pick"])
@@ -360,8 +364,15 @@ def run(sessions, cfg=None, slip=2.0, qty=300, charges=None, late=0, live=False,
                     px = None if m_in is None else float(ch.cell(K, "CE", m_in)[0])
                 else:
                     px = ch.px(K, "CE", mi)
-                if px is None or not (live or ch2.has(K, "CE")):
+                if px is None or not (live or still or ch2.has(K, "CE")):
                     skip("weekend call: not traded"); continue
+                if still:                                 # ── VPS_PARITY_20261229 ── bought, not sold yet
+                    cand.append({"day": sessions[i]["date"], "exit_day": None, "entry_ts": ts(i, m_in), "exit_ts": None, "raw_in": px,
+                                 "raw_out": None, "entry_price": px + slip, "exit_price": None, "strike": K, "off": off, "charges": 0.0,
+                                 "gross": 0.0, "net": 0.0, "fallback": None, "leg": "weekend", "side": "CE", "why": "open",
+                                 "expiry": sessions[i]["expiry"], "qty": qty, "from_ts": ts(i, mi), "free_ts": ts(i, NB),
+                                 "idx_in": days[i]["o" if live else "c"][min(m_in, NB - 1)], "idx_out": None, "shadow": False, "sigm": em})
+                    continue
                 if live:
                     q, fb = _open_exit(ch2, days[i + 1]["o"], K, "CE", sm + late)
                 else:

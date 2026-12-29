@@ -70,7 +70,7 @@ class Reader:
 
 
 def walk(opt, opt2, ix: np.ndarray, ix2: Optional[np.ndarray], m: int, side: int, strike: float, rules: dict,
-         moment: str = "close") -> Optional[dict]:
+         moment: str = "close", still: bool = False) -> Optional[dict]:
     """One option bought on a signal at minute m, up to its sale. opt2 / ix2 = the next session, where a weekend or evening
     trade is sold (rules["stop"] and ["target"] are None then). -> raw prices, minutes, why; None = never traded after the signal.
     moment: "open" or "close" of the minutes a buy and a timed sale are filled in."""
@@ -81,6 +81,8 @@ def walk(opt, opt2, ix: np.ndarray, ix2: Optional[np.ndarray], m: int, side: int
     buy, out = float((q1.o if live else q1.c)[fill]), rules["out"]
     t = {"m_in": fill, "raw_in": buy, "stop": buy * (1 - rules["stop"]) if rules["stop"] else None,
          "target": buy * (1 + rules["target"]) if rules["target"] else None, "how": None}
+    if still:                                             # ── VPS_PARITY_20261229 ── bought, not sold yet
+        return {**t, "m_out": None, "raw_out": None, "why": "open"}
     over = opt2 is not None
     if not over:
         for q in range(fill if live else fill + 1, out):
@@ -158,14 +160,18 @@ def asks_for_a_night(src, lines, days: List[date], i: int, A: list, cfg: dict, l
 def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_of: Callable[[str], int], slip_pct: float,
         charges: Callable[[float, float, int], float], left_of: Callable[[date, str], int],
         sold_in: Optional[Dict[date, date]] = None,
-        progress: Optional[Callable[[int, int, date, int], None]] = None, cancelled: Optional[Callable[[], bool]] = None) -> dict:
+        progress: Optional[Callable[[int, int, date, int], None]] = None, cancelled: Optional[Callable[[], bool]] = None,
+        held_into: Optional[date] = None) -> dict:
     """-> {"trades", "skipped": {words: count}, "days", "days_traded", "cancelled", "built", "read", "signals": {leg: n}}.
     ── INDEX_RECORDER_20261229 ── sold_in = {a session: the one after it, when that one is not stored}: a weekend or evening trade
     asked for there is left out and its day is in "unsold", and is never sold on a later day.
     src = sphinx_data.Stores with the index loaded; store = the LinesStore. Trades open on sessions from start to end; the
-    sessions before start are only read, the one after end only sells a weekend or evening option."""
+    sessions before start are only read, the one after end only sells a weekend or evening option.
+    ── VPS_PARITY_20261229 ── held_into = the session after the last stored one: a weekend or evening option bought on that last day
+    comes back as why "open", with no sale. None (every normal run) = such a night is left out, as before."""
     days, rules, moment = src.sessions, core.leg_rules(cfg), cfg.get("fill_moment", "close")
     at = 0 if moment == "open" else 3                     # the index at the buy and at a timed sale; at a stop or target the minute's close
+    ahead = days + [held_into] if held_into and days and held_into > days[-1] else days      # ── VPS_PARITY_20261229 ──
     lines, skipped, trades = Reader(store), {}, []
     gauge_days = SimpleNamespace(get=lines.seen)
     out = {"trades": trades, "skipped": skipped, "days": 0, "cancelled": False, "built": 0, "read": 0,
@@ -225,8 +231,8 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
             continue
         S: List[Tuple[int, int, int, str, str]] = []      # minute, order inside the minute, side, leg, words
         if rules["evening"]["on"] or rules["weekend"]["on"]:
-            r = evening_reading(src, lines, days, i, cfg, left_of)
-            wk = weekend_reading(src, days, i, A, r["side"], cfg) if rules["weekend"]["on"] else {"night": False, "side": None, "why": None}
+            r = evening_reading(src, lines, ahead, i, cfg, left_of)
+            wk = weekend_reading(src, ahead, i, A, r["side"], cfg) if rules["weekend"]["on"] else {"night": False, "side": None, "why": None}
             to = (sold_in or {}).get(d)                    # ── INDEX_RECORDER_20261229 ──
             if to is not None:
                 asked = asks_for_a_night(src, lines, days[:i + 1] + [to], i, A, cfg, left_of)
@@ -262,8 +268,9 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
             opt, R = options(i), rules[leg]
             if opt is None:                                # cannot be: the day has lines
                 continue
-            nxt = options(i + 1) if leg in core.NIGHTS else None
-            if leg in core.NIGHTS and nxt is None:
+            still = leg in core.NIGHTS and i + 1 == len(days)      # ── VPS_PARITY_20261229 ── sold on a session that is not there yet
+            nxt = options(i + 1) if leg in core.NIGHTS and not still else None
+            if leg in core.NIGHTS and nxt is None and not still:
                 skip(f"{leg}: the next session has no option candles")
                 asked = True
                 continue
@@ -272,9 +279,16 @@ def run(src, store, cfg: dict, *, start: date, end: date, first_day: date, lot_o
             if k is None:
                 skip("no option under the price limit that traded enough")
                 continue
-            w = walk(opt, nxt, A[i], A[i + 1] if nxt is not None else None, m, side, k[0], R, moment)
+            w = walk(opt, nxt, A[i], A[i + 1] if nxt is not None else None, m, side, k[0], R, moment, still)
             if w is None:
                 skip("the option did not trade after the signal")
+                continue
+            if still:                                      # ── VPS_PARITY_20261229 ──
+                trades.append({**w, "leg": leg, "side": side, "strike": k[0], "off": k[1], "day": d, "exit_day": None, "m_sig": m,
+                               "expiry": opt.expiry, "symbol": opt.option(k[0], side).symbol, "qty": int(cfg["lots"]) * lot_of(opt.expiry),
+                               "entry_price": w["raw_in"] + slip_pct / 100.0 * spot, "exit_price": None, "gross": 0.0, "charges": 0.0,
+                               "net": 0.0, "words": words, "idx_in": float(A[i][w["m_in"], at]), "idx_out": None})
+                free = (i + 1, 0)
                 continue
             j = i + 1 if nxt is not None else i
             slip, qty = slip_pct / 100.0 * spot, int(cfg["lots"]) * lot_of(opt.expiry)

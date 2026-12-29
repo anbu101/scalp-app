@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
 import time
@@ -93,6 +94,8 @@ MIN_REPLAY_SESSIONS: dict = {}       # strategy → sessions its runner needs in
 OPT_WARM_DAYS = 16          # ≥ 10 sessions (the runners' maximum option warm-up)
 OPEN_REASONS = {"RANGE_END_OPEN", "OPEN", "EOR"}
 _TYPE_RE = re.compile(r"(\d+(?:\.\d+)?)(CE|PE)$")
+# ── VPS_PARITY_20261229 ── year + month name, or year + month sign + day, then the strike: SENSEX26D3182300CE, SENSEX26DEC100000CE
+_STRIKE_RE = re.compile(r"^[A-Z]+\d{2}(?:[A-Z]{3}|[1-9OND]\d{2})(\d+(?:\.\d+)?)(?:CE|PE)$")
 
 
 def day_start(d: date) -> int:
@@ -365,9 +368,146 @@ def to_runner_config(sid: str, cfg: dict, d: date) -> Tuple[dict, List[str]]:
                                  f"replayed the same (no rollover)")
             except Exception:
                 pass
+        elif sid in OWN_STORES:                           # ── VPS_PARITY_20261229 ── flat settings, bought and sold when the app does
+            out["fill_moment"] = "open"
     except Exception as e:
         notes.append(f"config translation incomplete: {type(e).__name__}")
     return out, notes
+
+
+# ── VPS_PARITY_20261229 BEGIN ── (TD-424) Sphinx and Beacon ───────────────────────────────────────────────
+# They trade Sensex and BankNifty options, which no NIFTY day pack holds: their own runners read the stores beside the main
+# db_path, read-only. What the parity report adds:
+#   * a day whose candles this computer does not have is "cannot be compared yet", never a difference
+#   * the runner is told which session comes next (held_into) and reads nothing after the day, so an option bought at 15:15 and
+#     sold tomorrow comes back as open, today and in a later re-run alike
+#   * Sphinx's option-chain memory (sphinx_lines.db) is worked on in a throw-away copy: the app's own file is not touched
+OWN_STORES = {"SNX_V1": ("S", "N", "B"), "BB_V3": ("B",)}
+_STORE_WORDS = {"S": "Sensex", "N": "NIFTY", "B": "BankNifty"}
+
+
+def _main_db(main_path=None) -> Path:
+    from app.recorder import rec_db as RD
+    return Path(str(main_path)) if main_path else RD.main_db_path()
+
+
+def _no_candles(names, days) -> str:
+    return (f"the {' and '.join(names)} candles of {', '.join(date.fromisoformat(str(x)).strftime('%d %b') for x in days)} "
+            "are not on this computer")
+
+
+def _day_ready(und: str, d: date) -> bool:
+    """The index recorder's own word for a finished day; False when this version has no such recorder."""
+    try:
+        from app.recorder import rec_index as RX
+    except Exception:
+        return False
+    for arg in (d, d.isoformat()):
+        try:
+            return bool(RX.day_ready(und, arg))
+        except Exception:
+            continue
+    return False
+
+
+def candles_missing(ixs, d: date, main_path=None) -> List[str]:
+    """Which of these indexes ("S", "N", "B") have no whole day d here (index and options, up to 15:20), in words."""
+    from app.backtest.snx import sphinx_data as SD
+    from app.recorder import rec_db as RD
+    main = _main_db(main_path)
+    own = main == RD.main_db_path()                       # the index recorder writes beside this machine's own store only
+    left = [ix for ix in ixs if not (own and _day_ready(SD.NAMES[ix], d))]
+    if not left:
+        return []
+    try:
+        src = SD.open_stores(main)
+    except Exception:
+        src = None
+    if src is None:
+        return [_STORE_WORDS[ix] for ix in left]
+    try:
+        src.load(d, d)
+        never = ("not the monthly contract", "before 1 Aug 2023")      # a day neither side can read: nothing is missing here
+        return [_STORE_WORDS[ix] for ix in left if src.index_day(ix, d) is None
+                or (isinstance(src.chain_of(ix, d), str) and src.chain_of(ix, d) not in never)]
+    finally:
+        src.close()
+
+
+def next_session(d: date) -> date:
+    return next(x for x in (date.fromisoformat(s) for s in session_calendar(d, d)) if x > d)
+
+
+def _in_book(cfg: Optional[dict], book: str) -> bool:
+    mode = str((cfg or {}).get("trade_execution_mode") or "").upper()
+    return mode == book or mode == "PAPER_LIVE"
+
+
+def _lines_copy(src: Path, dst: Path) -> None:
+    if not src.is_file():
+        return                                             # the runner works the days out of the stores
+    a = sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=30)
+    try:
+        b = sqlite3.connect(str(dst))
+        try:
+            a.backup(b)
+            return
+        finally:
+            b.close()
+    except sqlite3.OperationalError:                       # nobody has it open: such a file cannot be opened read-only, and is whole
+        dst.unlink(missing_ok=True)
+    finally:
+        a.close()
+    for end in ("", "-wal"):
+        p = Path(str(src) + end)
+        if p.is_file():
+            shutil.copyfile(p, str(dst) + end)
+
+
+def _holes(d: date, has) -> List[str]:
+    """Both strategies read a day against the 20 sessions before it: which of those are not here, in words. has(index, "YYYY-MM-DD")."""
+    from app.engine.snx_v1 import sphinx_core as SC
+    back = [x for x in session_calendar(d, d) if x < d.isoformat()][-int(SC.GAUGE_DAYS):]
+    gone = {ix: [x for x in back if not has(ix, x)] for ix in "SNB"}
+    return [_no_candles([_STORE_WORDS[ix]], days[-3:]) for ix, days in gone.items() if days]
+
+
+def _replay_own(sid: str, d: date, cfg: dict, d_from: date, summary_out: Optional[dict], main_path=None) -> List[dict]:
+    from app.engine.snx_v1.sphinx_lines import FILE_NAME, LinesStore
+    main, s = _main_db(main_path), summary_out if summary_out is not None else {}
+    kw = dict(db_path=str(main), strategy_id=sid, underlying="", date_from=d_from, date_to=d, config_override=cfg,
+              held_into=next_session(d))
+    if sid == "BB_V3":
+        from app.backtest.bb3.backtest_bb3_runner import run_bb3_backtest
+        res = run_bb3_backtest(**kw)
+        if not res.get("aborted"):
+            from app.backtest.bb3.backtest_bb3_runner import Corpus, corpus_for
+            src = Corpus(corpus_for(str(main)))
+            try:
+                here = {x.isoformat() for x in src.spot_days(d - timedelta(days=60), d)}
+            finally:
+                src.close()
+            s["_holes"] = _holes(d, lambda ix, x: ix != "B" or x in here)
+    else:
+        from app.backtest.snx.backtest_snx_runner import run_snx_backtest
+        with tempfile.TemporaryDirectory(prefix="parity_lines_") as tmp:
+            lp = Path(tmp) / FILE_NAME
+            _lines_copy(main.parent / FILE_NAME, lp)
+            res = run_snx_backtest(**kw, lines_path=str(lp))
+            if not res.get("aborted"):
+                with LinesStore(str(lp)) as st:
+                    s["_holes"] = _holes(d, lambda ix, x: st.signature(ix, x) is not None
+                                         or not candles_missing((ix,), date.fromisoformat(x), main_path))
+    s.update(res.get("summary") or {})
+    if res.get("aborted"):
+        s["_aborted_reason"] = str(res.get("reason") or "aborted")
+    return [norm_bt(t) for t in res.get("trades") or []]
+
+
+def _not_yet(sid: str, d: date, book: str, why: str, notes: List[str], fp: str) -> dict:
+    return {"ok": False, "pending": True, "strategy_id": sid, "name": SUPPORTED[sid], "day": d.isoformat(), "book": book,
+            "missing": why, "error": f"Cannot be compared yet: {why}", "notes": notes, "app_fp": fp}
+# ── VPS_PARITY_20261229 END ──────────────────────────────────────────────────────────────────────────────
 
 
 def replay(sid: str, d: date, pack: str, cfg: dict, d_from: Optional[date] = None, summary_out: Optional[dict] = None) -> List[dict]:
@@ -422,6 +562,9 @@ def _otype(sym: str) -> Optional[str]:
 
 
 def _strike(sym: str) -> Optional[float]:
+    m = _STRIKE_RE.match(sym or "")                       # ── VPS_PARITY_20261229 ──
+    if m:
+        return float(m.group(1))
     m = _TYPE_RE.search(sym or "")
     if not m:
         return None
@@ -564,6 +707,12 @@ def match(bt: List[dict], app: List[dict]) -> List[dict]:
     return rows
 
 
+def _apart(sec) -> float:
+    """── VPS_PARITY_20261229 ── a gap in minutes, one decimal. Under 60 seconds it never reads 1.0: 59 seconds is the same minute."""
+    m = round(sec / 60, 1)
+    return m if abs(sec) >= 60 or abs(m) < 1 else (0.9 if sec > 0 else -0.9)
+
+
 def _finish_row(r: dict) -> None:
     """Derived fields of one row (P/L, size scaling, deltas, display stamps)."""
     b, a = r["bt"], r["app"]
@@ -572,9 +721,9 @@ def _finish_row(r: dict) -> None:
     if b and a:
         if b.get("qty") and a.get("qty") and b["qty"] != a["qty"] and r["bt_pnl"] is not None:
             r["bt_pnl_at_app_qty"] = round(r["bt_pnl"] / b["qty"] * a["qty"], 2)
-        r["entry_delta_min"] = round((a["entry_ts"] - b["entry_ts"]) / 60, 1)
+        r["entry_delta_min"] = _apart(a["entry_ts"] - b["entry_ts"])
         both_out = b.get("exit_ts") and a.get("exit_ts")         # one side may still be open
-        r["exit_delta_min"] = (round((int(a["exit_ts"]) - int(b["exit_ts"])) / 60, 1) if both_out else None)
+        r["exit_delta_min"] = (_apart(int(a["exit_ts"]) - int(b["exit_ts"])) if both_out else None)
         r["entry_px_diff"] = round(a["entry"] - b["entry"], 2)
         r["exit_px_diff"] = (round(a["exit"] - b["exit"], 2)
                              if b.get("exit") is not None and a.get("exit") is not None else None)
@@ -1474,6 +1623,24 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
         if held_at_start:
             notes.append(f"the app already held a position on the morning of {d_from.isoformat()}, more than "
                          f"{MAX_CARRY_DAYS} days back — the backtest starts that day flat")
+    if sid in OWN_STORES:                                  # ── VPS_PARITY_20261229 ──
+        gone = candles_missing(OWN_STORES[sid], d, main_path)
+        if gone:
+            return _not_yet(sid, d, book, _no_candles(gone, [d.isoformat()]), notes + anotes, fp)
+        if d_from == d:                                    # an option the backtest bought last evening is sold today
+            prev = [x for x in session_calendar(d, d) if x < d.isoformat()][-1]
+            try:
+                before = (cfg_provider or config_for)(date.fromisoformat(prev), sid)[0]
+            except Exception:
+                before = None
+            if _in_book(before, book) and not candles_missing(OWN_STORES[sid], date.fromisoformat(prev), main_path):
+                d_from = date.fromisoformat(prev)
+                notes.append(f"replayed from {prev}, so that an option the backtest bought that evening is sold today")
+        for x in session_calendar(d_from, d):              # a day in between that is not here would leave its trades out
+            if d_from.isoformat() <= x < d.isoformat():
+                gone = candles_missing(OWN_STORES[sid], date.fromisoformat(x), main_path)
+                if gone:
+                    return _not_yet(sid, d, book, _no_candles(gone, [x]), notes + anotes, fp)
     cfg_day = d_from
     need = int(MIN_REPLAY_SESSIONS.get(sid, 1))
     if need > 1:
@@ -1506,7 +1673,8 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
         # of it (VET·START) must not use up one of the day's max_trades_per_day either.
         cfg = dict(cfg, parity_start_uncapped=True)
         variants = [dict(v, parity_start_uncapped=True) for v in variants]
-    pack, pinfo = build_pack(d, main_path, d_from=d_from)
+    own = sid in OWN_STORES                                # ── VPS_PARITY_20261229 ── no day pack: the runner's own stores
+    pack, pinfo = (None, {}) if own else build_pack(d, main_path, d_from=d_from)
     summ: dict = {}
     vidx = None                                            # ── VET_NEAR_OBS_20261106 ──
     cidx: dict = {}                                        # ── PICK_RECORD_20261218 ── candles around each entry
@@ -1525,19 +1693,22 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
                              f"only — live warm-up includes them; nothing is traded on them")
             else:
                 _drop_special_spot(pack, pinfo["special_days"])
-        if pinfo["day_spot_bars"] < 300:
+        if not own and pinfo["day_spot_bars"] < 300:       # ── VPS_PARITY_20261229 ──
             notes.append(f"only {pinfo['day_spot_bars']} spot bars that day — the replay may be incomplete")
-        if not pinfo["option_rows"]:
+        if not own and not pinfo["option_rows"]:           # ── VPS_PARITY_20261229 ──
             return {"ok": False, "error": f"no option data recorded for {d}", "pack": pinfo, "notes": notes,
                     "app_fp": fp}
+        def one(c, s):                                    # ── VPS_PARITY_20261229 ──
+            return (_replay_own(sid, d, c, d_from, s, main_path) if own
+                    else replay(sid, d, pack, c, d_from=d_from, summary_out=s))
         if len(variants) == 1:
-            bt = replay(sid, d, pack, cfg, d_from=d_from, summary_out=summ)
+            bt = one(cfg, summ)
         else:                                              # ── PARITY_RECHECK_20261202 ── (DEF-126)
             v_d = day_var.get(d.isoformat(), 0)
             bt = []
             for i, v in enumerate(variants):
                 s_i: dict = summ if i == v_d else {}
-                legs_i = replay(sid, d, pack, v, d_from=d_from, summary_out=s_i)
+                legs_i = one(v, s_i)
                 if i != v_d and s_i.get("_aborted_reason"):
                     summ.setdefault("_aborted_reason", s_i["_aborted_reason"])
                 bt += [b for b in legs_i if _variant_of(b, day_var) == i]
@@ -1548,8 +1719,10 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
                 vidx = vet_bar_index(pack, cfg, d_from, d)
             except Exception as _ve:
                 notes.append(f"near-threshold check unavailable: {type(_ve).__name__}: {_ve}")
+        if own and summ.get("_aborted_reason"):            # ── VPS_PARITY_20261229 ── nothing was replayed: no difference to show
+            return {"ok": False, "error": f"the backtest could not run: {summ['_aborted_reason']}", "notes": notes, "app_fp": fp}
         try:                                               # ── PICK_RECORD_20261218 ── read while the pack exists
-            cidx = cap_candles(pack, bt, legs)
+            cidx = {} if own else cap_candles(pack, bt, legs)
         except Exception:
             cidx = {}
         if sid in STOP_NEAR_SIDS:                          # ── PARITY_STOP_NEAR_20261221 ── read while the pack exists
@@ -1562,7 +1735,8 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
                 "app_fp": fp}
     finally:
         try:
-            os.unlink(pack)
+            if pack:                                       # ── VPS_PARITY_20261229 ── (a temporary file, never a store)
+                os.unlink(pack)
         except Exception:
             pass
     ds, de = day_start(d), day_start(d) + 86400
@@ -1589,8 +1763,14 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
     elif not bt:
         sk = skip_notes(summ)
         notes.append("the backtest took no trade" + (": " + ", ".join(sk) if sk else " (no skip reason reported)"))
+    total = summarise(rows)
+    if summ.get("_holes"):                                 # ── VPS_PARITY_20261229 ── the backtest had less to read than the app
+        if total["verdict"] not in ("match", "no trades on either side"):
+            return _not_yet(sid, d, book, "; ".join(summ["_holes"]) + f", and {SUPPORTED[sid]} reads each day against the 20 before it",
+                            notes + anotes, fp)
+        notes.append("; ".join(summ["_holes"]))
     return {"ok": True, "strategy_id": sid, "name": SUPPORTED[sid], "day": d.isoformat(), "book": book,
-            "replayed_from": d_from.isoformat(), "summary": summarise(rows), "rows": rows, "pack": pinfo,
+            "replayed_from": d_from.isoformat(), "summary": total, "rows": rows, "pack": pinfo,
             "notes": notes + anotes, "took_s": round(time.time() - t0, 1), "app_fp": fp}
 
 
@@ -1603,6 +1783,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
 SUPPORTED.update({"IC_V2": "Icarus", "TMA_V2": "Timberwolf"})
 SUPPORTED.update({"IC_V4": "Icefield"})   # ── IC4_ICEFIELD_20261211 ──
 SUPPORTED.update({"TSG_V2": "Tigris 2"})  # ── TRUST_TSG2_20261218 ──
+SUPPORTED.update({"SNX_V1": "Sphinx", "BB_V3": "Beacon"})  # ── VPS_PARITY_20261229 ──
 # ── PARITY_TW_20261102 ── Timberwolf used to be replayed from the session
 # before the day (its runner refused a 1-session range). That gave the
 # backtest ONE session of EMA warm-up against live's FIVE, so on 2026-11-02
@@ -1638,6 +1819,8 @@ def line_for(res: dict) -> str:
     """One short status for a stored result: ✓ / ⚠ / ✗ / — / !"""
     name = res.get("name") or SUPPORTED.get(res.get("strategy_id"), res.get("strategy_id"))
     tag = "" if res.get("book", "PAPER") == "PAPER" else " (live)"
+    if res.get("pending"):                                 # ── VPS_PARITY_20261229 ──
+        return f"{name}{tag} — not compared yet"
     if not res.get("ok"):
         return f"{name}{tag} ! {str(res.get('error') or 'error')[:60]}"
     s = res.get("summary") or {}
@@ -1892,7 +2075,7 @@ def recheck(d: date) -> List[str]:
     import json
     out: List[str] = []
     try:
-        days = [e.isoformat() for e in _earlier_days(d)]
+        days = [e.isoformat() for e in _earlier_days(d)] + [d.isoformat()]   # ── VPS_PARITY_20261229 ── d: only one still waiting for candles
         if not days:
             return out
         c = _res_conn()
@@ -1907,7 +2090,13 @@ def recheck(d: date) -> List[str]:
             if sid not in SUPPORTED or n >= MAX_RECHECKS:
                 continue
             try:
-                was = stored_fp(json.loads(rj))
+                had = json.loads(rj)
+                waits = bool(had.get("pending"))          # ── VPS_PARITY_20261229 ── its candles were not here
+                if waits and candles_missing(OWN_STORES.get(sid, ()), date.fromisoformat(day)):
+                    continue
+                if day == d.isoformat() and not waits:
+                    continue
+                was = stored_fp(had)
                 if was is None:
                     continue
                 if sid not in raw:
@@ -1915,7 +2104,7 @@ def recheck(d: date) -> List[str]:
                     raw[sid] = F._legs_for(sid, [])
                 e = date.fromisoformat(day)
                 legs, _ = app_legs(sid, e, raw=raw[sid])
-                if leg_fp([l for l in legs if l["book"] == book]) == was:
+                if not waits and leg_fp([l for l in legs if l["book"] == book]) == was:
                     continue
             except Exception:
                 continue                                   # cannot tell → keep what is stored
@@ -1928,8 +2117,11 @@ def recheck(d: date) -> List[str]:
             res.setdefault("name", SUPPORTED[sid])
             res.setdefault("day", day)
             res.setdefault("book", book)
+            if waits and res.get("pending"):               # ── VPS_PARITY_20261229 ── still something missing: nothing new to say
+                continue
             store(res, "recheck")
-            out.append(f"{date.fromisoformat(day).strftime('%d %b')} · {line_for(res)} (trades corrected, re-run)")
+            out.append(f"{date.fromisoformat(day).strftime('%d %b')} · {line_for(res)} "
+                       f"({'its candles came later' if waits else 'trades corrected, re-run'})")
     except Exception:
         pass
     return out

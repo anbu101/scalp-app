@@ -366,13 +366,15 @@ class Corpus:
 def run_bb3_backtest(*, db_path: str, strategy_id: str, underlying: str, date_from: date, date_to: date,
                      config_override: Optional[dict] = None,
                      progress_cb: Optional[Callable[[dict], None]] = None,
-                     cancel_cb: Optional[Callable[[], bool]] = None) -> Dict:
+                     cancel_cb: Optional[Callable[[], bool]] = None, held_into: Optional[date] = None) -> Dict:
+    """── VPS_PARITY_20261229 ── held_into (the parity report only) = the session after date_to: nothing after date_to is
+    read, and a weekend call bought on date_to is in the trades as exit_reason "OPEN", with no sale and no money."""
     from app.event_bus.audit_logger import audit_muted
     with audit_muted():
-        return _impl(db_path, strategy_id, underlying, date_from, date_to, config_override, progress_cb, cancel_cb)
+        return _impl(db_path, strategy_id, underlying, date_from, date_to, config_override, progress_cb, cancel_cb, held_into)
 
 
-def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override, progress_cb, cancel_cb) -> Dict:
+def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override, progress_cb, cancel_cb, held_into=None) -> Dict:
     from app.backtest.charges.charges_model import charges_for_long_trade
     from app.event_bus.audit_logger import write_audit_log
 
@@ -399,7 +401,7 @@ def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override,
                   "days_shifted": 0, "days_short": 0, "signals_watched": 0,
                   "exits_late": 0, "exit_estimates": 0}
     try:
-        spot = src.spot_days(date_from - timedelta(days=WARMUP_DAYS), date_to + timedelta(days=6))
+        spot = src.spot_days(date_from - timedelta(days=WARMUP_DAYS), date_to + timedelta(days=0 if held_into else 6))   # ── VPS_PARITY_20261229 ──
         dates = sorted(spot)
         diag["days_shifted"] = src.shifted
         syms: Dict[tuple, str] = {}
@@ -437,7 +439,7 @@ def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override,
                 k = min(i - first + 1, n_in)
                 progress_cb({"day": k, "total_days": n_in, "date": sessions[i]["date"].isoformat(), "trades": 0})
 
-        res = sim.run(sessions, ncfg, slip=slip, qty=qty, live=cfg["fill_moment"] == "open",
+        res = sim.run(sessions, ncfg, slip=slip, qty=qty, held_into=held_into, live=cfg["fill_moment"] == "open",
                       charges=lambda a, b, q: charges_for_long_trade(entry_price=a, exit_price=b, qty=q).total_charges,
                       start=date_from, end=date_to, progress=prog, cancelled=cancel_cb)
         nights = {t["day"] for t in res["trades"] if t["leg"] == "weekend"}
@@ -447,6 +449,8 @@ def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override,
     finally:
         src.close()
 
+    held = [_book_open(t, syms) for t in res["trades"] if t["why"] == "open"]      # ── VPS_PARITY_20261229 ──
+    res["trades"] = [t for t in res["trades"] if t["why"] != "open"]
     trades = [_book(t, syms, ncfg) for t in res["trades"]]
     for t in trades:
         diag[f"trades_{t.leg}"] = diag.get(f"trades_{t.leg}", 0) + 1
@@ -461,7 +465,7 @@ def _impl(db_path, strategy_id, underlying, date_from, date_to, config_override,
     summary = _summarize(trades, diag)
     write_audit_log(f"[BACKTEST][{strategy_id}] {UNDERLYING} {date_from}..{date_to}: {summary['total_trades']} trades, "
                     f"net {summary['net_pnl']:,.0f}, DD {summary['max_drawdown']:,.0f}")
-    return {"run_id": str(uuid.uuid4()), "summary": summary, "config": cfg, "trades": trades,
+    return {"run_id": str(uuid.uuid4()), "summary": summary, "config": cfg, "trades": trades + held,
             "strategy_id": strategy_id}
 
 
@@ -535,6 +539,16 @@ def _book(t: dict, syms: dict, ncfg: dict) -> BeaconTrade:
     bt.charges = round(t["charges"], 2)
     bt.net_pnl = bt.net = round(t["net"], 2)
     return bt
+
+
+def _book_open(t: dict, syms: dict) -> BeaconTrade:
+    """── VPS_PARITY_20261229 ── a weekend call that is bought and not sold yet."""
+    sym = syms.get((t["day"], t["strike"], t["side"])) or f"{UNDERLYING} {t['expiry']} {t['strike']}{t['side']}"
+    return BeaconTrade(
+        tradingsymbol=sym, symbol=sym, instrument_type=t["side"], strike=float(t["strike"]), expiry=t["expiry"], direction="BUY",
+        entry_ts=int(t["entry_ts"]), entry_price=round(t["entry_price"], 2), sl=None, tp=None, exit_ts=None, exit_price=None,
+        exit_reason="OPEN", qty=int(t["qty"]), leg=t["leg"],
+        condition=f"{LEG_WORDS[t['leg']]} · signal {core.hm(t['sigm'])} · still held", entry_spot=round(t["idx_in"], 2))
 
 
 def _summarize(trades: List[BeaconTrade], diag: dict) -> dict:

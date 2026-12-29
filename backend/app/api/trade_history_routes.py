@@ -14,8 +14,14 @@ DB_PATH = Path.home() / ".scalp-app" / "data" / "app.db"
 CLOSED_STATES = {"SL_HIT", "TP_HIT", "EXITED", "CLOSED", "BROKER_EXIT"}
 
 
+# ── VPS_PARITY_20261229 ── (TD-424) the parity report of another machine reads that machine's trades with the same readers as this
+# one's. A ContextVar, not a global: only the reader's own call sees the copy, the pages keep this machine's app.db.
+import contextvars as _cv
+READ_DB: "_cv.ContextVar" = _cv.ContextVar("trades_read_db", default=None)
+
+
 def _get_db():
-    conn = sqlite3.connect(str(DB_PATH))
+    conn = sqlite3.connect(str(READ_DB.get() or DB_PATH))   # ── VPS_PARITY_20261229 ──
     conn.row_factory = sqlite3.Row
     return conn
 

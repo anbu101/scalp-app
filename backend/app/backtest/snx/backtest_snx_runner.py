@@ -236,14 +236,17 @@ def _abort(cfg, strategy_id, reason) -> Dict:
 def run_snx_backtest(*, db_path: str, strategy_id: str, underlying: str, date_from: date, date_to: date,
                      config_override: Optional[dict] = None,
                      progress_cb: Optional[Callable[[dict], None]] = None,
-                     cancel_cb: Optional[Callable[[], bool]] = None, lines_path: Optional[str] = None) -> Dict:
-    """lines_path: where the read option chains are kept; None = sphinx_lines.db beside db_path."""
+                     cancel_cb: Optional[Callable[[], bool]] = None, lines_path: Optional[str] = None,
+                     held_into: Optional[date] = None) -> Dict:
+    """lines_path: where the read option chains are kept; None = sphinx_lines.db beside db_path.
+    ── VPS_PARITY_20261229 ── held_into (the parity report only) = the session after date_to: nothing after date_to is read, and a
+    weekend or evening option bought on date_to is in the trades as exit_reason "OPEN", with no sale and no money."""
     from app.event_bus.audit_logger import audit_muted
     with audit_muted():
-        return _impl(db_path, strategy_id, date_from, date_to, config_override, progress_cb, cancel_cb, lines_path)
+        return _impl(db_path, strategy_id, date_from, date_to, config_override, progress_cb, cancel_cb, lines_path, held_into)
 
 
-def _impl(db_path, strategy_id, date_from, date_to, config_override, progress_cb, cancel_cb, lines_path) -> Dict:
+def _impl(db_path, strategy_id, date_from, date_to, config_override, progress_cb, cancel_cb, lines_path, held_into=None) -> Dict:
     from app.backtest.charges.charges_model import charges_for_long_trade
     from app.event_bus.audit_logger import write_audit_log
 
@@ -269,7 +272,7 @@ def _impl(db_path, strategy_id, date_from, date_to, config_override, progress_cb
     store = None
     try:
         begin = max(date_from, data.FIRST_DAY)
-        src.load(begin - timedelta(days=BACK_DAYS), date_to + timedelta(days=AFTER_DAYS))
+        src.load(begin - timedelta(days=BACK_DAYS), date_to + timedelta(days=0 if held_into else AFTER_DAYS))   # ── VPS_PARITY_20261229 ──
         if not any(begin <= d <= date_to for d in src.sessions):
             last = src.sessions[-1] if src.sessions else None
             return _abort(cfg, strategy_id, f"No Sensex session is stored from {begin.isoformat()} to {date_to.isoformat()}"
@@ -286,13 +289,15 @@ def _impl(db_path, strategy_id, date_from, date_to, config_override, progress_cb
         lot = lot_of(cfg)
         res = sim.run(src, store, cfg, start=date_from, end=date_to, first_day=data.FIRST_DAY, lot_of=lot,
                       slip_pct=float(cfg["slippage_pct"]), left_of=left_of(src.sessions), progress=prog, cancelled=cancel_cb, sold_in=_sold_in(src, begin, date_to),
-                      charges=lambda a, b, q: charges_for_long_trade(entry_price=a, exit_price=b, qty=q, exchange="BSE").total_charges)
+                      charges=lambda a, b, q: charges_for_long_trade(entry_price=a, exit_price=b, qty=q, exchange="BSE").total_charges,
+                      held_into=held_into)
     finally:
         if store is not None:
             store.close()
         src.close()
 
-    trades = [_book(t) for t in res["trades"]]
+    trades = [_book(t) for t in res["trades"] if t["why"] != "open"]
+    held = [_book_open(t) for t in res["trades"] if t["why"] == "open"]      # ── VPS_PARITY_20261229 ──
     diag = {"underlying": UNDERLYING, "lot_size": trades[-1].qty // int(cfg["lots"]) if trades else lot(date_to.isoformat()),
             "started": begin.isoformat(), "days_total": res["days"], "days_traded": res.get("days_traded", 0),
             "days_no_options": res["no_options"], "days_no_gauge": res["no_gauge"], "days_moved": src.moved,
@@ -323,7 +328,7 @@ def _impl(db_path, strategy_id, date_from, date_to, config_override, progress_cb
     summary = _summarize(trades, diag)
     write_audit_log(f"[BACKTEST][{strategy_id}] {UNDERLYING} {begin}..{date_to}: {summary['total_trades']} trades, "
                     f"net {summary['net_pnl']:,.0f}, DD {summary['max_drawdown']:,.0f}")
-    return {"run_id": str(uuid.uuid4()), "summary": summary, "config": cfg, "trades": trades,
+    return {"run_id": str(uuid.uuid4()), "summary": summary, "config": cfg, "trades": trades + held,
             "strategy_id": strategy_id}
 
 
@@ -440,6 +445,16 @@ def _book(t: dict) -> SphinxTrade:
     s.charges = round(t["charges"], 2)
     s.net_pnl = s.net = round(t["net"], 2)
     return s
+
+
+def _book_open(t: dict) -> SphinxTrade:
+    """── VPS_PARITY_20261229 ── a weekend or evening option that is bought and not sold yet."""
+    side = data.SIDES[t["side"]]
+    return SphinxTrade(
+        tradingsymbol=t["symbol"], symbol=t["symbol"], instrument_type=side, strike=float(t["strike"]), expiry=t["expiry"],
+        direction="BUY", entry_ts=data.epoch(t["day"], t["m_in"]), entry_price=round(t["entry_price"], 2), sl=None, tp=None,
+        exit_ts=None, exit_price=None, exit_reason="OPEN", qty=int(t["qty"]), leg=t["leg"],
+        condition=f"{LEG_WORDS[t['leg']]} · signal {core.hm(t['m_sig'])} · still held", entry_spot=round(t["idx_in"], 2))
 
 
 def _summarize(trades: List[SphinxTrade], diag: dict) -> dict:

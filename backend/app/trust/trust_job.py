@@ -603,6 +603,12 @@ def evening_job(now: Optional[float] = None) -> Optional[dict]:
                 return None
         except Exception:
             pass
-        return run(now=now)
+        out = run(now=now)
+        try:                                               # ── VPS_PARITY_20261229 ── (TD-424) the copy is here: that machine's day against the backtest
+            from app.parity import vps_parity
+            vps_parity.evening(now=now)
+        except Exception as e:
+            _audit(f"parity of the copy stopped: {type(e).__name__}")
+        return out
     except Exception:
         return None

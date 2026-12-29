@@ -9,9 +9,10 @@
    (open_side "bt" | "app": e.g. the backtest still holds a wing the app's
    Dashboard square-off closed) — the Δ exit cell says which side is open.
    Card / btn / inputStyle / apiCall come from Backtest.jsx. */
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { colors, spacing, typography, pnlStyle } from "../../tokens";
 import { fmtMoney } from "../../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
+import { Segmented } from "../../components/kit/ui";      // ── VPS_PARITY_20261229 ──
 
 const STATUS = {
   MATCHED: { c: "var(--c-success)", t: "Matched" },
@@ -97,24 +98,34 @@ export default function ParityPanel({ Card, btn, inputStyle, apiCall }) {
   const [res, setRes] = useState(null);
   const [err, setErr] = useState("");
   const [hist, setHist] = useState(null);           // ── PARITY_DAILY_20261030 ──
-  const loadHist = () => apiCall("/api/parity/history?days=10").then(setHist).catch(() => setHist(null));
-  useEffect(() => { loadHist(); }, [apiCall]);      // apiCall is stable; loadHist only wraps it  ── PARITY_DAILY_FIX1_20261030 ──
+  /* ── VPS_PARITY_20261229 ── "" = this Mac; else the id of the computer whose nightly copy is held here */
+  const [machine, setMachine] = useState("");
+  const [machines, setMachines] = useState([]);
+  const of = machine ? `&machine=${encodeURIComponent(machine)}` : "";
+  const other = machines.find((m) => m.id === machine)?.label;
+  const app = other || "App";
+  const now = useRef("");                           // the answer for a computer that is no longer chosen is dropped
+  const loadHist = () => apiCall(`/api/parity/history?days=10${of}`).then((h) => { if (now.current === machine) { setHist(h); setMachines(h.machines || []); } })
+    .catch(() => { if (now.current === machine) setHist(null); });
+  useEffect(() => { loadHist(); }, [apiCall, machine]);      // apiCall is stable; loadHist only wraps it  ── PARITY_DAILY_FIX1_20261030 ──
+  const choose = (m) => { now.current = m; setMachine(m); setRes(null); setErr(""); setHist(null); setDay(""); setBook(m ? "LIVE" : "PAPER"); };
   const openStored = async (d, sidX, bookX) => {
     setDay(d); setSid(sidX); setBook(bookX); setErr(""); setBusy(true);
-    try { setRes(await apiCall(`/api/parity/result?day=${d}&strategy_id=${sidX}&book=${bookX}`)); }
-    catch (e) { setErr(e.message); } finally { setBusy(false); }
+    try { const r = await apiCall(`/api/parity/result?day=${d}&strategy_id=${sidX}&book=${bookX}${of}`); if (now.current === machine) setRes(r); }
+    catch (e) { if (now.current === machine) setErr(e.message); } finally { setBusy(false); }
   };
 
   useEffect(() => {
-    apiCall("/api/parity/days").then((m) => { setMeta(m); if (m.days?.length) setDay(m.days[0].day); })
+    apiCall(`/api/parity/days?limit=20${of}`).then((m) => { if (now.current !== machine) return; setMeta(m); if (m.days?.length) setDay(m.days[0].day); })
       .catch((e) => setMeta(/HTTP 40[34]|Forbidden|Not Found/i.test(String(e.message)) ? false : { strategies: [], days: [], error: e.message }));
-  }, [apiCall]);
+  }, [apiCall, machine]);
 
   if (meta === false) return null;
   const run = async () => {
     setBusy(true); setErr(""); setRes(null);
-    try { setRes(await apiCall("/api/parity/run", { method: "POST", body: JSON.stringify({ day, strategy_id: sid, book }) })); loadHist(); }
-    catch (e) { setErr(e.message); } finally { setBusy(false); }
+    const body = machine ? { day, strategy_id: sid, book, machine } : { day, strategy_id: sid, book };
+    try { const r = await apiCall("/api/parity/run", { method: "POST", body: JSON.stringify(body) }); if (now.current === machine) { setRes(r); loadHist(); } }
+    catch (e) { if (now.current === machine) setErr(e.message); } finally { setBusy(false); }
   };
   const s = res?.summary;
   const th = { padding: "6px 10px", borderBottom: `1px solid ${colors.border.dark}`, fontWeight: 600, textAlign: "left", whiteSpace: "nowrap" };
@@ -127,10 +138,16 @@ export default function ParityPanel({ Card, btn, inputStyle, apiCall }) {
         its trades up against the app's trades of that day — legs that closed that day (also positions carried in) and legs still
         open at the close (entry only).
       </div>
+      {/* ── VPS_PARITY_20261229 ── */ machines.length > 0 && (
+        <div style={{ marginBottom: spacing.md }}>
+          <Segmented label="Whose trades" value={machine} onChange={choose} options={[["", "This Mac"], ...machines.map((m) => [m.id, m.label])]} />
+        </div>
+      )}
       {hist?.days?.length > 0 && (
         <div style={{ marginBottom: spacing.lg }}>
           <div style={{ fontSize: 12, color: colors.text.muted, marginBottom: spacing.xs }}>
-            Daily results — run automatically at 15:50 after the recorder's final pull; click one to open it
+            {other ? `Daily results of ${other}, made in the evening (from 17:10) when the copy of its trades has come; click one to open it`
+              : "Daily results — run automatically at 15:50 after the recorder's final pull; click one to open it"}
           </div>
           <div style={{ overflowX: "auto" }}>
             <table style={{ borderCollapse: "collapse", fontSize: 12 }}>
@@ -148,7 +165,7 @@ export default function ParityPanel({ Card, btn, inputStyle, apiCall }) {
                         <td key={x.id} style={{ ...td, whiteSpace: "nowrap" }}>
                           {rs.length ? rs.map((r) => {
                             const sym = (r.line || "").match(/ (✓|⚠|✗|—|!) /);
-                            const col = !r.ok || sym?.[1] === "✗" || sym?.[1] === "!" ? colors.loss
+                            const col = r.pending || sym?.[1] === "—" ? colors.text.muted : !r.ok || sym?.[1] === "✗" || sym?.[1] === "!" ? colors.loss
                               : sym?.[1] === "⚠" ? colors.warning : sym?.[1] === "✓" ? colors.success : colors.text.muted;
                             return (
                               <button key={r.book} type="button" onClick={() => openStored(d.day, x.id, r.book)} title={r.line}
@@ -188,7 +205,7 @@ export default function ParityPanel({ Card, btn, inputStyle, apiCall }) {
       </div>
       {meta?.error && <div style={{ marginTop: spacing.sm, fontSize: 12, color: colors.loss }}>{meta.error}</div>}
       {err && <div style={{ marginTop: spacing.sm, fontSize: 12, color: colors.loss }}>{err}</div>}
-      {res && !res.ok && <div style={{ marginTop: spacing.md, fontSize: 13, color: colors.loss }}>{res.error}</div>}
+      {res && !res.ok && <div style={{ marginTop: spacing.md, fontSize: 13, color: res.pending ? colors.warning : colors.loss }}>{res.error}{res.pending ? ". It is compared by itself when they are here." : ""}</div>}
       {res?.ok && (
         <div style={{ marginTop: spacing.lg }}>
           <div style={{ display: "flex", gap: spacing.md, flexWrap: "wrap", alignItems: "baseline", marginBottom: spacing.sm }}>
@@ -202,8 +219,8 @@ export default function ParityPanel({ Card, btn, inputStyle, apiCall }) {
             </span>
           </div>
           <div style={{ fontSize: 12.5, color: colors.text.secondary, marginBottom: spacing.md }}>
-            P/L before charges — backtest{s.size_differs ? " (at app size)" : ""} <b style={pnlStyle(s.bt_pnl)}>{fmtMoney(s.bt_pnl)}</b> ·
-            app{s.hedge ? " (excl. hedges)" : ""} <b style={pnlStyle(s.app_pnl)}>{fmtMoney(s.app_pnl)}</b>
+            P/L before charges — backtest{s.size_differs ? " (at app size)" : ""} <b style={pnlStyle(s.bt_pnl)}>{fmtMoney(s.bt_pnl)}</b> ·{" "}
+            {other || "app"}{s.hedge ? " (excl. hedges)" : ""} <b style={pnlStyle(s.app_pnl)}>{fmtMoney(s.app_pnl)}</b>
             {s.hedge && s.hedge_pnl ? <> · hedges <b style={pnlStyle(s.hedge_pnl)}>{fmtMoney(s.hedge_pnl)}</b></> : null} · replayed in {res.took_s}s
           </div>
           {res.notes?.length > 0 && (
@@ -214,7 +231,7 @@ export default function ParityPanel({ Card, btn, inputStyle, apiCall }) {
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
               <thead><tr style={{ color: colors.text.muted }}>
-                <th style={th}>Status</th><th style={th}>Leg</th><th style={th}>Backtest</th><th style={th}>App ({res.book.toLowerCase()})</th>
+                <th style={th}>Status</th><th style={th}>Leg</th><th style={th}>Backtest</th><th style={th}>{app} ({res.book.toLowerCase()})</th>
                 <th style={th}>Δ entry</th><th style={th}>Δ exit</th>
               </tr></thead>
               <tbody>
@@ -223,12 +240,12 @@ export default function ParityPanel({ Card, btn, inputStyle, apiCall }) {
                   const x = r.bt || r.app;
                   return (
                     <tr key={i} style={{ borderTop: `1px solid ${colors.border.light}` }}>
-                      <td style={{ ...td, color: st.c, fontWeight: 700, whiteSpace: "nowrap" }}>{st.t}{r.open ? <div style={{ fontWeight: 500, color: colors.text.muted }}>open · entry only</div> : null}{r.near ? <NearNote r={{ ...r, was: st.was }} /> : null}{/* ── PICK_RECORD_20261218 ── */ r.cap_tie && r.cap_tie.text ? <div style={{ fontWeight: 500, color: colors.text.muted, whiteSpace: "normal", maxWidth: 240, marginTop: 2 }}>{r.cap_tie.text}</div> : null}{/* ── PARITY_STOP_NEAR_20261221 ── */ (r.stop_near || r.stop_follow) && (r.stop_near || r.stop_follow).text ? <div style={{ fontWeight: 500, color: colors.text.muted, whiteSpace: "normal", maxWidth: 240, marginTop: 2 }}>{(r.stop_near || r.stop_follow).text}</div> : null}{r.carried_in ? <div style={{ fontWeight: 500, color: colors.text.muted }}>carried in · entered {(r.app || r.bt || {}).entry_day || "earlier"}</div> : null}</td>
+                      <td style={{ ...td, color: st.c, fontWeight: 700, whiteSpace: "nowrap" }}>{/* ── VPS_PARITY_20261229 ── */ other ? st.t.replace(/\bapp\b/, other) : st.t}{r.open ? <div style={{ fontWeight: 500, color: colors.text.muted }}>open · entry only</div> : null}{r.near ? <NearNote r={{ ...r, was: st.was }} /> : null}{/* ── PICK_RECORD_20261218 ── */ r.cap_tie && r.cap_tie.text ? <div style={{ fontWeight: 500, color: colors.text.muted, whiteSpace: "normal", maxWidth: 240, marginTop: 2 }}>{r.cap_tie.text}</div> : null}{/* ── PARITY_STOP_NEAR_20261221 ── */ (r.stop_near || r.stop_follow) && (r.stop_near || r.stop_follow).text ? <div style={{ fontWeight: 500, color: colors.text.muted, whiteSpace: "normal", maxWidth: 240, marginTop: 2 }}>{(r.stop_near || r.stop_follow).text}</div> : null}{r.carried_in ? <div style={{ fontWeight: 500, color: colors.text.muted }}>carried in · entered {(r.app || r.bt || {}).entry_day || "earlier"}</div> : null}</td>
                       <td style={{ ...td, whiteSpace: "nowrap" }}>{x.side} {x.type}</td>
                       <td style={td}><Leg l={r.bt} pnl={r.bt_pnl} day={res.day} scaled={r.bt_pnl_at_app_qty} /></td>
                       <td style={td}><Leg l={r.app} pnl={r.app_pnl} day={res.day} /></td>
                       <td style={{ ...td, whiteSpace: "nowrap" }}>{r.entry_delta_min != null ? <>{signed(r.entry_delta_min)} min<br />{signedRs(r.entry_px_diff)}</> : "—"}<TimingNote r={r} which="entry" /></td>
-                      <td style={{ ...td, whiteSpace: "nowrap" }}>{r.exit_delta_min != null ? <>{signed(r.exit_delta_min)} min<br />{signedRs(r.exit_px_diff)}</> : "—"}<TimingNote r={r} which="exit" />{r.open_side ? <div style={{ color: colors.text.muted }}>{r.open_side === "bt" ? "backtest still open" : "app still open"}</div>
+                      <td style={{ ...td, whiteSpace: "nowrap" }}>{r.exit_delta_min != null ? <>{signed(r.exit_delta_min)} min<br />{signedRs(r.exit_px_diff)}</> : "—"}<TimingNote r={r} which="exit" />{r.open_side ? <div style={{ color: colors.text.muted }}>{r.open_side === "bt" ? "backtest still open" : `${other || "app"} still open`}</div>
                         : r.same_reason === false ? <div style={{ color: colors.warning }}>other reason</div> : null}</td>
                     </tr>
                   );
