@@ -71,12 +71,20 @@ async function api(path, options = {}) {
   return json;
 }
 
+// ── ANGEL_SLOW_20261229 ── (TD-412, DEF-397) a read that is asked again every few seconds is given up after GIVE_UP_MS: a window
+// has six connections to the app, and reads that hang took all six, so the Dashboard stayed on "loading".
+export const GIVE_UP_MS = 8000;
+export const poll = async (path) => {
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), GIVE_UP_MS);
+  try { return await api(path, { signal: stop.signal }); } finally { clearTimeout(t); }
+};
+
 // =====================================================
 // SYSTEM STATUS
 // =====================================================
 
 export const getStatus = async () => {
-  const s = await api("/status");
+  const s = await poll("/status");   // ── ANGEL_SLOW_20261229 ──
   return {
     backend: s.backend,
     engine:  s.engine,
@@ -93,7 +101,7 @@ export const getStatus = async () => {
 
 // 🔒 Authoritative backend status
 export const getZerodhaStatus = () =>
-  api("/zerodha/status");
+  poll("/zerodha/status");   // ── ANGEL_SLOW_20261229 ──
 
 // 🔐 Login URL
 export const getZerodhaLoginUrl = () =>
@@ -116,7 +124,7 @@ export const disableZerodhaTrading = () =>
 // 💰 Account balance (Zerodha funds). Degrades gracefully if no session.
 export const getAccountBalance = async () => {
   try {
-    return await api("/zerodha/funds");
+    return await poll("/zerodha/funds");   // ── ANGEL_SLOW_20261229 ──
   } catch {
     return { net: null, connected: false };
   }
@@ -264,7 +272,7 @@ export const getTodayTrades = () =>
   api("/trades/today");
 
 export const getTodayPositions = () =>
-  api("/positions/today");
+  poll("/positions/today");   // ── ANGEL_SLOW_20261229 ──
 
 export const getLastSignals = () =>
   api("/signals/last");
@@ -451,7 +459,7 @@ export const killStrategy = (strategyId) =>
 // ── ACCOUNT_GUARD_20261224 ── (TD-338, TD-339) the Dashboard's Stop button and the account loss limit
 // (backend app/api/account_guard_routes.py). A refused call throws; guardError() is its plain sentence.
 const guardPost = (path, body = {}) => api(`/api/guard/${path}`, { method: "POST", body: JSON.stringify(body) });
-export const getGuardStatus = () => api("/api/guard/status");
+export const getGuardStatus = () => poll("/api/guard/status");   // ── ANGEL_SLOW_20261229 ──
 export const getGuardOpen = () => api("/api/guard/open");
 export const stopNewTrades = () => guardPost("stop");
 export const allowNewTrades = () => guardPost("allow");

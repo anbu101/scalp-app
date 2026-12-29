@@ -711,10 +711,21 @@ class AngelOneExecutor(BaseOrderExecutor):
         data = body.get("data")
         return data if isinstance(data, list) else []   # OBSERVED: null when flat
 
+    # ── ANGEL_SLOW_20261229 ── for pages: a refusal ({"status": false, "data": null}) is not "no positions" and not ₹0
+    def _get_ok(self, url: str, op: str) -> dict:
+        body = self._get(url, op)
+        if body.get("status") is not True:
+            raise RuntimeError(f"[{op}] Angel One said no: {body.get('errorcode') or body.get('errorCode') or ''} {body.get('message') or ''}".strip())
+        return body
+
+    def positions_for_page(self) -> List[Dict]:
+        data = self._get_ok(EP_POSITION, "POSITIONS").get("data")
+        return data if isinstance(data, list) else []
+
     def get_funds(self) -> Optional[Dict]:
         """For the D9 balance pill. OBSERVED: string decimals + nulls."""
         try:
-            body = self._get(EP_RMS, "RMS")
+            body = self._get_ok(EP_RMS, "RMS")
             d = body.get("data") or {}
             return {
                 "net": self._f(d.get("net")),

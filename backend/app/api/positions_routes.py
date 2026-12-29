@@ -1,9 +1,11 @@
 from fastapi import APIRouter
+from app.brokers.page_read import PageRead   # ── ANGEL_SLOW_20261229 ──
 from app.brokers.zerodha_auth import get_kite
 from app.trading.trade_state_manager import TradeStateManager
 from app.event_bus.audit_logger import write_audit_log
 
 router = APIRouter(tags=["positions"])
+_ANGEL_READ = PageRead("angel-positions")   # ── ANGEL_SLOW_20261229 ── Angel One may be slow; this page is not
 
 
 @router.get("/positions/today")
@@ -258,12 +260,16 @@ def _merge_angel_positions(open_pos: list, closed_pos: list) -> bool:
         return False
     try:
         from app.config.angel_credentials_store import load_credentials
-        if load_credentials() is None:
+        creds = load_credentials()
+        if creds is None:
             return False
         from app.execution.executor_factory import _get_angel_executor
-        rows = _get_angel_executor().get_open_positions()
+        # ── ANGEL_SLOW_20261229 ── (DEF-397) at most 2.5 seconds; a missed answer: the last one, up to a minute old
+        rows, why = _ANGEL_READ.get(lambda: _get_angel_executor().positions_for_page(), who=creds.get("client_code"))
     except Exception as e:
-        write_audit_log(f"[POSITIONS][ACC2][WARN] Angel read failed ERR={e}")
+        rows, why = None, e
+    if why is not None:
+        write_audit_log(f"[POSITIONS][ACC2][WARN] Angel read failed ERR={why}")
         return True  # configured + supported + unreadable -> partial
 
     def _f(v):
@@ -352,8 +358,9 @@ def _acc2_account_status() -> dict:
         from app.config.angel_credentials_store import load_credentials
         angel["configured"] = load_credentials() is not None
         if angel["configured"]:
-            from app.execution.executor_factory import get_angel_manager
-            angel["connected"] = get_angel_manager().is_trade_ready()
+            from app.execution.executor_factory import angel_manager_if_up   # ── ANGEL_SLOW_20261229 ── the first login may hang; the read above has started it
+            mgr = angel_manager_if_up()
+            angel["connected"] = mgr is not None and mgr.is_trade_ready()
     except Exception:
         pass
     return {"zerodha": {"ok": zerodha_ok}, "angelone": angel}

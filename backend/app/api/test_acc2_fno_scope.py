@@ -41,6 +41,7 @@ ANGEL = []
 
 class _AE:
     def get_open_positions(self): return list(ANGEL)
+    positions_for_page = get_open_positions               # ── ANGEL_SLOW_20261229 ──
 
 
 class _AM:
@@ -48,13 +49,19 @@ class _AM:
 
 
 _mk("app.execution.executor_factory", _get_angel_executor=lambda: _AE(),
-    get_angel_manager=lambda: _AM())
+    get_angel_manager=lambda: _AM(), angel_manager_if_up=lambda: _AM())   # ── ANGEL_SLOW_20261229 ── angel_manager_if_up
 
 # ── SNX_V1_20261228 ── the route asks this one which exchange an option is on: the real file, it imports nothing
 _mk("app.utils")
 _fx = importlib.util.spec_from_file_location("app.utils.fo_exchange", HERE.parent / "utils" / "fo_exchange.py")
 sys.modules["app.utils.fo_exchange"] = importlib.util.module_from_spec(_fx)
 _fx.loader.exec_module(sys.modules["app.utils.fo_exchange"])
+
+# ── ANGEL_SLOW_20261229 ── how the route waits for Angel One: the real file, it imports nothing of the app
+for _n, _f in (("app.brokers.page_read", "brokers/page_read.py"),):
+    _sp = importlib.util.spec_from_file_location(_n, HERE.parent / _f)
+    sys.modules[_n] = importlib.util.module_from_spec(_sp)
+    _sp.loader.exec_module(sys.modules[_n])
 
 spec = importlib.util.spec_from_file_location("positions_routes",
                                               HERE / "positions_routes.py")

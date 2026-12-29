@@ -18,6 +18,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 from typing import Dict, Optional
 
+from app.brokers.page_read import PageRead   # ── ANGEL_SLOW_20261229 ──
 from app.config.account_bindings import (
     BINDABLE_STRATEGIES,
     STRATEGY_SIDE,
@@ -36,6 +37,15 @@ from app.event_bus.audit_logger import write_audit_log
 from app.execution.executor_factory import get_angel_manager
 
 router = APIRouter(prefix="/api/acc2", tags=["acc2"])
+_FUNDS_READ, _STATUS_READ = PageRead("angel-funds"), PageRead("angel-status")   # ── ANGEL_SLOW_20261229 ──
+
+
+def _read_funds() -> dict:
+    from app.execution.executor_factory import _get_angel_executor
+    f = _get_angel_executor().get_funds()
+    if f is None:                                          # get_funds has written why
+        raise RuntimeError("no balance")
+    return f
 
 
 # --------------------------------------------------
@@ -70,10 +80,12 @@ def delete_credentials():
 
 @router.get("/status")
 def get_status():
-    mgr = get_angel_manager()
+    # ── ANGEL_SLOW_20261229 ── after a start the first question logs in, and a login may hang: at most 2.5 seconds, then "not connected" with the reason
+    st, why = _STATUS_READ.get(lambda: get_angel_manager().status())
     creds = load_credentials()
     return {
-        **mgr.status(),
+        **(st or {"broker": "ANGELONE", "connected": False, "last_login": None, "last_error": why}),
+        "waiting": st is None,                      # the login is still going on: ask again
         "configured": creds is not None,
         "enabled": is_enabled(),
         "client_code": (creds or {}).get("client_code"),
@@ -85,10 +97,11 @@ def get_funds():
     """── ACC2_W3 ── Angel balance for the D9 header pill. Null-safe:
     {available: null} until the session is up (pill hides on null)."""
     try:
-        from app.execution.executor_factory import _get_angel_executor
-        if load_credentials() is None:
+        creds = load_credentials()
+        if creds is None:
             return {"available": None}
-        f = _get_angel_executor().get_funds()
+        # ── ANGEL_SLOW_20261229 ── (DEF-397) at most 2.5 seconds; a missed answer: the last one, up to a minute old
+        f, _why = _FUNDS_READ.get(_read_funds, who=creds.get("client_code"))
         return {"available": (f or {}).get("available_cash"),
                 "net": (f or {}).get("net")}
     except Exception:

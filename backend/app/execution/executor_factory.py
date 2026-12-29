@@ -35,19 +35,29 @@ _zerodha_executor = ZerodhaOrderExecutor(_zerodha_manager)
 # account must pay zero boot cost and see zero login attempts.
 _angel_manager = None
 _angel_executor = None
+_angel_lock = threading.RLock()    # ── ANGEL_SLOW_20261229 ── the first one asked for logs in; whoever asks meanwhile waits for that login, not for one of its own
 
 
 def get_angel_manager() -> AngelManager:
     global _angel_manager
     if _angel_manager is None:
-        _angel_manager = AngelManager()
+        with _angel_lock:
+            if _angel_manager is None:
+                _angel_manager = AngelManager()
+    return _angel_manager
+
+
+def angel_manager_if_up():
+    """── ANGEL_SLOW_20261229 ── For pages: the manager when its first login has ended, else None. Never logs in, never waits."""
     return _angel_manager
 
 
 def _get_angel_executor() -> AngelOneExecutor:
     global _angel_executor
     if _angel_executor is None:
-        _angel_executor = AngelOneExecutor(get_angel_manager())
+        with _angel_lock:
+            if _angel_executor is None:
+                _angel_executor = AngelOneExecutor(get_angel_manager())
     return _angel_executor
 # ACC2 END
 # ============================================================

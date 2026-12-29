@@ -35,6 +35,12 @@ export default function AngelAccountCard() {
   }
 
   useEffect(() => { refresh(); }, []);
+  // ── ANGEL_SLOW_20261229 ── the first login of the day is still going on: ask again until it has ended
+  useEffect(() => {
+    if (!status?.waiting) return undefined;
+    const t = setTimeout(refresh, 3000);
+    return () => clearTimeout(t);
+  }, [status]);
 
   async function saveCreds() {
     setBusy(true); setMsg(null);
@@ -75,13 +81,14 @@ export default function AngelAccountCard() {
 
   const connected = !!status?.connected;
   const configured = !!status?.configured;
+  const waiting = configured && !!status?.waiting;
 
   const form = editing;
   const set = (k) => (v) => setCreds({ ...creds, [k]: v });
   // ── UI_ONE_LOOK_20261225 ── (TD-360, finding 23) not used = grey, one button
   return (
     <ConnRow name="Angel One" what="A second account for live orders, if you want one."
-      tone={connected ? "on" : configured ? "you" : "off"} state={connected ? "Signed in" : configured ? "Signed out" : status ? "Not used" : "Not known yet"}
+      tone={connected ? "on" : waiting ? "off" : configured ? "you" : "off"} state={connected ? "Signed in" : waiting ? "Not known yet" : configured ? "Signed out" : status ? "Not used" : "Not known yet"}
       detail={!configured ? null : [status?.client_code ? `Client ${status.client_code}` : null, status?.last_login ? `last login ${fmtWhen(status.last_login)}` : null, !connected ? status?.last_error : null].filter(Boolean).join(" · ")}
       action={form ? null : !configured ? "Set up" : busy ? "Logging in…" : connected ? "Log in again" : "Log in"} kind={configured && !connected ? "primary" : "quiet"} busy={busy && !form}
       onAction={configured ? forceLogin : () => setEditing(true)} more={configured && !form ? "Change the keys" : null} onMore={() => setEditing(true)} open={form || !!msg}>

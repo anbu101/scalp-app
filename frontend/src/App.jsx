@@ -37,8 +37,7 @@ import { ModeTag } from "./components/kit/ui";   // ── UI_CHECK_20261228 ─
 import { atBroker, useComputer } from "./hooks/useComputer";   // ── UI_CHECK_20261228 ──
 import { headWord, nextHealth } from "./components/kit/appState";   // ── UI_SAY_IT_20261225 ──
 import { fmtMoney, fmtMoneyShort } from "./components/kit/format";  // ── UI_SAY_IT_20261225 ──
-import { getStatus, getZerodhaStatus, getAccountBalance, getGuardStatus } from "./api";   // ── UI_SAY_IT_20261225 ── getGuardStatus
-import { getApiBase } from "./api/base"; // ACC2_D9
+import { getStatus, getZerodhaStatus, getAccountBalance, getGuardStatus, poll } from "./api";   // ── ANGEL_SLOW_20261229 ── poll   // ── UI_SAY_IT_20261225 ── getGuardStatus
 import { colors, alpha, pnlColor } from "./tokens";   // ── THEME_PHASE2A_20260831 ── alpha()
 // ── CAS_2026 ── single source of truth for session boundaries
 import { getMarketProgress, isMarketOpen, setTradingDay } from "./marketSession";   // ── UI_SAY_IT_20261225 ──
@@ -532,21 +531,24 @@ export default function App() {
   const car = useCarScreen();   // ── CAR_SCREEN_20261223 ──
   useCarPage(car);
 
+  const asking = useRef(false);   // ── ANGEL_SLOW_20261229 ── one round at a time: a slow broker must not pile up reads
   const pollHealth = useCallback(async () => {
+      if (asking.current) return;
+      asking.current = true;
       try {
         const [s, z, b, a, af, g] = await Promise.allSettled([
           getStatus(),
           getZerodhaStatus(),
           getAccountBalance(),
-          fetch(`${getApiBase()}/api/acc2/status`).then((r) => (r.ok ? r.json() : null)), // ACC2_D9
-          fetch(`${getApiBase()}/api/acc2/funds`).then((r) => (r.ok ? r.json() : null)),  // ACC2_W3
+          poll("/api/acc2/status"),   // ACC2_D9
+          poll("/api/acc2/funds"),    // ACC2_W3
           getGuardStatus(),   // ── UI_SAY_IT_20261225 ── "No new trades today" (memory only in the backend)
         ]);
         const got = (r) => (r.status === "fulfilled" ? r.value : null);
         if (got(s)) setTradingDay(got(s).trading_day);
         // ── UI_SAY_IT_20261225 ── (TD-356) was: every read that failed once counted as "signed out"; now it keeps the last answer
         setHealth((prev) => nextHealth(prev, { status: got(s), zerodha: got(z), balance: got(b), angel: got(a), angelFunds: got(af), guard: got(g) }));
-      } catch {}
+      } catch {} finally { asking.current = false; }
     }, []);
 
   useEffect(() => { pollHealth(); const t = setInterval(pollHealth, 5000); return () => clearInterval(t); }, [pollHealth]);
