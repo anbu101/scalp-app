@@ -243,6 +243,31 @@ check("TC-DISK-0010", "the mutation run's temp leftovers are listed with their s
       and got["broker_truth/vet_mp_bt_x"] >= 5000 and got2 == ["broker_truth/GTT_KILL_y", "broker_truth/vet_mp_bt_x"]
       and dc.mutation_tmp(str(ROOT / "nope")) == [], (got, got2))
 
+# ── DISK_SHELLTMP_20261229 ── TC-DISK-0011
+print("TC-DISK-0011 — a shell mktemp folder (tmp.XXXX) holding only this project's leftovers is a leftover")
+tmp11 = ROOT / "tmp11"
+touch(tmp11 / "tmp.AaBbCcDd01" / "xpack_run1" / "bt.db", 30)                 # a killed run's folder
+touch(tmp11 / "tmp.AaBbCcDd02" / ".scalp-app" / "state" / "s.json", 30)      # a throw-away HOME
+touch(tmp11 / "tmp.AaBbCcDd03" / "xpack_run2" / "bt.db", 30)                 # ours and a stranger's file
+touch(tmp11 / "tmp.AaBbCcDd03" / "notes.txt", 30)
+touch(tmp11 / "tmp.AaBbCcDd04" / "bt.db", 30)                                # not ours: a bare file
+(tmp11 / "tmp.AaBbCcDd05").mkdir()                                           # empty
+os.utime(tmp11 / "tmp.AaBbCcDd05", (time.time() - 30 * 3600,) * 2)
+touch(tmp11 / "tmp.AaBbCcDd06" / "xpack_run3" / "bt.db", 1)                  # fresh: a run in progress
+touch(tmp11 / "tmp.toolongname0123456" / "xpack_run4" / "bt.db", 30)         # not a mktemp name
+for _d, _ds, _fs in os.walk(tmp11):                                          # age the folders too, the fresh one apart
+    for _n in _ds:
+        if "AaBbCcDd06" not in os.path.join(_d, _n):
+            os.utime(os.path.join(_d, _n), (time.time() - 30 * 3600,) * 2)
+got11 = {os.path.basename(p) for p, _ in dc.temp_leftovers(str(tmp11), pf, age_hours=24)}
+check("TC-DISK-0011", "stale tmp.XXXX folders holding only a known-prefix folder or .scalp-app are listed; one with "
+      "a stranger's file, one with a bare file, an empty one, a fresh one and a longer name are kept",
+      got11 == {"tmp.AaBbCcDd01", "tmp.AaBbCcDd02"}, got11)
+n11, _mb11 = dc.sweep_temp(str(repo), str(tmp11), 24, dry_run=False)
+check("TC-DISK-0011", "the sweep removes exactly those two",
+      n11 == 2 and sorted(os.listdir(tmp11)) == ["tmp.AaBbCcDd03", "tmp.AaBbCcDd04", "tmp.AaBbCcDd05",
+                                                  "tmp.AaBbCcDd06", "tmp.toolongname0123456"], (n11, os.listdir(tmp11)))
+
 shutil.rmtree(ROOT, ignore_errors=True)
 print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")
 if FAILS:

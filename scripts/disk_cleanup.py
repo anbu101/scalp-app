@@ -89,6 +89,21 @@ def _tree(path):
 
 ANON_RE = re.compile(r"tmp[a-z0-9_]{8}")        # Python's own mkdtemp() name, never a shell mktemp's (tmp.XXXX)
 DB_SUFFIXES = (".db", ".db-journal", ".db-wal", ".db-shm", ".sqlite")
+# ── DISK_SHELLTMP_20261229 ── a shell `mktemp -d` folder (tmp.XXXXXXXXXX): the throw-away HOME / TMPDIR a test run
+# started from a shell is given. It is ours only when what lies directly inside is ours.
+SHELL_RE = re.compile(r"tmp\.[A-Za-z0-9]{6,12}")
+OURS_IN_SHELL = (".scalp-app",)
+
+
+def _ours_shell_dir(path, prefixes):
+    """A shell mktemp folder that is not empty and holds, at its top, only this project's own leftovers (names
+    with a prefix the repo's code uses, or .scalp-app). An empty one, or one with anything else in it, may be
+    another program's and is left alone."""
+    try:
+        names = os.listdir(path)
+    except OSError:
+        return False
+    return bool(names) and all(n.startswith(tuple(prefixes)) or n in OURS_IN_SHELL for n in names)
 
 
 def _data_only_dir(path):
@@ -115,12 +130,14 @@ def temp_leftovers(tmp_dir=None, prefixes=None, age_hours=24, now=None):
     for name in names:
         p = os.path.join(tmp_dir, name)
         known = name.startswith(prefixes)
-        if not known and not (ANON_RE.fullmatch(name) and os.path.isdir(p) and not os.path.islink(p)):
+        isdir = os.path.isdir(p) and not os.path.islink(p)
+        shell = not known and isdir and SHELL_RE.fullmatch(name) is not None and _ours_shell_dir(p, prefixes)
+        if not known and not shell and not (ANON_RE.fullmatch(name) and isdir):
             continue
         size, newest = _tree(p)
         if newest > cutoff:
             continue
-        if not known and not _data_only_dir(p):
+        if not known and not shell and not _data_only_dir(p):
             continue
         out.append((p, size))
     return out
