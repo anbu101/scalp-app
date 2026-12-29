@@ -1057,14 +1057,26 @@ def meter_for(w: dict, spot: Optional[float]) -> dict:
 _explain_plain, _explain_hold_plain = explain, explain_hold
 
 
+# ── READINESS_BB3_SNX_20261229 ── (TD-417, DEF-403) Beacon and Sphinx: read from their running engine; they bring their own meter
+def _from_engine(kind: str, sid: str):
+    def fn(*a):
+        from app.backtest.replay import engine_readings as ER   # (it uses the helpers above: loaded when first asked)
+        return getattr(ER, kind)(sid)(*a)
+    return fn
+
+
+for _sid in ("BB_V3", "SNX_V1"):
+    EXPLAINERS[_sid], HOLD_EXPLAINERS[_sid] = _from_engine("explain_wait", _sid), _from_engine("explain_open", _sid)
+
+
 def explain(sid: str, ctx, now: int, forming_ts: Optional[int], config_brief: str = "") -> dict:   # noqa: F811
     out = _explain_plain(sid, ctx, now, forming_ts, config_brief)
-    out["meter"] = meter_for(out, _spot_now(ctx, now))
+    out["meter"] = out.get("meter") or meter_for(out, _spot_now(ctx, now))
     return out
 
 
 def explain_hold(sid: str, ctx, legs: List[dict], now: int, forming_ts: Optional[int],   # noqa: F811
                  ltp: Optional[Dict[str, float]] = None) -> dict:
     out = _explain_hold_plain(sid, ctx, legs, now, forming_ts, ltp)
-    out["meter"] = meter_for(out, _spot_now(ctx, now))
+    out["meter"] = out.get("meter") or meter_for(out, _spot_now(ctx, now))
     return out

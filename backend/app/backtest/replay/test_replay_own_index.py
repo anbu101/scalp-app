@@ -34,6 +34,9 @@ import app.backtest.backfill.kite_backfill as KB           # noqa: E402
 from app.backtest.replay import live_replay as LR          # noqa: E402
 from app.backtest.replay import replay_core as RC          # noqa: E402
 from app.recorder import rec_db as RD                      # noqa: E402
+from app.api import live_replay_routes as RT                # noqa: E402  ── READINESS_BB3_SNX_20261229 ──
+from app.backtest.replay import engine_readings as ER       # noqa: E402
+from types import SimpleNamespace as NS                     # noqa: E402
 
 KB.THROTTLE_S = 0.0
 HOMEDIR = TMP / "bt"
@@ -171,6 +174,21 @@ for sid, sym, px, opx in (("BB_V3", BN, 63011.0, 501.0), ("SNX_V1", SX, 82222.0,
           and o["legs_bars"][sym][-1][4] == opx and len(o["spot"]["bars"]) == 106, (o.get("error"), o.get("live"), o.get("notes")))
     left = sqlite3.connect(f"file:{LR.own_file(o['underlying'])}?mode=ro", uri=True).execute("SELECT MAX(ts) FROM backtest_candles_1m").fetchone()[0]
     check("TC-RPLV-0008", "… and the running minute is never stored", left < at(29, 11, 0), left)
+    # ── READINESS_BB3_SNX_20261229 ── (TD-417, DEF-403) the bars of the cards, by the page's own route and the row of the trade table
+    ind = {k: [v] for k, v in {"c": 63011.0, "st": 63400.0, "ub": 1.0, "lb": 1.0, "rsi": 1.0}.items()}
+    lane = {"n": 5, "today": NS(ind=ind), "slow": None}
+    pos = NS(symbol=sym, side=sym[-2:], leg="put" if sid == "BB_V3" else "morning", sl=340.0, tp=0.0, entry_px=400.0, entry_ts=at(29, 9, 40), leaving=None, carried=False)
+    mgr = NS(pos=pos, LEG_WORDS={}, EXIT_WORDS={})
+    eng = NS(day=date(2026, 12, 29), ds=RC.day_start(date(2026, 12, 29)), next_m=105, rules={"morning": {"out": 346}},
+             live=NS(eod=365, hold={"armed": False, "arm": None}, lane_of=lambda leg: lane))
+    ER._engine, ER._price = (lambda i: (eng, mgr)), (lambda s_, now: 370.0)
+    m = RT._meter_slim(sid, False)["waiting"]
+    check("TC-RDNS-0090", f"{sid} with an open trade: the route gives exit pressure, half way to the stop", m["meter"]["side"] in ("hold", "exit") and m["meter"]["score"] == 50
+          and "50% of the way to the stop" in m["meter"]["reason"], m)
+    ER._engine = lambda i: (None, None)
+    ROWS[:] = []
+    m = RT._meter_slim(sid, False)["waiting"]
+    check("TC-RDNS-0091", f"{sid} without a trade: no more \"not wired\", but the reason why it is not known", m["meter"].get("unknown") and "not running in this app" in m["headline"] and "wired" not in m["headline"], m)
 LR.live_session = lambda now=None: False
 NOW[0] = at(30, 18, 0)
 

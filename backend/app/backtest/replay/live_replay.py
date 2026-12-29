@@ -1214,7 +1214,7 @@ def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict
         par["detail"] = (f"{par.get('detail') or ''} · drawn on today's Settings config").strip(" ·")
     out["parity"] = par
     wt = out.get("waiting")
-    if isinstance(wt, dict) and wt.get("status") == "unknown" and out.get("config_brief"):
+    if isinstance(wt, dict) and wt.get("status") == "unknown" and sid not in WT.EXPLAINERS and out.get("config_brief"):   # ── READINESS_BB3_SNX_20261229 ──
         wt["headline"] = f"Condition tracking is not wired for {sid} yet — entry rule: {out['config_brief']}"
     if not out["spot"]["overlays"] and not out.get("osc"):
         out["notes"].insert(1, f"the chart shows {underlying} only; {sid}'s own lines are not drawn on it" if _own_index(sid) else   # ── REPLAY_OWN_INDEX_20261228 ──

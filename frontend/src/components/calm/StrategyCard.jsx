@@ -102,6 +102,7 @@ export function StrategyCard({ id, name, accent, row, twin, books, meter, expand
   const after = row.state !== "OPEN" && wm && (wm.side === "entry" || wm.side === "timed") ? wm : null;
   const mv = row.state === "OPEN" ? meterView(wm) : (after && after.side === "entry" ? meterView(after) : null);
   const nextEntry = after && after.side === "timed" && after.reason ? after.reason : null;
+  const dark = wm?.unknown && wm.reason ? wm.reason : null;   // ── READINESS_BB3_SNX_20261229 ── the reading is not known: say why, never an empty place or 0 %
   const ev = row.last_event || {};
   const evText = [ev.ts ? clock(ev.ts) : null, ev.text].filter(Boolean).join(" · ");
   const wide = expanded && !compact;
@@ -132,6 +133,7 @@ export function StrategyCard({ id, name, accent, row, twin, books, meter, expand
       </button>
       <MeterBar v={mv} expanded={expanded} onToggle={onToggle} id={id} />
       {nextEntry && <div data-testid="calm-next-entry" style={{ ...T.meta, color: C.muted }}>{nextEntry.charAt(0).toUpperCase() + nextEntry.slice(1)}</div>}   {/* ── CLOSED_METER_20261120 ── */}
+      {dark && <div data-testid="calm-dark" style={{ ...T.meta, color: C.muted }}>{dark}</div>}
       {expanded && mv && meter?.waiting && (
         <div id={`why-${id}`} data-testid="calm-why" style={{ background: C.inset, borderRadius: RADIUS.inner, padding: compact ? SP.md : SP.sm, overflow: "hidden" }}>
           <WaitingPanel w={meter.waiting} compact={compact} />

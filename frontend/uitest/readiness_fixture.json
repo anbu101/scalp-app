@@ -1,0 +1,398 @@
+{
+ "_about": "Readings of the real Beacon and Sphinx engines on the made-up markets of their test suites (engine_readings.py, READINESS_BB3_SNX_20261229): waiting, blocked, open = in a trade, dark = not known.",
+ "BB_V3": {
+  "waiting": {
+   "strategy_id": "BB_V3",
+   "status": "waiting",
+   "headline": "Nearest to a buy: call, 2 of 3 conditions in place",
+   "items": [
+    {
+     "text": "Call · 2-minute close over the upper band 44,787",
+     "ok": true,
+     "value": "+23.7 pts"
+    },
+    {
+     "text": "Call · over R1 44,910",
+     "ok": false,
+     "value": "-99.1 pts"
+    },
+    {
+     "text": "Call · RSI over 70 on calls",
+     "ok": true,
+     "value": "72.5"
+    },
+    {
+     "text": "Put",
+     "ok": null,
+     "value": "0/3 in place"
+    }
+   ],
+   "events": [],
+   "provisional": null,
+   "action": "buys one option at a time",
+   "as_of_ts": 1710309720,
+   "meter": {
+    "side": "entry",
+    "score": 62,
+    "level": 2,
+    "word": "close",
+    "reason": "Call: 2/3 in place, missing: over R1 44,910 (-99.1 pts)",
+    "in_place": 2,
+    "of": 3
+   },
+   "fence": "TRADE_REPLAY_WAIT_20261029"
+  },
+  "blocked": {
+   "strategy_id": "BB_V3",
+   "status": "blocked",
+   "headline": "Calls and puts: signals from 10:00 to 11:15 are watched, not traded",
+   "items": [
+    {
+     "text": "Calls: signals from 10:00 to 11:15 are watched, not traded",
+     "ok": false,
+     "value": null
+    },
+    {
+     "text": "Puts: signals from 10:00 to 11:15 are watched, not traded",
+     "ok": false,
+     "value": null
+    }
+   ],
+   "events": [],
+   "provisional": null,
+   "action": "buys one option at a time",
+   "as_of_ts": 1710306060,
+   "meter": {
+    "side": "entry",
+    "score": 0,
+    "level": 0,
+    "word": "blocked",
+    "reason": "Calls and puts: signals from 10:00 to 11:15 are watched, not traded",
+    "in_place": 0,
+    "of": 0
+   },
+   "fence": "TRADE_REPLAY_WAIT_20261029"
+  },
+  "open": {
+   "strategy_id": "BB_V3",
+   "status": "holding",
+   "headline": "Call since 11:45, sold at 15:21 at the latest",
+   "items": [
+    {
+     "text": "BankNifty must stay above its 2-minute SuperTrend 44,893",
+     "ok": true,
+     "value": "+28.1",
+     "role": "cond"
+    },
+    {
+     "text": "SL 634.72 · BANKNIFTY24MAR44300CE (LTP 757.79)",
+     "ok": true,
+     "value": "123.07 away · 0% of the way",
+     "bar": {
+      "leg": "BANKNIFTY24MAR44300CE",
+      "name": "BANKNIFTY24MAR44300CE",
+      "sl": 634.72,
+      "tp": 858.74,
+      "tp_label": "+1R",
+      "entry": 746.73,
+      "ltp": 757.79
+     },
+     "role": "level"
+    },
+    {
+     "text": "sold at 15:21",
+     "ok": null,
+     "value": null,
+     "role": "info"
+    }
+   ],
+   "events": [],
+   "provisional": null,
+   "action": "BANKNIFTY24MAR44300CE",
+   "as_of_ts": 1710311940,
+   "mode": "hold",
+   "meter": {
+    "side": "hold",
+    "score": 37,
+    "level": 1,
+    "word": "watch",
+    "reason": "SuperTrend 28.1 pts away · 0% of the way to the stop · sold at 15:21",
+    "flipped": 0,
+    "of": 1,
+    "tp_pct": null,
+    "sl_pct": null
+   },
+   "fence": "TRADE_REPLAY_HOLD_20261030"
+  },
+  "dark_open": {
+   "strategy_id": "BB_V3",
+   "status": "unknown",
+   "headline": "Exit pressure not known: the option's price is missing or old",
+   "items": [
+    {
+     "text": "BankNifty must stay above its 2-minute SuperTrend 44,893",
+     "ok": true,
+     "value": "+28.1"
+    },
+    {
+     "text": "SL 634.72",
+     "ok": null,
+     "value": "price not known"
+    },
+    {
+     "text": "sold at 15:21",
+     "ok": null,
+     "value": null
+    }
+   ],
+   "events": [],
+   "provisional": null,
+   "action": null,
+   "as_of_ts": null,
+   "meter": {
+    "side": "none",
+    "score": null,
+    "level": null,
+    "word": "—",
+    "reason": "Exit pressure not known: the option's price is missing or old",
+    "unknown": true
+   },
+   "mode": "hold",
+   "fence": "TRADE_REPLAY_HOLD_20261030"
+  },
+  "dark": {
+   "strategy_id": "BB_V3",
+   "status": "unknown",
+   "headline": "Entry readiness not known: the strategy is not running in this app",
+   "items": [],
+   "events": [],
+   "provisional": null,
+   "action": null,
+   "as_of_ts": null,
+   "meter": {
+    "side": "none",
+    "score": null,
+    "level": null,
+    "word": "—",
+    "reason": "Entry readiness not known: the strategy is not running in this app",
+    "unknown": true
+   },
+   "fence": "TRADE_REPLAY_WAIT_20261029"
+  }
+ },
+ "SNX_V1": {
+  "waiting": {
+   "strategy_id": "SNX_V1",
+   "status": "waiting",
+   "headline": "Nearest to a buy: range break up, 1 of 2 conditions in place",
+   "items": [
+    {
+     "text": "Range break up · Sensex closes above its range",
+     "ok": false,
+     "value": "84.1 pts to go"
+    },
+    {
+     "text": "Range break up · gauge at +1.25 or more",
+     "ok": true,
+     "value": "+1.66"
+    },
+    {
+     "text": "Morning call: none today, R1 is too far from yesterday's close",
+     "ok": false,
+     "value": null
+    },
+    {
+     "text": "Morning put: none today, Sensex closed 1.6 usual day ranges up yesterday",
+     "ok": false,
+     "value": null
+    },
+    {
+     "text": "Range break down: none today, Sensex closed 1.6 usual day ranges up yesterday",
+     "ok": false,
+     "value": null
+    },
+    {
+     "text": "Evening trade: the option prices are compared with their usual level at 15:14",
+     "ok": null,
+     "value": null
+    }
+   ],
+   "events": [
+    "09:37 Range break, call: signal",
+    "09:54 Range break down: the gauge is at +2.09, the options do not agree"
+   ],
+   "provisional": null,
+   "action": "buys one option at a time",
+   "as_of_ts": 1798519800,
+   "meter": {
+    "side": "entry",
+    "score": 62,
+    "level": 2,
+    "word": "close",
+    "reason": "Range break up: 1/2 in place, missing: Sensex closes above its range (84.1 pts to go)",
+    "in_place": 1,
+    "of": 2
+   },
+   "fence": "TRADE_REPLAY_WAIT_20261029"
+  },
+  "blocked": {
+   "strategy_id": "SNX_V1",
+   "status": "blocked",
+   "headline": "No kind of trade is possible now, for these reasons",
+   "items": [
+    {
+     "text": "Morning call: no more morning trades today, 2 lost already",
+     "ok": false,
+     "value": null
+    },
+    {
+     "text": "Morning put: none today, Sensex closed 1.6 usual day ranges up yesterday",
+     "ok": false,
+     "value": null
+    },
+    {
+     "text": "Range break up: no more break trades today, 2 lost already",
+     "ok": false,
+     "value": null
+    },
+    {
+     "text": "Range break down: none today, Sensex closed 1.6 usual day ranges up yesterday",
+     "ok": false,
+     "value": null
+    },
+    {
+     "text": "Evening trade: none today, the option would expire before the next session",
+     "ok": false,
+     "value": null
+    }
+   ],
+   "events": [
+    "09:37 Range break, call: signal",
+    "09:54 Range break down: the gauge is at +2.09, the options do not agree"
+   ],
+   "provisional": null,
+   "action": "buys one option at a time",
+   "as_of_ts": 1798519800,
+   "meter": {
+    "side": "entry",
+    "score": 0,
+    "level": 0,
+    "word": "blocked",
+    "reason": "no kind of trade is possible now, open the bar for the 4 reasons",
+    "in_place": 0,
+    "of": 0
+   },
+   "fence": "TRADE_REPLAY_WAIT_20261029"
+  },
+  "open": {
+   "strategy_id": "SNX_V1",
+   "status": "holding",
+   "headline": "Morning breakout since 09:18, sold at 15:01 at the latest",
+   "items": [
+    {
+     "text": "SL 605.92 · SENSEX26DEC3185600CE (LTP 677.65)",
+     "ok": true,
+     "value": "71.73 away · 13% of the way",
+     "bar": {
+      "leg": "SENSEX26DEC3185600CE",
+      "name": "SENSEX26DEC3185600CE",
+      "sl": 605.92,
+      "tp": 1377.1,
+      "tp_label": "TP",
+      "entry": 688.55,
+      "ltp": 677.65
+     },
+     "role": "level"
+    },
+    {
+     "text": "TP 1,377.10 · SENSEX26DEC3185600CE (LTP 677.65)",
+     "ok": null,
+     "value": "699.45 away · 0% of the way",
+     "bar": {
+      "leg": "SENSEX26DEC3185600CE",
+      "name": "SENSEX26DEC3185600CE",
+      "sl": 605.92,
+      "tp": 1377.1,
+      "tp_label": "TP",
+      "entry": 688.55,
+      "ltp": 677.65
+     },
+     "role": "level"
+    },
+    {
+     "text": "sold at 15:01",
+     "ok": null,
+     "value": null,
+     "role": "info"
+    }
+   ],
+   "events": [],
+   "provisional": null,
+   "action": "SENSEX26DEC3185600CE",
+   "as_of_ts": 1798429740,
+   "mode": "hold",
+   "meter": {
+    "side": "hold",
+    "score": 13,
+    "level": 0,
+    "word": "calm",
+    "reason": "13% of the way to the stop · sold at 15:01",
+    "flipped": 0,
+    "of": 0,
+    "tp_pct": null,
+    "sl_pct": 13
+   },
+   "fence": "TRADE_REPLAY_HOLD_20261030"
+  },
+  "dark_open": {
+   "strategy_id": "SNX_V1",
+   "status": "unknown",
+   "headline": "Exit pressure not known: the option's price is missing or old",
+   "items": [
+    {
+     "text": "SL 605.92",
+     "ok": null,
+     "value": "price not known"
+    },
+    {
+     "text": "sold at 15:01",
+     "ok": null,
+     "value": null
+    }
+   ],
+   "events": [],
+   "provisional": null,
+   "action": null,
+   "as_of_ts": null,
+   "meter": {
+    "side": "none",
+    "score": null,
+    "level": null,
+    "word": "—",
+    "reason": "Exit pressure not known: the option's price is missing or old",
+    "unknown": true
+   },
+   "mode": "hold",
+   "fence": "TRADE_REPLAY_HOLD_20261030"
+  },
+  "dark": {
+   "strategy_id": "SNX_V1",
+   "status": "unknown",
+   "headline": "Entry readiness not known: the strategy is not running in this app",
+   "items": [],
+   "events": [],
+   "provisional": null,
+   "action": null,
+   "as_of_ts": null,
+   "meter": {
+    "side": "none",
+    "score": null,
+    "level": null,
+    "word": "—",
+    "reason": "Entry readiness not known: the strategy is not running in this app",
+    "unknown": true
+   },
+   "fence": "TRADE_REPLAY_WAIT_20261029"
+  }
+ }
+}
