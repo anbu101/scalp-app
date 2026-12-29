@@ -274,7 +274,8 @@ def _own_gtts(sid: str) -> list:
         return [(t.symbol, t.gtt_id) for s in states for t in (s.active_trade, s.active_trade_leg2) if t]
     if sid == "BRK_V1":
         from app.db.sqlite import get_conn      # this thread's one connection: the strategy closes its trade with it next, so it stays open
-        rows = get_conn().execute("SELECT symbol, trade_class FROM paper_trades WHERE strategy_name = ? AND state = 'OPEN' AND trade_mode = 'LIVE'", (sid,)).fetchall()
+        from app.db.live_rows import on_book    # ── LIVE_TRADES_TABLE_20261229 ──
+        rows = get_conn().execute(on_book(get_conn(), "SELECT symbol, trade_class FROM paper_trades WHERE strategy_name = ? AND state = 'OPEN' AND trade_mode = 'LIVE'"), (sid,)).fetchall()
         return [(r[0], r[1][4:]) for r in rows if str(r[1] or "").startswith("GTT:")]
     from app.db.trades_repo import get_open_trades_for_strategy
     return [(r.get("symbol"), r.get("sl_order_id")) for r in get_open_trades_for_strategy(sid)]

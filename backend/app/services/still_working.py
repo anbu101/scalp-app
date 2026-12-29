@@ -228,8 +228,9 @@ def _snx_night() -> bool:
     switches were turned off meanwhile."""
     try:
         from app.db.sqlite import get_conn
-        return get_conn().execute("SELECT 1 FROM paper_trades WHERE strategy_name='SNX_V1' AND exit_price IS NULL AND UPPER(trade_mode)='LIVE'"
-                                  " AND trade_class IN ('weekend','evening') LIMIT 1").fetchone() is not None
+        from app.db.live_rows import on_book   # ── LIVE_TRADES_TABLE_20261229 ──
+        return get_conn().execute(on_book(get_conn(), "SELECT 1 FROM paper_trades WHERE strategy_name='SNX_V1' AND exit_price IS NULL AND UPPER(trade_mode)='LIVE'"
+                                  " AND trade_class IN ('weekend','evening') LIMIT 1")).fetchone() is not None
     except Exception:
         return False
 

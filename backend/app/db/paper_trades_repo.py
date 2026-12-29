@@ -12,6 +12,7 @@ except Exception:                                          # harness
     _shadow = None
 from app.db.db_lock import DB_LOCK
 from app.trading.zerodha_charges_calc import calculate_option_charges
+from app.db import live_rows as _live   # ── LIVE_TRADES_TABLE_20261229 ── a LIVE trade is stored in `trades`; the functions below find it there by its id
 from app.utils.fo_exchange import charge_kw   # ── SNX_V1_20261228 ── a Sensex option pays BSE's transaction charge
 
 
@@ -157,58 +158,61 @@ def insert_paper_trade(
     trade_class: str = None,         # SCALP_V2 only — NULL for all other strategies
 ):
     conn = get_conn()
+    given = dict(locals())
     try:
-        conn.execute(
-            """
-            INSERT INTO paper_trades (
-                paper_trade_id,
-                strategy_name,
-                trade_mode,
-                symbol,
-                token,
-                side,
-                entry_time,
-                entry_price,
-                candle_ts,
-                sl_price,
-                tp_price,
-                rr,
-                lots,
-                lot_size,
-                qty,
-                trade_direction,
-                group_id,
-                trade_class,
-                state,
-                created_at
+        live = str(trade_mode).upper() == "LIVE" and _live.insert(conn, given)   # ── LIVE_TRADES_TABLE_20261229 ──
+        if not live:
+            conn.execute(
+                """
+                INSERT INTO paper_trades (
+                    paper_trade_id,
+                    strategy_name,
+                    trade_mode,
+                    symbol,
+                    token,
+                    side,
+                    entry_time,
+                    entry_price,
+                    candle_ts,
+                    sl_price,
+                    tp_price,
+                    rr,
+                    lots,
+                    lot_size,
+                    qty,
+                    trade_direction,
+                    group_id,
+                    trade_class,
+                    state,
+                    created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
+                """,
+                (
+                    paper_trade_id,
+                    strategy_name,
+                    trade_mode,
+                    symbol,
+                    token,
+                    side,
+                    int(time.time()),
+                    entry_price,
+                    candle_ts,
+                    sl_price,
+                    tp_price,
+                    rr,
+                    lots,
+                    lot_size,
+                    qty,
+                    trade_direction,
+                    group_id,
+                    trade_class,
+                    int(time.time()),
+                ),
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)
-            """,
-            (
-                paper_trade_id,
-                strategy_name,
-                trade_mode,
-                symbol,
-                token,
-                side,
-                int(time.time()),
-                entry_price,
-                candle_ts,
-                sl_price,
-                tp_price,
-                rr,
-                lots,
-                lot_size,
-                qty,
-                trade_direction,
-                group_id,
-                trade_class,
-                int(time.time()),
-            ),
-        )
         conn.commit()
         write_audit_log(
-            f"[DB][PAPER] OPEN trade_id={paper_trade_id} "
+            f"[DB][{'LIVE' if live else 'PAPER'}] OPEN trade_id={paper_trade_id} "
             f"symbol={symbol} dir={trade_direction}"
         )
         if _shadow is not None and str(trade_mode).upper() == "LIVE":   # ── FLEET_MODES_20260923 ──
@@ -250,7 +254,7 @@ def get_open_paper_trades_for_symbol(*, strategy_name: str, symbol: str):
 def get_paper_trade_by_id(paper_trade_id: str):
     conn = get_conn()
     cur  = conn.execute(
-        "SELECT * FROM paper_trades WHERE paper_trade_id = ?",
+        f"SELECT * FROM {_live.book(conn)} WHERE paper_trade_id = ?",   # ── LIVE_TRADES_TABLE_20261229 ──
         (paper_trade_id,),
     )
     row = cur.fetchone()
@@ -311,7 +315,8 @@ def grow_open_trade(paper_trade_id: str, *, qty: int, lots: int, entry_price: fl
     """More units of the same order joined an OPEN trade: its row gets the units, the order's average price, and the stop and target
     that follow from it. The paper twin of a real trade grows with it as long as it has the same size. Raises when nothing was written."""
     conn = get_conn()
-    r = conn.execute("SELECT qty FROM paper_trades WHERE paper_trade_id=? AND state='OPEN'", (paper_trade_id,)).fetchone()
+    table, key, is_open = _live.where(conn, paper_trade_id)   # ── LIVE_TRADES_TABLE_20261229 ──
+    r = conn.execute(f"SELECT qty FROM {table} WHERE {key}=? AND {is_open}", (paper_trade_id,)).fetchone()
     if r is None:
         raise RuntimeError(f"no open trade {paper_trade_id}")
     was, ids = int(r[0]), [paper_trade_id]
@@ -320,7 +325,8 @@ def grow_open_trade(paper_trade_id: str, *, qty: int, lots: int, entry_price: fl
         ids.append(twin)
     n = 0
     for rid in ids:
-        n += conn.execute("UPDATE paper_trades SET qty=?, lots=?, entry_price=?, sl_price=?, tp_price=? WHERE paper_trade_id=? AND state='OPEN' AND qty=?",
+        table, key, is_open = _live.where(conn, rid)
+        n += conn.execute(f"UPDATE {table} SET qty=?, lots=?, entry_price=?, sl_price=?, tp_price=? WHERE {key}=? AND {is_open} AND qty=?",
                           (int(qty), int(lots), float(entry_price), float(sl_price), float(tp_price), rid, was)).rowcount
     conn.commit()
     write_audit_log(f"[DB][PAPER] GROWN trade_id={paper_trade_id} {was} -> {qty} units @ {entry_price} ({n} rows)")
@@ -335,13 +341,14 @@ def close_paper_trade(
 ):
     conn = get_conn()
     try:
+        table, key, is_open = _live.where(conn, paper_trade_id)   # ── LIVE_TRADES_TABLE_20261229 ──
         cur = conn.execute(
-            """
+            f"""
             SELECT entry_price, qty,
                    COALESCE(trade_direction, 'LONG') AS trade_direction,
                    symbol
-            FROM paper_trades
-            WHERE paper_trade_id = ? AND state = 'OPEN'
+            FROM {table}
+            WHERE {key} = ? AND {is_open}
             """,
             (paper_trade_id,),
         )
@@ -352,8 +359,8 @@ def close_paper_trade(
             # or already-closed row is never silently ignored. This is
             # the line that makes a stale/half-open trade visible.
             diag = conn.execute(
-                "SELECT state, exit_price FROM paper_trades "
-                "WHERE paper_trade_id = ?",
+                f"SELECT state, exit_price FROM {table} "
+                f"WHERE {key} = ?",
                 (paper_trade_id,),
             ).fetchone()
             if diag is None:
@@ -401,8 +408,8 @@ def close_paper_trade(
         corrected_net_pnl = gross_pnl - charges.total_charges
 
         conn.execute(
-            """
-            UPDATE paper_trades
+            f"""
+            UPDATE {table}
             SET
                 exit_time        = ?,
                 exit_price       = ?,
@@ -418,7 +425,7 @@ def close_paper_trade(
                 total_charges    = ?,
                 net_pnl          = ?,
                 state            = 'CLOSED'
-            WHERE paper_trade_id = ? AND state = 'OPEN'
+            WHERE {key} = ? AND {is_open}
             """,
             (
                 int(time.time()),
@@ -441,7 +448,7 @@ def close_paper_trade(
         conn.commit()
 
         write_audit_log(
-            f"[DB][PAPER] CLOSED trade_id={paper_trade_id} "
+            f"[DB][{'LIVE' if table == 'trades' else 'PAPER'}] CLOSED trade_id={paper_trade_id} "
             f"dir={effective_direction} "
             f"gross={gross_pnl:.2f} "
             f"charges={charges.total_charges:.2f} "

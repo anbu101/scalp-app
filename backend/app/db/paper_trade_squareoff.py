@@ -1,4 +1,5 @@
 from app.db.sqlite import get_conn
+from app.db.live_rows import book   # ── LIVE_TRADES_TABLE_20261229 ── Breaker's, Outrider's and Ember's LIVE rows are swept as before, in `trades`
 from app.event_bus.audit_logger import write_audit_log
 from app.db.paper_trades_repo import close_paper_trade
 
@@ -76,7 +77,7 @@ def square_off_open_paper_trades():
             token,
             entry_price,
             qty
-        FROM paper_trades
+        FROM {book(conn)}
         WHERE state = 'OPEN'
           AND (strategy_name IS NULL
                OR strategy_name NOT IN ({placeholders}))
@@ -88,7 +89,7 @@ def square_off_open_paper_trades():
         exempt_open = conn.execute(
             f"""
             SELECT strategy_name, COUNT(*) AS n
-            FROM paper_trades
+            FROM {book(conn)}
             WHERE state = 'OPEN' AND strategy_name IN ({placeholders})
             GROUP BY strategy_name
             """,

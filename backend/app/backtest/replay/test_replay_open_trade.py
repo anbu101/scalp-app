@@ -145,15 +145,15 @@ for book, want in (("LIVE", ["a|T1"]), ("PAPER", [f"t|{tw[0]}"]), (None, ["a|T1"
     f = find("TSG_V1", book, symbol=CE, entry_ts=at(28, 9, 16))
     check("TC-RPLV-0030", f"a closed trade of the panel, book {book}: that book's row", [f.get("key")] == want, f)
 
-print("── 2. a strategy that keeps its LIVE rows in the paper table (they are on both pages)")
+print("── 2. Ember: its LIVE rows are in the trades table since LIVE_TRADES_TABLE_20261229 (on the Analytics page only)")
 clear()
 BOTH.add("EMC_V1")
 tw = paper("E1", "EMC_V1", CE, at(28, 10, 5), mode="LIVE", dirn="LONG", group="EMC")
 check("TC-RPLV-0031", "the shadow book made the copy", bool(tw), tw)
 f, g = find("EMC_V1", "LIVE"), find("EMC_V1", "PAPER")
-check("TC-RPLV-0031", "LIVE opens the live row, PAPER the copy, and the live row is listed once although both pages have it",
-      (f.get("key"), f.get("nav")) == ("t|E1", ["t|E1", "w|EMC_V1"]) and g.get("key") == f"t|{tw}", (f, g))
-check("TC-RPLV-0031", "no book asked for: the live row", find("EMC_V1")["key"] == "t|E1", find("EMC_V1"))
+check("TC-RPLV-0031", "LIVE opens the live row, PAPER the copy, and the live row is listed once",
+      (f.get("key"), f.get("nav")) == ("a|E1", ["a|E1", "w|EMC_V1"]) and g.get("key") == f"t|{tw}", (f, g))
+check("TC-RPLV-0031", "no book asked for: the live row", find("EMC_V1")["key"] == "a|E1", find("EMC_V1"))
 
 print("── 3. the paper basket of Tigris 2")
 BOTH.clear()

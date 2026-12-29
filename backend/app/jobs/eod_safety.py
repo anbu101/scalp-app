@@ -52,6 +52,7 @@ from datetime import datetime
 import pytz
 
 from app.event_bus.audit_logger import write_audit_log
+from app.db.live_rows import book   # ── LIVE_TRADES_TABLE_20261229 ──
 from app.db.paper_trade_squareoff import OVERNIGHT_EXEMPT_STRATEGIES
 
 IST = pytz.timezone("Asia/Kolkata")
@@ -73,7 +74,7 @@ def _select_open_nonexempt_rows(conn, extra_where: str = "", params: tuple = ())
     placeholders = ",".join("?" for _ in OVERNIGHT_EXEMPT_STRATEGIES)
     sql = f"""
         SELECT paper_trade_id, strategy_name, symbol, entry_price, entry_time
-        FROM paper_trades
+        FROM {book(conn)}
         WHERE state = 'OPEN'
           AND (strategy_name IS NULL
                OR strategy_name NOT IN ({placeholders}))

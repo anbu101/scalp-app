@@ -147,10 +147,12 @@ def _legs(sid: str, warnings: list) -> List[dict]:
         try:
             for r in conn.execute(
                     "SELECT trade_id, slot, symbol, trade_direction, qty, entry_price,"
-                    " exit_price, exit_reason, entry_time, exit_time"
+                    " exit_price, exit_reason, entry_time, exit_time, *"   # ── LIVE_TRADES_TABLE_20261229 ── (*: lots, leg and result where the row has them)
                     " FROM trades WHERE strategy_id=?"
                     " ORDER BY entry_time DESC LIMIT ?", (sid, ROW_LIMIT)):
                 d = dict(r)
+                if d.get("lots") is None:
+                    d.pop("trade_class", None)                 # the slot names the leg, as before
                 legs.append(_norm(d, book="LIVE", rid=d["trade_id"], open_=d["exit_time"] is None))
         except Exception as e:
             if "no such table" not in str(e):

@@ -1,5 +1,6 @@
 from pathlib import Path
 from app.event_bus.audit_logger import write_audit_log
+from app.db import live_rows   # ── LIVE_TRADES_TABLE_20261229 ──
 from app.db.schema_guard import ensure_schema
 
 MIGRATIONS_DIR = Path(__file__).parent
@@ -123,6 +124,9 @@ def run_migrations(conn):
         ).fetchall()
     }
 
+    if {f.name for f in MIGRATIONS_DIR.glob("*.sql")} - applied:   # ── LIVE_TRADES_TABLE_20261229 ──
+        live_rows.drop_view(conn)
+
     # --------------------------------------------------
     # APPLY SQL MIGRATIONS (CREATE TABLES HERE)
     # --------------------------------------------------
@@ -225,6 +229,9 @@ def run_migrations(conn):
     # --------------------------------------------------
     if table_exists(cur, "market_timeline"):
         _fix_market_timeline_unique_index(cur, conn)
+
+    # ── LIVE_TRADES_TABLE_20261229 ── every LIVE trade goes to `trades`: its columns, rules and the view over both tables
+    live_rows.ensure(conn)
 
 
 def _fix_market_timeline_unique_index(cur, conn):

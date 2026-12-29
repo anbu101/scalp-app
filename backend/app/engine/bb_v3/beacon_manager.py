@@ -54,6 +54,7 @@ except ImportError:
 
 try:
     from app.db.paper_trades_repo import insert_paper_trade, close_paper_trade, get_conn
+    from app.db.live_rows import on_book   # ── LIVE_TRADES_TABLE_20261229 ──
 except ImportError:
     _DEGRADED.append("paper_trades_repo")
     insert_paper_trade = close_paper_trade = get_conn = None  # type: ignore
@@ -235,7 +236,7 @@ class BeaconManager:
     def _rows(self, sql, args):
         if get_conn is None:
             return []
-        cur = get_conn().execute(sql, args)
+        cur = get_conn().execute(on_book(get_conn(), sql), args)   # ── LIVE_TRADES_TABLE_20261229 ── LIVE rows are in `trades`
         return [dict(zip([c[0] for c in cur.description], r)) for r in cur.fetchall()]
 
     def today_rows(self, day_start: int) -> list:

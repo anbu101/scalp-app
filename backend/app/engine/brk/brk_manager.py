@@ -89,6 +89,7 @@ except ImportError as _e:                                  # pure-test only
 try:
     from app.db.paper_trades_repo import insert_paper_trade, close_paper_trade
     from app.db.sqlite import get_conn
+    from app.db.live_rows import on_book   # ── LIVE_TRADES_TABLE_20261229 ──
 except ImportError as _e:                                  # pure-test only
     IMPORT_DEGRADED += f"persistence: {_e!r}; "
     insert_paper_trade = close_paper_trade = get_conn = None  # type: ignore
@@ -481,11 +482,11 @@ class BrkManager:
             hour=0, minute=0, second=0, microsecond=0).timestamp())
         try:
             conn = get_conn()
-            rows = conn.execute(
+            rows = conn.execute(on_book(conn,   # ── LIVE_TRADES_TABLE_20261229 ──
                 "SELECT paper_trade_id, symbol, token, side, trade_mode, "
                 "entry_price, sl_price, tp_price, qty, lots, group_id, "
                 "trade_class, state, exit_price, candle_ts "
-                "FROM paper_trades WHERE strategy_name = ? AND candle_ts >= ?",
+                "FROM paper_trades WHERE strategy_name = ? AND candle_ts >= ?"),
                 (STRATEGY_ID, day0)).fetchall()
         except Exception as e:
             write_audit_log(f"[BRK][RESUME] read failed: {e!r}")

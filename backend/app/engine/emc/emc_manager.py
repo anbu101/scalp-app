@@ -59,6 +59,7 @@ except ImportError:
 
 try:
     from app.db.paper_trades_repo import insert_paper_trade, close_paper_trade, get_conn
+    from app.db.live_rows import on_book   # ── LIVE_TRADES_TABLE_20261229 ──
 except ImportError:
     _DEGRADED.append("paper_trades_repo")
     insert_paper_trade = close_paper_trade = get_conn = None  # type: ignore
@@ -360,10 +361,10 @@ class EmcManager:
         if rows is None:
             if get_conn is None:
                 return []
-            cur = get_conn().execute(
+            cur = get_conn().execute(on_book(get_conn(),   # ── LIVE_TRADES_TABLE_20261229 ──
                 "SELECT paper_trade_id, symbol, token, side, entry_price, exit_price, exit_reason, qty, lots,"
                 " trade_mode, sl_price, tp_price, candle_ts FROM paper_trades WHERE strategy_name=?"
-                " AND candle_ts >= ? AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY candle_ts",
+                " AND candle_ts >= ? AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY candle_ts"),
                 (STRATEGY_ID, int(day_start)))
             rows = [dict(zip([c[0] for c in cur.description], r)) for r in cur.fetchall()]
         return [r for r in rows if not str(r.get("paper_trade_id") or "").startswith("SHD:")]
@@ -371,10 +372,10 @@ class EmcManager:
     def open_rows_any_day(self) -> list:
         if get_conn is None:
             return []
-        cur = get_conn().execute(
+        cur = get_conn().execute(on_book(get_conn(),
             "SELECT paper_trade_id, symbol, token, side, entry_price, qty, lots, trade_mode, sl_price, tp_price,"
             " candle_ts FROM paper_trades WHERE strategy_name=? AND exit_price IS NULL"
-            " AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY candle_ts", (STRATEGY_ID,))
+            " AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY candle_ts"), (STRATEGY_ID,))
         return [dict(zip([c[0] for c in cur.description], r)) for r in cur.fetchall()]
 
     def resume_row(self, r: dict) -> None:

@@ -52,6 +52,7 @@ from app.db.sqlite import get_conn
 from app.event_bus.audit_logger import write_audit_log
 from app.config.strategy_display import codename   # ── UI_MASK ──
 from app.trading.zerodha_charges_calc import calculate_option_charges, LONG, SHORT
+from app.utils.fo_exchange import charge_kw   # ── LIVE_TRADES_TABLE_20261229 ──
 from app.db.scalp_v3_repo import get_closed_v3_trades_today_with_prices
 from app.db.scalpv5_repo import get_closed_v5_trades_today_with_prices
 
@@ -138,7 +139,8 @@ def _live_rows() -> list[StrategyRow]:
             """
             SELECT strategy_id, entry_price, exit_price, qty,
                    COALESCE(trade_direction, 'LONG') AS trade_direction,
-                   exit_reason                       -- ── EOD_CARD_V2_20260929 ──
+                   exit_reason,                      -- ── EOD_CARD_V2_20260929 ──
+                   symbol                            -- ── LIVE_TRADES_TABLE_20261229 ── a Sensex option pays BSE's charge
             FROM trades
             WHERE state = 'CLOSED'
               AND exit_price IS NOT NULL
@@ -176,7 +178,7 @@ def _live_rows() -> list[StrategyRow]:
     except Exception as e:
         write_audit_log(f"[CARD][LIVE] paper-table LIVE union failed: {e}")
 
-    for strat, entry, exit_, qty, direction, reason in rows:
+    for strat, entry, exit_, qty, direction, reason, symbol in rows:
         try:
             entry = float(entry); exit_ = float(exit_); qty = int(qty)
             if direction == "SHORT":
@@ -186,6 +188,7 @@ def _live_rows() -> list[StrategyRow]:
             ch = calculate_option_charges(
                 entry_price=entry, exit_price=exit_, qty=qty,
                 direction=SHORT if direction == "SHORT" else LONG,
+                **charge_kw(symbol),
             )
             net = gross - ch.total_charges
         except Exception as e:

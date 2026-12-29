@@ -16,6 +16,7 @@ def run(days):
     from app.utils.app_paths import APP_HOME
     from app.config.strategy_loader import load_strategy_config
     from app.backtest.orb.backtest_orb_runner import run_orb_backtest
+    from app.db.live_rows import on_book
     import sqlite3
     cfg = dict(load_strategy_config("ORB_V1") or {})
     dbp = str(APP_HOME / "backtest" / "backtest.db")
@@ -23,11 +24,11 @@ def run(days):
     conn.row_factory = sqlite3.Row
     for d in days:
         dd = date.fromisoformat(d)
-        rows = conn.execute(
+        rows = conn.execute(on_book(conn,   # ── LIVE_TRADES_TABLE_20261229 ──
             "SELECT symbol, side, entry_price, exit_price, exit_reason,"
             " candle_ts, qty FROM paper_trades WHERE strategy_name='ORB_V1'"
             " AND date(candle_ts, 'unixepoch', '+330 minutes')=?"
-            " ORDER BY candle_ts", (d,)).fetchall()
+            " ORDER BY candle_ts"), (d,)).fetchall()
         bt = run_orb_backtest(db_path=dbp, strategy_id="ORB_V1",
                               underlying=str(cfg.get("underlying", "NIFTY")),
                               date_from=dd, date_to=dd, config_override=cfg)

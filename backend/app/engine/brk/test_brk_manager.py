@@ -120,6 +120,7 @@ def _load(name, path):
 
 
 HERE = Path(__file__).resolve().parent
+sys.modules["app.db"].live_rows = _load("app.db.live_rows", HERE.parents[1] / "db" / "live_rows.py")   # ── LIVE_TRADES_TABLE_20261229 ── the real one
 _load("app.engine.brk.brk_live_core", HERE / "brk_live_core.py")
 M = _load("app.engine.brk.brk_manager", HERE / "brk_manager.py")
 

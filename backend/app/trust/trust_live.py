@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from app.db.live_rows import on_book   # ── LIVE_TRADES_TABLE_20261229 ──
+
 FENCE = "TRUST_BRIDGE_20261217"
 IST = timezone(timedelta(hours=5, minutes=30))
 # ── SLIP_REPORT_20261229 ── (TD-407) Beacon and Sphinx: their orders are priced, their days are not replayed: the backtest reads
@@ -98,6 +100,8 @@ def read_legs(app_db, sids=SIDS, d_from: Optional[str] = None) -> Tuple[List[dic
                     continue
                 if sid.startswith(("VET", "TMA")):
                     continue                               # their own tables below
+                if sid in PRICE_ONLY:                      # ── LIVE_TRADES_TABLE_20261229 ── below, with the ones stored the old way
+                    continue
                 if str(r["state"] or "").upper() != "CLOSED" or not r["exit_time"]:
                     still_open[sid] = still_open.get(sid, 0) + 1
                     continue
@@ -130,8 +134,8 @@ def read_legs(app_db, sids=SIDS, d_from: Optional[str] = None) -> Tuple[List[dic
                                  r["entry_price"], r["exit_ts"], r["exit_price"], r["exit_reason"],
                                  r["entry_order_id"], None, r["group_id"]))
         if "paper_trades" in have and any(s in sids for s in PRICE_ONLY):      # ── SLIP_REPORT_20261229 ── their LIVE rows are here
-            for r in c.execute("SELECT * FROM paper_trades WHERE upper(trade_mode)='LIVE' AND strategy_name IN (?,?) "
-                               "AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY entry_time, rowid", PRICE_ONLY):
+            for r in c.execute(on_book(c, "SELECT * FROM paper_trades WHERE upper(trade_mode)='LIVE' AND strategy_name IN (?,?) "   # ── LIVE_TRADES_TABLE_20261229 ──
+                                          "AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY entry_time, paper_trade_id"), PRICE_ONLY):
                 sid = r["strategy_name"]
                 if sid not in sids:
                     continue

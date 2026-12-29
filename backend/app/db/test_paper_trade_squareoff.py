@@ -45,6 +45,8 @@ _mk("app.db.paper_trades_repo").close_paper_trade = close_paper_trade
 _mk("app.marketdata.ltp_store").LTPStore = type(
     "LTPStore", (), {"get": staticmethod(lambda sym: 100.0)})
 
+import live_rows                                    # ── LIVE_TRADES_TABLE_20261229 ── the real one: no view in this book, so paper_trades is read
+sys.modules["app.db.live_rows"] = live_rows
 import paper_trade_squareoff as SQ
 sys.modules["app.db.paper_trade_squareoff"] = SQ
 

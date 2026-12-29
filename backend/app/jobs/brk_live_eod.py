@@ -62,14 +62,15 @@ def brk_live_eod_job() -> None:
             write_audit_log(f"[BRK][EOD_JOB] manager squareoff raised: {e!r}")
     # Manager unreachable — check for LIVE rows the engine may have orphaned.
     try:
+        from app.db.live_rows import on_book   # ── LIVE_TRADES_TABLE_20261229 ──
         from app.db.sqlite import get_conn
         day0 = int(datetime.now(IST).replace(
             hour=0, minute=0, second=0, microsecond=0).timestamp())
         conn = get_conn()
-        rows = conn.execute(
+        rows = conn.execute(on_book(conn,
             "SELECT paper_trade_id, symbol, trade_mode FROM paper_trades "
             "WHERE strategy_name='BRK_V1' AND state='OPEN' "
-            "AND candle_ts >= ?", (day0,)).fetchall()
+            "AND candle_ts >= ?"), (day0,)).fetchall()
         live = [dict(r) for r in rows if dict(r)["trade_mode"] == "LIVE"]
         if live:
             syms = ", ".join(r["symbol"] for r in live)

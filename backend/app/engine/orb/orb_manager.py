@@ -69,6 +69,7 @@ except ImportError:
 try:
     from app.db.paper_trades_repo import (insert_paper_trade,
                                           close_paper_trade, get_conn)
+    from app.db.live_rows import on_book   # ── LIVE_TRADES_TABLE_20261229 ──
 except ImportError:
     _DEGRADED.append("paper_trades_repo")
     insert_paper_trade = close_paper_trade = get_conn = None  # type: ignore
@@ -384,11 +385,11 @@ class OrbManager:
             if get_conn is None:
                 return
             try:
-                cur = get_conn().execute(
+                cur = get_conn().execute(on_book(get_conn(),   # ── LIVE_TRADES_TABLE_20261229 ──
                     "SELECT paper_trade_id, symbol, token, side, entry_price,"
                     " qty, lots, trade_mode, sl_price, tp_price, candle_ts"
                     " FROM paper_trades WHERE strategy_name=? AND"
-                    " exit_price IS NULL", (STRATEGY_ID,))
+                    " exit_price IS NULL"), (STRATEGY_ID,))
                 rows = [dict(zip([c[0] for c in cur.description], r))
                         for r in cur.fetchall()]
             except Exception as e:
@@ -425,10 +426,10 @@ class OrbManager:
             if rows is None:
                 if get_conn is None:
                     raise RuntimeError("paper_trades_repo degraded")
-                cur = get_conn().execute(
+                cur = get_conn().execute(on_book(get_conn(),
                     "SELECT side, COUNT(*) AS n FROM paper_trades"
                     " WHERE strategy_name=? AND candle_ts >= ?"
-                    " AND exit_price IS NOT NULL GROUP BY side",
+                    " AND exit_price IS NOT NULL GROUP BY side"),
                     (STRATEGY_ID, int(self.day.day_start_epoch)))
                 rows = [dict(zip([c[0] for c in cur.description], r))
                         for r in cur.fetchall()]

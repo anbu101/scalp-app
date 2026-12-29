@@ -1669,7 +1669,7 @@ def main():
             shut = "grew"
         except RuntimeError:
             shut = "refused"
-        got = {r["paper_trade_id"]: (r["qty"], r["lots"], r["entry_price"], r["sl_price"], r["pnl_value"]) for r in map(dict, app_conn().execute("SELECT * FROM paper_trades WHERE candle_ts=?", (at(D3, "10:00"),)))}
+        got = {r["paper_trade_id"]: (r["qty"], r["lots"], r["entry_price"], r["sl_price"], r["pnl_value"]) for r in map(dict, app_conn().execute("SELECT * FROM trade_book WHERE candle_ts=?", (at(D3, "10:00"),)))}
     finally:
         XM.shadow_active = keep_active
     check("TC-SPH-0261", "in the app's own trade book: a real trade that grows takes its paper twin along when they had the same size, a twin of its own size stays, the result is that of all units, and a closed "

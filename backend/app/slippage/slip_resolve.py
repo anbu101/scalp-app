@@ -99,7 +99,7 @@ def read_book(conn: sqlite3.Connection, since: float) -> Tuple[Dict[str, tuple],
             if not sid or (c_mode in cols and str(r.get(c_mode) or "").upper() != "LIVE"):
                 continue
             short = str(r.get(c_dir) or "").upper() in ("SHORT", "SELL") if c_dir else False
-            role = _role(sid, r.get(c_role) if c_role else None, short)
+            role = _role(sid, r.get(c_role) if c_role and r.get("lots") is None else None, short)   # ── LIVE_TRADES_TABLE_20261229 ── lots is kept only by the strategies that buy one option: no hedge
             for c, which in id_cols:
                 for oid in _SPLIT.split(str(r.get(c) or "")):
                     if oid:

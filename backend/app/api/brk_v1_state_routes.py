@@ -45,14 +45,15 @@ def brk_state_route():
         # today's rows from the generic table (LD3)
         try:
             from app.db.sqlite import get_conn
+            from app.db.live_rows import on_book   # ── LIVE_TRADES_TABLE_20261229 ──
             day0 = int(datetime.now(IST).replace(
                 hour=0, minute=0, second=0, microsecond=0).timestamp())
             conn = get_conn()
-            rows = conn.execute(
+            rows = conn.execute(on_book(conn,
                 "SELECT paper_trade_id, symbol, side, trade_mode, group_id,"
                 " entry_price, exit_price, exit_reason, qty, state,"
                 " entry_time FROM paper_trades WHERE strategy_name='BRK_V1'"
-                " AND candle_ts >= ? ORDER BY entry_time DESC LIMIT 20",
+                " AND candle_ts >= ? ORDER BY entry_time DESC LIMIT 20"),
                 (day0,)).fetchall()
             out["trades"] = [dict(r) for r in rows]
         except Exception:

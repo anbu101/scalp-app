@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Query
 from app.api.standard_view import trades_for_licence
+from app.db.live_rows import on_book   # ── LIVE_TRADES_TABLE_20261229 ──
 from pathlib import Path
 from datetime import date, datetime, timezone
 from typing import Optional
@@ -87,7 +88,7 @@ def _query_trades(from_ts, to_ts, strategy_id):
     finally:
         conn.close()
 
-    result = [_row_to_dict(row) for row in rows]
+    result = [d for d in map(_row_to_dict, rows) if d.get("lots") is None]   # ── LIVE_TRADES_TABLE_20261229 ── the others come from _query_brk_live below, in their own shape
 
     # ── SCALP_V3 LIVE union (isolated — never breaks live history) ──
     # Only add V3 rows when the strategy filter would include them.
@@ -196,8 +197,8 @@ def _query_brk_live(from_ts, to_ts, strategy_id=None):
             clauses.append("entry_time < ?")
             params.append(to_ts)
         rows = conn.execute(
-            f"SELECT * FROM paper_trades WHERE {' AND '.join(clauses)} "
-            f"ORDER BY entry_time ASC", params).fetchall()
+            on_book(conn, f"SELECT * FROM paper_trades WHERE {' AND '.join(clauses)} "   # ── LIVE_TRADES_TABLE_20261229 ──
+                    f"ORDER BY entry_time ASC"), params).fetchall()
     finally:
         conn.close()
     out = []
