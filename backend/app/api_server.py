@@ -212,7 +212,7 @@ from app.utils.housekeeping import run_housekeeping as run_log_housekeeping
 # INSTRUMENTS
 # --------------------------------------------------
 
-from app.fetcher.zerodha_instruments import ensure_instruments_dump
+from app.fetcher.zerodha_instruments import contract_list_job, ensure_instruments_dump
 from app.fetcher.instruments_snapshot import (
     snapshot_instruments_for_today, snapshot_job_factory)
 
@@ -1087,6 +1087,12 @@ async def _run_heavy_startup():
             snapshot_job_factory(zerodha_manager),
             trigger="cron", day_of_week="mon-fri", hour=9, minute=5,
             id="instruments_daily_snapshot", replace_existing=True,
+        )
+        # ── CONTRACT_LIST_20261229 ── (DEF-402) the day's contract list before the market opens, never inside an entry
+        scheduler.add_job(
+            contract_list_job, args=[zerodha_manager],
+            trigger="cron", day_of_week="mon-fri", hour="8-15", minute="*", second=30,
+            id="contract_list_daily", replace_existing=True, timezone="Asia/Kolkata",
         )
 
         # ── EOD_OBS_20260821 ── listener + logging bridge BEFORE start

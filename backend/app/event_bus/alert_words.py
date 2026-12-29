@@ -253,6 +253,7 @@ _k("disk", None, "The disk is nearly full", "{free} left. Free some space, other
 _k("disk_ok", "info", "The disk has space again", "{free} left.", None)
 _k("backup", "warning", "Backup needs a look", "{raw}", CONN, std=(None, "The backup of your trade history does not work. Open Connections."))
 _k("angel_list", "error", "Angel One: contract list missing", "Live orders on Angel One do not work today. Check the internet connection.", CONN)
+_k("contract_list", "warning", "Today's contract list is missing", "The app trades with the last list it has and goes on trying. A strike that is new today is not in it.", CONN)   # ── CONTRACT_LIST_20261229 ──
 _k("sizer", "info", "Lot sizes: a change is suggested", "{sizes}. Nothing changes until you do it in Settings.", SET)
 _k("holidays", "warning", "Market holidays are missing", "The app does not know the holidays of {year}. Update the app.", None)
 _k("support", "info", "Settings changed by support", "{raw}", SET, std=(None, "Support changed a setting{whose}."))
@@ -339,7 +340,7 @@ for _kind, _codes in {
             "IC_OPEN_DROP IC_OPEN_DROP_UNREAD IC_HEDGE_FLAT IC_ORPHAN_RECONCILE",
     "other_way": "IC_ADJ_DROPPED IC_ADJ_NO_STRIKE IC_WING_FALLBACK TMA2_HEDGE_FALLBACK TSG_LANDING_SKIP TSG_NOON_NO_SPOT",
     "relay_down": "RELAY_DOWN", "relay_net": "RELAY_NETWORK", "relay_up": "RELAY_UP",
-    "disk": "DISK_LOW DISK_CRITICAL", "disk_ok": "DISK_OK", "backup": "BACKUP_PROBLEM", "angel_list": "ANGEL_SCRIP_STALE",
+    "disk": "DISK_LOW DISK_CRITICAL", "disk_ok": "DISK_OK", "backup": "BACKUP_PROBLEM", "angel_list": "ANGEL_SCRIP_STALE", "contract_list": "CONTRACT_LIST_OLD",
     "sizer": "LIVE_SIZER", "holidays": "MARKET_CALENDAR", "support": "SUPPORT_CHANGE", "paper_late": "STALE_EOD_SWEEP",
     "stop_check": "STOP_MISSING", "stop_loose": "GTT_LOOSE", "stop_foreign": "GTT_NOT_OURS", "stop_fixed": "STOP_FIXED",
     "close_all": "CLOSE_ALL",

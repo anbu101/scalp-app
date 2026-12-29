@@ -70,6 +70,10 @@ from app.services.still_working import all_priced, beat   # ── STILL_WORKING
 IST = timezone(timedelta(minutes=330))    # house rule: fixed offset, no pytz
 
 IDLE_POLL_S    = 5
+# ── CONTRACT_LIST_20261229 ── the last candle before the entry: read from 3 s after it closed (as Beacon and Sphinx do), asked
+# again every 10 s (every 30 s when Kite does not answer: a request that hangs holds up the price checks of this loop), given up
+# after 5 minutes
+OPEN_DROP_SETTLE_S, OPEN_DROP_RETRY_S, OPEN_DROP_ERROR_S, OPEN_DROP_GIVE_UP_S = 3, 10, 30, 300
 OPEN_POLL_S    = 4
 MORNING_POLL_S = 2                        # tight loop while the 09:16 close retries
 ENTRY_GRACE_S  = 120                      # config-overridable: entry_late_grace_s
@@ -167,6 +171,7 @@ class ICEngine:
         self._zombie_alert_ts: float = 0.0
         # ── TRADING_DAY_GATE_20260816 ── once-per-date non-trading log
         self._non_trading_logged: Optional[str] = None
+        self._open_drop_next = self._open_drop_since = 0.0   # ── CONTRACT_LIST_20261229 ── next and first look for the candle
         # ── IC_CARRY_FLAG_20260814 END ──
         # wire the adjustment chain provider (DA3)
         self.gm.attach_chain_provider(self._chain_provider)
@@ -465,6 +470,14 @@ class ICEngine:
         # 0) scheduled MTC / adjustment activations — every iteration
         # ── IC4_ICEFIELD_20261211 ── also while a second condor waits on a closed group
         if self.gm.has_open_group() or getattr(self.gm, "second_pending", lambda: False)():
+            try:                                     # ── CONTRACT_LIST_20261229 ── before anything that is due
+                self._settle_open_drop(now)
+            except Exception as e:
+                write_audit_log(f"[IC][{self.sid}][OPEN_DROP] {e!r} — the price at entry decides")
+                try:                                 # an adjustment never waits for good, and this loop never stops here
+                    self.gm.settle_open_drop_as_is()
+                except Exception:
+                    pass
             self.gm.process_due(int(time.time()))
 
         # 1) CARRY MORNING state machine
@@ -806,13 +819,18 @@ class ICEngine:
                 pass
 
             # ── IC4_ICEFIELD_20261211 ── today's adjustment switch, decided
-            # before the first order (one quote; unreadable → adjustments on).
+            # before the first order (one quote; unreadable → adjustments on), settled by the last candle before the entry.
             if selection.ok:
                 try:
                     self.gm.set_open_drop_block(self._open_drop_reason(cfg, kite_data))
                 except Exception as e:
                     write_audit_log(f"[IC][{self.sid}][OPEN_DROP] check raised {e!r} — adjustments on")
                     self.gm.set_open_drop_block(None)
+                _pct = self._open_drop_pct(cfg)          # ── CONTRACT_LIST_20261229 ── the candle has the last word
+                if _pct:
+                    self._open_drop_next = self._open_drop_since = 0.0
+                    self.gm.await_open_drop({"entry_ts": int(hm_to_dt(cfg.get("entry_time", "09:18"), now_ist()).timestamp()),
+                                             "pct": _pct})
 
             opened = self.gm.enter_day(selection, mode=mode)
             _ref = getattr(self.gm, "og_refused", None)     # ── OPEN_GUARD_20261217 ──
@@ -828,17 +846,29 @@ class ICEngine:
         return "FINAL"
 
     # ── IC4_ICEFIELD_20261211 ──────────────────────────────────────
-    def _open_drop_reason(self, cfg, kite) -> Optional[str]:
-        """adjust_open_drop_pct (percent, 0 = off): NIFTY's move from today's
-        open to its last price now, at entry. Down MORE than the setting →
-        a reason string (no adjustment buys today); else None. The backtest
-        uses the same rule on the last 1m close before entry. A quote that
-        cannot be read keeps adjustments ON (today's behaviour) and warns."""
+    # ── CONTRACT_LIST_20261229 ── (TD-416, DEF-402; Anbu, 29 Dec 2026: "09:17 candle close")
+    # adjust_open_drop_pct (percent, 0 = off): NIFTY's move from today's open to the close of the last 1-minute candle before
+    # the entry time. Down MORE than the setting → no adjustment buys and no second condor today. The backtest's rule.
+    # WAS: the last price at the second of the entry. On 29 Dec the VPS entered 13 s after the Mac, in a bounce: -0.17% against
+    # -0.25%, and two adjustment legs were bought with real money that the rule forbids.
+    # The condor does not wait for that candle: the price at entry is the first verdict, the candle replaces it a few seconds
+    # later. An adjustment buy opens a minute after a stop at the earliest, and never before the verdict is final.
+    def _open_drop_pct(self, cfg) -> float:
         try:
             pct = float(cfg.get("adjust_open_drop_pct") or 0)
         except (TypeError, ValueError):
             pct = 0.0
-        if pct <= 0 or not bool(cfg.get("adjust_on_sl", False)):
+        return pct if pct > 0 and bool(cfg.get("adjust_on_sl", False)) else 0.0
+
+    @staticmethod
+    def _open_drop_why(o: float, last: float, pct: float, at: str) -> Optional[str]:
+        mv = (last - o) / o * 100.0
+        return (f"NIFTY {mv:+.2f}% from today's open {o:.1f} {at} (limit -{pct:g}%)") if mv < -pct else None
+
+    def _open_drop_reason(self, cfg, kite) -> Optional[str]:
+        """The first verdict, from the price at entry. A quote that cannot be read keeps the adjustments on."""
+        pct = self._open_drop_pct(cfg)
+        if not pct:
             return None
         key = "NSE:NIFTY 50"
         o = ltp = 0.0
@@ -850,25 +880,59 @@ class ICEngine:
         except Exception as e:
             err = e
         if o <= 0 or ltp <= 0:
-            write_audit_log(f"[IC][{self.sid}][OPEN_DROP] NIFTY open/LTP unreadable "
-                            f"(open={o} ltp={ltp} err={err!r}) — adjustments ON today")
-            record_alert("IC_OPEN_DROP_UNREAD",
-                         f"{self.sid}: could not read NIFTY's open at entry — the opening-drop "
-                         f"check is skipped, adjustments stay on today",
-                         severity="warning", strategy_id=self.sid)
+            write_audit_log(f"[IC][{self.sid}][OPEN_DROP] NIFTY open/LTP unreadable at entry "
+                            f"(open={o} ltp={ltp} err={err!r}) — the candle decides")
             return None
-        mv = (ltp - o) / o * 100.0
-        if mv < -pct:
-            why = (f"NIFTY {mv:+.2f}% from today's open {o:.1f} at entry "
-                   f"(limit -{pct:g}%)")
-            write_audit_log(f"[IC][{self.sid}][OPEN_DROP] {why} — NO adjustments today")
-            record_alert("IC_OPEN_DROP",
-                         f"{self.sid}: {why} — no adjustment buys today; the condor trades as usual",
-                         severity="info", strategy_id=self.sid)
-            return why
-        write_audit_log(f"[IC][{self.sid}][OPEN_DROP] NIFTY {mv:+.2f}% from open {o:.1f} "
-                        f"(limit -{pct:g}%) — adjustments on")
-        return None
+        why = self._open_drop_why(o, ltp, pct, "at entry")
+        write_audit_log(f"[IC][{self.sid}][OPEN_DROP] at entry NIFTY {(ltp - o) / o * 100.0:+.2f}% from open {o:.1f} "
+                        f"(limit -{pct:g}%): adjustments {'off' if why else 'on'} until the last candle before the entry is read")
+        return why
+
+    def _settle_open_drop(self, now: datetime) -> None:
+        """Reads the last candle before the entry and makes the verdict final. Every loop until it is done."""
+        chk = self.gm.open_drop_check()
+        if not chk:
+            return
+        ts, entry_ts, pct = now.timestamp(), int(chk["entry_ts"]), float(chk["pct"])
+        if ts < max(entry_ts + OPEN_DROP_SETTLE_S, self._open_drop_next):
+            return
+        self._open_drop_next = ts + OPEN_DROP_RETRY_S
+        self._open_drop_since = self._open_drop_since or ts          # the first look (after a restart: a new one)
+        first, last = entry_ts - (entry_ts + 19800) % 86400 + (9 * 60 + 15) * 60, entry_ts - entry_ts % 60 - 60
+        hm = datetime.fromtimestamp(last, IST).strftime("%H:%M")
+        o = c = None
+        why = ""
+        try:
+            from app.marketdata.kite_minutes import minute_candles
+            rows = {r["ts"]: r for r in minute_candles(self.broker.get_data_kite(), 256265, first, last)}
+            if first in rows and last in rows:
+                o, c = float(rows[first]["open"]), float(rows[last]["close"])
+            else:
+                why = f"{len(rows)} candles, 09:15 or {hm} missing"
+        except Exception as e:
+            why = repr(e)
+            self._open_drop_next = ts + OPEN_DROP_ERROR_S
+        if o and c and o > 0 and c > 0:
+            reason = self._open_drop_why(o, c, pct, f"at the {hm} close {c:.1f}")
+            self.gm.settle_open_drop(reason)
+            write_audit_log(f"[IC][{self.sid}][OPEN_DROP] NIFTY {(c - o) / o * 100.0:+.2f}% from open {o:.1f} to the {hm} close "
+                            f"{c:.1f} (limit -{pct:g}%) — " + ("NO adjustments today" if reason else "adjustments on"))
+            if reason:
+                record_alert("IC_OPEN_DROP",
+                             f"{self.sid}: {reason} — no adjustment buys today; the condor trades as usual",
+                             severity="info", strategy_id=self.sid)
+            return
+        if ts < self._open_drop_since + OPEN_DROP_GIVE_UP_S:
+            write_audit_log(f"[IC][{self.sid}][OPEN_DROP] the {hm} candle is not there yet ({why}) — asked again")
+            return
+        # not to be had: the price at entry stays the verdict of the day
+        reason = self.gm.settle_open_drop_as_is()
+        write_audit_log(f"[IC][{self.sid}][OPEN_DROP] the {hm} candle could not be read ({why}) — the price at entry decides: "
+                        f"{reason or 'adjustments on'}")
+        record_alert("IC_OPEN_DROP_UNREAD",
+                     f"{self.sid}: NIFTY's {hm} candle could not be read, so the price at entry decides the opening-drop check: "
+                     + (f"{reason}, no adjustment buys today" if reason else "adjustment buys stay on today"),
+                     severity="warning", strategy_id=self.sid)
 
     def _data_creds(self):
         """api_key/access_token for instruments freshness check; best-effort."""

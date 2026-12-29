@@ -113,6 +113,30 @@ def _load_lot_sizes_from_csv(path: Optional[Path] = None) -> int:
         return n
 
 
+def refresh_lot_sizes_from_csv(path: Optional[Path] = None) -> int:
+    """── CONTRACT_LIST_20261229 ── (DEF-402) The day's list has arrived: take its lot sizes, so that a strike listed today does not
+    download the list inside its first order. What Kite itself answered stays. Returns the symbols read; never raises."""
+    new: Dict[str, int] = {}
+    try:
+        with open(path or _LOT_CSV_PATH, newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                try:
+                    lot = int(float(row.get("lot_size") or 0))
+                except (TypeError, ValueError):
+                    continue
+                if row.get("exchange") in ("NFO", "BFO") and row.get("tradingsymbol") and lot > 0:
+                    new[row["tradingsymbol"]] = lot
+    except Exception as e:
+        write_audit_log(f"[ZERODHA][LOT_SIZE] the day's list is unreadable ({e!r}), the lot sizes stay")
+        return 0
+    with _LOT_LOCK:
+        for sym, lot in new.items():
+            if _LOT_SRC.get(sym) != "kite":
+                _LOT_CACHE[sym], _LOT_SRC[sym] = lot, "csv"
+    write_audit_log(f"[ZERODHA][LOT_SIZE] {len(new)} F&O lot sizes taken from the day's list")
+    return len(new)
+
+
 def _order_timed(fn):
     """Marks the start of an order-placing method for [ZERODHA][LAT]."""
     @functools.wraps(fn)

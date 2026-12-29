@@ -346,6 +346,9 @@ class ICGroupManager:
         # adjustment may be armed today (NIFTY opened down more than
         # adjust_open_drop_pct), None = adjustments allowed.
         self._adj_open_drop: Optional[str] = None
+        # ── CONTRACT_LIST_20261229 ── (DEF-402) the verdict above is not final yet: the last candle before the entry is still
+        # to be read. {"entry_ts": …, "pct": …}, None = final.
+        self._open_drop_check: Optional[dict] = None
         # ── IC_V2 ── carry lifecycle
         self._carry_committed = False   # this session committed a carry
         self._carry_entry_date: Optional[str] = None   # "YYYY-MM-DD" of the
@@ -461,6 +464,26 @@ class ICGroupManager:
         """Engine, at each entry attempt: a reason string = no adjustment
         buys for today's condor; None = adjustments as configured."""
         self._adj_open_drop = str(reason) if reason else None
+        self._open_drop_check = None                 # ── CONTRACT_LIST_20261229 ──
+
+    # ── CONTRACT_LIST_20261229 ── (DEF-402)
+    def await_open_drop(self, check: dict) -> None:
+        """The verdict just set comes from the price at entry. Until the engine has read the last candle before the entry, a
+        stop arms its adjustment and the second condor as usual, and neither opens: process_due holds them for the final one."""
+        self._open_drop_check = dict(check)
+
+    def open_drop_check(self) -> Optional[dict]:
+        return self._open_drop_check
+
+    def settle_open_drop(self, reason: Optional[str]) -> None:
+        """The final verdict of the day, kept over a restart."""
+        self.set_open_drop_block(reason)
+        self._persist_session()
+
+    def settle_open_drop_as_is(self) -> Optional[str]:
+        """The candle cannot be had: the first verdict becomes the final one."""
+        self.settle_open_drop(self._adj_open_drop)
+        return self._adj_open_drop
 
     def _adjust_delay_s(self, cfg) -> int:
         return int(cfg.get("adjust_delay_s", 60) or 60)
@@ -1629,15 +1652,17 @@ class ICGroupManager:
             del self._pending_mtc[partner_id]
             self._activate_mtc(partner_id)
 
+        # ── CONTRACT_LIST_20261229 ── nothing opens on a verdict that is not final: it waits (and the wings with it) until the
+        # engine has read the candle, or has given up on it after 5 minutes
         for src, act_ts in list(self._pending_adjust.items()):
-            if now_ts < act_ts:
+            if now_ts < act_ts or self._open_drop_check:
                 continue
             del self._pending_adjust[src]
             self._activate_adjust(src)
 
         self._rsi_minute_check(now_ts)               # ── IC4_ICEFIELD_20261211 ── R
         self._adj_trail_minute_check(now_ts)         # ── IC4_ED2_20261213 ── T
-        if self._second and now_ts >= int(self._second.get("due") or 0):   # ── IC4_ICEFIELD_20261211 ── H
+        if self._second and not self._open_drop_check and now_ts >= int(self._second.get("due") or 0):   # ── IC4_ICEFIELD_20261211 ── H
             self._open_second_condor(now_ts)
 
         self._close_orphan_hedges()   # ── IC2_HEDGE_FLAT_20261117 ──
@@ -1812,7 +1837,7 @@ class ICGroupManager:
         if any(l.state != L_CLOSED or l.exit_reason not in self.H_STOP_REASONS for l in base):
             return
         self._second_done = today
-        if not self._adjust_enabled(cfg) or getattr(self, "_adj_open_drop", None):
+        if not self._adjust_enabled(cfg) or (getattr(self, "_adj_open_drop", None) and not getattr(self, "_open_drop_check", None)):   # ── CONTRACT_LIST_20261229 ──
             write_audit_log(f"[IC][{self.strategy_id}][SECOND] both shorts stopped — no second "
                             f"condor today (adjustments off: "
                             f"{getattr(self, '_adj_open_drop', None) or 'adjust_on_sl false'})")
@@ -1854,6 +1879,8 @@ class ICGroupManager:
 
         if core is None or self._second_cfg(cfg) is None:
             return _skip("Icefield second condor is off now")
+        if self._adj_open_drop:                      # ── CONTRACT_LIST_20261229 ──
+            return _skip(self._adj_open_drop, "info")
         if now_ts - int(sec.get("due") or now_ts) > self.H_LATE_S:
             return _skip("its time passed while the app was busy/away")
         if any(l.state == L_OPEN and l.is_short for l in core.legs.values()):
@@ -2067,7 +2094,8 @@ class ICGroupManager:
             write_audit_log(f"[IC][{self.strategy_id}][ADJ] {src_leg_id} stop exit — adjustment "
                             f"disabled/zero-lots for this leg → not armed")
             return
-        if self._adj_open_drop:                 # ── IC4_ICEFIELD_20261211 ──
+        _open = self._open_drop_check           # read first: the engine may settle it while a monitor thread is here
+        if self._adj_open_drop and not _open:   # ── IC4_ICEFIELD_20261211 ── · CONTRACT_LIST_20261229
             write_audit_log(f"[IC][{self.strategy_id}][ADJ][OPEN_DROP] {src_leg_id} stop exit — "
                             f"{self._adj_open_drop} → not armed")
             return
@@ -2097,6 +2125,9 @@ class ICGroupManager:
         src  = core.legs.get(src_leg_id)
         acfg = self._adjust_cfg_for(cfg, src_leg_id)
         if src is None or acfg is None:
+            return
+        if self._adj_open_drop:                      # ── CONTRACT_LIST_20261229 ── armed before the verdict was final
+            write_audit_log(f"[IC][{self.strategy_id}][ADJ][OPEN_DROP] {src_leg_id} — {self._adj_open_drop} → not bought")
             return
 
         now = _now_ist()
@@ -2642,6 +2673,7 @@ class ICGroupManager:
             "second": dict(self._second) if self._second else None,   # ── IC4_ICEFIELD_20261211 ── H
             "second_done": self._second_done,
             "adj_open_drop": self._adj_open_drop,     # ── IC4_ICEFIELD_20261211 ──
+            "open_drop_check": self._open_drop_check,  # ── CONTRACT_LIST_20261229 ──
         })
 
     def restore_session_payload(self, payload: dict, *,
@@ -2699,6 +2731,7 @@ class ICGroupManager:
                     self._carry_entry_date = None
                     # ── IC4_ICEFIELD_20261211 ── same day: keep today's verdict
                     self._adj_open_drop = payload.get("adj_open_drop") or None
+                    self._open_drop_check = payload.get("open_drop_check") or None   # ── CONTRACT_LIST_20261229 ──
                     self._second = payload.get("second") or None          # ── IC4_ICEFIELD_20261211 ── H
                     self._second_done = payload.get("second_done") or None
                     self._pending_mtc.update(

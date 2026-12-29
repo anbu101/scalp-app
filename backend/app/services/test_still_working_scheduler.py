@@ -240,6 +240,7 @@ def late(watcher, slept_from, wake_day, wake, run_for=200):
     n = len(a.ran)
     a.sleep(wake_day, wake).go(run_for).stop()
     minute = set(MINUTE_JOBS) | {"fleet_mtm_sampler", "margin_log_sampler", "scalpv5_eod_watchdog", "broker_session_watch",
+                                 "contract_list_daily",                 # ── CONTRACT_LIST_20261229 ──
                                  SW.HEART_ID}
     ran = sorted(j for j, _t in a.ran[n:] if j not in minute)
     # ── BB3_PAPER_20261226 ── a close due after the wake (Beacon's 15:23 after a 15:20 wake) is counted from its own time, not the wake
