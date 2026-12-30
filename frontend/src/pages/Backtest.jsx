@@ -903,20 +903,31 @@ function BreakdownPanel({ title, items, maxTrades, maxPnL }) {
 }
 
 /* ── Period grid (Daily / Weekly / Monthly) ── */
-function PeriodGrid({ data, unit = "periods" }) {
+function PeriodGrid({ data, months, unit = "periods" }) {
   if (!data?.length) return <div style={{ color: colors.text.muted, fontSize: 13, textAlign: "center", padding: "40px 0" }}>No data</div>;
   const maxAbs = Math.max(...data.map((d) => Math.abs(d.pnl)), 1);
   // ── RUN_FAVOURITES_20260830 ── green/red tally. "Green" matches the tile colouring
   // (pnl >= 0), so a flat period counts as green here too.
   const greens = data.filter((d) => d.pnl >= 0).length;
   const reds = data.length - greens;
+  // ── PERIOD_FIGURES_20261230 ── best and worst tile of this tab; the average is per month on every tab
+  const best = Math.max(...data.map((d) => d.pnl)), worst = Math.min(...data.map((d) => d.pnl));
+  const avgMonth = months?.length ? months.reduce((a, m) => a + m.pnl, 0) / months.length : null;
+  const figure = (label, v) => (
+    <span style={{ whiteSpace: "nowrap" }}>{label} <span style={{ fontWeight: 700 }}>{v == null ? "—" : <Money v={v} />}</span></span>
+  );
   return (
     <>
-    <div style={{ fontSize: 12, marginBottom: 12, color: colors.text.secondary }}>
+    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", columnGap: 24, rowGap: 6, fontSize: 12, marginBottom: 12, color: colors.text.secondary }}>
+      <span>
       <span style={{ fontWeight: 700, color: colors.profit }}>{greens}/{data.length}</span> are green {unit}
       <span style={{ color: colors.text.muted }}> · </span>
       <span style={{ fontWeight: 700, color: colors.loss }}>{reds}</span> red
       <span style={{ color: colors.text.muted }}> · {((100 * greens) / data.length).toFixed(0)}% green</span>
+      </span>
+      {figure("Max profit", best > 0 ? best : null)}
+      {figure("Max loss", worst < 0 ? worst : null)}
+      {figure("Average monthly", avgMonth)}
     </div>
     {/* ── UI_ONE_LOOK_20261225 ── (TD-360, finding 33) the money stands on a quiet tile and its size is the bar below, as on Analytics: green on green could not be read */}
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(136px, 1fr))", gap: 10 }}>
@@ -5698,7 +5709,7 @@ export default function Backtest() {
           {(resultTab === "daily" || resultTab === "weekly" || resultTab === "monthly" || resultTab === "yearly") && (
             <Card elevated style={{ padding: 20 }}>
               <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 16, textTransform: "capitalize" }}>{resultTab} P&L</div>
-              <PeriodGrid data={metrics ? metrics[resultTab] : []} unit={{ daily: "days", weekly: "weeks", monthly: "months", yearly: "years" }[resultTab]} />   {/* ── RUN_FAVOURITES_20260830 ── */}
+              <PeriodGrid data={metrics ? metrics[resultTab] : []} months={metrics?.monthly} unit={{ daily: "days", weekly: "weeks", monthly: "months", yearly: "years" }[resultTab]} />   {/* ── RUN_FAVOURITES_20260830 ── */}
             </Card>
           )}
 
