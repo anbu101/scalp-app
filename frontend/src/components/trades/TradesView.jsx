@@ -19,10 +19,10 @@ export function useNames(admin) {
 }
 const remember = (k, v) => { try { if (v === undefined) return localStorage.getItem(k) === "1"; localStorage.setItem(k, v ? "1" : "0"); } catch { /* private window */ } return !!v; };
 
-/** NIFTY and BANKNIFTY in quiet text; a part of its own because these prices change twice a second */
+/** NIFTY, BANKNIFTY and SENSEX (SENSEX_TICKER_20261230) in quiet text; a part of its own because these prices change twice a second */
 function IndexPrices() {
   const { indices } = useMarketData();
-  const rows = ["NIFTY", "BANKNIFTY"].map((k) => [k, indices?.[k]]).filter(([, d]) => typeof d?.ltp === "number");
+  const rows = ["NIFTY", "BANKNIFTY", "SENSEX"].map((k) => [k, indices?.[k]]).filter(([, d]) => typeof d?.ltp === "number");
   return rows.length ? <span data-testid="index-prices" style={{ marginLeft: "auto", fontSize: 13, color: colors.text.tertiary, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{rows.map(([k, d]) => (
     <span key={k} style={{ marginLeft: 14 }}>{k} <span style={{ color: colors.text.secondary }}>{fmtPrice(d.ltp)}</span>{d.prev_close > 0 && ` ${fmtPct(((d.ltp - d.prev_close) / d.prev_close) * 100, { sign: true, dp: 2 })}`}</span>))}</span> : null;
 }

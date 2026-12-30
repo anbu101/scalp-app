@@ -52,7 +52,8 @@ def reset():
 class Kite:
     def __init__(self, payload=None, exc=None):
         self.payload = payload if payload is not None else {
-            "NSE:NIFTY 50": {"last_price": 22671.3}, "NSE:NIFTY BANK": {"last_price": 55445.75}}
+            "NSE:NIFTY 50": {"last_price": 22671.3}, "NSE:NIFTY BANK": {"last_price": 55445.75},
+            "BSE:SENSEX": {"last_price": 73900.5}}   # ── SENSEX_TICKER_20261230 ──
         self.exc = exc
         self.calls = []
 
@@ -118,8 +119,19 @@ def t_state():
     s = M.snapshot()
     check("snapshot shape unchanged (ltp/prev_close/change/change_pct)",
           set(s["NIFTY"]) == {"ltp", "prev_close", "change", "change_pct"} and s["NIFTY"]["change"] == 48.6, s["NIFTY"])
+    # ── SENSEX_TICKER_20261230 ── an index whose previous close is missing (its own call failed) is asked for again; with all three known, nothing is
+    from datetime import date
+    today = date.today()
     with M._lock:
-        M._prev_close.pop("NIFTY", None)
+        M._prev_close.clear()
+    for n, v in (("NIFTY", 22622.7), ("BANKNIFTY", 55000.0)):
+        M.set_prev_close(n, v, today)
+    one = M.prev_close_reload_needed(today)
+    M.set_prev_close("SENSEX", 73800.0, today)
+    check("one index without a previous close → read again; all three known → nothing to read",
+          one is True and M.prev_close_reload_needed(today) is False, one)
+    with M._lock:
+        M._prev_close.clear()
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -133,20 +145,21 @@ def t_feeder():
     for _ in range(20):
         M.update_ltp("NIFTY", 22600.0)
         M.update_ltp("BANKNIFTY", 55000.0)
+        M.update_ltp("SENSEX", 73900.0)
         clk.t = time.monotonic()
         f.step()
     check("WS-fed machine: 20 cycles → ZERO kite.ltp calls", len(k.calls) == 0, len(k.calls))
 
-    # b) non-admin machine: no WS → one request for both indices, prices land
+    # b) non-admin machine: no WS → one request for all three indices, prices land
     reset()
     k = Kite()
     clk = Clock()
     f, logs = feeder(Mgr(k), clock=clk)
     s = f.step()
     check("no WS feed: exactly one request", len(k.calls) == 1, k.calls)
-    check("…containing both indices in a single call",
-          sorted(k.calls[0]) == sorted(["NSE:NIFTY 50", "NSE:NIFTY BANK"]), k.calls)
-    check("…NIFTY / BANKNIFTY updated", M._ltp.get("NIFTY") == 22671.3 and M._ltp.get("BANKNIFTY") == 55445.75)
+    check("…containing all three indices in a single call",
+          sorted(k.calls[0]) == sorted(["NSE:NIFTY 50", "NSE:NIFTY BANK", "BSE:SENSEX"]), k.calls)
+    check("…NIFTY / BANKNIFTY / SENSEX updated", (M._ltp.get("NIFTY"), M._ltp.get("BANKNIFTY"), M._ltp.get("SENSEX")) == (22671.3, 55445.75, 73900.5))
     check("…next poll in POLL_S (3s)", s == F.POLL_S, s)
     check("…one 'REST fallback active' log line", sum("REST fallback active" in l for l in logs) == 1, logs)
     # c) REST must not mark itself fresh — continuous polling, no 5s gaps
@@ -158,6 +171,7 @@ def t_feeder():
     # d) hand-back: a tick engine starts publishing → feeder goes idle
     M.update_ltp("NIFTY", 22700.0)
     M.update_ltp("BANKNIFTY", 55500.0)
+    M.update_ltp("SENSEX", 74000.0)
     clk.t = time.monotonic()
     f.step()
     f.step()
@@ -170,6 +184,24 @@ def t_feeder():
     f, _ = feeder(Mgr(k), clock=Clock())
     f.step()
     check("only NIFTY WS-fed → feeder still polls (BANKNIFTY would freeze)", len(k.calls) == 1)
+
+    # d2) ── SENSEX_TICKER_20261230 ── ticks for NIFTY and BANKNIFTY but none for the Sensex: it is asked for alone, every 15 s
+    reset()
+    k = Kite()
+    clk = Clock()
+    f, logs = feeder(Mgr(k), clock=clk)
+    slept = 0.0
+    for _ in range(3):
+        M.update_ltp("NIFTY", 22700.0)
+        M.update_ltp("BANKNIFTY", 55500.0)
+        with M._lock:
+            M._ltp_ws_ts["NIFTY"] = M._ltp_ws_ts["BANKNIFTY"] = clk.t
+        s = f.step()
+        slept += s
+        clk.t += s
+    check("only the Sensex without ticks → asked for alone, every 15 s; the ticks of the other two are not touched",
+          k.calls == [["BSE:SENSEX"]] * 3 and slept == 3 * F.SENSEX_POLL_S == 45.0 and M._ltp["SENSEX"] == 73900.5
+          and M._ltp["NIFTY"] == 22700.0, (k.calls, slept))
 
     # e) market closed / holiday → nothing
     reset()

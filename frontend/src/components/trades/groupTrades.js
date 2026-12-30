@@ -153,6 +153,12 @@ export function groupTrades(rows, { book, from = null, to = null, chargesOf = nu
   return [...sets].map(([k, ls]) => toTrade(k.slice(k.indexOf("|") + 1), ls)).sort((a, b) => b.openedTs - a.openedTs);
 }
 
+/** ── CLOSED_LIKE_TRADES_20261230 ── (TD-430) the legs of ONE closed position, as the Dashboard's list gets them, as a trade of this page: the server has grouped them already */
+export function tradeOf(rows, sid, book, id) {
+  const range = { book, from: null, to: null, chargesOf: (r) => num(r.charges), times: null };
+  return toTrade(String(id), rows.map((r, i) => toLeg({ strategy_id: sid, ...r, trade_id: `${id}#${i}` }, range, i)));
+}
+
 /** An open trade with the prices of now, before charges. pnl = its closed legs + its open legs; null while a price is missing. */
 export function withPrices(t, prices) {
   if (!t.open) return t;

@@ -154,6 +154,11 @@ std = R.vet_state()
 check("standard licence: the same figures", std["today_net"] == s["today_net"] and std["day"]["closed_today"] == 1
       and [g["net"] for g in std["closed"]] == [g["net"] for g in s["closed"]])
 check("standard licence: reasons masked", all(g["reason"] == "CLOSED" for g in std["closed"]))
+# ── CLOSED_LIKE_TRADES_20261230 ── (TD-430) the legs the card unfolds, named as the rows of the Trades page
+check("every closed group brings its legs; for a standard licence without their reasons",
+      all(g["leg_rows"] for g in s["closed"]) and all(set(x) >= {"symbol", "entry_price", "exit_price", "pnl_value", "exit_time"} for g in s["closed"] for x in g["leg_rows"])
+      and [len(g["leg_rows"]) for g in std["closed"]] == [len(g["leg_rows"]) for g in s["closed"]]
+      and {x.get("exit_reason") for g in std["closed"] for x in g["leg_rows"]} <= {"CLOSED", None}, str(std["closed"])[:500])
 set_admin(True)
 check("admin: real reasons", {g["reason"] for g in R.vet_state()["closed"]} == {"FLIP", "SIGNAL_EXIT"})
 

@@ -199,7 +199,8 @@ _real_mis = MIS.MarketIndicesState.snapshot
 MIS.MarketIndicesState.snapshot = classmethod(lambda cls: {
     "NIFTY": {"ltp": 25744.684, "prev_close": 25660.0, "change": 84.68, "change_pct": 0.33},
     "BANKNIFTY": {"ltp": None, "prev_close": 63581.0, "change": None, "change_pct": None},
-    "SENSEX": {"ltp": 1.0, "prev_close": 1.0}})
+    "SENSEX": {"ltp": 73900.504, "prev_close": 73800.0},   # ── SENSEX_TICKER_20261230 ──
+    "MIDCAP": {"ltp": 1.0, "prev_close": 1.0}})
 ix_ok = snapshot.build().get("indices")
 MIS.MarketIndicesState.snapshot = classmethod(lambda cls: {"NIFTY": {"ltp": True, "prev_close": 25660.0},
                                                             "BANKNIFTY": {"ltp": 0, "prev_close": 63581.0}})
@@ -207,10 +208,10 @@ ix_junk = snapshot.build().get("indices")
 MIS.MarketIndicesState.snapshot = classmethod(lambda cls: (_ for _ in ()).throw(RuntimeError("state gone")))
 ix_broken = snapshot.build()
 MIS.MarketIndicesState.snapshot = _real_mis
-check("TC-MON-0052 snapshot carries NIFTY / BANKNIFTY last price and previous close as the app's badges hold them "
+check("TC-MON-0052 snapshot carries NIFTY / BANKNIFTY / SENSEX last price and previous close as the app's badges hold them "
       "(rounded to paise); an index with a missing, zero or non-number price is left out, other indices are never "
       "sent, and an index state that fails gives {} while the snapshot is still built",
-      ix_ok == {"NIFTY": {"ltp": 25744.68, "prev_close": 25660.0}} and ix_junk == {}
+      ix_ok == {"NIFTY": {"ltp": 25744.68, "prev_close": 25660.0}, "SENSEX": {"ltp": 73900.5, "prev_close": 73800.0}} and ix_junk == {}
       and ix_broken.get("indices") == {} and "rows" in ix_broken, (ix_ok, ix_junk, ix_broken))
 # ── STILL_WORKING_20261224 ── (TD-343) what the still-working watcher sees now goes with the snapshot
 import app.services.still_working as SW   # noqa: E402

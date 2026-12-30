@@ -104,7 +104,8 @@ class MarketIndicesState:
         a wrong number.
 
         Returns True when a (re)load should be attempted:
-          - store is empty (startup loader failed / not yet run), or
+          - store is empty (startup loader failed / not yet run),
+          - an index has none yet, or
           - stale entries were just cleared.
         """
         with cls._lock:
@@ -123,7 +124,8 @@ class MarketIndicesState:
             if stale:
                 return True
 
-            return False
+            # ── SENSEX_TICKER_20261230 ── (TD-429) one index without yesterday's close (its own call failed) is asked for again too
+            return any(idx not in cls._prev_close for idx in cls._INDEX_KEYS)
     # ── INDEX_PREVCLOSE_ROLLOVER END (set_prev_close) ──
 
     # -------------------------

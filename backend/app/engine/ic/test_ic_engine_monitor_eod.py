@@ -18,7 +18,8 @@ for n in ["app", "app.event_bus", "app.config", "app.risk", "app.marketdata",
 _mk("app.event_bus.audit_logger").write_audit_log = lambda *a, **k: None
 ALERTS = []
 _mk("app.event_bus.inapp_events").record_alert = \
-    lambda code, message, **k: ALERTS.append(code)
+    lambda code, message, **k: (ALERTS.append(code), MODES.append((code, k.get("mode"))))
+MODES = []                                             # ── IC_LATE_ALERT_20261230 ── the book an alert was filed under
 
 class _Cfg:
     BASE = {"entry_time": "09:18", "exit_time": "15:28",
@@ -113,6 +114,11 @@ IST = timezone(timedelta(minutes=330))
 def T(hm, s=0):
     h, m = hm.split(":")
     return datetime(2026, 7, 6, int(h), int(m), s, tzinfo=IST)
+
+
+@pytest.fixture(autouse=True)
+def _no_entry_day():                                   # ── IC_LATE_ALERT_20261230 ── every test starts on a day whose entry nobody dealt with
+    ic_carry_store._day_path(TEST_SID).unlink(missing_ok=True)
 
 
 # ── ET: engine scheduling logic ─────────────────────────────────────────────
@@ -743,6 +749,49 @@ def test_et7c_morning_close_done_inside_grace_is_silent():
     e._step(T("09:16", 15))                       # the 16 Nov sequence
     assert "IC_MORNING_STUCK" not in ALERTS
     assert e._morning_incomplete_since is None
+
+
+# ── IC_LATE_ALERT_20261230 ── (DEF-417) "trade skipped" at every start of the app
+def _late(at="11:00", gm=None):
+    """A fresh start of the app at this time: a new engine, nothing in memory. The skip itself must not change."""
+    ALERTS.clear(); MODES.clear()
+    gm = gm or SpyGM(); e = ENG.ICEngine(gm, SpyBroker())
+    e._step(T(at))
+    assert e._attempt_date is not None and not gm.opened      # the late-entry guard: skipped, whatever is said
+    return [m for m in MODES if m[0] == "IC_LATE_SKIP"]
+
+def test_la1_said_once_a_day_not_at_every_start():
+    assert _late("11:00") == [("IC_LATE_SKIP", "paper")]
+    assert _late("12:00") == [] and _late("14:10") == []
+
+def test_la2_a_day_that_was_dealt_with_is_not_called_missed():
+    e = ENG.ICEngine(SpyGM(), SpyBroker())
+    e._attempt_entry = lambda cfg: "FINAL"                    # traded, or decided against, at 09:18
+    e._step(T("09:18", 5))
+    assert ic_carry_store.entry_day_marked(TEST_SID, "2026-07-06")
+    assert _late("13:00") == []
+    assert not ic_carry_store.entry_day_marked(TEST_SID, "2026-07-07")   # tomorrow is a new day
+
+def test_la3_nothing_is_said_when_the_market_is_closed(monkeypatch):
+    monkeypatch.setattr(sys.modules["app.utils.market_hours"], "is_market_open", lambda: False)
+    assert _late("20:09") == []
+    monkeypatch.setattr(sys.modules["app.utils.market_hours"], "is_market_open", lambda: 1 / 0)
+    assert len(_late("11:00")) == 1                           # unknown: said rather than kept quiet
+
+@pytest.mark.parametrize("mode,want", [("LIVE", "live"), ("PAPER_LIVE", "live"), ("PAPER", "paper"), (None, "paper"), ("OFF", None)])
+def test_la4_filed_under_the_book_the_strategy_trades(monkeypatch, mode, want):
+    monkeypatch.setitem(_Cfg.strategy, "trade_execution_mode", mode)
+    assert _late() == ([("IC_LATE_SKIP", want)] if want else [])
+
+def test_la5_the_marker_never_decides_an_entry(monkeypatch):
+    ic_carry_store.mark_entry_day(TEST_SID, "2026-07-06")     # as if dealt with; then a start inside the window
+    e = ENG.ICEngine(SpyGM(), SpyBroker()); tried = []
+    e._attempt_entry = lambda cfg: tried.append(1) or "FINAL"
+    e._step(T("09:18", 30))
+    assert tried == [1]
+    monkeypatch.setattr(ic_carry_store, "STATE_DIR", Path("/dev/null/no"))
+    ic_carry_store.mark_entry_day(TEST_SID, "2026-07-06")     # a disk that refuses: no error, and the alert is said
+    assert len(_late("11:00")) == 1
 
 
 if __name__ == "__main__":

@@ -28,7 +28,8 @@ def at(h, m, day=17):
 
 MONO = [1000.0]
 IP._mono = lambda: MONO[0]
-SNAP = {"NIFTY": {"ltp": 25492.7, "prev_close": 25291.1}, "BANKNIFTY": {"ltp": 61982.4, "prev_close": 61575.85}}
+SNAP = {"NIFTY": {"ltp": 25492.7, "prev_close": 25291.1}, "BANKNIFTY": {"ltp": 61982.4, "prev_close": 61575.85},
+        "SENSEX": {"ltp": 82417.35, "prev_close": 82671.9}}   # ── SENSEX_TICKER_20261230 ──
 IP._snapshot = lambda: SNAP
 calls = []
 
@@ -64,7 +65,7 @@ check("TC-IDX-0012", nf["path"][0] == [555, 25300.0] and [599, 25344.0] in nf["p
       and all(p[0] >= 555 for p in nf["path"]),
       "Kite's 1-minute closes for TODAY (yesterday dropped) + the live price as the forming minute")
 check("TC-IDX-0013", nf["prev_close"] == 25291.1 and nf["ltp"] == 25492.7 and nf["source"] == "kite+live"
-      and {c[0] for c in calls} == {256265, 260105} and calls[0][3] == "minute" and calls[0][1].endswith("09:15:00"),
+      and {c[0] for c in calls} == {256265, 260105, 265} and calls[0][3] == "minute" and calls[0][1].endswith("09:15:00"),
       "prev close and price from the index state (same as the badges); one 1-minute call per index from 09:15")
 n0 = len(calls)
 MONO[0] += 30
@@ -72,7 +73,7 @@ IP.build(at(10, 30))
 check("TC-IDX-0014", len(calls) == n0, "read again within a minute → no new Kite call (cached)")
 MONO[0] += 31
 IP.build(at(10, 31))
-check("TC-IDX-0015", len(calls) == n0 + 2, "a minute later → one call per index again")
+check("TC-IDX-0015", len(calls) == n0 + 3, "a minute later → one call per index again")
 # own samples fill minutes Kite has not closed
 IP.sample(at(10, 40))
 SNAP["NIFTY"]["ltp"] = 25500.0
@@ -113,7 +114,7 @@ IP.build(at(16, 0))
 n0 = len(calls)
 MONO[0] += 120
 IP.build(at(16, 2))
-check("TC-IDX-0021", n0 == 2 and len(calls) == n0, "after the close the cached line is kept for 15 minutes")
+check("TC-IDX-0021", n0 == 3 and len(calls) == n0, "after the close the cached line is kept for 15 minutes")
 
 # ── route + per-minute job
 src = open(FR.__file__, encoding="utf-8").read()

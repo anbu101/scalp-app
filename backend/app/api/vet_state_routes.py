@@ -185,6 +185,11 @@ def _closed_groups(rows, day0):
             "net_today": round(sum(_n(l) for l in legs if int(l.get("exit_ts") or 0) >= day0), 2),
             "net_earlier": round(sum(_n(l) for l in legs if int(l.get("exit_ts") or 0) < day0), 2),
             "earlier_ts": max([int(l["exit_ts"]) for l in legs if int(l.get("exit_ts") or 0) < day0] or [0]) or None,
+            "leg_rows": [{"group_id": gid, "symbol": l.get("tradingsymbol"),   # ── CLOSED_LIKE_TRADES_20261230 ── (TD-430) one row per leg, named as on the Trades page
+                          "trade_direction": "SHORT" if l.get("direction") in ("SELL", "SHORT") else "LONG",
+                          "qty": l.get("qty"), "lots": l.get("lots"), "entry_price": l.get("entry_price"), "exit_price": l.get("exit_price"),
+                          "entry_time": l.get("entry_ts"), "exit_time": l.get("exit_ts"), "exit_reason": l.get("exit_reason"),
+                          "pnl_value": l.get("pnl"), "charges": l.get("charges")} for l in legs],
         })
     out.sort(key=lambda g: g["exit_ts"] or 0, reverse=True)
     return out

@@ -22,12 +22,7 @@ import ClosedRecent, { useClosedGroups } from "./ClosedRecent";
 
 export const SELF_RENDERING = new Set(["IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA_V2", "VET_V1"]);   // ── DASH_MODERN_20260925 ── exported for StrategyHost.RecentSlot
 
-// Column wording per strategy; everything else is the shared default.
-const LABELS = {
-  TSG_V1:   { entryLabel: "Credit", exitLabel: "Debit", emptyText: "No closed strangles yet." },
-  TSG_V2:   { entryLabel: "Credit", exitLabel: "Debit", emptyText: "No closed strangles yet." },   // ── TSG_V2_20261216 ──
-  SCALP_V1: { entryLabel: "Sold @", exitLabel: "Covered @" },
-};
+const EMPTY = { TSG_V1: "No closed strangles yet.", TSG_V2: "No closed strangles yet." };   // ── TSG_V2_20261216 ──
 
 export default function ClosedRecentFor({ strategyId }) {
   const own = !strategyId || SELF_RENDERING.has(strategyId);
@@ -35,15 +30,12 @@ export default function ClosedRecentFor({ strategyId }) {
   // hooks run unconditionally; a null url makes the poller a no-op
   const data = useClosedGroups(own ? null : `${getApiBase()}/api/closed/${strategyId}`);
   if (own) return null;
-  const l = LABELS[strategyId] || {};
   return (
     <ClosedRecent
       groups={data.groups}
       todayNet={data.today_net}
       showParams={isAdminUi}
-      entryLabel={l.entryLabel}
-      exitLabel={l.exitLabel}
-      emptyText={data.loaded ? ((isAdminUi && l.emptyText) || "No closed positions yet.") : "Loading closed positions…"}
+      emptyText={data.loaded ? ((isAdminUi && EMPTY[strategyId]) || "No closed positions yet.") : "Loading closed positions…"}
       style={{ marginTop: spacing.md }}
       strategyId={strategyId}   /* ── TRADE_REPLAY_STREAM_20261017 ── replay lookup */
     />

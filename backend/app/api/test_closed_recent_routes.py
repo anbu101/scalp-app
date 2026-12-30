@@ -87,6 +87,9 @@ s = R.get_closed_recent("ORB_V1")
 g0 = s["groups"][0]
 check("open row excluded; newest exit first", [g["label"] for g in s["groups"]] == ["NIFTY2692223400CE", "NIFTY2691523300PE"])
 check("net = booked net_pnl", g0["net"] == 90 * 650 - 50 and g0["charges"] == 50 and g0["approx"] is False)
+# ── CLOSED_LIKE_TRADES_20261230 ── (TD-430) the legs the card unfolds, named as the rows of the Trades page
+check("one leg to unfold, with its own figures", [(x["symbol"], x["trade_direction"], x["entry_price"], x["exit_price"], x["exit_time"], x["pnl_value"], x["charges"]) for x in g0["leg_rows"]]
+      == [("NIFTY2692223400CE", "LONG", 180.0, 270.0, DAY0 + 900, 90 * 650, 50)], str(g0.get("leg_rows")))
 check("kind L, reason, entry/exit", (g0["kind"], g0["reason"], g0["entry"], g0["exit"]) == ("L", "TP", 180.0, 270.0))
 check("exit 1s before IST midnight is NOT today", s["groups"][1]["today"] is False and g0["today"] is True)
 check("today_net / closed_today", s["today_net"] == 90 * 650 - 50 and s["closed_today"] == 1)

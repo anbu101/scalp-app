@@ -21,6 +21,7 @@ from functools import wraps
 
 # ── UI_ONE_LOOK_20261225 ── (TD-360) ready: does the strategy decide yet, a plain yes or no without the numbers behind it
 # ── SNX_LIVE_SAFE_20261228 ── unsettled: a real order of the user's that the broker has not confirmed
+# ── CLOSED_LIKE_TRADES_20261230 ── leg_rows: the legs of a closed position, each with the fields of this list only (no stop, no target, no reason)
 KEEP = frozenset("""
  ok error running ready engine_up strategy mode phase frozen disabled latched_today day_blocked paper heartbeat_ts server_ts
  cfg day position position_source second_leg group legs trades closed open open_trade sell hedge selection CE PE summary signal_engine
@@ -28,7 +29,7 @@ KEEP = frozenset("""
  qty lots lot_size entry entry_price buy_price entry_ts entry_time entry_date exit exit_price exit_ts exit_time
  mark mark_src last_mark ltp_age_s ltp open_pnl pnl pnl_value gross charges net net_pnl realized realized_pnl unrealized_pnl mtm
  day_mtm peak_mtm open_legs open_legs_priced open_legs_total state status trade_mode carried carry_committed exit_reason reason
- guarded skip_reason groups book kind label sub approx today today_net closed_today closed_positions net_today net_earlier earlier_ts unsettled
+ guarded skip_reason groups leg_rows book kind label sub approx today today_net closed_today closed_positions net_today net_earlier earlier_ts unsettled
 """.split())
 
 # A second leg sits under the name of the rule that opens it; a trigger order's id becomes "is there one": a LIVE

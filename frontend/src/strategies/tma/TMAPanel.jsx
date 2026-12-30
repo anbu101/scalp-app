@@ -276,8 +276,7 @@ export default function TMAPanel({ ltpMap = {} }) {
         groups={closedGroups}
         todayNet={netToday}
         showParams={showParams}
-        entryLabel="Sold @"
-        exitLabel="Covered @"
+        strategyId="TMA_V1"
         emptyText={showParams
           ? `No closed spreads yet — signals fire at 5m boundaries inside the entry window${sigEng.candles != null ? ` · engine fed ${sigEng.candles} candles, ${sigEng.signals_emitted || 0} signals` : ""}.`
           : "No closed positions yet."}

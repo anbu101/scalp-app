@@ -99,6 +99,13 @@ check("net = gross - booked charges (4×50)", abs(g.get("net", 0) - (exp_gross -
 check("today by EXIT ts, single reason collapsed", g.get("today") is True and g.get("reason") == "NEXT_OPEN")
 check("today_net / closed_today", abs(s["today_net"] - (exp_gross - 200)) < 0.01 and s["closed_today"] == 1)
 check("lots from the short legs", g.get("lots") == 10)
+# ── CLOSED_LIKE_TRADES_20261230 ── (TD-430) the legs the card unfolds, named as the rows of the Trades page
+_l = {x["symbol"]: x for x in g.get("leg_rows", [])}
+check("every leg with its own prices, times and P&L; together they are the group's", len(_l) == 4
+      and {k: _l["NIFTY2692223400CE"][k] for k in ("trade_direction", "qty", "lots", "entry_price", "exit_price", "exit_reason", "charges")}
+      == {"trade_direction": "SHORT", "qty": 650, "lots": 10, "entry_price": 63.5, "exit_price": 40.0, "exit_reason": "NEXT_OPEN", "charges": 50}
+      and _l["NIFTY2692222850PE"]["trade_direction"] == "LONG" and _l["NIFTY2692223400CE"]["exit_time"] == DAY0 + 60
+      and abs(sum(x["pnl_value"] - x["charges"] for x in _l.values()) - g["net"]) < 0.02, str(_l))
 
 print("── 3. partially closed condor is NOT a closed position")
 condor(paper, "IC_V2", "gB", DAY0 + 100, {"L1": ("SL", DAY0 + 500)}, LEGS)

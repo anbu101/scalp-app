@@ -149,6 +149,7 @@ function DashboardHeader({ indices }) {
       <div style={{ display: "flex", alignItems: "center", gap: spacing.sm, flexWrap: "wrap" }}>
         <MarketBadge name="NIFTY"     data={indices.NIFTY}     />
         <MarketBadge name="BANKNIFTY" data={indices.BANKNIFTY} />
+        <MarketBadge name="SENSEX"    data={indices.SENSEX}    />{/* ── SENSEX_TICKER_20261230 ── */}
         <span style={{ fontSize: 12, fontWeight: 600, padding: "5px 14px", borderRadius: 20,
           background: session.bg, color: session.color, border: `1px solid ${alpha(session.color, 25)}`, letterSpacing: "0.3px" }}>
           {session.label}

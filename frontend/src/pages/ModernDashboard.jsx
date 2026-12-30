@@ -165,6 +165,7 @@ export default function ModernDashboard() {
             <style>{`.md-idx::-webkit-scrollbar { display: none; } .md-idx { scrollbar-width: none; }`}</style>
             <span style={{ flex: "0 0 auto" }}><MarketBadge name="NIFTY" data={indices?.NIFTY} /></span>
             <span style={{ flex: "0 0 auto" }}><MarketBadge name="BANKNIFTY" data={indices?.BANKNIFTY} /></span>
+            <span style={{ flex: "0 0 auto" }}><MarketBadge name="SENSEX" data={indices?.SENSEX} /></span>{/* ── SENSEX_TICKER_20261230 ── */}
           </div>
         </div>
       )}
@@ -177,6 +178,7 @@ export default function ModernDashboard() {
         <div style={{ marginLeft: "auto", display: "flex", alignItems: "baseline", gap: SPACE.lg, flexWrap: "wrap" }}>
           <MarketBadge name="NIFTY" data={indices?.NIFTY} />
           <MarketBadge name="BANKNIFTY" data={indices?.BANKNIFTY} />
+          <MarketBadge name="SENSEX" data={indices?.SENSEX} />{/* ── SENSEX_TICKER_20261230 ── */}
           <span title={error ? String(error) : "fleet feed"} style={{ ...TYPE.meta, color: feedStale || trouble ? COLOR.down : COLOR.muted }}>
             {!loaded ? "loading feed" : feedStale ? (!data ? "" : error ? `not updated since ${fmtTime(ts)}` : `feed stale ${feedAge}s`) : trouble || "books live"}
           </span>

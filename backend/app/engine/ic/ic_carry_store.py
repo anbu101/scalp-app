@@ -44,6 +44,29 @@ def _carry_path(strategy_id: str) -> Path:
 def _session_path(strategy_id: str) -> Path:
     return STATE_DIR / f"{strategy_id}_session.json"
 
+
+# ── IC_LATE_ALERT_20261230 ── (DEF-417) the last day whose entry time was dealt with (tried, skipped, or said to be missed). The engine
+# kept that in memory only, so every start of the app later in the day called the day missed. Read for the bell alone:
+# no entry and no exit depends on it, and a file that cannot be read only means that the bell may say it once more.
+def _day_path(strategy_id: str) -> Path:
+    return STATE_DIR / f"{strategy_id}_entry_day.txt"
+
+
+def mark_entry_day(strategy_id: str, day: str) -> None:
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        _day_path(strategy_id).write_text(day, encoding="utf-8")
+    except Exception as e:
+        write_audit_log(f"[IC][{strategy_id}][ENGINE] entry day not written: {e!r}")
+
+
+def entry_day_marked(strategy_id: str, day: str) -> bool:
+    try:
+        return _day_path(strategy_id).read_text(encoding="utf-8").strip() == day
+    except Exception:
+        return False
+
+
 CARRY_VERSION   = 1
 SESSION_VERSION = 1
 

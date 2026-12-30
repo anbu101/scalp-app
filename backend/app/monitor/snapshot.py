@@ -124,7 +124,7 @@ def trade_ready_now(now: float) -> bool | None:
         return None
 
 
-INDEX_KEYS = ("NIFTY", "BANKNIFTY")   # ── FLEET_WEB_HERO_20261218 ──
+INDEX_KEYS = ("NIFTY", "BANKNIFTY", "SENSEX")   # ── FLEET_WEB_HERO_20261218 ──   ── SENSEX_TICKER_20261230 ──
 
 
 def indices() -> Dict[str, Any]:

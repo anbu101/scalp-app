@@ -1,6 +1,6 @@
 # backend/app/api/index_path.py
 #
-# ── INDEX_PATH_20261117 ── today's 1-minute NIFTY and BANKNIFTY line for the Dashboard
+# ── INDEX_PATH_20261117 ── today's 1-minute NIFTY, BANKNIFTY and SENSEX line for the Dashboard
 # (option C: the market drawn behind the MTM chart). Served by GET /api/fleet/indices
 # (fleet_today_routes). Read-only; no orders, no strategy state.
 #
@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 IST = timezone(timedelta(hours=5, minutes=30))
-TOKENS = {"NIFTY": 256265, "BANKNIFTY": 260105}   # Kite's NIFTY 50 / NIFTY BANK index tokens
+TOKENS = {"NIFTY": 256265, "BANKNIFTY": 260105, "SENSEX": 265}   # Kite's NIFTY 50 / NIFTY BANK / SENSEX index tokens   # ── SENSEX_TICKER_20261230 ──
 OPEN_MIN, CLOSE_MIN = 555, 930                   # 09:15 … 15:30 IST
 KITE_EVERY_S = 60.0
 

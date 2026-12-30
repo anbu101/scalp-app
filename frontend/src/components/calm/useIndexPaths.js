@@ -1,5 +1,5 @@
 // frontend/src/components/calm/useIndexPaths.js — ── INDEX_PATH_20261117 ──
-// Today's NIFTY / BANKNIFTY line from GET /api/fleet/indices (Kite 1-minute history +
+// Today's NIFTY / BANKNIFTY / SENSEX line from GET /api/fleet/indices (Kite 1-minute history +
 // the app's own samples), every 30 s in session, 5 min outside; the live price from the
 // app-wide index poll (useMarketData, 500 ms) replaces the forming minute so the line's
 // tip moves with the badge. Last good payload kept through a failed poll.
@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getApiBase } from "../../api/base";
 import { useMarketData } from "../../context/MarketDataContext";
 
-export const INDEX_KEYS = ["NIFTY", "BANKNIFTY"];
+export const INDEX_KEYS = ["NIFTY", "BANKNIFTY", "SENSEX"];   // ── SENSEX_TICKER_20261230 ──
 
 export function useIndexPaths(nowMin, session) {
   const { indices } = useMarketData();

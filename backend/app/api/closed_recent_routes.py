@@ -123,7 +123,7 @@ def _norm(d: dict, *, book: str, rid, open_: bool) -> dict:
             "entry": ent, "exit": ext,
             "entry_ts": int(d.get("entry_time") or 0),
             "exit_ts": (int(d["exit_time"]) if d.get("exit_time") else None),
-            "reason": d.get("exit_reason"), "open": open_,
+            "reason": d.get("exit_reason"), "open": open_, "sl": d.get("sl_price"), "tp": d.get("tp_price"),
             "gross": gross, "charges": charges, "net": net, "approx": approx,
             "leg": d.get("trade_class") or d.get("slot")}
 
@@ -136,7 +136,7 @@ def _legs(sid: str, warnings: list) -> List[dict]:
             for r in conn.execute(
                     "SELECT paper_trade_id, trade_mode, symbol, trade_direction, qty, lots,"
                     " entry_price, exit_price, exit_reason, entry_time, exit_time, state,"
-                    " pnl_value, total_charges, net_pnl, trade_class"
+                    " pnl_value, total_charges, net_pnl, trade_class, *"   # (*: stop and target where the row has them)
                     " FROM paper_trades WHERE strategy_name=?"
                     " ORDER BY entry_time DESC LIMIT ?", (sid, ROW_LIMIT)):
                 d = dict(r)
@@ -219,7 +219,12 @@ def _group(legs: List[dict], day0: int, basket: bool) -> Optional[dict]:
          # ── CLOSED_TODAY_LEGS_20261030 ── a position whose legs closed on different days
          "net_today": round(sum(l["net"] for l in legs if l["exit_ts"] >= day0), 2),
          "net_earlier": round(sum(l["net"] for l in legs if l["exit_ts"] < day0), 2),
-         "earlier_ts": max([l["exit_ts"] for l in legs if l["exit_ts"] < day0] or [0]) or None}
+         "earlier_ts": max([l["exit_ts"] for l in legs if l["exit_ts"] < day0] or [0]) or None,
+         "leg_rows": [{"symbol": l["symbol"], "trade_direction": "SHORT" if l["short"] else "LONG", "qty": l["qty"], "lots": l["lots"],
+                       "entry_price": l["entry"], "exit_price": l["exit"], "entry_time": l["entry_ts"], "exit_time": l["exit_ts"],
+                       "exit_reason": l["reason"], "sl_price": l.get("sl"), "tp_price": l.get("tp"),
+                       "pnl_value": None if l["exit"] is None else round(l["gross"], 2), "charges": round(l["charges"], 2)}
+                      for l in legs]}   # ── CLOSED_LIKE_TRADES_20261230 ── (TD-430) what the card unfolds, named as on the Trades page
     if not basket or len(legs) == 1:
         g.update({"label": main["symbol"], "sub": None, "entry": main["entry"],
                   "exit": main["exit"], "reason": main["reason"]})

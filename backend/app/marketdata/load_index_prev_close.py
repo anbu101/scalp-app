@@ -12,6 +12,7 @@ import time
 INDEX_MAP = {
     "NIFTY":     "NIFTY 50",
     "BANKNIFTY": "NIFTY BANK",
+    "SENSEX":    "SENSEX",   # ── SENSEX_TICKER_20261230 ── (TD-429) BSE's index, in the same list and segment
 }
 
 
@@ -23,6 +24,7 @@ def seed_index_ltp_once(kite):
         data = kite.ltp([
             "NSE:NIFTY 50",
             "NSE:NIFTY BANK",
+            "BSE:SENSEX",   # ── SENSEX_TICKER_20261230 ──
         ])
 
         if "NSE:NIFTY 50" in data:
@@ -37,13 +39,19 @@ def seed_index_ltp_once(kite):
                 MarketIndicesState.update_ltp("BANKNIFTY", ltp)
                 write_audit_log(f"[INDEX] BANKNIFTY LTP seeded: {ltp}")
 
+        if "BSE:SENSEX" in data:   # ── SENSEX_TICKER_20261230 ──
+            ltp = float(data["BSE:SENSEX"]["last_price"])
+            if ltp > 0:
+                MarketIndicesState.update_ltp("SENSEX", ltp)
+                write_audit_log(f"[INDEX] SENSEX LTP seeded: {ltp}")
+
     except Exception as e:
         write_audit_log(f"[INDEX][WARN] Failed to seed index LTP: {e}")
 
 
 def load_index_prev_close_once(kite):
     """
-    Load previous trading day's close for NIFTY & BANKNIFTY.
+    Load previous trading day's close for NIFTY, BANKNIFTY & SENSEX.
 
     KEY FIX: We find the last candle whose date is strictly BEFORE today.
     This correctly handles:

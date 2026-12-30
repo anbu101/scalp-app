@@ -290,7 +290,7 @@ def _ic_rows(conn, sid: str, limit_legs: int, warnings: list):
         for r in conn.execute(
                 "SELECT group_id, trade_class, symbol, trade_direction, qty, lots,"
                 " entry_price, exit_price, exit_reason, entry_time, exit_time,"
-                " state, pnl_value, total_charges, net_pnl"
+                " state, pnl_value, total_charges, net_pnl, *"   # (*: stop and target where the row has them)
                 " FROM paper_trades WHERE strategy_name=? AND group_id IS NOT NULL"
                 " ORDER BY entry_time DESC LIMIT ?", (sid, limit_legs)):
             d = dict(r)
@@ -303,7 +303,7 @@ def _ic_rows(conn, sid: str, limit_legs: int, warnings: list):
     try:
         for r in conn.execute(
                 "SELECT group_id, trade_class, symbol, trade_direction, qty,"
-                " entry_price, exit_price, exit_reason, entry_time, exit_time, state"
+                " entry_price, exit_price, exit_reason, entry_time, exit_time, state, *"
                 " FROM trades WHERE strategy_id=? AND group_id IS NOT NULL"
                 " ORDER BY entry_time DESC LIMIT ?", (sid, limit_legs)):
             d = dict(r)
@@ -336,6 +336,7 @@ def _ic_groups(rows, day0: int):
         approx = False
         gross = charges = net = 0.0
         credit = debit = 0.0
+        leg_rows = []                          # ── CLOSED_LIKE_TRADES_20261230 ── (TD-430) what the card unfolds: one row per leg, named as on the Trades page
         net_today = net_earlier = 0.0          # ── CLOSED_TODAY_LEGS_20261030 ── split by each LEG's exit day
         earlier_ts = None
         for l in legs:
@@ -360,6 +361,11 @@ def _ic_groups(rows, day0: int):
                 approx = approx or not ok
                 n = g - c
             gross, charges, net = gross + g, charges + c, net + n
+            leg_rows.append({"group_id": gid, "symbol": l["symbol"], "trade_direction": "SHORT" if short else "LONG",
+                             "qty": qty, "lots": l.get("lots"), "entry_price": ent, "exit_price": ext,
+                             "entry_time": l.get("entry_time"), "exit_time": l.get("exit_time"), "exit_reason": l.get("exit_reason"),
+                             "sl_price": l.get("sl_price"), "tp_price": l.get("tp_price"),
+                             "pnl_value": None if ext is None else round(g, 2), "charges": round(c, 2)})
             if int(l.get("exit_time") or 0) >= day0:
                 net_today += n
             else:
@@ -398,6 +404,7 @@ def _ic_groups(rows, day0: int):
             "gross": round(gross, 2), "charges": round(charges, 2),
             "net": round(net, 2), "approx": approx, "today": exit_ts >= day0,
             "net_today": round(net_today, 2), "net_earlier": round(net_earlier, 2), "earlier_ts": earlier_ts,
+            "leg_rows": leg_rows,
         })
     out.sort(key=lambda g: g["exit_ts"], reverse=True)
     return out

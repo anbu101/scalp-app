@@ -216,15 +216,17 @@ def closed(b):
     for level, settings, w in (("admin", ALL_PAGES, 390), ("user", PLAIN, 360), ("admin", ALL_PAGES, 1100)):
         p = desk(b, level=level, settings=settings, width=w, height=844, more={"**/api/tma2/trades*": lambda: {"trades": rows}, "**/api/tma2/status": lambda: {"open_legs": 0, "diag": {}, "group": None}})
         cards = p.pg.locator("[data-testid=closed-card]")
+        for i in range(cards.count()):                                     # ── CLOSED_LIKE_TRADES_20261230 ── a press unfolds the legs
+            cards.nth(i).click()
         got = [re.sub(r"\s+", " ", t) for t in cards.all_inner_texts()]
         if w > 700:
-            check("TC-UIFIT-0029", got == [] and p.pg.get_by_text("Closed positions · today and recent").count() == 1 and p.pg.locator("th", has_text=re.compile("Net P&L", re.I)).count() == 1, "a computer keeps the table", got)
-            row = re.sub(r"\s+", " ", p.pg.locator("tr", has_text="Target reached").first.inner_text())
-            check("TC-UIFIT-0032", all(x in row for x in ("Sold", "25,050 CE 24 Nov", "+ hedge 26,100 CE 24 Nov", "+₹5,834")) and "NIFTY26N24" not in row, "the closed positions name contracts and reasons in the words of the panel above", row)
+            check("TC-UIFIT-0029", got == [] and p.pg.get_by_text("Closed positions · today and recent").count() == 1 and p.pg.locator("th", has_text=re.compile("How it ended", re.I)).count() == 1, "a computer keeps the table", got)
+            row = re.sub(r"\s+", " ", p.pg.locator("tr[data-closed]", has_text="Target reached").first.inner_text())
+            check("TC-UIFIT-0032", all(x in row for x in ("Call spread", "25,050 CE 24 Nov", "+₹5,834")) and "NIFTY26N24" not in row, "the closed positions name contracts and reasons in the words of the panel above", row)
         else:
             wide_ = cards.evaluate_all("(l) => l.flatMap((c) => [...c.querySelectorAll('*')]).filter((e) => e.getBoundingClientRect().right > innerWidth).length")
             why = ("Target reached", "Stop hit") if level == "admin" else ("lots", "lots")   # ── UI_SAY_IT_20261225 ── (TD-356) a standard licence reads no reason and no "hedge"
-            check("TC-UIFIT-0028", len(got) == 2 and wide_ == 0 and (level == "admin" or not re.search("CLOSED|hedge", " ".join(got))) and all(x in got[0] for x in ("25,050 CE 24 Nov", "26,100 CE", "Sold", "+₹5,834", why[0], "2 lots", "191.40 → 142.10", "charges ₹120")) and all(x in got[1] for x in ("−₹3,539", why[1], "16 Nov")),
+            check("TC-UIFIT-0028", len(got) == 2 and wide_ == 0 and (level == "admin" or not re.search("CLOSED|hedge|stop|target", " ".join(got))) and all(x in got[0] for x in ("25,050 CE 24 Nov", "26,100 CE", "Sold", "+₹5,834", why[0], "2 lots", "191.40 → 142.10", "charges ≈₹120")) and all(x in got[1] for x in ("−₹3,539", why[1], "16 Nov")),
                   f"{level} {w}: each closed position is a card with its net on the right, then when and why it closed, prices and charges, all inside the screen", (got, wide_))
             if got:
                 cards.first.scroll_into_view_if_needed()

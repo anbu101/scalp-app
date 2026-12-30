@@ -512,8 +512,7 @@ export default function ICPanel({ strategyId = "IC_V2" }) {
       groups={closedIc.groups}
       todayNet={closedIc.today_net}
       showParams={showParams}
-      entryLabel="Credit"
-      exitLabel="Debit"
+      strategyId={strategyId}
       emptyText={closedIc.loaded ? (showParams ? "No closed condors yet." : "No closed positions yet.") : "Loading closed positions…"}
       style={{ marginTop: spacing?.md ?? 12 }}
     />

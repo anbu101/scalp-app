@@ -45,7 +45,8 @@ function notesOf(t, l, admin, live) {
 /** a sentence whose amounts stay in one piece: a browser may break a line between the + or − and the ₹ */
 export const whole = (text) => String(text).split(/([+−≈]*₹[\d,]+)/).map((x, i) => (i % 2 ? <span key={i} style={{ whiteSpace: "nowrap" }}>{x}</span> : x));
 
-function Legs({ t, admin, live, narrow, words, onReplay }) {
+/** ── CLOSED_LIKE_TRADES_20261230 ── also unfolds under a closed position on the Dashboard */
+export function Legs({ t, admin, live, narrow, words, onReplay }) {
   const sizes = new Set(t.legs.map((l) => l.qty)), shut = closedLegs(t).filter((l) => l.gross != null), dim = { color: colors.text.tertiary };
   const facts = [sizes.size === 1 ? `Qty ${t.legs[0].qty}${t.legs.length > 1 ? " a leg" : ""}` : "", t.open ? `open for ${heldFor(t.openedTs, Date.now() / 1000)}` : closedAt(t) ? `held ${heldFor(t.openedTs, t.closedTs)}` : "",
     shut.length ? `${t.open ? "closed legs " : ""}${fmtMoney(t.gross)} before charges, ${live && t.est ? "≈" : ""}${fmtMoney(t.charges, { sign: false })} charges, ${fmtMoney(t.net)} after` : "",
@@ -81,7 +82,7 @@ function Legs({ t, admin, live, narrow, words, onReplay }) {
 }
 
 /** "09:31 to 10:48", "since Mon 16 Nov, 10:30", "12 Nov, 09:31 to 10:48", "Mon 16 Nov, 09:18 to today 09:16" */
-function whenOf(t) {
+export function whenOf(t) {
   if (t.open) return `since ${fmtWhen(t.openedTs)}`;
   if (!closedAt(t)) return fmtWhen(t.openedTs);
   const same = istDay(t.openedTs) === istDay(t.closedTs), today = istDay(t.closedTs) === istDay(Date.now() / 1000);

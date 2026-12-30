@@ -127,10 +127,11 @@ await tc("TC-UIPAN-0090", "a read that fails keeps the last answer; after ten se
 await tc("TC-UIPAN-0091", "the closed positions stand under the panel where the old panel brought them, with the same figures; nowhere twice", async () => {
   const closed = { groups: [{ group_id: "g", kind: "IC", label: "25450 CE + 24800 PE", lots: 3, entry: 100, exit: 60, entry_ts: ts(16, 9, 19), exit_ts: ts(17, 9, 16), reason: "NEXT_OPEN", charges: 200, net: 4000, today: true }], today_net: 4000 };
   const v = { ...clone(VET), today_net: -2276, closed: [{ group_id: "v1", symbol: "NIFTY26N2424800PE", direction: "SHORT", side: "PE", qty: 195, lots: 3, entry: 80, exit: 91, entry_ts: ts(17, 9, 30), exit_ts: ts(17, 10, 5), reason: "FLIP", gross: -2145, charges: 131, net: -2276, has_wing: true, today: true, net_today: -2276, net_earlier: 0, earlier_ts: null }] };
+  const count = () => (card().querySelectorAll("tr[data-closed]").length || card().querySelectorAll("tbody tr").length);   // ── CLOSED_LIKE_TRADES_20261230 ── the old Velvet panel draws its own list
   const card = () => [...document.querySelectorAll("#it div")].filter((e) => /^Closed positions · today and recent/.test(e.textContent)).pop()?.parentElement.parentElement, line = (x) => x.textContent.replace(/\s+/g, " ");
   for (const [id, d, more] of [["IC_V2", icState(CONDOR), { "GET /api/ic/IC_V2/closed": () => answer(closed) }], ["TMA_V2", clone(TMA2), {}], ["VET_V1", v, {}]]) {
-    let was; await page(M, () => M.old(id, LTP), { ...R(id, d), ...cfgOf(id, d), ...more }, async () => { await until(() => card()?.querySelector("tbody tr"), `${id}: the old list`); was = [line(card().firstElementChild), card().querySelectorAll("tbody tr").length]; });
-    await host(id, d, async () => { await until(() => card()?.querySelector("tbody tr"), `${id}: the list`); same([line(card().firstElementChild), card().querySelectorAll("tbody tr").length], was, `${id}:`); ok(!it("section").contains(card()), "it stands inside the panel"); }, more);
+    let was; await page(M, () => M.old(id, LTP), { ...R(id, d), ...cfgOf(id, d), ...more }, async () => { await until(() => card()?.querySelector("tbody tr"), `${id}: the old list`); was = [line(card().firstElementChild), count()]; });
+    await host(id, d, async () => { await until(() => card()?.querySelector("tbody tr"), `${id}: the list`); same([line(card().firstElementChild), count()], was, `${id}:`); ok(!it("section").contains(card()), "it stands inside the panel"); }, more);
   }
   await host("ORB_V1", clone(ALL.ORB_V1), async () => { await until(() => it("section")?.dataset.open === "1", "the trade"); ok(!card(), "Outrider has it twice: the page draws that list"); });
 });

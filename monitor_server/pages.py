@@ -461,6 +461,9 @@ CSS += """
 .wh-ticks,.wh-ms{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .wh-t,.wh-m{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line2);border-radius:4px;padding:4px 7px;
 background:var(--panel2);color:var(--fg);font-size:12.5px;white-space:nowrap}
+/* ── SENSEX_TICKER_20261230 ── (TD-429) three tickers: equal boxes, the name over its price, so they stay on one row */
+.wh-ticks{display:grid;grid-template-columns:repeat(3,1fr)}.wh-t{display:grid;grid-template-columns:auto auto;justify-content:start;align-items:baseline;gap:0 6px;line-height:17px;padding:3px 9px}
+.wh-t .nm{grid-column:1/-1;display:flex;gap:5px;align-items:center;color:var(--dim);font-size:11px}
 .wh-t:hover,.wh-m:hover{text-decoration:none;border-color:var(--acc)}
 .wh-t.on,.wh-m.on{background:var(--panel3);border-color:var(--mag);box-shadow:inset 0 -2px 0 var(--mag)}
 .wh-m.off{opacity:.45;cursor:default}.wh-t b,.wh-m b{font-weight:650}.wh-t .n,.wh-m .n{font-variant-numeric:tabular-nums}
@@ -473,7 +476,7 @@ background:var(--panel2);color:var(--fg);font-size:12.5px;white-space:nowrap}
 .ws small{flex:1 0 100%;color:var(--cyan);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase}
 .ws .v{font-size:17px;font-weight:750;white-space:nowrap;font-variant-numeric:tabular-nums}.ws .s{color:var(--dim);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 @media (max-width:700px){.wh{padding:12px}.wh-big{font-size:40px;letter-spacing:-1px}.wh-c.wide{display:none}.wh-c.nar{display:block}
-.wh-row .wh-ticks{margin-left:0}.ws{flex:1 1 40%}}
+.wh-row .wh-ticks{margin-left:0;width:100%;grid-template-columns:repeat(3,minmax(0,1fr))}.wh-t{padding:5px 7px;min-height:44px;grid-template-columns:auto;align-content:center;box-sizing:border-box}.ws{flex:1 1 40%}}
 /* ── FLEET_STRAT_DETAIL_20261221 ── (TD-311) a strategy's box opens its legs under the machine's row */
 .mx td a.cx{display:block;color:inherit;text-decoration:none;margin:-7px -9px;padding:7px 9px;border-radius:9px}
 .mx td.sel{outline:2px solid var(--fg);outline-offset:-1px;position:relative}
@@ -758,7 +761,7 @@ def kite_attention_due(data, now: float) -> bool:
 # in a strip. The chart's choices live in the page address (m = a machine, ix = the index lines), so the live refresh,
 # which asks for the same address, keeps them; nothing is kept in the browser.
 HERO_OPEN, HERO_CLOSE = 555, 930                                   # 09:15 … 15:30 IST
-INDEX_COLOR = {"NIFTY": "#5FA8D3", "BANKNIFTY": "#D9A441"}         # the app's (CalmHero INDEX_COLOR)
+INDEX_COLOR = {"NIFTY": "#5FA8D3", "BANKNIFTY": "#D9A441", "SENSEX": "#C678DD"}   # the app's (CalmHero INDEX_COLOR)   # ── SENSEX_TICKER_20261230 ── ui-ok: a chart line, as the two beside it
 MACHINE_COLORS = ("#9B8AFB", "#2DD4BF", "#FB923C", "#94A3B8", "#F472B6")   # the app's (FleetHero MACHINE_COLORS)
 C_UP, C_DOWN, C_LINE, C_MUTED, C_PANEL = "#39ff8c", "#ff4d6d", "#3b2a6e", "#a493d6", "#160c3a"
 
@@ -953,8 +956,8 @@ def hero_html(devs, series, indices, picks, now: float, mtm: float, real: Option
         pct = (ltp - prev) / prev * 100
         ticks.append(f'<a class="wh-t{" on" if on else ""}" data-index="{name}" aria-pressed="{"true" if on else "false"}" '
                      f'href="{e(_picks_href(picks["m"], _toggled(picks["ix"], name, list(INDEX_COLOR)), picks.get("x") or []))}" '
-                     f'title="{"Take" if on else "Put"} {name} {"off" if on else "on"} the chart">{_swatch(INDEX_COLOR[name], True)}'
-                     f'<b>{name}</b><span class="n">{_px(ltp)}</span><span class="n {"pos" if pct >= 0 else "neg"}">{_pct(pct)}</span></a>')
+                     f'title="{"Take" if on else "Put"} {name} {"off" if on else "on"} the chart"><span class="nm">{_swatch(INDEX_COLOR[name], True)}'
+                     f'<b>{name}</b></span><span class="n">{_px(ltp)}</span><span class="n {"pos" if pct >= 0 else "neg"}">{_pct(pct)}</span></a>')
     chips = ""
     if can_pick:
         cs = []

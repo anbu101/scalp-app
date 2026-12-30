@@ -11,7 +11,7 @@
 # Same class as TSG_LTP_PUBLISH (2026-08-12): what a machine shows depended
 # on which tick engines happened to run there.
 #
-# FIX: one feeder that polls kite.ltp() for the two indices in a SINGLE request,
+# FIX: one feeder that polls kite.ltp() for the three indices in a SINGLE request,
 # but ONLY while no tick engine is feeding them:
 #   * WS-fed machine (admin): ws_stale() is False → zero REST calls, ever.
 #   * No WS index feed (non-admin): one request every POLL_S during market
@@ -41,9 +41,11 @@ FENCE = "INDEX_LTP_FEEDER_20261015"
 INDEX_SYMBOLS = {
     "NIFTY": "NSE:NIFTY 50",
     "BANKNIFTY": "NSE:NIFTY BANK",
+    "SENSEX": "BSE:SENSEX",   # ── SENSEX_TICKER_20261230 ── (TD-429) both feeds that carry the other two also carry it
 }
 
 POLL_S = 3.0            # REST cadence while WS index ticks are absent
+SENSEX_POLL_S = 15.0    # ── SENSEX_TICKER_20261230 ── NIFTY and BANKNIFTY come by ticks and only the Sensex does not: ask for it alone, and seldom
 WS_STALE_S = 5.0        # no WS index tick for this long → REST takes over
 CLOSED_SLEEP_S = 30.0   # market closed: just re-check the clock
 NO_KITE_SLEEP_S = 10.0  # no broker session yet (pre-login)
@@ -96,7 +98,12 @@ class IndexLtpFeeder:
         except Exception:
             return CLOSED_SLEEP_S
 
-        if not MarketIndicesState.ws_stale(tuple(INDEX_SYMBOLS), WS_STALE_S, now=now):
+        # ── SENSEX_TICKER_20261230 ── only a missing NIFTY or BANKNIFTY makes the whole strip poll, as before
+        stale = [n for n in INDEX_SYMBOLS if MarketIndicesState.ws_stale((n,), WS_STALE_S, now=now)]
+        only_sensex = stale == ["SENSEX"]
+        ask = {"SENSEX": INDEX_SYMBOLS["SENSEX"]} if only_sensex else INDEX_SYMBOLS
+        every = SENSEX_POLL_S if only_sensex else POLL_S
+        if not stale:
             if self.mode != "ws":
                 if self.mode == "rest":
                     self.log("[INDEX][FEEDER] WS index ticks resumed — REST fallback idle")
@@ -113,17 +120,17 @@ class IndexLtpFeeder:
 
         try:
             self.calls += 1
-            data = kite.ltp(list(INDEX_SYMBOLS.values())) or {}
+            data = kite.ltp(list(ask.values())) or {}
         except Exception as e:
             if _is_rate_limited(e):
                 self.backoff_until = now + BACKOFF_S
                 self._log_err(f"[INDEX][FEEDER] rate-limited — backing off {BACKOFF_S:.0f}s", now)
             else:
                 self._log_err(f"[INDEX][FEEDER] ltp poll failed: {e!r}", now)
-            return POLL_S
+            return every
 
         got = 0
-        for name, sym in INDEX_SYMBOLS.items():
+        for name, sym in ask.items():
             row = data.get(sym) if isinstance(data, dict) else None
             try:
                 v = float((row or {}).get("last_price") or 0)
@@ -136,8 +143,8 @@ class IndexLtpFeeder:
         if got and self.mode != "rest":
             self.mode = "rest"
             self.log(f"[INDEX][FEEDER] no WS index ticks — REST fallback active "
-                     f"(every {POLL_S:.0f}s, single request)")
-        return POLL_S
+                     f"(every {every:.0f}s, single request)")
+        return every
 
 
 async def index_ltp_feeder(zerodha_manager, _feeder: Optional[IndexLtpFeeder] = None,

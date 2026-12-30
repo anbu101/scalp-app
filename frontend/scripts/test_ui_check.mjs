@@ -107,16 +107,32 @@ check("TC-UICHK-0009", "one name on every page: an admin also reads the id, a st
 // 5 the list of closed positions
 { const g = (o) => ({ group_id: JSON.stringify(o), kind: "IC", label: "25,100 CE / 24,900 PE", lots: null, qty: 130, entry: 200, exit: 150, exit_ts: NOW / 1000, net: 500, today: true, ...o });
   const rows = [g({ book: "LIVE", reason: "NEXT_OPEN×4 · SL×1" }), g({ book: "PAPER", lots: 2, reason: "HEDGE_FLAT×2 · NEW_WORD×1" }), g({ kind: "S", label: "SENSEX2710784000CE", qty: 50, reason: "TP" }), g({ kind: "S", label: "NIFTY26D2925000PE", qty: 100, reason: null })];
-  const p = await draw("ClosedRecent", { groups: rows }), cell = (r, c) => p.el.querySelectorAll("tbody tr")[r].children[c].textContent;
-  check("TC-UICHK-0010", "every way the legs ended, in words", [0, 1, 2, 3].map((r) => cell(r, 6)).join("|") === "Closed at the open ×4, stop hit ×1|Protection sold ×2, NEW_WORD ×1|Target reached|—", [0, 1, 2, 3].map((r) => cell(r, 6)));
-  check("TC-UICHK-0011", "lots, worked out where only the quantity is known; no whole number of lots says that it is a quantity", [0, 1, 2, 3].map((r) => cell(r, 3)).join("|") === "2|2|2|100 qty", [0, 1, 2, 3].map((r) => cell(r, 3)));
-  check("TC-UICHK-0012", "LIVE and PAPER beside each position whose book is known; a Sensex contract in words", [...p.el.querySelectorAll("[data-mode]")].map((x) => x.dataset.mode).join() === "LIVE,PAPER" && cell(2, 2).includes("84,000 CE 7 Jan"), [p.el.querySelectorAll("[data-mode]").length, cell(2, 2)]); p.done();
+  const p = await draw("ClosedRecent", { groups: rows }), cell = (r, c) => p.el.querySelectorAll("tr[data-closed]")[r].children[c].textContent;
+  check("TC-UICHK-0010", "every way the legs ended, in words", [0, 1, 2, 3].map((r) => cell(r, 4)).join("|") === "Closed at the open ×4, stop hit ×1|Protection sold ×2, NEW_WORD ×1|Target reached|—", [0, 1, 2, 3].map((r) => cell(r, 4)));
+  check("TC-UICHK-0011", "lots, worked out where only the quantity is known; no whole number of lots says that it is a quantity", [0, 1, 2, 3].map((r) => cell(r, 1)).join("|") === "2|2|2|100 qty", [0, 1, 2, 3].map((r) => cell(r, 1)));
+  check("TC-UICHK-0012", "LIVE and PAPER beside each position whose book is known; a Sensex contract in words", [...p.el.querySelectorAll("[data-mode]")].map((x) => x.dataset.mode).join() === "LIVE,PAPER" && cell(2, 0).includes("84,000 CE 7 Jan"), [p.el.querySelectorAll("[data-mode]").length, cell(2, 0)]); p.done();
   const m = await draw("ClosedRecent", { groups: rows }, {}, 390);
-  check("TC-UICHK-0012", "phone: the same words, lots and marks", m.text().includes("Closed at the open ×4, stop hit ×1 · 2 lots") && m.el.querySelectorAll("[data-mode]").length === 2, m.text()); m.done(); }
+  check("TC-UICHK-0012", "phone: the same words, lots and marks", m.text().includes("2 lots · Closed at the open ×4, stop hit ×1") && m.el.querySelectorAll("[data-mode]").length === 2, m.text()); m.done(); }
 // 6 Timberwolf's list: the table knows neither lots nor the word for them
 { const t = (id, direction, mode) => ({ id, group_id: "G1", direction, mode, status: "CLOSED", tradingsymbol: "NIFTY26D2925000PE", qty: 195, entry_price: 100, exit_price: 60, entry_ts: NOW / 1000 - 900, exit_ts: NOW / 1000 - 60, exit_reason: "TARGET", net_pnl: 100 });
-  const p = await draw("ClosedRecent", { groups: mod.exports.groupSpreadLegs([t(1, "SELL", "PAPER"), t(2, "BUY", "PAPER")]), entryLabel: "Sold @", exitLabel: "Covered @" });
-  check("TC-UICHK-0013", "195 sold reads 3 under Lots, with PAPER beside it", p.el.querySelectorAll("thead th")[3].textContent === "Lots" && p.el.querySelectorAll("tbody tr")[0].children[3].textContent === "3" && p.q("[data-mode]")?.dataset.mode === "PAPER", p.text()); p.done(); }
+  const p = await draw("ClosedRecent", { groups: mod.exports.groupSpreadLegs([t(1, "SELL", "PAPER"), t(2, "BUY", "PAPER")]) });
+  check("TC-UICHK-0013", "195 sold reads 3 under Lots, with PAPER beside it", p.el.querySelectorAll("thead th")[1].textContent === "Lots" && p.q("tr[data-closed]").children[1].textContent === "3" && p.q("[data-mode]")?.dataset.mode === "PAPER", p.text()); p.done(); }
+
+// 6b ── CLOSED_LIKE_TRADES_20261230 ── (TD-430) the closed positions look and unfold as the trades on Trades and Analytics
+{ const T = NOW / 1000, l = (symbol, trade_direction, entry_price, exit_price, exit_reason, pnl_value) => ({ group_id: "G-1", symbol, trade_direction, qty: 130, lots: 2, entry_price, exit_price, entry_time: T - 9000, exit_time: T - 600, exit_reason, pnl_value, charges: 60, sl_price: trade_direction === "SHORT" ? 250 : null });
+  const legs = [l("NIFTY26D2925100CE", "SHORT", 120, 80, "TP", 5200), l("NIFTY26D2924900PE", "SHORT", 100, 90, "TP", 1300), l("NIFTY26D2925600CE", "LONG", 12, 9, "HEDGE_FLAT", -390), l("NIFTY26D2924400PE", "LONG", 14, 10, "HEDGE_FLAT", -520)];
+  const g = (o) => ({ group_id: "PAPER:G-1", kind: "IC", book: "PAPER", label: "25100CE / 24900PE", sub: "wings 25600CE / 24400PE", lots: 2, qty: 130, entry: 194, exit: 151, entry_ts: T - 9000, exit_ts: T - 600, reason: "TP×2 · HEDGE_FLAT×2", net: 5350, charges: 240, today: true, leg_rows: legs, ...o });
+  const groups = [g(), g({ group_id: "PAPER:G-0", today: false })], p = await draw("ClosedRecent", { groups, strategyId: "IC_V2" });
+  const heads = (x) => [...x.el.querySelectorAll("th")].map((e) => e.textContent).join("|"), row = () => p.q('[data-closed="PAPER:G-1"]');
+  check("TC-UICHK-0050", "the columns of Analytics, Today over Earlier, everything folded", heads(p) === "Position|Lots|Opened|Closed|How it ended|Charges|P&L" && [...p.el.querySelectorAll("[data-band]")].map((e) => e.textContent).join() === "Today · 1,Earlier · 1" && !p.text().includes("before charges"), p.text());
+  check("TC-UICHK-0050", "the position in words with its contracts, how it ended, charges and P&L", row().textContent.startsWith("Iron condor") && row().textContent.includes("25,100 CE / 24,900 PE") && row().children[4].textContent === "Target reached" && row().children[5].textContent === "₹240" && row().children[6].textContent === "+₹5,350", row().textContent);
+  await press(row());
+  check("TC-UICHK-0051", "a press unfolds that position only: each leg in words with its prices, end and P&L, and the sums under them", ["Sold 25,100 CE", "120.00 → 80.00", "Bought 24,400 PE", "Protection sold", "Qty 130 a leg", "+₹5,590 before charges, ₹240 charges, +₹5,350 after"].every((x) => p.text().includes(x)) && p.el.querySelectorAll("[aria-expanded=true]").length === 1, p.text());
+  await press(row()); check("TC-UICHK-0051", "a second press folds it", !p.text().includes("before charges"), p.text()); p.done();
+  const std = await draw("ClosedRecent", { groups: [g({ reason: "CLOSED", leg_rows: legs.map(({ sl_price, ...x }) => ({ ...x, exit_reason: "CLOSED" })) })], strategyId: "IC_V2", showParams: false }); await press(std.q("tr[data-closed]"));
+  check("TC-UICHK-0052", "a standard licence: no How it ended, and no reason, stop or hedge under the legs", heads(std) === "Position|Lots|Opened|Closed|Charges|P&L" && std.text().includes("Sold 25,100 CE") && !/stop|target|hedge|protection|wings/i.test(std.text()), std.text()); std.done();
+  const m = await draw("ClosedRecent", { groups, strategyId: "IC_V2" }, {}, 390); await press(m.q("[data-testid=closed-card]"));
+  check("TC-UICHK-0053", "phone: a card per position, a press unfolds the legs", m.el.querySelectorAll("[data-testid=closed-card]").length === 2 && !m.q("table") && m.text().includes("Bought 24,400 PE"), m.text()); m.done(); }
 
 // 7 ── REPLAY_OWN_INDEX_20261228 ── the live line of a chart names the index whose price it shows
 for (const [underlying, spot_ltp, want] of [["SENSEX", 82222, "SENSEX 82222.00"], ["BANKNIFTY", 63011.5, "BANKNIFTY 63011.50"], ["NIFTY", 25333, "NIFTY 25333.00"], [undefined, 25333, "NIFTY 25333.00"]]) {

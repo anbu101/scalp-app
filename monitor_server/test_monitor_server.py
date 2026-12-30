@@ -2193,7 +2193,8 @@ store.store_snapshot("IX-T", _ixs({"NIFTY": {"ltp": 25600.0, "prev_close": 25660
                                    "BANKNIFTY": {"ltp": 63500.0, "prev_close": 63581.0}}), _ix_at(10, 0, 5))
 store.store_snapshot("IX-T", _ixs({"NIFTY": {"ltp": 25610.25, "prev_close": 25660.0}}), _ix_at(10, 0, 50))   # same minute: the last wins
 store.store_snapshot("IX-T", _ixs({"NIFTY": {"ltp": 25650.0, "prev_close": 25660.0},
-                                   "SENSEX": {"ltp": 80000.0, "prev_close": 80000.0}}), _ix_at(10, 1))   # another index: never kept
+                                   "SENSEX": {"ltp": 80100.0, "prev_close": 80000.0},   # ── SENSEX_TICKER_20261230 ── kept as the other two
+                                   "MIDCAP": {"ltp": 12000.0, "prev_close": 12000.0}}), _ix_at(10, 1))   # another index: never kept
 for _bad in ({"ltp": 0, "prev_close": 25660.0}, {"ltp": True, "prev_close": 25660.0}, {"ltp": "25700", "prev_close": 25660.0},
              {"ltp": 25700.0}, {"ltp": 31000.0, "prev_close": 25660.0}, {"ltp": float("nan"), "prev_close": 25660.0}, "x", None):
     store.store_snapshot("IX-T", _ixs({"NIFTY": _bad}), _ix_at(10, 2))   # a bad reading adds nothing
@@ -2205,12 +2206,13 @@ store.store_snapshot("IX-T", dict(_ixs({"NIFTY": {"ltp": 25700.0, "prev_close": 
 ixser = store.index_series(_ixd)
 store.housekeeping()
 ixgone = store.index_series(_ixd)
-check("TC-MONSRV-0183 the portal keeps NIFTY / BANKNIFTY one point a minute from the machines' reports, 09:15–15:30 IST and "
+check("TC-MONSRV-0183 the portal keeps NIFTY / BANKNIFTY / SENSEX one point a minute from the machines' reports, 09:15–15:30 IST and "
       "today only, the last report in a minute winning; the ticker is the last point; another index, a zero, non-number "
       "or missing price, a price more than 20% from the previous close, a report from an older app or one that failed "
       "adds nothing; old days are cleared with the MTM points",
       ixser == {"NIFTY": {"path": [(600, 25610.25), (601, 25650.0)], "ltp": 25650.0, "prev_close": 25660.0},
-                "BANKNIFTY": {"path": [(600, 63500.0)], "ltp": 63500.0, "prev_close": 63581.0}} and ixgone == {},
+                "BANKNIFTY": {"path": [(600, 63500.0)], "ltp": 63500.0, "prev_close": 63581.0},
+                "SENSEX": {"path": [(601, 80100.0)], "ltp": 80100.0, "prev_close": 80000.0}} and ixgone == {},
       (ixser, ixgone))
 
 _hnow = _dt(2027, 1, 15, 11, 0, tzinfo=store.IST).timestamp()
@@ -2282,6 +2284,13 @@ check("TC-MONSRV-0185 the Fleet page's chart, as the app's: at first the fleet's
       and "data-overlay" not in h_noix and 'aria-pressed="false" href="/"' in _tk(h_noix, "NIFTY")
       and "data-overlay" not in h_noprice and "wh-ticks" not in h_noprice and h_noprice.count('data-line="fleet"') == 2,
       (_tk(_t0, "NIFTY"), _chip(_t0, "K/1 ?"), _chip(h_pick, "K/1 ?"), re.findall(r'data-end-label="([^"]+)"[^>]*>([^<]*)<', h_pick)))
+
+# ── SENSEX_TICKER_20261230 ── (TD-429) the Sensex beside the other two
+_s3 = _top(hp(ix=dict(h_ix, SENSEX={"path": [(600, 73800.0), (602, 73900.5)], "ltp": 73900.5, "prev_close": 73800.0}), picks={"m": [], "ix": ["NIFTY", "SENSEX"]}))
+check("TC-MONSRV-0203 a third ticker for the Sensex after NIFTY and BANKNIFTY, with its price and % and a line of its own colour when "
+      "it is picked; from machines on an older app, which send none, the two others stand alone",
+      re.findall(r'<a class="wh-t[^"]*" data-index="(\w+)"', _s3) == ["NIFTY", "BANKNIFTY", "SENSEX"] and _txt(_tk(_s3, "SENSEX")) == "SENSEX73,900.50+0.14%"
+      and _s3.count('data-overlay="SENSEX"') == 2 and pages.INDEX_COLOR["SENSEX"] in _s3 and 'data-index="SENSEX"' not in _t0, _s3[:900])
 
 with store.conn() as _c:   # today's NIFTY as the machines' reports would have left it at 10:00–10:02
     for _m, _p in ((600, 25600.0), (601, 25650.0), (602, 25744.5)):

@@ -70,12 +70,14 @@ NOW_MIN_IDX = 785
 _N = NOW_MIN_IDX - 555 + 1
 NIFTY_PATH = [[555 + i, v] for i, v in enumerate(_walk(25310.0, 25492.70, _N, 3.0, 5))]
 BANK_PATH = [[555 + i, v] for i, v in enumerate(_walk(61640.0, 61982.40, _N, 9.0, 6))]
+SENSEX_PATH = [[555 + i, v] for i, v in enumerate(_walk(82790.0, 82417.35, _N, 11.0, 7))]   # ── SENSEX_TICKER_20261230 ── a falling day beside two rising ones
 INDICES = {"ok": True, "day": "2026-11-17", "now_min": NOW_MIN_IDX, "indices": {
     "NIFTY": {"ltp": 25492.70, "prev_close": 25291.10, "path": NIFTY_PATH, "source": "kite+live", "note": None},
-    "BANKNIFTY": {"ltp": 61982.40, "prev_close": 61575.85, "path": BANK_PATH, "source": "kite+live", "note": None}}}
+    "BANKNIFTY": {"ltp": 61982.40, "prev_close": 61575.85, "path": BANK_PATH, "source": "kite+live", "note": None},
+    "SENSEX": {"ltp": 82417.35, "prev_close": 82671.90, "path": SENSEX_PATH, "source": "kite+live", "note": None}}}
 MARKET = {"NIFTY": {"ltp": 25492.70, "prev_close": 25291.10, "change": 201.6, "change_pct": 0.8},
           "BANKNIFTY": {"ltp": 61982.40, "prev_close": 61575.85, "change": 406.55, "change_pct": 0.66},
-          "SENSEX": {"ltp": None, "prev_close": None, "change": None, "change_pct": None}}
+          "SENSEX": {"ltp": 82417.35, "prev_close": 82671.90, "change": -254.55, "change_pct": -0.31}}
 PRE_INDICES = {"ok": True, "day": "2026-11-17", "now_min": 533, "indices": {
     k: dict(v, path=[], source="none", ltp=v["prev_close"]) for k, v in INDICES["indices"].items()}}
 

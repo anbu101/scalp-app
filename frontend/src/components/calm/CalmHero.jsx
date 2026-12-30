@@ -83,52 +83,41 @@ function HeroSplit({ t, both, compact, car = false }) {   // ── CAR_SCREEN_2
   );
 }
 
-// ── INDEX_PATH_20261117 ── NIFTY / BANKNIFTY chips above the chart: price, % from yesterday's
-// close, today's line in miniature. Tapping one draws it behind the MTM line (remembered).
-export const INDEX_COLOR = { NIFTY: "#5FA8D3", BANKNIFTY: "#D9A441" };
+// ── INDEX_PATH_20261117 ── NIFTY / BANKNIFTY / SENSEX boxes: price, % from yesterday's
+// close. Tapping one draws it behind the MTM line (remembered).
+export const INDEX_COLOR = { NIFTY: "#5FA8D3", BANKNIFTY: "#D9A441", SENSEX: "#C678DD" };   // ── SENSEX_TICKER_20261230 ── ui-ok: a line of its own on the chart, neither profit, loss nor one of the machines
 const OVERLAY_KEY = "scalp.dashboard.indexOverlay";
 const fmtPx = (v) => v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-function Mini({ path, prev, up }) {
-  const pts = (path || []).map((p) => p[1]);
-  if (pts.length < 2 || !prev) return null;
-  const lo = Math.min(prev, ...pts), hi = Math.max(prev, ...pts), r = hi - lo || 1;
-  const y = (v) => 2 + 16 * (hi - v) / r;
-  const d = pts.map((v, i) => `${i ? "L" : "M"}${((i / (pts.length - 1)) * 72).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
-  return (
-    <svg width="72" height="20" viewBox="0 0 72 20" aria-hidden="true" style={{ flexShrink: 0 }}>
-      <line x1="0" x2="72" y1={y(prev)} y2={y(prev)} stroke={C.line} strokeDasharray="2 2" />
-      <path d={d} fill="none" stroke={up ? C.up : C.down} strokeWidth="1.5" />
-    </svg>
-  );
-}
 
 // ── TICKERS_UNDER_20261120 ── under: the desktop traded hero puts the chips under the Today /
 // This week / This month cards, side by side, without the dash or the mini line, and with the
 // cards' 16 px inner padding so their text lines up with the cards' (the chart's footer still
 // names the dashed index; the selected chip is filled, no accent outline — DASH_TIDY_20261126)
-export function IndexChips({ market, on, toggle, compact, start = false, under = false, dense = false }) {   // ── FLEET_DASH_LAYOUT_20261218 ── dense: the Fleet page's one-row top (smaller chips, no swatch)
-  //   // ── FLEET_HERO_20261218 ── exported: the Fleet page's top uses the same tickers   // ── INDEX_LEFT_20261118 ── start: left-align (pre-open hero)
+// ── SENSEX_TICKER_20261230 ── (TD-429) with the Sensex there are three: equal boxes on one row at every width, the name over its price, where pills of
+// one line would break into two and one. On a phone the % has a line of its own; the Fleet page's boxes are as wide as the widest needs.
+export function IndexChips({ market, on, toggle, compact, start = false, under = false, dense = false }) {   // ── FLEET_DASH_LAYOUT_20261218 ── dense: the Fleet page's one-row top (smaller boxes, no swatch)
+  //   // ── FLEET_HERO_20261218 ── exported: the Fleet page's top uses the same tickers   // ── INDEX_LEFT_20261118 ── start: the pre-open hero
+  const known = INDEX_KEYS.filter((k) => market?.[k]?.ltp != null), phone = compact && !dense, swatch = !under && !dense;
   return (
     <div role="group" aria-label="Show an index on the chart" data-testid="calm-index-chips" data-place={under ? "under" : undefined}
-      style={{ display: "flex", gap: dense ? 6 : SP.sm, flexWrap: "wrap", justifyContent: compact || start || under ? "flex-start" : "flex-end", minWidth: 0, maxWidth: "100%" }}>
-      {INDEX_KEYS.map((k) => {
-        const m = market?.[k] || {};
-        if (m.ltp == null) return null;
+      style={{ display: "grid", gridTemplateColumns: dense ? `repeat(${known.length}, 1fr)` : `repeat(${known.length}, minmax(0, ${phone ? "1fr" : "190px"}))`, gap: dense ? 6 : SP.sm, minWidth: 0, maxWidth: "100%" }}>
+      {known.map((k) => {
+        const m = market[k];
         const chg = m.prev ? ((m.ltp - m.prev) / m.prev) * 100 : null;
         const up = chg == null || chg >= 0;
         const sel = on.includes(k);
         return (
           <button key={k} type="button" aria-pressed={sel} data-index={k} onClick={() => toggle(k)}
             title={sel ? `Hide ${k} from the chart` : `Draw ${k}'s move behind your MTM line`}
-            style={{ display: "inline-flex", alignItems: "center", gap: under || dense ? 6 : SP.sm, flexShrink: 0, minHeight: dense ? 30 : 36, cursor: "pointer", font: "inherit",
-              ...T.meta, fontSize: dense ? 12.5 : 13, color: C.ink, borderRadius: RADIUS.pill, padding: dense ? `${SP.xs}px ${SP.sm + 2}px` : `${SP.xs + 2}px ${under ? SP.lg : SP.md + 2}px`,
+            style={{ display: "grid", gridTemplateColumns: phone ? "auto" : "auto auto", justifyContent: "start", alignItems: "baseline", alignContent: "center", columnGap: 6, minWidth: 0, minHeight: phone ? 44 : 36, cursor: "pointer", font: "inherit", textAlign: "left", whiteSpace: "nowrap",
+              ...T.meta, fontSize: dense ? 12.5 : 13, lineHeight: "17px", color: C.ink, borderRadius: RADIUS.inner, padding: phone ? "6px 8px" : dense ? `3px ${SP.sm + 2}px` : "6px 10px",
               background: sel ? C.surface : "transparent", border: `1px solid ${dense && sel ? INDEX_COLOR[k] : C.line}` }}>   {/* ── SELECT_ACCENT_20261117 ──   ── DASH_TIDY_20261126 ── selected = filled, no accent outline */}
-            {!under && !dense && <span aria-hidden="true" style={{ width: 14, borderTop: `2px dashed ${sel ? INDEX_COLOR[k] : C.muted}` }} />}
-            <b style={{ fontWeight: 600 }}>{k}</b>
-            <span style={{ ...T.num }}>{fmtPx(m.ltp)}</span>
+            <span style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: phone ? 4 : 6, minWidth: 0, fontSize: dense ? 11 : 12, color: C.muted }}>
+              {swatch && <span aria-hidden="true" style={{ width: phone ? 9 : 14, flexShrink: 0, borderTop: `2px dashed ${sel ? INDEX_COLOR[k] : C.muted}` }} />}
+              <b style={{ fontWeight: 600 }}>{k}</b>
+            </span>
+            <span style={{ ...T.num, fontWeight: 600 }}>{fmtPx(m.ltp)}</span>
             {chg != null && <span style={{ ...T.num, fontWeight: 600, color: up ? C.up : C.down }}>{chg >= 0 ? "+" : "−"}{Math.abs(chg).toFixed(2)}%</span>}
-            {!compact && !under && <Mini path={m.path} prev={m.prev} up={up} />}
           </button>
         );
       })}

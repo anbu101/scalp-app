@@ -412,7 +412,8 @@ ROUTES = [
       "closed_today.0.exit_time": ANY}),
     ("TC-UIRUL-0016", "Icarus, closed positions", "ic_state_routes.py", "/api/ic/{sid}/closed", lambda: IC.get_ic_closed("IC_V2"), "",
      {"ok": True, "today_net": ANY, "closed_today": 1, "groups.0.label": "23500CE / 23300PE", "groups.0.net": ANY, "groups.0.entry": ANY,
-      "groups.0.exit": ANY, "groups.0.exit_ts": ANY, "groups.0.sub": "with 24200CE / 22600PE"}),
+      "groups.0.exit": ANY, "groups.0.exit_ts": ANY, "groups.0.sub": "with 24200CE / 22600PE",
+      "groups.0.leg_rows.0.symbol": ANY, "groups.0.leg_rows.0.entry_price": ANY, "groups.0.leg_rows.0.pnl_value": ANY}),   # ── CLOSED_LIKE_TRADES_20261230 ──
     ("TC-UIRUL-0016", "Tigris, closed positions", "closed_recent_routes.py", "/api/closed/{strategy_id}", lambda: CR.get_closed_recent("TSG_V1"), "",
      {"ok": True, "groups.0.label": "23500CE / 23300PE", "groups.0.net": ANY, "groups.0.sub": "with 24200CE / 22600PE"}),
     ("TC-UIRUL-0017", "The contracts a strategy watches", "selection_routes.py", "/current", lambda: SEL.get_current_selection("SCALP_V1"),

@@ -672,15 +672,19 @@ class ICEngine:
                                      strategy_id=self.sid)
                     return MORNING_POLL_S   # tight retry inside the window
                 self._attempt_date = today
+                ic_carry_store.mark_entry_day(self.sid, today)   # ── IC_LATE_ALERT_20261230 ──
                 return IDLE_POLL_S
             if state == "LATE":
                 self._attempt_date = today
                 write_audit_log(f"[IC][{self.sid}][ENGINE] woke LATE (> {grace}s past "
                                 f"{entry_hm}) — skipping day (late-entry guard)")
-                record_alert("IC_LATE_SKIP",
-                             f"{self.sid}: engine past entry window ({entry_hm} "
-                             f"+{grace}s) — no entry today",
-                             severity="warning", strategy_id=self.sid)
+                mode = self._missed_mode(today)   # ── IC_LATE_ALERT_20261230 ── the day is skipped either way; only a real miss is said
+                if mode:
+                    record_alert("IC_LATE_SKIP",
+                                 f"{self.sid}: engine past entry window ({entry_hm} "
+                                 f"+{grace}s) — no entry today",
+                                 severity="warning", strategy_id=self.sid, mode=mode)
+                    ic_carry_store.mark_entry_day(self.sid, today)
                 return IDLE_POLL_S
 
         # 3) session-end handling for TODAY-entered legs
@@ -717,6 +721,21 @@ class ICEngine:
         return IDLE_POLL_S
 
     # ------------------------------------------------------------------
+    def _missed_mode(self, today: str) -> str:
+        """── IC_LATE_ALERT_20261230 ── (DEF-417) "live" or "paper" when today's entry was really missed, "" when there is nothing to
+        say: the entry time was dealt with before this start of the app, the market is closed, or the strategy is OFF.
+        Whatever cannot be read counts as missed: a miss that is not said is worse than one said twice."""
+        try:
+            if ic_carry_store.entry_day_marked(self.sid, today):
+                return ""
+            from app.utils.market_hours import is_market_open
+            if not is_market_open():
+                return ""
+            raw = str(load_strategy_config(self.sid).get("trade_execution_mode") or "PAPER").strip().upper()
+            return "" if raw == "OFF" else "live" if "LIVE" in raw else "paper"   # PAPER_LIVE: a real order was missed too
+        except Exception:
+            return "live"
+
     def _attempt_entry(self, cfg: dict) -> str:
         """Returns "FINAL" (attempt is consumed — opened, or a definitive
         skip) or "RETRY" (transient broker/data failure — the _step loop

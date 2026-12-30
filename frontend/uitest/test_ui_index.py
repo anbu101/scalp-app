@@ -156,6 +156,16 @@ with sync_playwright() as p:
           f"1440 px: NIFTY and BANKNIFTY side by side under the closed / open line, chip's left edge on the line's first label, chart to the right (chip {g['nifty']['left']}, label {g['splitText']['left']}, line box {g['split']['left']})")
     check("TC-IDX-0026", g["svgs"] == 0 and g["dashes"] == 0,
           f"no dash and no mini line on the moved chips ({g['svgs']} svg, {g['dashes']} dashes)")
+    # ── SENSEX_TICKER_20261230 ── (TD-429) three boxes of one width on one row, computer and phone, each with its whole text inside
+    three = {}
+    for size in ((1440, 900), (1100, 720), (390, 844), (360, 800)):
+        pg.set_viewport_size({"width": size[0], "height": size[1]})
+        pg.wait_for_timeout(400)
+        three[size[0]] = pg.evaluate("[...document.querySelectorAll('[data-testid=calm-index-chips] button')].map((e) => { const r = e.getBoundingClientRect(); return [e.dataset.index, Math.round(r.top), Math.round(r.width), e.scrollWidth <= e.clientWidth + 1, r.right <= innerWidth]; })")
+    pg.set_viewport_size({"width": 1440, "height": 900})
+    pg.wait_for_timeout(400)
+    check("TC-IDX-0028", all([x[0] for x in v] == ["NIFTY", "BANKNIFTY", "SENSEX"] and len({x[1] for x in v}) == 1 and max(x[2] for x in v) - min(x[2] for x in v) <= 1
+          and all(x[3] and x[4] for x in v) for v in three.values()), f"NIFTY, BANKNIFTY and SENSEX: three equal boxes on one row at every width ({three})")
     # ── HERO_FIT_20261120: MTM 80 px, the closed / open line stays 17 px, and the chart's plot is as tall as the
     # left column, so the tickers' bottom is level with the chart's baseline (was 88 px above it at 1333 px)
     fit = pg.evaluate("""(() => { const r = (s) => document.querySelector(s).getBoundingClientRect();
