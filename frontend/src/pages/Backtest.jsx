@@ -903,16 +903,18 @@ function BreakdownPanel({ title, items, maxTrades, maxPnL }) {
 }
 
 /* ── Period grid (Daily / Weekly / Monthly) ── */
-function PeriodGrid({ data, months, unit = "periods" }) {
+function PeriodGrid({ data, unit = "periods" }) {
   if (!data?.length) return <div style={{ color: colors.text.muted, fontSize: 13, textAlign: "center", padding: "40px 0" }}>No data</div>;
   const maxAbs = Math.max(...data.map((d) => Math.abs(d.pnl)), 1);
   // ── RUN_FAVOURITES_20260830 ── green/red tally. "Green" matches the tile colouring
   // (pnl >= 0), so a flat period counts as green here too.
   const greens = data.filter((d) => d.pnl >= 0).length;
   const reds = data.length - greens;
-  // ── PERIOD_FIGURES_20261230 ── best and worst tile of this tab; the average is per month on every tab
+  // ── PERIOD_FIGURES_20261230 ── best and worst tile of this tab
+  // ── PERIOD_AVERAGE_20261230 ── and the average of its own tiles: daily on Daily, weekly on Weekly, …
   const best = Math.max(...data.map((d) => d.pnl)), worst = Math.min(...data.map((d) => d.pnl));
-  const avgMonth = months?.length ? months.reduce((a, m) => a + m.pnl, 0) / months.length : null;
+  const average = data.reduce((a, d) => a + d.pnl, 0) / data.length;
+  const per = { days: "daily", weeks: "weekly", months: "monthly", years: "yearly" }[unit];
   const figure = (label, v) => (
     <span style={{ whiteSpace: "nowrap" }}>{label} <span style={{ fontWeight: 700 }}>{v == null ? "—" : <Money v={v} />}</span></span>
   );
@@ -927,7 +929,7 @@ function PeriodGrid({ data, months, unit = "periods" }) {
       </span>
       {figure("Max profit", best > 0 ? best : null)}
       {figure("Max loss", worst < 0 ? worst : null)}
-      {figure("Average monthly", avgMonth)}
+      {figure(`Average ${per}`, average)}
     </div>
     {/* ── UI_ONE_LOOK_20261225 ── (TD-360, finding 33) the money stands on a quiet tile and its size is the bar below, as on Analytics: green on green could not be read */}
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(136px, 1fr))", gap: 10 }}>
@@ -5709,7 +5711,7 @@ export default function Backtest() {
           {(resultTab === "daily" || resultTab === "weekly" || resultTab === "monthly" || resultTab === "yearly") && (
             <Card elevated style={{ padding: 20 }}>
               <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 16, textTransform: "capitalize" }}>{resultTab} P&L</div>
-              <PeriodGrid data={metrics ? metrics[resultTab] : []} months={metrics?.monthly} unit={{ daily: "days", weekly: "weeks", monthly: "months", yearly: "years" }[resultTab]} />   {/* ── RUN_FAVOURITES_20260830 ── */}
+              <PeriodGrid data={metrics ? metrics[resultTab] : []} unit={{ daily: "days", weekly: "weeks", monthly: "months", yearly: "years" }[resultTab]} />   {/* ── RUN_FAVOURITES_20260830 ── */}
             </Card>
           )}
 
