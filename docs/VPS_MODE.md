@@ -532,6 +532,17 @@ From the release after v12.0.78 a VPS is updated by an admin, not by its user:
 
 ---
 
+### 10f. Sphinx's option days for machines that lack them (SNX_HANDOUT_20261230, TD-427)
+- A new machine cannot work out Sphinx's earlier days: the broker has no candles of expired contracts. The Mac with
+  `"sender": true` in its trust settings hands its last 60 days over after the evening's parity (17:10 and the retries) and
+  once more at 08:00: `POST /sphinx/days`, one part an index (about 0.7 MB; Caddy takes 1 MB), admin licence only.
+- Every machine that runs Sphinx (PAPER or LIVE) asks at 08:00, or when the app starts later, for the days it lacks:
+  `GET /sphinx/days`, `GET /sphinx/lines`. Its licence must allow SNX_V1. Without an answer, or with fewer than 20 days, it
+  asks again every ten minutes until 09:30. A day it has is never replaced; without the server the day goes on as before.
+- Kept on the droplet in `DATA_DIR/sphinx_days/` (`license_server/sphinx_days.py`), per number of the reading rules
+  (`sphinx_lines.RULES`), so another app version gets nothing instead of other numbers.
+- Log lines: `[SNX][HISTORY] … from the licence server {…}` on the machine, `[SNX][HANDOUT]` on the Mac.
+
 ## 11. Migration checklist (per user)
 
 1. Non-trading day, all strategies flat, app closed on the Mac.

@@ -53,15 +53,27 @@ BACKSTOP_MIN = 15 * 60 + 22        # anything but a weekend or evening option: s
 FILL_AFTER_S, FILL_EVERY_S, FILL_TRIES, FILL_ROWS_S = 6, 1.0, 3, 900
 REFILL_MISSED = 3                  # so many missed minutes: read the candles again (at most every 15 minutes)
 HISTORY_DAYS, HISTORY_FROM = 60, 8 * 60
+MORE_UNTIL, MORE_EVERY_S = 9 * 60 + 30, 600      # ── SNX_HANDOUT_20261230 ── too few days, or no answer from the licence server: asked again
 WINDOW = (9 * 60 + 5, 15 * 60 + 44)
 KEEP_MINUTES = 338                 # a day with fewer known minutes is not kept for the gauge
 GAUGE_SAY_M = 20                   # 09:35: say once that there is no gauge
 QUIET_M = 5                        # ── SNX_LIVE_SAFE_20261228 ── an index whose option prices came today and stay away so many minutes: said once
 
 
-def _app_history(store, upto: date) -> dict:
+def _own_history(store, upto: date) -> dict:
     from app.utils.app_paths import APP_HOME
     return SL.ensure_history(store, APP_HOME / "backtest" / "backtest.db", upto, sessions=HISTORY_DAYS)
+
+
+def _app_history(store, upto: date) -> dict:
+    """── SNX_HANDOUT_20261230 ── (TD-427) What this machine's own candles give, then the days it lacks from the licence server
+    (or, on the Mac that has them, the days for the others)."""
+    from app.engine.snx_v1 import sphinx_share as SH
+    r = _own_history(store, upto)
+    r.update(SH.after_history(store, upto))
+    f = r.get("fetched")
+    r["again"] = bool(f and (f["why"] or SH.short(store, upto)))
+    return r
 
 
 class SphinxEngine:
@@ -85,6 +97,7 @@ class SphinxEngine:
         self._saw: Optional[bool] = None
         self._hist_day: Optional[date] = None
         self._hist_busy = self._hist_new = False
+        self._hist_again: Optional[float] = None           # ── SNX_HANDOUT_20261230 ── when to ask for the missing days again
         self.hist_note: Optional[str] = None
         self.rules = core.leg_rules(core.FLAT_DEFAULTS)
         self._reset_day(None)
@@ -221,6 +234,8 @@ class SphinxEngine:
         if not self._is_trading_day(d):
             return
         if self._hist_day != d and HISTORY_FROM <= at < 15 * 60 + 30:
+            self._try("HISTORY", self._history_start, d)
+        elif self._hist_again and now_i >= self._hist_again and not self._hist_busy and at < MORE_UNTIL:      # ── SNX_HANDOUT_20261230 ──
             self._try("HISTORY", self._history_start, d)
         if not WINDOW[0] <= at <= WINDOW[1]:
             return
@@ -541,7 +556,7 @@ class SphinxEngine:
         return self._store
 
     def _history_start(self, d: date) -> None:
-        self._hist_day = d
+        self._hist_day, self._hist_again = d, None
         st = self.store()
         if st is None or self._hist_busy:
             return
@@ -554,6 +569,11 @@ class SphinxEngine:
                 self.hist_note = r.get("why")
                 miss, thin = ({SAY[ix]: len(v) for ix, v in (r.get(k) or {}).items() if v} for k in ("missing", "thin"))
                 few = f"; too little of the option chain stored for {thin}, any lines the app kept itself stay" if thin else ""      # ── THIN_HISTORY_20261229 ──
+                if r.get("again"):                                   # ── SNX_HANDOUT_20261230 ──
+                    self._hist_again = self.clock() + MORE_EVERY_S
+                got, sent = r.get("fetched") or {}, r.get("sent") or {}
+                few += f"; from the licence server { {SAY[ix]: n for ix, n in got['got'].items()} or 'nothing new'}{', ' + got['why'] if got['why'] else ''}" if got else ""
+                few += f"; handed out { {SAY[ix]: n for ix, n in sent['sent'].items()} or 'nothing new'}{', ' + sent['why'] if sent['why'] else ''}" if sent else ""
                 write_audit_log(f"[SNX][HISTORY] {r.get('sessions', 0)} sessions looked at, last {r.get('last')}; {r.get('built', 0)} days "
                                 f"worked out, {r.get('kept', 0)} known; missing {miss or 'none'}{few}; {r.get('why') or 'complete'}; "
                                 f"{time.monotonic() - t0:.0f} s")

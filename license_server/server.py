@@ -63,7 +63,7 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 import db
@@ -73,6 +73,7 @@ import update_pin       # ── UPDATE_PIN_20261208 ──
 import vps_backups      # ── VPS_OFFSITE_BACKUP_20261208 ──
 import vps_logs         # ── VPS_LOG_UPLOAD_20261215 ──
 import vps_mirror       # ── TRUST_MIRROR_20261217 ──
+import sphinx_days      # ── SNX_HANDOUT_20261230 ──
 import liveness_watch   # ── LIVENESS 2026-09-01 ──
 import notify
 import portal_users   # ── PORTAL_USERS_ADMIN_20261127 ──
@@ -111,7 +112,7 @@ app = FastAPI(title="Scalp License Server", docs_url=None, redoc_url=None)
 def _admin_allowed(path: str, scheme: str) -> bool:
     # ── VPS_OFFSITE_BACKUP_20261208 ── user backups never cross in clear either
     # ── TRUST_MIRROR_20261217 ── nor does a mirror of one
-    return not path.startswith(("/admin", "/backup", "/logs", "/mirror")) or scheme == "https"   # ── VPS_LOG_UPLOAD_20261215 ── day logs too
+    return not path.startswith(("/admin", "/backup", "/logs", "/mirror", "/sphinx")) or scheme == "https"   # ── VPS_LOG_UPLOAD_20261215 ── day logs too
 
 
 @app.middleware("http")
@@ -567,6 +568,57 @@ def admin_vps_backup_mirror(slot: str, req: MirrorConsent, x_admin_secret: str =
 def admin_mirror_audit(n: int = 200, x_admin_secret: str = Header(default="")):
     _require_admin(x_admin_secret)
     return {"audit": vps_mirror.audit_tail(n)}
+
+
+# ── SNX_HANDOUT_20261230 ── (TD-427) Sphinx's option history (sphinx_days.py): the admin's Mac brings it every evening, a
+# machine whose licence may run Sphinx fetches the days it lacks. Key and machine in the headers, HTTPS only.
+def _sphinx_caller(key: str, machine: str) -> dict | None:
+    lic = db.get_license(key.strip().upper()) if key else None
+    if _validate_common(lic) or not lic["machine_id"] or lic["machine_id"] != machine.strip() or not sphinx_days.may_run(lic["entitlements"]):
+        return None
+    return lic
+
+
+def _sphinx_no(code: int, why: str):
+    return JSONResponse(status_code=code, content={"ok": False, "error": why})
+
+
+@app.get("/sphinx/days")
+def sphinx_days_list(rules: int = 0, x_scalp_key: str = Header(default=""), x_scalp_machine: str = Header(default="")):
+    if _sphinx_caller(x_scalp_key, x_scalp_machine) is None:
+        return _sphinx_no(403, "a licence with Sphinx on its own machine is required")
+    m = sphinx_days.meta_of(rules)
+    return {"ok": True, **m} if m else _sphinx_no(404, "no days for this version")
+
+
+@app.get("/sphinx/lines")
+def sphinx_days_lines(rules: int = 0, ix: str = "", x_scalp_key: str = Header(default=""), x_scalp_machine: str = Header(default="")):
+    lic = _sphinx_caller(x_scalp_key, x_scalp_machine)
+    if lic is None:
+        return _sphinx_no(403, "a licence with Sphinx on its own machine is required")
+    try:
+        blob, m = sphinx_days.part(rules, ix)
+        sphinx_days.count("get", vps_backups.slot_of(lic["key"]))
+    except sphinx_days.Refused as e:
+        return _sphinx_no(e.code, str(e))
+    return Response(blob, media_type="application/gzip", headers={"X-Sphinx-Sha256": m["sha256"]})
+
+
+@app.post("/sphinx/days")
+async def sphinx_days_put(request: Request, x_scalp_key: str = Header(default=""), x_scalp_machine: str = Header(default="")):
+    lic = _mirror_caller(x_scalp_key, x_scalp_machine)         # an admin licence on its own machine
+    if lic is None:
+        return _sphinx_no(403, "an admin licence on its own machine is required")
+    try:
+        sphinx_days.count("put", vps_backups.slot_of(lic["key"]))
+        buf = bytearray()
+        async for chunk in request.stream():
+            buf += chunk
+            if len(buf) > sphinx_days.MAX_BYTES:
+                raise sphinx_days.Refused(413, "too large")
+        return {"ok": True, **await asyncio.to_thread(sphinx_days.store, bytes(buf))}
+    except sphinx_days.Refused as e:
+        return _sphinx_no(e.code, str(e))
 
 
 # ── VPS_LOG_UPLOAD_20261215 ── (TD-234) a VPS's day log (vps_logs.py), kept 14 days.

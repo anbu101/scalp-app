@@ -609,6 +609,11 @@ def evening_job(now: Optional[float] = None) -> Optional[dict]:
             vps_parity.evening(now=now)
         except Exception as e:
             _audit(f"parity of the copy stopped: {type(e).__name__}")
+        try:                                               # ── SNX_HANDOUT_20261230 ── (TD-427) Sphinx's option days for the machines that lack them
+            from app.engine.snx_v1 import sphinx_share
+            sphinx_share.evening(now)
+        except Exception as e:
+            _audit(f"Sphinx's days were not handed out: {type(e).__name__}")
         return out
     except Exception:
         return None

@@ -216,6 +216,7 @@ if $DO_BACKEND; then
     app.utils.funnel_guard
     app.engine.snx_v1.sphinx_core
     app.engine.snx_v1.sphinx_lines
+    app.engine.snx_v1.sphinx_share
     app.engine.snx_v1.sphinx_feed
     app.engine.snx_v1.sphinx_live
     app.engine.snx_v1.sphinx_engine
@@ -273,6 +274,7 @@ REQUIRED = [
     "app.utils.funnel_guard",
     "app.engine.snx_v1.sphinx_core",
     "app.engine.snx_v1.sphinx_lines",
+    "app.engine.snx_v1.sphinx_share",
     "app.engine.snx_v1.sphinx_feed",
     "app.engine.snx_v1.sphinx_live",
     "app.engine.snx_v1.sphinx_engine",
