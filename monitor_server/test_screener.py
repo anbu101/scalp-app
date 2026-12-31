@@ -1,4 +1,4 @@
-# monitor_server/test_screener.py — ── STOCK_SCREENER_20261231 ── (TD-434) TC-SCREEN-0001…0028, 0035
+# monitor_server/test_screener.py — ── STOCK_SCREENER_20261231 ── (TD-434) TC-SCREEN-0001…0028, 0035, 0036
 #
 # The Stock screener: the rules on made-up stocks, the hours written down, splits, the safe sides, Telegram, the page, the app's
 # data and the door for the 10-year highs. No network: NSE's servers are stand-ins, the web part is the real FastAPI app.
@@ -152,8 +152,13 @@ at[0], at[24] = quote("S00", UP, LAST), quote("GOLDBEES", UP, LAST)
 new = X.scan(at, ts("11:30"))
 check("TC-SCREEN-0014 a breakout whose 10-year high is not known yet is on the page and says so, and is not sent", new == []
       and [x["symbol"] for x in X.view(TODAY, now=ts("11:31"))["screens"][1]["rows"]] == ["GOLDBEES", "S00"], new)
-check("TC-SCREEN-0015 the portal asks for the 10-year high of stocks near their 52-week high, never of a fund",
+check("TC-SCREEN-0015 the portal asks for the 10-year high of a stock, never of a fund",
       "S00" in X.need_highs(ts("18:00")) and "GOLDBEES" not in X.need_highs(ts("18:00")))
+was = X.STATE["S05"]["y"]
+X.STATE["S05"]["y"] = was * 2                # half of its high: far away
+order = X.need_highs(ts("18:00"))
+X.STATE["S05"]["y"] = was
+check("TC-SCREEN-0036 every stock is asked for, the ones near their high first", order[-1] == "S05" and len(order) == 24, order)
 n = X.take_highs([{"symbol": s, "high": UP - 0.1, "day": "2019-01-04", "from": "2016-12-30", "asof": d0} for s in SYMS]
                  + [{"symbol": "S01", "high": "x", "day": "2019-01-04"}, "junk"], {"S00": "New name"})
 new = X.scan(at, ts("11:33"))

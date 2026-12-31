@@ -10,7 +10,7 @@ WHERE THE PRICES COME FROM. NSE's own free MCP servers, no key:
   LIVE     cm_get_equity_stocks: every stock, by the first letter of its symbol (36 calls a sweep, 1 to 3 minutes behind)
   HISTORY  get_stock_history / get_bulk_quote: the official day of each stock, about 5 years back, NOT adjusted for splits
   NSE gives no hourly candles, so the closes of the hours are written down here, sweep by sweep. The 10-year high is not in
-  NSE's 5 years: the admin's Mac reads it from Kite in the evening and sends that one number (POST /api/v1/screener/highs).
+  NSE's 5 years: the admin's VPS (or Mac) reads it from Kite in the evening and sends that one number (POST /api/v1/screener/highs).
 
 ONE ANSWER PER STOCK. build() turns a stock's days into its State once (running sums, Wilder averages, highs); check() adds
 today's price to it, so a scan costs next to nothing. This machine has 1 CPU and also runs the licence server.
@@ -556,19 +556,20 @@ def housekeeping(now: float) -> None:
         c.execute("DELETE FROM hits WHERE day<?", (ago(KEEP_HITS),))
 
 
-# ── the 10-year highs, from the admin's Mac ──────────────────────────────────────────────────────────────────────
+# ── the 10-year highs, from the admin's VPS or Mac ──────────────────────────────────────────────────────────────────────
 def is_fund(symbol: str, name: Optional[str]) -> bool:
     # ── SCREENER_FUNDS_20261231 ── (DEF-419) Kite names many funds "KOTAKMAMC - PVTBANK", without the word ETF; "HDFC AMC" is a company
     return bool(FUND.search(symbol) or re.search(r"\bETF\b|^\w+AMC ?- ?\w", (name or "").upper()))
 
 
 def need_highs(now: float) -> List[str]:
-    """The stocks near their 52-week high whose 10-year high is not known, or was read too long ago."""
+    """The stocks whose 10-year high is not known, or was read too long ago: all of them, those near their 52-week high first
+    (── SCREENER_VPS_20261231 ── (TD-435))."""
     old = store.ist_day(now - HIGH_FRESH_DAYS * 86400)
     with conn() as c:
         known = {r["symbol"]: r for r in c.execute("SELECT symbol,name,high_asof FROM stocks")}
     with _lock:
-        near = [(s["c"] / s["y"], k) for k, s in STATE.items() if s["y"] and s["c"] >= NEAR_HIGH * s["y"]]
+        near = [(s["c"] / s["y"], k) for k, s in STATE.items() if s["y"]]
     return [k for _, k in sorted(near, reverse=True)
             if k in known and not is_fund(k, known[k]["name"]) and (known[k]["high_asof"] or "") < old]
 
@@ -694,7 +695,7 @@ def view(day: str = "", wide: bool = False, now: Optional[float] = None) -> Dict
             "SELECT COUNT(*) FROM stocks WHERE filled IS NULL", "SELECT COUNT(*) FROM stocks", "SELECT MAX(v) FROM meta WHERE k='official'"))
     with _lock:
         est = sorted(s["est"] for s in STATE.values())
-        waiting = sum(1 for s in STATE.values() if s["y"] and s["c"] >= NEAR_HIGH * s["y"] and not s["whole"] and not FUND.search(s["symbol"]))
+        waiting = [k for k, s in STATE.items() if s["y"] and s["c"] >= NEAR_HIGH * s["y"] and not s["whole"]]
     screens = []
     for sc in SCREENS:
         got = []
@@ -722,8 +723,11 @@ def view(day: str = "", wide: bool = False, now: Optional[float] = None) -> Dict
         if est and est[len(est) // 2] > 12:
             notes.append("The 20-hour average is still settling: NSE gives no hourly prices, so this server writes them down from its first day. "
                          "Give the 20 EMA crossover a week.")
-        if waiting:
-            notes.append(f"{waiting:,} stocks near a high wait for their 10-year high, which the admin's Mac reads in the evening. Until then "
+        with conn() as c:                                       # ── SCREENER_VPS_20261231 ── (TD-435) funds never get one; a few stocks Kite does not know
+            names = {r["symbol"]: r["name"] for r in c.execute("SELECT symbol,name FROM stocks")}
+        waiting = sum(1 for k in waiting if not is_fund(k, names.get(k)))
+        if waiting > 20:
+            notes.append(f"{waiting:,} stocks near a high wait for their 10-year high, which is read from Kite in the evening. Until then "
                          "they are compared with the last 15 months and are not sent to Telegram.")
     return {"day": day, "today": today, "days": days, "wide": bool(wide), "screens": screens, "notes": notes,
             "scan": STATUS["scan"], "stocks": STATUS["stocks"], "official": official}

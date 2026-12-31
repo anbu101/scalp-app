@@ -1236,6 +1236,16 @@ async def _run_heavy_startup():
                                   max_instances=1, coalesce=True)
         except Exception as _trust_job_err:
             write_audit_log(f"[SYSTEM] backtest-trust evening job NOT scheduled: {_trust_job_err!r}")
+        # ── SCREENER_VPS_20261231 ── (TD-435) the 10-year highs for the Fleet Monitor's stock screener, on an admin's VPS after the market:
+        # daily candles only, in a thread of its own. Anywhere else the job answers "off". Lazy import, own ids.
+        try:
+            from app.monitor.screener_highs import vps_job as _highs_job, VPS_TIMES as _HIGHS_TIMES
+            for _hh, _mm in _HIGHS_TIMES:
+                scheduler.add_job(_highs_job, trigger="cron", day_of_week="mon-fri", hour=_hh, minute=_mm,
+                                  id=f"screener_highs_{_hh}{_mm:02d}", replace_existing=True, timezone="Asia/Kolkata",
+                                  max_instances=1, coalesce=True)
+        except Exception as _highs_err:
+            write_audit_log(f"[SYSTEM] the screener's 10-year highs NOT scheduled: {_highs_err!r}")
         # ── GAP_RISK_20261218 ── (TD-289) the evening gap-risk line, 15:20 on a trading day: what the LIVE legs carried
         # tonight lose if NIFTY opens 1,000 / 1,500 points away. Telegram on an admin licence, a line to the Fleet
         # Monitor from every machine that carries LIVE legs, nothing on a standard user's machine. Read-only.
