@@ -1246,9 +1246,9 @@ async def screener_highs(request: Request):
         return JSONResponse({"ok": False, "error": "bad json"}, status_code=400)
     key, now = str(body.get("key") or "").strip().upper()[:64], time.time()
     lic = store.licence_for(key, str(body.get("machine_id") or "")[:128], str(body.get("legacy_machine_id") or "")[:128] or None)
-    dev = next((d for d in store.devices() if d["key"] == key), None) if lic else None
-    if not dev or lic["revoked"] or str(lic["tier"] or "").upper() != "ADMIN":
-        return JSONResponse({"ok": False, "error": "an admin machine of the fleet is required"}, status_code=401)
+    # ── SCREENER_DOOR_20261231 ── (DEF-420) an admin's licence on its own machine is enough: the admin's Mac was taken out of the fleet
+    if not lic or lic["revoked"] or str(lic["tier"] or "").upper() != "ADMIN":
+        return JSONResponse({"ok": False, "error": "an admin licence on its own machine is required"}, status_code=401)
     if not _rate_ok("highs:" + key, now):
         return JSONResponse({"ok": False, "error": "slow down"}, status_code=429)
     from starlette.concurrency import run_in_threadpool

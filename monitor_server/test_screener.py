@@ -1,4 +1,4 @@
-# monitor_server/test_screener.py — ── STOCK_SCREENER_20261231 ── (TD-434) TC-SCREEN-0001…0028, 0035, 0036
+# monitor_server/test_screener.py — ── STOCK_SCREENER_20261231 ── (TD-434) TC-SCREEN-0001…0028, 0035, 0036, 0042
 #
 # The Stock screener: the rules on made-up stocks, the hours written down, splits, the safe sides, Telegram, the page, the app's
 # data and the door for the 10-year highs. No network: NSE's servers are stand-ins, the web part is the real FastAPI app.
@@ -275,8 +275,13 @@ for k, m in (("KEY-ANBU", "HW-ANBU"), ("KEY-RAVI", "HW-RAVI")):
 H = "/api/v1/screener/highs"
 ok = api.post(H, json={"key": "KEY-ANBU", "machine_id": "HW-ANBU", "highs": [{"symbol": "S02", "high": 5.0, "day": "2020-01-01", "from": "2016-12-30", "asof": d0}]})
 no = [api.post(H, json={"key": k, "machine_id": m}).status_code for k, m in (("KEY-RAVI", "HW-RAVI"), ("KEY-ANBU", "HW-OTHER"), ("NONE", "X"))] + [api.post(H, content=b"[").status_code]
-check("TC-SCREEN-0028 only an admin machine of the fleet may bring highs; others and junk are refused", ok.json().get("saved") == 1 and isinstance(ok.json()["need"], list)
+check("TC-SCREEN-0028 only an admin's licence on its own machine may bring highs; others and junk are refused", ok.json().get("saved") == 1 and isinstance(ok.json()["need"], list)
       and no == [401, 401, 401, 400], (ok.text[:200], no))
+with store.conn() as c:
+    c.execute("UPDATE devices SET membership='out' WHERE key='KEY-ANBU'")
+out = api.post(H, json={"key": "KEY-ANBU", "machine_id": "HW-ANBU"})
+check("TC-SCREEN-0042 the admin's Mac may bring highs also after it was taken out of the fleet",
+      not any(d["key"] == "KEY-ANBU" for d in store.devices()) and out.status_code == 200 and isinstance(out.json().get("need"), list), out.text[:200])
 uv.should_exit = True
 print(f"\n{OK[0]} passed, {len(FAILS)} failed")
 sys.exit(1 if FAILS else 0)
