@@ -1,4 +1,4 @@
-# monitor_server/test_screener.py — ── STOCK_SCREENER_20261231 ── (TD-434) TC-SCREEN-0001…0028
+# monitor_server/test_screener.py — ── STOCK_SCREENER_20261231 ── (TD-434) TC-SCREEN-0001…0028, 0035
 #
 # The Stock screener: the rules on made-up stocks, the hours written down, splits, the safe sides, Telegram, the page, the app's
 # data and the door for the 10-year highs. No network: NSE's servers are stand-ins, the web part is the real FastAPI app.
@@ -170,6 +170,11 @@ check("TC-SCREEN-0018 a stock that fell back stays listed as \"no longer\", with
 stale = X.scan([{**quote(s, UP * 1.02, LAST * 1.01), "ts": ts("11:42")} for s in SYMS], ts("11:42"))
 check("TC-SCREEN-0019 when yesterday is missing for the whole market nothing is matched and the page says why", stale == []
       and "Yesterday's prices" in X.view(TODAY, now=ts("11:42"))["notes"][0], X.STATUS)
+
+fund = [("PVTBANK", "KOTAKMAMC - PVTBANK"), ("SBIMID150", "SBIAMC-SBIMID150"), ("GILT10BETA", "UTI NIFTY 10 YR BENCHMARK G-SEC ETF"), ("LIQUIDSHRI", None)]
+firm = [("HDFCAMC", "HDFC AMC"), ("ABSLAMC", "ADIT BIRL SUN LIF AMC"), ("DCAL", "DISHMAN CARBO AMCIS"), ("SCPL", "SHEETAL COOL PRODUCTS"), ("GOLDTECH", "AION-TECH SOLUTIONS"), ("NEW", None)]
+check("TC-SCREEN-0035 a fund that Kite names after its fund house is a fund, the fund houses themselves are companies", all(X.is_fund(*f) for f in fund)
+      and not any(X.is_fund(*f) for f in firm), [f for f in fund if not X.is_fund(*f)] + [f for f in firm if X.is_fund(*f)])
 
 print("== NSE's servers as stand-ins: the history, the day, a holiday")
 calls = []

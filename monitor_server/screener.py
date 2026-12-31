@@ -558,7 +558,8 @@ def housekeeping(now: float) -> None:
 
 # ── the 10-year highs, from the admin's Mac ──────────────────────────────────────────────────────────────────────
 def is_fund(symbol: str, name: Optional[str]) -> bool:
-    return bool(FUND.search(symbol) or re.search(r"\bETF\b", (name or "").upper()))
+    # ── SCREENER_FUNDS_20261231 ── (DEF-419) Kite names many funds "KOTAKMAMC - PVTBANK", without the word ETF; "HDFC AMC" is a company
+    return bool(FUND.search(symbol) or re.search(r"\bETF\b|^\w+AMC ?- ?\w", (name or "").upper()))
 
 
 def need_highs(now: float) -> List[str]:
