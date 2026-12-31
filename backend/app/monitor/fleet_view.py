@@ -210,6 +210,7 @@ VIEWS = {
     # ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) the Day summary (a day, or a period with ?view= an analytics tab) and Health
     "day": ("/api/v1/app/day", {"day": str, "from": str, "to": str, "device": list, "view": str}),
     "health": ("/api/v1/app/health", {}),
+    "screener": ("/api/v1/app/screener", {"day": str, "any": str}),   # ── STOCK_SCREENER_20261231 ── (TD-434)
     "sounds": ("/api/v1/app/sounds", {"after": str, "t": str}),   # ── FLEET_SOUNDS_20261217 ── (TD-265)
 }
 CSV_TIMEOUT_S = 60.0   # the Trades CSV, and (FLEET_APP_DAY_20261216) an analytics tab, which reads up to a year of trade legs

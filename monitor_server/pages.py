@@ -33,6 +33,7 @@ import day_analytics    # ── FLEET_DAY_ANALYTICS_20261215 ──
 import known_causes     # ── DEBUG_LINK_20261215 ──
 import sounds           # ── FLEET_SOUNDS_20261217 ── (TD-265) the header's ♪: alert sounds
 import strategies       # ── UI_FLEET_20261225 ── (TD-358, finding 25) code names
+import screener         # ── STOCK_SCREENER_20261231 ── (TD-434)
 
 ONLINE_S = 150          # market open: the app checks in every 5 s (v12.0.30+) / 60 s (older); 150 s of slack
 ONLINE_CLOSED_S = 420   # ── FLEET_RELAY_PER_MACHINE_20261127 ── (TD-116) market closed: every 300 s (+ slack)
@@ -530,7 +531,7 @@ CSS += """
 CSS += """
 .att-ok{margin:0;color:var(--dim);font-size:13px}.pos,.neg,.nw{white-space:nowrap}
 @media (max-width:1180px){.top .who span,.top .live span{display:none}.top .live{margin-right:4px}}
-@media (max-width:1000px){.top{gap:10px;padding:10px 14px}.top .nav a{padding:6px 7px;font-size:13px}.top .who,.top .sndw{margin-left:4px}}
+@media (max-width:1060px){.top{gap:10px;padding:10px 14px}.top .nav a{padding:6px 7px;font-size:13px}.top .who,.top .sndw{margin-left:4px}}
 @media (min-width:701px) and (max-width:900px),(max-width:359px){.top .logo{font-size:0;gap:0}}
 @media (max-width:700px){.side-l .att,.side-l .att-ok{order:-1}.att .row{flex-wrap:nowrap;align-items:flex-start}
 .att .row .t{flex:1 1 0;overflow-wrap:anywhere}.att .row time{order:-1;min-width:36px;padding-top:2px}.att .row .ic{display:none}
@@ -553,6 +554,14 @@ CSS += """
 .tbl.legs td{border:0;padding:0}.tbl.legs td:empty{display:none}.tbl.legs .c{order:-2;flex:1 1 60%;font-weight:650}.tbl.legs .pl{order:-1;margin-left:auto}
 .tbl.legs td[data-l]::before{content:attr(data-l) " ";color:var(--dim);font-size:12px}}
 """
+# ── STOCK_SCREENER_20261231 ── (TD-434) the two lists of the Screener page; eight entries in the phone's bottom bar
+CSS += """
+.scr{margin-bottom:14px}.scr>p{margin:0;padding:0 14px 10px;color:var(--dim);font-size:13px;line-height:19px;max-width:110ch}
+.scr td small{display:block;color:var(--dim);font-size:12px}.scr .off td,.scr .off td b,.scr .off td a{color:var(--dim)}.scr td{font-variant-numeric:tabular-nums}
+.scr-n{margin:0 0 12px}.scr-n p{margin:0 0 4px;color:var(--amb);font-size:13px}
+@media (max-width:700px){.tabs a{min-width:0;flex:1 1 0;font-size:11px;letter-spacing:-.02em}.scr .tbl.legs .r{text-align:left}.scr .tbl.legs .pl{text-align:right}
+.scr .tbl.legs td[data-l] small{display:inline;margin-left:5px}}
+"""
 CSS += sounds.WEB_CSS       # ── FLEET_SOUNDS_20261217 ── (TD-265) the ♪ button, its panel and what it played
 APP_JS += sounds.web_js()   # ── FLEET_SOUNDS_20261217 ── the player (added after APP_JS's %-formatting)
 CSS_VER = _ver(CSS)
@@ -562,6 +571,7 @@ JS_URL = f"/static/app.js?v={JS_VER}"
 
 NAV = [("/", "Fleet", "▦"), ("/alerts", "Alerts", "⚠"), ("/trades", "Trades", "☰"), ("/timeline", "Timeline", "◷"),
        ("/day", "Day summary", "▤"), ("/support", "Support", "✚"),
+       ("/screener", "Screener", "◎"),   # ── STOCK_SCREENER_20261231 ──
        ("/health", "Health", "♥")]   # ── SUPPORT_UX_20261215 ── ── LOG_AGENT_20261215 ── Health
 
 
@@ -2653,6 +2663,56 @@ def health_page(user, reports, badge: int = 0) -> str:
     note = ('<p class="foot">Written by a scheduled Claude task from each machine\'s alerts and day log. It never changes '
             'a machine: a fix is applied by an admin through the machine\'s Support page.</p>')
     return layout("Health", '<h1>Health</h1>' + body + note, user, "/health", badge=badge)
+
+
+# ── STOCK_SCREENER_20261231 ── (TD-434) what screener.view() found, and the words both the website and the app put to it
+SCREENER_FOOT = ("Prices are NSE's free feed, 1 to 3 minutes behind, read every 3 minutes from 09:15 to the close. Funds (ETFs) are listed "
+                 "but not sent to Telegram. For information only, not advice to buy or sell.")
+
+
+def _pc(v: Any, nd: int = 1) -> str:
+    return "—" if v is None else f"{'+' if v > 0 else '−' if v < 0 else ''}{abs(v):.{nd}f}%"
+
+
+def screener_head(d: Dict[str, Any]) -> str:
+    if d["day"] != d["today"]:
+        return f"{screener.day_words(d['day'])}, as it stood at the end of that day"
+    if not d["scan"] or now_ist_day(d["scan"]) != d["today"]:
+        return "No scan yet today. It runs on trading days from 09:15 to the close."
+    return f"Last scan {hm(d['scan'])} IST · {d['stocks']:,} stocks"
+
+
+def screener_page(user, d: Dict[str, Any], badge: int = 0, partial: bool = False) -> str:
+    live = d["day"] == d["today"]
+    opts = "".join(f'<option value="{e(x)}"{" selected" if x == d["day"] else ""}>{"Today" if x == d["today"] else e(screener.day_words(x))}'
+                   f'</option>' for x in d["days"])
+    body = ('<div class="mhead"><div><h1>Stock screener</h1>' + f'<div class="meta">{e(screener_head(d))}</div></div></div>'
+            f'<form class="filters" data-auto method="get"><label>Day<select name="day">{opts}</select></label>'
+            f'<label>20 EMA crossover<select name="any"><option value="">In the last finished hour</option>'
+            f'<option value="1"{" selected" if d["wide"] else ""}>Any time today</option></select></label>{SHOW}</form>'
+            + (f'<div class="scr-n">{"".join(f"<p>{e(n)}</p>" for n in d["notes"])}</div>' if d["notes"] else ""))
+    for s in d["screens"]:
+        high = s["id"] == "HIGH"
+        trs = []
+        for r in s["rows"]:
+            last = (f'{e(screener.price(r["top"]))}<small>{e(screener.day_words(r["top_day"])) if r["whole"] else "last 15 months only"}</small>'
+                    if high else f'{r["adx"]:.0f}')
+            trs.append(f'<tr{"" if r["on_now"] else " class=off"}><td class="c"><b><a href="{e(r["chart"])}" target="_blank" rel="noopener noreferrer">'
+                       f'{e(r["symbol"])}</a></b>{" <span class=chip>fund</span>" if r["fund"] else ""}<small>{e(r["name"])}</small></td>'
+                       f'<td data-l="at">{hm(r["ts"])}</td><td class="r" data-l="price then">{e(screener.price(r["px"]))}</td>'
+                       f'<td class="r pl">{e(screener.price(r["last"]))}<small>{_pc(r["pct"])} {"today" if live else "that day"}</small></td>'
+                       f'<td class="r" data-l="since the match">{_pc(r["since"])}</td>'
+                       f'<td class="r" data-l="volume">{r["volx"]:.1f}×</td><td class="r" data-l="RSI">{r["rsi"]:.0f}</td>'
+                       f'<td class="r" data-l="{"old high" if high else "ADX"}">{last}</td>'
+                       f'<td data-l="matches">{"yes" if r["on_now"] else "no longer"}</td></tr>')
+        n = len(s["rows"])
+        table = (f'<div class="tbl legs"><table><tr><th>Stock</th><th>Matched</th><th class="r">Price then</th>'
+                 f'<th class="r">{"Last price" if live else "Close"}</th><th class="r">Since the match</th><th class="r">Volume</th><th class="r">RSI</th>'
+                 f'<th class="r">{"Old high" if high else "ADX"}</th><th>Matches {"now" if live else "at the end"}</th></tr>{"".join(trs)}</table></div>' if trs
+                 else f'<p class="empty">No stock has matched {"so far today" if live else "on this day"}.</p>')
+        body += (f'<div class="box scr" data-screen="{e(s["id"])}"><h4>{e(s["name"])} <span class="muted">{n} stock{"" if n == 1 else "s"}</span></h4>'
+                 f'<p>{e(s["rule"])}</p>{table}</div>')
+    return layout("Stock screener", body + f'<p class="foot">{e(SCREENER_FOOT)}</p>', user, "/screener", live=live, badge=badge, partial=partial)
 
 
 def now_ist_day(now: Optional[float] = None) -> str:

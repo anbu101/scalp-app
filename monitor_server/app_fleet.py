@@ -575,6 +575,11 @@ def health(user: Dict[str, Any], reports, now: float, badge: int = 0) -> Dict[st
     return _finite({"ok": True, "user": _who(user), "now": now, "badge": badge, "reports": out})
 
 
+def screener(user: Dict[str, Any], d: Dict[str, Any], now: float, badge: int = 0) -> Dict[str, Any]:
+    """── STOCK_SCREENER_20261231 ── (TD-434) pages.screener_page as data: screener.view() with the page's own words."""
+    return _finite({"ok": True, "user": _who(user), "now": now, "badge": badge, **d, "head": pages.screener_head(d), "foot": pages.SCREENER_FOOT})
+
+
 # ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) Support: the website's Support menu and a machine's Support page ──────
 # The same inputs as pages.support_home / pages.support_page, as plain data: each request with the website's own texts
 # (pages._support_result's words, values printed as the website prints them), the Logs form's last read and its days,

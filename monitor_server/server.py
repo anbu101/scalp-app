@@ -27,6 +27,7 @@ license server that every app depends on.
   GET  /api/v1/support/digest?day=   every machine's alerts (with the known-cause diagnosis) + VPS day-log errors (admin token)
   POST /api/v1/support/report        the report it writes back → the Health page + the Telegram targets
   GET  /health                       the reports
+  ── STOCK_SCREENER_20261231 ── (TD-434) GET /screener?day=&any=1 and /api/v1/app/screener; POST /api/v1/screener/highs (the admin's Mac)
   POST /machine/{key}/support/token  new | revoke a personal admin token for the scalp-support command
   GET  /api/v1/support/machines, POST /api/v1/support/{key}/ask, GET /api/v1/support/{key}/result/{id}
                            the same door for scalp-support (Authorization: Bearer sst_… of a portal admin)
@@ -82,6 +83,7 @@ import tg_commands   # ── TG_COMMANDS_20261215 ──
 import watcher   # ── FLEET_WATCH_20261127 ──
 import day_analytics   # ── FLEET_LEDGER_20261215 ──
 import app_fleet   # ── FLEET_IN_APP_20261216 ── (TD-260) the Fleet page inside the Scalp app
+import screener    # ── STOCK_SCREENER_20261231 ── (TD-434) two stock screens over the NSE list, with Telegram
 import sounds      # ── FLEET_SOUNDS_20261217 ── (TD-265) alert sounds on the website and the app's Fleet page
 
 MAX_BODY = 4_000_000   # ── SUPPORT_DOOR_20261214 ── was 2 MB: a support answer rides along with the snapshot
@@ -114,11 +116,13 @@ def _startup() -> None:
     store.housekeeping()
     store.backfill_strategies()   # ── ALERT_STRATEGY_INFER_20261127 ──
     store.backfill_summaries()    # ── VET_TIMELINE_LEGS_20261218 ── Velvet's basket lines in Timberwolf's words
+    screener.init()               # ── STOCK_SCREENER_20261231 ──
     watcher.init()             # ── FLEET_WATCH_20261127 ── (TD-112) offline / daily summary / reminders
     if os.environ.get("MONSRV_NO_WATCHER") != "1":
         watcher.start()
         tg_commands.start()    # ── TG_COMMANDS_20261215 ── (TD-236) the admins' group commands
         trade_relay.start()    # ── TRADES_CHANNEL_20261216 ── (TD-252) the minute batcher's sender
+        screener.start()       # ── STOCK_SCREENER_20261231 ──
 
 
 @app.middleware("http")
@@ -1205,6 +1209,51 @@ def health_page(request: Request):
     if not u:
         return _to_login()
     return pages.health_page(u, health.reports(30), badge=_badge())
+
+
+# ── STOCK_SCREENER_20261231 ── (TD-434) the Stock screener: the website's page, the app's data, and the door the admin's Mac
+# brings the 10-year highs through (backend/app/monitor/screener_highs.py). Any signed-in account, viewer or admin.
+def _screener_view(request: Request) -> dict:
+    return screener.view(str(request.query_params.get("day") or "")[:10], request.query_params.get("any") == "1")
+
+
+@app.get("/screener", response_class=HTMLResponse)
+def screener_page(request: Request):
+    u = _user(request)
+    if not u:
+        return _to_login()
+    return HTMLResponse(pages.screener_page(u, _screener_view(request), badge=_badge(), partial=_partial(request)))
+
+
+@app.get("/api/v1/app/screener")
+def app_screener(request: Request):
+    u = _app_user(request)
+    if not u:
+        return _app_refused()
+    now = time.time()
+    return app_fleet.screener(u, _screener_view(request), now, badge=_badge(now))
+
+
+@app.post("/api/v1/screener/highs")
+async def screener_highs(request: Request):
+    """{key, machine_id, highs: [{symbol, high, day, from, asof}], names: {symbol: name}} → {ok, saved, need: [symbols]}"""
+    raw = await request.body()
+    try:
+        body = json.loads(raw) if len(raw) <= MAX_BODY else None
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "error": "bad json"}, status_code=400)
+    key, now = str(body.get("key") or "").strip().upper()[:64], time.time()
+    lic = store.licence_for(key, str(body.get("machine_id") or "")[:128], str(body.get("legacy_machine_id") or "")[:128] or None)
+    dev = next((d for d in store.devices() if d["key"] == key), None) if lic else None
+    if not dev or lic["revoked"] or str(lic["tier"] or "").upper() != "ADMIN":
+        return JSONResponse({"ok": False, "error": "an admin machine of the fleet is required"}, status_code=401)
+    if not _rate_ok("highs:" + key, now):
+        return JSONResponse({"ok": False, "error": "slow down"}, status_code=429)
+    from starlette.concurrency import run_in_threadpool
+    saved = await run_in_threadpool(screener.take_highs, body.get("highs"), body.get("names"))
+    return {"ok": True, "saved": saved, "need": await run_in_threadpool(screener.need_highs, now)}
 
 
 def _trade_filters(request: Request) -> dict:

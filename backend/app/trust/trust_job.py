@@ -614,6 +614,11 @@ def evening_job(now: Optional[float] = None) -> Optional[dict]:
             sphinx_share.evening(now)
         except Exception as e:
             _audit(f"Sphinx's days were not handed out: {type(e).__name__}")
+        try:                                               # ── STOCK_SCREENER_20261231 ── (TD-434) the 10-year highs for the Fleet Monitor's stock screener
+            from app.monitor import screener_highs
+            screener_highs.evening(now)
+        except Exception as e:
+            _audit(f"the 10-year highs were not sent: {type(e).__name__}")
         return out
     except Exception:
         return None

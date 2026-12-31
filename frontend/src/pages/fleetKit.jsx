@@ -295,6 +295,7 @@ export function OldLine({ text, testId = "fleet-old" }) {
 /* ── the frame every view sits in: title, who / when, the tabs, Open in browser, Sign out ── */
 const TABS = [["", "Dashboard"], ["alerts", "Alerts"], ["trades", "Trades"], ["timeline", "Timeline"],
   ["day", "Day summary"], ["support", "Support"],   // ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3) the website's order
+  ["screener", "Screener"],   // ── STOCK_SCREENER_20261231 ── (TD-434)
   ["health", "Health"]];   // ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) Day summary, Health
 
 export function Frame({ ctx, tab, username, fetchedAt, every, webPath, portal, isMobile, children, testId }) {

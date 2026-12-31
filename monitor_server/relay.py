@@ -192,6 +192,23 @@ def broadcast(text: str) -> int:
         return 0
 
 
+def broadcast_to(targets: List[Dict[str, Any]], text: str) -> int:
+    """── STOCK_SCREENER_20261231 ── (TD-434) one message to these chats instead of the fleet's own (screener.py). Never raises."""
+    try:
+        token, n = config()["bot_token"], 0
+        for t in targets if token else []:
+            try:
+                _q.put_nowait((token, str(t["chat_id"]), text))
+                n += 1
+            except queue.Full:
+                print("[RELAY] queue full — screener message dropped")
+        _ensure_worker()
+        return n
+    except Exception as e:
+        print(f"[RELAY] broadcast_to failed: {e!r}")
+        return 0
+
+
 def broadcast_silent(text: str) -> int:
     """# ── TRADES_CHANNEL_20261216 ── (TD-252) one fleet trade post (trade_relay.py) to every target, without a sound
     (Telegram disable_notification). The caller has already applied each machine's trades switch.

@@ -37,6 +37,7 @@ import { colors, spacing, typography, alpha, pnlColor } from "../tokens";
 import { inr, hm, hms, ago, api, useFleetData, box, small, mono, linkBtn, tag, h4, Spark, KiteTag, STATUS_COLOR,
   Frame, Waiting, oldSince, StopsHit } from "./fleetKit";   // ── UI_FLEET_20261225 ── the last two
 import { MachineView, AlertsView, TradesView, TimelineView } from "./FleetViews";
+import { ScreenerView } from "./FleetScreener";   // ── STOCK_SCREENER_20261231 ── (TD-434)
 import { DayView, HealthView } from "./FleetDay";   // ── FLEET_APP_DAY_20261216 ── (TD-263 part 2)
 import { SupportView } from "./FleetSupport";     // ── FLEET_APP_SUPPORT_20261216 ── (TD-263 part 3)
 import FleetHero from "./FleetHero";              // ── FLEET_HERO_20261218 ── (TD-294) the dashboard's top
@@ -451,6 +452,6 @@ export default function Fleet() {
   const ctx = { go, badge, setBadge, onSignedOut, onSignOut: signOut, signingOut };
   const v = sp.get("v") || "";
   const View = { machine: MachineView, alerts: AlertsView, trades: TradesView, timeline: TimelineView, day: DayView,
-    health: HealthView, support: SupportView }[v] || DashboardView;   // ── FLEET_APP_SUPPORT_20261216 ── support
+    health: HealthView, support: SupportView, screener: ScreenerView }[v] || DashboardView;   // ── FLEET_APP_SUPPORT_20261216 ── support
   return <View key={epoch} ctx={ctx} sp={sp} />;
 }
