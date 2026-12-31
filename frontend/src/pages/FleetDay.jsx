@@ -159,6 +159,17 @@ function Nums({ items, isMobile }) {
   );
 }
 
+/* ── CHARGES_OPEN_LEGS_20261231 ── (TD-433) pages._open_entry_line; an older portal sends no open_entry and nothing is shown */
+function OpenEntry({ o, old }) {
+  if (!o || !o.legs) return null;
+  return (
+    <div style={{ ...small, marginBottom: spacing.sm }} data-testid="open-entry">
+      Entry charges on {count(o.legs, "open leg")}: {o.charges === null ? "—" : <M v={-o.charges} old={old} />} · not in Charges yet
+    </div>
+  );
+}
+const OPEN_ENTRY_FOOT = "Charges count a leg when it closes. Zerodha bills the entry on the day of the trade, so its own figure also has the entry charges of the legs still open.";
+
 function MachineName({ ctx, k, label }) {
   return (
     <button type="button" onClick={() => ctx.go("machine", { key: k })}
@@ -196,6 +207,7 @@ function OneDay({ d, ctx, isMobile }) {
                 ["Booked (realised)", <M key="k1" v={c.realised} old={c.as_of} />], ["Charges", <M key="k2" v={-c.charges} old={c.as_of} />],
                 ["Net after charges", <M key="k3" v={c.net} old={c.as_of} />], ["Closed trades", c.closed_trades ?? "—"],
                 ["Open legs", String(c.open_legs)], ["Open P&L (not booked)", c.open_legs ? <M key="k4" v={c.unrealised} old={c.as_of} /> : "—"]]} />
+              <OpenEntry o={c.open_entry} old={c.as_of} />
               {c.strategies.length === 0 ? <div style={small}>No live trades.</div> : (
                 <Table isMobile={isMobile} rows={c.strategies} rowKey={(r, i) => `${r.name}-${i}`} empty=""
                   cols={[
@@ -211,7 +223,7 @@ function OneDay({ d, ctx, isMobile }) {
         </div>
       )}
       <Foot>Booked = realised P&L of trades closed that day, before charges (the app's Daily Summary). Open legs are not
-        counted in it.</Foot>
+        counted in it. {OPEN_ENTRY_FOOT}</Foot>
     </>
   );
 }
@@ -239,6 +251,7 @@ function Period({ d, ctx, go, isMobile }) {
                 ["Booked (realised)", <M key="k5" v={c.booked} />], ["Charges", <M key="k6" v={-c.charges} />],
                 ["Net after charges", <M key="k7" v={c.net} />], ["Closed trades", String(c.closed)],
                 ["Days reported", String(c.days)], ["Net per day", c.days ? <M key="k8" v={c.net_per_day} /> : "—"]]} />
+              <OpenEntry o={c.open_entry} />
               {c.strategies.length === 0 ? <div style={small}>No live trades.</div> : (
                 <Table isMobile={isMobile} rows={c.strategies} rowKey={(r) => r.name} empty=""
                   cols={[
@@ -269,7 +282,7 @@ function Period({ d, ctx, go, isMobile }) {
         </div>
       )}
       <Foot>Booked = realised P&L of trades closed in the period, before charges: each day's Daily Summary (the machine's
-        last snapshot of that day) added up. Open legs are not counted; open a single day to see them.</Foot>
+        last snapshot of that day) added up. Open legs are not counted; open a single day to see them. {OPEN_ENTRY_FOOT}</Foot>
     </>
   );
 }

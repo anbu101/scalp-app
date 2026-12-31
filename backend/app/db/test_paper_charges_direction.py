@@ -102,6 +102,13 @@ def test_tc_pchg_0005_matches_backtest_model():
         assert r["stt"] == pytest.approx(bt.stt, abs=0.01), (e, x)
 
 
+def test_tc_pchg_0007_stamp_duty_on_the_purchase():   # ── CHARGES_OPEN_LEGS_20261231 ── (DEF-418)
+    _open("g", 118.40, "SHORT")
+    assert _close("g", 253.50)["stamp_duty"] == pytest.approx(0.00003 * 253.50 * QTY, abs=0.01)   # sold first: bought back at the exit
+    _open("h", 118.40, "LONG")
+    assert _close("h", 253.50)["stamp_duty"] == pytest.approx(0.00003 * 118.40 * QTY, abs=0.01)
+
+
 def test_tc_pchg_0006_27oct_tsg_case():
     _open("f", 102.00, "SHORT")
     r = _close("f", 5.10)

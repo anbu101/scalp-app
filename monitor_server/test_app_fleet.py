@@ -931,6 +931,56 @@ check("TC-MONSRV-0199 the app's Fleet data carries the panel's note for a machin
       and _xd["note"] == "" and _xd["open"][0]["entry_day"] == "",
       (_xver, _xdo.get("note"), _xdo["open"][0].get("entry_day")))
 
+# ── CHARGES_OPEN_LEGS_20261231 ── (TD-433) the entry charges of legs still open, beside Zerodha's own figure
+import importlib.util as _ilu   # noqa: E402
+_cs = _ilu.spec_from_file_location("charges_model", Path(__file__).resolve().parents[1] / "backend/app/backtest/charges/charges_model.py")
+_cm = _ilu.module_from_spec(_cs)
+sys.modules["charges_model"] = _cm
+_cs.loader.exec_module(_cm)
+_real = [("NIFTY2710525300PE", False, 130, 84.7), ("NIFTY2710525500CE", True, 130, 97.225), ("NIFTY2710526200CE", False, 130, 3.5),
+         ("NIFTY2710524450PE", False, 130, 3.85), ("NIFTY2710525200CE", True, 65, 178.0), ("NIFTY2710526300CE", False, 65, 2.8)]
+_oe = DA.open_entry({"A": [{"symbol": s_, "short": sh_, "qty": q_, "entry": p_} for s_, sh_, q_, p_ in _real],
+                     "B": [{"symbol": "NIFTYX", "short": False, "qty": 65, "entry": None}, {"symbol": "NIFTYY", "short": True, "qty": 65, "entry": 10}]})
+_full = _cm._calc(entry_price=100.0, exit_price=80.0, qty=650, direction="SHORT")
+_two = DA.entry_charges({"symbol": "NIFTYZ", "short": True, "qty": 650, "entry": 100.0}) + DA.entry_charges({"symbol": "NIFTYZ", "short": False, "qty": 650, "entry": 80.0})
+check("TC-MONSRV-0204 the entry charges of open legs: the six legs open on 31 Dec 2026 cost ₹193.56, what Zerodha showed above the "
+      "app's figure; the rates are the app's own (a sale and a purchase together = its charges for the round trip), BSE's for a "
+      "Sensex option; a leg without a price makes the sum unknown, never too low",
+      _oe["A"] == {"legs": 6, "charges": 193.56} and _oe["B"] == {"legs": 2, "charges": None} and abs(_two - _full.total_charges) < 0.01
+      and DA.EXCHANGE == _cm.EXCHANGE_RATES and DA.entry_charges({"symbol": "SENSEX26DEC82200PE", "qty": 20, "entry": 400})
+      < DA.entry_charges({"symbol": "NIFTY26DEC25000PE", "qty": 20, "entry": 400}), (_oe, _two, _full.total_charges))
+_t0, _dy = time.time(), [(_dtm.strptime(today, "%Y-%m-%d") - _td(days=n_)).strftime("%Y-%m-%d") for n_ in range(6)]
+with store.conn() as c:
+    c.execute("INSERT OR REPLACE INTO devices (key, label, tier, first_seen, last_seen, epoch, relay, membership) "
+              "SELECT 'KEY-OPN', 'Open legs', tier, first_seen, last_seen, epoch, relay, 'in' FROM devices WHERE key='KEY-RAVI'")
+    for d_ in (_dy[0], _dy[3]):
+        c.execute("INSERT OR REPLACE INTO day_summary (device_key, day, ts, totals, rows) VALUES (?,?,?,?,?)",
+                  ("KEY-OPN", d_, _t0, _json.dumps({"realised": 100, "charges": 50, "closed_trades": 1, "open_legs": 1, "unrealised": 5}), "[]"))
+    for id_, en_, ex_, up_ in (("held", 4, None, _t0), ("later", 4, 1, _t0 - 86400), ("before", 5, 4, _t0 - 4 * 86400),
+                               ("lost", 4, None, _t0 - 2 * 86400), ("new", 0, None, _t0)):
+        xo = {"id": id_, "symbol": "NIFTYTEST", "short": True, "qty": 65, "entry": 100.0, "open": ex_ is None}
+        c.execute("INSERT OR REPLACE INTO legs (device_key, leg_id, strategy_id, day, entry_ts, exit_ts, is_open, data, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                  ("KEY-OPN", id_, "IC_V4", _dy[en_ if ex_ is None else ex_], int(_ts(_dy[en_], 10, 0)), int(_ts(_dy[ex_], 10, 0)) if ex_ is not None else None,
+                   int(ex_ is None), _json.dumps(xo), up_))
+_ids = [sorted(x["id"] for x in store.legs_open_at(d_, ["KEY-OPN"]).get("KEY-OPN", [])) for d_ in (_dy[0], _dy[3], _dy[5])]
+_P = {"day": {"day": today, "device": "KEY-OPN"}, "range": {"from": _dy[5], "to": today, "device": "KEY-OPN"}, "past": {"from": _dy[5], "to": _dy[3], "device": "KEY-OPN"}}
+_jo = {k: api.get("/api/v1/app/day", params=v, headers=HA).json()["cards"][0] for k, v in _P.items()}
+_one = DA.entry_charges({"symbol": "NIFTYTEST", "short": True, "qty": 65, "entry": 100.0})
+_x3 = [store.day_summaries_between(_dy[5], today), store.day_summaries(today)]
+_dv = store.devices()
+_hr = pages.day_range_page(user, _dv, _x3[0], {}, _dy[5], today, open_entry={"KEY-OPN": {"legs": 1, "charges": 23.6}, "KEY-RAVI": {"legs": 2, "charges": None}})
+_hd = pages.day_page(user, _dv, _x3[1], {}, today, open_entry={"KEY-OPN": {"legs": 3, "charges": 193.57}})
+check("TC-MONSRV-0205 the Day summary's line 'Entry charges on N open legs', for one day and for a period: the legs open at its end "
+      "(now, for today), with one closed later, without one closed before or one the machine stopped reporting; Charges and Net stay "
+      "as they were; a machine without open legs has no line, an unknown sum is a dash",
+      _ids == [["held", "new"], ["held", "later", "lost"], ["before"]]
+      and _jo["day"]["open_entry"] == _jo["range"]["open_entry"] == {"legs": 2, "charges": round(2 * _one, 2)}
+      and _jo["past"]["open_entry"] == {"legs": 3, "charges": round(3 * _one, 2)}
+      and (_jo["range"]["charges"], _jo["range"]["net"], _jo["day"]["net"]) == (100, 100, 50)
+      and "Entry charges on 1 open leg: <b>" + pages.money(-23.6) in _hr and "Entry charges on 2 open legs: <b>—</b>" in _hr
+      and _hr.count("Entry charges on ") == 2 and "Entry charges on 3 open legs: <b>" + pages.money(-193.57) in _hd
+      and _hd.count("Entry charges on ") == 1, (_ids, {k: v.get("open_entry") for k, v in _jo.items()}, _one))
+
 uv.should_exit = True
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'ALL PASSED'}  ({OK[0]}/{OK[0] + len(FAILS)})")
 sys.exit(1 if FAILS else 0)

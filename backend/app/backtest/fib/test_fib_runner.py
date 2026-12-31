@@ -56,9 +56,9 @@ def bar(sym, ts):
 
 
 def fees(first, last, q, sold_first=False):
-    """The app's charges for one option, in and out. Its stamp duty is on the first price, sold or bought."""
+    """The app's charges for one option, in and out. Stamp duty is on the purchase: the second price when it was sold first (CHARGES_OPEN_LEGS_20261231)."""
     t = (first + last) * q
-    return round((40 + .0003553 * t + .000001 * t) * 1.18 + .0015 * (first if sold_first else last) * q + .00003 * first * q, 2)
+    return round((40 + .0003553 * t + .000001 * t) * 1.18 + .0015 * (first if sold_first else last) * q + .00003 * (last if sold_first else first) * q, 2)
 
 
 POINTS = re.compile(r"^(Cross|Rejection) (up|down) \| Nifty ([\d.]+) → ([\d.]+) = ([+-][\d.]+) pts(?: · hedge (\d+)(CE|PE) ([\d.]+) → ([\d.]+))?$")

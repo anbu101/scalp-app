@@ -19,7 +19,7 @@ CHANGES FROM v3:
       Sell leg = exit_price.  (unchanged from v3)
     * SHORT (option seller: SCALP_V1, SCALP_V2) — sells at entry, buys back at exit.
       Sell leg = entry_price.  (NEW — v3 incorrectly used exit_price for shorts)
-  Exchange / SEBI / stamp / GST are turnover-based and unaffected by direction.
+  Exchange / SEBI / GST are turnover-based and unaffected by direction; stamp duty is on the BUY leg (SHORT: exit_price).
 
 CHANGES INTRODUCED IN v3 (kept):
 - STT sell rate 0.0015 (0.15% of premium, post 01-Apr-2026 Budget 2026-27).
@@ -124,7 +124,7 @@ def calculate_option_charges(
     stt              = _round_stt(STT_SELL_RATE * stt_leg_value)
     exchange_charges = (BSE_EXCHANGE_RATE if exchange in ("BSE", "BFO") else EXCHANGE_RATE) * turnover   # ── SNX_V1_20261228 ──
     sebi_charges     = SEBI_RATE     * turnover
-    stamp_duty       = STAMP_RATE    * buy_value
+    stamp_duty       = STAMP_RATE    * (sell_value if direction == SHORT else buy_value)   # ── CHARGES_OPEN_LEGS_20261231 ── (DEF-418) on the purchase: a seller buys at the exit
     gst              = GST_RATE * (brokerage + exchange_charges + sebi_charges)
 
     total_charges = (

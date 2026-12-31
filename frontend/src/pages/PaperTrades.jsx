@@ -37,7 +37,7 @@ import MarginLog from "../components/MarginLog";              // ── MARGIN_L
    DIRECTION (v4): STT is on the SELL leg of the round trip.
      - LONG  (buyer:  BB, BB V2, HA)   -> sells to close -> STT on exit_price
      - SHORT (seller: SCALP V1/V2)     -> sold first     -> STT on entry_price
-   Exchange / SEBI / stamp / GST are turnover-based and direction-neutral.
+   Exchange / SEBI / GST are turnover-based and direction-neutral; stamp duty is on the BUY leg (SHORT: exit_price).
 ───────────────────────────────────────────── */
 const ZCHARGES = {
   BROKERAGE: 40,        // ₹20 × 2
@@ -63,7 +63,7 @@ function calcCharges(entryPrice, exitPrice, qty, direction = "LONG", bse = false
   const stt            = ZCHARGES.STT_SELL * sttLegVal;
   const exchangeCharge = (bse ? ZCHARGES.EXCHANGE_BSE : ZCHARGES.EXCHANGE) * turnover;
   const sebi           = ZCHARGES.SEBI     * turnover;
-  const stampDuty      = ZCHARGES.STAMP    * buyVal;
+  const stampDuty      = ZCHARGES.STAMP    * (direction === "SHORT" ? sellVal : buyVal);   // ── CHARGES_OPEN_LEGS_20261231 ── (DEF-418) on the purchase
   const gst            = ZCHARGES.GST * (brokerage + exchangeCharge + sebi);
 
   return Math.round(

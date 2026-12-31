@@ -1290,9 +1290,11 @@ def day_summary(request: Request):
     if x["from"] != x["to"]:
         return pages.day_range_page(u, x["devs"], x["sums"], x["counts"], x["from"], x["to"], badge=_badge(),
                                     partial=_partial(request), live=x["to"] == x["today"], picked=x["pick"],
-                                    legs=x["legs"], view=x["view"], an=x["an"], old=x["old"])   # ── UI_FLEET_20261225 ──
+                                    legs=x["legs"], view=x["view"], an=x["an"], old=x["old"],   # ── UI_FLEET_20261225 ──
+                                    open_entry=x["open_entry"])   # ── CHARGES_OPEN_LEGS_20261231 ──
     return pages.day_page(u, x["devs"], x["sums"], x["counts"], x["from"],
-                          badge=_badge(), partial=_partial(request), live=x["from"] == x["today"], picked=x["pick"], old=x["old"])
+                          badge=_badge(), partial=_partial(request), live=x["from"] == x["today"], picked=x["pick"], old=x["old"],
+                          open_entry=x["open_entry"])   # ── CHARGES_OPEN_LEGS_20261231 ──
 
 
 def _day_inputs(request: Request) -> dict:
@@ -1320,7 +1322,9 @@ def _day_inputs(request: Request) -> dict:
         return {k: v for k, v in c.items() if k in pick} if pick else c
     out = {"today": today, "devs": devs, "from": d_from, "to": d_to, "pick": pick,
            # ── UI_FLEET_20261225 ── (TD-358, finding 11) the machines whose figures of today are old, and from when; a past day has none
-           "old": pages.fleet_scope(devs, store.snapshots(), time.time())["old"] if d_to == today else {}}
+           "old": pages.fleet_scope(devs, store.snapshots(), time.time())["old"] if d_to == today else {},
+           # ── CHARGES_OPEN_LEGS_20261231 ── (TD-433) the entry charges of the legs open at the end of the day or period
+           "open_entry": day_analytics.open_entry(store.legs_open_at(d_to, pick))}
     if d_from != d_to:
         # ── FLEET_DAY_ANALYTICS_20261215 ── (TD-242) ?view= an analytics tab; the trade legs are read only for those tabs
         view = q.get("view", "summary")[:20]
@@ -1348,9 +1352,10 @@ def app_day(request: Request):
     x = _day_inputs(request)
     if x["from"] != x["to"]:
         return app_fleet.day_range(u, x["devs"], x["sums"], x["counts"], x["from"], x["to"], x["today"], now,
-                                   x["pick"], x["view"], x["legs"], x["an"], badge=_badge(now), old=x["old"])   # ── UI_FLEET_20261225 ──
+                                   x["pick"], x["view"], x["legs"], x["an"], badge=_badge(now), old=x["old"],   # ── UI_FLEET_20261225 ──
+                                   open_entry=x["open_entry"])   # ── CHARGES_OPEN_LEGS_20261231 ──
     return app_fleet.day(u, x["devs"], x["sums"], x["counts"], x["from"], x["today"], now, x["pick"], badge=_badge(now),
-                         old=x["old"])
+                         old=x["old"], open_entry=x["open_entry"])   # ── CHARGES_OPEN_LEGS_20261231 ──
 
 
 @app.get("/api/v1/app/health")

@@ -39,6 +39,31 @@ def _f(v: Any) -> float:
         return 0.0
 
 
+# ── CHARGES_OPEN_LEGS_20261231 ── (TD-433) what Zerodha has already billed for the entry of a leg that is still open. "Charges" counts
+# a leg when it closes, both orders at once, so Zerodha's own figure is higher by this while legs are open. The droplet has no copy of
+# the backend: the rates follow backend/app/backtest/charges/charges_model.py (TC-MONSRV-0204 compares them).
+ORDER_FEE, GST, SEBI, STT_SELL, STAMP_BUY = 20.0, 0.18, 0.000001, 0.0015, 0.00003
+EXCHANGE = {"NSE": 0.0003553, "BSE": 0.000325}
+
+
+def entry_charges(x: Dict[str, Any]) -> Optional[float]:
+    """One leg's entry order: brokerage, exchange, SEBI, GST, and STT when it was sold or stamp duty when it was bought."""
+    value = _f(x.get("entry")) * _f(x.get("qty"))
+    if value <= 0:
+        return None
+    ex = EXCHANGE["BSE" if str(x.get("symbol") or "").upper().startswith(("SENSEX", "BANKEX")) else "NSE"]
+    return (ORDER_FEE + (ex + SEBI) * value) * (1 + GST) + (STT_SELL if x.get("short") else STAMP_BUY) * value
+
+
+def open_entry(legs_by_machine: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Dict[str, Any]]:
+    """{machine: {legs, charges}} of store.legs_open_at; charges None when a leg came without its price (never a figure too low)."""
+    out = {}
+    for key, legs in legs_by_machine.items():
+        ch = [entry_charges(x) for x in legs]
+        out[key] = {"legs": len(legs), "charges": None if None in ch else round(sum(ch), 2)}
+    return out
+
+
 # ── the numbers ────────────────────────────────────────────────────────
 def daily(sums: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """One row per day, oldest first, the machines added up."""

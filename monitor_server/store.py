@@ -611,6 +611,25 @@ def fleet_legs(day: str) -> Dict[str, List[Dict[str, Any]]]:
     return out
 
 
+def legs_open_at(day: str, device_keys: Iterable[str] = ()) -> Dict[str, List[Dict[str, Any]]]:
+    """── CHARGES_OPEN_LEGS_20261231 ── (TD-433) the legs open at the end of an India day (of today: open now), by machine: still
+    open, or closed on a later day. An open row the app stopped sending (as in open_legs) counts only up to its last report."""
+    end = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=IST).timestamp() + 86400
+    keys = [str(k) for k in device_keys if k]
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for r in _rows("SELECT device_key, data FROM legs AS l WHERE entry_ts < ? AND ((is_open=1 AND (updated_at >= ? OR updated_at >="
+                   " (SELECT MAX(updated_at) FROM legs WHERE device_key=l.device_key) - 180)) OR (is_open=0 AND exit_ts >= ?))"
+                   f" AND {IN_FLEET} ORDER BY entry_ts, leg_id", (end, end, end)):
+        if keys and r["device_key"] not in keys:
+            continue
+        try:
+            lg = json.loads(r["data"])
+        except Exception:
+            lg = {}
+        out.setdefault(r["device_key"], []).append(lg if isinstance(lg, dict) else {})
+    return out
+
+
 def open_legs(device_key: str) -> List[Dict[str, Any]]:
     """── FLEET_LIVE_5S_20261127 ── the machine's open legs as of its latest leg list: a row the app stopped
     sending (not refreshed within 3 min of the newest) is left out rather than shown as open forever."""

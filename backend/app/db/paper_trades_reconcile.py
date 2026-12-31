@@ -67,7 +67,7 @@ def reconcile_closed_paper_trades():
         stt              = 0.0005   * sell_value
         exchange_charges = 0.00053  * turnover
         sebi_charges     = 0.000001 * turnover
-        stamp_duty       = 0.00003  * buy_value
+        stamp_duty       = 0.00003  * (sell_value if trade_direction == "SHORT" else buy_value)   # ── CHARGES_OPEN_LEGS_20261231 ── (DEF-418)
         gst              = 0.18     * (brokerage + exchange_charges)
 
         total_charges = (

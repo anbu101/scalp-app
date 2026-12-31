@@ -2458,9 +2458,21 @@ def _day_reporting(n: int, sums, devs, old: Optional[Dict[str, float]]) -> tuple
     return f"{n - len(named)} of {n}" if named else str(n), includes_text(named)
 
 
+# ── CHARGES_OPEN_LEGS_20261231 ── (TD-433) one line under a machine's figures, only while it has open legs
+def _open_entry_line(o: Optional[Dict[str, Any]]) -> str:
+    if not o or not o["legs"]:
+        return ""
+    return (f'<p class="meta">Entry charges on {o["legs"]} open leg{"" if o["legs"] == 1 else "s"}: '
+            f'<b>{"—" if o["charges"] is None else money(-o["charges"])}</b> · not in Charges yet</p>')
+
+
+OPEN_ENTRY_FOOT = (' Charges count a leg when it closes. Zerodha bills the entry on the day of the trade, so its own figure also has '
+                   'the entry charges of the legs still open.')
+
+
 def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = False, live: bool = False,
              picked=(),   # ── FLEET_DAY_MACHINES_20261215 ── picked: the machines ticked (none = all)
-             old: Optional[Dict[str, float]] = None) -> str:   # ── UI_FLEET_20261225 ──
+             old: Optional[Dict[str, float]] = None, open_entry=None) -> str:   # ── UI_FLEET_20261225 ── ── CHARGES_OPEN_LEGS_20261231 ──
     """── FLEET_MTM_AND_SUMMARY_20261127 ── the app's Daily Summary: BOOKED (realised) P&L first, then charges and
     net after charges; open legs and their unrealised P&L shown apart, never as the day's result."""
     labels = {d["key"]: d["label"] for d in devs}
@@ -2486,6 +2498,7 @@ def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = Fals
             f'<div><small>Closed trades</small>{e(t.get("closed_trades", "—"))}</div>'
             f'<div><small>Open legs</small>{e(t.get("open_legs", 0))}</div>'
             f'<div><small>Open P&amp;L (not booked)</small>{money(t.get("unrealised")) if t.get("open_legs") else "—"}</div></div>'
+            + _open_entry_line((open_entry or {}).get(s["device_key"]))   # ── CHARGES_OPEN_LEGS_20261231 ──
             + (f'<div class="tbl"><table><tr><th>Strategy</th><th class="r">Closed</th><th class="r">Booked</th>'
                f'<th class="r">Open legs</th><th class="r">Open P&amp;L</th></tr>{rows}</table></div>' if rows else
                '<p class="muted">No live trades.</p>') + '</div>')
@@ -2495,7 +2508,7 @@ def day_page(user, devs, sums, counts, day, badge: int = 0, partial: bool = Fals
             f'{_kpi("Machines reporting", reporting)}</div>{_oldline(includes)}<div class="mt"></div>'
             + (f'<div class="cards">{"".join(cards)}</div>' if cards else '<div class="box"><p class="empty">No snapshot for this day.</p></div>')
             + '<p class="foot">Booked = realised P&amp;L of trades closed that day, before '
-              'charges (the app\'s Daily Summary). Open legs are not counted in it.</p>')
+              'charges (the app\'s Daily Summary). Open legs are not counted in it.' + OPEN_ENTRY_FOOT + '</p>')
     return layout("Day summary", body, user, "/day", live=live, badge=badge, partial=partial)
 
 
@@ -2556,7 +2569,8 @@ def range_numbers(sums) -> tuple:
 def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, partial: bool = False,
                    live: bool = False, picked=(), legs=None,
                    view: str = "summary", an=None,   # ── FLEET_DAY_MACHINES_20261215 ── ── FLEET_DAY_ANALYTICS_20261215 ── legs, view
-                   old: Optional[Dict[str, float]] = None) -> str:   # ── UI_FLEET_20261225 ── a period that ends today
+                   old: Optional[Dict[str, float]] = None,   # ── UI_FLEET_20261225 ── a period that ends today
+                   open_entry=None) -> str:   # ── CHARGES_OPEN_LEGS_20261231 ── the legs open at the period's end
     # ── FLEET_LEDGER_20261215 ── an = (sums, legs, machines with a ledger) for the analytics tabs
     """Booked (realised) P&L, charges and closed trades added up over the days from d_from to d_to, from each
     machine's last snapshot of each day (the app's Daily Summary): fleet totals, a card per machine with its
@@ -2581,6 +2595,7 @@ def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, parti
             f'<div><small>Closed trades</small>{m["n"]}</div>'
             f'<div><small>Days reported</small>{m["days"]}</div>'
             f'<div><small>Net per day</small>{money((m["r"] - m["ch"]) / m["days"]) if m["days"] else "—"}</div></div>'
+            + _open_entry_line((open_entry or {}).get(key))   # ── CHARGES_OPEN_LEGS_20261231 ──
             + (f'<div class="tbl"><table><tr><th>Strategy</th><th class="r">Closed</th><th class="r">Booked</th></tr>'
                f'{rows}</table></div>' if rows else '<p class="muted">No live trades.</p>') + '</div>')
     day_rows = "".join(
@@ -2613,7 +2628,7 @@ def day_range_page(user, devs, sums, counts, d_from, d_to, badge: int = 0, parti
             + by_day
             + '<p class="foot">Booked = realised P&amp;L of trades closed in the period, before charges: each day\'s '
               'Daily Summary (the machine\'s last snapshot of that day) added up. Open legs are not counted; open a '
-              'single day to see them.</p>')
+              'single day to see them.' + OPEN_ENTRY_FOOT + '</p>')
     return layout("Day summary", body, user, "/day", live=live, badge=badge, partial=partial)
 
 

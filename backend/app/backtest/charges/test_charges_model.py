@@ -29,7 +29,7 @@ T = dict(entry_price=512.35, exit_price=640.1, qty=200)             # 1,02,470 b
 long_, short, bse = charges_for_long_trade(**T), charges_for_short_trade(**T), charges_for_long_trade(**T, exchange="BSE")
 row = lambda c: (c.brokerage, c.stt, c.exchange_charges, c.sebi_charges, c.stamp_duty, c.gst, c.total_charges)      # noqa: E731
 check("TC-SPH-0060", "NSE, as before: brokerage 40, STT 0.15 % of the sale, exchange 0.03553 %, SEBI, stamp on the purchase, GST; who names no exchange gets NSE",
-      row(long_) == (40.0, 192.03, 81.89, 0.23, 3.07, 21.98, 339.21) and row(short) == (40.0, 153.71, 81.89, 0.23, 3.07, 21.98, 300.88)
+      row(long_) == (40.0, 192.03, 81.89, 0.23, 3.07, 21.98, 339.21) and row(short) == (40.0, 153.71, 81.89, 0.23, 3.84, 21.98, 301.65)
       and long_ == charges_for_long_trade(**T, exchange="NSE") == calculate_option_charges(**T, direction="LONG") and long_.net_pnl == 25210.79, (row(long_), row(short)))
 try:
     charges_for_long_trade(**T, exchange="MCX")

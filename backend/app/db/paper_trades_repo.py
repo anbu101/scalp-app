@@ -391,9 +391,9 @@ def close_paper_trade(
         # ── PAPER_STT_SIDE_20261121 ── pass the direction: without it every
         # SHORT row was charged as LONG — STT 0.15% on the buy-back price
         # instead of the sell (entry) price (DEF-075; every TSG/IC/TMA short
-        # paper row since at least 22 Sep 2026). Stamp duty stays on the entry
-        # leg, the backtest charges_model's convention, so paper and backtest
-        # charges still agree to the paisa.
+        # paper row since at least 22 Sep 2026). Stamp duty is on the purchase
+        # (CHARGES_OPEN_LEGS_20261231, DEF-418), here and in the backtest's
+        # charges_model, so paper and backtest charges agree to the paisa.
         charges = calculate_option_charges(
             entry_price=float(entry_price),
             exit_price=float(exit_price),

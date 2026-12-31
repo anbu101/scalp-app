@@ -118,25 +118,25 @@ def rows(day, r):
                    t.entry_price, day.hm(t.exit_ts), t.exit_price, t.exit_reason, round(t.pnl, 2),
                    round(t.charges, 2), round(t.net_pnl, 2)) for t in r["trades"])
 
-# (tag, contract, lots, in, entry, out, exit, reason, gross, charges, net), v12.0.101's runner
+# (tag, contract, lots, in, entry, out, exit, reason, gross, charges, net), v12.0.101's runner; charges with the stamp duty on the purchase (CHARGES_OPEN_LEGS_20261231)
 OLD_10_LOTS = [
-    ("L1", "24100CE", 10, "09:16", 115.0, "12:01", 88.0, "MTM_BANK", 17550.0, 217.04, 17332.96),
+    ("L1", "24100CE", 10, "09:16", 115.0, "12:01", 88.0, "MTM_BANK", 17550.0, 216.52, 17333.48),
     ("L1#1", "24150CE", 10, "12:02", 100.0, "15:29", 100.0, "EOD", 0.0, 201.31, -201.31),
-    ("L2", "23850PE", 10, "09:16", 115.0, "12:01", 88.0, "MTM_BANK", 17550.0, 217.04, 17332.96),
+    ("L2", "23850PE", 10, "09:16", 115.0, "12:01", 88.0, "MTM_BANK", 17550.0, 216.52, 17333.48),
     ("L2#1", "23800PE", 10, "12:02", 100.0, "15:29", 100.0, "EOD", 0.0, 201.31, -201.31),
     ("L3", "24750CE", 10, "09:16", 3.0, "15:29", 3.0, "EOD", 0.0, 51.82, -51.82),
     ("L4", "23200PE", 10, "09:16", 3.0, "15:29", 3.0, "EOD", 0.0, 51.82, -51.82),
 ]
 OLD_2_LOTS_35000 = [          # the defect: 2 lots under the ₹35,000 run total never bank (₹17,500 a lot)
-    ("L1", "24100CE", 2, "09:16", 115.0, "15:29", 88.0, "EOD", 3510.0, 81.17, 3428.83),
-    ("L2", "23850PE", 2, "09:16", 115.0, "15:29", 88.0, "EOD", 3510.0, 81.17, 3428.83),
+    ("L1", "24100CE", 2, "09:16", 115.0, "15:29", 88.0, "EOD", 3510.0, 81.06, 3428.94),
+    ("L2", "23850PE", 2, "09:16", 115.0, "15:29", 88.0, "EOD", 3510.0, 81.06, 3428.94),
     ("L3", "24750CE", 2, "09:16", 3.0, "15:29", 3.0, "EOD", 0.0, 48.12, -48.12),
     ("L4", "23200PE", 2, "09:16", 3.0, "15:29", 3.0, "EOD", 0.0, 48.12, -48.12),
 ]
 BANKED_2_LOTS = [             # 2 lots banking once the basket is up ₹7,020 (v12.0.101 with a ₹7,020 run total)
-    ("L1", "24100CE", 2, "09:16", 115.0, "12:01", 88.0, "MTM_BANK", 3510.0, 81.17, 3428.83),
+    ("L1", "24100CE", 2, "09:16", 115.0, "12:01", 88.0, "MTM_BANK", 3510.0, 81.06, 3428.94),
     ("L1#1", "24150CE", 2, "12:02", 100.0, "15:29", 100.0, "EOD", 0.0, 78.02, -78.02),
-    ("L2", "23850PE", 2, "09:16", 115.0, "12:01", 88.0, "MTM_BANK", 3510.0, 81.17, 3428.83),
+    ("L2", "23850PE", 2, "09:16", 115.0, "12:01", 88.0, "MTM_BANK", 3510.0, 81.06, 3428.94),
     ("L2#1", "23800PE", 2, "12:02", 100.0, "15:29", 100.0, "EOD", 0.0, 78.02, -78.02),
     ("L3", "24750CE", 2, "09:16", 3.0, "15:29", 3.0, "EOD", 0.0, 48.12, -48.12),
     ("L4", "23200PE", 2, "09:16", 3.0, "15:29", 3.0, "EOD", 0.0, 48.12, -48.12),
@@ -153,13 +153,13 @@ def bank_times(day, r):
 def test_tc_tsg2_0066_two_lots_bank_at_7000():
     """TC-TSG2-0066: a Tigris 2 run at 2 lots with nothing typed for the bank banks at ₹7,000 (₹3,500 × 2):
     not at 11:01 with the basket up ₹6,890, at 12:01 with it up ₹7,020; the shorts are re-sold at 12:02.
-    Net ₹6,605.38 (it was ₹6,761.42 with no bank at all, the target standing at ₹35,000)."""
+    Net ₹6,605.60 (it was ₹6,761.64 with no bank at all, the target standing at ₹35,000)."""
     with Day() as day:
         r = day.run({**QUIET, "legs": legs(2)})
         assert bank_times(day, r) == ["12:01"], rows(day, r)
         assert rows(day, r) == BANKED_2_LOTS, rows(day, r)
         s = r["summary"]
-        assert (s["net_pnl"], s["gross_pnl"], s["total_charges"]) == (6605.38, 7020.0, 414.62), s
+        assert (s["net_pnl"], s["gross_pnl"], s["total_charges"]) == (6605.6, 7020.0, 414.4), s
         dg = s["diag_tsg"]
         assert (dg["mtm_bank_per_lot"], dg["mtm_bank_target"], dg["bank_events"]) == (3500.0, 7000.0, 1), dg
         assert r["config"]["mtm_bank_per_lot"] == 3500 and "mtm_bank_target" not in r["config"], r["config"]
@@ -167,39 +167,39 @@ def test_tc_tsg2_0066_two_lots_bank_at_7000():
 
 def test_tc_tsg2_0067_ten_lot_edition_run_unchanged():
     """TC-TSG2-0067: the 10-lot Edition 2 run is the same to the paisa as before the change: every leg's
-    contract, minute, price, charges and net, and the run's net ₹34,159.66. The bank stands at ₹35,000."""
+    contract, minute, price, charges and net, and the run's net ₹34,160.70. The bank stands at ₹35,000."""
     with Day() as day:
         r = day.run(dict(QUIET))
         assert rows(day, r) == OLD_10_LOTS, rows(day, r)
         s = r["summary"]
-        assert (s["net_pnl"], s["gross_pnl"], s["total_charges"]) == (34159.66, 35100.0, 940.34), s
+        assert (s["net_pnl"], s["gross_pnl"], s["total_charges"]) == (34160.7, 35100.0, 939.3), s
         assert s["diag_tsg"]["mtm_bank_target"] == 35000.0, s["diag_tsg"]
         full = day.run({**TSG_V2_BT_DEFAULTS, **QUIET})        # the form sending every Edition value
-        assert rows(day, full) == OLD_10_LOTS and full["summary"]["net_pnl"] == 34159.66
+        assert rows(day, full) == OLD_10_LOTS and full["summary"]["net_pnl"] == 34160.7
 
 
 def test_tc_tsg2_0068_old_saved_run_replays_the_same():
     """TC-TSG2-0068: a config saved before the change (bank ₹35,000 as a run total, no per-lot key) replays
-    to the same rows: at 2 lots it still never banks (net ₹6,761.42), at 10 lots it banks at 12:01
-    (net ₹34,159.66). The run total it carries wins over the new default per lot."""
+    to the same rows: at 2 lots it still never banks (net ₹6,761.64), at 10 lots it banks at 12:01
+    (net ₹34,160.70). The run total it carries wins over the new default per lot."""
     with Day() as day:
         r2 = day.run({**OLD_SAVED, "legs": legs(2)})
-        assert rows(day, r2) == OLD_2_LOTS_35000 and r2["summary"]["net_pnl"] == 6761.42, rows(day, r2)
+        assert rows(day, r2) == OLD_2_LOTS_35000 and r2["summary"]["net_pnl"] == 6761.64, rows(day, r2)
         assert "mtm_bank_per_lot" not in r2["config"] and "mtm_bank_per_lot" not in r2["summary"]["diag_tsg"]
         r10 = day.run(dict(OLD_SAVED))
-        assert rows(day, r10) == OLD_10_LOTS and r10["summary"]["net_pnl"] == 34159.66, rows(day, r10)
+        assert rows(day, r10) == OLD_10_LOTS and r10["summary"]["net_pnl"] == 34160.7, rows(day, r10)
         again = day.run(dict(r2["config"]))                    # the stored config of that replay, run again
         assert rows(day, again) == OLD_2_LOTS_35000
 
 
 def test_tc_tsg2_0069_old_run_total_other_figures():
     """TC-TSG2-0069: a run total someone typed still means the whole run: ₹6,890 at 2 lots banks at 11:01
-    (net ₹6,475.32), ₹7,020 at 12:01 (net ₹6,605.38), and 0 turns the bank off (no MTM_BANK exit)."""
+    (net ₹6,475.54), ₹7,020 at 12:01 (net ₹6,605.60), and 0 turns the bank off (no MTM_BANK exit)."""
     with Day() as day:
         a = day.run({**QUIET, "legs": legs(2), "mtm_bank_target": 6890})
-        assert bank_times(day, a) == ["11:01"] and a["summary"]["net_pnl"] == 6475.32, rows(day, a)
+        assert bank_times(day, a) == ["11:01"] and a["summary"]["net_pnl"] == 6475.54, rows(day, a)
         b = day.run({**QUIET, "legs": legs(2), "mtm_bank_target": 7020})
-        assert rows(day, b) == BANKED_2_LOTS and b["summary"]["net_pnl"] == 6605.38, rows(day, b)
+        assert rows(day, b) == BANKED_2_LOTS and b["summary"]["net_pnl"] == 6605.6, rows(day, b)
         off = day.run({**QUIET, "legs": legs(2), "mtm_bank_target": 0})
         assert bank_times(day, off) == [] and rows(day, off) == OLD_2_LOTS_35000, rows(day, off)
 

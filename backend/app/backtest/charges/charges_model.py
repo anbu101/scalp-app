@@ -23,7 +23,7 @@
 # DIRECTION (v4): STT is on the SELL leg of the round trip.
 #   SHORT (SCALP_V1/V2 — seller): sold first  -> STT on ENTRY price.
 #   LONG  (SCALP_V3/V4 hedge buy): sells to close -> STT on EXIT price.
-# Exchange / SEBI / stamp / GST are turnover-based and direction-neutral.
+# Exchange / SEBI / GST are turnover-based and direction-neutral; stamp duty is on the BUY leg (SHORT: EXIT price).
 #
 # If a real backend zerodha_charges.py is ever added, this stays valid; it does
 # not import or depend on it. Backtest-only; no live file depends on this.
@@ -79,7 +79,7 @@ def _calc(*, entry_price: float, exit_price: float, qty: int, direction: str, ex
     stt            = STT_SELL * stt_leg_val
     exchange_chg   = EXCHANGE_RATES[exchange] * turnover   # ── SNX_V1_20261228 ──
     sebi           = SEBI     * turnover
-    stamp_duty     = STAMP    * buy_val
+    stamp_duty     = STAMP    * (sell_val if direction == SHORT else buy_val)   # ── CHARGES_OPEN_LEGS_20261231 ── (DEF-418) on the purchase: a seller buys at the exit
     gst            = GST * (brokerage + exchange_chg + sebi)
 
     total = round((brokerage + stt + exchange_chg + sebi + stamp_duty + gst) * 100) / 100

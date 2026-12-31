@@ -437,7 +437,8 @@ def _day_totals(n: int, sums, devs, old) -> Dict[str, Any]:
 
 
 def day(user: Dict[str, Any], devs, sums, counts, day: str, today: str, now: float, picked=(),
-        badge: int = 0, old=None) -> Dict[str, Any]:   # ── UI_FLEET_20261225 ── old = {machine: the time its figures of today are from}
+        badge: int = 0, old=None,   # ── UI_FLEET_20261225 ── old = {machine: the time its figures of today are from}
+        open_entry=None) -> Dict[str, Any]:   # ── CHARGES_OPEN_LEGS_20261231 ── {machine: {legs, charges}}: entry charges of open legs
     """pages.day_page as data: the fleet's booked and after-charges, a card per machine with its strategies."""
     labels = {d["key"]: d["label"] for d in devs}
     cards, fleet_r, fleet_n = [], 0.0, 0.0
@@ -448,6 +449,7 @@ def day(user: Dict[str, Any], devs, sums, counts, day: str, today: str, now: flo
         cards.append({
             "key": s["device_key"], "label": labels.get(s["device_key"], s["device_key"][:8]), "ts": s["ts"],
             "as_of": (old or {}).get(s["device_key"]),   # ── UI_FLEET_20261225 ──
+            "open_entry": (open_entry or {}).get(s["device_key"]),   # ── CHARGES_OPEN_LEGS_20261231 ──
             "events": _ev3(counts.get(s["device_key"], {})),
             "realised": _num(t.get("realised")), "charges": float(t.get("charges") or 0),
             "net": _num(pages.booked_net(t)), "closed_trades": t.get("closed_trades"),
@@ -463,7 +465,7 @@ def day(user: Dict[str, Any], devs, sums, counts, day: str, today: str, now: flo
 
 def day_range(user: Dict[str, Any], devs, sums, counts, d_from: str, d_to: str, today: str, now: float, picked=(),
               view: str = "summary", legs=None, an=None, badge: int = 0,
-              old=None) -> Dict[str, Any]:   # ── UI_FLEET_20261225 ──
+              old=None, open_entry=None) -> Dict[str, Any]:   # ── UI_FLEET_20261225 ── ── CHARGES_OPEN_LEGS_20261231 ──
     """pages.day_range_page as data. Summary: the fleet's totals, a card per machine, one row per day (the same sums,
     pages.range_numbers). Another tab: that tab's numbers from day_analytics, from the same inputs as the website
     (machines that send their ledger are read from it: `source` names them)."""
@@ -485,6 +487,7 @@ def day_range(user: Dict[str, Any], devs, sums, counts, d_from: str, d_to: str, 
     cards = []
     for key, m in sorted(per_dev.items(), key=lambda kv: labels.get(kv[0], "")):
         cards.append({"key": key, "label": labels.get(key, key[:8]), "days": m["days"], "last_ts": m["ts"],
+                      "open_entry": (open_entry or {}).get(key),   # ── CHARGES_OPEN_LEGS_20261231 ──
                       "events": _ev3(counts.get(key, {})), "booked": m["r"], "charges": m["ch"], "net": m["r"] - m["ch"],
                       "closed": m["n"], "net_per_day": (m["r"] - m["ch"]) / m["days"] if m["days"] else None,
                       "strategies": [{"name": name, "closed": v[0], "booked": v[1]}
