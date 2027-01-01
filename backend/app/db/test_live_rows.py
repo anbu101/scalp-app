@@ -187,5 +187,23 @@ RN.MIGRATIONS_DIR = real
 new = {r[0] for r in get_conn().execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
 check("TC-LTAB-0032", "no rule of trades is lost", new == set(old_rules), (new, set(old_rules)))
 
+# ── ORDER_FAULTS_20270101 ── (DEF-435) an option whose contract ended the evening before
+at_end = 1798711200
+buy("x0")
+buy("x1")
+PR.close_paper_trade(paper_trade_id="x0", exit_price=0.05, exit_reason="EXPIRED", exit_time=at_end)
+PR.close_paper_trade(paper_trade_id="x1", exit_price=0.05, exit_reason="EXPIRED")
+ends = {r[0]: r[1] for r in get_conn().execute("SELECT paper_trade_id, exit_time FROM trade_book WHERE paper_trade_id IN ('x0', 'x1')")}
+check("TC-LTAB-0037", "a trade is closed at the time that is given: 15:30 of the day its contract ended", ends["x0"] == at_end, ends)
+check("TC-LTAB-0038", "without a time given it is closed now, as before", abs(ends["x1"] - __import__("time").time()) < 30, ends)
+
+EM.shadow_active = lambda *x, **k: True
+buy("x2")
+twin = one("SELECT paper_trade_id FROM paper_trades WHERE state='OPEN' AND paper_trade_id LIKE 'SHD:%'")
+PR.close_paper_trade(paper_trade_id="x2", exit_price=0.05, exit_reason="EXPIRED", exit_time=at_end)
+t2 = twin and one("SELECT state, exit_time FROM paper_trades WHERE paper_trade_id=?", twin[0])[:]
+check("TC-LTAB-0039", "Paper + Live: the paper twin of such a trade is closed at the same time of day, so that it is no result of today either", t2 == ("CLOSED", at_end), (twin and twin[0], t2))
+EM.shadow_active = was
+
 print("\n" + ("all passed" if not FAILS else f"FAILED: {FAILS}"))
 sys.exit(1 if FAILS else 0)

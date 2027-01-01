@@ -18,6 +18,8 @@
 #   * a sale sells what is there: Zerodha's list of positions may be half a minute behind its list of orders, so a smaller holding
 #     is not believed right after the units were booked, and "nothing there" needs a proof (broker_truth.flat_proven);
 #   * ── SNX_BROKER_STOP_20261229 ── (TD-418) the stop of a real trade is an order at Zerodha as well (a GTT, sphinx_stop.py): it is gone, or its order is taken over, before a sale is sent;
+#   * ── ORDER_FAULTS_20270101 ── (TD-441) what the user sells in Kite counts from the second it stands in Zerodha's list of orders, at the price got there, also while the positions still show
+#     the units (_by_hand): the app does not sell them once more. Left: a sale by hand in the same half second as the app's own, which nobody can know (SNX_SHORT says it);
 #   * a trade that has to go stays so over a restart, with the part that is sold already; an unfinished KILL too: no new real
 #     buy, and the mode goes to PAPER once nothing is left.
 # Mixed into SphinxManager, which has the position, the rows and the alerts. ── BB3_LIVE_20261229 ── (TD-409) Beacon's real orders are this code too
@@ -199,7 +201,76 @@ class SphinxOrders(SphinxStop):
             return None
         if rows is None:
             return None
-        return sum(int(p.get("quantity") or p.get("qty") or 0) for p in rows if (p.get("tradingsymbol") or p.get("symbol")) == symbol)
+        rows = [p for p in rows if (p.get("tradingsymbol") or p.get("symbol")) == symbol]
+        try:
+            self._moved = tuple(sum(int(p[f"day_{w}_quantity"]) for p in rows) for w in ("buy", "sell"))
+        except Exception:
+            self._moved = None
+        return sum(int(p.get("quantity") or p.get("qty") or 0) for p in rows)
+
+    _moved: Optional[Tuple[int, int]] = None               # ── ORDER_FAULTS_20270101 ── (bought, sold) today, by the positions that _held() read last; None = they do not say
+
+    def _by_hand(self, pos, held: Optional[int]) -> Tuple[Optional[int], List[dict]]:
+        """── ORDER_FAULTS_20270101 ── (DEF-429) The list of today's orders, read right after the positions: was this option sold, since it was bought, by an order that no part of the app has
+        sent and nobody has counted yet? -> (the units that are really there, those sales, the earliest first). Zerodha's positions may be half a minute behind its orders, so what
+        they do not show yet of the orders (_moved) is taken into account. No such sale, or the list cannot be read: held as it is. (A fault in here never holds up a sale.)"""
+        try:
+            from app.execution import broker_truth as BT
+            from app.execution.fill_pick import order_ts
+            book = [o for o in self._listed() or [] if o.get("tradingsymbol") == pos.symbol and self._filled(o) > 0]
+            sales, ours = [o for o in book if str(o.get("transaction_type") or "").upper() == "SELL"], BT.app_order_ids()
+            hand = [o for o in sales if not BT._app_tag(o) and str(o.get("order_id")) not in ours and (order_ts(o) or pos.entry_ts) >= pos.entry_ts - 5]
+            if not hand or held is None or self._moved is None:
+                return held, sorted(hand, key=lambda o: order_ts(o) or 0)
+            sold = sum(map(self._filled, sales))
+            there = max(0, held + max(0, sum(map(self._filled, book)) - sold - self._moved[0]) - max(0, sold - self._moved[1]))
+            if there != held:
+                write_audit_log(f"[{self.TAG}][HOLDINGS] {pos.symbol}: Zerodha's positions say {held}, with today's orders it is {there} units: sold in Kite just now")
+            return there, sorted(hand, key=lambda o: order_ts(o) or 0)
+        except Exception as e:
+            write_audit_log(f"[{self.TAG}][HOLDINGS][ERR] {pos.symbol}: {e!r}")
+            return held, []
+
+    def _got_in_kite(self, hand: List[dict], n: int) -> Tuple[int, float, List[str]]:
+        """── ORDER_FAULTS_20270101 ── (DEF-432) -> (how many of n missing units these sales explain, what they brought, the orders that are used up by that: one that still works is not)."""
+        k, v, used = 0, 0.0, []
+        for o in hand:
+            try:
+                q, px = self._filled(o), float(o.get("average_price") or 0)
+            except Exception:
+                continue
+            take = min(q, n - k) if px > 0 else 0
+            k, v = k + take, v + take * px
+            if take == q and not self._works(o):
+                used.append(str(o.get("order_id")))
+        return k, v, used
+
+    def _count_them(self, used: List[str]) -> None:
+        """── ORDER_FAULTS_20270101 ── These sales by hand are in this trade now: they prove nothing for another one. (One for more than this trade had stays free, as in closed_outside.)"""
+        from app.execution import broker_truth as BT
+        BT.claim_orders(used)
+        for oid in used:
+            BT.note_order_owner(oid, self.SID, False)
+
+    def _ended(self, pos) -> Optional[tuple]:
+        """── ORDER_FAULTS_20270101 ── (DEF-435) Its contract is over (pos.gone: Zerodha does not list it any more, and the last day in its name is over), and the trade is still open in the
+        app: (what the exchange paid for a unit, that day, in words). None = it is not over, or that price cannot be read."""
+        if pos.ended is None and pos.gone and self.kite_fn is not None:
+            try:
+                from app.trading.expired_settle import settled_option
+                pos.ended = settled_option(self.kite_fn(), pos.symbol, naive_ist(self.clock()).date())
+            except Exception as e:
+                write_audit_log(f"[{self.TAG}][ENDED] {pos.symbol}: {e!r}")
+        return pos.ended
+
+    def _settled(self, pos) -> Tuple[float, str]:
+        """── ORDER_FAULTS_20270101 ── (DEF-435) Nothing is left to sell, whatever Zerodha still shows: the exchange has paid for it. (0 would read as "no price".)"""
+        px, day, how = pos.ended
+        rest = pos.qty - pos.sold_units
+        pos.sold_units, pos.sold_value = pos.qty, pos.sold_value + self._gone(pos.symbol, rest, max(px, .05))
+        self._alert("BROKER_FLAT", f"{pos.symbol}: its contract ended on {day:%d %b}, while the trade was open in the app. The exchange has settled it ({how}): ₹{px:,.2f} a unit is booked, "
+                    "and no order is sent. If you had sold it in Kite before that, take the price from Kite.", "warning")
+        return self._average(pos), "EXPIRED"
 
     _asked = ("", 0.0, 0)                                  # (the last answer of _theirs: option, when, units)
 
@@ -359,8 +430,7 @@ class SphinxOrders(SphinxStop):
         # bought, nothing is bought while the holdings cannot be read, and a free one is claimed. place_buy asks once more.
         try:
             from app.execution import broker_truth as BT
-            others = BT.LEDGER.holders(symbol, self.SID) if self.ALONE else None      # ── LIVE_DAY1_20261229 ──
-            og = f"{', '.join(sorted(others))} holds it on the same account" if others else BT.open_claim(symbol, self.SID, "BUY", int(qty))
+            og = BT.open_claim(symbol, self.SID, "BUY", int(qty), alone=self.ALONE)      # ── ORDER_FAULTS_20270101 ── (DEF-434) asked and claimed in one step: two strategies cannot both find it free
         except Exception as e:                             # never open blind
             BT, og = None, f"the open-order check is unavailable ({e!r})"
         if og and BT is not None:
@@ -659,10 +729,15 @@ class SphinxOrders(SphinxStop):
         self._look_for_lost(now=True)                      # one that was given up may have come after all
         if pos.sold_units >= pos.qty:
             return self._average(pos), reason
+        if self._ended(pos):
+            return self._settled(pos)
         held, rest = self._held(pos.symbol), pos.qty - pos.sold_units
-        theirs = self._theirs(pos.symbol, THEIRS_S if held == rest else 0.0) if held is not None else 0      # ── EMBER_F_20270101 ── (just these units are there: what the stop order's check was told within ten seconds will do)
+        theirs = self._theirs(pos.symbol, THEIRS_S if held == rest else 0.0)      # ── EMBER_F_20270101 ── (just these units are there: what the stop order's check was told within ten seconds will do)
+        held, hand = self._by_hand(pos, held)
         if held is None or held < rest + theirs and not self._orders_behind(pos):      # (── SNX_BROKER_STOP_20261229 ── its stop order may have sold them, and for a minute only the holdings show it) not readable, behind, or empty by mistake: the orders of today tell what is left of a trade of today
             told = self._by_orders(pos)
+            if held is None and theirs and told is not None:      # ── ORDER_FAULTS_20270101 ── (DEF-433) today's orders do not tell whose units are left: all of this trade's, or, once something was sold by hand, nobody knows
+                told = None if hand else rest + theirs
             if told is not None and told > (held or 0):
                 write_audit_log(f"[{self.TAG}][HOLDINGS] {pos.symbol}: Zerodha's positions say {held}, its orders of today {told} units: the orders count")
             held = told if held is None else max(held, told or 0)
@@ -683,10 +758,13 @@ class SphinxOrders(SphinxStop):
                 return (self._average(pos), reason if reason in ("KILL", "MANUAL") else "BROKER_FLAT") if pos.sold_units >= pos.qty else None
             held = rest
         if held <= 0:
-            return self._not_there(pos, rest, px, reason)
+            return self._not_there(pos, rest, px, reason, hand)
         if held < rest:
-            own, v = self._left_out(pos.symbol) > 0, self._gone(pos.symbol, rest - held, px)
-            self._alert("SNX_PART_FILL", f"{pos.symbol}: Zerodha shows {held} units, the app {rest}. It sells the {held} that are there; the others were "
+            k, v, used = self._got_in_kite(hand, rest - held)      # ── ORDER_FAULTS_20270101 ── (DEF-432)
+            own, v = self._left_out(pos.symbol) > 0, v + self._gone(pos.symbol, rest - held - k, px)
+            self._count_them(used)
+            self._alert("SNX_PART_FILL", f"{pos.symbol}: {k} of its {rest} units were sold in Kite at ₹{v / k:,.2f}. The app books them at that price and sells the other {held}." if k == rest - held else
+                        f"{pos.symbol}: Zerodha shows {held} units, the app {rest}. It sells the {held} that are there; the others were "
                         + ("probably sold by the app's sale that Zerodha does not list yet." if own else "closed outside the app.")
                         + f" At what price is not known: ₹{v / (rest - held):,.2f} is counted for them, compare the result with Kite.", "warning")
             pos.sold_units, pos.sold_value = pos.sold_units + rest - held, pos.sold_value + v
@@ -819,16 +897,21 @@ class SphinxOrders(SphinxStop):
         self._alert("BROKER_FLAT", f"{pos.symbol}: {say}", "warning")
         return min(own, pos.qty - pos.sold_units)
 
-    def _not_there(self, pos, rest: int, px: float, reason: str) -> Optional[Tuple[float, str]]:
-        """The account shows nothing of it: believed with a proof only."""
+    def _not_there(self, pos, rest: int, px: float, reason: str, hand: List[dict]) -> Optional[Tuple[float, str]]:
+        """The account shows nothing of it: believed with a proof only. ── ORDER_FAULTS_20270101 ── A sale by hand that explains it is that proof, and has its price."""
         from app.execution import broker_truth as BT
-        if not BT.flat_proven(self.executor, pos.symbol, self.SID, False, not_before_ts=pos.entry_ts, clock=self.clock, log=write_audit_log):
+        k, v, used = self._got_in_kite(hand, rest)
+        if k < rest and not BT.flat_proven(self.executor, pos.symbol, self.SID, False, not_before_ts=pos.entry_ts, clock=self.clock, log=write_audit_log):
             s = self._wait()
             self.alert_once(f"flat{pos.symbol}{pos.sig_ts}", "SNX_NOT_THERE", f"{pos.symbol}: Zerodha shows no holding of it, but no sale explains "
                             f"that. No order is sent. The app looks again in {s:.0f} s, and books it as closed when that stays so for 2 minutes.", "error")
             return None
-        own = self._left_out(pos.symbol) >= rest
-        pos.sold_units, pos.sold_value = pos.qty, pos.sold_value + self._gone(pos.symbol, rest, px)
+        own = self._left_out(pos.symbol) >= rest > k
+        pos.sold_units, pos.sold_value = pos.qty, pos.sold_value + v + self._gone(pos.symbol, rest - k, px)
+        self._count_them(used)
+        if k == rest:
+            self._alert("BROKER_FLAT", f"{pos.symbol}: {'the rest of it' if rest < pos.qty else 'it'} was sold in Kite at ₹{v / k:,.2f}. The app books that price and sends no order.", "warning")
+            return self._average(pos), reason if reason in ("KILL", "MANUAL") else "BROKER_FLAT"
         self._alert("BROKER_FLAT", f"{pos.symbol}: Zerodha shows no holding" + (", so the app's own sale that Zerodha does not list yet has sold it" if own else "")
                     + f" — only the row is closed, no order is sent. The price is not known: ₹{self._average(pos):,.2f} is booked, take the result from Kite.", "warning")
         return self._average(pos), "BROKER_FLAT" if reason not in ("KILL", "MANUAL") and not own else reason

@@ -338,6 +338,7 @@ def close_paper_trade(
     exit_price: float,
     exit_reason: str,
     trade_direction: str = None,      # None = read from DB; "LONG"/"SHORT" = caller-supplied override
+    exit_time: int = None,            # ── ORDER_FAULTS_20270101 ── None = now (an ended contract: 15:30 of its last day)
 ):
     conn = get_conn()
     try:
@@ -428,7 +429,7 @@ def close_paper_trade(
             WHERE {key} = ? AND {is_open}
             """,
             (
-                int(time.time()),
+                int(exit_time or time.time()),
                 exit_price,
                 exit_reason,
                 gross_pnl / int(qty) if int(qty) else 0,   # pnl_points per unit
@@ -456,7 +457,8 @@ def close_paper_trade(
         )
         if _shadow is not None:   # ── FLEET_MODES_20260923 ── (no-op for a twin / a PAPER row)
             _shadow.mirror_close(live_ref=paper_trade_id, exit_price=exit_price,
-                                 exit_reason=exit_reason, trade_direction=effective_direction)
+                                 exit_reason=exit_reason, trade_direction=effective_direction,
+                                 **({"exit_time": exit_time} if exit_time else {}))
 
     except Exception as e:
         write_audit_log(

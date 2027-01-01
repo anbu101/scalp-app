@@ -24,7 +24,7 @@ INDEX_LOT = {"N": 65, "S": 25}     # units a lot, only when neither Settings nor
 LEG_WORDS = {"pause": "Pause", "trend": "Trend", "turn": "Turn", "trap": "Trap", "morning": "Morning put"}
 EXIT_WORDS = {"SL": "stop", "TP": "target", "READING": "signal gone", "XOVER": "averages crossed back", "INDEX_SL": "index went against it",
               "INDEX_TP": "index went far enough", "TIME": "90 minutes over", "EOD": "end of day", "KILL": "KILL", "MANUAL": "closed by hand",
-              "STALE": "stale row", "BROKER_FLAT": "closed at Zerodha already"}
+              "STALE": "stale row", "BROKER_FLAT": "closed at Zerodha already", "EXPIRED": "settled by the exchange"}      # ── ORDER_FAULTS_20270101 ──
 LATE_OUT_M = 1                     # 09:16: an option of an earlier session that could not be sold then
 
 

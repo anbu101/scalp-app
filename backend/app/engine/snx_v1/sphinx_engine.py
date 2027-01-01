@@ -102,6 +102,7 @@ class SphinxEngine:
         self.rules = core.leg_rules(core.FLAT_DEFAULTS)
         self._reset_day(None)
         manager.price_fn = lambda sym: self._sale(sym)[1]
+        manager.kite_fn = lambda: self.feed.kite()                   # ── ORDER_FAULTS_20270101 ──
 
     def _reset_day(self, day: Optional[date]) -> None:
         self.day, self.ds = day, None
@@ -494,11 +495,13 @@ class SphinxEngine:
             return False
 
     def _gone_contract(self) -> None:
-        """A carried option whose contract is not listed any more has expired while the app was closed."""
+        """A carried paper option whose contract is not listed any more has expired while the app was closed. ── ORDER_FAULTS_20270101 ── (DEF-435) A real one stays until its
+        sale: that asks Zerodha (its stop order may have sold it before), and books what the exchange paid for it (_settled)."""
         p = self.gm.pos
         if p is None or not p.carried or p.symbol in {v["sym"] for v in self.chains["S"].listed.values()}:
             return
-        if self.gm.stop_at_zerodha():                      # ── SNX_BROKER_STOP_20261229 ── its stop order may have sold it before it expired: Zerodha tells, from 09:15 on
+        p.gone = True
+        if p.mode == "LIVE":
             return
         self.gm.mark_stale({"paper_trade_id": p.row_id, "symbol": p.symbol, "trade_class": p.leg, "entry_price": p.entry_px,
                             "trade_mode": p.mode}, "its contract has expired while the app was closed")

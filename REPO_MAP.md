@@ -9,7 +9,7 @@ Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core
 - **Timberwolf TMA_V2** core — E/tma2/ (tma2_live_core, tma2_selection_loop, tma2_trade_manager) · B/tma/backtest_tma_v2_runner.py QW:608 · SL:885–934 ST:2544–2748 BT:3827–4109 · TMA2Panel.jsx · tests E/tma2 14, B/tma 8
 - **Tigris TSG_V1** (+Tigris 2 TSG_V2) core — E/tsg/ (tsg_live_core, tsg_manager, tsg_runtime) · B/tsg/backtest_tsg_runner.py QW:623 · SL:942–964 ST:2848–2954 BT:4596–4682 · TSGV1Panel.jsx A/tsg_v1_state_routes.py A/tsg_v2_state_routes.py · tests E/tsg 10, B/tsg 5
 - **Velvet VET_V1** core — E/vet/ (vet_live_core, vet_manager, vet_selection_loop) · B/vet/backtest_vet_runner.py QW:794 · SL:813–883 ST:2367–2543 BT:4971–5079 · VETPanel.jsx · tests E/vet 16, B/vet 15
-- **Ember EMC_V1** — E/emc/ · B/emc/backtest_emc_runner.py QW:742 · SL:743–751 ST:2241–2300 · tests E/emc 7, B/emc 2
+- **Ember EMC_V1** — E/emc/ · B/emc/backtest_emc_runner.py QW:742 · SL:743–751 ST:2241–2300 · tests E/emc 8, B/emc 2
 - **Beacon BB_V3** — E/bb_v3/ · B/bb3/backtest_bb3_runner.py QW:711 · SL:756–771 ST:2301–2328 · tests E/bb_v3 5, B/bb3 3
 - **Sphinx SNX_V1** — E/snx_v1/ · B/snx/backtest_snx_runner.py QW:719 · SL:776–780 ST:2329–2366 · tests E/snx_v1 7, B/snx 2
 - **Outrider ORB_V1** — E/orb/ · B/orb/backtest_orb_runner.py QW:757 · SL:710–738 ST:2201–2240 BT:4888–4970 · ORBPanel.jsx · tests E/orb 2, B/orb 1
@@ -28,9 +28,9 @@ Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core
 ## Dual tree
 - `backend/` ↔ `desktop/src-tauri/backend/`, `frontend/` ↔ `desktop/src-tauri/frontend/`: the copies are git-ignored, re-synced by `./desktop/build-scalp.sh frontend|backend|both`. Edit the source; apply scripts also write the copy when it exists (`BUILD_COPIES`).
 
-## Tests — 351 backend scripts (exit code) + 33 pytest files
+## Tests — 352 backend scripts (exit code) + 33 pytest files
 - Failures + summary only: `python3 scripts/run_suites.py PATH...` — runs each suite its own way: scripts from backend/; pytest files (E/ic, backend/app/config, backend/app/db, backend/app/execution, backend/app/monitor) via `-m pytest` from their folder; 2 BRK suites from the root. A pytest file run as a plain script exits 0 untested.
-- 478 suites (under backend/app/ unless shown): api/ 34 · backtest/ 92 · config/ 5 · db/ 4 · engine/ 115 · execution/ 32 · jobs/ 5 · license/ 5 · marketdata/ 5 · monitor/ 6 · parity/ 15 · recon/ 4 · recorder/ 7 · risk/ 6 · services/ 6 · slippage/ 4 · tests/ 4 · trust/ 10 · utils/ 13 · frontend/uitest/ 48 · license_server/ 15 · monitor_server/ 12 · scripts/ 13 · vps/ 4 · 14 more in 10 small folders
+- 479 suites (under backend/app/ unless shown): api/ 34 · backtest/ 92 · config/ 5 · db/ 4 · engine/ 116 · execution/ 32 · jobs/ 5 · license/ 5 · marketdata/ 5 · monitor/ 6 · parity/ 15 · recon/ 4 · recorder/ 7 · risk/ 6 · services/ 6 · slippage/ 4 · tests/ 4 · trust/ 10 · utils/ 13 · frontend/uitest/ 48 · license_server/ 15 · monitor_server/ 12 · scripts/ 13 · vps/ 4 · 14 more in 10 small folders
 - Fleet, one fake Kite account: `python3 scripts/run_suites.py E/test_fleet_adversarial.py E/test_fleet_live.py E/test_safety_layers.py`
 - Before a release: `python3 scripts/run_suites.py backend/app/execution/test_execution_router_contract.py` (E/ B/ A/ J/ prefixes work).
 - UI (Playwright, app closed): `cd frontend && CI=false npm run build && PYTHONPATH=../backend python3 uitest/test_ui_<name>.py` (frontend/uitest/README.md).
@@ -41,7 +41,7 @@ Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core
 - `execution/execution_router.py` ExecutionRouter:19 — strategies get this, not the executor; every method they call needs a forward
 - `execution/zerodha_executor.py` — Kite orders/GTTs (+angel_, base_, executor_factory, strategy_executor)
 - `execution/exit_order_driver.py` drive_exit_order:70 — live exit re-peg/cancel/confirm until flat, never a model price
-- `execution/broker_truth.py` LEDGER:882 — strict reads (BrokerUnreadable, never [] = flat); LEDGER = who holds what on a shared contract
+- `execution/broker_truth.py` LEDGER:885 — strict reads (BrokerUnreadable, never [] = flat); LEDGER = who holds what on a shared contract
 - `execution/kill_switch.py` — per-strategy kill: close, cancel GTTs, verify flat
 - `api/telegram_api.py` notify_critical:1727 — critical alerts: bell always, Telegram never for PAPER
 - `api_server.py` BackgroundScheduler:898 — routes, launches (_boot_guard), APScheduler (misfire 3600, coalesce); jobs/scheduler_observability.py

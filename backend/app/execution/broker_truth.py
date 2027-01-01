@@ -522,7 +522,7 @@ class LiveLedger:
         return None
 
     # ── OPEN_GUARD_20261217 BEGIN ──────────────────────────────────────
-    def block(self, symbol: str, me: str, side: str, own: bool = True) -> Optional[str]:
+    def block(self, symbol: str, me: str, side: str, own: bool = True, alone: bool = False) -> Optional[str]:
         """Why `me` must NOT open a `side` ("BUY" / "SELL") leg on `symbol`
         now; None = free. Blocked when any strategy on this account — `me`
         included — holds (or has claimed, or is entering) the OTHER side of
@@ -531,13 +531,16 @@ class LiveLedger:
         holder could not be read: never open blind (opposite() let such an
         entry through; this does not). own=False: other strategies only,
         for a path whose own legs a rule of the strategy already keeps
-        apart (TMA2's stuck-kicker rule)."""
+        apart (TMA2's stuck-kicker rule). alone=True: nobody else may have
+        anything of it, on whatever side (── ORDER_FAULTS_20270101 ──, DEF-434)."""
         sym, me = str(symbol or ""), str(me)
         buy = str(side).upper() == "BUY"
         with self._lock:
             h = self.holders(sym, me)
             if h is None:
                 return f"{OPEN_UNKNOWN}: another strategy's live legs could not be read"
+            if alone and h:
+                return f"{', '.join(sorted(h))} holds it on the same account"
             why = _db_unknown(me, set(self._providers))
             if why:
                 return f"{OPEN_UNKNOWN}: {why}"
@@ -558,14 +561,14 @@ class LiveLedger:
         return None
 
     def claim(self, symbol: str, me: str, side: str, qty: int,
-              ttl: Optional[float] = None, own: bool = True) -> Optional[str]:
+              ttl: Optional[float] = None, own: bool = True, alone: bool = False) -> Optional[str]:
         """block() and, when free, mark `symbol` as being opened by `me` —
         in ONE step under the ledger lock, so two strategies choosing in the
         same instant can never both take opposite sides of one contract.
         None = claimed; else the reason it was refused."""
-        return self.claim_many(me, [(symbol, side, qty)], ttl, own)[0]
+        return self.claim_many(me, [(symbol, side, qty)], ttl, own, alone)[0]
 
-    def claim_many(self, me: str, legs, ttl: Optional[float] = None, own: bool = True):
+    def claim_many(self, me: str, legs, ttl: Optional[float] = None, own: bool = True, alone: bool = False):
         """All or nothing: (None, None) when every (symbol, side, qty) is
         claimed, else (reason, symbol) of the first refusal and nothing is
         claimed by this call. Legs of one entry see each other (a basket
@@ -576,7 +579,7 @@ class LiveLedger:
             prev = dict(self._claims.get(me) or {})
             for symbol, side, qty in legs:
                 sym = str(symbol or "")
-                why = self.block(sym, me, side, own)
+                why = self.block(sym, me, side, own, alone)
                 if why:
                     if prev:
                         self._claims[me] = prev
@@ -719,9 +722,9 @@ def open_block(symbol: str, me: str, side: str, own: bool = True) -> Optional[st
 
 
 def open_claim(symbol: str, me: str, side: str, qty: int,
-               ttl: Optional[float] = None, own: bool = True) -> Optional[str]:
+               ttl: Optional[float] = None, own: bool = True, alone: bool = False) -> Optional[str]:
     try:
-        return LEDGER.claim(symbol, me, side, qty, ttl, own)
+        return LEDGER.claim(symbol, me, side, qty, ttl, own, alone)
     except Exception as e:
         return f"{OPEN_UNKNOWN}: the open-order check failed ({type(e).__name__}: {e})"
 

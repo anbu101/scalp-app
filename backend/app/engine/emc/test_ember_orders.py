@@ -285,10 +285,11 @@ def last_minutes():
     said = unsold()
     HOW.clear()
     next_day()
+    tries = len(CUR["sent"])                                                     # ── ORDER_FAULTS_20270101 ──
     K, m, e = start(FRI, "09:20", keep=True, fires=False)
-    a = [x[:3] for x in ALERTS]
-    check("TC-EMF-0262", "Sensex, on the day its contract ends: said that the exchange settles it. The next morning the contract is gone: the row is closed, and it is said that Kite has to be looked at", len(said) == 1
-          and "It expires today" in said[0] and closed(rows())[0][2] == "STALE" and [x[0] for x in a] == ["STALE_ROW"] and a[0][2] == "critical" and "LOOK" in a[0][1].upper() and m.pos is None and e.phase() == "WAITING", (said, a, closed(rows()), state()))
+    a = [x[:3] for x in ALERTS if x[0] not in ("GTT_FAIL", "BROKER_UNREADABLE")]
+    check("TC-EMF-0262", "Sensex, on the day its contract ends: said that the exchange settles it. The next morning the contract is gone: the row is closed as settled by the exchange, that is said, and no order is sent, also when Zerodha still shows the units", len(said) == 1
+          and "It expires today" in said[0] and closed(rows())[0][2] == "EXPIRED" and [x[0] for x in a] == ["BROKER_FLAT"] and "exchange has settled" in a[0][1] and len(CUR["sent"]) == tries and m.pos is None and e.phase() == "WAITING", (said, a, closed(rows()), state()))
 
     K, m, e = start(THU, "10:12", fires=False, sensex_expiry_on=False, **only("trend"))
     sym = m.pos.symbol

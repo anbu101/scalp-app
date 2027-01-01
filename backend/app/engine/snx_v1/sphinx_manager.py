@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from typing import Callable, List, Optional, Tuple
 
 from app.engine.snx_v1.sphinx_orders import SphinxOrders
+from app.trading.expired_settle import settle_ts
 
 try:
     from app.risk import execution_modes as _xm
@@ -47,7 +48,7 @@ INDEX_LOT = 25                     # Sensex units a lot, only when neither Setti
 LEG_WORDS = {"weekend": "Weekend trade", "evening": "Evening trade", "morning": "Morning breakout", "break": "Range break"}
 EXIT_WORDS = {"SL": "stop", "TP": "target", "TIME": "time exit", "NEXT_MORNING": "morning sale",
               "MAKE_ROOM": "sold for the weekend or evening trade", "EOD": "square-off", "KILL": "KILL", "MANUAL": "closed by hand",
-              "STALE": "stale row", "BROKER_FLAT": "closed at Zerodha already"}
+              "STALE": "stale row", "BROKER_FLAT": "closed at Zerodha already", "EXPIRED": "settled by the exchange"}
 
 _DEGRADED: List[str] = []
 
@@ -100,6 +101,8 @@ class SphinxPosition:
         self.stop_tried, self.stop_lost, self.let_stop = False, 0, None      # one was sent; how often it was gone; the one that was given up, it may have sold
         self.stored = True                                 # the row in the trade book has all its units
         self.missing: Optional[dict] = None                # ── EMBER_F_20270101 ── another strategy holds the option too, and so many units of this trade are not there
+        self.gone = False                                  # ── ORDER_FAULTS_20270101 ── Zerodha does not list its contract any more…
+        self.ended: Optional[tuple] = None                 # …and its last day is over: what the exchange paid for a unit, on which day, in words
         self.__dict__.update(k)
 
 
@@ -123,6 +126,7 @@ class SphinxManager(SphinxOrders):
         self.clock, self.sleep = clock, sleep
         self.pos: Optional[SphinxPosition] = None
         self.price_fn: Optional[Callable[[str], Optional[float]]] = None      # the engine's: what the option sells for now
+        self.kite_fn: Optional[Callable] = None            # ── ORDER_FAULTS_20270101 ── the engine's: Kite, for the index on the last day of a contract
         self.lock = threading.RLock()
         self._allow_degraded = False                       # tests only
         self.day_stats = {"entries": 0, "exits": {}, "refused": None}
@@ -404,7 +408,8 @@ class SphinxManager(SphinxOrders):
                 self._store_units(pos)
             if pos.row_id:
                 try:
-                    close_paper_trade(paper_trade_id=pos.row_id, exit_price=px, exit_reason=reason)
+                    end = {"exit_time": settle_ts(pos.ended[1])} if reason == "EXPIRED" else {}      # ── ORDER_FAULTS_20270101 ── (DEF-435) at 15:30 of its last day: it is no result of today
+                    close_paper_trade(paper_trade_id=pos.row_id, exit_price=px, exit_reason=reason, **end)
                 except Exception as e:
                     self._alert("CLOSE_ROW_FAIL", f"{pos.symbol}: {e!r}", "error")
             self.day_stats["exits"][reason] = self.day_stats["exits"].get(reason, 0) + 1

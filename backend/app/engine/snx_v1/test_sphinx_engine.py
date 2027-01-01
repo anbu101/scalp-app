@@ -240,7 +240,7 @@ def fake_insert(**k):
 
 def fake_close(paper_trade_id, exit_price, exit_reason, **k):
     BOOK.execute("UPDATE paper_trades SET exit_price=?, exit_reason=?, exit_time=?, state='CLOSED' WHERE paper_trade_id=? AND state='OPEN'",
-                 (exit_price, exit_reason, int(CLOCK()), paper_trade_id))
+                 (exit_price, exit_reason, int(k.get("exit_time") or CLOCK()), paper_trade_id))      # ── ORDER_FAULTS_20270101 ──
 
 
 MG.insert_paper_trade, MG.close_paper_trade, MG.get_conn = fake_insert, fake_close, (lambda: BOOK)
@@ -1405,9 +1405,9 @@ def main():
     buy()
     CLOCK.t += 300
     ex.held[lsym] = 0
-    ex.orders["K9"] = {**ex.orders["T1"], "order_id": "K9", "transaction_type": "SELL", "tag": None, "at": CLOCK.t - 60}
+    ex.orders["K9"] = {**ex.orders["T1"], "order_id": "K9", "transaction_type": "SELL", "tag": None, "at": CLOCK.t - 60, "avg_price": 72.5}
     a = m.close_trade(reason="SL", ltp=70.0)
-    check("TC-SPH-0265", "sold in Kite by hand: Zerodha's list shows that sale, so the row is closed at once and no order is sent", a == 70.0 and len(ex.sent) == 1 and rows()[0]["exit_reason"] == "BROKER_FLAT"
+    check("TC-SPH-0265", "sold in Kite by hand: Zerodha's list shows that sale, so the row is closed at once, at the price got in Kite, and no order is sent", a == rows()[0]["exit_price"] == 72.5 and len(ex.sent) == 1 and rows()[0]["exit_reason"] == "BROKER_FLAT"
           and codes() == ["BROKER_FLAT"], (a, ex.sent, ALERTS))
 
     # ── SNX_WEEKEND_20261229 ── BEGIN

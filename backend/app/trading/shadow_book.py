@@ -162,7 +162,8 @@ def _unlink(live_ref: str) -> None:
 
 
 def mirror_close(*, live_ref: str, exit_price, exit_reason: str,
-                 trade_direction: Optional[str] = None) -> bool:
+                 trade_direction: Optional[str] = None,
+                 exit_time: Optional[int] = None) -> bool:   # ── ORDER_FAULTS_20270101 ── None = now
     """Close the twin of a LIVE row. exit_price None = the live entry was
     voided (rejected / unfilled) → the twin is deleted. Idempotent: a twin
     already closed by paper logic (SCALP_V1) is a logged no-op."""
@@ -185,7 +186,7 @@ def mirror_close(*, live_ref: str, exit_price, exit_reason: str,
         from app.db.paper_trades_repo import close_paper_trade
         close_paper_trade(paper_trade_id=sid, exit_price=float(exit_price),
                           exit_reason=str(exit_reason or "CLOSED"),
-                          trade_direction=trade_direction)
+                          trade_direction=trade_direction, **({"exit_time": exit_time} if exit_time else {}))
         _unlink(live_ref)
         write_audit_log(f"[SHADOW][CLOSE] twin {sid[:12]} of "
                         f"{str(live_ref)[:24]} @ {exit_price} {exit_reason}")

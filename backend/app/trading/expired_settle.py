@@ -195,6 +195,36 @@ def nifty_settle_on(kite, d: date, index: str = "NIFTY") -> Tuple[Optional[float
 # ── CAS_DEC2026_20261204 END ──
 
 
+# ── ORDER_FAULTS_20270101 ── (DEF-435) Sphinx and Ember: one bought option, by its name
+def expiry_of(symbol) -> Optional[date]:
+    """The last day of a NIFTY, BANKNIFTY or SENSEX option (from Sep 2025 on), by its name; None = not told. A monthly name does not
+    say the day: it is the month's last Tuesday (NSE) or Thursday (BSE), or the trading day before that one."""
+    m = re.match(r"^(NIFTY|BANKNIFTY|SENSEX)(\d{2})(?:([1-9OND])(\d{2})|([A-Z]{3}))\d+(?:CE|PE)$", str(symbol or "").upper())
+    if not m:
+        return None
+    try:
+        y = 2000 + int(m.group(2))
+        if m.group(3):
+            return date(y, int({"O": 10, "N": 11, "D": 12}.get(m.group(3), m.group(3))), int(m.group(4)))
+        from app.backtest.util import banknifty_expiry as nse, sensex_expiry as bse
+        from app.utils.market_hours import is_trading_day
+        last = (bse if m.group(1) == "SENSEX" else nse).monthly_expiry_of(y, datetime.strptime(m.group(5), "%b").month)
+        return next(d for d in (last - timedelta(days=i) for i in range(7)) if is_trading_day(d))
+    except Exception:
+        return None
+
+
+def settled_option(kite, symbol: str, today: date) -> Optional[Tuple[float, date, str]]:
+    """What the exchange paid for a unit of an option whose last day is before `today`: (price, that day, in words).
+    None = the contract is not over, its name does not tell (BANKNIFTY: its settlement is not known here), or the index cannot be read."""
+    m, d = _SYM.match(str(symbol or "")), expiry_of(symbol)
+    if m is None or d is None or d >= today:
+        return None
+    ix = _index_of({"tradingsymbol": symbol})
+    spot, how = nifty_settle_on(kite, d, ix)
+    return None if spot is None else (round(intrinsic(m.group(3), float(m.group(2)), spot), 2), d, f"{ix} {how} {spot:,.2f}")
+
+
 def _leg_money(row: Dict, settle_px: float) -> Tuple[float, float, float]:
     entry = float(row["entry_price"])
     qty = int(row["qty"])
