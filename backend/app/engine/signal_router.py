@@ -13,13 +13,9 @@ from app.event_bus.audit_logger import write_audit_log
 
 from app.config.strategy_loader import load_strategy_config
 from app.config.global_loader import load_global_config
-from app.risk.strategy_max_loss_guard import (
-    check_strategy_max_loss,
-    resolve_execution_mode,
-)
-from app.event_bus.inapp_events import record_alert
+from app.risk.strategy_max_loss_guard import check_strategy_max_loss
 from app.utils.session_utils import is_within_session
-from app.risk.execution_modes import resolve_execution_plan   # ── FLEET_MODES_20260923 ──
+from app.risk.unread_settings import mode_to_trade, settings_to_trade   # ── ONE_READ_20270101 ──
 
 
 STATE_DIR = Path.home() / ".scalp-app" / "state"
@@ -121,59 +117,18 @@ class SignalRouter:
 
     def _resolve_mode(self, symbol: str, candle_ts: int) -> str:
         """
-        Resolve PAPER vs LIVE for THIS entry via the hardened resolver. Returns
-        "LIVE" only on a clean, explicit LIVE config; everything else → "PAPER".
+        PAPER, LIVE or OFF for THIS entry. "LIVE" only on a clean, explicit LIVE (PAPER_LIVE resolves LIVE here; the paper twin is
+        booked by the persistence layer). OFF is a real state: no new entries (FLEET_MODES_20260923).
 
-        If the strategy is CONFIGURED for live but the read was degraded (so we
-        defensively dropped to paper), fire a LOUD in-app + Telegram alert. A
-        live strategy silently going to paper means missed live trades — the
-        user must know instantly. (The opposite, the old behaviour, silently
-        went LIVE and punched real orders; that is the failure we are removing.)
+        ── ONE_READ_20270101 ── (DEF-461) Settings that cannot be read: no entry on this signal either ("OFF"), and that is said once
+        a day. WAS: meant to be PAPER with a loud alert, but the alert could never come (the loader gives the built-in settings
+        instead of an error), so a LIVE signal became a paper trade without a word.
         """
-        mode, degraded = resolve_execution_mode(self.strategy_id)
-        # ── FLEET_MODES_20260923 ── OFF is a real state: no new entries (the resolver folds
-        # OFF into PAPER, which used to paper-trade an OFF strategy). PAPER_LIVE
-        # resolves LIVE here; the paper twin is booked by the persistence layer.
-        if not degraded and resolve_execution_plan(self.strategy_id)[0] == "OFF":
+        cfg = settings_to_trade(self.strategy_id, symbol)
+        if cfg is None:
+            write_audit_log(f"[ROUTER][{self.strategy_id}] SETTINGS_UNREADABLE {symbol} ts={candle_ts}")
             return "OFF"
-
-        if degraded:
-            write_audit_log(
-                f"[ROUTER][{self.strategy_id}] MODE_DEGRADED_TO_PAPER {symbol} "
-                f"ts={candle_ts} — config indicated LIVE but could not be read "
-                f"cleanly; routing PAPER this cycle (NO live order). Fix the "
-                f"machine's config/disk issue."
-            )
-            try:
-                record_alert(
-                    code="MODE_DEGRADED",
-                    message=(
-                        f"{self.strategy_id}: execution mode could not be read "
-                        f"cleanly — running in PAPER to avoid an unintended live "
-                        f"order. Live trading is PAUSED until the config reads "
-                        f"cleanly again. Check this machine's disk/config."
-                    ),
-                    severity="error",
-                    strategy_id=self.strategy_id,
-                    symbol=symbol,
-                    mode="paper",
-                )
-            except Exception:
-                pass
-            try:
-                from app.api.telegram_api import notify_critical
-                notify_critical({
-                    "message": (
-                        f"{self.strategy_id} execution mode UNREADABLE — running "
-                        f"PAPER (live paused). No live orders will be placed until "
-                        f"the config reads cleanly. Check the machine."
-                    ),
-                    "severity": "warning",
-                })
-            except Exception:
-                pass
-
-        return mode
+        return mode_to_trade(cfg)
 
     # ==================================================
     # Gate helpers

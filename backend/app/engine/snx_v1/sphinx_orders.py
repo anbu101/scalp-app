@@ -1317,6 +1317,8 @@ class SphinxOrders(SphinxStop):
     def _kill_is_over(self) -> bool:
         """A KILL that could not finish at once: no new real buy, and to PAPER when nothing is left. In the same run kill_switch's own watch
         does that; after a restart, or when that watch is over, this does. -> is it time now?"""
+        if self.killed is not None and self.read()[1]:     # ── ONE_READ_20270101 ── (the settings cannot be read now: asked again in a second. WAS: taken for PAPER, and the KILL was forgotten)
+            return False
         if self.killed is None or (self.mode() == "LIVE" and (self.pos is not None or self.late is not None or self.clock() - self.killed < WATCH_S)):
             return False
         self.kill_pressed(False)

@@ -844,8 +844,9 @@ class SphinxEngine:
         reading = self._mode != "OFF" and any(c.K for c in self.chains.values())
         if reading and m >= ASK_FROM_M and self.asked < m and late <= ASK_UNTIL_S:
             return False                                             # its answer may still come
-        flat = self.gm.cfg() or {}
-        self.live.switches(flat)
+        flat, unread = self.gm.read()
+        if not unread:                                               # ── ONE_READ_20270101 ── (DEF-463) else as they were: the built-in settings have all four on
+            self.live.switches(flat)
         x = self._gauge(m) if reading and m >= ASK_FROM_M else float("nan")
         with self.lock:
             kn = [c.known() for c in self.chains.values() if c.snap.any()]        # (a chain that never answered is not in the gauge)
@@ -1011,7 +1012,7 @@ class SphinxEngine:
                 f"{abs(off) if off else ''}), limit ₹{a['cap']:,.0f}")
         px = self.gm.open_trade(symbol=v["sym"], token=v["token"], side=SIDES[a["side"]], leg=a["leg"], ltp=ltp,
                                 sig_ts=self.ds + (OPEN_MIN + m) * 60, stop_frac=r["stop"], target_frac=r["target"],
-                                lot=v["lot"], note=note)
+                                lot=v["lot"], note=note, switch=f"{a['leg']}_on")
         if px is None:                                               # ── SNX_LIVE_SAFE_20261228 ── an order whose end nobody knows is not "did not go through"
             b = self.gm.late
             mine = b is not None and b["leg"] == a["leg"] and b["sig_ts"] == self.ds + (OPEN_MIN + m) * 60

@@ -46,11 +46,11 @@ class EmberManager(SphinxManager):
         """A row of the editions before, which had one way in: it went by the same averages as the trend."""
         return "trend"
 
-    def lots_now(self) -> Tuple[int, str]:
+    def lots_now(self, cfg: Optional[dict] = None) -> Tuple[int, str]:
         """(lots, what made them: dte_lots.lots_for_day) of a buy made now. Settings are read at every buy, as the question before LIVE says. 0 = no trades on this day."""
-        c = self.cfg() or {}
+        c = self.cfg() if cfg is None else cfg
         return lots_for_day(max(1, int(c.get("lots") or 1)), parse_dte_lot_mult(c.get("dte_lot_mult")), self.left)
 
-    def qty(self, lot: Optional[int] = None) -> Tuple[int, int, int]:
-        lots, size = self.lots_now()[0] or 1, int(lot or 0) or self.INDEX_LOT        # (the engine asks for no option on a day of 0 lots)
+    def qty(self, lot: Optional[int] = None, cfg: Optional[dict] = None) -> Tuple[int, int, int]:
+        lots, size = self.lots_now(cfg)[0], int(lot or 0) or self.INDEX_LOT      # ── ONE_READ_20270101 ── 0 lots: open_trade buys nothing. WAS: 1 lot
         return lots, size, lots * size

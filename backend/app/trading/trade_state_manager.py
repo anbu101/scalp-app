@@ -9,7 +9,7 @@ import asyncio
 import uuid
 
 from app.execution.base_executor import BaseOrderExecutor
-from app.config.strategy_loader import load_strategy_config
+from app.risk.unread_settings import mode_to_trade, settings_to_trade   # ── ONE_READ_20270101 ──
 from app.utils.session_utils import is_within_session
 from app.event_bus.log_bus import log_bus
 from app.event_bus.audit_logger import write_audit_log
@@ -452,7 +452,9 @@ class TradeStateManager:
         sl_price: float,
         tp_price: float,
     ):
-        cfg = load_strategy_config(self.strategy_id)
+        cfg = settings_to_trade(self.strategy_id, symbol)      # ── ONE_READ_20270101 ── (DEF-464) the size of a real order, and is it still to be one: from one reading that came through
+        if cfg is None or mode_to_trade(cfg) != "LIVE":
+            return self._skip("SETTINGS_UNREADABLE" if cfg is None else "NOT_LIVE_NOW", symbol, entry_price)
 
         if not load_global_config().get("trade_on", False):
             return self._skip("GLOBAL_TRADE_OFF", symbol, entry_price)
@@ -581,7 +583,9 @@ class TradeStateManager:
         sl_price: float,   # ABOVE entry — already capped by max_sl upstream
         tp_price: float,   # BELOW entry — prev red low
     ):
-        cfg = load_strategy_config(self.strategy_id)
+        cfg = settings_to_trade(self.strategy_id, symbol)      # ── ONE_READ_20270101 ── (DEF-464) the size of a real order, and is it still to be one: from one reading that came through
+        if cfg is None or mode_to_trade(cfg) != "LIVE":
+            return self._skip("SETTINGS_UNREADABLE" if cfg is None else "NOT_LIVE_NOW", symbol, entry_price)
 
         if not load_global_config().get("trade_on", False):
             return self._skip("GLOBAL_TRADE_OFF", symbol, entry_price)

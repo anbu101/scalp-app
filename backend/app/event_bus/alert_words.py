@@ -199,6 +199,7 @@ _k("gain_close", "info", "{N}: daily profit target reached", "Its open positions
 
 # ── settings, mode, account ──
 _k("cfg", "error", "{N}: settings could not be read", "It sends no real orders until they can be read.", SET)
+_k("cfg_back", "warning", "{N}: settings can be read again", "They could not be read for a time, so it may have left out a trade. It goes on at the next signal.")      # ── ONE_READ_20270101 ──
 _k("cfg_day", "error", "{N}: no trade today", "Its settings could not be read or used. Check them in Settings.", SET)
 _k("mode_live", "warning", "{N} is now Live", "The next trade sends a real order.")
 _k("mode_now", "info", "{N}: mode changed", "It applies from the next trade.")
@@ -340,7 +341,7 @@ for _kind, _codes in {
     "kill_stop": "IC_KILL_ABORT",
     "loss_day": "MAX_LOSS TSG_MAX_LOSS", "loss_close": "MAX_LOSS_SQUAREOFF V5_MAX_LOSS",
     "gain_day": "MAX_PROFIT", "gain_close": "MAX_PROFIT_SQUAREOFF V5_MAX_PROFIT",
-    "cfg": "MODE_DEGRADED TSG_MODE_DEGRADED", "cfg_day": "CFG_MISSING CFG_REFUSED",
+    "cfg": "MODE_DEGRADED TSG_MODE_DEGRADED", "cfg_day": "CFG_MISSING CFG_REFUSED", "cfg_back": "SETTINGS_BACK",
     "account_now": "ACCOUNT_SWITCHED", "account_wait": "ACCOUNT_SWITCH_PENDING", "naked": "VET_HEDGE_OFF",
     "cannot": "TSG_NO_EXECUTOR TSG_EXEC_CONTRACT",
     "carry_note": "IC_CARRY", "carry_old": "IC_CARRY_OVERDUE IC_CARRY_NOT_SQUARED_OFF IC_CARRY_RECONCILED IC_SESSION_ADOPTED",
@@ -477,7 +478,7 @@ TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     (r"cannot be sold — broker executor missing", "sell_yourself"), (r"resumed LIVE position", "no_exit"),
     (r"live path not armed|broker/trade session not ready|executor (is )?(missing|not available)", "cannot"),
     (r"broker not connected|not logged in", "no_link"),
-    (r"config unreadable at entry time", "cfg_day"), (r"config (could not be read|unreadable)|execution mode (could not|UNREADABLE)", "cfg"),
+    (r"config unreadable at entry time", "cfg_day"), (r"config (could not be read|unreadable)|its settings cannot be read", "cfg"), (r"its settings could not be read.* can be read again", "cfg_back"),      # ── ONE_READ_20270101 ──
     (r"weekend kicker .*sell did NOT fill", "stuck"), (r"weekend kicker .*NOT bought", "extra_not"), (r"weekend kicker .*SOLD @", "closed_now"), (r"weekend kicker .*could not be saved", "row_unsaved"),
     (r"weekend kicker .*(could not be|step ')", "unsure"), (r"open (weekend-kicker rows|groups) in", "more_groups"),
     (r"entering (\d+)/\1 legs", "other_way"), (r"entering \d+/", "fewer"), (r"no wing <= cap|no hedge <= ", "other_way"),

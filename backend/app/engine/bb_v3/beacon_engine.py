@@ -490,7 +490,10 @@ class BeaconEngine:
                 return                                     # ── BB3_LIVE_20261229 ── tried again in a minute; nothing is bought until they can be read
         if hm > DECIDE_UNTIL:
             return
-        flat = self.gm.cfg() or {}
+        flat, unread = self.gm.read()
+        if unread and self.gm.day_waits(now_i):            # ── ONE_READ_20270101 ── (the rules of the whole day come from here)
+            self.boot_last_try = now_i - BOOT_RETRY_S + 5
+            return
         if not flat:
             return self._refuse("CFG_MISSING", "strategy settings empty — the loader path is broken?", "critical")
         try:
@@ -555,6 +558,8 @@ class BeaconEngine:
                         f"warm-up {len(prior)} sessions, monthly {self.expiry} ({len(self.strikes)} options), next session "
                         f"{self.next_day} (break {gap} days); {last + 1} minutes of today already decided"
                         f"{', 1 open' if self.gm.pos else ''}")
+        if unread:                                         # ── ONE_READ_20270101 ──
+            self._refuse("CFG_REFUSED", "its settings could not be read when the app started. The open trade is sold by its rules, nothing new is bought. Start the app again to change that", "critical")
 
     def _lot(self) -> int:
         """Units a lot, as the contracts say it (0 = they do not agree or do not say)."""
@@ -702,6 +707,8 @@ class BeaconEngine:
             if a["do"] == "sell":
                 if self.gm.pos is not None and not self.gm.pos.leaving:
                     self._sell_now(REASON.get(a["why"], "XOVER"))
+            elif self.refused:                             # ── ONE_READ_20270101 ──
+                continue
             elif self.gm.pos is not None:                  # ── BB3_LIVE_20261229 ── its sale is not through at Zerodha
                 self._see(m, f"{a['leg']} {core.hm(a['sig'])}: the trade before it is not sold yet - not bought")
             else:

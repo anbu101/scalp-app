@@ -179,6 +179,10 @@ def resolve_execution_mode(strategy_id: str) -> Tuple[str, bool]:
                        defensively dropped to PAPER. This is the dangerous-glitch
                        case the caller should ALERT on. A clean PAPER/OFF config
                        returns degraded == False (normal, silent).
+                       ── ONE_READ_20270101 ── (DEF-461) In practice it never is:
+                       load_strategy_config gives the built-in settings (PAPER) for
+                       a file that cannot be read, and raises nothing. A new trade
+                       asks unread_settings.settings_to_trade() instead.
 
     Rationale: paper-instead-of-anything costs nothing (a DB row, no broker
     call); live-instead-of-anything costs real money. So LIVE must be an

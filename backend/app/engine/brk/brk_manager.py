@@ -155,20 +155,21 @@ class BrkManager:
         from app.config.strategy_loader import load_strategy_config
         return load_strategy_config(STRATEGY_ID) or {}
 
-    def mode(self) -> str:
-        """LIVE only when positively confirmed (degraded reads drop to
-        PAPER with an alert) — resolve_execution_mode doctrine."""
-        if self._mode_fn:
-            return self._mode_fn()
-        from app.risk.strategy_max_loss_guard import resolve_execution_mode
-        m, _degraded = resolve_execution_mode(STRATEGY_ID)
-        return m
+    def _to_trade(self, symbol: str) -> tuple:
+        """── ONE_READ_20270101 ── (DEF-461) -> (the settings this trade goes by, LIVE / PAPER / OFF), from one reading. (None, "") = they cannot
+        be read, also not in the next three seconds: no trade, and settings_to_trade() says it. WAS: read three times, and a LIVE day became
+        a paper day without a word when one of them failed."""
+        if self._mode_fn:                                      # (tests)
+            return self.cfg(), self._mode_fn()
+        from app.risk.unread_settings import mode_to_trade, settings_to_trade
+        cfg = settings_to_trade(STRATEGY_ID, symbol, tries=4, pause_s=1.0)
+        return cfg, "" if cfg is None else mode_to_trade(cfg)
 
     def attach_executor(self, executor) -> None:
         self.executor = executor
 
-    def _qty(self):
-        q = (self.cfg().get("quantity") or {})
+    def _qty(self, cfg: dict):
+        q = (cfg.get("quantity") or {})
         lots = int(getattr(self, "day_lots", None) or q.get("lots") or 1)   # ── DTE_LOT_MULT_LIVE_20260911 ──
         lot_size = int(q.get("lot_size") or 65)
         return lots, lot_size, lots * lot_size
@@ -205,18 +206,17 @@ class BrkManager:
                         f"({IMPORT_DEGRADED or 'unknown'}); ZERO orders "
                         f"placed", "critical")
             return False
-        lots, lot_size, qty = self._qty()
-        # ── FLEET_MODES_20260923 ── OFF = no NEW entries. resolve_execution_mode folds OFF into
-        # PAPER (it answers "place live orders?"), so the gate reads the config
-        # itself. Harness mode_fn bypasses it (hermetic tests).
-        if self._mode_fn is None and not _xm.entries_allowed(_xm.strategy_mode(STRATEGY_ID)):
+        cfg, mode = self._to_trade(symbol)                     # ── ONE_READ_20270101 ──
+        if cfg is None:
+            return False
+        if mode == "OFF":                                      # ── FLEET_MODES_20260923 ── OFF = no NEW entries
             write_audit_log(f"[BRK][MODE_OFF] {symbol} signal ignored — strategy OFF")
             return False
-        mode = self.mode()
+        lots, lot_size, qty = self._qty(cfg)
         if mode == "LIVE":
             return self._open_live(symbol=symbol, token=token, side=side,
                                    tag=tag, ltp=ltp, sl_px=sl_px, tp_px=tp_px,
-                                   lots=lots, lot_size=lot_size, qty=qty)
+                                   lots=lots, lot_size=lot_size, qty=qty, cfg=cfg)
         return self._open_paper(symbol=symbol, token=token, side=side,
                                 tag=tag, ltp=ltp, sl_px=sl_px, tp_px=tp_px,
                                 lots=lots, lot_size=lot_size, qty=qty)
@@ -258,7 +258,7 @@ class BrkManager:
         return True
 
     def _open_live(self, *, symbol, token, side, tag, ltp, sl_px, tp_px,
-                   lots, lot_size, qty) -> bool:
+                   lots, lot_size, qty, cfg) -> bool:
         if self.executor is None:
             self._alert("NO_EXECUTOR", "LIVE entry impossible — executor "
                         "missing; day forfeited (no re-entry by design)",
@@ -303,7 +303,6 @@ class BrkManager:
                         f"{FILL_TIMEOUT_S}s — abandoning entry", "error")
             return False
         # recompute exits off the REAL fill (ledger #1): same distances
-        cfg = self.cfg()
         sl_real = round(fill_px - float(cfg.get("sl_pts") or 16), 2)
         tp_pts = float(cfg.get("tp_pts") or 0)
         tp_real = round(fill_px + tp_pts, 2) if tp_pts > 0 else None

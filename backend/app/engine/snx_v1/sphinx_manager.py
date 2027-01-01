@@ -27,7 +27,9 @@ import uuid
 from contextlib import contextmanager
 from typing import Callable, List, Optional, Tuple
 
+from app.engine.snx_v1.sphinx_feed import minute_of_day
 from app.engine.snx_v1.sphinx_orders import SphinxOrders
+from app.risk.unread_settings import left_out              # ── ONE_READ_20270101 ──
 from app.trading.expired_settle import settle_ts
 
 try:
@@ -44,6 +46,7 @@ GROUP = "SNX"
 PAGE_S = 600.0                     # ── SNX_LIVE_SAFE_20261228 ── the same kind of trouble with a real order goes to the phone at most this often
 RING_S = 300.0                     # and trouble with a sale that stays rings in the bell this often, not with every try (each is in the log)
 SAVE_S = 30.0                      # ── SAME_STRIKE_20270101 ── a real trade that the trade book did not take is tried again this often
+READS, READ_PAUSE_S = 4, 1.0       # ── ONE_READ_20270101 ── a buy asks so often for settings that cannot be read, a second apart; then nothing is bought on this signal
 STAYS = frozenset({"SNX_EXIT_STUCK", "SNX_SALE_OUT", "SNX_SECOND_SALE", "BROKER_UNREADABLE"})
 INDEX_LOT = 25                     # Sensex units a lot, only when neither Settings nor the contract says it. ── SNX_LOT25_20270101 ──
 LEG_WORDS = {"weekend": "Weekend trade", "evening": "Evening trade", "morning": "Morning breakout", "break": "Range break"}
@@ -77,10 +80,10 @@ except ImportError:
     insert_paper_trade = close_paper_trade = grow_open_trade = get_conn = None  # type: ignore
 
 try:
-    from app.config.strategy_loader import load_strategy_config
+    from app.config.strategy_loader import load_strategy_config_ex
 except ImportError:
     _DEGRADED.append("strategy_loader")
-    load_strategy_config = None  # type: ignore
+    load_strategy_config_ex = None  # type: ignore
 
 try:
     from app.trading.zerodha_charges_calc import calculate_option_charges
@@ -129,6 +132,8 @@ class SphinxManager(SphinxOrders):
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep):
         self.executor = executor
         self.cfg_fn = cfg_fn
+        self._mode_was: Optional[str] = None               # ── ONE_READ_20270101 ── the mode of the last reading that came through…
+        self._unread_since: Optional[int] = None           # …and since when the day could not be set up without one
         self.notifier = notifier
         self.clock, self.sleep = clock, sleep
         self.pos: Optional[SphinxPosition] = None
@@ -185,25 +190,41 @@ class SphinxManager(SphinxOrders):
             self._notify(*x)
 
     # ── config / mode ──
-    def cfg(self) -> dict:
+    def read(self) -> Tuple[dict, bool]:
+        """── ONE_READ_20270101 ── (DEF-463) One reading of the settings file -> (the settings, could it NOT be read?). Then they are the built-in ones, PAPER with 10 lots
+        and every trade switched on: fit to be shown, never to buy by."""
         if self.cfg_fn:
-            return self.cfg_fn() or {}
-        if load_strategy_config is None:
-            return {}
-        try:
-            return load_strategy_config(self.SID) or {}
-        except Exception:
-            return {}
+            cfg, unread = self.cfg_fn(), False
+        else:
+            try:
+                cfg, unread = load_strategy_config_ex(self.SID)
+            except Exception as e:                         # (what stands in the file is no settings; or there is no loader, _DEGRADED)
+                cfg, unread = None, True
+                write_audit_log(f"[{self.TAG}][SETTINGS] {e!r}")
+        cfg = cfg or {}
+        if not unread:
+            self._mode_was, self._unread_since = self.mode_of(cfg), None
+        return cfg, bool(unread)
+
+    def cfg(self) -> dict:
+        return self.read()[0]
+
+    @staticmethod
+    def mode_of(cfg: dict) -> str:
+        m = _xm.normalize(cfg.get("trade_execution_mode", "PAPER"))
+        return "LIVE" if m == "PAPER_LIVE" else m          # the paper twin is booked by paper_trades_repo
 
     def mode(self) -> str:
-        m = _xm.normalize(self.cfg().get("trade_execution_mode", "PAPER"))
-        return "LIVE" if m == "PAPER_LIVE" else m          # the paper twin is booked by paper_trades_repo
+        """── ONE_READ_20270101 ── While the settings cannot be read: as they said it last. WAS: PAPER, so an OFF strategy came on, and a KILL that waited for an order was forgotten.
+        (A buy does not go by this: _settings_to_buy.)"""
+        cfg, unread = self.read()
+        return self._mode_was if unread and self._mode_was else self.mode_of(cfg)
 
     def attach_executor(self, executor) -> None:
         self.executor = executor
 
-    def qty(self, lot: Optional[int] = None) -> Tuple[int, int, int]:
-        cfg = self.cfg()
+    def qty(self, lot: Optional[int] = None, cfg: Optional[dict] = None) -> Tuple[int, int, int]:
+        cfg = self.cfg() if cfg is None else cfg
         lots = max(1, int(cfg.get("lots") or 1))
         lot_size = int(cfg.get("lot_size") or 0) or int(lot or 0) or self.INDEX_LOT
         return lots, lot_size, lots * lot_size
@@ -281,10 +302,35 @@ class SphinxManager(SphinxOrders):
             write_audit_log(f"[{self.TAG}][NOTIFY_FAIL] {fn_name}: {e!r}")
 
     # ── entry ──
+    def _settings_to_buy(self, symbol: str) -> Optional[dict]:
+        """── ONE_READ_20270101 ── (DEF-463) The one reading a buy goes by: LIVE or not, how many lots, and is this kind of trade switched on. WAS two readings: when only the second one failed,
+        a real order of the built-in 10 lots went out; when only the first one failed, a LIVE signal became a paper trade without a word. None = the file cannot be read, also not in the next
+        three seconds: nothing is bought on this signal, and that is said (left_out)."""
+        for n in range(READS):
+            if n:
+                self.sleep(READ_PAUSE_S)
+            cfg, unread = self.read()
+            if not unread:
+                return cfg
+        left_out(self.SID, symbol, was=self._mode_was)
+        return None
+
+    def day_waits(self, now_i: int) -> bool:
+        """── ONE_READ_20270101 ── The engine is to set its day up, and the settings cannot be read. True = it waits, and asks again in some seconds. WHY: a day on the built-in settings has
+        kinds of trade in it that the user has switched off. False = a trade of today is open (the app was started again) and it has lasted ten seconds: the day's rules have to sell it, and they are
+        the same whatever the settings say; the engine then buys nothing that day. (Stop, target and timed sales work in any case, and an option of an earlier day needs no more.)"""
+        if minute_of_day(now_i) < 9 * 60 + 15:
+            return True                                    # (the ten seconds count from 09:15 on)
+        self._unread_since = self._unread_since or now_i
+        if self.late is None and (self.pos is None or self.pos.carried):
+            left_out(self.SID, was=self._mode_was)         # (said when it lasts a minute)
+            return True
+        return now_i - self._unread_since < 10
+
     def open_trade(self, *, symbol: str, token: int, side: str, leg: str, ltp: Optional[float], sig_ts: int,
                    stop_frac: Optional[float] = None, target_frac: Optional[float] = None, lot: Optional[int] = None,
-                   note: str = "") -> Optional[float]:
-        """Buy one option. Returns the fill price, or None when nothing was bought (each refusal alerts)."""
+                   note: str = "", switch: Optional[str] = None) -> Optional[float]:
+        """Buy one option. Returns the fill price, or None when nothing was bought (each refusal alerts). switch = the setting that has to be on for this kind of trade."""
         with self._busy():
             if _DEGRADED and not self._allow_degraded:
                 self._alert("PERSIST_DOWN", f"degraded imports {_DEGRADED} — REFUSING to trade (never trade from memory)",
@@ -293,9 +339,12 @@ class SphinxManager(SphinxOrders):
             if self.pos is not None:
                 self._alert("DOUBLE_ENTRY", f"{symbol} refused — a position is already open (one trade at a time)", "error")
                 return None
-            mode = self.mode()
-            if mode == "OFF":
-                write_audit_log(f"[{self.TAG}][MODE_OFF] {leg} {symbol} entry ignored — strategy OFF")
+            cfg = self._settings_to_buy(symbol)            # ── ONE_READ_20270101 ── (under the lock: a KILL that is over by now has set them to PAPER)
+            if cfg is None:
+                return None
+            mode = self.mode_of(cfg)
+            if mode == "OFF" or not cfg.get(switch, True):
+                write_audit_log(f"[{self.TAG}][MODE_OFF] {leg} {symbol} entry ignored — {'strategy' if mode == 'OFF' else 'this kind of trade is'} OFF")
                 return None
             if not ltp or float(ltp) <= 0:
                 self._alert("NO_QUOTE", f"{symbol}: no price for the option right now — nothing bought", "error")
@@ -307,7 +356,10 @@ class SphinxManager(SphinxOrders):
             if wait:
                 self._alert("NO_NEW_TRADES", f"{self.NAME}: {wait}, so BUY {symbol} was not sent.", "error")
                 return None
-            _, lot_size, qty = self.qty(lot)
+            _, lot_size, qty = self.qty(lot, cfg)
+            if qty <= 0:                                   # (Ember: DTE × lots is 0 for this day)
+                write_audit_log(f"[{self.TAG}][NO_LOTS] {leg} {symbol} entry ignored — 0 lots today")
+                return None
             b = {"symbol": symbol, "token": int(token or 0), "side": side, "leg": leg, "sig_ts": int(sig_ts), "stop": stop_frac,
                  "target": target_frac, "lot_size": lot_size, "qty": qty, "ltp": float(ltp)}
             got: Optional[Tuple[float, int]] = (float(ltp), qty)

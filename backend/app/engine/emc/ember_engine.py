@@ -295,9 +295,10 @@ class EmberEngine(SphinxEngine):
         return out
 
     # ── boot: settings, which index, contracts, restart ──
-    def _settings(self) -> dict:
-        flat = self.gm.cfg() or {}
-        return {k: flat[k] for k in core.LIVE_KEYS if k in flat}
+    def _settings(self) -> Tuple[dict, bool]:
+        """-> (what Settings can change, could they NOT be read? Then these are the built-in ones)."""
+        flat, unread = self.gm.read()
+        return {k: flat[k] for k in core.LIVE_KEYS if k in flat}, unread
 
     def _blind(self, at: int, code: str, msg: str, refuse_code: str) -> None:
         """Something the day needs is not there yet: say it at 09:20, give the day up at 15:00."""
@@ -317,7 +318,10 @@ class EmberEngine(SphinxEngine):
             self._adopted = self._adopt_open()
             if not self._adopted:
                 return                                     # tried again in a minute; nothing is bought until they can be read
-        self.saved = self._settings()
+        self.saved, unread = self._settings()
+        if unread and self.gm.day_waits(now_i):            # ── ONE_READ_20270101 ── (the day is set up once, with the user's settings: a second time after 09:15 would mix its option prices up)
+            self.boot_at = now_i - BOOT_RETRY_S + 5
+            return
         if not self.saved:
             return self._refuse("CFG_MISSING", "strategy settings empty — the loader path is broken?", "critical")
         self.cfg = dict(core.FLAT_DEFAULTS, **self.saved)
@@ -342,6 +346,8 @@ class EmberEngine(SphinxEngine):
             write_audit_log(f"[EMC][BOOT] instrument list failed: {e!r}")
         self._load_history()
         self._choose(now_i, listed)
+        if unread and self.ready and not str(self.refused or "").startswith("DAY_REFUSED"):      # ── ONE_READ_20270101 ── (a day that is given up stays that, also after the next start)
+            self._refuse("CFG_REFUSED", "its settings could not be read when the app started. The open trade is sold by its rules, nothing new is bought. Start the app again to change that", "critical")
 
     def _lacks(self, ix: str, listed: dict) -> Optional[str]:
         """Why this index cannot be traded, in words; None = it can."""
@@ -413,7 +419,10 @@ class EmberEngine(SphinxEngine):
 
     def _lots(self) -> bool:
         """The lots of the next buy, as Settings have them now. DTE × lots of 0 = no trades on this day, as long as Settings say so. -> are there any?"""
-        (lots, tag), was = self.gm.lots_now(), str(self.refused or "").split(":")[0]
+        cfg, unread = self.gm.read()
+        if unread and self.size["tag"] is not None:        # ── ONE_READ_20270101 ── (as they were: the built-in ones know no DTE × lots)
+            return self.size["lots"] > 0
+        (lots, tag), was = self.gm.lots_now(cfg), str(self.refused or "").split(":")[0]
         if (lots, tag) != (self.size["lots"], self.size["tag"]):
             if self.size["tag"] is not None:
                 write_audit_log(f"[EMC][LOTS] Settings were changed: {lots} lots from the next trade on ({tag})")
@@ -471,8 +480,8 @@ class EmberEngine(SphinxEngine):
         """Settings count as they stand at 09:15; from then on the day is fixed."""
         if at >= OPEN_AT:
             return self._keep_day()
-        new = self._settings()
-        if new and new != self.saved:
+        new, unread = self._settings()
+        if new and new != self.saved and not unread:       # ── ONE_READ_20270101 ──
             write_audit_log("[EMC][BOOT] Settings were changed before 09:15: the day is set up again")
             self.ready, self.refused, self.boot_at = False, None, 0
             self.gm.day_stats["refused"] = None
@@ -706,12 +715,16 @@ class EmberEngine(SphinxEngine):
         self._silent.update(new)
         if new:
             write_audit_log(f"[EMC][CHAIN] no option prices of {in_words(new)} since {hm(min(new.values()))}")
-        if self.ix not in new or self.refused or m > self.last_m:
+        if self.ix not in new or not self._can_give_up() or m > self.last_m:
             return
         if self.ix == "S":
             self._give_up(f"no option prices of Sensex since {hm(new['S'])}")
-        else:
+        elif not self.refused:
             self.gm._alert("SPOT_MISSING", f"No option prices of NIFTY since {hm(new['N'])}: Pause and Trend wait for them. They come back by themselves when the prices do.", "error")
+
+    def _can_give_up(self) -> bool:
+        """── ONE_READ_20270101 ── No refusal stands yet, or only the one for settings that could not be read: that one ends with the next start, a day that is given up does not."""
+        return str(self.refused or "CFG_REFUSED").startswith("CFG_REFUSED")
 
     def _give_up(self, msg: str) -> None:
         """Sensex's prices have stopped on a day that is Sensex's: nothing new is bought today, also not on NIFTY. An open trade is still sold by its rules."""
@@ -823,7 +836,7 @@ class EmberEngine(SphinxEngine):
             return
         self.gm.alert_once(f"spot{m // 15}", "SPOT_MISSING", f"no {SAY[self.ix]} candle for {hm(m)} after {SPOT_WAIT_S} s — decisions wait for it (the stop and the last "
                            "sale of an open trade still work)", "error")
-        if self.ix == "S" and waited >= 60 * QUIET_M and not self.refused:
+        if self.ix == "S" and waited >= 60 * QUIET_M and self._can_give_up():
             self._give_up(f"no Sensex prices since {hm(m)}")
 
     def _too_late(self, part: str, side: int, m: int, late: int) -> None:
