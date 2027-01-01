@@ -87,7 +87,7 @@ def setup(mode="PAPER", wk=WK, trade_mode="POSITIONAL", repo=None):
                 "trend_rules": {"enabled": False}})
     if wk is not None:
         CFG["weekend_kicker"] = dict(wk)
-    SL.load_strategy_config_ex = lambda sid: (CFG, False)
+    SL.load_strategy_config_ex = lambda sid: (CFG if sid == "TMA_V2" else {}, False)   # the others are OFF
     kite = FakeKite({**CE_CHAIN, **PE_CHAIN})
     m = TM.TMA2TradeManager({}, repo or TMA2Repo(db_path=tempfile.mktemp(suffix=".db")),
                             executor=ExecutionRouter(kite))
@@ -211,7 +211,7 @@ def t_not_bought():
           m.kick is None and m.kick_pending is None and m.diag.get("kick_nofill") == 1)
 
     m, k, ch = setup()
-    SL.load_strategy_config_ex = lambda sid: (CFG, False)
+    SL.load_strategy_config_ex = lambda sid: (CFG if sid == "TMA_V2" else {}, False)   # the others are OFF
     enter(m, ch)
     SL.load_strategy_config_ex = lambda sid: (None, True)  # degraded read at 15:15
     to_buy(m, ch)

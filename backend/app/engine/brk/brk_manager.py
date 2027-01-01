@@ -27,6 +27,8 @@
 # reveals the GTT already fired (position flat at the broker), the GTT won
 # the race: close the row at LTP with the engine's reason — never a second
 # sell. PAPER exits are engine ticks priced at LTP.
+# (SAME_STRIKE_20270101: the GTT's own sale is looked at. One that rests
+# unfilled is cancelled after STOP_REST_S, and only the rest is sold.)
 #
 # RESTART: resume_from_db() rebuilds the open position from OPEN BRK_V1
 # paper_trades rows (mandatory smoke leg). s1_result for the S2 gate is
@@ -35,6 +37,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -94,10 +97,19 @@ except ImportError as _e:                                  # pure-test only
     IMPORT_DEGRADED += f"persistence: {_e!r}; "
     insert_paper_trade = close_paper_trade = get_conn = None  # type: ignore
 
+try:                                                       # ── SAME_STRIKE_20270101 ── (DEF-438, DEF-439)
+    from app.execution import broker_truth as _BT
+    from app.engine.scalp_common.live_exit import closed_by_hand
+    from app.execution.exit_order_driver import drive_exit_order
+except ImportError as _e:                                  # pure-test only: the exit goes as before
+    write_audit_log(f"[BRK] exits cannot look at the lots of other strategies: {_e!r}")
+    _BT, drive_exit_order, closed_by_hand = None, None, lambda *a, **k: (0, None, [], None)
+
 STRATEGY_ID = "BRK_V1"
 IST = timezone(timedelta(minutes=330))
 FILL_POLL_S = 2
 FILL_TIMEOUT_S = 45
+STOP_REST_S = 25                                           # ── SAME_STRIKE_20270101 ── so long the sale of a fired stop may rest unfilled
 
 
 def _now() -> int:
@@ -106,7 +118,10 @@ def _now() -> int:
 
 class BrkPosition:
     __slots__ = ("row_id", "symbol", "token", "side", "tag", "entry_px",
-                 "sl_px", "tp_px", "qty", "lots", "mode", "gtt_id")
+                 "sl_px", "tp_px", "qty", "lots", "mode", "gtt_id",
+                 "entry_ts", "entry_oid",                  # ── SAME_STRIKE_20270101 ── a sale by hand must be later than the entry
+                 "stop_ids", "rest_since", "rest_told",    # its stop has fired: the order(s) of it, since when that is known, told that it cannot be cancelled
+                 "again")                                  # the reason of an exit that is not through: the engine asks again, whatever the price does now
 
     def __init__(self, **k):
         for f in self.__slots__:
@@ -131,6 +146,7 @@ class BrkManager:
         self.day_results: Dict[str, float] = {}   # tag -> closed net (today)
         self._close_fail_n = 0        # consecutive close failures (backoff)
         self._close_next_ts = 0.0     # earliest next close attempt
+        self._closing = threading.Lock()   # ── SAME_STRIKE_20270101 ── one closing at a time
 
     # ── config / mode ──────────────────────────────────────────────────
     def cfg(self) -> dict:
@@ -312,7 +328,8 @@ class BrkManager:
         self.pos = BrkPosition(row_id=pid, symbol=symbol, token=token,
                                side=side, tag=tag, entry_px=fill_px,
                                sl_px=sl_real, tp_px=tp_real, qty=qty,
-                               lots=lots, mode="LIVE", gtt_id=gtt_id)
+                               lots=lots, mode="LIVE", gtt_id=gtt_id,
+                               entry_ts=_now(), entry_oid=order_id)
         write_audit_log(f"[BRK][ENTRY][LIVE] {tag} {symbol} filled @ "
                         f"{fill_px} sl={sl_real} tp={tp_real} gtt={gtt_id}")
         self._notify("notify_trade_entry", {
@@ -323,6 +340,20 @@ class BrkManager:
 
     # ── exit ───────────────────────────────────────────────────────────
     def close_trade(self, *, reason: str, ltp: Optional[float] = None) -> bool:
+        # ── SAME_STRIKE_20270101 ── (DEF-438) KILL, or the 15:16 job, in the seconds in which the engine takes off the resting sale of a fired
+        # stop: both sold the same lots (a naked short). As in Velvet: who comes second sends nothing; the engine goes on until it is closed.
+        if not self._closing.acquire(blocking=False):
+            pos = self.pos
+            if pos is not None:
+                pos.again = pos.again or reason
+            write_audit_log(f"[BRK][EXIT] {reason}: a closing is already running")
+            return False
+        try:
+            return self._close_trade(reason=reason, ltp=ltp)
+        finally:
+            self._closing.release()
+
+    def _close_trade(self, *, reason: str, ltp: Optional[float] = None) -> bool:
         """Engine-side exit (EOD/KILL, or tick SL/TP in PAPER / GTT-less
         LIVE).
 
@@ -346,6 +377,7 @@ class BrkManager:
         px = float(ltp if ltp is not None else
                    (self.quote_fn(pos.symbol) or pos.entry_px))
         if pos.mode == "LIVE" and self.executor is not None:
+            done, val = 0, 0.0                 # ── SAME_STRIKE_20270101 ── sold already, and for how much
             # ── 1. reconcile the GTT before touching anything ──
             if pos.gtt_id:
                 status = None
@@ -353,13 +385,6 @@ class BrkManager:
                     status = self.executor.get_gtt_status(pos.gtt_id)
                 except Exception as e:
                     write_audit_log(f"[BRK][EXIT] gtt status read raised {e!r}")
-                if status == "triggered":
-                    write_audit_log(f"[BRK][EXIT] GTT {pos.gtt_id} already "
-                                    f"FIRED at the broker — closing row "
-                                    f"only, no orders")
-                    self._close_row(pos, px, reason)
-                    self._close_ok()
-                    return True
                 if status is None:
                     # Broker state unreadable — selling blind risks a naked
                     # short (or double exit). Fail closed, retry later.
@@ -368,32 +393,69 @@ class BrkManager:
                                        f"state unknown — NO orders placed, "
                                        f"will retry")
                     return False
+                fired, cancelled = status == "triggered" or bool(pos.stop_ids), False      # (stop_ids: seen as fired before; it may be gone from the list since)
                 try:
-                    cancelled = self.executor.cancel_gtt_verified(pos.gtt_id)
+                    if not fired:
+                        cancelled = self.executor.cancel_gtt_verified(pos.gtt_id)
+                        # ── SAME_STRIKE_20270101 ── (DEF-438) cancelled = True also when the stop fired in that moment: its own
+                        # order has sold our lots then, and a sale on top of it takes the lots of another strategy.
+                        fired = _BT is not None and (_BT.stop_fired(self.executor, pos.gtt_id) if cancelled else
+                                                     self.executor.get_gtt_status(pos.gtt_id) == "triggered")
                 except Exception as e:
-                    cancelled = False
                     write_audit_log(f"[BRK][EXIT] cancel_gtt raised {e!r}")
-                if not cancelled and self._broker_flat(pos.symbol):
+                if fired:
+                    pos.again = pos.again or reason   # ── SAME_STRIKE_20270101 ── its lots are sold, or will be: also when the price is back above the stop
+                    done, avg, working = self._stop_sale(pos)
+                    if working:                # its order rests at Kite: a second sale would go beyond our lots
+                        return False
+                    if done is None or done >= pos.qty:
+                        write_audit_log(f"[BRK][EXIT] GTT {pos.gtt_id} already "
+                                        f"FIRED at the broker — closing row "
+                                        f"only, no orders")
+                        self._close_row(pos, avg or px, reason)
+                        self._close_ok()
+                        return True
+                    val = done * (avg or px)   # (Kite refused that order, or cancelled the rest of it: ours to sell)
+                # ── SAME_STRIKE_20270101 ── neither taken off nor read, and Kite shows none of ours beside the other strategy's:
+                # it may have fired. Look again (3 times, then as before).
+                left = None
+                if not fired and not cancelled and _BT is not None and self._close_fail_n < 3 and _BT.LEDGER.shared(pos.symbol, STRATEGY_ID):
+                    left = _BT.lots_left(self.executor, pos.symbol, STRATEGY_ID, False)
+                if left is not None and left <= 0:
+                    pos.again = pos.again or reason
+                    self._close_failed("GTT_STATUS_UNREADABLE", f"{pos.symbol}: the stop order could not be read, and Kite shows only the lots that another "
+                                       f"strategy holds. NO order placed, the app looks again")
+                    return False
+                if not fired and not cancelled and self._broker_flat(pos.symbol):
                     write_audit_log(f"[BRK][EXIT] GTT won the race on "
                                     f"{pos.symbol} — closing row only")
                     self._close_row(pos, px, reason)
                     self._close_ok()
                     return True
-                if not cancelled:
+                if not fired and not cancelled:
                     self._alert("GTT_CANCEL_FAIL",
                                 f"{pos.symbol}: GTT {pos.gtt_id} not "
                                 f"verifiably cancelled AND position not "
                                 f"confirmed flat — selling (orphan-GTT "
                                 f"risk, check broker)", "critical")
+            # ── SAME_STRIKE_20270101 ── (DEF-439) another strategy holds the option too, and the user has sold ours in Kite already:
+            # the flat gate below sees the other's lots, and the sale took them.
+            n, avg, _, room = closed_by_hand(STRATEGY_ID, self.executor, pos.symbol, False, pos.qty - done, pos.qty, entry_ts=pos.entry_ts,
+                                             entry_order_id=pos.entry_oid, own_ids=pos.stop_ids or (), sleep=time.sleep, own_sales=True)
+            done, val = done + n, val + n * (avg or px)
+            if done >= pos.qty:
+                self._close_row(pos, val / done, reason)
+                self._close_ok()
+                return True
             # ── 3. UNCONDITIONAL flat gate before any sell ──
-            if self._broker_flat(pos.symbol):
+            if room == 0 or self._broker_flat(pos.symbol):   # (0: what is there is an intraday trade of the user's)
                 write_audit_log(f"[BRK][EXIT] broker already flat on "
                                 f"{pos.symbol} — closing row only, no sell")
-                self._close_row(pos, px, reason)
+                self._close_row(pos, (val + (pos.qty - done) * px) / pos.qty, reason)
                 self._close_ok()
                 return True
             try:
-                sell_id = self.executor.place_market_sell(pos.symbol, pos.qty)
+                sell_id = self.executor.place_market_sell(pos.symbol, pos.qty - done if room is None else min(pos.qty - done, room))
                 t0 = time.time()
                 while time.time() - t0 < FILL_TIMEOUT_S:
                     st = {}
@@ -409,6 +471,7 @@ class BrkManager:
                 self._close_failed("SELL_FAIL", f"{pos.symbol}: {e!r} — "
                                    f"POSITION MAY STILL BE OPEN")
                 return False
+            px = (val + (pos.qty - done) * px) / pos.qty   # ── SAME_STRIKE_20270101 ── with what was sold before
         self._close_row(pos, px, reason)
         self._close_ok()
         return True
@@ -427,8 +490,58 @@ class BrkManager:
             write_audit_log(f"[BRK][{code}] attempt {self._close_fail_n} "
                             f"(suppressed alert)")
 
+    def _stop_sale(self, pos: BrkPosition) -> tuple:
+        """── SAME_STRIKE_20270101 ── (DEF-438) The stop order has fired: (sold, average price, may it still sell?) of its own order.
+        (None, None, False): Kite does not say within a few seconds which order that is; the trade is booked as before.
+        An order that rests above the price may never fill: after STOP_REST_S it is cancelled, and the caller sells what is left. Only when
+        Kite says that it is off, because two orders could both fill: until then no second one is sent, and it is tried again."""
+        pos.rest_since = pos.rest_since or time.time()
+        for look in range(3):
+            if look:
+                time.sleep(FILL_POLL_S)
+            fills, over = [], False            # (sold, price) of each order that Kite shows
+            try:
+                pos.stop_ids = _BT.fired_gtt_orders(self.executor, pos.gtt_id) or pos.stop_ids
+                seen = [f for f in (self.executor.get_order_fill(i) or {} for i in pos.stop_ids or []) if f.get("status")]
+                fills = [(int(f.get("filled_qty") or 0), float(f.get("avg_price") or 0)) for f in seen]
+                over = len(seen) == len(pos.stop_ids or []) and all(f["status"] in ("COMPLETE", "REJECTED", "CANCELLED", "LAPSED") for f in seen)
+            except Exception:                  # (or no broker_truth: pure-test only)
+                pass
+            if fills and (over or sum(q for q, _ in fills) >= pos.qty):
+                break
+        else:
+            if not pos.stop_ids:
+                here = _BT.lots_left(self.executor, pos.symbol, STRATEGY_ID, False) if _BT is not None else None
+                if here is None or here < pos.qty:
+                    return None, None, False
+                if self._close_fail_n >= 3:    # Kite names no order, but our lots are all still there: looked at 3 times, now they are sold like any other
+                    return 0, None, False
+            if not pos.stop_ids or time.time() - pos.rest_since < STOP_REST_S:
+                self._close_failed("RECONCILE_NEEDED", f"{pos.symbol}: the stop order of this trade has fired, but Kite does not show the sale as filled yet. "
+                                   f"The app sends no second sale now and keeps the trade open. If that stays so for about half a minute, it cancels that order "
+                                   f"and sells what is left itself. Please look at that order in Kite")
+                return 0, None, True
+            off = [drive_exit_order(self.executor, i, symbol=pos.symbol, side="SELL", chase_s=0, repeg=False,      # cancel it, and wait for Kite to say so
+                                    log=write_audit_log, sleep=time.sleep, clock=time.time) for i in pos.stop_ids]
+            if any(d.outcome == "UNRESOLVED" for d in off):
+                if not pos.rest_told:          # (said at once, not at the next tenth try)
+                    pos.rest_told, self._close_fail_n = True, 0
+                self._close_failed("RECONCILE_NEEDED", f"{pos.symbol}: the stop of this trade has fired but is not filled, and its resting order could not be cancelled. "
+                                   f"Cancel it in Kite (Orders, Open): then the app sells what is left. It sends no second sale before that, and tries again")
+                return 0, None, True
+            fills = [(d.filled_qty, d.avg_price) for d in off]
+            left = pos.qty - sum(q for q, _ in fills)
+            if left > 0:
+                self._alert("RECONCILE_NEEDED", f"{pos.symbol}: the stop of this trade triggered but did NOT fill, or only a part of it: the price is below its limit. "
+                            f"The app has cancelled that order and closes the {left} that are left now")
+        _BT.claim_orders(pos.stop_ids)
+        for i in pos.stop_ids:
+            _BT.note_order_owner(i, STRATEGY_ID, False)
+        n = sum(q for q, _ in fills)
+        return n, (sum(q * p for q, p in fills) / n if n else None), False
+
     def _broker_flat(self, symbol: str) -> bool:
-        """True ONLY on a positive broker read showing no holding.
+        """True ONLY on a positive broker read showing no holding (sold short is none either: SAME_STRIKE_20270101).
         get_open_positions_or_none is the STRICT primitive: None means the
         read failed → NOT flat (fail closed, never sell blind)."""
         try:
@@ -438,7 +551,7 @@ class BrkManager:
         if positions is None:
             return False   # unreadable → fail closed
         for p in positions:
-            if p.get("tradingsymbol") == symbol                     and int(p.get("quantity") or 0) != 0:
+            if p.get("tradingsymbol") == symbol                     and int(p.get("quantity") or 0) > 0:
                 return False
         return True
 
@@ -511,7 +624,8 @@ class BrkManager:
                     sl_px=float(d["sl_price"]),
                     tp_px=float(d["tp_price"]) or None,
                     qty=int(d["qty"]), lots=int(d["lots"]),
-                    mode=d["trade_mode"], gtt_id=gtt)
+                    mode=d["trade_mode"], gtt_id=gtt,
+                    entry_ts=int(d.get("candle_ts") or 0))
                 write_audit_log(f"[BRK][RESUME] open {tag} {d['symbol']} "
                                 f"@ {d['entry_price']} mode={d['trade_mode']}"
                                 f" gtt={gtt}")

@@ -214,6 +214,7 @@ class BeaconEngine:
         self._saw: Optional[bool] = None
         self._reset_day(None)
         manager.price_fn = lambda sym: self._sale(sym)[1]            # ── BB3_LIVE_20261229 ── (KILL and "Close this trade" sell at a price of now)
+        manager.kite_fn = lambda: self.feed.kite()                   # ── SAME_STRIKE_20270101 ── (DEF-442) as Ember's and Sphinx's engine: the order code asks Kite for what the exchange paid for an ended contract
 
     def _reset_day(self, day: Optional[date]):
         self.day = day

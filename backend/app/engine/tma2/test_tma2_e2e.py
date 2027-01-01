@@ -76,7 +76,7 @@ def setup(mode="LIVE", **cfg_over):
                   "hedge": {"premium_max": 5, "lots": 1}, "max_trades_per_day": 0},
            "trade_mode": "INTRADAY", "trade_execution_mode": mode, "exit_time": "15:25"}
     cfg.update(cfg_over)
-    SL.load_strategy_config_ex = lambda sid: (cfg, False)
+    SL.load_strategy_config_ex = lambda sid: (cfg if sid == "TMA_V2" else {}, False)   # the others are OFF
     kite = FakeKite({**CE_CHAIN, **PE_CHAIN})
     db = tempfile.mktemp(suffix=".db")
     m = TM.TMA2TradeManager({}, TMA2Repo(db_path=db), executor=ExecutionRouter(kite))

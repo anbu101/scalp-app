@@ -57,6 +57,7 @@ from app.execution import broker_truth as _BT     # ── BROKER_TRUTH_20261114
 from app.execution import instance_guard as _IG   # ── EXIT_INTENT_20261115 ──
 from app.execution import no_answer as _NA        # ── NO_ANSWER_20261228 ──
 from app.execution import margin_check as _MC     # ── MARGIN_CHECK_20261224 ── (TD-341)
+from app.engine.scalp_common.live_exit import NOTHING_LEFT_WHY, ONLY_SO_MANY_WHY, closed_by_hand   # ── SAME_STRIKE_20270101 ── (DEF-439)
 from app.event_bus.inapp_events import record_alert
 from app.services.still_working import beat   # ── STILL_WORKING_20261224 ──
 from app.config.strategy_loader import load_strategy_config
@@ -1643,6 +1644,19 @@ class TsgManager:
         return _BT.flat_proven(self.executor, leg.symbol, _sid(self), leg.is_short,
                                clock=self._clock, log=write_audit_log)
 
+    # ── SAME_STRIKE_20270101 BEGIN ── (DEF-439)
+    def _count_by_hand(self, leg: TsgLeg, fills: list) -> Optional[int]:
+        """Another strategy holds the contract too: what the user has closed of this leg in Kite is put to its fills (with the order ids, so
+        that a retry or a restart does not count it again). → how many may be sent now, None = no limit known."""
+        n, px, ids, room = closed_by_hand(
+            _sid(self), self.executor, leg.symbol, leg.is_short, leg.qty - sum(f[0] for f in fills), leg.qty, entry_ts=self._midnight(),
+            entry_order_id=leg.entry_order_id, own_ids=[i for f in fills if len(f) > 2 for i in f[2]], sleep=self._sleep)
+        if n:
+            fills.append((n, px, ids))
+            self._persist()
+        return room
+    # ── SAME_STRIKE_20270101 END ──
+
     def _last_fill(self, symbol: str, txn: str) -> Optional[float]:
         try:
             for o in reversed(self.executor.get_orders() or []):
@@ -1769,6 +1783,7 @@ class TsgManager:
             # ── BROKER_TRUTH_20261114 ── ORDER TRUTH FIRST: our own fills for
             # the whole leg are the exit, whatever the net position reads
             # (another strategy may hold the same contract).
+            room = None
             if sum(f[0] for f in fills) >= leg.qty:
                 obs, flat = None, False
             else:
@@ -1778,11 +1793,23 @@ class TsgManager:
                 # one reading books nothing and sends nothing until proven.
                 if flat and not fills and not self._flat_proven(leg):
                     return self._exit_stuck(leg, reason, _BT.FLAT_UNPROVEN_WHY)
+                # ── SAME_STRIKE_20270101 ── (DEF-439) a shared contract: our own quantity went out also when the user had closed
+                # this leg in Kite already, and that closed the other strategy's lots or opened a naked position.
+                if obs is None:
+                    room = self._count_by_hand(leg, fills)
+                    if room == 0 and sum(f[0] for f in fills) < leg.qty:
+                        # (also after a part of ours has filled: one empty answer of Kite booked the whole leg, and the rest stayed open)
+                        if not _BT.flat_proven(self.executor, leg.symbol, _sid(self), leg.is_short, not_before_ts=_BT.NO_ORDER_PROVES,
+                                               clock=self._clock, log=write_audit_log):      # (no order of the list is proof: it may be the other strategy's)
+                            return self._exit_stuck(leg, reason, NOTHING_LEFT_WHY)
+                        flat = True
             if not flat and not (obs is None and sum(f[0] for f in fills) >= leg.qty):
                 # ── BROKER_TRUTH_20261114 ── no usable net position → our own
                 # quantity minus our own fills so far
                 qty = (max(0, leg.qty - sum(f[0] for f in fills)) or leg.qty) \
                     if obs is None else min(leg.qty, abs(obs))
+                short_of = room is not None and room < qty   # ── SAME_STRIKE_20270101 ── never more than Kite still shows
+                qty = room if short_of else qty
                 # ── EXIT_INTENT_20261115 ── write down "an exit is on its way"
                 # under the tag it will carry: if the app dies before the id
                 # below is saved, the restart finds this order, not a 2nd one.
@@ -1807,11 +1834,12 @@ class TsgManager:
                 else:
                     obs = self._observed_qty(leg.symbol)
                     flat = (obs is not None and ((obs >= 0) if leg.is_short else (obs <= 0))) \
-                        or (obs is None and r.filled)
+                        or (obs is None and r.filled and not short_of)
                     if (flat and obs is not None and not fills
                             and not self._flat_proven(leg)):         # ── FLAT_NEEDS_PROOF_20261115 ──
                         return self._exit_stuck(leg, reason, _BT.FLAT_UNPROVEN_WHY)
-                why = f"exit did not fill ({r.status} {r.message})".strip()
+                why = f"exit did not fill ({r.status} {r.message})".strip() if not (short_of and r.filled) else \
+                    ONLY_SO_MANY_WHY.format(qty)       # ── SAME_STRIKE_20270101 ──
             else:
                 flat = True
             if not flat:
@@ -1838,7 +1866,7 @@ class TsgManager:
         if now - self._exit_alerted_at.get(leg.leg_id, 0) >= _EXIT_REALERT_S:
             self._exit_alerted_at[leg.leg_id] = now
             extra = ""
-            if leg.is_short:
+            if leg.is_short and not why.startswith(("Kite shows nothing", "Kite showed only")):      # ── SAME_STRIKE_20270101 ── (never "buy it back" when Kite shows none)
                 h = self._core.hedge_of(leg.leg_id)
                 hs = self._core.legs[h].symbol if h else None
                 extra = (f" SHORT STILL OPEN; its hedge {hs} is KEPT. To flatten "

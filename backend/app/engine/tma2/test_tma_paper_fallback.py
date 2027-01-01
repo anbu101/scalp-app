@@ -80,7 +80,7 @@ cfg1 = {"c1": {"sell": {"premium_max": 170, "lots": 1, "sl_pct": 12, "tp_pct": 1
                "buy": {"premium_max": 5, "lots": 1}, "max_trades_per_day": 0},
         "trade_mode": "INTRADAY", "trade_execution_mode": "PAPER_LIVE", "exit_time": "15:25"}
 E.setup()                                            # isolate + stubs
-E.SL.load_strategy_config_ex = lambda sid: (cfg1, False)
+E.SL.load_strategy_config_ex = lambda sid: (cfg1 if sid == "TMA_V1" else {}, False)   # the others are OFF
 TM1.record_alert = lambda code, msg="", **k: E.ALERTS.append((code, msg))
 TM1.notify_critical = lambda d: None
 TM1.write_audit_log = lambda msg: None

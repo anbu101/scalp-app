@@ -133,6 +133,10 @@ except ImportError:                                        # standalone tests
         "_no_answer", _P3(__file__).resolve().parents[2] / "execution" / "no_answer.py")
     _NA = _sys3.modules["_no_answer"] = _ilu3.module_from_spec(_sp4)
     _sp4.loader.exec_module(_NA)
+try:                                                       # ── SAME_STRIKE_20270101 ── (DEF-439)
+    from app.engine.scalp_common.live_exit import NOTHING_LEFT_WHY, ONLY_SO_MANY_WHY, closed_by_hand
+except ImportError:                                        # standalone tests: as before
+    NOTHING_LEFT_WHY, ONLY_SO_MANY_WHY, closed_by_hand = "", "", lambda *a, **k: (0, None, [], None)
 try:                                                       # ── ACCOUNT_GUARD_20261224 ──
     from app.risk import account_guard as _AG
 except ImportError:                                        # standalone tests: no such state
@@ -875,7 +879,7 @@ class VetManager:
         if main_oid is None:
             if wing_row is not None:
                 # unwind the wing rather than sit on a naked long hedge
-                ok = self._unwind_long(wing_row["tradingsymbol"], _eq)
+                ok = self._unwind_long(wing_row["tradingsymbol"], _eq, _oid(wing_oid))
                 write_audit_log("[VET][MGR] main leg failed AFTER wing filled "
                                 + ("— wing sold back, position abandoned" if ok
                                    else "— wing UNWIND NOT CONFIRMED (paged)"))
@@ -1307,7 +1311,23 @@ class VetManager:
             pass
         return None
 
-    def _unwind_long(self, sym: str, qty: int) -> bool:
+    def _unwind_long(self, sym: str, qty: int, bought: Optional[str] = None) -> bool:
+        # ── SAME_STRIKE_20270101 ── (DEF-439) the user may have sold this wing in Kite while the short was being tried: where another
+        # strategy holds the contract too, the app then sold that one's lots.
+        for look in (1, 2, 3):
+            n, _, _, room = closed_by_hand("VET_V1", self.executor, sym, False, qty, qty, entry_ts=int(self._clock()) - 300,
+                                           entry_order_id=bought, sleep=self._sleep)
+            if n >= qty:
+                return True
+            if room != 0:
+                qty = qty - n if room is None else min(qty - n, room)
+                break
+            if look < 3:                       # (bought a moment ago: the positions may not show it yet)
+                self._sleep(2.0)
+        else:
+            self._page(f"VET_V1: wing unwind of {sym} x{qty} NOT confirmed — {NOTHING_LEFT_WHY.split('. NOT booked')[0]}. The app sends no order for it, because that would "
+                       f"open a new position. Look at Positions in Kite, and sell there only what is still open.")
+            return False
         with _NA.last_try() as t:              # ── NO_ANSWER_20261228 ── nobody tries this sale again
             oid = self._close_long(sym, qty)
         if t.gone:                             # (sold by hand while the app waited for the answer)
@@ -1327,6 +1347,17 @@ class VetManager:
                    f"LONG may still be open. SELL it manually in Kite (check "
                    f"Orders → Open first).")
         return False
+
+    def _count_by_hand(self, st: Dict, key: str, leg: Dict, short: bool, fills: list) -> Optional[int]:
+        """── SAME_STRIKE_20270101 ── (DEF-439) Another strategy holds the contract too: what the user has closed of this leg in Kite is
+        put to its fills. → how many may be sent now, None = no limit known."""
+        sym, qty, seen = leg["tradingsymbol"], self._leg_qty(leg), st.setdefault(key + "_ids", [])
+        n, px, ids, room = closed_by_hand("VET_V1", self.executor, sym, short, qty - sum(f[0] for f in fills), qty, entry_ts=leg.get("entry_ts"),
+                                          entry_order_id=leg.get("entry_order_id"), own_ids=seen, sleep=self._sleep)
+        if n:
+            fills.append((n, px))
+            seen += ids
+        return room
 
     def _exit_leg(self, st: Dict, key: str, leg: Dict, reason: str) -> bool:
         """Close one leg, confirmed. True = flat (price in st[key+'_px'])."""
@@ -1350,6 +1381,7 @@ class VetManager:
         # called "not confirmed", and the next minute bought 130 MORE —
         # closing Timberwolf's short. Our own fills for the whole leg ARE
         # the exit; the net position is consulted only when it is ours alone.
+        room, _ik = None, f"{(self.pos or {}).get('group_id')}:{key}"      # ── EXIT_ONCE_ALL_20261115 ──
         if fills and sum(f[0] for f in fills) >= qty:
             flat, obs = True, None
         else:
@@ -1360,6 +1392,20 @@ class VetManager:
             if flat and not fills and not self._flat_proven(sym, short, leg):
                 st["why"] = _BT.FLAT_UNPROVEN_WHY
                 return False
+            # ── SAME_STRIKE_20270101 ── (DEF-439) a shared contract: our own quantity went out also when the user had closed this leg
+            # in Kite already, and that closed the other strategy's lots or opened a naked position. (An order that an earlier run of
+            # the app has sent is taken up first, below: what it closed is not by hand.)
+            if obs is None:
+                rec = _BT.exit_intents("VET_V1").get(_ik) or {}
+                if rec.get("run") in (None, getattr(self, "_run_id", None)) or _BT.find_tagged(self.executor, rec.get("tag"))[0] is None:
+                    room = self._count_by_hand(st, key, leg, short, fills)
+                if room == 0 and sum(f[0] for f in fills) < qty:
+                    # (also after a part of ours has filled: one empty answer of Kite booked the whole leg, and the rest stayed open)
+                    if not _BT.flat_proven(self.executor, sym, "VET_V1", short, not_before_ts=_BT.NO_ORDER_PROVES, clock=self._clock,
+                                           log=write_audit_log):      # (no order of the list is proof: it may be the other strategy's)
+                        st["why"] = NOTHING_LEFT_WHY
+                        return False
+                    flat = True
         if not flat:
             if obs is None and fills and sum(f[0] for f in fills) >= qty:
                 flat = True
@@ -1371,7 +1417,8 @@ class VetManager:
                 left = max(0, qty - done_q) if obs is None else min(qty, abs(obs))
                 if left <= 0:
                     left = qty
-                _ik = f"{(self.pos or {}).get('group_id')}:{key}"      # ── EXIT_ONCE_ALL_20261115 ──
+                short_of = room is not None and room < left   # ── SAME_STRIKE_20270101 ── never more than Kite still shows
+                left = room if short_of else left
                 oid = (self._close_short(sym, reason, left, ikey=_ik, net_based=obs is not None) if short
                        else self._close_long(sym, left, ikey=_ik, net_based=obs is not None))
                 if oid is None:
@@ -1389,14 +1436,16 @@ class VetManager:
                     flat = True
                 else:
                     obs = self._net_qty(sym)
+                    if obs is None and r.filled:       # ── SAME_STRIKE_20270101 ── (an order of before a restart, next to lots closed by hand)
+                        self._count_by_hand(st, key, leg, short, fills)
                     flat = (obs is not None and ((obs >= 0) if short else (obs <= 0))) \
-                        or (obs is None and r.filled)
+                        or (obs is None and r.filled and (not short_of or sum(f[0] for f in fills) >= qty))
                     if (flat and obs is not None and not fills
                             and not self._flat_proven(sym, short, leg)):   # ── FLAT_NEEDS_PROOF_20261115 ──
                         st["why"] = _BT.FLAT_UNPROVEN_WHY
                         return False
                 if not flat:
-                    st["why"] = f"exit did not fill ({r.status})"
+                    st["why"] = ONLY_SO_MANY_WHY.format(left) if short_of and r.filled else f"exit did not fill ({r.status})"      # ── SAME_STRIKE_20270101 ──
                     return False
         q = sum(f[0] for f in fills)
         px = (sum(f[0] * f[1] for f in fills) / q) if q else \
@@ -1437,7 +1486,10 @@ class VetManager:
                             f"booked, retrying next minute")
             if not st["alerted"] or st["attempts"] % EXIT_REALERT_EVERY == 0:
                 st["alerted"] = True
-                if stuck == "main":
+                if str(st.get("why")).startswith(("Kite shows nothing", "Kite showed only")):   # ── SAME_STRIKE_20270101 ── (never "buy it back" when Kite shows none)
+                    msg = (f"VET_V1 {st['reason']}: exit of {(main if stuck == 'main' else wing)['tradingsymbol']} NOT CONFIRMED — {st['why']}."
+                           + (f" Wing {wing['tradingsymbol']} KEPT." if wing and stuck == "main" else "") + " App retries every minute.")
+                elif stuck == "main":
                     msg = (f"VET_V1 {st['reason']}: exit of {main['tradingsymbol']} "
                            f"NOT CONFIRMED ({st.get('why')}) — "
                            f"{main.get('direction')} STILL OPEN."

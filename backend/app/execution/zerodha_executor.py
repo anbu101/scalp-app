@@ -766,6 +766,9 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                         return got
                 elif find is not None and _said_nothing(e):     # ── NO_ANSWER_20261228 ── (DEF-369) no refusal: look for it
                     return self._unanswered(e, find, op_name, symbol, host, tag, unclear)
+                if unclear:                            # ── SAME_STRIKE_20270101 ── (DEF-442) the relay before had no answer: its order can still come
+                    self._watch_late(find, op_name, symbol, None)
+                    e.unclear = True                   # (no sure "no" for a sender that keeps a note of it: Sphinx's stop order)
                 raise
             except _RELAY_TRANSIENT_ERRORS as e:
                 # ── ORDER_ONCE_20261115 ── the request may have left: look first
@@ -823,6 +826,7 @@ class ZerodhaOrderExecutor(BaseOrderExecutor):
                 return self._unanswered(e, find, op_name, symbol, "direct", tag, unclear)
             if unclear:                                # ── ORDER_ONCE_20261115 ──
                 self._watch_late(find, op_name, symbol, None)
+                e.unclear = True                       # ── SAME_STRIKE_20270101 ── (DEF-442)
             raise
         write_audit_log(f"[RELAY][{op_name}][DIRECT_OK] {symbol}")
         if unclear:                                    # ── ORDER_ONCE_20261115 ── sent twice?

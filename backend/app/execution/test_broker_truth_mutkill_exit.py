@@ -12,7 +12,7 @@
 #   TC-EXEC-0397  DB holdings read failure: nothing known, the error kept as "Type: message"
 #                (160 chars at most), never raises
 #   TC-EXEC-0398  DB holdings cache: re-read at exactly 3 s, not before
-#   TC-EXEC-0399  _db_sids: only the strategies the licence allows
+#   TC-EXEC-0399  _db_sids: every strategy of the fleet, whatever the licence allows (SAME_STRIKE_20270101, DEF-441)
 #   TC-EXEC-0400  exit-order proof: book unreadable, app orders, wrong side, unpriced orders and bad
 #                rows never prove a flat leg, and do not hide a later real exit
 #   TC-EXEC-0401  exit-order proof: the order must be at/after the leg's entry (5 s grace, exact edges);
@@ -296,8 +296,8 @@ def t_db_sids():
     undo = with_db(Book(ret=({}, {}, [])), allowed=lambda s: s in ok)
     try:
         got = BT._db_sids()
-        check("TC-EXEC-0399 _db_sids: only the fleet strategies the licence allows, in fleet order",
-              got == [s for s in F.FLEET_IDS if s in ok] and set(got) == ok, got)
+        check("TC-EXEC-0399 _db_sids: every strategy of the fleet, in fleet order, whatever the licence allows (an open leg is a fact)",
+              got == F.FLEET_IDS and got is not F.FLEET_IDS, got)
     finally:
         undo()
 

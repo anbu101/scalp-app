@@ -43,6 +43,7 @@ STRATEGY_ID = "SNX_V1"
 GROUP = "SNX"
 PAGE_S = 600.0                     # ── SNX_LIVE_SAFE_20261228 ── the same kind of trouble with a real order goes to the phone at most this often
 RING_S = 300.0                     # and trouble with a sale that stays rings in the bell this often, not with every try (each is in the log)
+SAVE_S = 30.0                      # ── SAME_STRIKE_20270101 ── a real trade that the trade book did not take is tried again this often
 STAYS = frozenset({"SNX_EXIT_STUCK", "SNX_SALE_OUT", "SNX_SECOND_SALE", "BROKER_UNREADABLE"})
 INDEX_LOT = 25                     # Sensex units a lot, only when neither Settings nor the contract says it. ── SNX_LOT25_20270101 ──
 LEG_WORDS = {"weekend": "Weekend trade", "evening": "Evening trade", "morning": "Morning breakout", "break": "Range break"}
@@ -103,6 +104,12 @@ class SphinxPosition:
         self.missing: Optional[dict] = None                # ── EMBER_F_20270101 ── another strategy holds the option too, and so many units of this trade are not there
         self.gone = False                                  # ── ORDER_FAULTS_20270101 ── Zerodha does not list its contract any more…
         self.ended: Optional[tuple] = None                 # …and its last day is over: what the exchange paid for a unit, on which day, in words
+        # ── SAME_STRIKE_20270101 ──
+        self.counted: dict = {}                            # orders by hand in sold_units: {order: [units, money]}
+        self.hand_at, self.hand_seen, self.hand_wait = -1e9, (), None      # when the account is looked at next; what was bought and sold there then; since when a sale by hand is not clear
+        self.dark_at = self.open_at = self.ended_at = self.gtt_at = None      # since when this trade's sale waits: for the books of the others, for the user's own order, for the settlement price, for the list of stop orders
+        self.unsaved: Optional[dict] = None                # the row that the trade book did not take…
+        self.save_at = -1e9                                # …and when it is tried again
         self.__dict__.update(k)
 
 
@@ -328,23 +335,25 @@ class SphinxManager(SphinxOrders):
         symbol, side, leg, fill, lots = b["symbol"], b["side"], b["leg"], round(float(fill), 2), max(1, int(qty) // b["lot_size"])
         stop, target = self._levels(b, fill)
         stop_px, target_px = (round(x, 2) if x else None for x in (stop, target))
-        pid = str(uuid.uuid4())
+        pid, left = str(uuid.uuid4()), None
+        row = dict(paper_trade_id=pid, strategy_name=self.SID, trade_mode=mode, symbol=symbol, token=b["token"],
+                   side=side, entry_price=fill, candle_ts=b["sig_ts"], sl_price=float(stop_px or 0.0),
+                   tp_price=float(target_px or 0.0), rr=round(b["target"] / b["stop"], 2) if b["stop"] and b["target"] else 0.0,
+                   lots=lots, lot_size=b["lot_size"], qty=int(qty), trade_direction="LONG", trade_class=leg)
         try:
-            insert_paper_trade(
-                paper_trade_id=pid, strategy_name=self.SID, trade_mode=mode, symbol=symbol, token=b["token"],
-                side=side, entry_price=fill, candle_ts=b["sig_ts"], sl_price=float(stop_px or 0.0),
-                tp_price=float(target_px or 0.0), rr=round(b["target"] / b["stop"], 2) if b["stop"] and b["target"] else 0.0,
-                lots=lots, lot_size=b["lot_size"], qty=int(qty), trade_direction="LONG", group_id=self.GROUP, trade_class=leg)
+            insert_paper_trade(group_id=self.GROUP, **row)
         except Exception as e:
             if mode != "LIVE":
                 self._alert("ROW_FAIL", f"{symbol}: {e!r} — paper entry not stored, nothing bought", "error")
                 return False
             self._alert("LIVE_ROW_FAIL", f"{symbol}: {qty} units are OPEN AT ZERODHA and could not be saved in the trade book. The app watches and sells them, "
                         "also after a restart. Is the disk full?", "critical", raw=repr(e))
-            pid = None
+            pid, left = None, row                          # ── SAME_STRIKE_20270101 ── (DEF-441) tried again: _save_again
         self.pos = SphinxPosition(row_id=pid, symbol=symbol, token=b["token"], side=side, leg=leg, entry_px=fill, qty=int(qty),
                                   lots=lots, mode=mode, sl=stop, tp=target, entry_ts=int(self.clock()), sig_ts=b["sig_ts"],
-                                  mark=fill, priced=True, carried=False, booked_at=self.clock())
+                                  mark=fill, priced=True, carried=False, booked_at=self.clock(), unsaved=left, save_at=self.clock() + SAVE_S)
+        if mode == "LIVE":
+            self._show()                                   # ── SAME_STRIKE_20270101 ── (DEF-441)
         self.day_stats["entries"] += not b.get("booked")   # (a late part of the same buy is no second entry)
         b["booked"], b["paid"] = int(b.get("booked") or 0) + int(qty), float(b.get("paid") or 0) + int(qty) * fill
         write_audit_log(f"[{self.TAG}][ENTRY][{mode}] {leg} {symbol} @ {fill} stop={stop_px} target={target_px} qty={qty} {note}")
@@ -356,6 +365,34 @@ class SphinxManager(SphinxOrders):
     @staticmethod
     def _levels(b: dict, fill: float) -> Tuple[Optional[float], Optional[float]]:
         return fill * (1 - b["stop"]) if b["stop"] else None, fill * (1 + b["target"]) if b["target"] else None
+
+    def _save_again(self, now: bool = False) -> None:
+        """── SAME_STRIKE_20270101 ── (DEF-441) A real trade that the trade book did not take, or not with all its units: tried again every half minute. WAS: never, so it was
+        in no list of trades and no other strategy saw it there. Written down once: a row that was stored although the answer was an error is found by its number."""
+        p = self.pos
+        if p is None or p.mode != "LIVE" or (p.row_id and p.stored) or not (p.row_id or p.unsaved) or (self.clock() < p.save_at and not now):
+            return
+        p.save_at = self.clock() + SAVE_S
+        try:
+            if not p.row_id:
+                pid = p.unsaved["paper_trade_id"]
+                if not self._rows("SELECT paper_trade_id FROM paper_trades WHERE paper_trade_id=?", (pid,)):
+                    insert_paper_trade(group_id=self.GROUP, **p.unsaved)
+                from app.db import live_rows
+                table, key, _ = live_rows.where(get_conn(), pid)
+                get_conn().execute(f"UPDATE {table} SET entry_time=? WHERE {key}=?", (int(p.entry_ts), pid))      # (when it was bought, not when it was saved)
+                get_conn().commit()
+                p.row_id, p.stored = pid, p.qty == p.unsaved["qty"]
+                write_audit_log(f"[{self.TAG}][ROW] {p.symbol}: the trade is in the trade book now ({pid})")
+                if self.stop is not None and self._for(self.stop, p):
+                    self._stop_row(self.stop, self.stop.get("id"))
+            if not p.stored:
+                grow_open_trade(p.row_id, qty=p.qty, lots=p.lots, entry_price=p.entry_px, sl_price=round(p.sl or 0.0, 2), tp_price=round(p.tp or 0.0, 2))
+                p.stored = True
+            if self.late is None:
+                self._write_note(None)                     # (the trade book has it: after a restart the note of its buy is not needed any more)
+        except Exception as e:                             # (it was said when it failed first)
+            write_audit_log(f"[{self.TAG}][ROW] {p.symbol}: still not in the trade book: {e!r}")
 
     def _store_units(self, p: SphinxPosition) -> None:
         if not p.row_id:
@@ -404,6 +441,7 @@ class SphinxManager(SphinxOrders):
                 px, reason = got
             self._wait_n, self._wait_until = 0, 0.0
             px = round(px, 2)
+            self._save_again(True)                         # ── SAME_STRIKE_20270101 ── (DEF-441)
             if not pos.stored:
                 self._store_units(pos)
             if pos.row_id:
@@ -473,6 +511,7 @@ class SphinxManager(SphinxOrders):
             entry_ts=int(r.get("entry_time") or r.get("candle_ts") or 0), sig_ts=int(r.get("candle_ts") or 0),
             mark=float(r["entry_price"]), carried=bool(carried), resumed=True, booked_at=float(r.get("entry_time") or 0))
         if self.pos.mode == "LIVE":
+            self._show()                                   # ── SAME_STRIKE_20270101 ── (DEF-441)
             self._take_up_sale(self.pos)                   # ── SNX_LIVE_SAFE_20261228 ── it was being sold when the app was closed
             if self.killed is not None:
                 self.pos.leaving = "KILL"

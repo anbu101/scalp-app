@@ -438,11 +438,31 @@ class LiveLedger:
                 self._claims.pop(sid, None)
         return out
 
+    # ── SAME_STRIKE_20270101 ── (DEF-439) a claim lasts 150 seconds, and for so long settled() could not say whose lots are whose, although the
+    # trade was bought and booked long ago: an exit in that time sold its whole quantity, also when the user had just closed the line in Kite.
+    def _arrived(self, sid: str, sym: str, q: int, exp: float) -> bool:
+        """Is the order behind this claim of `sid` over, all of it bought or sold? Then its own state shows it. The claim is dropped (when the trade
+        ends, nobody could tell any more). An open row in the trade book says it too, a minute after the claim: some rows are written
+        before the order has filled, and the book is read every few seconds only. In the middle of its orders (reserved): no."""
+        if self._reserved.get(sid):
+            return False
+        have = int((self._view(sid, True) or {}).get(sym, 0))
+        if have * q > 0 and abs(have) >= abs(q):
+            self.unclaim(sid, [sym])
+            return True
+        if self._clock() < exp - CLAIM_TTL_S + 60:
+            return False
+        have = int((_db_holders().get(sym) or {}).get(sid) or 0)
+        return have * q > 0 and abs(have) >= abs(q)
+
     def holders(self, symbol: str, me: Optional[str] = None, booked: bool = False) -> Optional[Dict[str, int]]:
         """{strategy: signed qty} of every OTHER strategy holding `symbol`.
         None = some provider could not answer (treat the symbol as shared).
         booked = only what stands in their books (── EMBER_F_20270101 ──)."""
         with self._lock:
+            for sid, cl in list(self._claims.items()):        # ── SAME_STRIKE_20270101 ── (DEF-439) those whose trade is in hand now
+                if str(symbol) in cl:
+                    self._arrived(sid, str(symbol), *cl[str(symbol)])
             sids = set(self._providers) | set(self._reserved) | set(self._claims)   # ── OPEN_GUARD_20261217 ──
             out: Dict[str, int] = {}
             for sid in sids:
@@ -470,6 +490,8 @@ class LiveLedger:
                 for sid, q in (_db_holders().get(str(symbol)) or {}).items():
                     if sid == str(me) or sid in out or not q:
                         continue
+                    if sid in (_DB_BOOK.get("old") or ()) and self._providers.get(sid):
+                        continue                      # ── SAME_STRIKE_20270101 ── (DEF-441) read earlier, not now: its own view knows better
                     if _same_account(str(me), sid):
                         out[sid] = int(q)
             return out
@@ -488,9 +510,10 @@ class LiveLedger:
         with self._lock:
             now = self._clock()
             for sid in set(self._reserved) | set(self._claims):
+                q, exp = (self._claims.get(sid) or {}).get(sym, (0, 0.0))
                 if sid != me and _same_account(me, sid) and (
                         sym in (self._reserved.get(sid) or {})      # 0 lots = noted only: on its way too
-                        or (self._claims.get(sid) or {}).get(sym, (0, 0.0))[1] > now):
+                        or (exp > now and not self._arrived(sid, sym, q, exp))):      # ── SAME_STRIKE_20270101 ── (DEF-439)
                     return None
             if _db_unknown(me, set(self._providers)):
                 return None
@@ -548,6 +571,11 @@ class LiveLedger:
                 q = int(h[sid] or 0)
                 if (q < 0) if buy else (q > 0):
                     return f"{sid} {'is short' if q < 0 else 'holds'} {sym} ({q:+d})"
+            # ── SAME_STRIKE_20270101 ── (DEF-441) a stop order that outlived its trade would close this new position when it fires.
+            # On either side: the list does not say which way that order goes.
+            for sid, gid in leftover_stops(sym, me):
+                return (f"an old stop order of {sid} (GTT {gid}) in {sym} could not be taken off at Zerodha yet, and it would close "
+                        "this trade when it fires. Delete it in Kite (GTT tab)")
             if not own:
                 return None
             mine = self._view(me)
@@ -624,12 +652,20 @@ class LiveLedger:
 DB_FALLBACK = True
 _DB_BOOK: Dict[str, object] = {"ts": 0.0, "who": {}}
 _DB_TTL_S = 3.0
+# ── SAME_STRIKE_20270101 ── (DEF-441) what the last good read showed of a strategy with open LIVE legs: {strategy: (when, {symbol: signed qty})}.
+# While its rows cannot be read it still holds them, for _DB_KEEP_S: shorter than the two minutes after which a strategy books a part
+# it misses as gone (FLAT_MIN_SPAN_S), so that an old read never closes a trade in the book. And nothing is opened while that is so
+# (_db_unknown), whatever its mode is now, for _DB_SEEN_S: a leg can be carried over a long weekend.
+_DB_LAST: Dict[str, tuple] = {}
+_DB_KEEP_S = 100.0
+_DB_SEEN_S = 4 * 86400.0
 
 
 def _db_holders() -> Dict[str, Dict[str, int]]:
     """{symbol: {strategy: signed qty}} of OPEN LIVE legs on the Zerodha
     account, read through the broker-check's own reader. Cached briefly;
-    any failure reads as "nothing known" (the registered views still apply)."""
+    a failure reads as what the last good read showed (_DB_LAST), then as
+    "nothing known" (the registered views still apply)."""
     if not DB_FALLBACK:
         return {}
     import time as _t
@@ -644,10 +680,22 @@ def _db_holders() -> Dict[str, Dict[str, int]]:
         _qty, who, bad = _RC.app_book(_db_sids())
     except Exception as e:
         who, err = {}, f"{type(e).__name__}: {e}"[:160]
-    _DB_BOOK["ts"], _DB_BOOK["who"] = now, (who or {})
     # ── OPEN_GUARD_20261217 ── what could NOT be read is kept, not dropped
     _DB_BOOK["bad"] = sorted({str(b).split(":", 1)[0].strip() for b in (bad or [])} - {""})
     _DB_BOOK["err"] = err
+    # ── SAME_STRIKE_20270101 ── (DEF-441) an open real leg stays known while it cannot be read
+    who, old = {s: dict(h) for s, h in (who or {}).items()}, set()
+    for sid in [x for x in list(_DB_LAST) if not err and x not in _DB_BOOK["bad"]]:      # type: ignore[operator]
+        _DB_LAST.pop(sid, None)                       # read now: what follows is what it holds
+    for sid in {x for h in who.values() for x in h}:
+        _DB_LAST[sid] = (now, {s: h[sid] for s, h in who.items() if sid in h})
+    for sid, (at, legs) in list(_DB_LAST.items()):
+        if (err or sid in _DB_BOOK["bad"]) and 0 <= _t.time() - at <= _DB_KEEP_S:        # type: ignore[operator]
+            old.add(sid)
+            for s, q in legs.items():
+                who.setdefault(s, {})[sid] = q
+    _DB_BOOK["old"] = old
+    _DB_BOOK["ts"], _DB_BOOK["who"] = now, who
     return _DB_BOOK["who"]                            # type: ignore[return-value]
 
 
@@ -671,10 +719,12 @@ class OpenRefused(RuntimeError):
 
 
 def _db_sids() -> List[str]:
-    """Every strategy this licence can run, on ANY account (was: the
-    Zerodha-bound ones only); holders() keeps the same-account ones."""
+    """Every strategy, on ANY account (was: the Zerodha-bound ones only);
+    holders() keeps the same-account ones. ── SAME_STRIKE_20270101 ── (DEF-441)
+    Whatever the licence says now: it decides what may START (and can end while
+    the app runs); who holds a contract is a fact, and the strategy goes on."""
     from app.api import fleet_today_routes as F
-    return [s for s in F.FLEET_IDS if F._allowed(s)]
+    return list(F.FLEET_IDS)
 
 
 def _mode_of(sid: str) -> Optional[str]:
@@ -704,7 +754,9 @@ def _db_unknown(me: str, registered) -> Optional[str]:
         if not sid or sid == me or sid in registered or not _same_account(me, sid):
             continue
         m = _mode_of(sid)
-        if m is None or m in _LIVE_MODES:
+        # ── SAME_STRIKE_20270101 ── (DEF-441) set to PAPER or OFF, it keeps its real position until the exit: one seen at the last
+        # good read counts as well. One that never had a LIVE leg stops nobody.
+        if m is None or m in _LIVE_MODES or time.time() - (_DB_LAST.get(sid) or (0.0,))[0] <= _DB_SEEN_S:
             return f"{sid}'s open legs could not be read" + (f" ({err})" if err else "")
     return None
 
@@ -955,6 +1007,16 @@ def fired_gtt_orders(executor, gtt_id, *, symbol: Optional[str] = None,
         except Exception:
             continue
     return out or None
+
+
+# ── SAME_STRIKE_20270101 ── (DEF-437, DEF-438)
+def stop_fired(executor, gtt_id) -> bool:
+    """cancel_gtt_verified() answers True also for a stop order that has FIRED while it was being taken off. True = the last
+    look of that call found it triggered: its own order closes the leg, and another one would close somebody else's lots."""
+    try:
+        return str(executor.gtt_last_state(gtt_id) or "").lower() == "triggered"
+    except Exception:
+        return False                                  # (an executor without it: as before)
 
 
 def foreign_exit_fill(executor, symbol: str, short: bool, *, want_qty: int = 0,
@@ -1282,8 +1344,17 @@ class GttKillList:
                 self._items = {str(k): dict(v) for k, v in json.loads(f.read_text()).items()}
         except Exception:
             self._items = {}
+        self._note()
+
+    def _note(self) -> None:
+        """── SAME_STRIKE_20270101 ── (DEF-441) The same list for leftover_stops(), in memory: also when the disk is full."""
+        try:
+            _KILL_NOW[str(self._file())] = (self.sid, {g: str(v.get("symbol")) for g, v in self._items.items() if not v.get("spent")})
+        except Exception:
+            pass
 
     def _save(self) -> None:
+        self._note()
         try:
             import json
             f = self._file()
@@ -1379,6 +1450,7 @@ class GttKillList:
             if not force and now - self._last < self.RETRY_GAP_S:
                 return len(self._items)
             self._last = now
+            _KILL_TRIED[str(self._file())] = now      # ── SAME_STRIKE_20270101 ── (DEF-441) its owner is at work (retry_left_stops)
             todo = list(self._items.items())
 
         def _log(m):
@@ -1509,6 +1581,58 @@ class GttKillList:
             with self._lock:
                 self._save()
         return len(self._items)
+
+
+# ── SAME_STRIKE_20270101 ── (DEF-441) whose stop orders may still be at the broker although their trade is closed? Such an order closes
+# the units of whoever holds the contract when it fires. Asked before every opening order, so it reads no file: every list notes its
+# contents here (GttKillList._note), and the lists of strategies that are not running are read once.
+_KILL_NOW: Dict[str, tuple] = {}              # {the list's file: (strategy, {GTT id: contract})}, without those that have fired ("spent")
+_KILL_READ: set = set()
+
+
+def leftover_stops(symbol: str, me: Optional[str] = None) -> List[tuple]:
+    """[(strategy, GTT id)] of the stop orders in `symbol` that could not be taken off yet, of every other strategy on
+    the account of `me` (me=None: of all). Never raises."""
+    try:
+        home, out = _kill_dir(), []
+        if str(home) not in _KILL_READ:
+            for f in home.glob("*_gtt_kill.json"):
+                if str(f) not in _KILL_NOW:
+                    GttKillList(f.name[:-len("_gtt_kill.json")])
+            _KILL_READ.add(str(home))
+        for path, (sid, gtts) in list(_KILL_NOW.items()):
+            if symbol in gtts.values() and sid != me and Path(path).parent == home and (me is None or _same_account(me, sid)):
+                out += [(sid, g) for g, sym in gtts.items() if sym == symbol]
+        return out
+    except Exception:
+        return []
+
+
+_KILL_TRIED: Dict[str, float] = {}            # {the list's file: when its strategy last tried}
+KILL_IDLE_S = 150.0                           # (the slowest of them tries once a minute)
+
+
+def retry_left_stops(executor_of, *, log=None, page=None) -> None:
+    """── SAME_STRIKE_20270101 ── (DEF-441) Called by the broker check's job, never from an order. Each strategy takes its own old stop orders
+    off. One that is OFF after a restart (or has lost its licence) does not run, so nobody tried: the stop order stayed armed, and its
+    contract stayed refused to all others, also after the user had deleted it in Kite. A list that nobody has tried for a while is tried
+    here. page(strategy, text, severity). Never raises."""
+    import time as _t
+    try:
+        for f in _kill_dir().glob("*_gtt_kill.json"):
+            now, sid = _t.time(), f.name[:-len("_gtt_kill.json")]
+            at = _KILL_TRIED.setdefault(str(f), now)  # (after a start its strategy comes first)
+            if now - at < KILL_IDLE_S or f.stat().st_size <= 2:      # ("{}")
+                continue
+            left = GttKillList(sid)                   # from the disk: what its strategy has written last
+            if len(left):
+                left.retry(executor_of(sid), log=log, page=lambda m, sev="error", sid=sid: page and page(sid, m, sev))
+                _KILL_TRIED[str(f)] = at              # (that was not its strategy)
+    except Exception as e:
+        if log is not None:
+            log(f"[GTT_KILL] old stop orders of strategies that do not run: {e!r}")
+
+
 _SHARED_LOGGED: Dict[tuple, float] = {}
 
 
@@ -1567,7 +1691,12 @@ FLAT_UNPROVEN_WHY = ("Kite shows this leg FLAT but no exit order proves it — N
 _FLAT_SEEN: Dict[tuple, dict] = {}
 
 
+NO_ORDER_PROVES = 2 ** 40          # ── SAME_STRIKE_20270101 ── as not_before_ts: no order of the list counts as proof (also one without a time)
+
+
 def _exit_order_seen(executor, symbol: str, short: bool, not_before_ts=None) -> bool:
+    if not_before_ts == NO_ORDER_PROVES:
+        return False
     side = "BUY" if short else "SELL"
     try:
         orders = executor.get_orders() or []

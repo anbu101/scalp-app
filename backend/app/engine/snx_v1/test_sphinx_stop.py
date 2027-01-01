@@ -320,7 +320,7 @@ def main():
     K.fills.append((CLOCK.t, SYM, -200))                   # sold in Kite
     K.book.append(dict(K.book[0], order_id="hand", transaction_type="SELL", tag=None, price=100.0, order_timestamp=C.naive_ist(CLOCK.t)))
     goes_on(e, 90, 100.0)
-    check("TC-SPH-0386", "the user sells it in Kite: the GTT is taken off within a minute or two, for it would open a new position", not K.active() and K.account() == 0 and "SNX_NOT_THERE" in codes(), full())
+    check("TC-SPH-0386", "the user sells it in Kite: the GTT is taken off within a minute or two, for it would open a new position", not K.active() and K.account() == 0 and "BROKER_FLAT" in codes(), full())      # ── SAME_STRIKE_20270101 ── (WAS SNX_NOT_THERE: now it is booked at the price got in Kite)
 
     print("the app is closed")
     K, m, e, buy = app()

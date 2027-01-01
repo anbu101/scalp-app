@@ -1,6 +1,7 @@
 from app.trading.trade_state_manager import TradeStateManager, Trade
 from app.event_bus.audit_logger import write_audit_log
 from app.brokers.zerodha_manager import ZerodhaManager
+from app.execution.broker_truth import LEDGER
 
 
 def recover_trades_from_zerodha():
@@ -75,8 +76,13 @@ def recover_trades_from_zerodha():
                 if broker_pos:
                     slot.in_trade = True
                     slot.selection_locked = True
-                    trade.buy_price = broker_pos.get("average_price", trade.buy_price)
-                    trade.qty = abs(broker_pos.get("quantity", trade.qty))
+                    # ── SAME_STRIKE_20270101 ── (TD-443) Zerodha shows one line per contract for the whole account. Its quantity and its
+                    # average price are this trade's only when no other strategy holds the contract, and never more than the trade
+                    # sold or bought itself: the exit would close what is not its own.
+                    held = abs(int(broker_pos.get("quantity") or 0))
+                    if held <= int(trade.qty or 0) and not LEDGER.shared(symbol, strategy_id):
+                        trade.buy_price = broker_pos.get("average_price", trade.buy_price)
+                        trade.qty = held
                     trade.state = "PROTECTED"
                     slot._save_state()
 

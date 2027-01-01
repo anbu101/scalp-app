@@ -43,7 +43,7 @@ LEFT_S = 25.0                      # one whose trade is over is taken off again 
 RETRY_S = (5.0, 60.0)              # a GTT that was not placed: tried again after 5, 10, 20 … 60 s
 NEAR = (0.005, 0.10)               # so near to the stop (half a percent, 10 paise) none is placed: Zerodha refuses it (0.25%, 9 paise), and the app's own stop is about to act
 LOOK_SOON_S = 5.0                  # one that was sent and never answered is looked for this often
-GHOST_S = 180.0                    # one that never came is looked for so long after it was sent: it may come late
+GHOST_S = (180.0, 900.0)           # one that never came is looked for so long after it was sent: it may come late; ── SAME_STRIKE_20270101 ── (DEF-442) and then every 25 seconds up to a quarter of an hour (WAS given up after 3 minutes: fired later, it sells what another strategy holds)
 LOST_N = 3                         # so often it was gone (somebody deletes it in Kite?): not placed again
 OPENS = 9 * 60 + 15
 DEAD = ("cancelled", "deleted", "disabled", "expired", "rejected")
@@ -269,7 +269,7 @@ class SphinxStop:
         n = p.qty - p.sold_units
         if p.carried or t - p.booked_at < LAG_S:
             return n
-        held, theirs = self._held(p.symbol), self._theirs(p.symbol)      # ── EMBER_F_20270101 ── (TD-438) another strategy's units of the same option are not this trade's
+        held, theirs = self._held(p.symbol), self._theirs(p.symbol) or 0      # ── EMBER_F_20270101 ── (TD-438) another strategy's units of the same option are not this trade's
         if held is None or held >= n + theirs:
             return n
         told = self._by_orders(p)
@@ -285,6 +285,9 @@ class SphinxStop:
             self._stop_at = t + 2.0
             return
         s = {"symbol": p.symbol, "sig_ts": int(p.sig_ts or 0), "id": None, "units": units, "px": px, "sent": t}
+        if (p.resumed or p.stop_tried) and self._hand_sales(True):      # ── SAME_STRIKE_20270101 ── (DEF-440) sold by hand meanwhile? Then the units in the account may be another strategy's, and this order would sell them
+            self._stop_at = self.clock() + 2.0
+            return
         if p.resumed or p.stop_tried:   # one may be there already
             rows = self._read_gtts()
             if rows is None:
@@ -297,6 +300,8 @@ class SphinxStop:
                         self._stop_at = t + 1.0
                         return
                     return self._in_place(p)
+        if self.stop is not None and not self.stop["id"] and self.stop not in self._ghosts:      # ── SAME_STRIKE_20270101 ── (DEF-442) the one before had no answer: should it come after this trade is over, it has to go too
+            self._ghosts.append(self.stop)
         p.stop_tried, self.stop = True, s
         self._write_note(s, "stop")
         try:
@@ -412,7 +417,8 @@ class SphinxStop:
             return True
         write_audit_log(f"[{self.TAG}][STOP] {p.symbol}: GTT {s['id']} has fired, its order {oid} ({(order or {}).get('status')}) is the sale of this trade"
                         + (f" (it had to go: {p.leaving})" if p.leaving else ""))
-        p.sale = p.sale or {"tag": None, "order": oid, "units": s["units"], "px": s["px"], "sent": when}
+        # ── SAME_STRIKE_20270101 ── (over: units of this very order that were counted as sold by hand, before it was known as this one: not units that were sold twice)
+        p.sale = p.sale or {"tag": None, "order": oid, "units": s["units"], "px": s["px"], "sent": when, "over": int((p.counted.get(oid) or [0])[0])}
         p.by_stop = True
         if p.leaving not in ("KILL", "MANUAL"):
             p.leaving = "SL"
@@ -427,9 +433,11 @@ class SphinxStop:
 
     def _look_for_ghosts(self, t: float) -> None:
         """A GTT that was sent without an answer has come after all: nobody needs it."""
-        self._ghosts = [s for s in self._ghosts if not s["id"] and t - s["sent"] < GHOST_S and s is not self.stop]
-        if self._ghosts and t - self._ghost_at >= LOOK_SOON_S:
-            self._ghost_at, rows = t, self._read_gtts()
+        self._ghosts = [s for s in self._ghosts if not s["id"] and t - s["sent"] < GHOST_S[1] and s is not self.stop]
+        if self._ghosts and t - self._ghost_at >= (LOOK_SOON_S if t - self._ghosts[-1]["sent"] < GHOST_S[0] else LEFT_S):
+            from app.execution import order_notes as ON
+            others = {str(g["id"]) for sid in ON.sids() if sid != self.SID for g in ON.gtts(sid)}      # ── SAME_STRIKE_20270101 ── (one that another strategy has noted as its own is not this one's, whatever it looks like)
+            self._ghost_at, rows = t, [g for g in self._read_gtts() or [] if str(g.get("id")) not in others]
             for s in self._ghosts:
                 g = next((g for g in rows or [] if str(g.get("id")) != (self.stop or {}).get("id") and self._same(g, s["symbol"], s["units"], s["px"])
                           and (self._when(g.get("created_at")) or 0) >= s["sent"] - 5), None)
@@ -486,7 +494,8 @@ class SphinxStop:
             self._stop_gone(s)
             return True
         waited = self.clock() - first
-        if waited < (BLIND_S if how == "blind" else LAG_S if reason == "SL" else STUCK_S):      # (at the stop it has probably just fired, and every list is behind)
+        # ── SAME_STRIKE_20270101 ── (DEF-442) in an option that another strategy holds too, a second sale takes its units: there the wait is longer than Zerodha's lists are behind
+        if waited < (BLIND_S if how == "blind" or self._theirs(p.symbol, LOOK_S) else LAG_S if reason == "SL" else STUCK_S):      # (at the stop it has probably just fired, and every list is behind)
             self._wait(2.0)
             write_audit_log(f"[{self.TAG}][STOP] {p.symbol}: GTT {s['id']} is not off yet ({how}), its sale ({reason}) waits, {waited:.0f} s so far")
             return False

@@ -246,9 +246,13 @@ class BrkEngine:
         if ltp is None:
             if m >= self.core.eod_min:
                 self.gm.close_trade(reason=R_EOD)   # LTP fallback inside
+            elif pos.again:                         # ── SAME_STRIKE_20270101 ──
+                self.gm.close_trade(reason=pos.again)
             return False
         reason = self.core.check_exit(ltp=ltp, sl_px=pos.sl_px,
-                                      tp_px=pos.tp_px, m=m)
+                                      tp_px=pos.tp_px, m=m) or pos.again
+        # ── SAME_STRIKE_20270101 ── (DEF-438) pos.again: its stop has fired and the sale of it was not through yet. The price can be back above the
+        # stop by now; without asking again the trade stayed open until 15:15 with its lots sold, and another strategy took its own for gone.
         if reason is not None:
             self.gm.close_trade(reason=reason, ltp=ltp)
         return True

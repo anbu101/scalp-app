@@ -325,8 +325,8 @@ F._allowed = lambda sid: False                                  # the licence ru
 for mm in (8, 12, 16):
     r = at(10, mm)
 F._allowed = lambda sid: True
-check("TC-SAUD-0038 no strategy on the licence any more: the check has nothing to compare, so a told finding is not 'fixed'",
-      not r["ran"] and len(crit()) == 1 and not info() and len(SA.view()["issues"]) == 1, (r, BELL))
+check("TC-SAUD-0038 the licence ends while the leg is open: its stop is still looked for, and a told finding is not 'fixed'",      # ── SAME_STRIKE_20270101 ── (DEF-441) WAS: no check at all
+      r["ran"] and r["ok"] and len(crit()) == 1 and not info() and len(SA.view()["issues"]) == 1, (r, BELL))
 
 print("── 5. who keeps a stop at the broker, and who does not")
 fresh(TSG_V1="LIVE", TSG_V2="LIVE", VET_V1="LIVE")

@@ -8,7 +8,8 @@
 #
 # EVERY POLL (09:10–15:40 on trading days; 09:10–09:14 is the carried-position
 # check before any strategy acts):
-#   app    = every licensed strategy bound to ZERODHA → its OPEN LIVE legs from
+#   app    = every licensed strategy bound to ZERODHA, and one whose licence ended
+#            with a LIVE leg open (SAME_STRIKE_20270101) → its OPEN LIVE legs from
 #            fleet_today_routes._legs_for (the dashboard's own reader — a DB
 #            read), summed per tradingsymbol, SHORT negative, in units.
 #   broker = kite.positions()["net"], NFO/BFO only, quantity summed per
@@ -24,7 +25,9 @@
 #   seen on two consecutive polls → one alert (bell + your private Telegram).
 #   When the symbol matches again → one "resolved" note.
 #
-# Never places, modifies or cancels an order; never edits a trade row. The
+# Never places, modifies or cancels an order; never edits a trade row. (Its JOB
+# also takes off old stop orders of closed trades that no running strategy takes
+# off: _left_stops, SAME_STRIKE_20270101.) The
 # older SCALP_V1-slot job (engine/broker_reconciliation.py) is untouched.
 #
 # ── RECON_VALUE_20261102 ── quantities can match while the money does not.
@@ -148,17 +151,29 @@ def _audit(msg: str) -> None:
         pass
 
 
-def zerodha_strategies() -> List[str]:
+def _on_zerodha() -> List[str]:
     from app.api import fleet_today_routes as F
     from app.config.account_bindings import resolve_broker
     out = []
     for sid in F.FLEET_IDS:
         try:
-            if F._allowed(sid) and resolve_broker(sid) == "ZERODHA":
+            if resolve_broker(sid) == "ZERODHA":
                 out.append(sid)
         except Exception:
             continue
     return out
+
+
+def zerodha_strategies() -> List[str]:
+    """The strategies this licence can run on Zerodha and, ── SAME_STRIKE_20270101 ── (DEF-441), every other one that holds an open
+    LIVE leg there now: a licence that ends while the app runs does not close it. Without such a leg it is not in here."""
+    from app.api import fleet_today_routes as F
+    from app.execution import broker_truth as BT
+    sids = _on_zerodha()
+    if all(map(F._allowed, sids)):
+        return sids
+    held = {sid for h in BT._db_holders().values() for sid in h}
+    return [s for s in sids if F._allowed(s) or s in held]
 
 
 def any_live_mode(sids: List[str]) -> bool:
@@ -612,7 +627,9 @@ def run_once(now: Optional[int] = None, *, kite=None, force: bool = False) -> di
         # ── RECON_VALUE_20261102 ── money, not just quantity
         vm, vconfirmed, vresolved, verr = [], [], [], None
         try:
-            vm, vconfirmed, vresolved = value_pass(conn, pos, sids, skip, ign, now)
+            # ── SAME_STRIKE_20270101 ── (DEF-441) every strategy's fills of today count, also of one without licence that is flat again:
+            # in a contract it shared, Zerodha's list of today has them too
+            vm, vconfirmed, vresolved = value_pass(conn, pos, _on_zerodha(), skip, ign, now)
         except Exception as e:
             verr = f"{type(e).__name__}: {e}"
             _audit(f"value check failed: {verr}")
@@ -693,10 +710,44 @@ def is_admin() -> bool:
         return False
 
 
+def _goes_on() -> bool:
+    """── SAME_STRIKE_20270101 ── (DEF-441) Admin licence only (phase 1). But a licence that ends while the app runs (it reads as a standard
+    one then) does not switch the check off while LIVE legs are open, or while that cannot be read: the strategies go on with them."""
+    if is_admin():
+        _STATE["on"] = True
+        return True
+    if not _STATE.get("on"):
+        return False
+    app, _who, bad = app_book(zerodha_strategies())
+    return bool(app or bad)
+
+
+def _left_stops() -> None:
+    """── SAME_STRIKE_20270101 ── (DEF-441) On every licence: the old stop orders of strategies that are OFF since the last start are tried here
+    (broker_truth.retry_left_stops); they can fire only while the market is open, so in the same window as the check."""
+    from app.execution import broker_truth as BT
+    from app.execution.executor_factory import get_executor_for_strategy
+    now = now_ts()
+    m = mod_of(now)
+    if not (WINDOW_FROM <= m < WINDOW_TO) or BURST_FROM <= m < BURST_TO or not trading_day(ist(now).date()):
+        return
+
+    def page(sid: str, msg: str, sev: str) -> None:
+        from app.event_bus.inapp_events import record_alert
+        from app.api.telegram_api import notify_critical
+        record_alert("TMA_ORPHAN_GTT", msg, severity=sev, strategy_id=sid, mode="live")
+        notify_critical({"message": msg, "severity": sev, "mode": "live"})      # (without a strategy: every channel gets it)
+    BT.retry_left_stops(get_executor_for_strategy, log=_audit, page=page)
+
+
 def recon_job() -> None:
-    """APScheduler entry, every POLL_S seconds. Admin licence only (phase 1)."""
+    """APScheduler entry, every POLL_S seconds. The check: admin licence only (phase 1), see _goes_on."""
     try:
-        if is_admin():
+        _left_stops()
+    except Exception as e:                                     # (the check goes on)
+        _audit(f"old stop orders not tried: {e!r}")
+    try:
+        if _goes_on():
             r = run_once() or {}
             # ── STILL_WORKING_20261224 ── run_once hands its errors back instead of raising them. Without a Kite login
             # there is nothing to compare, and the login watch says so.

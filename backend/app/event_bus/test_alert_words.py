@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.api import app_settings_api as API                  # noqa: E402
 from app.config.strategy_display import STRATEGY_DISPLAY     # noqa: E402
+from app.engine.scalp_common.live_exit import NOTHING_LEFT_WHY, ONLY_SO_MANY_WHY   # noqa: E402
 from app.event_bus import alert_words as AW                  # noqa: E402
 from app.event_bus import inapp_events as IE                 # noqa: E402
 from app.license import license_state as LIC                 # noqa: E402
@@ -256,6 +257,12 @@ BY_HAND = [
     ("NO_CHAIN", "S1 chain snapshot failed — session skipped", "no_prices"),
     ("SNX_NO_PRICES", "Kite gives no option prices of Sensex since 10:31: the range break waits for them. The morning and the evening trade are still tried, option by option.", "opt_silent"),
     ("SNX_SHORT", "SENSEX26D3185000CE: the account is SHORT 200 units of it now, more of it was sold than bought, by the app or in Kite. Look at Positions in Kite and buy them back there.", "short_now"),
+    # ── SAME_STRIKE_20270101 ── Timberwolf, where another strategy holds the same contract
+    ("TMA_EXIT_STUCK", f"TMA_V2 EOD: exit of {SYM} NOT CONFIRMED — {NOTHING_LEFT_WHY}. Hedge NIFTY26N1724300PE is being KEPT (not sold). The app looks again every minute.", "none_left"),
+    ("TMA_EXIT_STUCK", f"TMA_V2 EOD: exit of {SYM} NOT CONFIRMED — {ONLY_SO_MANY_WHY.format(65)}. The app looks again every minute.", "none_left"),
+    ("TMA2_KICKER_STUCK", f"TMA_V2: weekend kicker {SYM} x65: sale NOT CONFIRMED — {NOTHING_LEFT_WHY}. The app looks again every minute.", "none_left"),
+    ("TMA_EXIT_STUCK", f"TMA_V2 EOD: buy-back of {SYM} x130 NOT FILLED — SHORT IS STILL OPEN. Hedge NIFTY26N1724300PE is being KEPT (not sold). App retries every minute. Broker: order REJECTED: "
+                       "margin is short, KILL is closing it", "stuck"),
     ("KILL_SWITCH", "SNX_V1: KILL waits for the sale of SENSEX26D3185000CE: Zerodha has not said yet how it ended. The app asks again and sells what is left. Do not sell it in Kite "
                     "meanwhile. You need not press KILL again.", "kill_waits"),
     ("CRITICAL", "SNX_V1: KILL waits for the buy order of SENSEX26D3185000CE: Zerodha has not said yet how it ended. No trade is open. You need not press KILL again.", "kill_waits"),
@@ -376,7 +383,7 @@ NO_ANSWER = no_answer_texts()
 found += [("no_answer.py", "_page", "CRITICAL", t) for _, t in NO_ANSWER]
 STATIC = {("no_answer.py", "send"), ("broker_session_watch.py", "_emit"), ("engine_lease.py", "_maybe_page"), ("instance_guard.py", "_maybe_page"), ("trust_job.py", "_notify"),
           ("ic_group_manager.py", "_page"), ("ic_group_manager.py", "_send_unwind_report"), ("tma2_trade_manager.py", "_page"),
-          ("gtt_monitor.py", "_page"), ("live_exit.py", "_page"), ("live_exit.py", "_tell"), ("live_exit.py", "_unconfirmed")}      # read at _say, and by closing_texts()
+          ("recon_core.py", "page"), ("gtt_monitor.py", "_page"), ("live_exit.py", "_page"), ("live_exit.py", "_tell"), ("live_exit.py", "_unconfirmed")}      # read at _say, by closing_texts(), and (recon_core.py: old stop orders of closed trades) at _page of broker_truth.py
 
 print("── every alert of the source")
 codes, known = {f[2] for f in found} - {"CRITICAL"}, set(AW.CODES) | set(AW.MIXED)

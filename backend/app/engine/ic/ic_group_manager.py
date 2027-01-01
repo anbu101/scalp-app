@@ -963,6 +963,11 @@ class ICGroupManager:
                     self._alert_stuck(leg, "ENTRY", f"entry order {oid} could not be "
                                       f"confirmed filled OR cancelled — check Kite "
                                       f"Orders → Open NOW")
+                    # ── SAME_STRIKE_20270101 ── (DEF-439) it can have filled meanwhile (the alert takes a moment): look once more.
+                    _r = drive_exit_order(self.executor, str(oid), symbol=leg.symbol, side=("SELL" if leg.is_short else "BUY"), chase_s=0,
+                                          repeg=False, log=write_audit_log, sleep=self._sleep, clock=self._clock)
+                    rt["entry_open"] = str(oid) if _r.outcome == "UNRESOLVED" else None
+                    r = _r if _r.outcome != "UNRESOLVED" or _r.filled_qty >= r.filled_qty else r      # (unread now: what was seen counts)
                 if r.filled_qty > 0 and r.avg_price > 0:
                     fills.append((r.filled_qty, r.avg_price))
                     write_audit_log(f"[IC][{self.strategy_id}][ENTRY][{leg.leg_id}]"
@@ -973,6 +978,10 @@ class ICGroupManager:
                                         "status": str(info.get("status") or "NOT FILLED"),
                                         "msg": str(info.get("status_message") or "")}
                     rt["entry_partial_fills"] = fills
+                    # ── SAME_STRIKE_20270101 ── (DEF-439) the unwind closes what was filled, not the whole order: the rest would be another
+                    # strategy's lots. (The order may still be filling, and nobody else is in the contract: then the position says how much.)
+                    if not rt.get("entry_open") or self._observed_qty(leg) is None:
+                        rt["slices"] = [int(q) for q, _ in fills] or rt["slices"]
                     write_audit_log(f"[IC][{self.strategy_id}][ENTRY][{leg.leg_id}][DEAD] order={oid}")
                     return False
                 continue
@@ -1013,7 +1022,7 @@ class ICGroupManager:
         # the DEAD leg is flattened too (it is a real position the core never
         # saw); an unwind that cannot be confirmed is paged, never silent.
         dead = core.legs.get(dead_leg_id)
-        part = (self._rt.get(dead_leg_id) or {}).get("entry_partial_fills") or []
+        part = self._entry_filled(dead)        # ── SAME_STRIKE_20270101 ── also what an unconfirmed order has filled since
         closed, stuck = [], []                          # ── IC_ENTRY_FAIL_REPORT_20261105 ──
         if dead is not None and part:
             with _NA.last_try() as t:          # ── NO_ANSWER_20261228 ── nobody tries an unwind again
@@ -1026,6 +1035,8 @@ class ICGroupManager:
                 self._alert_stuck(dead, "UNWIND", "partial entry fill could not be "
                                   "flattened — position STILL OPEN at the broker")
                 stuck.append(dead)
+        if (self._rt.get(dead_leg_id) or {}).get("entry_open") and dead not in stuck:
+            stuck.append(dead)                 # ── SAME_STRIKE_20270101 ── its order may still fill: never "no live position is open"
         order_ = sorted(to_unwind, key=lambda i: (0 if core.legs[i].is_short else 1, i))
         for lid in order_:
             leg = core.legs[lid]
@@ -1061,12 +1072,28 @@ class ICGroupManager:
         write_audit_log(f"[IC][{self.strategy_id}][UNWIND] done: closed={[l.leg_id for l, _, _ in closed]} "
                         f"stuck={[l.leg_id for l in stuck]}")
 
+    # ── SAME_STRIKE_20270101 BEGIN ── (DEF-439) an entry order that is neither filled nor cancelled (rt["entry_open"])
+    def _entry_filled(self, leg: Optional[LegCore]) -> bool:
+        """Is anything of this failed entry in the account? (an unconfirmed order: also what came after the last look, when the position can say so)"""
+        rt = self._rt.get(leg.leg_id) or {} if leg is not None else {}
+        return bool(rt.get("entry_partial_fills") or (rt.get("entry_open") and self._observed_qty(leg)))
+
+    def _entry_works(self, leg_id: str) -> bool:
+        """The unconfirmed order can still fill: the wing of that short stays."""
+        oid = (self._rt.get(leg_id) or {}).get("entry_open")
+        try:
+            st = str((self.executor.get_order_fill(oid) or {}).get("status") or "").upper() if oid else "COMPLETE"
+        except Exception:
+            st = ""
+        return st != "COMPLETE" and st not in _DEAD_ORDER_STATUSES
+    # ── SAME_STRIKE_20270101 END ──
+
     def _covers_unsure(self, wing: LegCore) -> bool:
         """── NO_ANSWER_20261228 ── (DEF-369) an order for the short that this wing covers (its sale, or its buy-back) had no answer
         from the broker, and the short may be open: the wing is not sold, and the user is told what to do."""
         for lid, s in self._core.legs.items() if not wing.is_short else ():
-            if (s.is_short and s.opt_type == wing.opt_type and (self._rt.get(lid) or {}).get("no_answer")
-                    and _NA.short_there(self.executor, self.strategy_id, s.symbol)):
+            if (s.is_short and s.opt_type == wing.opt_type and ((self._rt.get(lid) or {}).get("no_answer") or (self._rt.get(lid) or {}).get("entry_open"))
+                    and (self._entry_works(lid) or _NA.short_there(self.executor, self.strategy_id, s.symbol))):     # ── SAME_STRIKE_20270101 ── + entry_open
                 msg = (f"{self.strategy_id}: {wing.symbol} ({wing.leg_id}, LONG x{wing.qty}) is KEPT on purpose: nobody can say yet whether the "
                        f"short {s.symbol} is open, and this leg covers it. Look in Kite under Orders and under Positions: buy back {s.symbol} "
                        f"first if it is there, then sell {wing.symbol}. The app does neither.")
@@ -1426,7 +1453,7 @@ class ICGroupManager:
     def _retry_gtt_unwanted(self, leg: LegCore, gid) -> None:
         gone = False
         try:
-            gone = bool(self.executor.cancel_gtt_verified(gid))
+            gone = bool(self.executor.cancel_gtt_verified(gid)) and not _bt().stop_fired(self.executor, gid)     # ── SAME_STRIKE_20270101 ── (DEF-437) fired: the kill list says so to the user
         except Exception as e:
             write_audit_log(f"[IC][{self.strategy_id}][GTT_RETRY][CANCEL_ERR] gtt={gid} {e!r}")
         write_audit_log(f"[IC][{self.strategy_id}][GTT_RETRY][LATE] {leg.symbol} gtt={gid} landed while "
@@ -1646,6 +1673,19 @@ class ICGroupManager:
                             f"— retrying {self._closing_reason}")
             self.force_square_off_all(reason=self._closing_reason)
 
+        # ── SAME_STRIKE_20270101 ── (DEF-439) an exit that waits because the account has too few lots (_too_few): its stop order is off, so
+        # it is asked again here, also when the price has gone back and no tick asks for it. (Carried legs: morning_square_off.)
+        for leg in list(core.open_legs()) if core.state == G_OPEN and not self._paper else ():
+            rt = self._rt.get(leg.leg_id) or {}
+            again = (rt.get("_few") or {}).get("reason")
+            if not again or leg.carried or now_ts < float(rt.get("exit_retry_at") or 0) or self._wing_held(leg):
+                continue
+            if leg.is_short and again == "SL":
+                self._short_stop_path(leg, None)
+            elif self._close_leg(leg.leg_id, reason=again, force=again not in ("SL", "TP")):
+                core.finalize_if_done()
+                self._after_close_housekeeping()
+
         for partner_id, act_ts in list(self._pending_mtc.items()):
             if now_ts < act_ts:
                 continue
@@ -1777,6 +1817,12 @@ class ICGroupManager:
                 except Exception:
                     pass
                 return   # protected at original SL — bounded deviation from D5
+            # ── SAME_STRIKE_20270101 ── (DEF-437) it fired while it was being taken off: the leg is stopped out. A new stop
+            # would stand on a leg that is gone and close another strategy's lots: the stop path takes over (the id stays).
+            if _bt().stop_fired(self.executor, gid):
+                write_audit_log(f"[IC][{self.strategy_id}][MTC][ALREADY_FIRED] {partner.symbol} gtt={gid} — no re-pin, the stop is the exit")
+                self._short_stop_path(partner, None)
+                return
             rt["gtt_ids"].remove(gid)
 
         # 2) place cost-stop GTT(s); failure here = UNPROTECTED → market out
@@ -1792,10 +1838,12 @@ class ICGroupManager:
             write_audit_log(f"[IC][{self.strategy_id}][MTC][REPIN_PLACE_FAIL] {e} → MARKET_OUT partner (D5)")
             for gid in placed:      # don't leave partial protection armed
                 try:
-                    self.executor.cancel_gtt_verified(gid)
+                    if self.executor.cancel_gtt_verified(gid) and not _bt().stop_fired(self.executor, gid):
+                        continue
                 except Exception:
                     pass
-            self._close_leg(partner_id, reason="MTC_MARKET_OUT", ltp_hint=None)
+                rt["gtt_ids"].append(gid)     # ── SAME_STRIKE_20270101 ── (DEF-437) fired, or still there: _flatten_live counts what it has closed
+            self._close_leg(partner_id, reason="MTC_MARKET_OUT", ltp_hint=None, force=bool(rt["gtt_ids"]))
             self._after_close_housekeeping()
             return
 
@@ -2042,11 +2090,13 @@ class ICGroupManager:
         filled.sort(key=lambda l: (0 if l.is_short else 1, l.leg_id))
         stuck = []
         dead = core.legs.get(dead_id)
-        if dead is not None and (self._rt.get(dead_id) or {}).get("entry_partial_fills"):
+        if self._entry_filled(dead):           # ── SAME_STRIKE_20270101 ── also what an unconfirmed order has filled since
             with _NA.last_try() as t:          # ── NO_ANSWER_20261228 ──
                 st, _ = self._flatten_live(dead, reason="UNWIND", force=True)
             if st != "FLAT" and not t.gone:
                 stuck.append(dead)
+        if (self._rt.get(dead_id) or {}).get("entry_open") and dead not in stuck:
+            stuck.append(dead)                 # ── SAME_STRIKE_20270101 ── its order may still fill
         for leg in filled:
             if self._covers_unsure(leg):       # ── NO_ANSWER_20261228 ──
                 stuck.append(leg)
@@ -3047,7 +3097,7 @@ class ICGroupManager:
         for gid, sym in found:
             ok = False
             try:
-                ok = self.executor.cancel_gtt_verified(gid)
+                ok = self.executor.cancel_gtt_verified(gid) and not _bt().stop_fired(self.executor, gid)     # ── SAME_STRIKE_20270101 ── (DEF-437) fired is not "cancelled"
             except Exception as e:
                 write_audit_log(f"[IC][{self.strategy_id}][ORPHAN_GTT][CANCEL_ERR] gtt={gid} {e!r}")
             write_audit_log(f"[IC][{self.strategy_id}][ORPHAN_GTT] {sym} gtt={gid} armed on a flat "
@@ -3103,8 +3153,22 @@ class ICGroupManager:
                 status = self.executor.get_gtt_status(gid)
             except Exception as e:
                 write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][STATUS_ERR] gtt={gid} {e}")
+            # ── SAME_STRIKE_20270101 ── (DEF-437) the stop can fire between this look and the cancel, and the cancel answers True
+            # then too ("gone or triggered"). So it is asked what it saw last: a stop that fired IS the exit. An order of the app
+            # beside it would close the lots of another strategy in the same contract.
+            gone = False
+            if status != "triggered":
+                try:
+                    gone = self.executor.cancel_gtt_verified(gid)
+                except Exception as e:
+                    write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][CANCEL_ERR] gtt={gid} {e}")
+                if gone and _bt().stop_fired(self.executor, gid):
+                    status = "triggered"
             if status == "triggered":
-                if not force:
+                # (a leg in several parts is counted order by order below: the monitor books ALL of it on the first part's fill)
+                # ── SAME_STRIKE_20270101 ── (and a stop whose own order is not filled, the price is past its limit: go on with THAT order now.
+                # Waiting for the monitor's three looks would leave the leg open for a minute.)
+                if not force and len(rt["slices"]) < 2 and not self._stop_unfilled(leg, gid):
                     write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][ALREADY_FIRED] "
                                     f"{leg.symbol} gtt={gid} triggered at the broker — "
                                     f"NOT placing app exit; monitor books the real fill")
@@ -3125,11 +3189,21 @@ class ICGroupManager:
                 # contract. ADOPT it: the driver below re-pegs / cancels it and
                 # counts what it filled, before any new order is placed.
                 try:
-                    _ids = _bt().fired_gtt_orders(
-                        self.executor, gid, symbol=leg.symbol, short=leg.is_short,
-                        qtys=[int(c) for c in rt["slices"]]) or []
+                    # ── SAME_STRIKE_20270101 ── (DEF-437) a stop that has just fired does not name its order at once: ask again for
+                    # 3 seconds (not when the position already shows that the leg is gone). Only the last look takes a resting order that
+                    # fits: before that it can be the user's own, or another strategy's stop.
+                    for _look in range(4):
+                        _ids = _bt().fired_gtt_orders(
+                            self.executor, gid, symbol=leg.symbol if _look == 3 else None, short=leg.is_short,
+                            qtys=[int(c) for c in rt["slices"]]) or []
+                        _obs = None if _ids or _look == 3 else self._observed_qty(leg)
+                        if _ids or _look == 3 or (_obs is not None and ((_obs >= 0) if leg.is_short else (_obs <= 0))):
+                            break
+                        self._sleep(1.0)
+                    if _ids and len(rt["slices"]) > 1:
+                        rt["gtt_ids"].remove(gid)        # ── SAME_STRIKE_20270101 ── its order is followed here from now on, not by the monitor
                     for _oid in _ids:
-                        if _oid not in rt.setdefault("exit_working", []):
+                        if _oid not in rt.setdefault("exit_working", []) and _oid not in (rt.get("exit_fill_oids") or []):     # ── SAME_STRIKE_20270101 ── counted once, also at the next try
                             rt["exit_working"].append(_oid)
                             _bt().claim_orders([_oid])
                             write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][ADOPT] {leg.symbol} "
@@ -3146,15 +3220,17 @@ class ICGroupManager:
                             rt.setdefault("exit_fills", []).append((_q, _px))
                             write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][GTT_FILL] {leg.symbol} "
                                             f"the fired GTT already filled {_q} @{_px}")
+                        elif self._observed_qty(leg) is None and rt.get("_unnamed_told") != gid:     # ── SAME_STRIKE_20270101 ── (DEF-437)
+                            rt["_unnamed_told"] = gid
+                            self._alert_stuck(leg, reason,
+                                              f"its stop order (GTT {gid}) has fired, but Zerodha does not show which order it placed, so that one could not be "
+                                              f"confirmed filled OR cancelled. The app sends its own exit now. Another strategy holds the same contract (or the "
+                                              f"positions cannot be read): look at Orders in Kite, and if {leg.qty} of it were {'bought back' if leg.is_short else 'sold'} "
+                                              f"twice, {'sell' if leg.is_short else 'buy'} them again once")
                 except Exception as e:
                     write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][ADOPT_ERR] gtt={gid} {e!r}")
                 continue
             # ── IC_GTT_RACE_20260814 END ──
-            gone = False
-            try:
-                gone = self.executor.cancel_gtt_verified(gid)
-            except Exception as e:
-                write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][CANCEL_ERR] gtt={gid} {e}")
             if gone:
                 rt["gtt_ids"].remove(gid)
                 continue
@@ -3208,6 +3284,8 @@ class ICGroupManager:
             if r.filled_qty > 0 and r.avg_price > 0:
                 rt.setdefault("exit_fills", []).append((r.filled_qty, r.avg_price))
                 rt.setdefault("exit_fill_oids", []).append(str(oid))   # EXIT_OID_SAVE_20261116
+        if _bt().LEDGER.shared(leg.symbol, self.strategy_id):
+            self._count_closed_outside(leg, reason)        # ── SAME_STRIKE_20270101 ── (DEF-439)
         if rt.get("exit_fills"):
             # ── BROKER_TRUTH_20261114 ── our own fills for the whole leg ARE
             # the exit, whatever the net position reads (another strategy
@@ -3233,6 +3311,9 @@ class ICGroupManager:
         # other strategy holds this contract; shared / unreadable → None →
         # place exactly our own quantity and trust our own fills.
         observed = self._observed_qty(leg)
+        expected = sum(int(c) for c in rt["slices"])
+        if observed is not None and 0 < (-observed if leg.is_short else observed) < expected:
+            observed = self._after_other_exit(leg, observed)     # ── SAME_STRIKE_20270101 ── (DEF-439)
         if observed is not None:
             already_flat = (observed >= 0) if leg.is_short else (observed <= 0)
             # ── FLAT_NEEDS_PROOF_20261115 ── one flat reading with no fill of
@@ -3260,13 +3341,18 @@ class ICGroupManager:
                                         "BUY" if leg.is_short else "SELL", leg=leg)
                 return ("FLAT", px if px else self._premium(leg.symbol, None))
             open_qty = abs(observed)
-            expected = sum(int(c) for c in self._rt[leg.leg_id]["slices"])
             if open_qty < expected:
                 write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][PARTIAL] "
                                 f"{leg.symbol} open {open_qty} < expected {expected} "
                                 f"— closing only the open quantity")
-                qty_to_close = open_qty
+                qty_to_close = min(open_qty, expected - sum(q for q, _ in rt.get("exit_fills") or []))     # ── SAME_STRIKE_20270101 ── never more than the leg still has to close
         # ── IC_GTT_RACE_20260814 END ──
+        # ── SAME_STRIKE_20270101 ── (DEF-439) another strategy holds the contract too: never more than the account has. (Not while an
+        # order of the app is without an answer, or was noted before a restart: that one is looked for below, and explains what is gone.)
+        elif reason != "UNWIND" and not rt.get("no_answer") and not self._exit_noted_before(leg):
+            _end, qty_to_close = self._too_few(leg, reason)
+            if _end:
+                return _end
 
         # ── IC_EXIT_CONFIRM_20261026 BEGIN ── every slice is DRIVEN to a
         # confirmed outcome. Unfilled → cancelled → leg stays OPEN ("FAIL"),
@@ -3285,6 +3371,7 @@ class ICGroupManager:
             if _left > 0:
                 qty_to_close = _left
         remaining = qty_to_close
+        _had = sum(q for q, _ in fills)                  # ── SAME_STRIKE_20270101 ── (DEF-439) counted before this try
         if not getattr(self, "_run_id", None):           # ── EXIT_ONCE_ALL_20261115 ──
             self._run_id = uuid.uuid4().hex[:8]
         for _si, chunk in enumerate(self._rt[leg.leg_id]["slices"]):
@@ -3333,7 +3420,7 @@ class ICGroupManager:
             if not r.filled:
                 break                      # stop placing; broker truth decides
         filled_all = sum(q for q, _ in fills) >= sum(int(c) for c in rt["slices"]) \
-            if qty_to_close is None else sum(q for q, _ in fills) > 0 and remaining == 0
+            if qty_to_close is None else sum(q for q, _ in fills) - _had >= qty_to_close       # ── SAME_STRIKE_20270101 ── was: anything filled, ever
         # ── BROKER_TRUTH_20261114 ── ORDER TRUTH FIRST. Our own orders filled
         # the whole leg → it is closed. (13 Nov: Velvet's identical check
         # read Timberwolf's short on the same strike as "still open" after
@@ -3367,6 +3454,125 @@ class ICGroupManager:
         return _bt().own_net_qty(self.executor, leg.symbol, self.strategy_id,
                                  log=write_audit_log)
 
+    # ── SAME_STRIKE_20270101 BEGIN ── (DEF-439)
+    def _count_closed_outside(self, leg: LegCore, reason: str) -> None:
+        """Another strategy holds this contract too, so the net position does not say what is left of this leg. What the user provably
+        closed by hand in Kite counts as this leg's own fill, at the price in Kite, and only the rest is sent (as Timberwolf does).
+        Not proven: nothing changes."""
+        rt = self._rt[leg.leg_id]
+        total = sum(int(c) for c in rt["slices"])
+        want = total - sum(q for q, _ in rt.get("exit_fills") or [])
+        q, px, ids = _bt().closed_outside(self.executor, leg.symbol, self.strategy_id, leg.is_short, want=want, entry_ts=rt.get("entry_ts"),
+                                          entry_order_id=(rt.get("order_ids") or [None])[0], own_ids=rt.get("exit_fill_oids") or [])
+        if not q:
+            return
+        rt.setdefault("exit_fills", []).append((q, px))
+        rt.setdefault("exit_fill_oids", []).extend(ids)
+        rest = want - q
+        msg = (f"{self.strategy_id}: {q} of the {total} {leg.symbol} ({leg.leg_id}) were already {'bought back' if leg.is_short else 'sold'} in Kite, not by the app, at ₹{px:.2f}. "
+               + (f"The app closes only the other {rest}." if rest else "The app sends no order for them and books that price.")
+               + " Another strategy still holds the same contract. Please check it in Kite.")
+        write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][CLOSED_IN_KITE] {reason} orders={ids} {msg}")
+        record_alert("IC_EXIT_STUCK" if rest else "IC_FLATTEN_SKIPPED", msg, severity="warning", strategy_id=self.strategy_id, symbol=leg.symbol, mode="live")
+
+    def _stop_unfilled(self, leg: LegCore, gid) -> bool:
+        """The stop has fired, and the order it has placed is known and not filled. False: filled, or nobody can tell yet. Only an order
+        that the stop itself names counts: a resting order that looks like it can be the user's, or another strategy's stop."""
+        try:
+            for oid in _bt().fired_gtt_orders(self.executor, gid) or []:
+                if str((self.executor.get_order_fill(oid) or {}).get("status") or "COMPLETE").upper() != "COMPLETE":
+                    return True
+        except Exception as e:
+            write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][STOP_READ_ERR] gtt={gid} {e!r}")
+        return False
+
+    def _after_other_exit(self, leg: LegCore, observed: int) -> int:
+        """The account shows only a part of this leg. An order that closed lots of the contract a moment ago (another strategy's exit, or the
+        last try of this one) may not be in the positions yet, and its lots would be sold twice: look again until they change, or until
+        that order is 10 seconds old. Without such an order nobody waits, nor when this leg's own orders explain what is gone."""
+        try:
+            fp, side, rt = _fill_pick(), "BUY" if leg.is_short else "SELL", self._rt[leg.leg_id]
+            closed = [o for o in self.executor.get_orders() or [] if str(o.get("tradingsymbol") or "") == leg.symbol
+                      and str(o.get("transaction_type") or "").upper() == side and int(o.get("filled_quantity") or 0)]
+            last = max((max(fp.order_ts(o) or 0, fp.order_ts({"exchange_timestamp": o.get("exchange_update_timestamp")}) or 0)      # (when it was sent, when it filled)
+                        for o in closed), default=0)
+            wait, own = 10, {str(i) for i in rt.get("exit_fill_oids") or []}
+            if all(str(o.get("order_id")) in own for o in closed) \
+                    and sum(int(o["filled_quantity"]) for o in closed) == sum(int(c) for c in rt["slices"]) - abs(observed):
+                # only this leg's own orders closed lots today, and the positions show just that: nothing to wait for. (A leg of an
+                # earlier day: a sale by hand of that day is not in the list any more, so a short second look.)
+                wait = 0 if self._clock() - (rt.get("entry_ts") or 0) < 12 * 3600 else 3
+            for _ in range(min(wait, int(last + wait - self._clock()) + 1)):
+                self._sleep(1.0)
+                again = self._observed_qty(leg)
+                if again is None or again != observed:
+                    return observed if again is None else again
+        except Exception as e:
+            write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][SETTLE_ERR] {leg.symbol} {e!r}")
+        return observed
+
+    def _net_below(self, leg: LegCore, want: int):
+        """(what the account has of this contract on this leg's side, what of it is certainly this leg's) when that is less than the
+        `want` this leg still has to close. None = it has enough. False = nobody can tell (an opposite leg of another strategy, an order
+        on its way, positions that cannot be read)."""
+        sign = -1 if leg.is_short else 1
+        left = _bt().lots_left(self.executor, leg.symbol, self.strategy_id, leg.is_short)
+        held = None if left is None else _bt().LEDGER.settled(leg.symbol, self.strategy_id)
+        if not held or any(sign * q < 0 for q in held.values()):
+            return False
+        net = left + sum(sign * q for q in held.values())
+        return (max(0, net), max(0, left)) if net < want else None
+
+    def _too_few(self, leg: LegCore, reason: str):
+        """Nothing proves what became of this leg, but the account has less than it still has to close (Kite's Exit button sells the lots
+        of both strategies): sending all of it would open a naked position. Ask again, as long as for a leg that reads flat (two minutes);
+        then only what is certainly this leg's goes out. Returns (the answer of _flatten_live or None, the quantity to close or None = all)."""
+        rt, bt = self._rt[leg.leg_id], _bt()
+        want = sum(int(c) for c in rt["slices"]) - sum(q for q, _ in rt.get("exit_fills") or [])
+        few, now, seen = self._net_below(leg, want), self._clock(), rt.get("_few") or {}
+        if seen and now - seen["last"] > bt.FLAT_FORGET_S:
+            seen = {}
+        looked = few is not False
+        if few and not seen:
+            seen = {"first": now, "n": 0}
+            for _ in range(3):                             # (the positions can be a moment behind an entry)
+                self._sleep(1.0)
+                more = self._net_below(leg, want)
+                if more is None:
+                    few = None
+                    break
+                few = more or few
+        elif not looked and seen:
+            # one failed read does not undo what was seen: the two minutes go on. Seen often enough, it counts at their end too.
+            if seen["n"] >= bt.FLAT_MIN_READS or now - seen["first"] < bt.FLAT_MIN_SPAN_S:
+                few = seen["few"]
+            else:
+                self._alert_stuck(leg, reason, f"Kite showed too few of it two minutes ago, and since then the positions cannot be read. The app sends its exit for all {want} now. "
+                                               f"Another strategy holds the same contract. Check Orders and Positions in Kite")
+        if not few:
+            rt.pop("_few", None)
+            return None, None
+        rt["_few"] = seen = {"first": seen["first"], "n": seen["n"] + bool(looked), "last": now, "few": few, "reason": reason}
+        if seen["n"] < bt.FLAT_MIN_READS or now - seen["first"] < bt.FLAT_MIN_SPAN_S:
+            return self._exit_fail(leg, reason, f"Kite shows only {few[0]} of the {want} that are still to be {'bought back' if leg.is_short else 'sold'}, and no order "
+                                                f"explains it. Another strategy holds the same contract. No order was sent; the app looks again for two minutes, "
+                                                f"then it books what is gone as closed. Check Orders and Positions in Kite", by_hand=False), None
+        msg = (f"{self.strategy_id} {reason}: {leg.symbol} ({leg.leg_id}): Kite has shown only {few[0]} of its {want} for two minutes. Another strategy holds the same "
+               f"contract. The app " + (f"closes only {few[1]}" if few[1] else "sends no order for it") + " and books the rest as closed. Check Orders and Positions in Kite.")
+        write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][TOO_FEW] {msg}")
+        record_alert("IC_FLATTEN_SKIPPED", msg, severity="warning", strategy_id=self.strategy_id, symbol=leg.symbol, mode="live")
+        return (None, few[1]) if few[1] else (self._exit_done(leg, rt.get("exit_fills") or []), None)
+
+    def _exit_noted_before(self, leg: LegCore) -> bool:
+        """An exit order of this leg was sent before the app was started again (or nobody can look): send_exit_once takes that one up first."""
+        for k, r in _bt().exit_intents(self.strategy_id).items():
+            if k.startswith(f"{self._group_id}:{leg.leg_id}:") and r.get("run") != getattr(self, "_run_id", None):
+                order, readable = _bt().find_tagged(self.executor, r.get("tag"))
+                if order is not None or not readable:
+                    return True
+        return False
+    # ── SAME_STRIKE_20270101 END ──
+
     def _flat_proven(self, leg: LegCore) -> bool:
         """── FLAT_NEEDS_PROOF_20261115 ── see broker_truth.flat_proven."""
         rt = self._rt.get(leg.leg_id) or {}
@@ -3398,7 +3604,7 @@ class ICGroupManager:
         return ("FLAT", px if px else self._premium(leg.symbol, None))
 
     def _exit_fail(self, leg: LegCore, reason: str, why: str, *,
-                   backoff: bool = True):
+                   backoff: bool = True, by_hand: bool = True):
         rt = self._rt[leg.leg_id]
         if backoff:
             rt["exit_retry_at"] = time.time() + _EXIT_RETRY_BACKOFF_S
@@ -3411,6 +3617,9 @@ class ICGroupManager:
             if leg.is_short:
                 extra = (" Its wing is being KEPT until the short is flat. To "
                          "flatten manually: BUY the short first, then SELL the wing.")
+                if not by_hand:                          # ── SAME_STRIKE_20270101 ── what is left there can be another strategy's
+                    extra = (" Its wing is being KEPT until then. Do not buy it back by hand before you have checked in Kite that this "
+                             "leg is still open: what is left there can belong to the other strategy.")
             self._alert_stuck(leg, reason, why + "." + extra + " App retries automatically.")
         return ("FAIL", None)
 
@@ -3798,7 +4007,8 @@ class ICGroupManager:
                     except Exception as e:
                         write_audit_log(f"[IC][{self.strategy_id}][KILL][CANCEL_ERR] gtt={gid} {e}")
                     if gone:
-                        rt["gtt_ids"].remove(gid)
+                        if not _bt().stop_fired(self.executor, gid):     # ── SAME_STRIKE_20270101 ── (DEF-437) fired: it stays, _flatten_live counts its order
+                            rt["gtt_ids"].remove(gid)
                     else:
                         stuck.append({"leg_id": leg.leg_id,
                                       "symbol": leg.symbol, "gtt_id": str(gid)})

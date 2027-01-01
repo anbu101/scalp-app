@@ -25,6 +25,9 @@
 #     what is left after a sale without a confirmed fill is not known, and a second sale could open a new position. There: one
 #     sale, then the trade is booked as v12.0.123 did, and a critical alert says where to look (_unconfirmed, ANGEL_ONE_TRY_20261226).
 # PAPER does not come here.
+#
+# ── SAME_STRIKE_20270101 ── (DEF-439) closed_by_hand(), below, is for the other strategies too: Breaker, Outrider, Velvet, Tigris and
+# Tigris 2 ask it before their own closing order goes out.
 from __future__ import annotations
 
 import threading
@@ -51,6 +54,148 @@ PAGE_AT = {"work": 2, "check": 8, "gone": 12, "wait": 12, "blind": 5, "book": 5}
 
 def _spawn(fn: Callable[[], None], name: str) -> None:       # test seam
     threading.Thread(target=fn, daemon=True, name=name).start()
+
+
+# ── SAME_STRIKE_20270101 BEGIN ── (DEF-439) Kite shows one line per contract for the whole account. Where another strategy holds the same
+# contract, an exit could not see that the user had closed its lots in Kite already: it sent its whole quantity, and that took the
+# other strategy's lots, or opened a naked position where the user had closed the whole line.
+LAG_S, LOOKS = 2.0, 5                                         # Kite or a strategy's book may be a few seconds behind: how often to look
+NOTHING_LEFT_WHY = ("Kite shows nothing of this contract any more, although another strategy holds it too in the app's books, and no order says why. NOT booked, and no "
+                    "order sent: it would open a new position. Look at Positions and Orders in Kite; the app books it when this stays so for two minutes")
+ONLY_SO_MANY_WHY = ("Kite showed only {} of it, and those are closed now. Nothing of it is left in Kite, so send no order for it by hand: that would open a new position. "
+                    "The app books it when this stays so for two minutes")
+_TOLD: set = set()                                            # what the user has been told already (an exit asks at every try)
+
+
+def closed_by_hand(sid: str, ex, sym: str, short: bool, want: int, qty: int, *, entry_ts, entry_order_id=None, own_ids=(),
+                   sleep: Callable, own_sales: bool = False) -> Tuple[int, Optional[float], list, Optional[int]]:
+    """Asked just before a strategy's own closing order. want: what is still to be closed of the qty lots of this leg.
+    -> (n, price, order ids, room)
+      n     so many of them were closed in Kite by hand, at that price: count them, send no order for them. own_ids: orders by hand that
+            are counted already. own_sales: count the strategy's own sales too (one that the app sent and was killed before it booked it).
+      room  at most so many may be sent now: more would open a position the other way round. None: no limit is known.
+    A contract that nobody else holds, or positions that cannot be read: (0, None, [], None), the exit goes as before. Costs one look at
+    the positions; the lists of stops and orders are read only when lots are missing. What cannot be told apart is asked again for a few
+    seconds, then the exit goes as before (but never beyond what the account still has), and the user is told. Never raises."""
+    room = None
+    try:
+        if want <= 0 or not BT.LEDGER.shared(sym, sid):
+            return 0, None, [], None
+        sign, look = -1 if short else 1, 0
+
+        def shown(rows) -> int:
+            return sign * sum(int(p.get("quantity") or 0) for p in rows if str(p.get("tradingsymbol") or "") == str(sym) and BT._nrml(p))
+        while True:
+            look += 1
+            rows = ex.get_open_positions_or_none()
+            if rows is None:
+                break
+            net = shown(rows)
+            held = BT.LEDGER.settled(sym, sid)
+            if not held:                                      # None: another strategy is opening a trade here right now, nobody knows whose the lots are
+                if net < want and look < (LOOKS if held is None else 2):
+                    sleep(LAG_S)
+                    continue
+                # {}: the other one has booked its exit while we asked, so what Kite shows is all there is. Without this limit our whole
+                # quantity went into a contract that the user had emptied. (It was read twice: the other one may have been on the other side.)
+                return 0, None, [], (None if held is None else max(0, net))
+            theirs = [sign * q for q in held.values()]
+            room = None if any(q < 0 for q in theirs) else max(0, net)            # (one that holds the other side hides ours in the net)
+            missing = want + sum(theirs) - net
+            if missing <= 0:
+                break
+            n, px, ids = _outside(ex, sid, sym, short, want, entry_ts, entry_order_id, own_ids, net == 0)
+            if n:
+                _tell_by_hand(sid, sym, short, n, qty, want - n, px, ids)
+                return n, px, ids, room
+            mine, by_app, by_user = _closings(ex, sid, sym, short, entry_ts, entry_order_id, own_ids)
+            if own_sales and mine:                            # sold, and not booked: the app was stopped in between
+                q = min(want, missing, sum(x[1] for x in mine))
+                v = sum(x[1] * x[2] for x in mine) / sum(x[1] for x in mine) * q
+                n, px, ids, room = closed_by_hand(sid, ex, sym, short, want - q, qty, entry_ts=entry_ts, entry_order_id=entry_order_id,
+                                                  own_ids=own_ids, sleep=sleep) if q < want else (0, None, [], room)
+                write_audit_log(f"[{sid}][EXIT][SOLD_BEFORE] {sym}: {q} of {want} are closed by its own order(s) {[x[0] for x in mine]} of before")
+                return q + n, (v + n * (px or 0)) / (q + n) or None, [x[0] for x in mine] + ids, room
+            if not by_user and by_app >= missing:             # the others are closing theirs now, only their book is behind
+                break
+            if look >= (LOOKS if by_user else 2):
+                rows = ex.get_open_positions_or_none() if room else None              # the lists took a moment: the other one may have sold the rest in it
+                if rows is not None:
+                    net = shown(rows)
+                    room = min(room, max(0, net))
+                _tell_unclear(sid, sym, short, net, want + sum(theirs), want if room is None else min(want, room))
+                break
+            sleep(LAG_S)
+    except Exception as e:                                    # nothing in here may keep a position from being closed
+        write_audit_log(f"[{sid}][EXIT][OUTSIDE_ERR] {sym}: {e!r}")
+    return 0, None, [], room
+
+
+def _outside(ex, sid: str, sym: str, short: bool, want: int, entry_ts, entry_order_id, own_ids, all_gone: bool) -> Tuple[int, Optional[float], list]:
+    """broker_truth.closed_outside(), without one case that proves nothing: an order by hand for MORE than what is missing of ours while the
+    account still has lots (closed_outside claims only an order that is not). Its other lots were somebody's, maybe of a strategy that has
+    counted them and still lists them until its trade is finished: then ours are the ones that are left, and nobody would close them."""
+    n, px, ids = BT.closed_outside(ex, sym, sid, short, want=want, entry_ts=entry_ts, entry_order_id=entry_order_id, own_ids=own_ids)
+    if not n or not px or not (all_gone or all(BT.order_owners().get(str(i)) == (sid, False) for i in ids)):
+        return 0, None, []
+    return n, px, ids
+
+
+def _closings(ex, sid: str, sym: str, short: bool, entry_ts, entry_order_id, own_ids) -> Tuple[list, int, int]:
+    """Who has closed lots of this contract since the leg was opened: ([(order id, quantity, price)] of this strategy itself, the quantity of
+    other orders of the app and of stop orders, the quantity of the user's own orders)."""
+    fired = {str(r.get("order_id") or (r.get("order_result") or {}).get("order_id") or "")
+             for g in BT.read_gtts(ex) or [] for r in [o.get("result") or {} for o in g.get("orders") or []]}
+    book, ours, owners = BT.read_orders(ex) or [], BT.app_order_ids(), BT.order_owners()
+    since = next((order_ts(o) for o in book if entry_order_id and str(o.get("order_id")) == str(entry_order_id)), None) or entry_ts or 0
+    mine, by_app, by_user, counted = [], 0, 0, {str(i) for i in own_ids}
+    for o in book:
+        oid, n = str(o.get("order_id") or ""), int(o.get("filled_quantity") or 0)
+        if (str(o.get("tradingsymbol") or "") != str(sym) or str(o.get("transaction_type") or "").upper() != ("BUY" if short else "SELL")
+                or n <= 0 or oid in counted or (order_ts(o) or since) < since or not BT._nrml(o)):
+            continue
+        who, app = owners.get(oid), BT._app_tag(o)
+        if app and who == (sid, False):
+            mine.append((oid, n, float(o.get("average_price") or 0)))
+        elif app or oid in fired or (oid in ours and who != (sid, False)):
+            by_app += n
+        else:
+            by_user += n
+    return mine, by_app, by_user
+
+
+def _once(sid: str, sym: str, *what) -> bool:
+    key = (MH._now_ist().date(), sid, sym, *what)
+    new = key not in _TOLD
+    _TOLD.add(key)
+    return new
+
+
+def _tell_by_hand(sid: str, sym: str, short: bool, n: int, qty: int, rest: int, px: float, ids) -> None:
+    try:
+        from app.config.strategy_display import codename
+        msg = (f"{codename(sid)}: {n} of its {qty} {sym} were already {'bought back' if short else 'sold'} in Kite, not by the app, at ₹{px:.2f}. "
+               + (f"The app closes only the other {rest}. " if rest else "The app sends no order for them and books that price. ")
+               + "Another strategy still holds the same contract. Please check it in Kite.")
+        write_audit_log(f"[{sid}][EXIT][CLOSED_IN_KITE] {msg}")
+        if _once(sid, sym, *ids):
+            record_alert("TMA_CLOSED_IN_KITE", msg, severity="warning", strategy_id=sid, mode="live", symbol=sym)
+    except Exception:                                         # (what is counted stays counted)
+        pass
+
+
+def _tell_unclear(sid: str, sym: str, short: bool, net: int, of: int, sends: int) -> None:
+    try:
+        from app.config.strategy_display import codename
+        msg = (f"{codename(sid)}: Kite shows only {max(0, net)} of the {of} {sym} that it and another strategy hold together. The app cannot tell whose "
+               "lots are missing. " + (f"It {'buys back' if short else 'sells'} {sends} now. " if sends else "It sends no order, because that would open a new position. ")
+               + "Please check this contract in Kite: it may have to be corrected there by hand.")
+        write_audit_log(f"[{sid}][EXIT][UNCLEAR] {msg}")
+        if _once(sid, sym, net, of):
+            record_alert("RECONCILE_NEEDED", msg, severity="warning", strategy_id=sid, mode="live", symbol=sym)
+    except Exception:
+        pass
+# ── SAME_STRIKE_20270101 END ──
 
 
 class _Closing:
@@ -295,6 +440,11 @@ class LiveExit:
         shared = shared or others != 0
         named = self._other_stops(ex, row) if by_others else set()
         by_others.sort(key=lambda x: x[1] in named)          # (another stop order's sale is the last that can be this trade's)
+        if shared and not st.tried and st.stop != "fired" and not self._one_try(ex) and any(x[1] not in named for x in by_others):
+            self._count_by_hand(ex, st, row)                 # ── SAME_STRIKE_20270101 ── (DEF-439) on the first try too
+            if self._left(st, row) <= 0:
+                return self._book(st, row)
+            own, net, others = self._own(ex, sym)
         if shared:                                           # whose sale it was cannot be seen, unless its own stop order fired
             by_hand = st.tried and st.stop != "fired" and any(x[1] not in named for x in by_others)
             by_others = self._stop_sale(row, by_others) if st.stop == "fired" else []
@@ -341,6 +491,20 @@ class LiveExit:
         if not st.selling:
             return "stopped", ""
         return self._sell(ex, st, row, n)
+
+    def _count_by_hand(self, ex, st: _Closing, row: dict) -> None:
+        """── SAME_STRIKE_20270101 ── (DEF-439) Another strategy holds the contract too, and somebody has sold some of it in Kite. What is
+        proven to be of this trade counts as sold; before, the first try sold its whole quantity once more, out of the other's lots."""
+        sym, want = row["symbol"], self._left(st, row)
+        for look in (1, 2):
+            n, px, ids = _outside(ex, self.sid, sym, False, want, row["entry_ts"], row["order_id"], list(st.fills), self._own(ex, sym)[1] == 0)
+            if n:
+                for i, oid in enumerate(ids):                # (all of it under the first order; the others are only known)
+                    st.fills[str(oid)] = (0 if i else n, px, False)
+                _tell_by_hand(self.sid, sym, False, n, row["qty"], want - n, px, ids)
+                return
+            if look == 1:
+                self._time().sleep(LAG_S)                    # a sale of a moment ago: the positions may be behind it
 
     def _sell(self, ex, st: _Closing, row: dict, n: int) -> Optional[Tuple[str, str]]:
         sym = row["symbol"]

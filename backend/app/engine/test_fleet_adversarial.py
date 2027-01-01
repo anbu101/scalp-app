@@ -90,6 +90,9 @@ class AdvKite(F.FleetKite):
 def fleet():
     if hasattr(BT, "reset_app_orders"):
         BT.reset_app_orders()            # a new fake broker reuses order ids
+    for f in BT._kill_dir().glob("*_gtt_kill.json"):      # ── SAME_STRIKE_20270101 ── …and has none of the stop orders that an earlier case left behind
+        f.unlink()
+    BT._KILL_NOW.clear(), BT._KILL_READ.clear()
     return F.Fleet(kite=AdvKite(F.prices()))
 
 

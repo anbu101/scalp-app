@@ -174,6 +174,8 @@ from app.execution.wing_entry import place_wing, confirm_wing   # noqa: E402
 from app.execution import broker_truth as _BT                   # noqa: E402  ── BROKER_TRUTH_20261114 ──
 from app.execution import no_answer as _NA                      # noqa: E402  ── NO_ANSWER_20261228 ──
 from app.risk import account_guard as _AG                       # noqa: E402  ── ACCOUNT_GUARD_20261224 ──
+from app.engine.scalp_common.live_exit import NOTHING_LEFT_WHY, ONLY_SO_MANY_WHY, closed_by_hand   # noqa: E402  ── SAME_STRIKE_20270101 ── (DEF-439)
+_SHORTAGE_S = 150.0          # ── SAME_STRIKE_20270101 ── Kite showed nothing, and then gives no answer: so long that reading still counts
 OG_PENDING_TTL_S = 240.0     # ── OPEN_GUARD_20261217 ── signal → next-candle fill → own state
 
 # ── TMA2_TREND_RULES_20261211 BEGIN ── optional trend rules (TD-188), the
@@ -1447,16 +1449,7 @@ class TMA2TradeManager:
         except Exception as e:
             write_audit_log(f"[{self._sid}][SL][STATUS_ERR] gtt={gid} {e}")
         if status == "triggered":
-            self._defer_to_gtt = True
-            write_audit_log(f"[{self._sid}][SL][ALREADY_FIRED] gtt={gid} is "
-                            f"triggered at the broker — NOT placing app exit; "
-                            f"monitor will book the real fill + close hedge")
-            record_alert("TMA_GTT_ALREADY_FIRED",
-                         f"TMA_V2: SL GTT already executed at the broker — "
-                         f"app exit suppressed (double-fire guard); booking "
-                         f"follows the broker fill.",
-                         severity="warning", strategy_id=self._sid,
-                         mode="live")
+            self._sl_already_fired(gid)
             return
         # status None (unreadable) / "missing" / "active" / other → the
         # existing cancel-verified flow decides; the _exit_group position
@@ -1467,6 +1460,12 @@ class TMA2TradeManager:
             gone = self.executor.cancel_gtt_verified(gid)
         except Exception as e:
             write_audit_log(f"[{self._sid}][SL][CANCEL_ERR] gtt={gid} {e}")
+        # ── SAME_STRIKE_20270101 ── (DEF-437) it can fire between that look and the cancel, and the cancel answers True then too. Its id was
+        # dropped and the app bought back a second time, beside the stop's own order: that closed another strategy's short.
+        if gone and _BT.stop_fired(self.executor, gid):
+            if self.group is g:                      # (the monitor may have booked it in the meantime)
+                self._sl_already_fired(gid)
+            return
         if gone:
             g["sell"]["gtt_id"] = None
             self._exit_group(res, forced=True)   # disarmed → we exit
@@ -1474,6 +1473,18 @@ class TMA2TradeManager:
         self._defer_to_gtt = True
         write_audit_log(f"[{self._sid}][SL][DEFER] gtt={gid} still armed — "
                         f"GTT + backstop own this exit (no double-fire)")
+
+    def _sl_already_fired(self, gid) -> None:
+        self._defer_to_gtt = True
+        write_audit_log(f"[{self._sid}][SL][ALREADY_FIRED] gtt={gid} is "
+                        f"triggered at the broker — NOT placing app exit; "
+                        f"monitor will book the real fill + close hedge")
+        record_alert("TMA_GTT_ALREADY_FIRED",
+                     f"TMA_V2: SL GTT already executed at the broker — "
+                     f"app exit suppressed (double-fire guard); booking "
+                     f"follows the broker fill.",
+                     severity="warning", strategy_id=self._sid,
+                     mode="live")
 
     # ── GTT backstop handoff (monitor → here; monitor never mutates) ─
     def on_backstop_sell_exit(self, *, exit_price: float, reason: str) -> None:
@@ -1577,9 +1588,7 @@ class TMA2TradeManager:
                     try:
                         _seen = getattr(self.executor, "gtt_last_state", None)
                         if callable(_seen) and _seen(gid) == "triggered":
-                            _fired = _BT.fired_gtt_orders(
-                                self.executor, gid, symbol=g["sell"]["symbol"], short=True,
-                                qtys=[int(g["sell"]["qty"])])
+                            _fired = self._stop_orders(gid, g["sell"]["symbol"], int(g["sell"]["qty"]))   # ── SAME_STRIKE_20270101 ──
                             if _fired:
                                 _BT.claim_orders(_fired)
                                 seed_working = dict(seed_working, SELL=_fired[0])
@@ -1596,6 +1605,8 @@ class TMA2TradeManager:
                                     g["_gtt_prefill"] = (_q, _px)
                                     write_audit_log(f"[{self._sid}][EXIT][GTT_FILL] the fired GTT "
                                                     f"already filled {_q} @{_px}")
+                                else:
+                                    self._stop_unnamed(gid, g["sell"], reason)   # ── SAME_STRIKE_20270101 ──
                                 if getattr(self, "_gtt_kill", None) is not None:
                                     # its order is not listed yet: make sure it
                                     # leaves nothing resting once it is
@@ -1780,8 +1791,12 @@ class TMA2TradeManager:
         if r.outcome == "UNRESOLVED":
             return None
         st["working"].pop(leg, None)
+        # ── SAME_STRIKE_20270101 ── (DEF-439) every order is counted once: _room() finds the orders from before a restart again by their ids
+        if str(oid) in st.setdefault("own_ids", []):
+            return False
         if r.filled_qty > 0 and r.avg_price > 0:
             fills.append((r.filled_qty, r.avg_price))
+            st["own_ids"].append(str(oid))
         return r.filled
 
     def _exit_once(self, g, leg, sym, txn, q, reason, place, net_based=False):
@@ -1808,8 +1823,7 @@ class TMA2TradeManager:
             g["sell"]["gtt_id"] = None
         try:
             if seen == "triggered":
-                fired = _BT.fired_gtt_orders(self.executor, gid, symbol=sym, short=True,
-                                             qtys=[int(g["sell"]["qty"])])
+                fired = self._stop_orders(gid, sym, int(g["sell"]["qty"]))   # ── SAME_STRIKE_20270101 ──
                 if getattr(self, "_gtt_kill", None) is not None:
                     self._gtt_kill.add(gid, sym, "exit retry over a fired stop", spent=True)
                 if fired:
@@ -1825,6 +1839,7 @@ class TMA2TradeManager:
                     st["sell_fills"].append((q, px))
                     write_audit_log(f"[{self._sid}][EXIT][RECHK] GTT {gid} fired — filled {q} @{px}")
                     return True
+                self._stop_unnamed(gid, g["sell"], st["reason"])   # ── SAME_STRIKE_20270101 ──
                 return False
             if seen is None and not gone:
                 w, q, px = _BT.blind_stop_orders(self.executor, sym, True,
@@ -1902,6 +1917,7 @@ class TMA2TradeManager:
         if not q or not px:
             if self._clock() - t0 > 3:
                 st["_slow_look"] = st.get("attempts")
+                st["_no_answer"] = self._clock() - t0 >= 7     # ── SAME_STRIKE_20270101 ── (so long the Kite client waits)
             return 0
         mine += ids
         fills.append((q, px))
@@ -1916,12 +1932,95 @@ class TMA2TradeManager:
         return q
     # ── TMA2_OWN_LOTS_20261225 END ──
 
+    # ── SAME_STRIKE_20270101 BEGIN ── (DEF-437, DEF-439)
+    def _stop_orders(self, gid, sym: str, qty: int) -> list:
+        """The order(s) of the stop that has fired. Kite does not name them at once: asked again for 3 seconds, because an order
+        of the app beside it buys back twice."""
+        for look in range(4):
+            if look:
+                self._sleep(1.0)
+            ids = _BT.fired_gtt_orders(self.executor, gid, symbol=sym, short=True, qtys=[qty])
+            if ids:
+                return ids
+        return []
+
+    def _stop_unnamed(self, gid, sell: dict, reason: str) -> None:
+        """Its order is still not known, and on a shared contract the position does not tell either: the exit goes on, as before."""
+        if self._net_qty(sell["symbol"]) is not None:
+            return
+        msg = (f"{self._sid} {reason}: the stop order (GTT {gid}) on {sell['symbol']} has fired, but Kite does not show which order it placed. The app "
+               f"sends its own buy-back now. Another strategy holds the same contract (or the positions cannot be read): look at Orders in Kite, and if "
+               f"{sell['qty']} of it were bought back twice, sell them again once.")
+        write_audit_log(f"[{self._sid}][EXIT][STOP_UNNAMED] {msg}")
+        record_alert("TMA_EXIT_STUCK", msg, severity="error", strategy_id=self._sid, mode="live", symbol=sell["symbol"])
+        try:
+            notify_critical({"message": msg, "severity": "error"})
+        except Exception:
+            pass
+
+    def _room(self, g: Dict, st: dict, leg: str) -> tuple:
+        """Another strategy holds the contract too, and _count_closed_outside() has found nothing (more). -> (room, seen)
+          room  at most so many may be sent now: more would open a position the other way round. None: no limit is known, the exit goes as before.
+          seen  Kite has shown that just now (else it is what it showed before, and now it gives no answer).
+        Lots that prove to be closed by hand in the meantime are put to the fills. One look at the positions when nothing is missing."""
+        L, short = g["sell" if leg == "SELL" else "hedge"], leg == "SELL"
+        fills, sym, qty, room = st["sell_fills" if short else "hedge_fills"], L["symbol"], int(L["qty"]), None
+        if self.group and self.kick and sym == self.kick["symbol"] == self.group["sell"]["symbol"]:
+            return None, False                         # (the weekend trade and the short hide each other in the net)
+        try:
+            rec = _BT.exit_intents(self._sid).get(f"{g.get('group_id')}:{leg}") or {}
+            if rec and rec.get("run") != getattr(self, "_run_id", None):
+                o, readable = _BT.find_tagged(self.executor, rec.get("tag"))
+                if not readable or (o and str(o.get("status") or "").upper() not in ("COMPLETE", "CANCELLED", "REJECTED", "LAPSED")):
+                    return None, False                 # an order from before a restart still works (or nobody can tell): it is taken up first
+            if st.get("_slow_look") != st.get("attempts"):
+                mine = st.setdefault("own_ids", [])
+                # own_sales: a closing that needed two orders, and the app was started again: its note names only the last one. The first was
+                # forgotten, and its lots were bought back once more, out of the other strategy's.
+                n, px, ids, room = closed_by_hand(self._sid, self.executor, sym, short, qty - sum(q for q, _ in fills), qty, entry_ts=g.get("sig_ts"),
+                                                  entry_order_id=L.get("order_id"), own_ids=mine + [g.get("_stop_oid")], sleep=self._sleep, own_sales=True)
+                if n:                                  # (Kite can list an order without its price)
+                    fills.append((n, px or (st["model_sell_px"] if short else self._hedge_exit_price(g, st["exit_ts"]))))
+                    mine += ids
+            elif not st.get("_no_answer"):             # the broker is slow: only the positions, and only once
+                net, held = _BT._net_beside(self.executor, sym, self._sid) or (0, {})
+                if held and all((q < 0) == short for q in held.values()):
+                    room = max(0, -net if short else net)
+        except Exception as e:
+            write_audit_log(f"[{self._sid}][EXIT][ROOM_ERR] {sym} {e!r}")
+        caps, got = st.setdefault("caps", {}), sum(q for q, _ in fills)      # {leg: (so much of it can be closed in all, when Kite showed that)}
+        if room is not None:
+            if room < qty - got:
+                caps[leg] = (got + room, self._clock())
+            else:
+                caps.pop(leg, None)
+            return room, True
+        cap, at = caps.get(leg) or (None, 0.0)
+        if cap is None:
+            return None, False
+        if cap or self._clock() - at < _SHORTAGE_S:
+            return max(0, cap - got), False
+        # it showed nothing at all, and since then it does not answer: that can have been a wrong answer, and an exit is never blocked for good
+        caps.pop(leg)
+        record_alert("RECONCILE_NEEDED", f"Timberwolf: Kite showed too few {sym}, and now the app cannot see any more what is left of it. It {'buys back' if short else 'sells'} "
+                     f"its own {qty - got} now. Please check this contract in Kite: it may have to be corrected there by hand.",
+                     severity="warning", strategy_id=self._sid, mode="live", symbol=sym)
+        return None, False
+
+    def _nothing_left(self, sym: str, short: bool) -> bool:
+        """Kite shows nothing of a shared contract any more. True = it stayed so (three looks over two minutes): the leg is over. No order
+        of the list proves that: it can be the other strategy's stop order."""
+        return _BT.flat_proven(self.executor, sym, self._sid, short, not_before_ts=_BT.NO_ORDER_PROVES, clock=self._clock, log=write_audit_log)
+    # ── SAME_STRIKE_20270101 END ──
+
     def _exit_sell_leg(self, g: Dict, st: dict) -> bool:
         sym, qty = g["sell"]["symbol"], int(g["sell"]["qty"])
         self._drop_old_stop_order(g, st)               # ── TMA2_OWN_LOTS_20261225 ──
+        had = len(st["sell_fills"])
         settled = self._settle_leg_order(st, "SELL", sym, "BUY")
         if settled is None:
             return False
+        counted = len(st["sell_fills"]) > had               # ── SAME_STRIKE_20270101 ── (an order that Kite lists without a price is not)
         # ── BROKER_TRUTH_20261114 ── ORDER TRUTH FIRST: our own fills for the
         # whole short are the exit, whatever the net position reads.
         got = sum(q for q, _ in st["sell_fills"])
@@ -1937,13 +2036,24 @@ class TMA2TradeManager:
             st["_gtt_rechk"] = st["attempts"]
             if self._recheck_sell_gtt(g, st, qty - got):
                 return self._exit_sell_leg(g, st)
-        observed = self._net_qty(sym)
+        observed, room = self._net_qty(sym), None
         if observed is None:                           # ── TMA2_OWN_LOTS_20261225 ── (DEF-302)
+            shared = _BT.LEDGER.shared(sym, self._sid)
             got += self._count_closed_outside(g, st, "SELL")
-            if got >= qty:
+            # ── SAME_STRIKE_20270101 ── (DEF-439) what is left unexplained: never more than Kite still shows. The whole quantity went out,
+            # and where the user had closed a part of the line that opened a position the other way round.
+            if got < qty:
+                room, seen = self._room(g, st, "SELL")
+                got = sum(q for q, _ in st["sell_fills"])
+                if room is None and shared:
+                    observed = self._net_qty(sym)      # (the other strategy may have booked its exit while we asked: then all that is there is ours)
+            if got >= qty or (room == 0 and seen and self._nothing_left(sym, True)):
                 st["sell_done"] = True
-                st["sell_px"] = self._vwap(st["sell_fills"])
+                st["sell_px"] = self._vwap(st["sell_fills"]) or st["model_sell_px"]
                 return True
+            if room == 0:
+                st["last_error"] = NOTHING_LEFT_WHY
+                return False
         # ── FLAT_NEEDS_PROOF_20261115 ── flat with no fill of ours: prove it
         if (observed is not None and observed >= 0 and not st["sell_fills"]
                 and not self._flat_proven(g, sym, True)):
@@ -1968,13 +2078,17 @@ class TMA2TradeManager:
             st["sell_done"] = True
             st["sell_px"] = float(px or st["model_sell_px"])
             return True
-        if settled and observed is None:
+        # ── SAME_STRIKE_20270101 ── (DEF-439) …but if its lots are counted, they are fewer than ours, and Kite shows more: it was for a part
+        # only (Kite had shown too few). The whole leg was booked, and the rest stayed short without a hedge.
+        if settled and observed is None and not (counted and room):
             # our order COMPLETE but positions unreadable: the fill is truth
             st["sell_done"] = True
             st["sell_px"] = self._vwap(st["sell_fills"]) or st["model_sell_px"]
             return True
         # no usable net position (unreadable / shared) → what is left of OURS
         buy_qty = (qty - got) if observed is None else min(qty, -observed)
+        if room is not None:
+            buy_qty = min(buy_qty, room)               # ── SAME_STRIKE_20270101 ── never more than Kite still shows
         if observed is not None and -observed < qty:
             write_audit_log(f"[{self._sid}][EXIT][PARTIAL] {sym} open short "
                             f"{-observed} < {qty} — buying back only the open qty")
@@ -2007,30 +2121,44 @@ class TMA2TradeManager:
             st["sell_px"] = (self._vwap(st["sell_fills"])
                              or self._last_buy_fill_px(sym) or st["model_sell_px"])
             return True
-        if filled and after is None:
+        fewer = observed is None and got < sum(q for q, _ in st["sell_fills"]) < qty      # ── SAME_STRIKE_20270101 ── the order was not for the whole rest
+        if filled and after is None and not fewer:
             st["sell_done"] = True
             st["sell_px"] = self._vwap(st["sell_fills"]) or st["model_sell_px"]
             return True
+        if filled and after is None and fewer:         # ── SAME_STRIKE_20270101 ── looked at again in the next minute
+            st["last_error"] = ONLY_SO_MANY_WHY.format(sum(q for q, _ in st["sell_fills"]) - got)
         return False
 
     def _exit_hedge_leg(self, g: Dict, st: dict) -> bool:
         sym, qty = g["hedge"]["symbol"], int(g["hedge"]["qty"])
+        had = len(st["hedge_fills"])
         settled = self._settle_leg_order(st, "HEDGE", sym, "SELL")
         if settled is None:
             return False
+        counted = len(st["hedge_fills"]) > had               # ── SAME_STRIKE_20270101 ── (an order that Kite lists without a price is not)
         got = sum(q for q, _ in st["hedge_fills"])          # ── BROKER_TRUTH_20261114 ──
         if qty > 0 and got >= qty:
             st["hedge_done"] = True
             st["hedge_px"] = (self._vwap(st["hedge_fills"])
                               or self._hedge_exit_price(g, st["exit_ts"]))
             return True
-        observed = self._net_qty(sym)
+        observed, room = self._net_qty(sym), None
         if observed is None:                           # ── TMA2_OWN_LOTS_20261225 ── (DEF-302)
+            shared = _BT.LEDGER.shared(sym, self._sid)
             got += self._count_closed_outside(g, st, "HEDGE")
-            if qty > 0 and got >= qty:
+            if got < qty:                              # ── SAME_STRIKE_20270101 ── (DEF-439) as in _exit_sell_leg
+                room, seen = self._room(g, st, "HEDGE")
+                got = sum(q for q, _ in st["hedge_fills"])
+                if room is None and shared:
+                    observed = self._net_qty(sym)
+            if qty > 0 and (got >= qty or (room == 0 and seen and self._nothing_left(sym, False))):
                 st["hedge_done"] = True
-                st["hedge_px"] = self._vwap(st["hedge_fills"])
+                st["hedge_px"] = self._vwap(st["hedge_fills"]) or self._hedge_exit_price(g, st["exit_ts"])
                 return True
+            if room == 0:
+                st["last_error"] = NOTHING_LEFT_WHY
+                return False
         if (qty > 0 and observed is not None and observed <= 0 and not st["hedge_fills"]
                 and not self._flat_proven(g, sym, False)):     # ── FLAT_NEEDS_PROOF_20261115 ──
             st["last_error"] = _BT.FLAT_UNPROVEN_WHY
@@ -2045,12 +2173,14 @@ class TMA2TradeManager:
             st["hedge_done"] = True
             st["hedge_px"] = float(px or self._hedge_exit_price(g, st["exit_ts"]))
             return True
-        if settled and observed is None:
+        if settled and observed is None and not (counted and room):     # ── SAME_STRIKE_20270101 ── as in _exit_sell_leg
             st["hedge_done"] = True
             st["hedge_px"] = (self._vwap(st["hedge_fills"])
                               or self._hedge_exit_price(g, st["exit_ts"]))
             return True
         sell_qty = (qty - got) if observed is None else min(qty, observed)
+        if room is not None:
+            sell_qty = min(sell_qty, room)             # ── SAME_STRIKE_20270101 ── never more than Kite still shows
         if sell_qty <= 0:                       # hedge-less group (qty 0): nothing to sell
             st["hedge_done"] = True
             st["hedge_px"] = self._hedge_exit_price(g, st["exit_ts"])
@@ -2072,13 +2202,17 @@ class TMA2TradeManager:
                 and not self._flat_proven(g, sym, False)):     # ── FLAT_NEEDS_PROOF_20261115 ──
             st["last_error"] = _BT.FLAT_UNPROVEN_WHY
             return False
+        fewer = observed is None and got < sum(q for q, _ in st["hedge_fills"]) < qty     # ── SAME_STRIKE_20270101 ── the order was not for the whole rest
         if (sum(q for q, _ in st["hedge_fills"]) >= qty
-                or (after is not None and after <= 0) or (filled and after is None)):
+                or (after is not None and after <= 0)
+                or (filled and after is None and not fewer)):
             st["hedge_done"] = True
             st["hedge_px"] = (self._vwap(st["hedge_fills"])
                               or self._last_fill_px(sym, "SELL")
                               or self._hedge_exit_price(g, st["exit_ts"]))
             return True
+        if filled and after is None and fewer:         # ── SAME_STRIKE_20270101 ── looked at again in the next minute
+            st["last_error"] = ONLY_SO_MANY_WHY.format(sum(q for q, _ in st["hedge_fills"]) - got)
         return False
 
     def _exit_stuck(self, g: Dict, st: dict, leg: str) -> None:
@@ -2091,20 +2225,28 @@ class TMA2TradeManager:
         write_audit_log(f"[{self._sid}][EXIT][STUCK] group={g['group_id']} "
                         f"stage={leg} attempt={st['attempts']} working={working} "
                         f"err={err!r} — nothing booked, retrying next minute")
+        gone = err.startswith(("Kite shows nothing", "Kite showed only"))      # ── SAME_STRIKE_20270101 ── (never "buy it back" when Kite shows none)
+        cap = (st.get("caps") or {}).get(leg)          # (…nor more than Kite showed)
+        left = cap[0] - sum(q for q, _ in st["sell_fills" if leg == "SELL" else "hedge_fills"]) if cap else (sell if leg == "SELL" else hedge)["qty"]
+        leg = leg + "_GONE" if gone else leg           # (told even when the same leg was reported as open before)
         first = leg not in st["alerted"]
         if not first and st["attempts"] % _EXIT_REALERT_EVERY:
             return
         st["alerted"].add(leg)
-        if leg == "SELL":
+        if gone:
+            msg = (f"{self._sid} {st['reason']}: exit of {(sell if leg == 'SELL_GONE' else hedge)['symbol']} NOT CONFIRMED — {err}."
+                   + (f" Hedge {hedge['symbol']} is being KEPT (not sold)." if leg == "SELL_GONE" else "") + " The app looks again every minute.")
+            err = ""
+        elif leg == "SELL":
             msg = (f"{self._sid} {st['reason']}: buy-back of {sell['symbol']} "
-                   f"x{sell['qty']} NOT FILLED — SHORT IS STILL OPEN. Hedge "
+                   f"x{left} NOT FILLED — SHORT IS STILL OPEN. Hedge "
                    f"{hedge['symbol']} is being KEPT (not sold). App retries "
                    f"every minute. To flatten manually: BUY {sell['symbol']} "
                    f"FIRST, then SELL {hedge['symbol']}.")
         else:
             msg = (f"{self._sid} {st['reason']}: short {sell['symbol']} is "
                    f"closed @{(st['sell_px'] or 0):.2f}, but the hedge sell of "
-                   f"{hedge['symbol']} x{hedge['qty']} did NOT fill — long "
+                   f"{hedge['symbol']} x{left} did NOT fill — long "
                    f"hedge still open. App retries every minute, or SELL it "
                    f"manually.")
         if working:
@@ -2114,7 +2256,7 @@ class TMA2TradeManager:
             msg += f" Broker: {err[:160]}"
         record_alert("TMA_EXIT_STUCK", msg, severity="error",
                      strategy_id=self._sid, mode="live",
-                     symbol=(sell if leg == "SELL" else hedge)["symbol"])
+                     symbol=(sell if leg.startswith("SELL") else hedge)["symbol"])
         try:
             notify_critical({"message": msg, "severity": "error"})
         except Exception:
@@ -2657,11 +2799,14 @@ class TMA2TradeManager:
         working = st["working"].get("HEDGE")
         write_audit_log(f"[{self._sid}][KICKER][EXIT][STUCK] {k['group_id']} attempt={st['attempts']} "
                         f"working={working} err={err!r} — nothing booked, retrying next minute")
+        gone = err.startswith(("Kite shows nothing", "Kite showed only"))      # ── SAME_STRIKE_20270101 ── (never "sell it" when Kite shows none)
         if st.get("alerted") and st["attempts"] % _EXIT_REALERT_EVERY:
             return
         st["alerted"] = True
         msg = (f"{self._sid}: weekend kicker {k['symbol']} x{k['qty']} — the sell did NOT fill; "
                f"the long is still open. The app retries every minute, or SELL it manually in Kite.")
+        if gone:
+            msg, err = f"{self._sid}: weekend kicker {k['symbol']} x{k['qty']}: sale NOT CONFIRMED — {err}. The app looks again every minute.", ""
         if working:
             msg += (f" Order {working} could not be confirmed cancelled — CANCEL IT in Kite "
                     f"(Orders → Open) before acting.")

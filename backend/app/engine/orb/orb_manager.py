@@ -85,6 +85,12 @@ except ImportError:
     _DEGRADED.append("strategy_loader")
     load_strategy_config = None  # type: ignore
 
+try:                                                       # ── SAME_STRIKE_20270101 ── (DEF-439)
+    from app.engine.scalp_common.live_exit import closed_by_hand
+except ImportError:                                        # tests only: the exit goes as before
+    _DEGRADED.append("closed_by_hand")
+    closed_by_hand = lambda *a, **k: (0, None, [], None)   # type: ignore  # noqa: E731
+
 try:
     from app.engine.orb.orb_live_core import OrbLiveDay
 except ImportError:
@@ -189,7 +195,7 @@ class OrbManager:
                 self.day.on_entry_abandoned()
             return False
         lots, lot_size, qty = self._qty()
-        entry_px = float(ltp)
+        entry_px, order_id = float(ltp), None
         if mode == "LIVE":
             if self.executor is None:
                 self._alert("NO_EXECUTOR", "LIVE entry impossible — executor "
@@ -265,7 +271,7 @@ class OrbManager:
                                   lots=lots, mode=mode,
                                   sl_spot=core_pos.sl_spot,
                                   tp_prem=core_pos.tp_prem,
-                                  entry_ts=sig_ts + 60)
+                                  entry_ts=sig_ts + 60, entry_oid=order_id)   # ── SAME_STRIKE_20270101 ──
         self.day_stats["entries"] += 1
         write_audit_log(f"[ORB][ENTRY][{mode}] {side} {symbol} @ {entry_px} "
                         f"slSpot={core_pos.sl_spot:.2f} tp={core_pos.tp_prem:.2f} "
@@ -300,7 +306,7 @@ class OrbManager:
             if _t.time() < self._close_backoff_until:
                 return False
             probe = getattr(self.executor, "get_open_positions_or_none", None)
-            holding = None
+            holding, done, val, room = None, 0, 0.0, None
             if callable(probe):
                 try:
                     positions = probe()
@@ -320,11 +326,26 @@ class OrbManager:
                     (p.get("tradingsymbol") or p.get("symbol")) == pos.symbol
                     and int(p.get("quantity") or p.get("qty") or 0) > 0
                     for p in positions)
-                if not holding:
+                # ── SAME_STRIKE_20270101 ── (DEF-439) another strategy holds the option too, and the user has sold ours in Kite already:
+                # `holding` above is then the other's lots, and the sale below took them.
+                done, avg, _, room = closed_by_hand(
+                    STRATEGY_ID, self.executor, pos.symbol, False, pos.qty, pos.qty, entry_ts=pos.entry_ts, entry_order_id=getattr(pos, "entry_oid", None),
+                    sleep=time.sleep, own_sales=True)
+                val = done * (avg or px)
+                if done >= pos.qty:
+                    px = val / done
+                    self._close_row(pos, px, reason)
+                    if self.day is not None:
+                        self.day.on_position_closed()
+                    self.pos = None
+                    self._close_backoff_n = 0
+                    return True
+                if not holding or room == 0:         # (0: what is there is an intraday trade of the user's)
                     self._alert("BROKER_FLAT",
                                 f"{pos.symbol}: broker shows no holding — "
                                 f"closing the ROW only, placing NOTHING "
                                 f"(reconcile-first)", "warning")
+                    px = (val + (pos.qty - done) * px) / pos.qty   # ── SAME_STRIKE_20270101 ──
                     self._close_row(pos, px, reason)
                     if self.day is not None:
                         self.day.on_position_closed()
@@ -333,7 +354,7 @@ class OrbManager:
                     return True
             self._close_backoff_n = 0
             try:
-                order_id = self.executor.place_market_sell(pos.symbol, pos.qty)
+                order_id = self.executor.place_market_sell(pos.symbol, pos.qty - done if room is None else min(pos.qty - done, room))
                 t0 = time.time()
                 while time.time() - t0 < FILL_TIMEOUT_S:
                     try:
@@ -348,6 +369,7 @@ class OrbManager:
             except Exception as e:
                 self._alert("SELL_FAIL", f"{pos.symbol}: {e!r} — POSITION MAY "
                             f"BE OPEN AT THE BROKER", "critical")
+            px = (val + (pos.qty - done) * px) / pos.qty   # ── SAME_STRIKE_20270101 ── with what was sold before
         self._close_row(pos, px, reason)
         if self.day is not None:
             self.day.on_position_closed()
@@ -404,7 +426,7 @@ class OrbManager:
                 mode=str(r.get("trade_mode") or "PAPER"),
                 sl_spot=float(r.get("sl_price") or 0.0),
                 tp_prem=float(r.get("tp_price") or 0.0),
-                entry_ts=int(r.get("candle_ts") or 0))
+                entry_ts=int(r.get("candle_ts") or 0), entry_oid=None)
             write_audit_log(f"[ORB][RESUME] open {self.pos.side} "
                             f"{self.pos.symbol} @ {self.pos.entry_px} "
                             f"({self.pos.mode})")

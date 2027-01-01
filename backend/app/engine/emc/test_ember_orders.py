@@ -503,8 +503,8 @@ def other_hands():
             run(e, CLOCK.t, CLOCK.t + 90)
             said = [x[1] for x in ALERTS]
             got.append((len(K.active()), [x[0] for x in ALERTS].count("SNX_NOT_THERE"), any("no units of this trade" in x for x in said), "places the order again" in " ".join(said[-1:]), m.pos is not None))
-        check("TC-EMF-0293", f"{E.EN.SAY[ix]}: the user sells the option in Kite and deletes its stop order, whichever of the two comes first: the app says that Zerodha shows no units of it any more, and no new stop order is placed or promised",
-              got == [(0, 1, True, False, True)] * 2, (got, state()))
+        check("TC-EMF-0293", f"{E.EN.SAY[ix]}: the user sells the option in Kite and deletes its stop order, whichever of the two comes first: the trade is booked as sold in Kite, and no new stop order is placed or promised",
+              got == [(0, 0, False, False, False)] * 2 and [(r["state"], r["exit_reason"]) for r in rows()] == [("CLOSED", "BROKER_FLAT")], (got, state()))
 
     def shared(d, until, **kw):
         """Ember holds a real trade; then another strategy buys 130 units of the same option."""
@@ -522,6 +522,8 @@ def other_hands():
         cover = [g["orders"][0]["quantity"] for g in K.active()]
         if name == "the button":
             m.close_by_hand()
+        elif m.pos is None:                                                        # ── SAME_STRIKE_20270101 ── (booked already, when it was seen)
+            pass
         elif name == "its stop":
             price(sym, round(m.pos.sl - 1, 2))
         else:
@@ -617,7 +619,8 @@ def other_hands():
         in_kite(K, sym, "BUY", 1300, tag="ST0123456789ABCDEF")
         C.EVENTS.append((CLOCK.t + 20, lambda b=book, x=sym: b.update({x: 1300})))
         run(e, CLOCK.t, CLOCK.t + 20 + late)
-        m.pos.leaving = "EOD"
+        if m.pos is not None:                                                      # ── SAME_STRIKE_20270101 ── (else it is booked already)
+            m.pos.leaving = "EOD"
         run(e, CLOCK.t, CLOCK.t + 30)
         got.append(K.account(sym))
     check("TC-EMF-0310", "Ember's units were sold in Kite, and another strategy's purchase of the same option stands in its book only since 1 to 12 seconds when Ember's sale comes: not one of its units is sold", got == [1300] * 12, got)

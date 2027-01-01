@@ -161,6 +161,10 @@ _k("part_there", "warning", "{N}: partly closed at Zerodha", "A part of {sym} wa
 _k("fired_there", "warning", "{N}: closing at Zerodha", "The waiting order (GTT) for {sym} was triggered first, so the app sent no second order. It takes the result from Zerodha.")
 _k("odd_price", "warning", "{N}: check a result in Kite", "{sym} is closed, but its price looks wrong. Compare it with Orders in Kite.")
 _k("stuck", "error", "{N}: close not confirmed", "{sym} may still be open. The app tries again. Check Orders and Positions in Kite.")
+# ── SAME_STRIKE_20270101 ── (DEF-437, DEF-439) Timberwolf and another strategy hold the same contract, and a part of it was closed in Kite
+_k("none_left", "error", "{N}: check your position in Kite", "Kite shows nothing of {sym} any more, and the app does not know why. Send no order for it: that could open a new position. The app looks again every minute.")
+_k("stop_unnamed", "error", "{N}: check your orders in Kite", "The stop of {sym} was triggered, but Kite does not show its order, so the app sent its own. Look at Orders in Kite: if it was bought back twice, sell it again once.",
+   std=(None, "The app sent an order for {sym}, but an earlier one may have filled too. Look at Orders in Kite: if it was bought back twice, sell it again once."))
 _k("closing_slow", "error", "{N}: closing takes longer", "Zerodha could not be read. The app tries again and then closes {sym}.")
 _k("stuck_halt", "error", "{N}: close failed", "The app has stopped trying. Close {sym} in Kite, and delete its GTT order there if it has one.")
 _k("over", "error", "{N}: a position may still be open", "The close of {sym} was not confirmed before trading ended, and the app sends no more orders today. Look in Kite. If it is still open on the next trading day, close it there and delete its GTT order if it has one.")
@@ -330,7 +334,7 @@ for _kind, _codes in {
     "old_stop": "GTT_CANCEL_FAIL", "wait_stop": "TMA_GTT_STUCK", "login_stops": "IC_PREMARKET_GTT",
     "closed_there": "TMA_BUYBACK_SKIPPED IC_FLATTEN_SKIPPED BROKER_FLAT",
     "fired_there": "TMA_GTT_ALREADY_FIRED IC_GTT_ALREADY_FIRED",
-    "stuck": "TMA_EXIT_STUCK VET_EXIT_STUCK TSG_EXIT_STUCK IC_MORNING_STUCK TMA2_KICKER_STUCK SNX_EXIT_STUCK",   # ── SNX_V1_20261228 ── SNX_EXIT_STUCK
+    "stuck": "VET_EXIT_STUCK TSG_EXIT_STUCK IC_MORNING_STUCK SNX_EXIT_STUCK",   # ── SNX_V1_20261228 ── SNX_EXIT_STUCK
     "closing_slow": "GTT_STATUS_UNREADABLE BROKER_UNREADABLE", "close_book": "CLOSE_ROW_FAIL",
     "closed_now": "VET_EXIT_RECOVERED TSG_EXIT_RECOVERED", "went_on": "IC_SESSION_RESTORED",
     "kill_stop": "IC_KILL_ABORT",
@@ -365,7 +369,7 @@ MIXED = {
     "IC_UNWOUND": "undone", "TSG_ENTRY_UNWIND": "undone_look", "TSG_ENTRY_RECOVERED": "went_on",
     "TSG_HEDGE_KEPT": "hedge_waits", "IC_HEDGE_KEPT": "hedge_kept",      # ── NO_ANSWER_20261228 ──
     "TSG_PARTIAL_STUCK": "untracked", "VET_LIVE_ORDER": "unsure", "ROW_FAIL": "paper_unsaved", "RECONCILE_NEEDED": "other",
-    "IC_ORPHAN_GTT": "old_stop", "TMA_ORPHAN_GTT": "old_stop", "IC_EXIT_STUCK": "stuck", "SELL_FAIL": "untracked",
+    "IC_ORPHAN_GTT": "old_stop", "TMA_ORPHAN_GTT": "old_stop", "IC_EXIT_STUCK": "stuck", "TMA_EXIT_STUCK": "stuck", "TMA2_KICKER_STUCK": "stuck", "SELL_FAIL": "untracked",
     "EOD_SQUAREOFF": "eod", "EOD_BACKSTOP": "eod_late", "EOD_WATCHDOG": "paper_late", "IC_KILL": "kill_left", "TMA_CLOSED_IN_KITE": "closed_there", "KILL_SWITCH": "kill_left",
     "LATE_EXIT": "late_exit", "WEEKEND_EXIT": "carry_done", "LIVE_REFUSED": "paper_only",
     "SNX_ORDER_SETTLED": "order_known", "SNX_UNSOLD": "unsold",      # ── SNX_LIVE_SAFE_20261228 ──
@@ -407,6 +411,8 @@ TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     (r"^Harbor's buy of .* bought\. The app watches|its fill was never read", "inexact"), (r"^Harbor's buy order .* is not confirmed filled", "fill_late"),
     # Timberwolf
     (r"The app closes only the other \d+", "part_there"),
+    (r"(: exit of \S+|: sale) NOT CONFIRMED —", "none_left"), (r"has fired, but Kite does not show which order it placed", "stop_unnamed"),      # ── SAME_STRIKE_20270101 ──
+    (r"Kite showed too few ", "mismatch"), (r"NOT FILLED — SHORT IS STILL OPEN|, but the hedge sell of|the sell did NOT fill; the long", "stuck"),      # (they quote the broker too)
     # ── CLOSE_WORDS_20261225 END ──
     # ── SNX_V1_20261228 ── Sphinx, live
     (r"cannot be sold: the app has no order connection", "sell_yourself"), (r"units, the app \S+ It sells the ", "part_there"),
