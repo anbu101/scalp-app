@@ -328,6 +328,7 @@ class ICGroupManager:
         # the leg turning CLOSED and its MTC / adjustment being scheduled).
         # The hedge-flat check must not sell the wings inside that window.
         self._stop_inflight = 0
+        self._stuck: set = set()           # ── STUCK_STOP_20270101 ── ids of stop orders that a forced close had to leave at the broker (_stuck_stops)
         self._sleep, self._clock = time.sleep, time.time   # ── IC_EXIT_CONFIRM_20261026 ── test-injectable
         self._entry_lock = threading.Lock()
         # ── IC_GROUPING ── per-condor key shared by all legs (incl. ·ADJ).
@@ -337,6 +338,7 @@ class ICGroupManager:
             _bt().LEDGER.register(self.strategy_id, self._ledger_view)
             # ── GTT_KILL_LIST_20261115 ── GTTs of closed legs still to cancel
             self._gtt_kill = _bt().GttKillList(self.strategy_id)
+            _bt().LEDGER.register_stops(self.strategy_id, self._stuck_stops)     # ── STUCK_STOP_20270101 ── …and those of legs that are being closed
         except Exception as _e:
             write_audit_log(f"[IC][{self.strategy_id}][LEDGER] register failed {_e!r}")
         # ── IC_V2 ── phantom condor (ADJ_ONLY)
@@ -696,6 +698,26 @@ class ICGroupManager:
                 continue
             q = int(getattr(leg, "qty", 0) or 0) or 1
             out[leg.symbol] = out.get(leg.symbol, 0) + (-q if leg.is_short else q)
+        return out
+
+    # ── STUCK_STOP_20270101 ── (DEF-462)
+    def _stuck_stops(self) -> Dict[str, str]:
+        """{GTT id: contract} of the stop orders at the broker that would outlive their leg. The account guard asks for them before another
+        strategy opens a trade (broker_truth.leftover_stops): when such a stop order fires, it closes that trade. They are
+          * those that a forced close had to leave (_flatten_live), from that moment on. They go on the list (_gtt_kill) only when the whole
+            condor is done, which takes half a minute and more when Zerodha's stop-order service is down;
+          * on the morning after, all that are still on record of a leg carried overnight: they are taken off from 09:14 on, so what is there
+            now could not be taken off, or nobody can tell, and its leg is about to be closed.
+        One that is off, or is on the list, is not on record any more. Only reads: no lock, no order, no call to the broker."""
+        core = self._core
+        if core is None or self._paper:
+            return {}
+        out, day = {}, self._carry_entry_date
+        due = not day or day < _now_ist().strftime("%Y-%m-%d")      # (no date: the morning close is due too, as in the engine)
+        for lid, leg in list(core.legs.items()):
+            for gid in list((self._rt.get(lid) or {}).get("gtt_ids") or []):
+                if str(gid) in self._stuck or (due and leg.carried and leg.state == L_OPEN):
+                    out[str(gid)] = leg.symbol
         return out
 
     def _enter_day_impl(self, selection: ICSelection, *, mode: str, _paper_retry: bool = False) -> bool:
@@ -3279,6 +3301,7 @@ class ICGroupManager:
                                 f"— deferring to GTT/backstop (no double-fire)")
                 rt["_exiting"] = False    # allow backstop to run the close
                 return ("DEFER", None)
+            self._stuck.add(str(gid))     # ── STUCK_STOP_20270101 ── (DEF-462) a note in memory for the account guard (_stuck_stops), nothing else
             # ── BLIND_STOP_20261115 ── O1: the GTT could not be read, so it may
             # have fired already. What the stop placed (working or filled) is
             # adopted / counted — the exit below buys only what is still open.

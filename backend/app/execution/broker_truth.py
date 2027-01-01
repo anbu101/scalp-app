@@ -354,6 +354,7 @@ class LiveLedger:
         # to the order sequence, and from release() to the manager's own
         # state showing the leg. It runs out by itself (CLAIM_TTL_S).
         self._claims: Dict[str, Dict[str, tuple]] = {}
+        self._stops: Dict[str, list] = {}             # ── STUCK_STOP_20270101 ── sid -> who answers for its stop orders (stuck_stops)
         self._clock = time.time
 
     def register(self, sid: str, provider: Callable[[], Dict[str, int]]) -> None:
@@ -364,11 +365,32 @@ class LiveLedger:
         with self._lock:
             self._providers.setdefault(str(sid), []).append(ref)
 
+    # ── STUCK_STOP_20270101 BEGIN ── (DEF-462)
+    def register_stops(self, sid: str, provider: Callable[[], Dict[str, str]]) -> None:
+        """`provider` (a bound method; the manager is not kept alive) answers {GTT id: contract}: the stop orders of `sid` at the broker that
+        would outlive their leg and are not on its list (GttKillList) yet. It only reads what it has in memory."""
+        with self._lock:
+            self._stops.setdefault(str(sid), []).append(weakref.WeakMethod(provider))
+
+    def stuck_stops(self) -> List[tuple]:
+        """[(strategy, GTT id, contract)] as the strategies answer now. One that cannot answer does not hide the others."""
+        out = []
+        for sid, refs in list(self._stops.items()):
+            for ref in list(refs):
+                try:
+                    fn = ref()
+                    out += [(sid, str(g), str(s)) for g, s in (fn() if fn is not None else {}).items()]
+                except Exception:
+                    continue
+        return out
+    # ── STUCK_STOP_20270101 END ──
+
     def unregister(self, sid: str) -> None:
         with self._lock:
             self._providers.pop(str(sid), None)
             self._reserved.pop(str(sid), None)
             self._claims.pop(str(sid), None)          # ── OPEN_GUARD_20261217 ──
+            self._stops.pop(str(sid), None)           # ── STUCK_STOP_20270101 ──
 
     def reserve(self, sid: str, legs: Dict[str, int]) -> None:
         with self._lock:
@@ -646,6 +668,7 @@ class LiveLedger:
             self._providers.clear()
             self._reserved.clear()
             self._claims.clear()                      # ── OPEN_GUARD_20261217 ──
+            self._stops.clear()                       # ── STUCK_STOP_20270101 ──
 
 
 # ── holdings of strategies without a registered view (from their DB rows) ──
@@ -1595,6 +1618,9 @@ def leftover_stops(symbol: str, me: Optional[str] = None) -> List[tuple]:
     the account of `me` (me=None: of all). Never raises."""
     try:
         home, out = _kill_dir(), []
+        # ── STUCK_STOP_20270101 ── (DEF-462) a condor puts its stop orders on its list only when all its legs are closed: until then it is
+        # asked itself. Asked first: one that goes from there to the list in this very moment is then found on the list.
+        stuck = LEDGER.stuck_stops()
         if str(home) not in _KILL_READ:
             for f in home.glob("*_gtt_kill.json"):
                 if str(f) not in _KILL_NOW:
@@ -1603,6 +1629,9 @@ def leftover_stops(symbol: str, me: Optional[str] = None) -> List[tuple]:
         for path, (sid, gtts) in list(_KILL_NOW.items()):
             if symbol in gtts.values() and sid != me and Path(path).parent == home and (me is None or _same_account(me, sid)):
                 out += [(sid, g) for g, sym in gtts.items() if sym == symbol]
+        for sid, g, sym in stuck:                         # ── STUCK_STOP_20270101 ──
+            if sym == symbol and sid != me and (me is None or _same_account(me, sid)) and (sid, g) not in out:
+                out.append((sid, g))
         return out
     except Exception:
         return []

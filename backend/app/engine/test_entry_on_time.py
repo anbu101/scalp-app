@@ -1,6 +1,6 @@
 # backend/app/engine/test_entry_on_time.py
 #
-# ── ENTRY_ON_TIME_20270101 ── (TD-298, DEF-444, DEF-459, DEF-460) TC-ONTIME-0001…0104 (0110…0116: ic/test_ic_later_orders.py)
+# ── ENTRY_ON_TIME_20270101 ── (TD-298, DEF-444, DEF-459, DEF-460) TC-ONTIME-0001…0104, 0117, 0118 (0110…0116: ic/test_ic_later_orders.py)
 # Tigris, Tigris 2, Icarus and Icefield look at the option prices when their entry minute starts, not up to five seconds
 # later: the backtest chooses its strikes from the close of the minute before.
 #   00xx the real engine loops on a clock that moves only when somebody sleeps: the look comes at 09:16:00 / 09:18:00 from
@@ -148,6 +148,7 @@ class World:
                                  picks={i: StrikePick(int(s[10:15]), s, k.px[s]) for i, (_a, s) in night.items()}), mode=mode)
         for l in ic.current_group().open_legs():
             l.carried = True
+        ic.premarket_cancel_gtts()                                   # ── STUCK_STOP_20270101 ── its old stop orders are off since 09:14, as on every ordinary morning
         ICR.IC_REGISTRY["IC_V2"] = NS(manager=ic, engine=None, monitor=None)
         self.orders.clear()
 
@@ -829,6 +830,47 @@ check("TC-ONTIME-0045", "the condor has sold the call, but its old stop order in
 for f_ in BT._kill_dir().glob("*_gtt_kill.json"):                    # not for the next morning
     f_.unlink()
 BT._KILL_NOW.clear()
+
+# ── STUCK_STOP_20270101 ── (DEF-462) Zerodha takes off NONE of the condor's old stop orders. Each failed try takes its 4.5 seconds, so the condor
+# closes its legs one after the other, and Tigris 2 goes ahead after ten seconds, in the middle of it.
+CALL_UP, CALL_UP2, PUT_DOWN = sym(25450, "CE"), sym(25600, "CE"), sym(24800, "PE")
+OWN = {"L1": ("SELL", CALL_UP), "L2": ("SELL", PE_RULE), "L3": ("BUY", CE_RULE), "L4": ("BUY", sym(24050, "PE"))}     # L2: the very put Tigris 2 sells
+SLOWLY = {"L1": 4.9, "L2": 10.9, "L3": 15.4, "L4": 16.0}             # when each leg is closed, in an outage
+
+
+def outage(closes, back=99.0, mode="LIVE"):
+    """back: so many seconds after 09:16:00 the service works again."""
+    w = World(mode=mode, night=OWN).closes(closes)
+    k, ic = w.k, w.f.ic
+    ic._carry_entry_date = "2026-11-12"
+    w.armed = {}
+    for lid, s_, txn in (("L1", CALL_UP, "BUY"), ("L2", PE_RULE, "BUY"), ("L3", CE_RULE, "SELL")):
+        w.armed[lid] = str(k._gtt(s_, 195, k.px[s_] * (1.42 if txn == "BUY" else 0.7), txn, 1.05))
+        ic._rt[lid]["gtt_ids"] = [w.armed[lid]]
+    off = k.cancel_gtt_verified
+    k.cancel_gtt_verified = lambda gid, *a, **kw: w.t >= at("09:16:0") + back and off(gid, *a, **kw)
+    w.on(max(closes.values()) + 0.1, lambda: quiet(ic._after_close_housekeeping))      # the condor is done: what is left goes on its list
+    w.run("09:16:45")
+    sold = {o["tradingsymbol"] for o in k.orders if o["quantity"] == 130 and o["status"] == "COMPLETE"}
+    w.beside = sorted(lid for lid, g in w.armed.items() if k.gtts[g]["status"] == "active" and k.gtts[g]["symbol"] in sold)
+    for f_ in BT._kill_dir().glob("*_gtt_kill.json"):                # not for the next morning
+        f_.unlink()
+    BT._KILL_NOW.clear()
+    return w
+
+
+w = outage(SLOWLY)
+check("TC-ONTIME-0117", "LIVE, and Zerodha takes off none of the condor's old stop orders: when Tigris 2 goes ahead, one short is closed beside its armed stop order and the other, in the very put Tigris 2 sells, is still to be "
+      "closed. It takes the next strike for both, keeps its day, and none of its legs stands beside such a stop order", w.legs() == {"L1": CALL_UP2, "L2": PUT_DOWN, "L3": CE_WING, "L4": PE_WING}
+      and w.beside == [] and w.others() == {} and 10.0 <= w.first_order() <= 11.0, (w.legs(), w.beside, w.orders, [m for _t, m in w.logs if "ENTRY" in m][-3:]))
+w = outage(SLOWLY, back=3.0)
+check("TC-ONTIME-0117", "…the service works again before the first short is closed, its stop order comes off: its strike is free, and only the one whose stop order has not been tried yet is left out",
+      w.legs() == {"L1": CALL_UP, "L2": PUT_DOWN, "L3": CE_WING, "L4": PE_WING} and w.beside == [] and w.others() == {}, (w.legs(), w.beside, w.orders))
+w = outage({"L1": 1.0, "L2": 1.6, "L3": 2.2, "L4": 3.0}, back=0.5)
+check("TC-ONTIME-0117", "…it works again at once, and the condor is done in three seconds: the strikes of the rule, as on every ordinary morning", entered_right(w) and w.beside == [] and w.first_order() < 3.0,
+      (w.legs(), w.beside, w.orders))
+w = outage(SLOWLY, mode="PAPER")
+check("TC-ONTIME-0118", "the outage with Tigris 2 on Paper: the strikes of the rule at once, and no real order", w.legs() == RULE and w.first_order() is None, (w.legs(), w.orders))
 
 # ── two baskets of one account ──
 print("── two baskets on one account")
