@@ -138,16 +138,22 @@ def main():
     first = quiet["rows"][0]
     d = T.date_of(first["candle_ts"])
     one = whole(CFG, d, d)
-    T.wipe()
-    mgr, eng, kite = T.build(CFG)
-    CLOCK.t = at(d, "09:05")
-    with Hammer(SID, eng, mgr, CLOCK, at(d, "09:15"), at(d, "15:32")) as h:
-        while CLOCK.t < at(d, "15:32"):
-            eng.tick(CLOCK.t)
-            CLOCK.t += 1
-    check("TC-RDNS-0009", f"the same day with {h.n} readings from another thread at any moment: the same trades, alerts and Kite calls; every answer a number 0-100 or \"not known\"",
-          h.n > 100 and not h.bad and {"rows": plain(T.rows()), "alerts": list(T.ALERTS), "kite": dict(kite.calls)} == {k: one[k] for k in ("rows", "alerts", "kite")} and one["rows"],
-          (h.n, h.bad[:1], one["rows"], plain(T.rows())))
+    n, bad, same = 0, [], True
+    for _ in range(20):                                    # ── WEEKLY_TESTS_20270101 ── (DEF-458) repeated until there are over 100 readings
+        T.wipe()
+        mgr, eng, kite = T.build(CFG)
+        CLOCK.t = at(d, "09:05")
+        with Hammer(SID, eng, mgr, CLOCK, at(d, "09:15"), at(d, "15:32")) as h:
+            while CLOCK.t < at(d, "15:32"):
+                eng.tick(CLOCK.t)
+                CLOCK.t += 1
+        n += h.n
+        bad += h.bad
+        same = {"rows": plain(T.rows()), "alerts": list(T.ALERTS), "kite": dict(kite.calls)} == {k: one[k] for k in ("rows", "alerts", "kite")}
+        if n > 100 or bad or not same:
+            break
+    check("TC-RDNS-0009", f"the same day with {n} readings from another thread at any moment: the same trades, alerts and Kite calls; every answer a number 0-100 or \"not known\"",
+          n > 100 and not bad and same and one["rows"], (n, bad[:1], one["rows"], plain(T.rows())))
 
     # ── one day by hand ──
     T.wipe()

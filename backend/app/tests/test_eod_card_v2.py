@@ -189,7 +189,8 @@ def _mk_db(path: str, now: int):
     conn.executescript("""
     CREATE TABLE trades (trade_id TEXT PRIMARY KEY, strategy_id TEXT, entry_price REAL,
         exit_price REAL, qty INTEGER, trade_direction TEXT, exit_reason TEXT,
-        state TEXT, entry_time INTEGER, exit_time INTEGER);
+        state TEXT, entry_time INTEGER, exit_time INTEGER,
+        symbol TEXT);                                    -- WEEKLY_TESTS_20270101 (DEF-454): the reader asks for it, the real table has it
     CREATE TABLE paper_trades (paper_trade_id TEXT PRIMARY KEY, strategy_name TEXT,
         trade_mode TEXT, entry_time INTEGER, exit_time INTEGER, exit_price REAL,
         exit_reason TEXT, total_charges REAL, net_pnl REAL, state TEXT);
@@ -197,7 +198,7 @@ def _mk_db(path: str, now: int):
         entry_ts INTEGER, exit_ts INTEGER, pnl REAL, charges REAL, net_pnl REAL, exit_reason TEXT);
     """)
     y = now - 86400
-    conn.executemany("INSERT INTO trades VALUES (?,?,?,?,?,?,?,?,?,?)", [
+    conn.executemany("INSERT INTO trades VALUES (?,?,?,?,?,?,?,?,?,?,'NIFTY26SEP25000CE')", [
         ("t1", "SCALP_V1", 100.0, 90.0, 65, "SHORT", "GTT_SL", "CLOSED", now - 3600, now - 60),
         ("t2", "SCALP_V1", 100.0, 90.0, 65, "SHORT", "GTT_SL", "CLOSED", y - 3600, y),       # yesterday
         ("t3", "SCALP_V1", 100.0, None, 65, "SHORT", None, "PROTECTED", now - 600, None),    # open

@@ -3,6 +3,7 @@
 #                           ── ISOLATED_HOME_20261122 ── (DEF-094) TC-REGR-0030…0033
 #                           ── HOOK_NO_ADD_20261126 ── (DEF-060) TC-REGR-0011 reworded: the hook never stages
 #                           ── PYTEST_FALLBACK_20261126 ── (DEF-098) TC-REGR-0034…0037
+#                           ── WEEKLY_TESTS_20270101 ── (DEF-457) TC-REGR-0038
 #
 # The master regression suite (scripts/regression/master_suite.py), its weekly
 # scheduler (schedule.py) and its pre-commit hook, checked in throw-away git
@@ -333,6 +334,23 @@ try:
         tool(d, "run", "--out", out, "--no-build", "--keep", "2", "--only", "backend/app/x/test_bad.py", env=PORT)
     runs = [x for x in os.listdir(out) if x[:2] == "20"]
     chk("TC-REGR-0020", "--keep N prunes older run folders", len(runs) == 2, runs)
+
+    # ── WEEKLY_TESTS_20270101 ── a launch job's 256 open files
+    if os.name == "posix":
+        put(d, "backend/app/x/test_limit.py", "import resource\nprint('LIMIT', resource.getrlimit(resource.RLIMIT_NOFILE)[0])\n")
+        seen = {}
+        for lim in (256, 5000):
+            o38 = os.path.join(out, f"limit{lim}")
+            r = subprocess.run(["/bin/sh", "-c", f'ulimit -S -n {lim} && exec "$@"', "sh", sys.executable,
+                                os.path.join(d, "scripts", "regression", "master_suite.py"), "run", "--only",
+                                "backend/app/x/test_limit.py", "--out", o38], cwd=d, env=dict(ENV, **PORT),
+                               capture_output=True, text=True, timeout=300)
+            logs = os.path.join(o38, "latest", "logs")
+            txt = "".join(open(os.path.join(logs, f), encoding="utf-8").read() for f in os.listdir(logs)) if os.path.isdir(logs) else ""
+            seen[lim] = [ln.split()[1] for ln in txt.splitlines() if ln.startswith("LIMIT ")] or (r.stdout + r.stderr)
+        chk("TC-REGR-0038", "started with 256 open files allowed, as by launchd, the run gives its suites 4096; a higher limit stays",
+            seen == {256: ["4096"], 5000: ["5000"]}, seen)
+        os.remove(os.path.join(d, "backend/app/x/test_limit.py"))
 
     # ── scheduler ──
     S = load(os.path.join(d, "scripts", "regression", "schedule.py"), "sch_t")

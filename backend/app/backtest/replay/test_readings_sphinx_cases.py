@@ -32,18 +32,26 @@ def result(mgr, eng, kite):
 def main():
     print("Sphinx: the bars, case by case")
     # ── a reader without a pause, on another thread ──
-    both = []
-    for reader in (False, True):
+    def half_hour(reader):
         T.wipe()
         del T.JOBS[:]
         mgr, eng, kite = T.build(D1)
         h = Hammer(SID, eng, mgr, CLOCK, at(D1, "09:16") if reader else 9e12, 9e12)
         with h:
             T.run(eng, at(D1, "09:04", 30), at(D1, "09:46"))
-        both.append(result(mgr, eng, kite))
-    alone, noisy = both
-    check("TC-RDNS-0050", f"the first half hour with {h.n} readings from another thread at any moment, a buy in it: the same result; every answer a number 0-100 or \"not known\"",
-          h.n > 100 and not h.bad and noisy == alone and alone["rows"], (h.n, h.bad[:1], [k for k in noisy if noisy[k] != alone[k]]))
+        return result(mgr, eng, kite), h
+
+    # ── WEEKLY_TESTS_20270101 ── (DEF-458) a busy Mac gives the second thread fewer turns: the half hour is repeated until there are over 100
+    alone, n, bad, other = half_hour(False)[0], 0, [], []
+    for _ in range(20):
+        noisy, h = half_hour(True)
+        n += h.n
+        bad += h.bad
+        other += [k for k in noisy if noisy[k] != alone[k]]
+        if n > 100 or bad or other:
+            break
+    check("TC-RDNS-0050", f"the first half hour with {n} readings from another thread at any moment, a buy in it: the same result; every answer a number 0-100 or \"not known\"",
+          n > 100 and not bad and not other and alone["rows"], (n, bad[:1], other))
 
     # ── one morning by hand ──
     T.wipe()

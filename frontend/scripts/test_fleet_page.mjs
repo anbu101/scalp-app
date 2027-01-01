@@ -117,7 +117,7 @@ tc("TC-FLEETAPP-0014", "Rupees round exactly as the website: a .50 goes to the e
 
 // ── FLEET_APP_VIEWS_20261216 ── (TD-263 part 1)
 tc("TC-FLEETAPP-0018", "The website's Machine, Alerts, Trades and Timeline open inside the app; only 'Open in browser' and Debug with Claude go to the website (Support too opens in the app since TD-263 part 3)", () => {
-  ok(/\{ machine: MachineView, alerts: AlertsView, trades: TradesView, timeline: TimelineView,[\s\S]{0,60}\}\[v\] \|\| DashboardView/.test(shell),   // FLEET_APP_DAY_20261216: + day, health
+  ok(/\{ machine: MachineView, alerts: AlertsView, trades: TradesView, timeline: TimelineView,[\s\S]{0,90}\}\[v\] \|\| DashboardView/.test(shell),   // FLEET_APP_DAY_20261216: + day, health; WEEKLY_TESTS_20270101: + screener
     "the four views are not picked by ?v=");
   for (const n of ["machine", "alerts", "trades", "timeline"]) ok(new RegExp(`useFleetData\\(\`view/${n}\\?`).test(views), `the ${n} view does not read view/${n}`);
   ok(/onClick=\{\(\) => go\("machine", \{ key: m\.key \}\)\}>Details →/.test(shell), "a machine card does not open its page in the app");
@@ -168,9 +168,9 @@ tc("TC-FLEETAPP-0019", "Prices, dates and times read exactly as on the website (
 
 // ── FLEET_APP_DAY_20261216 ── (TD-263 part 2) Day summary and Health
 tc("TC-FLEETAPP-0027", "Day summary and Health are tabs of the Fleet page, read through the app's backend; only Open in browser leaves the app", () => {
-  // FLEET_APP_SUPPORT_20261216: Support sits between them, as on the website
-  ok(/\["day", "Day summary"\], \["support", "Support"\],[^\n]*\n\s*\["health", "Health"\]/.test(kit), "no Day summary / Health tabs in the frame");
-  ok(/day: DayView,\s*health: HealthView, support: SupportView \}\[v\]/.test(shell), "?v=day / ?v=health do not pick the Day and Health views");
+  // FLEET_APP_SUPPORT_20261216: Support sits between them, as on the website; WEEKLY_TESTS_20270101 (DEF-456): then Screener
+  ok(/\["day", "Day summary"\], \["support", "Support"\],[^\n]*\n\s*\["screener", "Screener"\],[^\n]*\n\s*\["health", "Health"\]/.test(kit), "no Day summary / Health tabs in the frame");
+  ok(/day: DayView,\s*health: HealthView, support: SupportView, screener: ScreenerView \}\[v\]/.test(shell), "?v=day / ?v=health do not pick the Day and Health views");
   ok(/onClick=\{\(\) => go\("day"\)\}>Day summary →/.test(shell), "the dashboard's Fleet by strategy has no Day summary link");
   ok(/useFleetData\(`view\/day\?\$\{q\}`, live \? LIVE_MS : 0, ctx\.onSignedOut\)/.test(day), "the Day summary must poll only while it reaches today");
   ok(/useFleetData\("view\/health", 0, ctx\.onSignedOut\)/.test(day), "Health must be read once");
@@ -184,7 +184,7 @@ tc("TC-FLEETAPP-0027", "Day summary and Health are tabs of the Fleet page, read 
 tc("TC-FLEETAPP-0040", "Support is a tab of the Fleet page read through the app's backend; every change (Save, the trading switch, "
   + "Restart, Update, Roll back) goes through the code prompt, the code is sent once with that request and kept nowhere; tokens, "
   + "Telegram, change-by-path and Kill stay on the website", () => {
-  ok(/\["support", "Support"\]/.test(kit) && /support: SupportView \}\[v\]/.test(shell), "no Support tab / ?v=support");
+  ok(/\["support", "Support"\]/.test(kit) && /support: SupportView, screener: ScreenerView \}\[v\]/.test(shell), "no Support tab / ?v=support");
   ok(/useFleetData\("view\/support", IDLE_MS, ctx\.onSignedOut\)/.test(sup) && /api\(`view\/support\?\$\{q\}\$\{opened \? "&opened=1" : ""\}`\)/.test(sup),
     "Support must read view/support (the page's first read says opened)");
   const posts = [...sup.matchAll(/api\(`([^`]+)`, \{ method: "POST"/g)].map((m) => m[1]);

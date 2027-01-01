@@ -213,6 +213,28 @@ def drift(suites, manifest_text):
 
 
 # ── running ──────────────────────────────────────────────────────────
+# ── WEEKLY_TESTS_20270101 ── (TD-448, DEF-457) a macOS launch job starts with 256 open files, a terminal with far
+# more: a suite must not fail in the weekly run only. The suites inherit the limit.
+OPEN_FILES = 4096
+
+
+def raise_open_files(want=OPEN_FILES):
+    """Raise this process's limit of open files to `want` (or as far as allowed); never lowers it. -> the limit, None on Windows."""
+    try:
+        import resource
+    except ImportError:
+        return None
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft == resource.RLIM_INFINITY or soft >= want:
+        return soft
+    new = want if hard == resource.RLIM_INFINITY else min(want, hard)
+    try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (new, hard))
+    except (ValueError, OSError):
+        return soft
+    return new
+
+
 def port_in_use(port, host="127.0.0.1"):
     with socket.socket() as s:
         s.settimeout(1)
@@ -556,6 +578,7 @@ if({nbad})f('bad')</script></body></html>"""
 
 # ── commands ─────────────────────────────────────────────────────────
 def cmd_run(opts):
+    raise_open_files()
     rs = _rs()
     suites = everything = discover()
     if opts["only"]:

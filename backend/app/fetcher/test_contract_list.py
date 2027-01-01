@@ -107,7 +107,7 @@ def disk(at, body=None):
 
 def reset(now=None, at=None, **kw):
     CLOCK[0] = now
-    disk(at)
+    disk(at, kw.get("body"))
     Kite.asked, Kite.slow, Kite.answer, Kite.gate = [], kw.get("slow", 0.0), kw.get("answer"), None
     ALERTS.clear()
     getattr(Z, "_TOLD", {}).clear()
@@ -123,14 +123,15 @@ print("── a trade never waits for the list ──")
 
 def _entry():
     real = datetime.now(IST)
-    reset(real, real - timedelta(hours=24, minutes=2), slow=3.0)
+    ahead = rows(expiries=[(real + timedelta(days=n)).date().isoformat() for n in (3, 10)])   # WEEKLY_TESTS_20270101 (DEF-455): the real date, so never ended
+    reset(real, real - timedelta(hours=24, minutes=2), slow=3.0, body=ahead)
     t0 = time.monotonic()
     df = Z.load_instruments_df("k", "t")
     took = time.monotonic() - t0
     check("TC-CLIST-0001 the list is 24 hours and 2 minutes old at the entry, as on 29 Dec: it is read at once, nothing is downloaded",
           len(df) == 6 and not Kite.asked and took < 2.5, (len(df), Kite.asked, took))
     old = real - timedelta(days=6, hours=23)
-    reset(real, old, slow=3.0)
+    reset(real, old, slow=3.0, body=ahead)
     check("TC-CLIST-0002 …also when it is almost a week old", len(Z.load_instruments_df("k", "t")) > 0 and not Kite.asked, Kite.asked)
 
 
@@ -292,7 +293,8 @@ def _source():
     may = {"fetcher/zerodha_instruments.py": "the list itself", "fetcher/instruments_snapshot.py": "the dated copy, 09:05 and at start-up",
            "execution/zerodha_executor.py": "a contract that no list knows", "engine/ic/ic_selection.py": "only when there is no list at all",
            "engine/snx_v1/sphinx_feed.py": "only when the list lacks Sensex or NIFTY options",
-           "engine/bb_v3/beacon_engine.py": "only when there is no list at all", "marketdata/zerodha_symbols.py": "not used by a strategy"}
+           "engine/bb_v3/beacon_engine.py": "only when there is no list at all", "marketdata/zerodha_symbols.py": "not used by a strategy",
+           "monitor/screener_highs.py": "the stock screener's NSE list, after 16:00 in its own thread"}   # WEEKLY_TESTS_20270101 (DEF-454)
     got, boot = set(), set()
     for p in APP.rglob("*.py"):
         rel = p.relative_to(APP).as_posix()

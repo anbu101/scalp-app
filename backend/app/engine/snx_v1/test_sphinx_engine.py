@@ -306,9 +306,17 @@ def trading(d):
     return d.weekday() < 5 and d != date(2026, 12, 25)
 
 
+STORES = []
+
+
 def new_store(until, name=None):
+    # ── WEEKLY_TESTS_20270101 ── (DEF-457) the earlier days' files are closed: launchd allows a program 256 open files.
+    # A store that is read once more opens itself again (LinesStore._q).
+    for s in STORES:
+        s.close()
     _N[0] += 1
     st = SL.LinesStore(TMP / (name or f"lines{_N[0]}.db"))
+    STORES.append(st)
     for (ix, d), x in PAST.items():
         if d < until:
             st.put(ix, d, x, expiry=M.expiry(ix, d).isoformat(), src=SL.HISTORY, sig="t")

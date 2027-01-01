@@ -582,7 +582,7 @@ await tc("TC-FLEETAPP-0035", "Support in the app: the menu lists every machine (
   ok(t.includes("Ravi <b>") && t.includes("v12.0.79") && t.includes("3 s ago") && t.includes("ON") && t.includes("OFF")
     && t.includes("✓ health · 10:28:06 IST · anbu") && !p.el.querySelector("b b"), `menu: ${t.slice(0, 300)}`);
   const tabs = [...p.el.querySelectorAll('[data-testid="fleet-tabs"] [role=tab]')].map((b) => b.textContent.trim());
-  ok(tabs.join("|") === "Dashboard|Alerts|Trades|Timeline|Day summary|Support|Health", `tabs ${tabs}`);
+  ok(tabs.join("|") === "Dashboard|Alerts|Trades|Timeline|Day summary|Support|Screener|Health", `tabs ${tabs}`);   // WEEKLY_TESTS_20270101 (DEF-456): + Screener
   ok(p.el.querySelector('[data-testid="fleet-tabs"] [aria-selected="true"]').textContent.trim() === "Support", "Support tab on");
   click(byText(p.el, "button", "Open in browser ↗"));
   ok(OPENED[0] === "https://portal.test/support", `opened ${OPENED[0]}`);
