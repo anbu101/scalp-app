@@ -158,6 +158,15 @@ def _no_new_trades(sid: str, what: str, then: str = "") -> Optional[str]:
     return ag.refuse(sid, what, then)
 
 
+def _orders_through() -> None:
+    """── ENTRY_ON_TIME_20270101 ── the next basket on this account need not wait for our messages (engine/entry_turn.py)"""
+    try:
+        from app.engine.entry_turn import orders_through
+    except ImportError:
+        return
+    orders_through()
+
+
 def _adjustment():
     try:
         from app.risk import account_guard as ag
@@ -387,6 +396,19 @@ class ICGroupManager:
         except Exception as e:
             write_audit_log(f"[IC][{self.strategy_id}][CFG_READ_FAIL] {e} — using safe defaults")
             return {}
+
+    def _cfg_order(self) -> Optional[dict]:
+        """── ENTRY_ON_TIME_20270101 ── (DEF-459) the settings that give a later order of the day its size (adjustment buy, second condor).
+        None = they cannot be read at this moment: _cfg() then gives the built-in ones, 10 lots, without a word."""
+        cfg = self._cfg()
+        try:
+            from app.config.strategy_loader import DEFAULT_STRATEGY_CONFIGS, load_strategy_config_ex
+        except ImportError:
+            return cfg
+        if cfg and cfg != DEFAULT_STRATEGY_CONFIGS.get(self.strategy_id):
+            return cfg
+        cfg, unread = load_strategy_config_ex(self.strategy_id)        # the built-in ones: the user's own, or a file that cannot be read?
+        return None if unread else cfg
 
     def _legs_cfg(self, cfg) -> List[dict]:
         legs = cfg.get("legs") or DEFAULT_LEGS
@@ -647,6 +669,7 @@ class ICGroupManager:
                     write_audit_log(f"[IC][{self.strategy_id}][PAPER_FALLBACK] LIVE entry failed at "
                                     f"{rep['dead']} and was unwound — re-entering PAPER-only")
                     paper = bool(self._enter_day_impl(selection, mode=mode, _paper_retry=True))
+                _orders_through()
                 self._send_unwind_report(rep, paper)
                 return paper
             return ok
@@ -677,6 +700,13 @@ class ICGroupManager:
 
     def _enter_day_impl(self, selection: ICSelection, *, mode: str, _paper_retry: bool = False) -> bool:
         cfg = self._cfg()
+        # ── ENTRY_ON_TIME_20270101 ── (DEF-459) the lots of real orders come from this read. A file that cannot be read gives the built-in
+        # settings (10 lots, OFF) without a word; or the user has just switched the strategy. No order: the engine asks again in two seconds.
+        # Not for the paper retry after a real entry that was undone: that one must never lead to a second real entry.
+        says = str(cfg.get("trade_execution_mode", mode) or "").strip().upper()
+        if mode == "LIVE" and not _paper_retry and says not in ("LIVE", "PAPER_LIVE"):
+            self.og_refused = (f"UNKNOWN: the settings say {says or 'nothing'} at this moment, not LIVE (changed, or not readable)", None)
+            return False
 
         # ── gates ──────────────────────────────────────────────────────
         # Open-book gate (D8 amendment): ANY active group — today's, or a
@@ -913,6 +943,7 @@ class ICGroupManager:
                 self._protect_short(leg)
 
         self._insert_all_rows(entry_ts)
+        _orders_through()                              # ── ENTRY_ON_TIME_20270101 ──
         self._notify_entry("live")
         self._persist_session()   # IC_RESTART
         write_audit_log(f"[IC][{self.strategy_id}][ENTRY][LIVE] group OPEN")
@@ -1912,9 +1943,11 @@ class ICGroupManager:
             self._second = None
 
     def _open_second_condor(self, now_ts: int) -> bool:
+        cfg = self._cfg_order()
+        if cfg is None:                              # ── ENTRY_ON_TIME_20270101 ── (DEF-459) asked again until its time has passed
+            return False
         sec, self._second = self._second, None
         core = self._core
-        cfg = self._cfg()
         tag = f"[IC][{self.strategy_id}][SECOND]"
         mode = "paper" if self._paper else "live"
 
@@ -1930,7 +1963,7 @@ class ICGroupManager:
         if self._adj_open_drop:                      # ── CONTRACT_LIST_20261229 ──
             return _skip(self._adj_open_drop, "info")
         if now_ts - int(sec.get("due") or now_ts) > self.H_LATE_S:
-            return _skip("its time passed while the app was busy/away")
+            return _skip("its time passed while the app was busy/away, or could not read the prices or the settings")
         if any(l.state == L_OPEN and l.is_short for l in core.legs.values()):
             return _skip("a short is open")
         if any(l.leg_id.endswith("N") and not l.is_adjust for l in core.legs.values()):
@@ -1954,8 +1987,10 @@ class ICGroupManager:
         except Exception as e:
             expiry, ce, pe, tokens = None, [], [], {}
             write_audit_log(f"{tag} chain snapshot raised {e!r}")
-        if expiry is None:
-            return _skip("chain snapshot failed", "error")
+        if expiry is None:                           # ── ENTRY_ON_TIME_20270101 ── (DEF-444) one refusal of Kite cost the second condor:
+            self._second = sec                       # asked again at the next pass, until its time has passed
+            write_audit_log(f"{tag} chain snapshot failed — asked again")
+            return False
         from app.engine.ic.ic_selection import select_ic_strikes
         legs_cfg = self._legs_cfg(cfg)
         # never the contract of today's adjustment buy (open or closed — the
@@ -2171,7 +2206,12 @@ class ICGroupManager:
 
     def _activate_adjust(self, src_leg_id: str):
         core = self._core
-        cfg  = self._cfg()
+        cfg  = self._cfg_order()
+        if cfg is None:                              # ── ENTRY_ON_TIME_20270101 ── (DEF-459) asked again, as after a chain that cannot be read
+            self._pending_adjust[src_leg_id] = int(time.time()) + ADJ_CHAIN_RETRY_S
+            write_audit_log(f"[IC][{self.strategy_id}][ADJ] the settings cannot be read — {src_leg_id} again in {ADJ_CHAIN_RETRY_S}s")
+            self._persist_session()
+            return
         src  = core.legs.get(src_leg_id)
         acfg = self._adjust_cfg_for(cfg, src_leg_id)
         if src is None or acfg is None:

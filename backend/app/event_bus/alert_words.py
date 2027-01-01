@@ -319,7 +319,7 @@ for _kind, _codes in {
     "skipped": "NO_CANDIDATE", "skipped_day": "IC_NO_ENTRY TSG_SKIP",
     "no_prices": "NO_QUOTE NO_ENTRY_QUOTE",      # Breaker gives up one session: the second one can still trade
     "no_prices_day": "TSG_NO_CHAIN NO_WARMUP", "other_index": "EMC_NIFTY_DAY", "no_history": "EMC_NO_HISTORY", "lot_size": "EMC_LOT_SIZE",      # ── EMBER_F_20270101 ──
-    "too_late": "IC_LATE_SKIP SELECT_MISSED LATE_DECISION", "retry": "IC_ENTRY_RETRY OPT_FETCH",
+    "too_late": "IC_LATE_SKIP TSG_LATE_SKIP SELECT_MISSED LATE_DECISION", "retry": "IC_ENTRY_RETRY TSG_ENTRY_RETRY OPT_FETCH",
     "guard": "OPEN_GUARD_UNKNOWN OPEN_GUARD_BLOCKED", "double": "DOUBLE_ENTRY TMA2_KICKER_BLOCK",
     "undone": "TMA_UNWOUND",
     "untracked": "TMA_UNWIND_FAIL", "untracked_more": "TSG_ORPHAN_POSITION TSG_UNKNOWN_ROWS IC_ORPHAN_LIVE",

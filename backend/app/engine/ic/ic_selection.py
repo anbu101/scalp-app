@@ -26,6 +26,8 @@
 # (1500/50 * 2 sides * 2 types + 2 ≈ 122 symbols).
 # ============================================================================
 
+import threading
+import time
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Callable, Dict, List, Optional, Tuple
@@ -155,6 +157,66 @@ def select_ic_strikes(
     return sel
 
 
+# ── ENTRY_ON_TIME_20270101 BEGIN ── (TD-298) the contract list, read before it is needed ──
+# Reading it takes half a second, and over two when two strategies do it in the same moment, as Tigris and Tigris 2 now do at
+# 09:16:00 (Icarus and Icefield at 09:18:00). NIFTY's options out of it are kept while the file and the day stay the same; a new
+# list (contract_list_job) is noticed at the next look.
+_LIST: dict = {}
+_LIST_LOCK = threading.Lock()
+
+
+def _list_key():
+    """What the kept list belongs to, None = there is no file to look at."""
+    try:
+        from app.fetcher.zerodha_instruments import INSTRUMENTS_PATH
+        st = INSTRUMENTS_PATH.stat()
+        return str(INSTRUMENTS_PATH), st.st_mtime_ns, st.st_size, date.today()
+    except Exception:
+        return None
+
+
+def _nifty_list(load, api_key=None, access_token=None):
+    """NIFTY's options, or what `load` gives when there is nothing to keep. The caller must not change it."""
+    key = _list_key()
+    if key is None:
+        return load(api_key, access_token)
+    with _LIST_LOCK:                                       # two at once: one reads, the other waits for it
+        if _LIST.get("key") != key:
+            df = load(api_key, access_token)
+            own = None if df is None or df.empty else df[
+                (df["exchange"] == "NFO") & (df["name"] == "NIFTY") & (df["instrument_type"].isin(["CE", "PE"]))]
+            if own is None or own.empty:
+                return df
+            _LIST.update(key=key, df=own)
+        return _LIST["df"]
+
+
+def warm_list() -> None:
+    """The engines call this while their entry is still to come. One try for each list; never downloads, never raises."""
+    try:
+        from app.fetcher.zerodha_instruments import list_is_usable, load_instruments_df
+        key = _list_key()
+        if key is None or key in (_LIST.get("key"), _LIST.get("tried")) or not list_is_usable():
+            return
+        _LIST["tried"] = key
+        _nifty_list(load_instruments_df)
+    except Exception as e:
+        write_audit_log(f"[IC][SELECT] the contract list could not be read ahead: {e!r}")
+
+
+def _ask(call, what):
+    """Kite limits the quote calls of a second, and two strategies now ask in the same instant. Whoever is turned away asks once more
+    when that second is over, as the tick engine and the order layer do. (31 such pairs in the logs of Nov and Dec 2026: all answered.)"""
+    try:
+        return call(what)
+    except Exception as e:
+        if "too many requests" not in repr(e).lower():
+            raise
+        time.sleep(1.1)
+        return call(what)
+# ── ENTRY_ON_TIME_20270101 END ──
+
+
 # ============================================================================
 # I/O ADAPTER — the only impure function
 # ============================================================================
@@ -181,7 +243,7 @@ def snapshot_weekly_chain(
             get_nifty_spot,
         )
 
-        df = load_instruments_df(api_key, access_token)
+        df = _nifty_list(load_instruments_df, api_key, access_token)      # ── ENTRY_ON_TIME_20270101 ──
 
         # ── CHAIN_SELF_SUFFICIENT 20260819 ─────────────────────────────
         # The CSV path is a CACHE, not a dependency. load_instruments_df ->
@@ -239,7 +301,7 @@ def snapshot_weekly_chain(
         # day was skipped even though this very kite object could quote.
         spot = 0.0
         try:
-            _q = kite.ltp(["NSE:NIFTY 50"]) or {}
+            _q = _ask(kite.ltp, ["NSE:NIFTY 50"]) or {}
             spot = float((_q.get("NSE:NIFTY 50") or {}).get("last_price") or 0)
         except Exception as e:
             write_audit_log(f"[IC][SELECT] kite.ltp spot failed {e!r}")
@@ -270,7 +332,7 @@ def snapshot_weekly_chain(
                 out = {}
                 for i in range(0, len(syms), KITE_QUOTE_BATCH):
                     batch = [f"NFO:{s}" for s in syms[i : i + KITE_QUOTE_BATCH]]
-                    q = kite.quote(batch)
+                    q = _ask(kite.quote, batch)
                     for k, v in q.items():
                         out[k.split(":", 1)[1]] = float(
                             v.get("last_price") or 0.0

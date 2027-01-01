@@ -25,6 +25,9 @@ def _mk(name):
 for n in ["app", "app.event_bus", "app.config", "app.risk", "app.marketdata",
           "app.db", "app.api", "app.engine", "app.engine.ic", "app.utils"]:
     _mk(n)
+# ── ENTRY_ON_TIME_20270101 ── ic_engine needs the real one: whose basket goes first, and how old prices may be
+_et = Path(__file__).resolve().parents[1] / "entry_turn.py"
+exec(compile(_et.read_text(encoding="utf-8"), str(_et), "exec"), _mk("app.engine.entry_turn").__dict__)
 
 _mk("app.event_bus.audit_logger").write_audit_log = lambda *a, **k: None
 

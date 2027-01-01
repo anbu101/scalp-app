@@ -4,8 +4,9 @@
 #
 # Live / Paper and the backtest choose a strike by the same rule (the dearest premium at or under the
 # leg's cap). They read different prices: the backtest the close of the minute before entry, the app
-# one quote of the chain a few seconds into the entry minute. A strike sitting right at the cap can
-# fall on either side, and the parity report then shows "different strikes" with nothing to say why.
+# one quote of the chain at its start (some seconds into it before ENTRY_ON_TIME_20270101). A strike
+# sitting right at the cap can fall on either side, and the parity report then shows "different
+# strikes" with nothing to say why.
 #
 # Every pick now leaves one line here: when it was made, the cap, what was picked, and the few
 # strikes either side of the cap with the prices the app saw. The parity report reads it back.
@@ -30,6 +31,8 @@ NEAR_N = 4          # strikes kept on each side of the cap
 KEEP_DAYS = 400     # older day files are removed (a few KB a day)
 _swept: Dict[str, Optional[str]] = {"day": None}
 _LOCK = threading.Lock()   # several strategy threads write the same day file
+_READ: Dict[str, float] = {}      # ── ENTRY_ON_TIME_20270101 ── strategy → when the chain of its next basket was read
+READ_FRESH_S = 300                # older than this it belongs to a morning that ended before its pick
 
 
 def root() -> Path:
@@ -118,10 +121,19 @@ def note_ic(sid, book, kind, legs_cfg, ce, pe, sel, now=None) -> None:
         pass
 
 
+def chain_read(sid, now=None) -> None:
+    """── ENTRY_ON_TIME_20270101 ── (TD-298) Tigris says when it read its prices: on LIVE it may then wait for a condor, and the
+    record of the pick names the second of the prices."""
+    _READ[str(sid)] = float(now if now is not None else time.time())
+
+
 def note_tsg(sid, book, kind, legs_cfg, ladder, planned, now=None) -> None:
     """Tigris / Tigris 2: one line per leg of the morning basket. `planned` = the legs plan_entry
     returned, or None when the day was skipped (the caps and the chain are still worth keeping)."""
     try:
+        read = _READ.pop(str(sid), None)                   # ── ENTRY_ON_TIME_20270101 ──
+        if now is None and read is not None and 0 <= time.time() - read < READ_FRESH_S:
+            now = read
         by = {getattr(l, "leg_id", None): l for l in (planned or [])}
         for cfg in legs_cfg or []:
             try:

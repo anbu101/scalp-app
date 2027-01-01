@@ -60,8 +60,9 @@ from app.config.strategy_loader import load_strategy_config, load_strategy_confi
 from app.risk.strategy_max_loss_guard import resolve_execution_mode
 from app.marketdata.ltp_store import LTPStore
 
+from app.engine.entry_turn import entry_turn, too_old   # ── ENTRY_ON_TIME_20270101 ──
 from app.engine.ic.ic_selection import (
-    snapshot_weekly_chain, select_ic_strikes, build_chain_candidates,
+    snapshot_weekly_chain, select_ic_strikes, build_chain_candidates, warm_list,
 )
 from app.engine.ic.ic_group_manager import ICGroupManager, DEFAULT_LEGS
 from app.engine.ic import ic_carry_store
@@ -148,7 +149,16 @@ def entry_window_state(now: datetime, entry_hm: str, grace_s: int) -> str:
     return "LATE"
 
 
+def nap(poll_s: float, wake_at: Optional[datetime], now: datetime) -> float:
+    """── ENTRY_ON_TIME_20270101 ── (TD-298) the pause before the next pass: poll_s, or less when the entry minute starts before that.
+    The strikes are chosen from the prices at its start, as the backtest does from the close of the minute before (it was up to
+    IDLE_POLL_S later)."""
+    return poll_s if wake_at is None else max(0.0, min(poll_s, (wake_at - now).total_seconds()))
+
+
 class ICEngine:
+
+    _wake_at: Optional[datetime] = None        # ── ENTRY_ON_TIME_20270101 ── today's entry, while it is still to come
 
     def __init__(self, group_manager: ICGroupManager, broker_manager):
         self.gm = group_manager
@@ -215,7 +225,7 @@ class ICEngine:
             except Exception as e:
                 write_audit_log(f"[IC][{self.sid}][ENGINE][STEP_ERR] {repr(e)}")
                 slept = IDLE_POLL_S
-            time.sleep(slept)
+            time.sleep(nap(slept, self._wake_at, now_ist()))    # ── ENTRY_ON_TIME_20270101 ──
 
     # ------------------------------------------------------------------
     # ── WING_REACH_20261111 ── the ₹4 wings sit beyond ±1500 on most
@@ -408,14 +418,15 @@ class ICEngine:
         expiry, rows, ltps = snapshot_weekly_chain(
             kite_data, api_key, access_token,
             strike_range=self._wing_reach())   # ── WING_REACH_20261111 ──
-        if expiry is None:
-            return None, [], [], {}
+        if expiry is None or (rows and not any((v or 0) > 0 for v in (ltps or {}).values())):      # ── ENTRY_ON_TIME_20270101 ── (DEF-444)
+            return None, [], [], {}                # contracts, and not one price: no answer, not "no strike under the cap"
         ce, pe, tokens = build_chain_candidates(rows, ltps)
         return expiry, ce, pe, tokens
 
     # ------------------------------------------------------------------
     def _step(self, now: datetime) -> float:
         """One scheduler iteration. Returns seconds to sleep."""
+        self._wake_at = None                                    # ── ENTRY_ON_TIME_20270101 ──
         # ── TRADING_DAY_GATE_20260816 BEGIN ── (2026-08-15 incident #2:
         # Saturday morning machine cancelled a Friday carry's GTTs and
         # hammered morning_square_off against a closed exchange — the
@@ -652,6 +663,10 @@ class ICEngine:
         #    LATE still hard-consumes — the grace window bounds all retries.
         if self._attempt_date != today:
             state = entry_window_state(now, entry_hm, grace)
+            if state == "BEFORE":                               # ── ENTRY_ON_TIME_20270101 ──
+                self._wake_at = hm_to_dt(entry_hm, now)
+                if str(cfg.get("trade_execution_mode") or "PAPER").strip().upper() != "OFF":
+                    warm_list()
             if state == "IN_WINDOW":
                 if self.gm.has_open_group():
                     # carry-morning overrun (D8: block until resolved).
@@ -778,6 +793,13 @@ class ICEngine:
                          f"{self.sid}: config unreadable — forced PAPER this session",
                          severity="error", strategy_id=self.sid)
 
+        # ── ENTRY_ON_TIME_20270101 ── (DEF-459) LIVE a moment ago, and not now: a file that cannot be read for an instant counts as Paper,
+        # and a LIVE day would quietly become a paper one
+        if mode != "LIVE" and raw_mode in ("LIVE", "PAPER_LIVE"):
+            write_audit_log(f"[IC][{self.sid}][ENGINE] the settings said {raw_mode}, and a moment later they did not (changed, or not readable) — "
+                            "RETRYING inside grace window")
+            return "RETRY"
+
         # ── TRADING_DAY_GATE_20260816 ── market-day sanity, now FAIL
         # CLOSED (entry-path doctrine: doubt → no entry today) and
         # holiday-aware (is_market_open routes through the trading-day
@@ -805,10 +827,12 @@ class ICEngine:
                             f"RETRYING inside grace window")
             return "RETRY"
 
+        began = now_ist()                                  # ── ENTRY_ON_TIME_20270101 ──
         expiry, rows, ltps = snapshot_weekly_chain(
             kite_data, api_key, access_token,
             strike_range=self._wing_reach())   # ── WING_REACH_20261111 ──
-        if expiry is None:
+        # ── ENTRY_ON_TIME_20270101 ── (DEF-444) contracts, and not one price: an answer like that used to cost the whole day
+        if expiry is None or (rows and not any((v or 0) > 0 for v in (ltps or {}).values())):
             # Session-refresh races and instruments-regeneration windows land
             # here (2026-07-29 incident: InputException at 09:18:02 while the
             # data session refreshed at 09:18:02 and instruments.csv rebuilt
@@ -851,7 +875,11 @@ class ICEngine:
                     self.gm.await_open_drop({"entry_ts": int(hm_to_dt(cfg.get("entry_time", "09:18"), now_ist()).timestamp()),
                                              "pct": _pct})
 
-            opened = self.gm.enter_day(selection, mode=mode)
+            with entry_turn(self.sid, mode):                # ── ENTRY_ON_TIME_20270101 ──
+                if too_old(began, now_ist()):
+                    write_audit_log(f"[IC][{self.sid}][ENGINE] the prices are too old (the computer slept, or a request hung) — RETRYING inside grace window")
+                    return "RETRY"
+                opened = self.gm.enter_day(selection, mode=mode)
             _ref = getattr(self.gm, "og_refused", None)     # ── OPEN_GUARD_20261217 ──
             if not _ref:
                 break

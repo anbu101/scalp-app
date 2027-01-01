@@ -385,7 +385,9 @@ def differences(res: dict) -> List[str]:
     for r in rows:
         b, a = r.get("bt"), r.get("app")
         if r["status"] == "DIFF_STRIKE":
-            both(b, a, " (both prices stood at the limit)" if (r.get("cap_tie") or {}).get("tie") in ("yes", "likely") else "")
+            tie = (r.get("cap_tie") or {}).get("tie")
+            both(b, a, " (one price was within the limit, the other over it)" if tie in ("yes", "likely")      # ── ENTRY_ON_TIME_20270101 ──
+                 else " (the backtest's strike was not free on its account)" if tie == "blocked" else "")
             left(b, a, r, f"{_what(b)} / {_what(a)}" if _what(b) != _what(a) else _what(a), b["entry_ts"])
         elif r["status"] == "MATCHED":
             if abs(r.get("entry_delta_min") or 0) >= 1:

@@ -34,7 +34,8 @@
 #
 # BACKTEST-PARITY DIVERGENCE LEDGER (documented, intentional):
 #   - Entry price : live fill (market, ~09:16:02) vs backtest prev-candle
-#     close. Entry IV anchors solve from the ACTUAL fill.
+#     close. Entry IV anchors solve from the prices the strikes were
+#     chosen from (── ENTRY_ON_TIME_20270101 ──; it was the actual fill).
 #   - Exit fills  : live market-order fills vs backtest at that candle's
 #     close. Slippage on fast moves makes live MTM_SL days worse than
 #     booked backtest ones — treat backtest SL losses as a floor (noted
@@ -294,7 +295,7 @@ class TsgDayCore:
         return [i for i, l in self.legs.items() if l.state == L_OPEN]
 
     def set_entry_iv(self, leg_id: str, iv: Optional[float]) -> None:
-        """IV11 anchor from the actual fill. None → leg unmonitored today
+        """IV11 anchor (── ENTRY_ON_TIME_20270101 ── see tsg_manager._anchor_entry_ivs). None → leg unmonitored today
         (backtest iv_entry_solve_fail parity)."""
         l = self.legs[leg_id]
         l.entry_iv = iv

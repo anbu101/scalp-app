@@ -25,6 +25,12 @@ const rs = (v, d = 0) => fmtMoney(v, { sign: false, dp: d });
 const cost = (v) => toneOf(v == null ? null : -v);       // slippage: + is a cost
 const gain = toneOf;                                     // gap: − is LIVE behind
 const day = (d) => fmtDay(d, { weekday: false });
+/* ── ENTRY_ON_TIME_20270101 ── (TD-298) the legs on another strike: {n, rs, ties, ties_rs, blocked, blocked_rs} */
+function otherStrike(o) {
+  const left = o.n - o.ties - o.blocked;
+  return `${count(o.n, "leg")}: ${[[o.ties, count(o.ties, "tie at the cap", "ties at the cap"), o.ties_rs], [o.blocked, `${o.blocked} because the backtest's strike was not free on the account`, o.blocked_rs],
+    [left, `${left} not explained`, o.rs - o.ties_rs - o.blocked_rs]].filter(([k]) => k > 0).map(([, t, v]) => `${t} (${rs(v)})`).join(", ")}`;
+}
 
 export default function TrustPanel({ card }) {
   const [data, setData] = useState(null);
@@ -71,6 +77,7 @@ export default function TrustPanel({ card }) {
   const cur = sources.find((x) => x.source === src);
   const sum = (cur && cur.summary) || {};
   const sids = Array.from(new Set([...Object.keys(sum.S || {}), ...Object.keys(sum.G || {})])).sort();
+  const told = sids.filter((sid) => { const o = ((sum.other_strike || {})[sid] || {})[view]; return o && o.ties + o.blocked > 0; });   // ── ENTRY_ON_TIME_20270101 ──
 
   return (
     <div style={box}>
@@ -153,6 +160,13 @@ export default function TrustPanel({ card }) {
               </tbody>
             </table>
           </div>
+          {/* ── ENTRY_ON_TIME_20270101 ── */}
+          {told.length > 0 && (
+            <div style={{ fontSize: 11, color: colors.text.muted, marginTop: spacing.xs }}>
+              Other strike. {told.map((sid) => `${nameOf(sid)}, ${otherStrike(sum.other_strike[sid][view])}.`).join(" ")}
+              {" "}A tie at the cap: LIVE and the backtest read the price of one strike at different moments; for one of them it was within the premium cap, for the other over it.
+            </div>
+          )}
           {/* ── TRUST_EDITION_20261218 ── the same sessions through the backtest at the app's current default settings */}
           {sids.some((sid) => (((sum.edition || {})[sid] || {}).views || {})[view]) && (
             <>

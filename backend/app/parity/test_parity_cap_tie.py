@@ -286,6 +286,56 @@ check("TC-CAPTIE-0016", "…another folder with no record: the same row is only 
 check("TC-CAPTIE-0016", "…the result is stored and read back whole (plain JSON), and the pack is removed",
       json.loads(json.dumps(res, default=str))["rows"][0].get("cap_tie", row["cap_tie"]) is not None and not any(os.path.exists(x) for x in packs))
 
+# ── TC-CAPTIE-0017…0019 ── ── ENTRY_ON_TIME_20270101 ── (DEF-445) the account guard left the backtest's strike out.
+# 23 Dec 2026, Icefield LIVE on the VPS: the adjustment buy at 12:43:45 saw 25550 CE at 115.90 under its ₹120 cap. Another
+# strategy on the account was short that call, so the app bought 25600 CE.
+C500, C550, C600 = "NIFTY26DEC25500CE", "NIFTY26DEC25550CE", "NIFTY26DEC25600CE"
+CHELD = {C550: [(T(12, 42), 117.0, 117.5, 114.0, 115.2), (T(12, 43), 115.85, 117.0, 114.5, 116.4)],
+         C600: [(T(12, 42), 93.0, 93.4, 91.0, 91.6), (T(12, 43), 92.00, 93.1, 91.2, 92.7)]}
+
+
+def held_case(book="LIVE", pick=C600, prices=((C550, 115.9), (C600, 92.1)), took=C550, fallback=False, sid="IC_V4", at=T(12, 43, 45)):
+    root = Path(tempfile.mkdtemp(prefix="picksh_"))
+    PR.root = lambda: root
+    PR.note(sid, book, "ADJ", "L1A", "BUY", "CE", 120, pick, list(prices), fallback=fallback, now=at)
+    PR.root = _real
+    px = {C550: 115.85, C600: 92.00}[took]
+    rows = PC.match([leg(took, "BUY", px, T(12, 43), 90.0, T(14, 0))], [leg(pick, "BUY", dict(prices)[pick], at + 1, 95.0, T(14, 0), book=book)])
+    return PC.tag_cap_ties(rows, sid, book, D, CHELD, root)
+
+
+hr = held_case()
+h = hr[0]["cap_tie"]
+check("TC-CAPTIE-0017", "LIVE: the app saw the backtest's strike under its cap and took the next one: not free on the account, said in one plain sentence",
+      hr[0]["status"] == "DIFF_STRIKE" and h["tie"] == "blocked" and h["sym"] == C550 and (h["bt_px"], h["app_px"], h["cap"]) == (115.85, 115.9, 120.0)
+      and h["text"] == f"the app would have taken {C550} too (₹115.90, cap ₹120), but it was not free on the account (another trade or an old stop order in it): it took the next strike", h)
+hs = PC.summarise(hr)
+check("TC-CAPTIE-0017", "the summary counts it apart from the ties, the verdict is as before, the line says it in 30 characters",
+      (hs["cap_blocked"], hs["cap_ties"], hs["diff_strike"]) == (1, 0, 1) and hs["verdict"] == "same trades, different strikes"
+      and PC.line_for(dict(res, summary=hs)) == "Icefield ⚠ 1 strike not free"
+      and PC.line_for(dict(res, summary=dict(hs, diff_strike=2, cap_blocked=2))) == "Icefield ⚠ 2 strikes not free"
+      and PC.line_for(dict(res, summary=dict(hs, diff_strike=2, cap_blocked=1, cap_ties=1))) == "Icefield ⚠ 2 different strike · 1 tie", hs)
+x = held_case(book="PAPER")[0]["cap_tie"]
+check("TC-CAPTIE-0018", "a paper book has no guard: the same prices are not explained, as before", x["tie"] == "no" and "do not explain" in x["text"], x)
+x = held_case(fallback=True)[0]["cap_tie"]
+check("TC-CAPTIE-0018", "a wing taken for want of any under the cap is no case of it", x["tie"] != "blocked", x)
+x = held_case(prices=((C550, 120.4), (C600, 92.1)))[0]["cap_tie"]
+check("TC-CAPTIE-0018", "the strike stood over the cap when the app looked (120.40): a tie", x["tie"] == "yes", x)
+x = held_case(pick=C550, prices=((C550, 115.9), (C600, 115.9)), took=C600)[0]["cap_tie"]
+check("TC-CAPTIE-0018", "two strikes at the same price: nothing was left out", x["tie"] != "blocked", x)
+x = held_case(prices=((C550, 120.0), (C600, 92.1)))[0]["cap_tie"]
+check("TC-CAPTIE-0018", "the strike stood exactly at the cap (120.00), which still counts as under it: not free", x["tie"] == "blocked", x)
+x = held_case(prices=((C500, 118.0), (C550, 121.0), (C600, 92.1)))[0]["cap_tie"]
+check("TC-CAPTIE-0018", "the strike that was not free is a third one, the backtest's stood over the cap: a tie", x["tie"] == "yes" and x["sym"] == C550, x)
+x = held_case(at=T(12, 50, 45))[0]["cap_tie"]
+check("TC-CAPTIE-0018", "picked seven minutes apart: a timing difference, whatever was free", x["tie"] == "no" and "min apart" in x["text"], x)
+check("TC-CAPTIE-0018", "a result stored before this change reads as it did",
+      PC.line_for(dict(res, summary={k: v for k, v in hs.items() if k != "cap_blocked"})) == "Icefield ⚠ 1 different strike")
+vt = PC.tag_cap_ties(PC.match([b], [a]), "VET_V1", "PAPER", D, CIDX, none)[0]
+check("TC-CAPTIE-0019", "Velvet's short is chosen by its distance from the index, not by a cap: never called a tie", vt["status"] == "DIFF_STRIKE" and "cap_tie" not in vt, vt)
+vb = PC.tag_cap_ties(PC.match([dict(b, side="BUY")], [dict(a, side="BUY")]), "VET_V1", "PAPER", D, CIDX, none)[0]
+check("TC-CAPTIE-0019", "its wing has a cap: still labelled", (vb.get("cap_tie") or {}).get("tie") == "likely", vb)
+
 print(f"\n{OK[0]} passed, {len(FAILS)} failed")
 if FAILS:
     print("FAILED:", *FAILS, sep="\n  ")

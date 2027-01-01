@@ -1037,8 +1037,8 @@ def tag_vet_near(rows: List[dict], idx: dict, d: date) -> List[dict]:
 
 # ── PICK_RECORD_20261218 BEGIN ── (TD-297) a different strike that was only a tie at the cap ──────
 # Both sides pick the dearest premium at or under the leg's cap. The backtest reads the close of the
-# minute before entry, the app a quote a few seconds into the entry minute, so a strike sitting at
-# the cap can fall on either side. Such a row is still "Different strike", but it now says so, with
+# minute before entry, the app a quote at the start of the entry minute (some seconds into it before
+# ENTRY_ON_TIME_20270101), so a strike sitting at the cap can fall on either side. Such a row is still "Different strike", but it now says so, with
 # the cap and the two prices: the app's from its pick record (exports/picks), the backtest's from
 # the replay's own candles. A leg entered on an earlier day is marked "carried in", so the same
 # pick is not read as a new difference on the day it is closed.
@@ -1106,6 +1106,24 @@ def _cap_tie(b: dict, a: dict, rec: Optional[dict], cidx: dict) -> dict:
     return outs[0]
 
 
+def by_cap(sid: str, side: str) -> bool:
+    """── ENTRY_ON_TIME_20270101 ── is this leg's strike the dearest under a premium cap? Velvet's short is not: it is chosen by its
+    distance from the index, so it can never be a tie at the cap."""
+    return not (sid == "VET_V1" and side == "SELL")
+
+
+def _left_out(rec: Optional[dict]) -> Optional[str]:
+    """── ENTRY_ON_TIME_20270101 ── (DEF-445) LIVE: the strike the cap gives from the prices on record, when the app took a cheaper
+    one. Nothing but the account guard does that (broker_truth.open_block): the contract was not free on the account, because a
+    trade was open or on its way in it, or an old stop order stood in it. The record does not say which. A paper book has no
+    guard, and a wing taken for want of any under the cap is no case of it."""
+    if not rec or rec.get("book") != "LIVE" or not rec.get("pick") or rec.get("fallback") or rec.get("px") is None:
+        return None
+    under = [(float(x[1]), str(x[0])) for x in rec.get("near") or [] if len(x) >= 2 and float(x[1]) <= float(rec["cap"])]
+    best = max(under, default=None)
+    return best[1] if best and best[1] != rec["pick"] and best[0] > float(rec["px"]) else None
+
+
 def _cap_tie_at(b: dict, a: dict, rec: Optional[dict], own: float, other: Optional[float]) -> dict:
     steps = int(round(abs((a.get("strike") or 0) - (b.get("strike") or 0)) / STRIKE_STEP))
     apart = abs(int(a["entry_ts"]) - int(b["entry_ts"]))
@@ -1125,6 +1143,11 @@ def _cap_tie_at(b: dict, a: dict, rec: Optional[dict], own: float, other: Option
     if apart > CAP_TIE_MAX_S:
         out["tie"] = "no"
         out["text"] = f"picked {apart / 60:.0f} min apart: a timing difference, not a tie at the cap"
+        return out
+    if _left_out(rec) == bs:                               # ── ENTRY_ON_TIME_20270101 ── (DEF-445)
+        out.update(tie="blocked", sym=bs, bt_px=own, app_px=near.get(bs))
+        out["text"] = (f"the app would have taken {bs} too (₹{near[bs]:.2f}, cap ₹{cap:g}), but it was not free on the account "
+                       f"(another trade or an old stop order in it): it took the next strike")
         return out
     if cap is not None and other is not None and app_saw[bs] is not None:
         def rule(saw):
@@ -1166,7 +1189,7 @@ def tag_cap_ties(rows: List[dict], sid: str, book: str, d: date, cidx: dict, pic
             b, a = r.get("bt"), r.get("app")
             if r.get("status") in ("MATCHED", "DIFF_STRIKE") and a and a.get("entry_day") and a["entry_day"] < d.isoformat():
                 r["carried_in"] = True
-            if r.get("status") != "DIFF_STRIKE" or not a or not b:
+            if r.get("status") != "DIFF_STRIKE" or not a or not b or not by_cap(sid, a.get("side")):
                 continue
             rec = PR.find(recs(a.get("entry_day") or d.isoformat()), sid, book, a["symbol"], a["entry_ts"], action=a.get("side")) if PR else None
             r["cap_tie"] = _cap_tie(b, a, rec, cidx or {})
@@ -1547,6 +1570,7 @@ def summarise(rows: List[dict]) -> dict:
             # ── PICK_RECORD_20261218 ── different strikes that were a tie at the cap; legs entered on an earlier day
             "cap_ties": sum(1 for r in rows if r["status"] == "DIFF_STRIKE" and (r.get("cap_tie") or {}).get("tie") in ("yes", "likely")),
             "cap_ties_likely": sum(1 for r in rows if r["status"] == "DIFF_STRIKE" and (r.get("cap_tie") or {}).get("tie") == "likely"),
+            "cap_blocked": sum(1 for r in rows if r["status"] == "DIFF_STRIKE" and (r.get("cap_tie") or {}).get("tie") == "blocked"),   # ── ENTRY_ON_TIME_20270101 ──
             "diff_strike_carried": sum(1 for r in rows if r["status"] == "DIFF_STRIKE" and r.get("carried_in")),
             # ── PARITY_STOP_NEAR_20261221 ── stops either side of the bar's high / low, and their adjustments
             "stop_near": len(stop_near), "stop_follow": len(stop_follow), "stop_explained": len(stop_explained),
@@ -1943,6 +1967,8 @@ def line_for(res: dict) -> str:
         sn_ = " · stop near the line" if s.get("stop_near") else ""   # ── PARITY_STOP_NEAR2_20261222 ──
         if k and k >= n:
             return f"{name}{tag} ⚠ {n} strike tie{'s' if n != 1 else ''} at the cap" + sn_
+        if n and s.get("cap_blocked", 0) >= n:             # ── ENTRY_ON_TIME_20270101 ──
+            return f"{name}{tag} ⚠ {n} strike{'s' if n != 1 else ''} not free" + sn_
         return f"{name}{tag} ⚠ {n} different strike" + (f" · {k} tie{'s' if k != 1 else ''}" if k else "")
     parts = [f"{s[k]} {k}" for k in ("missed", "extra") if s.get(k)]
     if s.get("exit_missed"):                               # ── VET_NEAR_OBS_20261106 ──

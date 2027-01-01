@@ -488,6 +488,35 @@ if (scripts / "trust_first_look.py").exists():
 else:
     check("TC-TRUST-0080", "bundled copy: no scripts folder, the engine is in the app", hasattr(TC, "compute"))
 
+# ── TC-TRUST-0141: ── ENTRY_ON_TIME_20270101 ── (TD-298) "Other strike" told apart, through the whole calculation ──
+print("another strike")
+from app.engine import pick_record as PR  # noqa: E402
+OTHER = "NIFTY26D2226450CE"                                            # the backtest's short; the app sold IC1
+f = TREE / "exports" / "trust_config.json"
+c = json.loads(f.read_text())
+c["sessions"].append({"day": DAY, "strategy_id": "IC_V2", "mode": "LIVE", "degraded": False, "config_hash": "h1"})
+f.write_text(json.dumps(c))
+r = sqlite3.connect(REC)
+r.executemany("INSERT INTO backtest_candles_1m VALUES (?,?,?,?,?,?,?)",
+              [(OTHER, ts(DAY, hm), o, max(o, cl), min(o, cl), cl, "2026-12-22") for hm, o, cl in (("09:17:00", 84.0, 84.9), ("09:18:00", 85.4, 86.0), ("15:14:00", 30.0, 30.0))])
+r.commit()
+r.close()
+PR.root = lambda: TREE / "exports" / "picks"
+PR.note("IC_V2", "LIVE", "ENTRY", "L1", "SELL", "CE", 85, IC1, [(OTHER, 85.6), (IC1, 50.0)], now=ts(DAY, "09:18:01"))
+
+
+def one_short(sid, d1, d2, by_day):
+    legs = [] if sid != "IC_V2" else [{"symbol": OTHER, "side": "SELL", "qty": 65, "entry_ts": ts(DAY, "09:18:00"), "exit_ts": ts(DAY, "15:14:00"),
+                                       "entry": 84.9, "exit": 30.0, "reason": "EOD", "condition": "L1"}]
+    return {"strategy_id": sid, "variants": 1, "took_s": 0.0, "notes": [], "legs": legs}
+
+
+o = TJ.analyse(TREE, DAY, DAY, recorder=REC, replay=one_short)
+views = (o["summary"].get("other_strike") or {}).get("IC_V2") or {}
+v = views.get("ALL") or {}
+check("TC-TRUST-0141", "the cap was 85: 84.90 on the backtest's candle, 85.60 in this machine's own pick record: the saved result says one tie, with the ₹ of the table's own line",
+      (v.get("n"), v.get("ties"), v.get("blocked")) == (1, 1, 0) and set(views) == set(TC.VIEWS) and v["rs"] == v["ties_rs"] == round(sum(float(x["contract"]) for x in o["pairs"] if x["line"] == "contract"), 2), (v, o["notes"]))
+
 shutil.rmtree(ROOT, ignore_errors=True)
 print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")
 if FAILS:

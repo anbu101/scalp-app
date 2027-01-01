@@ -497,6 +497,14 @@ w = [VP.differences({"day": D.isoformat(), "rows": PC.match([dict(K1)], [x])}) f
 check("TC-PAR-0244 with another strike the time out is told too when it was not the same minute, and not when it was",
       w == [["backtest sold 25400 PE 09:16, VPS sold 25450 PE 09:16", "25400 PE / 25450 PE: backtest bought it back 12:27, VPS 12:16"],
             ["backtest sold 25400 PE 09:16, VPS sold 25450 PE 09:16"]], w)
+w = []                                                                    # ── ENTRY_ON_TIME_20270101 ── (DEF-445)
+for tie in ("yes", "likely", "blocked", "no", None):
+    x = PC.match([dict(K1)], [sec(K2, 0, 11 * 60 + 30)])
+    x[0]["cap_tie"] = {"tie": tie}
+    w += VP.differences({"day": D.isoformat(), "rows": x})
+base = "backtest sold 25400 PE 09:16, VPS sold 25450 PE 09:16"
+check("TC-PAR-0246 another strike says why when that is known: the price was on either side of the limit, or the backtest's strike was not free",
+      w == [f"{base} (one price was within the limit, the other over it)"] * 2 + [f"{base} (the backtest's strike was not free on its account)", base, base], w)
 MODE.update(SNX_V1="differ", BB_V3="same")
 meta(T(D, "16:30"))
 

@@ -32,7 +32,10 @@ LEG = lambda s, a, b: {"symbol": s, "side": "BUY", "type": s[-2:], "qty": 20, "e
 DIFF = {"ok": True, "strategy_id": "IC_V4", "name": "Icefield", "day": D, "book": "LIVE", "took_s": 1.2, "notes": [], "replayed_from": D,
         "summary": {"verdict": "trades differ", "matched": 0, "diff_strike": 0, "missed": 1, "extra": 1, "same_minute": 0, "paired": 0, "bt_pnl": 100, "app_pnl": 200},
         "rows": [{"status": "MISSED", "bt": LEG("SENSEX26DEC82500PE", "13:03", "15:11"), "app": None, "bt_pnl": 100},
-                 {"status": "EXTRA", "bt": None, "app": LEG("SENSEX26DEC82700PE", "12:16", "15:11"), "app_pnl": 200}]}
+                 {"status": "EXTRA", "bt": None, "app": LEG("SENSEX26DEC82700PE", "12:16", "15:11"), "app_pnl": 200},
+                 {"status": "DIFF_STRIKE", "bt": LEG("NIFTY26DEC25550CE", "12:43", "13:30"), "app": LEG("NIFTY26DEC25600CE", "12:43", "13:30"), "bt_pnl": 1, "app_pnl": 2,      # ── ENTRY_ON_TIME_20270101 ──
+                  "cap_tie": {"tie": "blocked", "text": "the app would have taken NIFTY26DEC25550CE too (₹115.90, cap ₹120), but it was not free on the account (another trade or an old stop order in it): it took the next strike"}}]}
+DIFF["summary"].update(diff_strike=1, cap_blocked=1)
 WIDE = """() => [...document.querySelectorAll('[aria-label="Whose trades"], [aria-label="Whose trades"] button')].filter(e => e.getBoundingClientRect().right > innerWidth + 1).length"""
 
 
@@ -112,6 +115,8 @@ def main():
             pg.get_by_role("button", name="6 extra").click()
             pg.get_by_text("Dhivakar VPS (live)").wait_for()
             check("TC-PAR-0238", pg.get_by_text("App (live)").count() == 0 and pg.get_by_text("Missed by Dhivakar VPS").count() == 1, f"{w}px: a comparison names the other computer, not \"App\"")
+            check("TC-PAR-0247", pg.get_by_text("Different strike · not free").count() == 1 and pg.get_by_text("but it was not free on the account").count() == 1
+                  and "1 strike not free" in pg.inner_text("body"), f"{w}px: a strike the account guard left out is named, with its reason under it")
             shot(pg, f"result-{w}-{theme}")
             check("TC-PAR-0237", pg.evaluate(WIDE) == 0 and not pg.errors, f"{w}px: the choice fits, no error on the page", pg.errors)
             if w == 1440:

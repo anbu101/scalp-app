@@ -209,10 +209,13 @@ def tigris(sid, mode="LIVE", entry_takes=205):
     rows = [{"tradingsymbol": s, "instrument_type": s[-2:], "strike": int(s[10:15]),
              "instrument_token": 1000 + int(s[10:15])} for s in f.kite.px]
 
-    def chain():
+    eng._chain = lambda: (F.EXP, rows, dict(f.kite.px))
+    enter = m.enter_day
+
+    def enter_day(chain, *, mode):             # ── ENTRY_ON_TIME_20270101 ── the time goes into the orders (a read this slow is too late now)
         w.sleep(entry_takes)
-        return F.EXP, rows, dict(f.kite.px)
-    eng._chain = chain
+        return enter(chain, mode=mode)
+    m.enter_day = enter_day
     eng._running = True
     HELD[sid] = m.has_open_day
     return w

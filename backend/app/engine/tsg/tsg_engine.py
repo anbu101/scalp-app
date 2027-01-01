@@ -12,6 +12,13 @@
 #      resolve_execution_mode (LIVE only when positively confirmed —
 #      degraded reads alert and drop to PAPER), snapshot the weekly chain
 #      (fail closed), gm.enter_day(). LATE skips the day with an alert.
+#      ── ENTRY_ON_TIME_20270101 ── (TD-298) the chain is read when the entry
+#      minute starts, not up to IDLE_POLL_S later: the backtest chooses its
+#      strikes from the close of the minute before. LIVE, the orders wait for
+#      a condor on the same account that closes last night's legs in that
+#      minute (_let_condor_close). A chain that cannot be read is asked for
+#      again while the window lasts (DEF-444). Mode, settings and clock are
+#      looked at once more right before the orders (DEF-459).
 #   2. OPEN BOOK: at each minute boundary (second >= 2, minute changed)
 #      → gm.on_minute(now).
 #   3. EOD: now >= exit_time → gm.square_off_all("EOD"), continuously
@@ -25,10 +32,11 @@ from typing import Optional
 
 from app.event_bus.audit_logger import write_audit_log
 from app.event_bus.inapp_events import record_alert
-from app.config.strategy_loader import load_strategy_config
+from app.config.strategy_loader import load_strategy_config, load_strategy_config_ex
 from app.risk.strategy_max_loss_guard import resolve_execution_mode
 
 from app.db import paper_price_repair as PPR   # ── OUTAGE_CATCHUP_20261224 ── (DEF-262)
+from app.engine.entry_turn import entry_turn, too_old   # ── ENTRY_ON_TIME_20270101 ──
 from app.engine.tsg.tsg_manager import TsgManager, STRATEGY_ID
 from app.execution import broker_truth as _BT   # ── TSG_CRASH_20261224 ──
 from app.services.still_working import beat   # ── STILL_WORKING_20261224 ──
@@ -39,6 +47,12 @@ IDLE_POLL_S = 5
 OPEN_POLL_S = 2
 DISPLAY_POLL_S = 4          # panel LTP/IV refresh cadence (display only)
 ENTRY_GRACE_S = 120
+# ── ENTRY_ON_TIME_20270101 ──
+CHAIN_RETRY_S = 1           # a chain that could not be read is asked for again after this…
+CHAIN_LAST_TRY_S = 10       # …until so little of the entry window is left: then the day is skipped with its alert
+CONDOR_WAIT_S = 10          # LIVE: the longest wait for a condor that is closing (on the VPS it took up to 8 s)
+CONDOR_LOOK_S = 0.2
+RETRY_SAY_S = 10            # no prices for so long: the user is told that it is still asking
 
 
 def now_ist() -> datetime:
@@ -59,7 +73,17 @@ def entry_window_state(now: datetime, entry_hm: str, grace_s: int) -> str:
     return "LATE"
 
 
+def nap(poll_s: float, wake_at: Optional[datetime], now: datetime) -> float:
+    """── ENTRY_ON_TIME_20270101 ── the pause before the next pass: poll_s, or less when the entry minute starts before that."""
+    return poll_s if wake_at is None else max(0.0, min(poll_s, (wake_at - now).total_seconds()))
+
+
 class TsgEngine:
+
+    _wake_at: Optional[datetime] = None        # ── ENTRY_ON_TIME_20270101 ── today's entry, while it is still to come
+    _unread: Optional[str] = None              # the day on which the chain could not be read, until it can
+    _retry_said: Optional[str] = None          # the day on which the user was told so
+    _kept: Optional[str] = None                # the day on which an entry was tried, refused, and not given up
 
     def __init__(self, manager: TsgManager, broker_manager):
         self.gm = manager
@@ -182,6 +206,146 @@ class TsgEngine:
             write_audit_log(f"[{self.tag}][SPOT_FAIL] {e!r}")
             return None
 
+    # ── ENTRY_ON_TIME_20270101 BEGIN ── (TD-298, DEF-444) ─────────────────
+    def _mode_now(self, cfg: dict) -> str:
+        """LIVE or PAPER as set at this moment, or OFF. "" = the settings file is there and cannot be read: nobody knows, ask again.
+        (The loader then gives the built-in settings, PAPER with 10 lots, and resolve_execution_mode() takes them for the user's.)"""
+        try:
+            if load_strategy_config_ex(self.sid)[1]:
+                write_audit_log(f"[{self.tag}][ENTRY] the settings cannot be read at this moment — asked again while the entry window lasts")
+                return ""
+        except Exception:
+            pass
+        mode, degraded = resolve_execution_mode(self.sid)
+        if degraded:
+            record_alert("TSG_MODE_DEGRADED",
+                         f"{self.sid} config unreadable — degraded to "
+                         "PAPER for today's entry",
+                         severity="error", strategy_id=self.sid,
+                         mode="paper")
+        return "OFF" if str(cfg.get("trade_execution_mode", "OFF")).upper() == "OFF" else mode
+
+    @staticmethod
+    def _has_prices(chain) -> bool:
+        expiry, rows, ltp = chain if chain else (None, [], {})
+        return bool(expiry and rows and any((v or 0) > 0 for v in (ltp or {}).values()))
+
+    @staticmethod
+    def _warm_list() -> None:
+        try:
+            from app.engine.ic.ic_selection import warm_list
+            warm_list()
+        except Exception:
+            pass
+
+    def _note_chain(self) -> None:
+        """The pick record names the second of these prices; the pick itself may come after the wait."""
+        try:
+            from app.engine import pick_record as _PR
+            _PR.chain_read(self.sid)
+        except Exception:
+            pass
+
+    def _mark_day(self, today: str) -> None:
+        """The entry time of the day was dealt with: a later start of the app has nothing to say about it (as Icarus and Icefield,
+        IC_LATE_ALERT_20261230). Read for the bell alone: no entry and no exit depends on it."""
+        try:
+            from app.engine.ic import ic_carry_store
+            ic_carry_store.mark_entry_day(self.sid, today)
+        except Exception as e:
+            write_audit_log(f"[{self.tag}][ENTRY] entry day not noted: {e!r}")
+
+    def _say_missed(self, cfg: dict, entry_hm: str, today: str) -> None:
+        """(DEF-460) The day's entry was really missed: the app was not running, the computer slept, or a pass hung. It is skipped as
+        before; what is new is that it is said, once. Nothing to say when Tigris is OFF, the market is closed, or the entry time was
+        dealt with before this start of the app."""
+        try:
+            from app.engine.ic import ic_carry_store
+            from app.utils.market_hours import is_market_open
+            raw = str(cfg.get("trade_execution_mode", "OFF")).upper()
+            if not is_market_open() or ic_carry_store.entry_day_marked(self.sid, today):
+                return
+            if raw == "OFF":                          # nothing to say; noted below, for it may be switched on later and the app restarted
+                pass
+            elif self._unread == today:               # it did ask, and no prices came
+                self.gm.enter_day((None, [], {}), mode=self._mode_now(cfg) or "PAPER")
+            else:
+                kept = self._kept == today            # each try was refused (margin short, holdings or settings not readable), until the end
+                self.gm._alert("TSG_SKIP" if kept else "TSG_LATE_SKIP",
+                               f"{self.sid}: " + ("nothing could be opened before the entry window ended" if kept else
+                                                  f"the app could not trade at the entry time ({entry_hm})") + " — NO ENTRY today",
+                               severity="warning", mode="live" if "LIVE" in raw else "paper")
+        except Exception as e:
+            write_audit_log(f"[{self.tag}][ENTRY] missed day not said: {e!r}")
+        self._mark_day(today)
+
+    def _let_condor_close(self, chain) -> bool:
+        """LIVE. Icarus and Icefield close last night's legs in this same minute, on the same account. Until they have bought back
+        their shorts that margin is not free, and a contract they still hold is refused to us or mixed with ours (28 Dec 2026: our
+        25300 PE, 31 Dec 2026: our wing 26200 CE). Our strikes come from `chain`, so they do not change by waiting. At most
+        CONDOR_WAIT_S, then the entry goes on as it always did. True = it waited."""
+        t0, first, why = time.monotonic(), "", ""
+        try:
+            condors = self._condors()
+            mine = self._strikes(chain) if condors else set()
+            while True:
+                why = next((w for w in (self._in_the_way(sid, gm, mine) for sid, gm in condors) if w), "")
+                if not why or time.monotonic() - t0 >= CONDOR_WAIT_S:
+                    break
+                first = first or why
+                time.sleep(CONDOR_LOOK_S)
+        except Exception as e:
+            write_audit_log(f"[{self.tag}][ENTRY][CONDOR_WAIT] {e!r} — not waiting")
+        if first:
+            write_audit_log(f"[{self.tag}][ENTRY] strikes chosen, orders after {time.monotonic() - t0:.1f} s: {first}"
+                            + (f"; still not done ({why}), the entry goes on" if why else ""))
+        return bool(first)
+
+    def _condors(self) -> list:
+        """The LIVE condors on this account whose morning close is due. None running, or none licensed: nothing to wait for."""
+        from app.engine.ic.ic_runtime import IC_STRATEGY_IDS, get_ic_manager
+        now, out = now_ist(), []
+        for sid in IC_STRATEGY_IDS:
+            gm = get_ic_manager(sid)
+            if gm is None or gm.is_paper() or not _BT._same_account(self.sid, sid):
+                continue
+            if now >= hm_to_dt(str((load_strategy_config(sid) or {}).get("next_open_time") or "09:16"), now):
+                out.append((sid, gm))
+        return out
+
+    def _strikes(self, chain) -> set:
+        """The contracts the caps give from this chain. Only to know what to wait for: the strikes are chosen in enter_day()."""
+        expiry, rows, ltp = chain
+        cfg, out = self._cfg(), set()
+        last = str(expiry) == now_ist().date().isoformat()
+        away = 0.0 if last else abs(float(cfg.get("wing_max_away", 0) or 0))     # Tigris 2's smaller limit for a wing, on all days but the last
+        for leg in TsgManager._legs_cfg(cfg):
+            cap = float(leg["premium_max"])
+            if away and leg["action"] == "BUY":
+                cap = min(cap, away)
+            under = [(ltp.get(r["tradingsymbol"]) or 0, r["tradingsymbol"]) for r in rows if r.get("instrument_type") == leg["opt_type"]]
+            under = [x for x in under if 0 < x[0] <= cap]
+            if under:
+                out.add(max(under, key=lambda x: x[0])[1])          # the first of two at one price, as select_strike takes it
+        return out
+
+    def _in_the_way(self, sid: str, gm, mine: set) -> str:
+        """What this condor still has to do before we trade: "" = nothing."""
+        core = gm.current_group()
+        legs = core.open_legs() if core is not None else []
+        for leg in legs:
+            if leg.carried and leg.is_short:
+                return f"{sid} still has to buy back {leg.symbol}"
+        for lid, leg in list(core.legs.items()) if core is not None else ():      # a closed leg whose stop order could not be taken off:
+            if leg.carried and leg.symbol in mine and gm.leg_runtime(lid).get("gtt_ids"):    # it would sell or buy into ours when it fires.
+                return f"{sid} still has a stop order in {leg.symbol}"            # Once the condor is done, the guard knows of it (DEF-441)
+        todays = {leg.symbol for leg in legs if not leg.carried}
+        for sym in sorted(mine - todays):
+            if sid in (_BT.LEDGER.holders(sym, self.sid) or {}):  # its open row in the trade book counts too, as for the guard
+                return f"{sid} still holds {sym}"
+        return ""
+    # ── ENTRY_ON_TIME_20270101 END ──────────────────────────────────────
+
     # ── main loop ───────────────────────────────────────────────────────
     def _loop(self):
         self.gm.attach_quote_fn(self._quote_many)
@@ -195,7 +359,7 @@ class TsgEngine:
                 write_audit_log(f"[{self.tag}][ENGINE][STEP_ERR] {e!r}")
                 sleep_s = IDLE_POLL_S
             self._repair_paper()                      # ── OUTAGE_CATCHUP_20261224 ──
-            time.sleep(max(0.5, sleep_s))
+            time.sleep(nap(max(0.5, sleep_s), self._wake_at, now_ist()))       # ── ENTRY_ON_TIME_20270101 ──
 
     # ── OUTAGE_CATCHUP_20261224 ── (DEF-262) any hour, any day: closes still owed a real price
     _repair_at = 0.0
@@ -213,6 +377,7 @@ class TsgEngine:
             write_audit_log(f"[{self.tag}][PAPER_REPAIR] {e!r}")
 
     def _step(self, now: datetime) -> float:
+        self._wake_at = None                          # ── ENTRY_ON_TIME_20270101 ──
         # ── TRADING_DAY_GATE_20260816 BEGIN ── (2026-08-15 incident #1:
         # Saturday 09:16 entry-window evaluation on a stale Friday chain).
         # Non-trading day → NOTHING runs: no entry eval, no latch, no LATE
@@ -258,22 +423,61 @@ class TsgEngine:
         # 1. entry window
         if not self.gm.latched_today() and not self.gm.has_open_day():
             st = entry_window_state(now, entry_hm, grace_s)
+            # ── ENTRY_ON_TIME_20270101 BEGIN ──
+            if st == "BEFORE":
+                self._wake_at = hm_to_dt(entry_hm, now)
+                if str(cfg.get("trade_execution_mode", "OFF")).upper() != "OFF":
+                    self._warm_list()
             if st == "IN_WINDOW":
-                mode, degraded = resolve_execution_mode(self.sid)
-                if degraded:
-                    record_alert("TSG_MODE_DEGRADED",
-                                 f"{self.sid} config unreadable — degraded to "
-                                 "PAPER for today's entry",
-                                 severity="error", strategy_id=self.sid,
-                                 mode="paper")
-                if str(cfg.get("trade_execution_mode", "OFF")).upper() \
-                        == "OFF":
+                mode = self._mode_now(cfg)
+                if mode == "OFF":
                     return IDLE_POLL_S
-                self.gm.enter_day(self._chain(), mode=mode)
+                if not mode:
+                    self._kept = today
+                    return CHAIN_RETRY_S
+                began = now_ist()
+                chain = self._chain()
+                if not self._has_prices(chain):
+                    self._unread = today
+                    gone = (now + (now_ist() - began) - hm_to_dt(entry_hm, now)).total_seconds()
+                    left = grace_s - gone
+                    if left > CHAIN_LAST_TRY_S:       # (DEF-444) one refusal of Kite cost the whole day
+                        write_audit_log(f"[{self.tag}][ENTRY] the option prices could not be read — asked again in "
+                                        f"{CHAIN_RETRY_S} s (the entry window lasts {left:.0f} s more)")
+                        if gone >= RETRY_SAY_S and self._retry_said != today:
+                            self._retry_said = today
+                            until = hm_to_dt(entry_hm, now) + timedelta(seconds=grace_s)
+                            say = threading.Thread(target=self.gm._alert, kwargs=dict(severity="warning", mode=mode.lower()), daemon=True, args=(
+                                "TSG_ENTRY_RETRY", f"{self.sid}: the option prices cannot be read. Nothing is traded yet; it asks again until about {until:%H:%M}."))
+                            say.start()               # not in this thread: without a network each message hangs for ten seconds, and the prices wait
+                            say.join(0.3)
+                        return CHAIN_RETRY_S
+                    chain = (None, [], {})            # "no prices", not "no strike under the cap"
+                else:
+                    self._unread = None
+                    self._note_chain()
+                    if mode == "LIVE":
+                        self._let_condor_close(chain)
+                    mode = self._mode_now(self._cfg())          # it may have been changed while the prices were read, or while it waited
+                    if mode == "OFF":
+                        return IDLE_POLL_S
+                    if not mode:
+                        self._kept = today
+                        return CHAIN_RETRY_S
+                with entry_turn(self.sid, mode):
+                    if too_old(began, now_ist()):     # the computer slept, or the read hung: the next pass goes by the clock. It looks
+                        return CHAIN_RETRY_S          # again, or says that the day was missed
+                    self.gm.enter_day(chain, mode=mode)
+                if self.gm.latched_today():
+                    self._mark_day(today)
+                else:
+                    self._kept = today
                 return OPEN_POLL_S
+            # ── ENTRY_ON_TIME_20270101 END ──
             if st == "LATE" and self._late_alert_date != today:
                 self._late_alert_date = today
                 write_audit_log(f"[{self.tag}][ENTRY] window missed — day skipped")
+                self._say_missed(cfg, entry_hm, today)      # ── ENTRY_ON_TIME_20270101 ── (DEF-460)
             return IDLE_POLL_S
 
         # 2. minute evaluator (LD2): hh:mm with second >= 2, once per minute

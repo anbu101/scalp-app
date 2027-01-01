@@ -169,6 +169,52 @@ def check_rows(fill_rows: List[dict], fills: List[dict], recorder, prices=None) 
 
 
 # ── one run ──────────────────────────────────────────────────────────────────────────────────────────────
+# ── ENTRY_ON_TIME_20270101 ── (TD-298) "Other strike": how much of it is only a tie at the cap
+def other_strikes(pairs: List[dict], picks_root, recorder, prices=None, kills=(), cal=None) -> Dict[str, dict]:
+    """Per strategy and view: the legs on another strike than the backtest's ("n", "rs" = their ₹, the table's own line), how many
+    of them were a tie at the premium cap ("ties") or had the backtest's strike not free on the account ("blocked"), and the ₹ of
+    each. What a leg was is worked out as in the parity report (parity_core), from the machine's own pick records and the
+    recorder's candles, and noted on the pair; what is left over cannot be told."""
+    from app.engine import pick_record as PR
+    from app.parity import parity_core as PC
+    from app.trust import trust_core as TC
+
+    def leg(r, side):
+        sym, at = r[f"{side}_symbol"], datetime.fromisoformat(r[f"{side}_entry"])
+        p = TC.parse_symbol(sym)
+        return {"symbol": sym, "strike": p["strike"], "type": p["opt"], "entry": float(r[f"{side}_entry_px"]), "entry_ts": TC._epoch(at)}
+    out: Dict[str, dict] = {}
+    todo = [r for r in pairs if r.get("line") == "contract"]
+    if not todo:
+        return out
+    bars = TC.Bars(recorder, prices)
+    try:
+        for r in todo:
+            sid, tie = r["strategy"], None
+            try:
+                if not PC.by_cap(sid, "SELL"):             # (Velvet's pairs are its shorts)
+                    raise LookupError("no cap")
+                b, a = leg(r, "bt"), leg(r, "live")
+                day = datetime.fromisoformat(r["live_entry"]).date()
+                rec = PR.find(PR.load(day, picks_root), sid, "LIVE", a["symbol"], a["entry_ts"])
+                cidx = {s: sorted((t, *c) for t, c in bars.day(s, day).items() if abs(t - b["entry_ts"]) <= 600) for s in (b["symbol"], a["symbol"])}
+                tie = PC._cap_tie(b, a, rec, cidx)["tie"]
+            except Exception:
+                pass
+            r["cap_tie"] = tie or ""
+            for view in TC.VIEWS:
+                if all(TC.in_view(view, d, sid, kills, cal or {}) for d in str(r.get("days") or "").split(";") if d):
+                    v = out.setdefault(sid, {}).setdefault(view, {"n": 0, "rs": 0.0, "ties": 0, "ties_rs": 0.0, "blocked": 0, "blocked_rs": 0.0})
+                    rupees = float(r.get("contract") or 0)
+                    v["n"], v["rs"] = v["n"] + 1, round(v["rs"] + rupees, 2)
+                    k = "ties" if tie in ("yes", "likely") else "blocked" if tie == "blocked" else None
+                    if k:
+                        v[k], v[f"{k}_rs"] = v[k] + 1, round(v[f"{k}_rs"] + rupees, 2)
+    finally:
+        bars.close()
+    return out
+
+
 def analyse(tree, d_from: str, d_to: str, recorder=None, replay: Optional[Callable] = None,
             calendar_csv=None, marks_csv=None, label: str = "VPS", config_src: str = "RECORDED",
             cfg_by_sid: Optional[Dict[str, Dict[str, dict]]] = None, overrides=None,
@@ -255,6 +301,10 @@ def analyse(tree, d_from: str, d_to: str, recorder=None, replay: Optional[Callab
     # ── TRUST_EDITION_20261218 ── the same sessions replayed at the app's current default settings (the shipped Edition)
     s["edition"] = {}
     kills = {tuple(x.split(" ", 1)) for x in s.get("kill_days") or []}
+    try:                                                   # ── ENTRY_ON_TIME_20270101 ──
+        s["other_strike"] = other_strikes(out["pairs"], tree / "exports" / "picks", recorder, prices, kills, cal)
+    except Exception as e:
+        notes.append(f"the legs on another strike could not be told apart ({type(e).__name__}); the other numbers stand")
     for sid in sorted(bt):
         try:
             s["edition"][sid] = edition_effect(sid, bt[sid], used_cfg.get(sid) or {}, cal, kills, d1, d2, run,

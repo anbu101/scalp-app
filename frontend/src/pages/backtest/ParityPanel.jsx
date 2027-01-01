@@ -44,6 +44,8 @@ function rowLabel(r) {
   if (r.exit_missed) return { c: "var(--c-loss)", t: "Exit missed by app" };
   /* ── PICK_RECORD_20261218 ── a different strike that was only a tie at the premium cap */
   if (r.status === "DIFF_STRIKE" && r.cap_tie && (r.cap_tie.tie === "yes" || r.cap_tie.tie === "likely")) return { ...base, t: "Different strike · tie at the cap" };
+  /* ── ENTRY_ON_TIME_20270101 ── (DEF-445) the account guard left the backtest's strike out */
+  if (r.status === "DIFF_STRIKE" && r.cap_tie && r.cap_tie.tie === "blocked") return { ...base, t: "Different strike · not free" };
   return base;
 }
 
@@ -212,7 +214,7 @@ export default function ParityPanel({ Card, btn, inputStyle, apiCall }) {
             <span style={{ fontSize: 15, fontWeight: 700, color: VERDICT[s.verdict] || colors.text.primary }}>{res.name} · {res.day} · {s.verdict}</span>
             <span style={{ fontSize: 12.5, color: colors.text.secondary }}>
               {s.matched} matched · {s.diff_strike} different strike · {s.missed} missed · {s.extra} extra
-              {s.hedge ? ` · ${s.hedge} hedge` : ""}{s.synthetic ? ` · ${s.synthetic} modelled` : ""}{s.open ? ` · ${s.open} still open` : ""}{s.manual_exits ? ` · ${s.manual_exits} manual exit${s.manual_exits > 1 ? "s" : ""}` : ""}{s.exit_missed ? ` · ${s.exit_missed} exit missed` : ""}{s.near_threshold ? ` · ${s.near_threshold} near-threshold` : ""}{s.cap_ties ? ` · ${s.cap_ties} tie at the cap` : ""}{/* ── PARITY_STOP_NEAR_20261221 ── */ s.stop_near ? ` · ${s.stop_near} stop near the line` : ""}{/* ── PARITY_POLISH_20261107 ── entries and exits counted apart */ s.entry_same_minute == null
+              {s.hedge ? ` · ${s.hedge} hedge` : ""}{s.synthetic ? ` · ${s.synthetic} modelled` : ""}{s.open ? ` · ${s.open} still open` : ""}{s.manual_exits ? ` · ${s.manual_exits} manual exit${s.manual_exits > 1 ? "s" : ""}` : ""}{s.exit_missed ? ` · ${s.exit_missed} exit missed` : ""}{s.near_threshold ? ` · ${s.near_threshold} near-threshold` : ""}{s.cap_ties ? ` · ${s.cap_ties} tie at the cap` : ""}{s.cap_blocked ? ` · ${s.cap_blocked} strike${s.cap_blocked > 1 ? "s" : ""} not free` : ""}{/* ── PARITY_STOP_NEAR_20261221 ── */ s.stop_near ? ` · ${s.stop_near} stop near the line` : ""}{/* ── PARITY_POLISH_20261107 ── entries and exits counted apart */ s.entry_same_minute == null
                 ? ` · ${s.same_minute}/${s.paired} same minute`
                 : ` · ${s.entry_same_minute}/${s.paired} entered same minute${s.exit_compared ? ` · ${s.exit_same_minute}/${s.exit_compared} exited same minute` : ""}`}
               {res.replayed_from && res.replayed_from !== res.day ? ` · replayed from ${res.replayed_from}` : ""}

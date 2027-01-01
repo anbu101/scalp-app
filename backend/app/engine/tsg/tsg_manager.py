@@ -28,9 +28,8 @@
 # of the shorts' pre-entry IVs below the floor → day SKIPPED (state
 # D_SKIPPED + skip_reason, surfaced on the dashboard panel + TSG_SKIP
 # alert). Unsolvable → FAIL-OPEN (enter; audit-logged), matching the
-# backtest's iv_filter_open_days. Divergence-ledger note: the filter
-# solves from LTPs, the breaker anchors from FILLS — seconds and paise
-# apart, same machinery.
+# backtest's iv_filter_open_days. The filter and the breaker's anchors solve
+# from the same LTPs (── ENTRY_ON_TIME_20270101 ──; the anchors used the fills).
 #
 # IV INPUTS (LD2/IV10): once per minute the manager batch-quotes the open
 # legs + each short strike's OPPOSITE-type sibling, infers parity spot from
@@ -61,6 +60,7 @@ from app.engine.scalp_common.live_exit import NOTHING_LEFT_WHY, ONLY_SO_MANY_WHY
 from app.event_bus.inapp_events import record_alert
 from app.services.still_working import beat   # ── STILL_WORKING_20261224 ──
 from app.config.strategy_loader import load_strategy_config
+from app.engine.entry_turn import orders_through   # ── ENTRY_ON_TIME_20270101 ──
 from app.risk.risk_mtm_guard import is_day_blocked
 from app.risk.strategy_max_loss_guard import check_strategy_max_loss
 from app.risk import account_guard as _AG            # ── ACCOUNT_GUARD_20261224 ──
@@ -289,6 +289,14 @@ class TsgManager:
             return False
 
         cfg = self._cfg()
+        # ── ENTRY_ON_TIME_20270101 ── (DEF-459) the lots and caps of real orders come from this read. A file that cannot be read gives the
+        # built-in settings (10 lots, PAPER) without a word; and the user may have switched Tigris off while the prices were read. The
+        # other way round, `mode` came from such a failed read: a LIVE day would quietly have become a paper one.
+        says = str(cfg.get("trade_execution_mode", mode) or "").strip().upper()
+        if (says in ("LIVE", "PAPER_LIVE")) != (mode == "LIVE"):
+            write_audit_log(f"[{_tg(self)}][ENTRY] {mode} was asked for, the settings say {says or 'nothing'} at this moment (changed, or not readable) — "
+                            "no entry on this; asked again while the entry window lasts")
+            return False
         lot_size = int(cfg.get("lot_size", 65) or 65)
         self._lot_size = lot_size
         is_expiry = (str(expiry) == today)
@@ -454,6 +462,7 @@ class TsgManager:
                 except Exception:
                     pass
         self._entry_wip = None                 # ── TSG_CRASH_20261224 ── every leg is booked, or unwound
+        orders_through()                       # ── ENTRY_ON_TIME_20270101 ── the next basket on this account need not wait for our messages
         if ok:
             self._anchor_entry_ivs(ltp)
             self._persist()
@@ -645,6 +654,7 @@ class TsgManager:
                 if held:                       # ── NO_ANSWER_20261228 ──
                     _unw += (f" · {held} {self._core.legs[held].symbol} kept: nobody can say yet whether {leg.symbol} was sold. The app sells it "
                              f"once {leg.symbol} is not open at the broker")
+                orders_through()               # ── ENTRY_ON_TIME_20270101 ──
                 self._alert("TSG_HEDGE_KEPT" if held else "TSG_ENTRY_UNWIND",
                             f"{_sid(self)} LIVE entry failed at {lid} "
                             f"({leg.action} {leg.symbol} x{leg.qty}) — {_why}"
@@ -1396,8 +1406,11 @@ class TsgManager:
                 continue
             sib = self._sibling_symbol(leg)
             self._sibling[lid] = sib or ""
+            # ── ENTRY_ON_TIME_20270101 ── (TD-298) the short's own price of the same second as the index and the other option, as the
+            # backtest and the IV floor above solve it. WAS its fill: on LIVE that came seconds later, and now up to ten (the orders
+            # wait for a condor). Ten points of NIFTY in between moved the day's IV stop by 0.4 points of its 4.5.
             iv = self._solve_strike_iv(
-                leg, leg.entry_price, ltp.get(sib) if sib else None, spot)
+                leg, ltp.get(leg.symbol) or leg.entry_price, ltp.get(sib) if sib else None, spot)
             self._core.set_entry_iv(lid, iv)
             if iv is None and leg.is_short:
                 write_audit_log(f"[{_tg(self)}][IV] entry IV unsolvable for {lid} — "
