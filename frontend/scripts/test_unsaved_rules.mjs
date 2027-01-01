@@ -152,7 +152,9 @@ tc("TC-SPHUI-0094", "Sphinx: a saved file from before the weekend trade shows it
   if (!/\.\.\.DEFAULT_SNX_CONFIG, \.\.\.d \}/.test(page)) throw new Error("loadSNX no longer fills in what a saved file lacks");
   const block = page.slice(page.indexOf('case "SNX_V1": return'), page.indexOf('case "VET_V1": return'));
   eq([...block.matchAll(/\["(\w+_on)", "([^"]+)"/g)].map((m) => [m[1], m[2]]), [["weekend_on", "Weekend trade"], ["evening_on", "Evening trade"], ["morning_on", "Morning breakout"], ["break_on", "Range break"]], "the switches on the page");
-  for (const w of ["997 trades, ₹31.4 lakh a year, the deepest fall ₹2.8 lakh, 7 losing months of 41", "plan on about ₹18 lakh a year", "SNX_V1_Sphinx_Bible_Ed1_20261229.pdf", "until 12:00. Stop 12%, target 100%", "Yesterday rule"]) if (!block.includes(w)) throw new Error(`lacks "${w}"`);
+  // ── SNX_LOT25_20270101 ── the figures of the study stand in the Bible, not in the app
+  if (/lakh|losing months/.test(block)) throw new Error("figures of the study in the app");
+  for (const w of ["1 lot = 25 Sensex units. Counts from the next trade.", "SNX_V1_Sphinx_Bible_Ed1.2_20270101.pdf", "until 12:00. Stop 12%, target 100%", "Yesterday rule"]) if (!block.includes(w)) throw new Error(`lacks "${w}"`);
 });
 
 tc("TC-UISET-0012", "A form that was never loaded has nothing to compare with and never counts as changed", () => {

@@ -29,7 +29,7 @@ import { tsgBankText } from "./tsgBankPerLot";   // ── TSG2_BANK_PER_LOT_202
 import { lotCompOf, lotCompChip, scaleLots, lotSizeOf, perBaseLotOf } from "./lotCompounding";   // ── LOT_COMP_20260924 ── ── LOT_COMP_EQ_20260924 ──
 import { fibParamSummary, isFibConfig } from "./fibConfig";   // ── FIB_V1_20261224 ──
 import { bb3ParamSummary, bb3Stored, isBb3Config } from "./beaconConfig";   // ── BB3_BACKTEST_20261226 ──
-import { snxParamSummary, snxStored, isSnxConfig } from "./sphinxConfig";   // ── SNX_V1_20261228 ──
+import { snxParamSummary, snxForCompare, isSnxConfig } from "./sphinxConfig";   // ── SNX_V1_20261228 ──
 import { Button } from "../../components/kit/ui";   // ── UI_SAY_IT_20261225 ──
 import { fmtDay, fmtMoney, fmtStamp } from "../../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
 import { differing, flatten, keyWords, partsOfLine, partsText, runDiffs, valueWords } from "./runDiff";   // ── UI_ONE_LOOK_20261225 ── what tells the runs of one strategy apart
@@ -634,7 +634,7 @@ function paramParts(run) {
   if (cfg.quantity?.lots != null) out.push({ name: "Lots", value: String(cfg.quantity.lots) });
   return out;
 }
-const forDiff = (runs) => runs.map((r) => ({ id: r.run_id, group: r.strategy_id, config: isSnxConfig(r.config) ? snxStored(r.config) : isBb3Config(r.config) ? bb3Stored(r.config) /* ── LIVE_FILL_20261229 ── */ : r.config }));   // ── SNX_WEEKEND_20261229 ── a Sphinx run from before the weekend trade ran without it: "off", not "not set"
+const forDiff = (runs) => runs.map((r) => ({ id: r.run_id, group: r.strategy_id, config: isSnxConfig(r.config) ? snxForCompare(r.config) : isBb3Config(r.config) ? bb3Stored(r.config) /* ── LIVE_FILL_20261229 ── */ : r.config }));   // ── SNX_WEEKEND_20261229 ── a Sphinx run from before the weekend trade ran without it: "off", not "not set"
 const diffsOf = (runs) => runDiffs(forDiff(runs));
 /** One run's line; name = how the page calls its strategy. The only run of its strategy has nothing to be held against: all its settings. */
 function diffWords(d, run, name) {
@@ -842,7 +842,7 @@ export default function RunComparison({
       if (metrics) {
         const cfg0 = d.config || {};
         const run0 = runs.find((x) => x.run_id === runId);
-        metrics.perBaseLot = perBaseLotOf(trades, cfg0, lotSizeOf(cfg0, run0?.strategy_id, run0?.underlying || cfg0.underlying));
+        metrics.perBaseLot = perBaseLotOf(trades, cfg0, (t) => lotSizeOf(cfg0, run0?.strategy_id, run0?.underlying || cfg0.underlying, t.expiry));
       }
       setDetail((s) => ({ ...s, [runId]: { trades, metrics, summary: d.summary, config: d.config } }));
     } catch {

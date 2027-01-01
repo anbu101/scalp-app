@@ -68,7 +68,7 @@ const LOTS_FIELDS = {
   EMC_V1:    [{ label: "Number of Lots", helper: "For every trade it takes.", paths: ["lots"] }],   // ── EMC_V1_LIVE_20261011 ──
   BRK_V1:    [{ label: "Number of Lots", helper: "For every trade it takes. 1 lot = 65 units.", paths: ["quantity.lots"] }],   // ── BRK_V1 ──
   BB_V3:     [{ label: "Number of Lots", helper: "For every trade it takes. 1 lot = 30 BankNifty units.", paths: ["lots"] }],   // ── BB3_PAPER_20261226 ──
-  SNX_V1:    [{ label: "Number of Lots", helper: "For every trade it takes. 1 lot = 20 Sensex units, and 25 from the contract of 7 January 2027.", paths: ["lots"] }],   // ── SNX_V1_20261228 ──
+  SNX_V1:    [{ label: "Number of Lots", helper: "For every trade it takes. 1 lot = 25 Sensex units.", paths: ["lots"] }],   // ── SNX_V1_20261228 ──
   // ── IC_SPLIT ── IC_V1 (legacy EOD) has NO adjustment legs, so its lots
   // field must NOT write adjust.* paths — the backend whitelist rejects
   // them for this id and a silent partial save is worse than an error.

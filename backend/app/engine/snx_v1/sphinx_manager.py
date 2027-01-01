@@ -43,7 +43,7 @@ GROUP = "SNX"
 PAGE_S = 600.0                     # ── SNX_LIVE_SAFE_20261228 ── the same kind of trouble with a real order goes to the phone at most this often
 RING_S = 300.0                     # and trouble with a sale that stays rings in the bell this often, not with every try (each is in the log)
 STAYS = frozenset({"SNX_EXIT_STUCK", "SNX_SALE_OUT", "SNX_SECOND_SALE", "BROKER_UNREADABLE"})
-INDEX_LOT = 20                     # Sensex units a lot, only when neither Settings nor the contract says it
+INDEX_LOT = 25                     # Sensex units a lot, only when neither Settings nor the contract says it. ── SNX_LOT25_20270101 ──
 LEG_WORDS = {"weekend": "Weekend trade", "evening": "Evening trade", "morning": "Morning breakout", "break": "Range break"}
 EXIT_WORDS = {"SL": "stop", "TP": "target", "TIME": "time exit", "NEXT_MORNING": "morning sale",
               "MAKE_ROOM": "sold for the weekend or evening trade", "EOD": "square-off", "KILL": "KILL", "MANUAL": "closed by hand",

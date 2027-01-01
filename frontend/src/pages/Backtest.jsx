@@ -5603,7 +5603,7 @@ export default function Backtest() {
                             {(() => {
                               const q = Number(t.qty) || 0;
                               if (!q) return "—";
-                              const ls = lotSizeOf(resultConfig, resultStrategy, resultConfig?.underlying);
+                              const ls = lotSizeOf(resultConfig, resultStrategy, resultConfig?.underlying, t.expiry);
                               return ls && q % ls === 0 ? `${q / ls}L` : `${q}q`;
                             })()}
                           </td>

@@ -55,11 +55,12 @@ export function scaleLots(n, mult) {
 /** ── SNX_V1_20261228 ── the index whose options a strategy trades: what a backtest is started and labelled with */
 export const underlyingOf = (strategyId) => ({ BB_V3: "BANKNIFTY", SNX_V1: "SENSEX" }[strategyId] || "NIFTY");
 
-export function lotSizeOf(cfg, strategyId, underlying) {
+/** ── SNX_LOT25_20270101 ── (TD-437) expiry (optional) = of the contract that was traded: Sensex had 20 units a lot before the one of 7 January 2027 */
+export function lotSizeOf(cfg, strategyId, underlying, expiry) {
   const c = Number(cfg?.lot_size) || Number(cfg?.quantity?.lot_size) || 0;
   if (c > 0) return c;
   const u = String(underlying || cfg?.underlying || "").toUpperCase();
-  if (u === "SENSEX" || String(strategyId || "").startsWith("SNX")) return 20;   // ── SNX_V1_20261228 ── 25 from the contract of 7 Jan 2027
+  if (u === "SENSEX" || String(strategyId || "").startsWith("SNX")) return expiry && String(expiry).slice(0, 10) < "2027-01-07" ? 20 : 25;   // ── SNX_V1_20261228 ──
   if (u === "BANKNIFTY" || String(strategyId || "").startsWith("BB")) return 30;
   if (!u || u === "NIFTY") return 65;
   return null;   // stock underlying without a configured lot — unknown
@@ -159,11 +160,11 @@ export function fyTaxOf(trades, cfg, dateTo) {
 // the figures equal the headline net / drawdown.
 export function perBaseLotOf(trades, cfg, lotSize) {
   const base = baseLotsOf(cfg);
-  const baseQty = base > 0 && lotSize > 0 ? base * lotSize : 0;
+  const baseQtyOf = (t) => { const n = typeof lotSize === "function" ? lotSize(t) : lotSize; return base > 0 && n > 0 ? base * n : 0; };   // ── SNX_LOT25_20270101 ── a number, or trade → its lot
   const closed = (trades || []).filter((t) => t && t.exit_price != null);
   if (!closed.length) return null;
   const netOf = (t) => (t.net_pnl != null ? Number(t.net_pnl) || 0 : (Number(t.pnl) || 0) - (Number(t.charges) || 0));
-  const ratioOf = (t) => (baseQty > 0 && Number(t.qty) > 0 ? Number(t.qty) / baseQty : 1);
+  const ratioOf = (t) => (baseQtyOf(t) > 0 && Number(t.qty) > 0 ? Number(t.qty) / baseQtyOf(t) : 1);
   const byTime = [...closed].sort((a, b) => (a.entry_ts || 0) - (b.entry_ts || 0));
   let equity = 0, peak = 0, maxDD = 0, scaled = 0;
   for (const t of byTime) {
@@ -173,7 +174,7 @@ export function perBaseLotOf(trades, cfg, lotSize) {
     if (equity > peak) peak = equity;
     if (peak - equity > maxDD) maxDD = peak - equity;
   }
-  return { net: equity, maxDD, returnToDD: maxDD > 0 ? equity / maxDD : null, scaledTrades: scaled, baseLots: base, lotSize };
+  return { net: equity, maxDD, returnToDD: maxDD > 0 ? equity / maxDD : null, scaledTrades: scaled, baseLots: base };
 }
 
 // Chip text for describeConfig / paramLine / paramSummary; null when OFF.

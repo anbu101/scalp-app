@@ -2304,7 +2304,7 @@ function AdminSettings() {
                   <ModeToggle value={snxConfig.trade_execution_mode} modes={["OFF", "PAPER", "LIVE"]} onChange={(v) => updateSNX("trade_execution_mode", v)} />
                 </Field>
                 {between}
-                <Field label="Lots" helper="1 lot = 20 Sensex units, and 25 from the contract that expires on 7 January 2027. Counts from the next trade.">
+                <Field label="Lots" helper="1 lot = 25 Sensex units. Counts from the next trade.">
                   <Input type="number" min="1" value={snxConfig.lots}
                     onChange={(e) => updateSNX("lots", Number(e.target.value) || 1)}
                     style={{ maxWidth: 120 }} />
@@ -2330,9 +2330,8 @@ function AdminSettings() {
                 <Note>Yesterday rule, for the morning breakout and the range break: when Sensex closed yesterday more than 1.2 of its usual day range above the close before it, no puts today; when it closed that much below, no calls today.</Note>
                 <Note>One position at a time. When the weekend or the evening trade comes, an option still held is sold first. The morning breakout and the range break each stop for the day after two losing trades of their own.</Note>
                 <Note>The option: the weekly Sensex contract, from 10 strikes in the money outward, the first that traded 200 units in the signal minute and costs no more than 0.6% of Sensex in the weekend trade, 0.5% in the evening trade, 0.875% during the day.</Note>
-                <Note>The study, August 2023 to December 2026 at 200 units, after charges and slippage: 997 trades, ₹31.4 lakh a year, the deepest fall ₹2.8 lakh, 7 losing months of 41. Its rules were found on these same days: plan on about ₹18 lakh a year.</Note>
                 <Note>Mode, lots and switches count from the next trade; an open one keeps the mode and size it has. While the app is closed nothing watches the trade: no stop stands at the broker.</Note>
-                <Note>More: SNX_V1_Sphinx_Bible_Ed1_20261229.pdf.</Note>
+                <Note>Results of the study, year by year, and what to plan with: SNX_V1_Sphinx_Bible_Ed1.2_20270101.pdf.</Note>
               </More>
               {/* ── SNX_V1_20261228 ── END */}
             </>);

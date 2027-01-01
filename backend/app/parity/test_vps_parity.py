@@ -122,6 +122,12 @@ check("TC-PAR-0214 a day of Sphinx that went as the backtest has no difference, 
 check("TC-PAR-0215 on the next day the option bought the evening before is sold on both sides: carried in, not extra in the app",
       lambda: r1["ok"] and r1["summary"]["verdict"] == "match" and r1["replayed_from"] == E.isoformat()
       and any(x["status"] == "MATCHED" and x["bt"]["entry_day"] == E.isoformat() for x in r1["rows"]), r1)
+# ── SNX_LOT25_20270101 ── (TD-437) the backtest page starts at 25 units a lot; the comparison keeps what the contract had, 20 on these days
+was = {x: PC.to_runner_config("SNX_V1", {**CFG, "lot_size": x}, E)[0].get("lot_size") for x in (0, "", None, 25)}
+bare = {k: v for k, v in CFG.items() if k != "lot_size"}
+r3 = [safe(PC.run_day, "SNX_V1", E, "LIVE", main_path=DB, legs_raw=app(E), cfg_provider=lambda d, sid, until=None, c=c: (dict(c), [])) for c in (bare, CFG)]
+check("TC-PAR-0245 the lot in the app's settings goes to the comparison as it is, and none means the contract's own: 1 lot is 20 units on both sides, not the 25 a new backtest starts with",
+      lambda: was == {0: 0, "": 0, None: 0, 25: 25} and all(r["ok"] and r["summary"]["verdict"] == "match" and {x["bt"]["qty"] for x in r["rows"] if x["bt"]} == {20} for r in r3), (was, r3))
 others = [t for t in full if ist(t.entry_ts).date() == E and t.leg not in ("evening", "weekend")]
 r2 = safe(PC.run_day, "SNX_V1", E, "LIVE", main_path=DB, legs_raw=[], cfg_provider=prov)
 check("TC-PAR-0216 trades only the backtest has, the one of the evening among them, are still shown as missed by the app",

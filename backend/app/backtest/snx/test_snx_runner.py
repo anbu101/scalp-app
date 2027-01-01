@@ -282,7 +282,7 @@ def study(folder, cfg_units=200, average=50, pr=0):
             sm = next((q for q in range(out, min(375, out + 16)) if j is not None and real(o2, j, s, q)), None)
             sale, sm = (float(o2["X"][j, s, sm, pr]), sm) if sm is not None else (worked(o2, out, k, s, pr), out)
         slip = 2 / 80000 * ix[m]
-        b, z, U = buy + slip, max(.05, sale - slip), 200
+        b, z, U = buy + slip, max(.05, sale - slip), 250      # ── SNX_LOT25_20270101 ── ten lots of 25
         ex, se = .000325 * (b + z) * U, .000001 * (b + z) * U
         net = U * (z - b) - (40 + .0015 * z * U + ex + se + .00003 * b * U + .18 * (40 + ex + se))
         return (leg, str(o["d"]), m, s, k, buy, float(sale), str(o2["d"]), sm, net, fm, why)
@@ -420,10 +420,10 @@ def again_(T, pr):
           ok = ok and (x is None or x[4] == 0) and t.ambiguous
       else:
           ok = ok and abs(t.exit_price + slip - x[pr]) < .011
-      gross = (t.exit_price - t.entry_price) * 200
+      gross = (t.exit_price - t.entry_price) * 250
       out_ = level(d2, sm) if t.exit_reason in ("TIME", "NEXT_MORNING") else spot(d2, sm)
       pts = (out_ - level(d, bm)) * (1 if t.instrument_type == "CE" else -1)
-      ok = (ok and t.direction == "BUY" and t.qty == 200 and abs(t.pnl - gross) < 2.1 and abs(t.charges - fees(t.entry_price, t.exit_price, 200)) < .021
+      ok = (ok and t.direction == "BUY" and t.qty == 250 and abs(t.pnl - gross) < 2.6 and abs(t.charges - fees(t.entry_price, t.exit_price, 250)) < .021
             and abs(t.net_pnl - (t.pnl - t.charges)) < .02 and abs(t.points - pts) < .021 and abs(t.entry_spot - level(d, bm)) < .011 and t.hold_min == (t.exit_ts - t.entry_ts) // 60
             and t.tradingsymbol.endswith(t.instrument_type) and t.expiry == FX.expiry("S", d))
       if not ok:
@@ -744,6 +744,14 @@ check("TC-SPH-0044", "no stop and no target: morning and break trades run to the
       and none["summary"]["diag_snx"].get("skip: no option under the price limit that traded enough", 0) > 0 and {t.qty for t in lots["trades"]} == {150}
       and all(abs(t.entry_price - bar(t.tradingsymbol, t.entry_ts)[0]) < .006 for t in lots["trades"]))
 
+# ── SNX_LOT25_20270101 ── (TD-437) a run stored before 1 Jan 2027 holds lot_size 0
+was = run(**{**core.FLAT_DEFAULTS, "slippage_pct": 0.0025, "fill_moment": "open"})["trades"]
+same = lambda t: (t.leg, t.entry_ts, t.exit_ts, t.tradingsymbol, t.exit_reason, t.entry_price, t.exit_price)     # noqa: E731
+check("TC-SPH-0461", "a run stored before 1 January 2027 repeats with its 20 units a lot; today's 25 change the units alone: the same trades at the same prices, 200 and 250 units, the result and the charges worked out for them",
+      [same(t) for t in was] == [same(t) for t in T] and {t.qty for t in was} == {200} and {t.qty for t in T} == {250}
+      and all(abs(t.pnl - (t.exit_price - t.entry_price) * 200) < 2.1 and abs(t.charges - fees(t.entry_price, t.exit_price, 200)) < .021 for t in was),
+      (len(was), len(T), {t.qty for t in was}, {t.qty for t in T}))
+
 # ── SNX_WEEKEND_20261229 ── the weekend trade and the yesterday rule, setting by setting
 # on a second made-up market, whose Sensex contracts end on Tuesdays: only then can an option be held over a weekend
 FX.SENSEX_WEEKDAY, FX.SHIFT = 1, 1
@@ -813,9 +821,9 @@ class Cut:                                                    # the store ends o
     expiry = staticmethod(lambda ix, d: date(2030, 1, 1))
 r_ = SIM.weekend_reading(Cut, DAYS[:3], 2, A_, 0, core.FLAT_DEFAULTS)
 check("TC-SPH-0065", "the last stored session: whether a break follows is not known, so neither night trade is taken and the run says why", (r_["side"], r_["night"], r_["why"]) == (None, True, "weekend and evening: no session stored after this day"), r_)
-lot = RUN.lot_of(RUN.merge_cfg(None)[0])
-check("TC-SPH-0045", "a lot is 20 units, 25 from the expiry of 7 Jan 2027 on, or what the form says",
-      (lot("2026-12-31"), lot("2027-01-07"), lot("2027-06-24"), RUN.lot_of(RUN.merge_cfg({"lot_size": 10})[0])("2027-01-07")) == (20, 25, 25, 10))
+lot, day25 = RUN.lot_of(RUN.merge_cfg({"lot_size": 0})[0]), RUN.lot_of(RUN.merge_cfg(None)[0])
+check("TC-SPH-0045", "a lot is 25 units on every day unless the form says otherwise; with 0 it is what each contract had: 20 units, 25 from the expiry of 7 Jan 2027 on",
+      (lot("2026-12-31"), lot("2027-01-07"), lot("2027-06-24"), RUN.lot_of(RUN.merge_cfg({"lot_size": 10})[0])("2027-01-07"), day25("2024-08-23"), day25("2027-01-07")) == (20, 25, 25, 10, 25, 25))
 wrong_set = {
     "all off": ({"weekend_on": "no", "evening_on": False, "morning_on": "off", "break_on": 0}, "Turn on at least one of the weekend trade, the evening trade, the morning breakout and the range break"),
     "lots": ({"lots": 0}, "Lots must be 1 or more"), "deep": ({"itm_steps": 11}, "At most 10 strikes in the money"),
@@ -832,7 +840,7 @@ wrong_set = {
 }
 said = {k: RUN.merge_cfg(o)[1] for k, (o, _) in wrong_set.items()}
 check("TC-SPH-0046", "settings that cannot work are refused in words; the defaults pass and are the study's",
-      all(said[k] == w for k, (_, w) in wrong_set.items()) and RUN.merge_cfg(None) == ({**core.FLAT_DEFAULTS, "slippage_pct": 0.0025, "fill_moment": "open"}, "")
+      all(said[k] == w for k, (_, w) in wrong_set.items()) and RUN.merge_cfg(None) == ({**core.FLAT_DEFAULTS, "lot_size": 25, "slippage_pct": 0.0025, "fill_moment": "open"}, "")
       and RUN.merge_cfg({"evening_on": "off", "lots": "7"})[0]["lots"] == 7, {k: v for k, v in said.items() if v != wrong_set[k][1]})
 
 

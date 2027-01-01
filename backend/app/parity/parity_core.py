@@ -370,6 +370,8 @@ def to_runner_config(sid: str, cfg: dict, d: date) -> Tuple[dict, List[str]]:
                 pass
         elif sid in OWN_STORES:                           # ── VPS_PARITY_20261229 ── flat settings, bought and sold when the app does
             out["fill_moment"] = "open"
+            if sid == "SNX_V1":                           # ── SNX_LOT25_20270101 ── no lot in the app's settings = the contract's own, not the 25 of a new backtest
+                out["lot_size"] = int(out.get("lot_size") or 0)
     except Exception as e:
         notes.append(f"config translation incomplete: {type(e).__name__}")
     return out, notes

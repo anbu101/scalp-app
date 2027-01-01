@@ -11,7 +11,7 @@ import re
 import sqlite3
 import sys
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(tempfile.mkdtemp(prefix="trust_plain_test_"))
@@ -139,8 +139,13 @@ apart = {s: {d: {t: (o, 9000.0, 1.0, 5000.0) for t, (o, _h, _l, _c) in m.items()
 F2 = TC.compute(legs, [], {}, [], {}, str(REC), {}, prices=apart)["fills"]
 check("TC-TRUST-0129", "the backtest's price is the open of its minute: a high, low or close far away changes no comparison",
       len(F2) == len(F) and [x["c"] for x in F2] == [x["c"] for x in F] and sum(x["c"] is not None for x in F) >= 4, [(x["c"], y["c"]) for x, y in zip(F, F2)])
-check("TC-TRUST-0123", "one lot is 20 units for Sphinx and 30 for Beacon",
-      TC.lots_by_day(legs)[("SNX_V1", D)] == 1 and TC.lots_by_day(legs)[("BB_V3", D)] == 1 and TC.lot_units("VET_V1") == 65)
+# ── SNX_LOT25_20270101 ── the contract of 7 Jan 2027 is bought from 1 Jan on; before it Sphinx bought contracts of 20 units a lot
+bought = lambda d, q: {**m, "entry_dt": datetime.fromtimestamp(ts(d, "10:02:30"), m["entry_dt"].tzinfo), "qty": q}          # noqa: E731
+later = TC.lots_by_day([bought("2026-12-31", 100), bought("2027-01-01", 100), bought("2027-01-04", 25)])
+check("TC-TRUST-0123", "one lot is 30 units for Beacon and 25 for Sphinx, 20 in its trades up to 31 December 2026",
+      TC.lots_by_day(legs)[("SNX_V1", D)] == 1 and TC.lots_by_day(legs)[("BB_V3", D)] == 1 and TC.lot_units("VET_V1") == 65
+      and list(later.values()) == [5, 4, 1] and [TC.lot_units("SNX_V1", d) for d in (None, date(2026, 12, 31), date(2027, 1, 1))] == [25, 20, 25]
+      and [TC.lot_units(s, date(2026, 12, 1)) for s in ("BB_V3", "VET_V1")] == [30, 65], later)
 
 print("the words")
 view = lambda v, n, k, lo, hi, read="x": {"CLEAN": {"S": {"value": v, "n": n, "sessions": k, "lo": lo, "hi": hi, "read": read}}}  # noqa: E731
@@ -152,11 +157,11 @@ t = TW.evening(summ, TJ._codename)
 print("\n".join("      " + x for x in t.split("\n")))
 check("TC-TRUST-0124", "good, bad, not clear and too early are said in words, with rupees for one lot",
       "Velvet\n✅ Good" in t and "Icefield\n❌ Bad" in t and "Timberwolf\n➖ Not clear yet" in t and "Sphinx\n⏳ Too early to judge: 8 of 30 orders, 3 of 10 days" in t
-      and "₹24. The backtest counts ₹40, so ₹16 better than planned" in t and "₹58. Our limit is ₹32, so ₹26 over it" in t and "₹764 more than the backtest" in t and "₹355 less than the backtest" in t)
+      and "₹30. The backtest counts ₹50, so ₹20 better than planned" in t and "₹58. Our limit is ₹32, so ₹26 over it" in t and "₹764 more than the backtest" in t and "₹355 less than the backtest" in t)
 check("TC-TRUST-0130", "slippage beside what is planned for it, never as worse than the backtest: under, over, just as planned, a better price",
       [TW.slippage(*a) for a in (("SNX_V1", 0.4), ("BB_V3", 3.0), ("SNX_V1", 2.0), ("VET_V1", 1.18), ("IC_V4", -0.04))] == [
-          "₹8. The backtest counts ₹40, so ₹32 better than planned", "₹90. The backtest counts ₹60, so ₹30 worse than planned",
-          "₹40. The backtest counts ₹40, so just as planned", "₹77. Our limit is ₹32, so ₹45 over it", "none, our price was ₹3 better. Our limit is ₹32"]
+          "₹10. The backtest counts ₹50, so ₹40 better than planned", "₹90. The backtest counts ₹60, so ₹30 worse than planned",
+          "₹50. The backtest counts ₹50, so just as planned", "₹77. Our limit is ₹32, so ₹45 over it", "none, our price was ₹3 better. Our limit is ₹32"]
       and "backtest's" not in t)      # ── SLIP_WORDS_20261229 ──
 t2 = TW.evening({**summ, "last_day": {"VET_V1": "2026-12-28", "SNX_V1": D}}, TJ._codename, "Dhivakar VPS")   # ── SLIP_SENDER_20261229 ──
 check("TC-TRUST-0133", "whose trades and which days; a strategy that did not trade on the last day says when it did",

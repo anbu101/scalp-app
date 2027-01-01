@@ -1,5 +1,5 @@
 """
-test_ui_snx.py — SNX_V1_20261228 (TD-390), SNX_WEEKEND_20261229 (TD-406): SNX_V1 "Sphinx" on the Backtest page. Real browser, BUILT frontend, the REAL
+test_ui_snx.py — SNX_V1_20261228 (TD-390), SNX_WEEKEND_20261229 (TD-406), SNX_LOT25_20270101 (TD-437): SNX_V1 "Sphinx" on the Backtest page. Real browser, BUILT frontend, the REAL
 /api/backtest routes and runner on a made-up market of Sensex, NIFTY and BankNifty (backend/app/backtest/snx/fixture_snx.py).
 Like test_ui_bb3.py it may run while Scalp is open: the page is served on a port of its own, and the browser is told to
 send :47321 there and every other host nowhere.
@@ -154,6 +154,21 @@ def main():
         check("TC-SPHUI-0062", pg.get_by_text("Lot compounding", exact=False).count() == 0 or not pg.get_by_text("Lot compounding", exact=False).first.is_visible(),
               "Sphinx trades fixed lots: no lot compounding box")
 
+        # ── SNX_LOT25_20270101 ── the units of a lot stand beside the lots, at the head of their block
+        size = "Option, size and limits"
+        first = [x.strip().capitalize() for x in form(pg).locator(f"xpath=.//div[normalize-space(text())='{size}']/following-sibling::div[1]").inner_text().split("\n") if x.strip()][:2]
+        units, was = field(pg, size, "Units per lot"), "Each buys 10 lots of 25 units = 250 units." in said(pg)
+        a, b_ = field(pg, size, "Lots").bounding_box(), units.bounding_box()
+        words, at = {}, units.input_value()
+        for v in ("30", "", "0", "25"):
+            units.fill(v)
+            words[v] = re.search(r"Each buys [^.]*\.", said(pg)).group(0)
+        check("TC-SPHUI-0118", first == ["Lots", "Units per lot"] and abs(a["y"] - b_["y"]) < 1 and b_["x"] > a["x"] and at == "25" and was
+              and words == {"30": "Each buys 10 lots of 30 units = 300 units.", "": "Each buys 10 lots of 20 units, 25 from the contract of 7 January 2027.",
+                            "0": "Each buys 10 lots of 20 units, 25 from the contract of 7 January 2027.", "25": "Each buys 10 lots of 25 units = 250 units."},
+              "the form has Lots and Units per lot side by side at the head of their block, 25 at first, and the words follow a change", (first, at, was, words, a, b_))
+        shot(pg, "snx-form-units")
+
         print("A run")
         run, tr, cfg = run_now(pg)
         status = api("/api/backtest/run/status")
@@ -164,8 +179,8 @@ def main():
                 q[0], q[1] = q[0] + 1, q[1] + t["net_pnl"]
         rows = {r[0]: r for r in table(pg, "[data-snx-by-leg]") if len(r) == 6 and r[0].lower() != "kind of trade"}
         check("TC-SPHUI-0063", status["error"] is None and cfg["break_gauge"] == 1.25 and cfg["evening_read"] == "15:14" and cfg["weekend_on"] is True and cfg["yesterday_max"] == 1.2 and cfg["morning_until"] == "12:00" and cfg["slippage_pct"] == 0.0025 and len(tr) >= 5
-              and str(run.get("underlying") or "SENSEX") == "SENSEX" and all(t["qty"] == 200 for t in tr),
-              "Run backtest runs the form's settings on Sensex, 200 units a trade, and stores the run", (status["error"], run.get("underlying"), len(tr), {t["qty"] for t in tr}))
+              and str(run.get("underlying") or "SENSEX") == "SENSEX" and all(t["qty"] == 250 for t in tr) and cfg["lot_size"] == 25,
+              "Run backtest runs the form's settings on Sensex, 250 units a trade, and stores the run with its 25 units a lot", (status["error"], run.get("underlying"), len(tr), {t["qty"] for t in tr}))
         check("TC-SPHUI-0063", sorted(rows) == sorted(legs) and all(int(r[1]) == legs[k][0] and abs(num(r[3]) - legs[k][1]) <= 1 for k, r in rows.items()),
               "the table by kind of trade adds up to the stored trades", (rows, legs))
         years = {r[0]: r for r in table(pg, "[data-snx-by-year]") if len(r) == 6 and r[0].lower() != "year bought"}
@@ -173,6 +188,8 @@ def main():
         shot(pg, "snx-result")
         body = pg.locator("body").inner_text()
         check("TC-SPHUI-0064", all(t["tradingsymbol"] in body and t["condition"] in body for t in tr), "every trade is listed with its kind and its Sensex points")
+        lots = lambda q: pg.locator(f"td[title='qty {q}']").all_inner_texts()   # noqa: E731
+        check("TC-SPHUI-0119", "10 × 25 units = 250" in body and lots(250) == ["10L"] * len(tr), "the run's settings say 10 × 25 units = 250, and every row of the trades 10 lots", (lots(250)[:5], len(tr)))
         pg.locator("td button", has_text="▶").first.click()
         pg.wait_for_timeout(2500)
         chart = pg.locator("body").inner_text()
@@ -188,9 +205,21 @@ def main():
         check("TC-SPHUI-0080", re.search(rf"Instruments SENSEX {len(tr)} trades", parts, re.I) is not None, "the Breakdown tab calls the instrument SENSEX (it said OTHER)", parts[:900])
         pg.get_by_role("button", name="Summary", exact=True).first.click()
 
+        print("A run as they were stored before 1 January 2027")         # ── SNX_LOT25_20270101 ──
+        if form(pg).count() == 0:
+            pg.get_by_role("button", name=re.compile("^SNX V1")).click()
+        field(pg, size, "Units per lot").fill("0")
+        _, t0, c0 = run_now(pg)
+        same = lambda ts: [(t["tradingsymbol"], t["entry_ts"], t["exit_ts"], t["entry_price"], t["exit_price"]) for t in ts]   # noqa: E731
+        text0 = pg.locator("body").inner_text()
+        check("TC-SPHUI-0120", c0["lot_size"] == 0 and {t["qty"] for t in t0} == {200} and same(t0) == same(tr) and lots(200) == ["10L"] * len(t0) and "10 × 20 units, 25 from the contract of 7 January 2027" in text0,
+              "with 0, as in every run stored before, the same trades have 200 units, 10 lots on every row, and the settings say 20 a lot", (c0["lot_size"], {t["qty"] for t in t0}, lots(200)[:5]))
+        shot(pg, "snx-result-before")
+
         print("Compare Runs")
         if form(pg).count() == 0:
             pg.get_by_role("button", name=re.compile("^SNX V1")).click()
+        field(pg, size, "Units per lot").fill("25")
         field(pg, "Range break", "Gauge at least").fill("1.5")
         run_now(pg)
         # ── SNX_WEEKEND_20261229 ── a run stored before the weekend trade: the first run again, without the new settings
@@ -198,16 +227,20 @@ def main():
         c0 = runs["runs"][-1]["config"]
         new = ("weekend_on", "weekend_cap_pct", "weekend_sell", "weekend_ema", "weekend_gap_days", "yesterday_max", "fill_moment")
         c1 = {k: v for k, v in (json.loads(c0) if isinstance(c0, str) else c0).items() if k not in new}
+        c1["lot_size"] = 0
         runs["runs"].append(dict(runs["runs"][-1], run_id="before-the-weekend-trade", config=json.dumps(c1) if isinstance(c0, str) else c1))
         pg.route(re.compile(r"/api/backtest/runs(\?.*)?$"), lambda r: r.fulfill(json=runs))
         pg.get_by_role("button", name="Compare Runs", exact=True).click()
         pg.wait_for_timeout(700)
+        lists = pg.locator("body").inner_text()
         pg.get_by_role("button", name="Show the main settings", exact=True).first.click()
         pg.wait_for_timeout(300)
         text = pg.locator("body").inner_text()
         check("TC-SPHUI-0101", cfg["fill_moment"] == "open" and "yday off · fill close" in text, "a run stores its fill; a run stored before the setting says 'fill close'", text[:1200])
         check("TC-SPHUI-0066", "Edition 1 (study defaults)" in text and "bGauge 1.5" in text and "SNX" in text, "Compare Runs names the study's rules, and the other run by what differs", text[:900])
         check("TC-SPHUI-0096", "wkd off" in text and "yday off" in text and "undefined" not in text, "a run stored before the weekend trade says that it ran without it and without the yesterday rule", text[:1200])
+        check("TC-SPHUI-0120", "Edition 1 (study defaults)" in text and "20 a lot, 25 from Jan 2027" in text and "Lot size 20, 25 from Jan 2027" in lists and "Lot size 25" in lists,
+              "Compare Runs names the 20 of such a run and the 25 of the others", (text[:900], lists[:900]))
         shot(pg, "snx-compare")
         check("TC-SPHUI-0066", pg.errors == [], "no script errors there", pg.errors)
         pg.context.close()
@@ -216,6 +249,18 @@ def main():
         pg = open_page(b, 1440, 900, "dark", stored=("scalp_backtest_snx_v1", {"morning_until": "13:30", "morning_target_pct": 75, "evening_on": False}))
         check("TC-SPHUI-0097", form(pg).get_by_role("button", name="The study's rules", exact=True).count() == 1 and "target 100%" in said(pg) and said(pg).startswith("Weekend trade: "),
               "is left alone: the page opens on the rules of today", said(pg))
+        pg.context.close()
+
+        print("A form kept from before the 25 units a lot")                # ── SNX_LOT25_20270101 ──
+        pg = open_page(b, 1440, 900, "dark", stored=("scalp_backtest_snx_v2", {"lots": 3, "lot_size": 0, "break_gauge": 1.5, "fill_moment": "open"}))
+        got = [field(pg, sec, k).input_value() for sec, k in ((size, "Units per lot"), (size, "Lots"), ("Range break", "Gauge at least"))]
+        check("TC-SPHUI-0121", got == ["25", "3", "1.5"] and "Each buys 3 lots of 25 units = 75 units." in said(pg), "opens at 25 units a lot and keeps its other fields", (got, said(pg)[-300:]))
+        field(pg, size, "Units per lot").fill("0")
+        pg.reload()
+        if form(pg).count() == 0:
+            pg.get_by_role("button", name=re.compile("^SNX V1")).click(timeout=15000)
+        form(pg).wait_for(timeout=10000)
+        check("TC-SPHUI-0121", field(pg, size, "Units per lot").input_value() == "0" and pg.errors == [], "a 0 typed from now on is kept", (field(pg, size, "Units per lot").input_value(), pg.errors))
         pg.context.close()
 
         print("The fill moment")                                           # ── LIVE_FILL_20261229 ──
@@ -262,9 +307,13 @@ def main():
             shot(pg, f"snx-form-{w}-{theme}")
             pg.context.close()
         pg = open_page(b, 1440, 900, "dark", level="user")
-        pg.wait_for_timeout(1500)
-        check("TC-SPHUI-0068", pg.get_by_role("button", name=re.compile("^SNX V1")).count() == 0 and not re.search("(Evening|Weekend) trade", pg.locator("body").inner_text()),
-              "a standard licence gets no Backtest page, so no Sphinx form or rule")
+        pg.wait_for_selector(".boot-overlay", state="detached", timeout=30000)   # ── SNX_LOT25_20270101 ── the page itself, not the start screen in front of it
+        pg.wait_for_selector("nav a", timeout=10000)
+        pg.wait_for_timeout(800)
+        body = pg.locator("body").inner_text()
+        check("TC-SPHUI-0068", pg.get_by_role("button", name=re.compile("^SNX V1")).count() == 0 and not re.search("(Evening|Weekend) trade|units per lot", body, re.I)
+              and pg.locator("nav a").count() > 0 and pg.locator("nav a", has_text="Backtest").count() == 0,
+              "a standard licence gets no Backtest page, so no Sphinx form or rule", body[:400])
         shot(pg, "snx-standard")
         pg.context.close()
         b.close()

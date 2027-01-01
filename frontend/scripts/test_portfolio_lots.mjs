@@ -576,6 +576,14 @@ await tc("TC-PFLOTS-0014", "The Day · Week · Month tab (Monthly before): Month
   p.unmount();
 });
 
+await tc("TC-PFLOTS-0018", "The PDF report of a Sphinx run without a lot size of its own says 10 lots for its 200 units of 2026 and for its 250 of 2027; a run at 25 units a lot too", async () => {   // ── SNX_LOT25_20270101 ──
+  const t = (qty, expiry, day) => ({ qty, expiry, direction: "BUY", entry_ts: Date.parse(`${day}T04:00:00Z`) / 1000, exit_ts: Date.parse(`${day}T09:00:00Z`) / 1000, entry_price: 400, exit_price: 420, pnl: 20 * qty, charges: 100, net_pnl: 20 * qty - 100 });
+  const body = (config, trades) => { const qs = trades.map((x) => x.qty), run = { run_id: "s", strategy_id: "SNX_V1", underlying: "SENSEX", date_from: "2026-12-01", date_to: "2027-01-08", config, summary: { qty_min: Math.min(...qs), qty_max: Math.max(...qs) } };
+    return L.buildPortfolioReportPayload({ ...L.composePortfolio([{ run, trades }], {}), shared: null, lotsDial: null }, {}).strategies[0].sizing; };
+  const sizes = [body({ lots: 10, lot_size: 0 }, [t(200, "2026-12-31", "2026-12-30"), t(250, "2027-01-07", "2027-01-05")]), body({ lots: 10, lot_size: 0 }, [t(200, "2026-12-31", "2026-12-30")]), body({ lots: 10, lot_size: 25 }, [t(250, "2026-12-31", "2026-12-30")])];
+  ok(sizes.every((x) => x.base_lots === 10 && x.lots_min === 10 && x.lots_max === 10), JSON.stringify(sizes));
+});
+
 await tc("TC-PFLOTS-0016", "A Portfolio page last left on Weekday opens the Day · Week · Month tab on DTE (Weekday is no longer offered); a page "
   + "with no remembered choice opens on Month", async () => {   // ── PF_DTE_PERIODS_20261219 ──
   for (const [saved, want] of [["weekday", "0 DTE · expiry day"], [null, "Jan 2024"]]) {

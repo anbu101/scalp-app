@@ -84,7 +84,7 @@ const LAUNCHABLE = ["SCALP_V1", "SCALP_V3", "SCALP_V5", "HA_V1", "IC_V1", "IC_V2
   "VET_V1", "EMC_V1", "ORB_V1", "BRK_V1", "FIB_V1", "BB_V3" /* ── BB3_BACKTEST_20261226 ── */, "SNX_V1" /* ── SNX_V1_20261228 ── */];   // ── PF_LOTS_DIAL_20261219 ── + Ionic, Velvet, Ember, Outrider, Breaker (the form builds all of them)   // ── PST_REMOVAL_20260909 ── PST launch chips removed
 
 // Lot sizes for the premium-notional exposure estimate (qty = lots × lot size).
-const LOT_SIZE = { NIFTY: 65, BANKNIFTY: 30, SENSEX: 20 /* ── SNX_V1_20261228 ── */ };
+const LOT_SIZE = { NIFTY: 65, BANKNIFTY: 30, SENSEX: 25 /* ── SNX_LOT25_20270101 ── */ };
 
 /* ── PF_HELPERS BEGIN ── local copies of the tiny trade-math helpers.
    (netOf/safeNum are module-private in Backtest.jsx; duplicated here verbatim
@@ -404,14 +404,14 @@ export function reportSizingOf(run, closed) {
   const cfg = run?.config || {};
   const s = run?.summary || {};
   const lc = lotCompOf(cfg, run?.date_from, run?.date_to, s);
-  const ls = lotSizeOf(cfg, run?.strategy_id, run?.underlying);
   let qMin = Number(s.qty_min) > 0 ? Number(s.qty_min) : null;
   let qMax = Number(s.qty_max) > 0 ? Number(s.qty_max) : null;
   if (qMax == null) {
     const qs = (closed || []).map((t) => Number(t.qty)).filter((q) => q > 0);
     if (qs.length) { qMin = Math.min(...qs); qMax = Math.max(...qs); }
   }
-  const lots = (q) => (q != null && ls ? Math.round(q / ls) : null);
+  // ── SNX_LOT25_20270101 ── the lot of the contract that was traded with this quantity: Sensex had 20 units, then 25
+  const lots = (q) => { const ls = lotSizeOf(cfg, run?.strategy_id, run?.underlying, (closed || []).find((t) => Number(t.qty) === q)?.expiry); return q != null && ls ? Math.round(q / ls) : null; };
   const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
   return {
     base_lots: baseLotsOf(cfg),

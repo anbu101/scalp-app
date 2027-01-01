@@ -4,10 +4,10 @@
 // breakout, range break; TD-390, TD-406). One table of settings feeds the form, the run's chips, the
 // queue / compare one-liner and the sweep axes. SNX_DEFAULTS mirrors DEFAULTS in backend/app/backtest/
 // snx/backtest_snx_runner.py = FLAT_DEFAULTS of engine/snx_v1/sphinx_core.py + slippage_pct (test_snx_runner.py
-// fails when they drift).
+// fails when they drift). lot_size is the page's own: 25, where the app takes the contract's (0).
 // ── SNX_WEEKEND_20261229 ── the weekend trade and the yesterday rule; morning target 100 %, last signal 12:00
 
-import { fmtPct } from "../../components/kit/format";
+import { count, fmtPct, fmtPrice } from "../../components/kit/format";
 
 export const SNX_DEFAULTS = {
   weekend_on: true, weekend_cap_pct: 0.6, weekend_sell: "09:20", weekend_ema: 50, weekend_gap_days: 2,   // ── SNX_WEEKEND_20261229 ──
@@ -16,7 +16,7 @@ export const SNX_DEFAULTS = {
   morning_stop_pct: 12, morning_target_pct: 100, morning_out: "15:01", morning_cap_pct: 0.875,
   break_on: true, break_from: "09:35", break_until: "13:30", break_lookback: 40, break_gauge: 1.25, break_stop_pct: 25, break_out: "15:11", break_cap_pct: 0.875,
   itm_steps: 10, min_units: 200, max_losing: 2, yesterday_max: 1.2,
-  lots: 10, lot_size: 0,
+  lots: 10, lot_size: 25,   // ── SNX_LOT25_20270101 ── Sensex: 25 units a lot from the contract of 7 January 2027 on, 20 before
   slippage_pct: 0.0025, fill_moment: "open",   // ── LIVE_FILL_20261229 ──
 };
 
@@ -67,6 +67,8 @@ export const SNX_SECTIONS = [
     F("break_cap_pct", "Highest price (% of Sensex)", "bCap", "0.625, 0.875, 1", "0.875% of 80,000 is ₹700.", { step: 0.025, ...BRK }),
   ] },
   { title: "Option, size and limits", fields: [
+    F("lots", "Lots", "lots", "1, 5, 10", "", { min: 1 }),
+    F("lot_size", "Units per lot", "lot", "", "Sensex has 25 units a lot in every contract that expires from 7 January 2027 on; before, it had 20. 0 = what each contract had.", { noSweep: 1 }),   // ── SNX_LOT25_20270101 ──
     F("itm_steps", "Start strikes in the money", "ITM", "4, 6, 10", "The search starts this many 100-point strikes in the money, 10 at most, and moves outward."),
     F("min_units", "Traded at least (units)", "units", "0, 200, 500", "In the signal minute."),
     F("max_losing", "Stop after losers", "maxL", "0, 1, 2, 3", "The morning breakout and the range break each stop for the day after this many losing trades of their own. 0 = off."),
@@ -74,8 +76,6 @@ export const SNX_SECTIONS = [
       { step: 0.1, zeroOff: 1, show: (f) => !!f.morning_on || !!f.break_on }),   // ── SNX_WEEKEND_20261229 ──
     F("fill_moment", "Buys and timed sales at", "fill", "open, close", "Which price a buy or a timed sale gets. Live trades within seconds of the signal: that is the open of the next minute. Until 29 December 2026 the backtest took that minute's close.", { o: [["open", "Next open (as live)"], ["close", "Next close (older)"]] }),   // ── LIVE_FILL_20261229 ──
     F("slippage_pct", "Slippage (% of Sensex) per fill", "slip", "0.00125, 0.0025, 0.005", "Taken off the buy and the sell of every trade. 0.0025% of 80,000 is ₹2.", { step: 0.0005 }),
-    F("lots", "Lots", "lots", "1, 5, 10", "", { min: 1 }),
-    F("lot_size", "Lot size (0 = the contract's)", "lot", "", "Units per lot. 0 = 20, and 25 from the contract that expires on 7 January 2027.", { noSweep: 1 }),
   ] },
 ];
 const FIELDS = SNX_SECTIONS.flatMap((s) => s.fields);
@@ -95,6 +95,13 @@ export function snxConfigOf(form) {
 // ── LIVE_FILL_20261229 ── and one from before that setting was filled at the minute's close
 export const snxStored = (c) => ({ ...c, weekend_on: c.weekend_on ?? false, yesterday_max: c.yesterday_max ?? 0, fill_moment: c.fill_moment ?? "close" });
 
+// ── SNX_LOT25_20270101 ── BEGIN (TD-437) the size in words. A run stored before 1 January 2027 has lot_size 0: the lot each contract had
+export const snxForCompare = (c) => ({ ...snxStored(c), lot_size: Number(c.lot_size) || "20, 25 from Jan 2027" });
+const sizeChip = (c) => { const n = Number(c.lot_size); return n ? `${c.lots} × ${n} units = ${fmtPrice(c.lots * n, 0)}` : `${c.lots} × 20 units, 25 from the contract of 7 January 2027`; };
+const sizeWords = (c) => { const n = Number(c.lot_size), lots = count(c.lots, "lot");
+  return n ? `Each buys ${lots} of ${n} units${Number(c.lots) === 1 ? "" : ` = ${fmtPrice(c.lots * n, 0)} units`}.` : `Each buys ${lots} of 20 units, 25 from the contract of 7 January 2027.`; };
+// ── SNX_LOT25_20270101 ── END
+
 // ── LIVE_FILL_20261229 ── the fill in words
 const fillWords = (c) => (c.fill_moment === "close"
   ? "Buys and timed sales get the close of the minute after the signal, as in runs before 29 December 2026; live trades up to a minute earlier."
@@ -112,7 +119,7 @@ export function snxSentence(cfg) {
   const mor = c.morning_on ? `Morning breakout: until ${c.morning_until} a 3 to 6-minute Sensex candle closes outside its band (${c.bb_len}, ${c.bb_mult}) and beyond R1 or S1, with RSI over ${c.rsi_high} or under ${c.rsi_low}; ${exits(c.morning_stop_pct, c.morning_target_pct)}, out by ${c.morning_out}.` : "Morning breakout off.";
   const brk = c.break_on ? `Range break: from ${c.break_from} to ${c.break_until} Sensex leaves its first range or that of the last ${c.break_lookback} minutes, and the gauge reads ${c.break_gauge} or more that way; ${exits(c.break_stop_pct)}, out by ${c.break_out}.` : "Range break off.";
   const yday = Number(c.yesterday_max) && (c.morning_on || c.break_on) ? ` Yesterday rule for the morning breakout and the range break: after a close more than ${c.yesterday_max} usual day ranges higher no puts, after one that much lower no calls.` : "";
-  return `${wkd} ${eve} ${mor} ${brk}${yday} One trade at a time. ${fillWords(c)}`;
+  return `${wkd} ${eve} ${mor} ${brk}${yday} One trade at a time. ${sizeWords(c)} ${fillWords(c)}`;
 }
 
 // The chips above a run's results: what differs from the defaults, then the size.
@@ -120,22 +127,23 @@ const valueOf = (f, v) => (f.zeroOff && !Number(v) ? "off" : String(v));   // �
 export function snxDescribe(cfg) {
   const c = snxStored(cfg), out = [["Trades", `weekend ${legOn(c, "weekend")} · evening ${legOn(c, "evening")} · morning ${legOn(c, "morning")} · range break ${legOn(c, "break")}`]];
   for (const f of FIELDS) {
-    if (["weekend_on", "evening_on", "morning_on", "break_on", "lots", "slippage_pct", "fill_moment"].includes(f.k) || (f.show && !f.show(c))) continue;
+    if (["weekend_on", "evening_on", "morning_on", "break_on", "lots", "lot_size", "slippage_pct", "fill_moment"].includes(f.k) || (f.show && !f.show(c))) continue;
     if (String(c[f.k] ?? "") !== String(SNX_DEFAULTS[f.k])) out.push([f.l, f.o ? (f.o.find(([v]) => !!v === !!c[f.k]) || [])[1] ?? String(c[f.k]) : valueOf(f, c[f.k])]);
   }
-  out.push(fillChip(c), ["Slippage", `${fmtPct(c.slippage_pct, { dp: 4 })} of Sensex per fill`], ["Lots", String(c.lots)]);
+  out.push(fillChip(c), ["Slippage", `${fmtPct(c.slippage_pct, { dp: 4 })} of Sensex per fill`], ["Lots", sizeChip(c)]);
   return out;
 }
 
 // Queue / Compare one-liner: "Edition 1" when nothing differs, else what does.
 export function snxParamSummary(cfg) {
   if (!cfg) return "—";
-  const c = snxStored(cfg), p = [];
+  const c = snxStored(cfg), p = [], lot = Number(c.lot_size);
   for (const f of FIELDS) {
     if (f.noSweep || f.k === "fill_moment" || (f.show && !f.show(c)) || String(c[f.k] ?? "") === String(SNX_DEFAULTS[f.k])) continue;
     p.push(f.bool ? `${f.s} ${c[f.k] ? "on" : "off"}` : `${f.s} ${valueOf(f, c[f.k])}`);
   }
-  return (p.length ? p.join(" · ") : "Edition 1 (study defaults)") + (c.fill_moment === "close" ? " · fill close" : "");
+  return (p.length ? p.join(" · ") : "Edition 1 (study defaults)") + (c.fill_moment === "close" ? " · fill close" : "")
+    + (lot === SNX_DEFAULTS.lot_size ? "" : ` · ${lot ? `${lot} a lot` : "20 a lot, 25 from Jan 2027"}`);   // ── SNX_LOT25_20270101 ──
 }
 
 // Every setting but the lot size can be swept.

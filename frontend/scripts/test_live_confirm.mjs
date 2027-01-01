@@ -1,4 +1,4 @@
-// frontend/scripts/test_live_confirm.mjs — ── LIVE_CONFIRM_20261224 ── (TD-340) TC-LCONF-0001…0016
+// frontend/scripts/test_live_confirm.mjs — ── LIVE_CONFIRM_20261224 ── (TD-340) TC-LCONF-0001…0016, 0043
 // Which settings changes ask before real money is at risk, which of them need the new lots typed, and what the question
 // says (components/liveConfirmRules.js). Plus: every place that can save a mode or lots goes through the question.
 // Run: node frontend/scripts/test_live_confirm.mjs   (copies the pure modules to a temp dir and imports them)
@@ -118,6 +118,13 @@ tc("TC-LCONF-0010", "BANKNIFTY strategies use their own lot size (30); a lot siz
   eq([text(slip), slip.type], [["Lots: 2 lots (130 → 1,300 quantity)"], 2], "a lot size of 650 typed for 65");
   eq(C("VET_V1", size(10, 65), size(8, 75)), null, "a bigger lot size with fewer lots, less quantity in all");
   eq(C("VET_V1", size(10, 75), size(10, 65)), null, "a smaller lot size");
+});
+
+tc("TC-LCONF-0043", "Sphinx: a lot is 25 Sensex units, on the question before LIVE and before more lots, also when Settings leaves the size to the contract", () => {   // ── SNX_LOT25_20270101 ──
+  const snx = (mode, lots, o = {}) => ({ trade_execution_mode: mode, lots, lot_size: 0, ...o });
+  eq(text(C("SNX_V1", snx("PAPER", 1), snx("LIVE", 1))), ["Lots: 1 lot (25 quantity)"], "LIVE goes on");
+  eq(text(C("SNX_V1", snx("LIVE", 1), snx("LIVE", 2))), ["Lots: 1 → 2 lots (25 → 50 quantity)"], "more lots");
+  eq(text(C("SNX_V1", { trade_execution_mode: "LIVE", lots: 1 }, { trade_execution_mode: "LIVE", lots: 3 })), ["Lots: 1 → 3 lots (25 → 75 quantity)"], "no size sent");
 });
 
 tc("TC-LCONF-0011", "What the form does not send counts as unchanged (the standard user's page and Setup send only lots and mode)", () => {

@@ -21,7 +21,8 @@
 #       date_to (it sells the last weekend or evening option). No trade is opened there.
 #   R7  ── INDEX_RECORDER_20261229 ── (DEF-410) Days whose candles are not stored are named in diag "data_notes", with what that
 #       means for the run (_notes). A weekend or evening option whose next session is not stored is left out, never sold a day later.
-#   R6  lot_size 0 = the contract's own lot: 20 units, 25 from the expiry of 7 Jan 2027 on.
+#   R6  25 units a lot on every day (── SNX_LOT25_20270101 ──); lot_size 0, as in the runs stored before 1 Jan 2027 = the
+#       contract's own lot: 20 units, 25 from the expiry of 7 Jan 2027 on.
 
 from __future__ import annotations
 
@@ -43,7 +44,7 @@ LOT, NEW_LOT, NEW_LOT_FROM = 20, 25, "2027-01-07"      # R6: units a lot, by the
 BACK_DAYS = 125                            # calendar days that hold 59 + 14 sessions (R5)
 AFTER_DAYS = 14
 
-DEFAULTS: dict = {**core.FLAT_DEFAULTS, "slippage_pct": 0.0025, "fill_moment": "open"}
+DEFAULTS: dict = {**core.FLAT_DEFAULTS, "lot_size": 25, "slippage_pct": 0.0025, "fill_moment": "open"}
 FILL_MOMENTS = ("open", "close")           # ── LIVE_FILL_20261229 ── the open of a minute = when the live engine trades; its close = runs from before
 _BOOLS = tuple(k for k, v in DEFAULTS.items() if isinstance(v, bool))
 _INTS = tuple(k for k, v in DEFAULTS.items() if isinstance(v, int) and not isinstance(v, bool))

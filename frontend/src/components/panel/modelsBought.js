@@ -195,7 +195,7 @@ export function sphinx(id, d, c) {
       hist && ["Gauge history", `sessions it is read against: ${hist}`],
       d.next_session && ["Next session", `${fmtDay(d.next_session.date, { now: c.now })}${d.next_session.break_days > 1 ? `, a break of ${count(d.next_session.break_days, "day")}` : ""}`],
       d.heartbeat_ts && ["Last check", fmtTime(d.heartbeat_ts, { seconds: true })], bad && ["Why no trades", d.refused || "a safety check"],
-      has && ["Edition", "1 (29 Dec 2026): four kinds of trade and the yesterday rule, from the Sensex study; on PAPER first. More: SNX_V1_Sphinx_Bible_Ed1_20261229.pdf"],
+      has && ["Edition", "1 (29 Dec 2026): four kinds of trade and the yesterday rule, from the Sensex study; on PAPER first. More: SNX_V1_Sphinx_Bible_Ed1.2_20270101.pdf"],
     ] });
 }
 

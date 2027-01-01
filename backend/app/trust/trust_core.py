@@ -110,7 +110,8 @@ RULE_EXITS = {
 # ── SLIP_REPORT_20261229 ── Beacon and Sphinx. What is not named here (Sphinx's MAKE_ROOM and EOD, STALE, BROKER_FLAT) has no price in the backtest
 RULE_EXITS["BB3"] = {"XOVER", "SLOW", "EOD", "WEEKEND"}
 RULE_EXITS["SNX"] = {"TIME", "NEXT_MORNING"}
-LOTS = {"BB3": 30, "SNX": 20}               # units of a lot; NIFTY = LOT
+LOTS = {"BB3": 30, "SNX": 25}               # units of a lot; NIFTY = LOT
+LOTS_UNTIL = {"SNX": (date(2026, 12, 31), 20)}   # ── SNX_LOT25_20270101 ── the last day a trade was opened with the lot of before
 PLAN = {"BB3": 2.0, "SNX": 2.0}             # ₹ a unit an order may cost: what the backtest itself charges (Beacon ₹2, Sphinx 0.0025% of Sensex); others BANDS[1]
 BUY_WAIT, SELL_WAIT = 5, 16                 # minutes looked at, the planned one included (sphinx_sim, beacon_sim)
 T_UPPER_90 = {1: 3.078, 2: 1.886, 3: 1.638, 4: 1.533, 5: 1.476, 6: 1.440, 7: 1.415, 8: 1.397, 9: 1.383,
@@ -131,8 +132,10 @@ def family(sid: str):
     return {"BB_V3": "BB3", "SNX_V1": "SNX"}.get(s)        # ── SLIP_REPORT_20261229 ──
 
 
-def lot_units(sid: str) -> int:
-    return LOTS.get(family(sid), LOT)
+def lot_units(sid: str, opened=None) -> int:
+    """Units of a lot today, or of a trade opened that day."""
+    last, before = LOTS_UNTIL.get(family(sid), (None, None))
+    return before if opened and last and opened <= last else LOTS.get(family(sid), LOT)
 
 
 def plan_of(sid: str) -> float:
@@ -1137,7 +1140,7 @@ def lots_by_day(legs):
     for lg in legs:
         if lg["entry_dt"] and leg_role(lg) == "MAIN":
             k = (lg["strategy"], lg["entry_dt"].date().isoformat())
-            out[k] = max(out.get(k, 0), max(1, lg["qty"] // lot_units(lg["strategy"])))
+            out[k] = max(out.get(k, 0), max(1, lg["qty"] // lot_units(lg["strategy"], lg["entry_dt"].date())))
     return out
 
 

@@ -9,11 +9,12 @@ import { Table } from "./BeaconBacktest";
 import { DataNotes } from "./DataNotes";   // ── INDEX_RECORDER_20261229 ──
 import { SNX_DEFAULTS, SNX_SECTIONS, snxByLeg, snxByYear, snxConfigOf, snxSentence } from "./sphinxConfig";
 
-const LS_KEY = "scalp_backtest_snx_v2";   // ── SNX_WEEKEND_20261229 ── a new name: everybody starts from the new rules
+const LS_KEY = "scalp_backtest_snx_v3", BEFORE = "scalp_backtest_snx_v2";   // ── SNX_WEEKEND_20261229 ── a new name: everybody starts from the new rules
 // ── LIVE_FILL_20261229 ── A form saved before the fill setting: untouched it takes today's default; with settings of its own it keeps
 // the fill it was run with (the minute's close), and the form shows that.
 const saved = () => {
-  const f = JSON.parse(localStorage.getItem(LS_KEY)) || {};
+  const now = JSON.parse(localStorage.getItem(LS_KEY)), f = now || JSON.parse(localStorage.getItem(BEFORE)) || {};
+  if (!now && !Number(f.lot_size)) delete f.lot_size;   // ── SNX_LOT25_20270101 ── kept from before the change of the lot: 25 units a lot like a new form, the other fields as they are
   if (f.fill_moment === undefined && Object.keys(f).some((k) => k in SNX_DEFAULTS && String(f[k] ?? "") !== String(SNX_DEFAULTS[k]))) f.fill_moment = "close";
   return f;
 };
