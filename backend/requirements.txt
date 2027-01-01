@@ -27,6 +27,11 @@ paramiko>=3.0.0
 # are also fine; 49.0.0 is NOT).
 cryptography==42.0.8
 
+# ── ATTRS_PIN_20270101 ── (DEF-430) twisted (through kiteconnect) pulls attrs without an upper bound. attrs 26.2.0 (out since
+# 31 Dec 2026) loads attr.validators only when it is asked for, PyInstaller does not see it, and the packed backend stops at its
+# start: "No module named 'attr.validators'". Before raising this, build the app and start its packed backend once.
+attrs==26.1.0
+
 matplotlib==3.7.5
 PyJWT>=2.8,<3.0
 

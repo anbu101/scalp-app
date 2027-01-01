@@ -312,6 +312,7 @@ REQUIRED = [
     "app.backtest.emc.ember_sim",
     "app.backtest.emc.ember_data",
     "app.utils.fo_exchange",
+    "attr.validators",        # ── ATTRS_PIN_20270101 ── (DEF-430) without it the packed backend does not start
 ]
 r = CArchiveReader("dist/scalp-backend/scalp-backend")
 names = list(r.toc.keys()) if isinstance(r.toc, dict) else [e[-1] for e in r.toc]
