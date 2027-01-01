@@ -265,7 +265,7 @@ jobs:
       - name: Build Frontend
         run: |
           cd desktop/src-tauri/frontend
-          npm install
+          npm ci --no-audit --no-fund
           npm run build
           echo "Frontend built at desktop/src-tauri/frontend/build/"
           ls -la build/
@@ -297,6 +297,7 @@ jobs:
           cd desktop/src-tauri/backend
           pip install -r requirements.txt
           pip install pyinstaller==6.3.0
+          python ../../../scripts/check_build_pins.py   # BUILD_PINS_20270101 (TD-440): no package may be just the newest of the day
           pyinstaller scalp-backend.spec --clean --noconfirm
 
           # ONEDIR: PyInstaller emits dist/scalp-backend/ (a directory:
@@ -431,7 +432,7 @@ jobs:
       - name: Install Desktop Dependencies
         run: |
           cd desktop
-          npm install
+          npm ci --no-audit --no-fund
 
       - name: Build Tauri App (ARM only)
         run: |
@@ -597,7 +598,7 @@ jobs:
       - name: Build Frontend
         run: |
           cd desktop/src-tauri/frontend
-          npm install
+          npm ci --no-audit --no-fund
           npm run build
           echo "Frontend built at desktop/src-tauri/frontend/build/"
           ls -la build/
@@ -630,6 +631,7 @@ jobs:
           cd desktop/src-tauri/backend
           pip install -r requirements.txt
           pip install pyinstaller==6.3.0
+          python ../../../scripts/check_build_pins.py   # BUILD_PINS_20270101 (TD-440): no package may be just the newest of the day
           pyinstaller scalp-backend.spec --clean --noconfirm
 
           # ONEDIR: copy dist/scalp-backend/ CONTENTS into backend/ so the
@@ -772,7 +774,7 @@ jobs:
       - name: Install Desktop Dependencies
         run: |
           cd desktop
-          npm install
+          npm ci --no-audit --no-fund
 
       - name: Build Tauri App (Intel x86_64)
         run: |
@@ -922,7 +924,7 @@ jobs:
       - name: Build Frontend
         run: |
           cd desktop/src-tauri/frontend
-          npm install
+          npm ci --no-audit --no-fund
           npm run build
 
       - name: Copy Frontend for Tauri
@@ -986,6 +988,7 @@ jobs:
           cd desktop/src-tauri/backend
           pip install -r requirements.txt
           pip install pyinstaller==6.3.0
+          python ../../../scripts/check_build_pins.py   # BUILD_PINS_20270101 (TD-440): no package may be just the newest of the day
           pyinstaller scalp-backend.spec --clean --noconfirm
 
           # ONEDIR: PyInstaller emits dist/scalp-backend/ (directory:
@@ -1171,7 +1174,7 @@ jobs:
       - name: Install Desktop Dependencies
         run: |
           cd desktop
-          npm install
+          npm ci --no-audit --no-fund
 
       - name: Build Tauri App
         run: |
@@ -1297,7 +1300,7 @@ jobs:
       - name: Build Frontend
         run: |
           cd frontend
-          npm install
+          npm ci --no-audit --no-fund
           npm run build
 
       - name: Pack the Linux release
@@ -1311,6 +1314,7 @@ jobs:
           D="$T/scalp-${GITHUB_REF_NAME#v}"
           python -m venv "$T/venv"
           "$T/venv/bin/python" -m pip install -q -r "$D/backend/requirements.txt"
+          "$T/venv/bin/python" scripts/check_build_pins.py   # BUILD_PINS_20270101 (TD-440)
           cd "$D"
           export HOME="$T/home"; mkdir -p "$HOME"
           SCALP_PORT=47399 SCALP_LICENSE_SERVER=http://127.0.0.1:9 SCALP_MONITOR_URL=http://127.0.0.1:9 \
@@ -1349,7 +1353,7 @@ jobs:
           rm -f "$KEYFILE"
           test -s "dist-linux/${FILE}.sig" || { echo "ERROR: signature not produced"; exit 1; }
           # the server checks it with the same code before installing
-          python -m pip install -q cryptography
+          python -m pip install -q "$(grep '^cryptography==' backend/requirements.txt)"   # BUILD_PINS_20270101: the app's own version
           python - <<PY
           import sys; sys.path.insert(0, "vps")
           import scalp_vps_update as U

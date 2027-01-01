@@ -74,8 +74,10 @@ fi
 log "Building version: $VERSION"
 
 # --- Step 3: Install desktop dependencies ---
+# ── BUILD_PINS_20270101 ── (TD-440) npm ci: exactly what package-lock.json says, and it stops when the lock does not fit package.json.
+# Packages already in npm's cache are taken from there; the audit asks npm's server about all of them and adds nothing to a build.
 log "Installing desktop dependencies..."
-npm install
+npm ci --prefer-offline --no-audit --no-fund
 success "Desktop dependencies installed"
 
 # --- Step 4: Sync and Build Frontend (mode: frontend / both) ---
@@ -93,7 +95,7 @@ if $DO_FRONTEND; then
 
     cd "$FRONTEND_DEST"
     log "Installing frontend dependencies..."
-    npm install
+    npm ci --prefer-offline --no-audit --no-fund
     log "Building frontend..."
     npm run build
     success "Frontend built at $FRONTEND_DEST/build"
@@ -152,6 +154,8 @@ if $DO_BACKEND; then
   log "Installing backend dependencies..."
   pip install -q -r requirements.txt
   pip install -q pyinstaller==6.3.0
+  # ── BUILD_PINS_20270101 ── (TD-440) nothing in this build may be just the newest version of the day
+  python3 "$PROJECT_ROOT/scripts/check_build_pins.py" || error "PACKAGES NOT FIXED: put the versions into backend/requirements.txt (see its first lines)"
 
   # ── GATE 1: SOURCE MUST COMPILE ─────────────────────────────────────────
   # A .py with a syntax error is not a build failure in PyInstaller — the
@@ -331,6 +335,12 @@ print(f"  ({len(mods)} modules shipped)")
 PYGATE
   success "GATE 3 passed: shipped archive contains required modules"
 
+  # ── START TEST ── BUILD_PINS_20270101 (TD-440, DEF-430) ─────────────────
+  # The gates above read the package; only a start shows that it runs. Empty home folder, own port: the app in use is not touched.
+  log "START TEST: starting the packed backend once (up to 3 minutes)..."
+  bash "$PROJECT_ROOT/scripts/start_test.sh" "$BACKEND_DEST/dist/scalp-backend/scalp-backend" || error "START TEST FAILED: the packed backend does not start (see its log above)"
+  success "START TEST passed: the packed backend starts and answers"
+
   # Copy onedir contents into backend root (launcher at ./scalp-backend,
   # _internal/ beside it), then remove the working trees (Fix A: dist/'s
   # duplicate _internal + scalp-backend DIRECTORY break Tauri bundling).
@@ -443,7 +453,7 @@ echo "   Version:   $VERSION"
 echo "   Mode:      $BUILD_MODE"
 echo "   Platform:  darwin-arm64 (Apple Silicon native)"
 echo "   Packaging: PyInstaller ONEDIR (launcher + _internal/)"
-echo "   Gates:     compileall ✓  TOC ✓  shipped-archive ✓  bundle-md5 ✓"
+echo "   Gates:     compileall ✓  TOC ✓  shipped-archive ✓  start test ✓  bundle-md5 ✓"
 echo
 echo "📝 Note: the backend takes ~40-45s to reach LISTENING on first launch."
 echo "📤 Next: Run ./release.sh to publish to GitHub"

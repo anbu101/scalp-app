@@ -62,7 +62,7 @@ log "Building version: $VERSION (Intel x86_64)"
 
 # --- Step 3: Install desktop dependencies ---
 log "Installing desktop dependencies..."
-npm install
+npm ci --prefer-offline --no-audit --no-fund   # ── BUILD_PINS_20270101 ── (TD-440) as in build-scalp.sh
 success "Desktop dependencies installed"
 
 # --- Step 4: Sync and Build Frontend ---
@@ -83,7 +83,7 @@ if [ -d "$FRONTEND_SRC" ]; then
   cd "$FRONTEND_DEST"
 
   log "Installing frontend dependencies..."
-  npm install
+  npm ci --prefer-offline --no-audit --no-fund
 
   log "Building frontend..."
   npm run build
@@ -298,6 +298,8 @@ if [ -n "$CRYPTO_SO" ] && ! lipo -archs "$CRYPTO_SO" 2>/dev/null | grep -qw "x86
 fi
 
 arch -x86_64 python3 -m pip install --no-cache-dir pyinstaller==6.3.0
+# ── BUILD_PINS_20270101 ── (TD-440) nothing in this build may be just the newest version of the day
+arch -x86_64 python3 "$PROJECT_ROOT/scripts/check_build_pins.py" || error "PACKAGES NOT FIXED: put the versions into backend/requirements.txt (see its first lines)"
 
 # ============================================================================
 # HARD GATE #2 — every compiled extension MUST have an x86_64 slice.
