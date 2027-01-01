@@ -268,6 +268,42 @@ check("TC-DISK-0011", "the sweep removes exactly those two",
       n11 == 2 and sorted(os.listdir(tmp11)) == ["tmp.AaBbCcDd03", "tmp.AaBbCcDd04", "tmp.AaBbCcDd05",
                                                   "tmp.AaBbCcDd06", "tmp.toolongname0123456"], (n11, os.listdir(tmp11)))
 
+# ── DISK_TMPAGE_20270101 ── TC-DISK-0012
+print("TC-DISK-0012 — a leftover goes after 2 hours, never while a program still has it open")
+tmp12 = ROOT / "tmp12"
+
+
+def _aged12(name, age_h):
+    f = touch(tmp12 / name / "pack.db", age_h)
+    return f
+
+
+_aged12("xpack_three", 3)
+_aged12("xpack_one", 1)
+busy12 = _aged12("xpack_busy", 3)
+check("TC-DISK-0012", "the wait is 2 hours when none is given", dc.AGE_HOURS == 2, dc.AGE_HOURS)
+got12 = {os.path.basename(p) for p, _ in dc.temp_leftovers(str(tmp12), pf, in_use=set())}
+check("TC-DISK-0012", "3 hours old is stale, 1 hour old is not", got12 == {"xpack_three", "xpack_busy"}, got12)
+got12 = {os.path.basename(p) for p, _ in dc.temp_leftovers(str(tmp12), pf, in_use={"xpack_busy"})}
+check("TC-DISK-0012", "a folder named as in use is left out", got12 == {"xpack_three"}, got12)
+got12 = {os.path.basename(p) for p, _ in dc.temp_leftovers(str(tmp12), pf, age_hours=24, in_use=set())}
+check("TC-DISK-0012", "a longer wait can still be asked for", got12 == set(), got12)
+if shutil.which("lsof") or os.path.exists("/usr/sbin/lsof"):
+    fh12 = open(busy12)                                                         # reading leaves its age alone
+    seen12 = dc._in_use(str(tmp12))
+    check("TC-DISK-0012", "an open file marks its folder as in use, and only that one",
+          "xpack_busy" in seen12 and "xpack_three" not in seen12 and "xpack_one" not in seen12, seen12)
+    n12, _mb12 = dc.sweep_temp(str(repo), str(tmp12), dry_run=False)
+    check("TC-DISK-0012", "the sweep removes the idle old folder only",
+          n12 == 1 and sorted(os.listdir(tmp12)) == ["xpack_busy", "xpack_one"], (n12, os.listdir(tmp12)))
+    fh12.close()
+    n12, _mb12 = dc.sweep_temp(str(repo), str(tmp12), dry_run=False)
+    check("TC-DISK-0012", "once its file is closed the other old folder goes too",
+          n12 == 1 and os.listdir(tmp12) == ["xpack_one"], (n12, os.listdir(tmp12)))
+else:
+    print("  note TC-DISK-0012: no lsof on this machine, the in-use check is not run here")
+    check("TC-DISK-0012", "without lsof the age alone decides", dc._in_use(str(tmp12)) == set())
+
 shutil.rmtree(ROOT, ignore_errors=True)
 print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")
 if FAILS:

@@ -11,7 +11,8 @@
 #   --build        also the regenerable build output: desktop/src-tauri/target/debug,
 #                  …/target/release/{bundle,backend,frontend}, backend/dist, backend/build
 #                  (the next ./desktop/build-scalp.sh makes them again; the compiled Rust crates stay)
-#   --age-hours N  a temp leftover older than N hours is stale (default 24)
+#   --age-hours N  a temp leftover older than N hours is stale (default 2, DISK_TMPAGE_20270101); one that a
+#                  program still has open, or works inside, is never stale
 #   --bak-days N   apply-script backups (*.bak-<FENCE>, *.tmp-<FENCE>) older than N days (default 30);
 #                  git holds every committed state, so an old backup buys nothing
 #   --report       the biggest folders of the project and its caches, nothing else
@@ -31,6 +32,7 @@
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -116,7 +118,34 @@ def _data_only_dir(path):
             and all(f.endswith(DATA_SUFFIXES) for f in files))
 
 
-def temp_leftovers(tmp_dir=None, prefixes=None, age_hours=24, now=None):
+# ── DISK_TMPAGE_20270101 ── (TD-444, DEF-443) the wait was 24 hours: one busy day of test runs left 13.6 GB
+# (237 folders) in the temp folder before the guard acted, and the disk had 1.0 GB free. A leftover now goes
+# after 2 hours, and never while a program still has a file of it open or works inside it.
+AGE_HOURS = 2
+
+
+def _in_use(tmp_dir):
+    """Names, at the top of tmp_dir, that a program of this user has a file open in or works inside (lsof).
+    Where that cannot be asked (no lsof, no answer in time) the set is empty and the age alone decides."""
+    try:
+        exe = shutil.which("lsof") or "/usr/sbin/lsof"
+        r = subprocess.run([exe, "-n", "-P", "-w", "-Fn", "-u", str(os.getuid())],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError, AttributeError):
+        return set()
+    bases = {os.path.realpath(tmp_dir).rstrip(os.sep) + os.sep, os.path.abspath(tmp_dir).rstrip(os.sep) + os.sep}
+    busy = set()
+    for line in r.stdout.splitlines():
+        if not line.startswith("n"):
+            continue
+        for base in bases:
+            if line.startswith(base, 1):
+                busy.add(line[1 + len(base):].split(os.sep, 1)[0])
+    busy.discard("")
+    return busy
+
+
+def temp_leftovers(tmp_dir=None, prefixes=None, age_hours=AGE_HOURS, now=None, in_use=None):
     """[(path, bytes)] of stale leftovers in the temp folder: known prefixes, or data-only tmp* folders."""
     import time
     tmp_dir = tmp_dir or tempfile.gettempdir()
@@ -140,6 +169,9 @@ def temp_leftovers(tmp_dir=None, prefixes=None, age_hours=24, now=None):
         if not known and not shell and not _data_only_dir(p):
             continue
         out.append((p, size))
+    if out:                                            # DISK_TMPAGE_20270101: asked only when something would go
+        busy = _in_use(tmp_dir) if in_use is None else set(in_use)
+        out = [(p, s) for p, s in out if os.path.basename(p) not in busy]
     return out
 
 
@@ -225,7 +257,7 @@ def remove(items):
     return n, round(b / 1e6, 1)
 
 
-def sweep_temp(root=ROOT, tmp_dir=None, age_hours=24, dry_run=True):
+def sweep_temp(root=ROOT, tmp_dir=None, age_hours=AGE_HOURS, dry_run=True):
     """(count, MB) of stale temp leftovers — removed unless dry_run. What run_suites.py calls."""
     items = temp_leftovers(tmp_dir, repo_prefixes(root), age_hours)
     if dry_run:
@@ -255,7 +287,7 @@ def main(argv):
     args = list(argv)
     yes, build, only_report = "--yes" in args, "--build" in args, "--report" in args
     root = os.path.abspath(os.path.expanduser(args[args.index("--repo") + 1])) if "--repo" in args else ROOT
-    age = float(args[args.index("--age-hours") + 1]) if "--age-hours" in args else 24
+    age = float(args[args.index("--age-hours") + 1]) if "--age-hours" in args else AGE_HOURS
     bak_days = float(args[args.index("--bak-days") + 1]) if "--bak-days" in args else 30
     if only_report:
         report(root)
