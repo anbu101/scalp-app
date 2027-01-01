@@ -32,6 +32,8 @@ import BankNiftyBackfillCard from "./backtest/BankNiftyBackfillCard";   // ─�
 import SensexBackfillCard from "./backtest/SensexBackfillCard";   // ── SENSEX_BACKFILL_20261227 ──
 import CompactHistoryCard from "./backtest/CompactHistoryCard";   // ── COMPACT_CANDLES_20261225 ──
 import { fmtIcSl } from "./backtest/paramFormat";
+import { IC4_ED2, ic4Edition2, ic4FromSettings, ic4Notice } from "./backtest/icefieldForm";   // ── IC4_FORM_SETTINGS_20270101 ── (DEF-436)
+import { loadStrategySettings } from "../api";
 import { tsgBankLotFromSaved, tsgBankText, tsgBankFieldLabel } from "./backtest/tsgBankPerLot";   // ── TSG2_BANK_PER_LOT_20261219 ──
 import { FibForm, FibPoints, loadFibForm, saveFibForm } from "./backtest/FibBacktest";   // ── FIB_V1_20261224 ──
 import { fibConfigOf, fibDescribe, fibPointsByRule, fibPointsByYear, isFibConfig } from "./backtest/fibConfig";   // ── FIB_V1_20261224 ──
@@ -44,7 +46,7 @@ import { EmberForm, EmberLegs, OldEmberNote, loadEmberForm, saveEmberForm } from
 import { emberConfigOf, emberDescribe, emberLeftOf, emberWayOf, emberWaysOn, isEmberConfig, isOldEmberConfig } from "./backtest/emberConfig";   // ── EMBER_F_20270101 ──
 import { dteMultChip, parseDteLotMult } from "./backtest/dteLots";   // ── DTE_LOT_MULT_20260911 ──   // ── EMBER_F_20270101 ── moved to a file of its own
 import { count, fmtMoney, fmtPrice, fmtStamp, fmtUntil } from "../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
-import { Money } from "../components/kit/ui";
+import { Button, Money, Notice } from "../components/kit/ui";
 import { lotCompChip, lotCompOf, lotSizeOf, lotSizeOfTrade /* ── EMBER_F_20270101 ── */, fmtL, fyTaxOf, underlyingOf /* ── SNX_V1_20261228 ── */ } from "./backtest/lotCompounding";   // ── LOT_COMP_TAX_20260924 ──   // ── LOT_COMP_20260924 ── ── LOT_COMP_MAX_20260924 ── ── LOT_COMP_EQ_20260924 ──   // ── IC_IV_SL ──
 
 const LS_KEY = "scalp_backtest_params_v1";
@@ -1205,11 +1207,19 @@ const DEFAULT_IC_ADJUST = {
   L1: { enabled: true, lots: 24, premium_max: 85, sl_val: 25, sl_mode: "pct", tp_val: 0, tp_mode: "pct", trail_arm: 0, trail_pct: 0 },   // ── IC4_ED2_20261213 ── trail 0/0 = off
   L2: { enabled: true, lots: 24, premium_max: 85, sl_val: 25, sl_mode: "pct", tp_val: 0, tp_mode: "pct", trail_arm: 0, trail_pct: 0 },
 };
-// ── IC4_ICEFIELD_20261211 ── Icefield defaults (= loader IC4_FEATURES)
-const IC4_SECOND_DEFAULT = { enabled: true, delay_min: 30, cutoff: "14:30" };   // ── IC4_ED2_20261213 ── S
-// ── IC4_ED2_20261213 ── Edition 2 adjustment buys: call cap ₹120, put ₹88, trailing target 75 / 25, fixed TP off
-const IC4_ADJ_ED2 = { L1: { premium_max: 120, tp_val: 0, trail_arm: 75, trail_pct: 25 }, L2: { premium_max: 88, tp_val: 0, trail_arm: 75, trail_pct: 25 } };
-const IC4_RSI_DEFAULT = { enabled: true, rsi_level: 70, backstop_pct: 55, from_time: "09:30", restore: true };
+// ── IC4_FORM_SETTINGS_20270101 ── the form Indica and Icarus share, as this browser kept it
+const icSharedForm = (k) => ({
+  entryTime: k.entryTime ?? "09:18", exitTime: k.exitTime ?? "15:28", legs: Array.isArray(k.legs) && k.legs.length === 4 ? k.legs : DEFAULT_IC_LEGS,
+  wingMode: k.wingMode ?? "real_fallback", skewMult: k.skewMult ?? 1.0, nextOpenTime: k.nextOpenTime ?? "09:16", expiryExitTime: k.expiryExitTime ?? "15:28",
+  adjustOn: k.adjustOn ?? true, adjustOnly: k.adjustOnly ?? false /* ── ADJ_ONLY ── */, adjustDelay: k.adjustDelay ?? 60,
+  workers: k.workers ?? 1,                                     // ── IC_PARALLEL ── 1 = serial; the runner forces serial in NEXT_OPEN mode (a carried position crosses chunk bounds)
+  minEntryIv: k.minEntryIv ?? 0,                               // ── IC_MIN_ENTRY_IV ── DECIMAL (0.10 = 10%), 0 = off
+  shortTpSkipExp: k.shortTpSkipExp ?? false,                   // ── IC2_SHORT_TP_SKIP_EXP_20261015 ──
+  adjFill: k.adjFill === "close" ? "close" : "open",           // ── IC_ADJ_FILL_OPEN_20261101 ── open (live) | close (older runs)
+  expiryContract: k.expiryContract === "next" ? "next" : "current",   // ── IC2_EXPIRY_NEXT_20261103 ──
+  hedgeFlat: k.hedgeFlat !== false,                            // ── IC2_HEDGE_FLAT_20261117 ──
+  adjust: k.adjust && k.adjust.L1 && k.adjust.L2 ? k.adjust : DEFAULT_IC_ADJUST,
+});
 // ── IC_V2 END ──
 
 // ── PST_REMOVAL_20260909 ── PST_SELL / PST_HEDGE form state + LS persistence removed.
@@ -1370,49 +1380,33 @@ export default function Backtest() {
   const isIC = strategyId === "IC_V1" || strategyId === "IC_V2" || strategyId === "IC_V4";
   const isICV2 = strategyId === "IC_V2" || strategyId === "IC_V4";   // ── IC_V2 ── (IC_V4 Icefield = Icarus + more)
   const isICV4 = strategyId === "IC_V4";   // ── IC4_ICEFIELD_20261211 ──
-  const [icEntryTime, setIcEntryTime] = useState(icSaved.entryTime ?? "09:18");
-  const [icExitTime, setIcExitTime] = useState(icSaved.exitTime ?? "15:28");
-  const [icLegs, setIcLegs] = useState(
-    Array.isArray(icSaved.legs) && icSaved.legs.length === 4 ? icSaved.legs : DEFAULT_IC_LEGS);
-  const [icWingMode, setIcWingMode] = useState(icSaved.wingMode ?? "real_fallback");
-  const [icSkewMult, setIcSkewMult] = useState(icSaved.skewMult ?? 1.0);
-  // ── IC_V2 BEGIN ── carry timings + adjustment legs
-  const [icNextOpenTime, setIcNextOpenTime] = useState(icSaved.nextOpenTime ?? "09:16");
-  const [icExpiryExitTime, setIcExpiryExitTime] = useState(icSaved.expiryExitTime ?? "15:28");
-  const [icAdjustOn, setIcAdjustOn] = useState(icSaved.adjustOn ?? true);
-  // ── ADJ_ONLY ── signal-track L1–L4, execute only the ·ADJ legs
-  const [icAdjustOnly, setIcAdjustOnly] = useState(icSaved.adjustOnly ?? false);
-  const [icAdjustDelay, setIcAdjustDelay] = useState(icSaved.adjustDelay ?? 60);
-  // ── IC_PARALLEL ── 1 = serial. Ignored (forced serial) by the runner in
-  // IC_V2/NEXT_OPEN mode, because a carried position crosses chunk bounds.
-  const [icWorkers, setIcWorkers] = useState(icSaved.workers ?? 1);
-  // ── IC_MIN_ENTRY_IV ── DECIMAL (0.10 = 10%), 0 = off. Works with ANY
-  // SL mode, unlike TSG's equivalent which is inert without delta mode.
-  const [icMinEntryIv, setIcMinEntryIv] = useState(icSaved.minEntryIv ?? 0);
-  // ── IC2_SHORT_TP_SKIP_EXP_20261015 ── SELL-leg TP off on the contract's expiry day
-  const [icShortTpSkipExp, setIcShortTpSkipExp] = useState(icSaved.shortTpSkipExp ?? false);
-  // ── IC_ADJ_FILL_OPEN_20261101 ── adjustment buy price: OPEN of the activation minute (live) | its CLOSE (older runs)
-  const [icAdjFill, setIcAdjFill] = useState(icSaved.adjFill === "close" ? "close" : "open");
-  // ── IC2_EXPIRY_NEXT_20261103 ── expiry day: this week's contract (squared off that day) | next week's (carried)
-  const [icExpiryContract, setIcExpiryContract] = useState(icSaved.expiryContract === "next" ? "next" : "current");
-  // ── IC2_HEDGE_FLAT_20261117 ── sell the L3/L4 wings once every other leg is closed (default ON, as live)
-  const [icHedgeFlat, setIcHedgeFlat] = useState(icSaved.hedgeFlat !== false);
-  const [icAdjust, setIcAdjust] = useState(
-    icSaved.adjust && icSaved.adjust.L1 && icSaved.adjust.L2 ? icSaved.adjust : DEFAULT_IC_ADJUST);
-  const setIcAdj = useCallback((legId, key, val) => {
-    setIcAdjust((prev) => ({ ...prev, [legId]: { ...prev[legId], [key]: val } }));
+  // ── IC4_FORM_SETTINGS_20270101 ── BEGIN (DEF-436) Indica and Icarus share one form, kept in the browser; Icefield has its own, read from its Settings
+  // every time the page opens, so what was typed for another condor never reaches an Icefield run.
+  const [icShared, setIcShared] = useState(() => icSharedForm(icSaved));
+  const [ic4Form, setIc4Form] = useState(IC4_ED2);
+  const [ic4Base, setIc4Base] = useState({ form: IC4_ED2, from: null });   // from: null = being read | "settings" | "edition2" (could not be read)
+  const readIc4Settings = useCallback(async () => {
+    setIc4Base({ form: IC4_ED2, from: null });
+    let own = null;
+    try { own = ic4FromSettings(await loadStrategySettings("IC_V4")); } catch { /* the form says it could not be read */ }
+    setIc4Form(own || IC4_ED2);
+    setIc4Base({ form: own || IC4_ED2, from: own ? "settings" : "edition2" });
   }, []);
-  // ── IC_V2 END ──
-  // ── IC4_ICEFIELD_20261211 ── Icefield's own rules (sent only for IC_V4)
-  const [icOpenDrop, setIcOpenDrop] = useState(icSaved.openDrop ?? 0.2);
-  const [icSecond, setIcSecond] = useState({ ...IC4_SECOND_DEFAULT, ...(icSaved.second || {}) });
-  const [icRsi, setIcRsi] = useState({ ...IC4_RSI_DEFAULT, ...(icSaved.rsi || {}) });
+  useEffect(() => { readIc4Settings(); }, [readIc4Settings]);
+  const ic4Wait = isICV4 && !ic4Base.from;                                 // no run and no typing before the values are there
+  const ic4Says = isICV4 ? ic4Notice(ic4Form, ic4Base.form, ic4Base.from) : null;
+  const { entryTime: icEntryTime, exitTime: icExitTime, legs: icLegs, wingMode: icWingMode, skewMult: icSkewMult, nextOpenTime: icNextOpenTime, expiryExitTime: icExpiryExitTime,
+    adjustOn: icAdjustOn, adjustOnly: icAdjustOnly, adjustDelay: icAdjustDelay, workers: icWorkers, minEntryIv: icMinEntryIv, shortTpSkipExp: icShortTpSkipExp, adjFill: icAdjFill,
+    expiryContract: icExpiryContract, hedgeFlat: icHedgeFlat, adjust: icAdjust, openDrop: icOpenDrop, second: icSecond, rsi: icRsi } = isICV4 ? ic4Form : icShared;
+  const setIc = useCallback((key, v) => (isICV4 ? setIc4Form : setIcShared)((p) => ({ ...p, [key]: typeof v === "function" ? v(p[key]) : v })), [isICV4]);
+  const setIcAdj = useCallback((legId, key, val) => setIc("adjust", (prev) => ({ ...prev, [legId]: { ...prev[legId], [key]: val } })), [setIc]);
   useEffect(() => {
-    try { localStorage.setItem(IC_LS_KEY, JSON.stringify({ entryTime: icEntryTime, exitTime: icExitTime, legs: icLegs, wingMode: icWingMode, skewMult: icSkewMult, nextOpenTime: icNextOpenTime, expiryExitTime: icExpiryExitTime, adjustOn: icAdjustOn, adjustDelay: icAdjustDelay, adjust: icAdjust, adjustOnly: icAdjustOnly, workers: icWorkers, minEntryIv: icMinEntryIv, shortTpSkipExp: icShortTpSkipExp, adjFill: icAdjFill, expiryContract: icExpiryContract, hedgeFlat: icHedgeFlat, openDrop: icOpenDrop, second: icSecond, rsi: icRsi })); } catch { /* ignore */ }   // ── IC_ADJ_FILL_OPEN_20261101 / IC2_EXPIRY_NEXT_20261103 / IC2_HEDGE_FLAT_20261117 ──
-  }, [icEntryTime, icExitTime, icLegs, icWingMode, icSkewMult, icNextOpenTime, icExpiryExitTime, icAdjustOn, icAdjustDelay, icAdjust, icAdjustOnly, icWorkers, icMinEntryIv, icShortTpSkipExp, icAdjFill, icExpiryContract, icHedgeFlat, icOpenDrop, icSecond, icRsi]);
+    try { localStorage.setItem(IC_LS_KEY, JSON.stringify(icShared)); } catch { /* ignore */ }
+  }, [icShared]);
+  // ── IC4_FORM_SETTINGS_20270101 ── END
   const setIcLeg = useCallback((idx, key, val) => {
-    setIcLegs((prev) => prev.map((l, i) => (i === idx ? { ...l, [key]: val } : l)));
-  }, []);
+    setIc("legs", (prev) => prev.map((l, i) => (i === idx ? { ...l, [key]: val } : l)));
+  }, [setIc]);
   // ── IC2_MARGIN_TODAY_20261015 ── live "today" margin for the IC form (TMA parity).
   // Two read-only calls to the GENERIC_LEGS margin route: (1) the entry condor
   // L1–L4 as one basket (wings first → spread benefit), (2) IC_V2 only, the two
@@ -2470,6 +2464,10 @@ export default function Backtest() {
     }
     if (sid === "IC_V1" || sid === "IC_V2" || sid === "IC_V4") {   // ── IC4_ICEFIELD_20261211 ──
       // ── IC_V1 ── legs carry everything; shared form fields are not read
+      // ── IC4_FORM_SETTINGS_20270101 ── by the strategy asked for, not the one on screen: the Portfolio tab builds Icefield while another one is picked
+      const { entryTime: icEntryTime, exitTime: icExitTime, legs: icLegs, wingMode: icWingMode, skewMult: icSkewMult, nextOpenTime: icNextOpenTime, expiryExitTime: icExpiryExitTime,
+        adjustOn: icAdjustOn, adjustOnly: icAdjustOnly, adjustDelay: icAdjustDelay, workers: icWorkers, minEntryIv: icMinEntryIv, shortTpSkipExp: icShortTpSkipExp, adjFill: icAdjFill,
+        expiryContract: icExpiryContract, hedgeFlat: icHedgeFlat, adjust: icAdjust, openDrop: icOpenDrop, second: icSecond, rsi: icRsi } = sid === "IC_V4" ? ic4Form : icShared;
       const base = {
         entry_time: icEntryTime,
         exit_time: icExitTime,
@@ -2639,14 +2637,12 @@ export default function Backtest() {
       v3Confirm,   // ── SCALP_V3_CONFIRM_20260826 ──
       haTargetOverride, haTargetPoints, haMaxTradesPerSide, tpHoldExtra, haConds,
       maxTradesDay,   // ── HA_DAILY_CAP ── stale-closure rule
-      icEntryTime, icExitTime, icLegs, icWingMode, icSkewMult,
+      icShared, ic4Form,   // ── IC4_FORM_SETTINGS_20270101 ── stale-closure rule
       ic3,   // ── IC3_BACKTEST_20261205 ── stale-closure rule
       fib,   // ── FIB_V1_20261224 ──
       bb3,   // ── BB3_BACKTEST_20261226 ──
       snx,   // ── SNX_V1_20261228 ──
       ember,   // ── EMBER_F_20270101 ──
-      icNextOpenTime, icExpiryExitTime, icAdjustOn, icAdjustDelay, icAdjust, icAdjustOnly,   // ── IC_V2 ──
-      icWorkers, icMinEntryIv, icShortTpSkipExp, icAdjFill, icExpiryContract, icHedgeFlat, icOpenDrop, icSecond, icRsi,   // ── IC4_ICEFIELD_20261211 ──  ── IC2_HEDGE_FLAT_20261117 ── ── IC2_EXPIRY_NEXT_20261103 ── ── IC_PARALLEL / IC_MIN_ENTRY_IV / IC2_SHORT_TP_SKIP_EXP_20261015 / IC_ADJ_FILL_OPEN_20261101 ── stale-closure rule: buildConfig reads them, so they land here
       tsgAdjCe, tsgAdjPe, tsgAdjAfterIv, tsgAdjAfterSl, tsgAdjTrailArm, tsgAdjTrailGb, tsgAdjSlFrom, tsgEd2,   // ── TSG_V2_20261216 ── stale-closure rule ── TSG_V2_ED11_20261216 ── ── TSG_V2_ED2_20261217 ──
       tsgBankLot, tsgBankMode, tsgBankMax, tsgBankCutoff, tsgDteMult,   // ── TSG_BANK_20260911 / DTE_LOT_MULT_20260911 ── stale-closure rule
       tsgEntryTime, tsgExitTime, tsgMtmTarget, tsgMtmSlLot, tsgMtmSlBasis, tsgMtmCheck, tsgHardMult, tsgIvSlPct, tsgIvSlDelta, tsgIvKeepHedge, tsgMinEntryIv, tsgTrailArm, tsgTrailGb, tsgWorkers, tsgLegs, tsgSkewMult, tsgShortSkewMult,   // ── TSG_V1 / TSG_MTM_SL / TSG_MTM_BASIS_20260821 / TSG_IV_SL(+DELTA) / TSG_IV12 / TSG_IV13 / TSG_TRAIL / TSG_PARALLEL ──
@@ -4328,14 +4324,18 @@ export default function Backtest() {
             /* ── IC_V1 BEGIN ── leg grid. Shared fields above (premium band,
                session, lots, side) are IGNORED by IC_V1 — everything the
                condor uses is defined here, per leg. */
-            <div style={{ gridColumn: "1 / -1", marginTop: 8 }}>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md }}>
-                <Field label="Entry time (fills at prev-candle close)"><input type="text" style={inputStyle} value={icEntryTime} onChange={(e) => setIcEntryTime(e.target.value)} /></Field>
+            <div style={{ gridColumn: "1 / -1", marginTop: 8 }} data-ic-form={strategyId} inert={ic4Wait ? "" : undefined}>
+              {ic4Says && (   /* ── IC4_FORM_SETTINGS_20270101 ── */
+                <Notice tone={ic4Says.tone} title={ic4Says.title} text={ic4Says.text} action={ic4Says.action} style={{ marginBottom: spacing.md }}
+                  onAction={() => (ic4Says.changed ? setIc4Form(ic4Base.form) : readIc4Settings())} />
+              )}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: spacing.md, marginBottom: spacing.md }}>
+                <Field label="Entry time (fills at prev-candle close)"><input type="text" style={inputStyle} value={icEntryTime} onChange={(e) => setIc("entryTime", e.target.value)} /></Field>
                 {!isICV2 && (
-                  <Field label="Exit (EOD) time"><input type="text" style={inputStyle} value={icExitTime} onChange={(e) => setIcExitTime(e.target.value)} /></Field>
+                  <Field label="Exit (EOD) time"><input type="text" style={inputStyle} value={icExitTime} onChange={(e) => setIc("exitTime", e.target.value)} /></Field>
                 )}
                 <Field label="Wings when no strike ≤ cap">
-                  <select style={inputStyle} value={icWingMode} onChange={(e) => setIcWingMode(e.target.value)}
+                  <select style={inputStyle} value={icWingMode} onChange={(e) => setIc("wingMode", e.target.value)}
                     title="real_fallback: cheapest real strike (₹30-40 — overstates wing cost) · synthetic: Black-Scholes modeled wing anchored to the cheapest real strike's IV, SYN- tagged · skip: no wing that day (strangle)">
                     <option value="real_fallback">Cheapest real (default)</option>
                     <option value="synthetic">Synthetic (BS, flagged)</option>
@@ -4343,7 +4343,7 @@ export default function Backtest() {
                   </select>
                 </Field>
                 {/* ── IC_MIN_ENTRY_IV ── */}
-                <Field label="Min entry IV (decimal, 0 = off)"><input type="number" step="0.01" min="0" max="3" style={inputStyle} value={icMinEntryIv} onChange={(e) => setIcMinEntryIv(Number(e.target.value))}
+                <Field label="Min entry IV (decimal, 0 = off)"><input type="number" step="0.01" min="0" max="3" style={inputStyle} value={icMinEntryIv} onChange={(e) => setIc("minEntryIv", Number(e.target.value))}
                   title="ENTRY-IV FLOOR: skip the whole day when the MEAN of the shorts' solved entry IVs is below this. Evidence (TSG, 6y): the sub-0.11 entry-IV decile was the only losing decile — premium-capped strikes sit too close to spot to pay for the obligation. Works with ANY SL mode here, including plain % / pts. Unsolvable anchors fail OPEN (the day trades) — see diag_ic.iv_filter_open_days. UNIT IS A DECIMAL: 0.10 means 10%, NOT 10." /></Field>
                 {Number(icMinEntryIv) >= 1 && (
                   <div style={{ alignSelf: "flex-end", paddingBottom: 8, fontSize: 11, color: colors.loss, maxWidth: 210, lineHeight: 1.4 }}>
@@ -4352,11 +4352,11 @@ export default function Backtest() {
                 )}
                 {/* ── IC_PARALLEL ── */}
                 {!isICV2 && (
-                  <Field label="Parallel workers (1 = off)"><input type="number" step="1" min="1" max="8" style={inputStyle} value={icWorkers} onChange={(e) => setIcWorkers(Number(e.target.value))}
+                  <Field label="Parallel workers (1 = off)"><input type="number" step="1" min="1" max="8" style={inputStyle} value={icWorkers} onChange={(e) => setIc("workers", Number(e.target.value))}
                     title="Shards the date range across N processes. Days are independent in EOD mode, so results are IDENTICAL to serial (verified by fingerprint). Each worker pays a few seconds of startup, so this only pays on long ranges (months+). IC_V2 is always serial — a carried position crosses chunk boundaries. Requires the app rebuilt with the freeze_support guard in main.py; a spawn failure aborts loudly rather than falling back." /></Field>
                 )}
                 {icWingMode === "synthetic" && (
-                  <Field label="Skew mult"><input type="number" step="0.05" style={inputStyle} value={icSkewMult} onChange={(e) => setIcSkewMult(Number(e.target.value))} title="Flat vol underprices far wings; 1.25 ≈ conservative wing cost" /></Field>
+                  <Field label="Skew mult"><input type="number" step="0.05" style={inputStyle} value={icSkewMult} onChange={(e) => setIc("skewMult", Number(e.target.value))} title="Flat vol underprices far wings; 1.25 ≈ conservative wing cost" /></Field>
                 )}
               </div>
               <table style={{ borderCollapse: "collapse", fontSize: 12 }}>
@@ -4409,7 +4409,7 @@ export default function Backtest() {
               {/* ── IC2_SHORT_TP_SKIP_EXP_20261015 ── */}
               <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 12, color: colors.text.secondary, cursor: "pointer", width: "fit-content" }}
                 title="On the contract's OWN expiry day, shorts (L1/L2) entered that day run with NO TP — to their SL, the move-to-cost stop or the expiry square-off. Every other day keeps the TP above (a leg carried into expiry morning keeps its TP too). Adjustment-leg TP is not affected. No effect unless an L1/L2 TP is set.">
-                <input type="checkbox" checked={!!icShortTpSkipExp} onChange={(e) => setIcShortTpSkipExp(e.target.checked)} />
+                <input type="checkbox" checked={!!icShortTpSkipExp} onChange={(e) => setIc("shortTpSkipExp", e.target.checked)} />
                 Short-leg TP: skip expiry day
                 {icShortTpSkipExp && !icLegs.some((l) => l.action === "SELL" && Number(l.lots) > 0 && Number(l.tp_val) > 0) && (
                   <span style={{ fontSize: 11, color: colors.text.muted }}>(no L1/L2 TP set — no effect)</span>
@@ -4420,11 +4420,11 @@ export default function Backtest() {
                 <div style={{ marginTop: 14, paddingTop: 10, borderTop: `1px solid ${colors.border.dark}` }}>
                   <div style={{ ...typography.label, color: colors.text.muted, fontSize: 10, letterSpacing: 0.5, textTransform: "uppercase", marginBottom: 6 }}>Holding</div>
                   <div style={{ display: "flex", gap: spacing.md, flexWrap: "wrap", marginBottom: 10 }}>
-                    <Field label="Next-day exit (candle OPEN)"><input type="text" style={{ ...inputStyle, width: 90 }} value={icNextOpenTime} onChange={(e) => setIcNextOpenTime(e.target.value)} title="Carried legs close at the OPEN of this candle on the next session with data" /></Field>
-                    <Field label="Expiry-day square-off"><input type="text" style={{ ...inputStyle, width: 90 }} value={icExpiryExitTime} onChange={(e) => setIcExpiryExitTime(e.target.value)} title="The contract's OWN expiry day closes here instead of carrying" disabled={icExpiryContract === "next"} /></Field>
+                    <Field label="Next-day exit (candle OPEN)"><input type="text" style={{ ...inputStyle, width: 90 }} value={icNextOpenTime} onChange={(e) => setIc("nextOpenTime", e.target.value)} title="Carried legs close at the OPEN of this candle on the next session with data" /></Field>
+                    <Field label="Expiry-day square-off"><input type="text" style={{ ...inputStyle, width: 90 }} value={icExpiryExitTime} onChange={(e) => setIc("expiryExitTime", e.target.value)} title="The contract's OWN expiry day closes here instead of carrying" disabled={icExpiryContract === "next"} /></Field>
                     {/* ── IC2_EXPIRY_NEXT_20261103 ── */}
                     <Field label="On expiry day, trade">
-                      <select style={{ ...inputStyle, width: 290 }} value={icExpiryContract} onChange={(e) => setIcExpiryContract(e.target.value)}
+                      <select style={{ ...inputStyle, width: 290 }} value={icExpiryContract} onChange={(e) => setIc("expiryContract", e.target.value)}
                         title="This week: the condor is built on the contract expiring today and squared off at the expiry-day time (live today). Next week: built on the following weekly expiry and carried to the next morning like every other day.">
                         <option value="current">this week's expiry — square off that day (live)</option>
                         <option value="next">next week's expiry — carry to next morning</option>
@@ -4437,21 +4437,21 @@ export default function Backtest() {
                   {/* ── IC2_HEDGE_FLAT_20261117 ── */}
                   <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10, fontSize: 12, color: colors.text.secondary, cursor: "pointer", width: "fit-content" }}
                     title="When both shorts (L1/L2) are closed, sell the L3/L4 hedge buys at the next minute's OPEN (an open ·ADJ buy does not keep them) (exit reason HEDGE_FLAT) instead of holding them alone to the expiry close or the next morning. Matches paper/live (Settings → Close Hedges When Flat). Untick to reproduce older runs.">
-                    <input type="checkbox" checked={!!icHedgeFlat} onChange={(e) => setIcHedgeFlat(e.target.checked)} />
+                    <input type="checkbox" checked={!!icHedgeFlat} onChange={(e) => setIc("hedgeFlat", e.target.checked)} />
                     Close hedge buys (L3/L4) when no short is open
                   </label>
                   <div style={{ ...typography.label, color: colors.text.muted, fontSize: 10, letterSpacing: 0.5, textTransform: "uppercase", marginBottom: 6 }}>Adjustment on short SL</div>
                   <div style={{ display: "flex", gap: spacing.md, flexWrap: "wrap", marginBottom: 8 }}>
                     <Field label="Adjustment">
-                      <select style={{ ...inputStyle, width: 130 }} value={icAdjustOn ? "ON" : "OFF"} onChange={(e) => setIcAdjustOn(e.target.value === "ON")}>
+                      <select style={{ ...inputStyle, width: 130 }} value={icAdjustOn ? "ON" : "OFF"} onChange={(e) => setIc("adjustOn", e.target.value === "ON")}>
                         <option value="ON">On</option><option value="OFF">Off</option>
                       </select>
                     </Field>
-                    <Field label="Delay after SL (s)"><input type="number" step="60" style={{ ...inputStyle, width: 90 }} value={icAdjustDelay} disabled={!icAdjustOn} onChange={(e) => setIcAdjustDelay(Number(e.target.value))} title="60 = the next 1m candle (Quantman ReExecute delay)" /></Field>
+                    <Field label="Delay after SL (s)"><input type="number" step="60" style={{ ...inputStyle, width: 90 }} value={icAdjustDelay} disabled={!icAdjustOn} onChange={(e) => setIc("adjustDelay", Number(e.target.value))} title="60 = the next 1m candle (Quantman ReExecute delay)" /></Field>
                     {/* ── IC_ADJ_FILL_OPEN_20261101 ── */}
                     <Field label="ADJ buy price">
                       <select style={{ ...inputStyle, width: 250 }} value={icAdjFill} disabled={!icAdjustOn}
-                        onChange={(e) => setIcAdjFill(e.target.value === "close" ? "close" : "open")}
+                        onChange={(e) => setIc("adjFill", e.target.value === "close" ? "close" : "open")}
                         title="Where the backtest buys the adjustment leg in the minute after the delay. MINUTE OPEN = the start of that minute (strike picked and bought on those prices) — paper/live buy part-way into the minute, and on 16–29 Oct paper was within ~1 pt of the open but ~5.5 pts cheaper than the close. MINUTE CLOSE = the end of that minute, used by every run before 1 Nov; pick it to reproduce older results.">
                         <option value="open">MINUTE OPEN (matches live)</option>
                         <option value="close">MINUTE CLOSE (older runs)</option>
@@ -4460,7 +4460,7 @@ export default function Backtest() {
                     {/* ── ADJ_ONLY ── */}
                     <Field label="Execution">
                       <select style={{ ...inputStyle, width: 210 }} value={icAdjustOnly ? "ADJ_ONLY" : "FULL"} disabled={!icAdjustOn}
-                        onChange={(e) => setIcAdjustOnly(e.target.value === "ADJ_ONLY")}
+                        onChange={(e) => setIc("adjustOnly", e.target.value === "ADJ_ONLY")}
                         title="Adjust-only: L1–L4 are fully signal-tracked (SL/MTC fire as normal) but never booked — only the ·ADJ buys trade">
                         <option value="FULL">Full condor</option>
                         <option value="ADJ_ONLY">Adjust-only (track L1–L4)</option>
@@ -4513,31 +4513,28 @@ export default function Backtest() {
                 <div style={{ marginTop: 14, paddingTop: 10, borderTop: `1px solid ${colors.border.dark}` }}>
                   <div style={{ ...typography.label, color: colors.text.muted, fontSize: 10, letterSpacing: 0.5, textTransform: "uppercase", marginBottom: 6 }}>Icefield</div>
                   <div style={{ display: "flex", gap: spacing.md, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 8 }}>
-                    <Field label="No adj if NIFTY opens down (%)"><input type="number" min="0" step="0.05" style={{ ...inputStyle, width: 80 }} value={icOpenDrop} disabled={!icAdjustOn} onChange={(e) => setIcOpenDrop(Math.max(0, Number(e.target.value) || 0))} title="No adjustment buys and no second condor on a day NIFTY's last close before entry is more than this % below its 09:15 open. 0 = off." /></Field>
+                    <Field label="No adj if NIFTY opens down (%)"><input type="number" min="0" step="0.05" style={{ ...inputStyle, width: 80 }} value={icOpenDrop} disabled={!icAdjustOn} onChange={(e) => setIc("openDrop", Math.max(0, Number(e.target.value) || 0))} title="No adjustment buys and no second condor on a day NIFTY's last close before entry is more than this % below its 09:15 open. 0 = off." /></Field>
                     <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: colors.text.secondary }}>
-                      <input type="checkbox" checked={!!icSecond.enabled} disabled={!icAdjustOn} onChange={(e) => setIcSecond((p) => ({ ...p, enabled: e.target.checked }))} />
+                      <input type="checkbox" checked={!!icSecond.enabled} disabled={!icAdjustOn} onChange={(e) => setIc("second", (p) => ({ ...p, enabled: e.target.checked }))} />
                       Second condor
                     </label>
-                    <Field label="after (min)"><input type="number" min="1" style={{ ...inputStyle, width: 60 }} value={icSecond.delay_min} disabled={!icSecond.enabled} onChange={(e) => setIcSecond((p) => ({ ...p, delay_min: Math.max(1, Number(e.target.value) || 30) }))} /></Field>
-                    <Field label="latest"><input type="text" style={{ ...inputStyle, width: 64 }} value={icSecond.cutoff} disabled={!icSecond.enabled} onChange={(e) => setIcSecond((p) => ({ ...p, cutoff: e.target.value }))} /></Field>
+                    <Field label="after (min)"><input type="number" min="1" style={{ ...inputStyle, width: 60 }} value={icSecond.delay_min} disabled={!icSecond.enabled} onChange={(e) => setIc("second", (p) => ({ ...p, delay_min: Math.max(1, Number(e.target.value) || 30) }))} /></Field>
+                    <Field label="latest"><input type="text" style={{ ...inputStyle, width: 64 }} value={icSecond.cutoff} disabled={!icSecond.enabled} onChange={(e) => setIc("second", (p) => ({ ...p, cutoff: e.target.value }))} /></Field>
                   </div>
                   <div style={{ display: "flex", gap: spacing.md, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 8 }}>
                     <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: colors.text.secondary }}>
-                      <input type="checkbox" checked={!!icRsi.enabled} onChange={(e) => setIcRsi((p) => ({ ...p, enabled: e.target.checked }))} />
+                      <input type="checkbox" checked={!!icRsi.enabled} onChange={(e) => setIc("rsi", (p) => ({ ...p, enabled: e.target.checked }))} />
                       RSI hold
                     </label>
-                    <Field label="RSI level"><input type="number" min="50" max="95" style={{ ...inputStyle, width: 60 }} value={icRsi.rsi_level} disabled={!icRsi.enabled} onChange={(e) => setIcRsi((p) => ({ ...p, rsi_level: Math.min(95, Math.max(50, Number(e.target.value) || 70)) }))} /></Field>
-                    <Field label="backstop %"><input type="number" min="1" style={{ ...inputStyle, width: 60 }} value={icRsi.backstop_pct} disabled={!icRsi.enabled} onChange={(e) => setIcRsi((p) => ({ ...p, backstop_pct: Math.max(1, Number(e.target.value) || 55) }))} /></Field>
-                    <Field label="from"><input type="text" style={{ ...inputStyle, width: 64 }} value={icRsi.from_time} disabled={!icRsi.enabled} onChange={(e) => setIcRsi((p) => ({ ...p, from_time: e.target.value }))} /></Field>
+                    <Field label="RSI level"><input type="number" min="50" max="95" style={{ ...inputStyle, width: 60 }} value={icRsi.rsi_level} disabled={!icRsi.enabled} onChange={(e) => setIc("rsi", (p) => ({ ...p, rsi_level: Math.min(95, Math.max(50, Number(e.target.value) || 70)) }))} /></Field>
+                    <Field label="backstop %"><input type="number" min="1" style={{ ...inputStyle, width: 60 }} value={icRsi.backstop_pct} disabled={!icRsi.enabled} onChange={(e) => setIc("rsi", (p) => ({ ...p, backstop_pct: Math.max(1, Number(e.target.value) || 55) }))} /></Field>
+                    <Field label="from"><input type="text" style={{ ...inputStyle, width: 64 }} value={icRsi.from_time} disabled={!icRsi.enabled} onChange={(e) => setIc("rsi", (p) => ({ ...p, from_time: e.target.value }))} /></Field>
                     <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: colors.text.secondary }}>
-                      <input type="checkbox" checked={icRsi.restore !== false} disabled={!icRsi.enabled} onChange={(e) => setIcRsi((p) => ({ ...p, restore: e.target.checked }))} />
+                      <input type="checkbox" checked={icRsi.restore !== false} disabled={!icRsi.enabled} onChange={(e) => setIc("rsi", (p) => ({ ...p, restore: e.target.checked }))} />
                       restore stop
                     </label>
-                    <button type="button" style={{ ...inputStyle, width: "auto", cursor: "pointer" }}
-                      title="Icefield Edition 2: adjustment buys capped at ₹120 (call) / ₹88 (put) on a trailing target (arm +75%, trail 25%, TP off), opening drop 0.2%, second condor 30 min / 14:30, RSI hold 70 / 55% / 09:30 / restore"
-                      onClick={() => { setIcAdjustOn(true); Object.entries(IC4_ADJ_ED2).forEach(([lid, v]) => Object.entries(v).forEach(([k, x]) => setIcAdj(lid, k, x))); setIcOpenDrop(0.2);   /* ── IC4_ED2_20261213 ── */ setIcSecond(IC4_SECOND_DEFAULT); setIcRsi(IC4_RSI_DEFAULT); }}>
-                      Icefield Edition 2 values
-                    </button>
+                    <Button title="Every rule of Icefield Edition 2, the condor's caps and stops included: shorts ₹100 with a 42% stop, wings ₹4, adjustment buys ₹120 (call) and ₹88 (put) with a 30% stop and the 75 / 25 trail, second condor to 14:30, RSI hold. Your lots stay."
+                      onClick={() => setIc4Form(ic4Edition2)}>Icefield Edition 2 values</Button>
                   </div>
                   <div style={{ fontSize: 11, color: colors.text.muted }}>
                     Icefield Edition 2 = Icarus with the adjustment buys capped at ₹120 (call) / ₹88 (put) and run on a trailing target (armed 75% above entry, closed 25% under the best close; fixed TP off — the Trail columns above), no adjustments or second condor after an opening drop, a second condor once both shorts are stopped (by 14:30), and the RSI hold on the condor's shorts. Same rules as paper/live (Settings → Iron Condor V4).
@@ -5200,7 +5197,7 @@ export default function Backtest() {
         })()}
         <div style={{ marginTop: spacing.lg, display: "flex", gap: spacing.md, alignItems: "center" }}>
           {/* ── TMA2_EXPIRY_GAP_20261227 ── a Timberwolf run waits while its expiry-day Gap % is not usable */}
-          <button style={btn("primary")} disabled={runRunning || !dateFrom || !dateTo || (strategyId === "TMA_V2" && tma2GapBad)} onClick={startRun}>
+          <button style={btn("primary")} disabled={runRunning || !dateFrom || !dateTo || ic4Wait || (strategyId === "TMA_V2" && tma2GapBad)} onClick={startRun}>
             {runRunning ? "Running…" : "Run backtest"}
           </button>
           {runRunning && (
