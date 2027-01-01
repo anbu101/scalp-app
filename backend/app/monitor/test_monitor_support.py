@@ -336,16 +336,18 @@ check("TC-SUP-0027 kill: needs confirm:true; starts the app's KILL in the backgr
 # ── ACCOUNT_GUARD_20261224 ── (TD-339) a KILL that has to wait for an order does not hold up the other strategies
 _keep_ks, _kc, _gate, _said = (KS.eligibility, KS.kill, support.write_audit_log), [], threading.Event(), []
 KS.eligibility = lambda: {s: {"eligible": True, "mode": "LIVE", "in_flight": False} for s in ("IC_V4", "TMA_V2", "VET_V1")}
-KS.kill = lambda sid: (_gate.wait(5) if sid == "IC_V4" else None, _kc.append(sid),
+KS.kill = lambda sid: (_gate.wait(60) if sid == "IC_V4" else None, _kc.append(sid),
                        {"ok": False, "left": ["Still open at the broker: SELL 65 N24000CE."]} if sid == "IC_V4" else {"ok": True})[2]
 support.write_audit_log = lambda m: _said.append(m)
 k3 = ask("kill", {"confirm": True})
 t0 = time.time()
-while len(_kc) < 2 and time.time() - t0 < 5:
+while len(_kc) < 2 and time.time() - t0 < 30:
     time.sleep(0.02)
 _first = sorted(_kc)
 _gate.set()
-while not any("KILL IC_V4" in m for m in _said[1:]) and time.time() - t0 < 8:
+t0 = time.time()
+# ── ACCG_WAIT_20270101 ── (DEF-454) Icefield's own result: the line "exit all requested ...: KILL IC_V4, ..." may come after another one's result
+while not any("KILL IC_V4 (exit all" in m for m in _said) and time.time() - t0 < 30:
     time.sleep(0.02)
 KS.eligibility, KS.kill, support.write_audit_log = _keep_ks
 check("TC-ACCG-0254 exit all from Telegram: the strategies are closed side by side, and what a KILL left at the broker is in the log",

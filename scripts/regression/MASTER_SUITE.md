@@ -322,7 +322,7 @@ Not suites (left out): `backend/app/test_selector.py` (a scratch print of pick_s
 | `backend/app/monitor/test_fleet_view.py` | script | cf5dba7c179c | TC-FLEETAPP-0001…0008, TC-FLEETAPP-0015…0017, TC-FLEETAPP-0026, TC-FLEETAPP-0033…0034, TC-FLEETAPP-0041 |
 | `backend/app/monitor/test_monitor_bell.py` | script | 98400db385cb | TC-EMF-0626, TC-MON-0035…0042, TC-MON-0057 |
 | `backend/app/monitor/test_monitor_ship.py` | script | 4fd68539b1a3 | TC-BEAT-0153, TC-MON-0001…0038, TC-MON-0052…0056 |
-| `backend/app/monitor/test_monitor_support.py` | script | 4b97c01fa4a7 | TC-ACCG-0254, TC-AFIX-0039, TC-SUP-0001…0036 |
+| `backend/app/monitor/test_monitor_support.py` | script | 46b555d30bb9 | TC-ACCG-0254, TC-AFIX-0039, TC-SUP-0001…0036 |
 | `backend/app/monitor/test_screener_highs.py` | pytest | 8513c80e04e5 | TC-SCREEN-0029 |
 | `backend/app/parity/test_emc_parity.py` | script | 3a7f370941ad | TC-EMF-0570…0580, TC-EMF-0583…0586 |
 | `backend/app/parity/test_parity.py` | script | 985d6a57dc4e | — |
