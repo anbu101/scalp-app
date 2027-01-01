@@ -188,7 +188,7 @@ def _nifty_missing(d: date, main_path=None) -> bool:
 def compare(cp: Copy, sid: str, d: date, book: str, main_path=None) -> dict:
     """One strategy, one day, one book of the copied machine. Never raises."""
     try:
-        if sid not in PC.OWN_STORES and _nifty_missing(d, main_path):
+        if not PC.stores_of(sid, d, cp.settings) and _nifty_missing(d, main_path):      # ── EMBER_F_20270101 ── stores_of
             res = PC._not_yet(sid, d, book, PC._no_candles(["NIFTY"], [d.isoformat()]), [], cp.fingerprint(d, sid, book))
         else:
             res = PC.run_day(sid, d, book, main_path=main_path, legs_raw=cp.legs.get(sid) or [], cfg_provider=cp.settings,
@@ -417,6 +417,9 @@ def caption(label: str, d: date, results: List[dict], others=(), earlier=(), mos
             said = differences(r) or [r["summary"]["verdict"]]
             left = len(said) - most
             lines.append(f"{_names([r])}: " + "; ".join(said[:most]) + (f"; and {left} more" if left > 0 else "") + ".")
+            for n in r.get("notes") or ():                 # ── EMBER_F_20270101 ──
+                if n == PC.EMBER_DIFFERS or PC.EMBER_ON_NIFTY in n:
+                    lines[-1] += " " + n[0].upper() + n[1:] + "."
         if same:
             lines.append("Same as the backtest: " + _names(same) + ".")
         if none:

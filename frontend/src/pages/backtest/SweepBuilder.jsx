@@ -32,6 +32,7 @@ import {   // ── VET_FG_SWEEP_20261207 ── flip-guard window axes (TD-164
 import { FIB_AXES } from "./fibConfig";   // ── FIB_V1_20261224 ──
 import { BB3_AXES } from "./beaconConfig";   // ── BB3_BACKTEST_20261226 ──
 import { SNX_AXES } from "./sphinxConfig";   // ── SNX_V1_20261228 ──
+import { EMBER_AXES } from "./emberConfig";   // ── EMBER_F_20270101 ──
 import { underlyingOf } from "./lotCompounding";   // ── SNX_V1_20261228 ──
 
 const OAT_MAX = 12;
@@ -42,7 +43,7 @@ const V1 = "SCALP_V1", V3 = "SCALP_V3", V5 = "SCALP_V5";
 // ── WICK_PST_V1_REMOVAL ── WICK_V1 and PST_V1 removed. SweepBuilder is a
 // LAUNCHER (every axis here enqueues a real run), so unlike the display-only
 // label/colour maps elsewhere, nothing about them is retained.
-const HA = "HA_V1", IC = "IC_V1", TMA = "TMA_V1", TMA2 = "TMA_V2", TSG = "TSG_V1", TSG2 = "TSG_V2" /* ── TSG_V2_20261216 ── */, VAP = "VAP_V1", VET = "VET_V1", BRK = "BRK_V1", ORB = "ORB_V1", STFC = "STFC_V1", EMC = "EMC_V1";   // ── STRAT_PRUNE_20261216 ── GC, FVG gone   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── BRK_V1_UI_20260830 ── ── ORB_PCT_20260903 ──
+const HA = "HA_V1", IC = "IC_V1", TMA = "TMA_V1", TMA2 = "TMA_V2", TSG = "TSG_V1", TSG2 = "TSG_V2" /* ── TSG_V2_20261216 ── */, VAP = "VAP_V1", VET = "VET_V1", BRK = "BRK_V1", ORB = "ORB_V1", STFC = "STFC_V1";   // ── STRAT_PRUNE_20261216 ── GC, FVG gone   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── BRK_V1_UI_20260830 ── ── ORB_PCT_20260903 ──
 const _hm = (t) => (/^\d{1,2}:\d{2}$/.test(t.trim()) ? { v: t.trim() } : { err: `"${t}" must be HH:MM` });
 
 /* ── SWEEP_AXES BEGIN ── the sweepable parameter axes. Each axis knows which
@@ -70,7 +71,7 @@ const _conds = (tok) => {
 };
 // ── LOT_COMP_20260924 ── calendar-stepped lot compounding, every strategy
 // this launcher knows. Either axis at 0 clears BOTH keys (= OFF).
-const LOT_COMP_STRATS = [V1, V3, V5, HA, IC, TMA, TMA2, TSG, TSG2, VAP, VET, BRK, ORB, STFC, EMC, "FIB_V1" /* ── FIB_V1_20261224 ── */];   // ── EMC_V1_20261011 ──
+const LOT_COMP_STRATS = [V1, V3, V5, HA, IC, TMA, TMA2, TSG, TSG2, VAP, VET, BRK, ORB, STFC, "FIB_V1" /* ── FIB_V1_20261224 ── */];   // ── EMBER_F_20270101 ── Ember trades fixed lots now, as Beacon and Sphinx
 const _lotCompApply = (key, other) => (c, v) => {
   if (v > 0) c[key] = Math.floor(v);
   else { delete c[key]; delete c[other]; }
@@ -736,7 +737,7 @@ const AXES = [
     hint: "0, 2, 4, 6", parse: _num,
     apply: (c, v) => { if (v > 0) c.entry_slip_pct = v; else delete c.entry_slip_pct; },
     fmt: (v) => (v > 0 ? `slip${v}%` : "slip0%") },
-  { key: "tma2_dte_lots", label: "DTE × lots (0 = skip)", strategies: [TMA2],
+  { key: "tma2_dte_lots", label: "DTE × lots (0 = skip)", strategies: [TMA2, "EMC_V1" /* ── EMBER_F_20270101 ── */],
     hint: "OFF, 0:0, 0:0+3:0, 4:2", parse: (tok) => {
       const t = tok.trim().toUpperCase();
       if (t === "OFF" || t === "") return { v: {} };
@@ -837,92 +838,10 @@ const AXES = [
   { key: "stfc_block", label: "STFC entry block (HH:MM)", strategies: [STFC],
     hint: "12:00, 14:00, 15:00", parse: _hm,
     apply: (c, v) => { c.entry_block_time = v; }, fmt: (v) => `blk ${v}` },
-  // ── EMC_V1_20261011 ── EMC_V1 grid axes (premium-point exits; band as lo-hi).
-  { key: "emc_sl", label: "EMC SL (premium pts, 0 = off)", strategies: [EMC],
-    hint: "15, 20, 30", parse: _num,
-    apply: (c, v) => { c.sl_pts = Math.abs(v); }, fmt: (v) => (Math.abs(v) === 0 ? "SLoff" : `SL${Math.abs(v)}`) },
-  { key: "emc_tp", label: "EMC TP (premium pts, 0 = off)", strategies: [EMC],
-    hint: "30, 40, 60, 0", parse: _num,
-    apply: (c, v) => { c.tp_pts = Math.abs(v); }, fmt: (v) => (Math.abs(v) === 0 ? "TPoff" : `TP${Math.abs(v)}`) },
-  { key: "emc_trail_gap", label: "EMC trailing gap (pts, 0 = trail off)", strategies: [EMC],
-    hint: "0, 10, 15, 20", parse: _num,
-    apply: (c, v) => { if (Math.abs(v) === 0) { c.trail_on = false; } else { c.trail_on = true; c.trail_gap_pts = Math.abs(v); } },
-    fmt: (v) => (Math.abs(v) === 0 ? "noTrail" : `gap${Math.abs(v)}`) },
-  { key: "emc_trail_trig", label: "EMC trail trigger (pts gain)", strategies: [EMC],
-    hint: "0, 15, 25", parse: _num,
-    apply: (c, v) => { c.trail_trigger_pts = Math.abs(v); }, fmt: (v) => `arm${Math.abs(v)}` },
-  { key: "emc_band", label: "EMC premium band (lo-hi)", strategies: [EMC],
-    hint: "100-150, 150-200, 200-250", parse: _band,
-    apply: (c, v) => { c.sel_prem_min = v[0]; c.sel_prem_max = v[1]; }, fmt: (v) => `\u20b9${v[0]}-${v[1]}` },
-  { key: "emc_fast", label: "EMC EMA fast", strategies: [EMC],
-    hint: "5, 9, 13", parse: _num,
-    apply: (c, v) => { c.ema_fast = Math.max(1, Math.round(v)); }, fmt: (v) => `f${Math.round(v)}` },
-  { key: "emc_slow", label: "EMC EMA slow", strategies: [EMC],
-    hint: "21, 34, 50", parse: _num,
-    apply: (c, v) => { c.ema_slow = Math.max(2, Math.round(v)); }, fmt: (v) => `s${Math.round(v)}` },
-  { key: "emc_tf", label: "EMC timeframe (spot + option, min)", strategies: [EMC],
-    hint: "3, 5, 15", parse: _num,
-    apply: (c, v) => { c.spot_tf = Math.max(1, Math.round(v)); c.opt_tf = Math.max(1, Math.round(v)); }, fmt: (v) => `${Math.round(v)}m` },
-  { key: "emc_cutoff", label: "EMC no new entries from (HH:MM)", strategies: [EMC],
-    hint: "12:00, 13:30, 14:30", parse: _hm,
-    apply: (c, v) => { c.entry_cutoff = v; }, fmt: (v) => `cut ${v}` },
-  { key: "emc_eod", label: "EMC square-off (HH:MM)", strategies: [EMC],
-    hint: "14:45, 15:15", parse: _hm,
-    apply: (c, v) => { c.eod_square_off = v; }, fmt: (v) => `eod ${v}` },
-  { key: "emc_maxday", label: "EMC max trades/day (0 = ∞)", strategies: [EMC],
-    hint: "0, 2, 4", parse: _num,
-    apply: (c, v) => { c.max_trades_per_day = Math.max(0, Math.round(v)); }, fmt: (v) => `${Math.round(v) || "\u221e"}/d` },
-  { key: "emc_maxloss", label: "EMC max losing trades/day (0 = ∞)", strategies: [EMC],
-    hint: "0, 1, 2, 3", parse: _num,
-    apply: (c, v) => { c.max_losses_per_day = Math.max(0, Math.round(v)); }, fmt: (v) => `L${Math.round(v) || "\u221e"}` },
-  { key: "emc_check", label: "EMC option trigger", strategies: [EMC],
-    hint: "intrabar, bar_close", parse: (tok) => { const v = tok.trim().toLowerCase(); return ["intrabar", "bar_close"].includes(v) ? { v } : { err: `"${tok}" must be intrabar or bar_close` }; },
-    apply: (c, v) => { c.opt_check = v; }, fmt: (v) => (v === "bar_close" ? "optBar" : "intrabar") },
-  { key: "emc_fill", label: "EMC fill", strategies: [EMC],
-    hint: "next_open, close", parse: (tok) => { const v = tok.trim().toLowerCase(); return ["next_open", "close"].includes(v) ? { v } : { err: `"${tok}" must be next_open or close` }; },
-    apply: (c, v) => { c.fill_mode = v; }, fmt: (v) => (v === "close" ? "fillC" : "fillNO") },
-  { key: "emc_xover", label: "EMC exit on opposite spot cross", strategies: [EMC],
-    hint: "ON, OFF", parse: (tok) => { const v = tok.trim().toUpperCase(); return ["ON", "OFF"].includes(v) ? { v: v === "ON" } : { err: `"${tok}" must be ON or OFF` }; },
-    apply: (c, v) => { c.xover_exit = v; }, fmt: (v) => (v ? "xover" : "noXover") },
-  // ── EMC_V1_BLACKOUT_20261011 ── arming blackout window; OFF clears it
-  // ── EMC_CARRY_20261012 ── carry overnight (backtest only)
-  // ── EMC_SELL_20261012 ── leg action + wing cap (OFF = naked)
-  { key: "emc_leg", label: "EMC leg action", strategies: [EMC],
-    hint: "BUY, SELL", parse: (tok) => { const v = tok.trim().toUpperCase(); return ["BUY", "SELL"].includes(v) ? { v } : { err: `"${tok}" must be BUY or SELL` }; },
-    apply: (c, v) => { if (v === "SELL") c.leg_action = "SELL"; else { delete c.leg_action; delete c.hedge_enabled; delete c.hedge_max_premium; delete c.hedge_synth_enabled; } },
-    fmt: (v) => v },
-  { key: "emc_wing", label: "EMC SELL wing max ₹ (OFF = naked)", strategies: [EMC],
-    hint: "OFF, 3, 5, 10, 20",
-    parse: (tok) => { const v = tok.trim().toUpperCase(); if (v === "OFF") return { v: 0 }; const n = Number(v); return isFinite(n) && n > 0 ? { v: n } : { err: `"${tok}" must be OFF or a ₹ cap` }; },
-    apply: (c, v) => { if (v > 0) { c.hedge_enabled = true; c.hedge_max_premium = v; } else { delete c.hedge_enabled; delete c.hedge_max_premium; } },
-    fmt: (v) => (v > 0 ? `wing≤${v}` : "naked") },
-  { key: "emc_carry", label: "EMC carry to next day", strategies: [EMC],
-    hint: "OFF, ON", parse: (tok) => { const v = tok.trim().toUpperCase(); return ["ON", "OFF"].includes(v) ? { v: v === "ON" } : { err: `"${tok}" must be ON or OFF` }; },
-    apply: (c, v) => { if (v) c.carry_overnight = true; else delete c.carry_overnight; }, fmt: (v) => (v ? "carry" : "intraday") },
-  { key: "emc_skip", label: "EMC no-arming window (HH:MM-HH:MM or OFF)", strategies: [EMC],
-    hint: "OFF, 09:30-10:00, 09:25-10:05, 09:30-10:15",
-    parse: (tok) => {
-      const v = tok.trim().toUpperCase();
-      if (v === "OFF") return { v: null };
-      const m = /^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/.exec(v);
-      if (!m) return { err: `"${tok}" must be HH:MM-HH:MM or OFF` };
-      const a = Number(m[1]) * 60 + Number(m[2]), b = Number(m[3]) * 60 + Number(m[4]);
-      if (!(a >= 555 && a < b && b <= 930)) return { err: `"${tok}" needs 09:15 ≤ from < to ≤ 15:30` };
-      const p2 = (n) => String(n).padStart(2, "0");
-      return { v: [`${p2(m[1])}:${m[2]}`, `${p2(m[3])}:${m[4]}`] };
-    },
-    apply: (c, v) => { if (v) { c.arm_skip_from = v[0]; c.arm_skip_to = v[1]; } else { c.arm_skip_from = ""; c.arm_skip_to = ""; } },
-    fmt: (v) => (v ? `noArm ${v[0]}-${v[1]}` : "arm all") },
-  // ── EMC_V1_FIX1_20261011 ── overnight-gap (first-candle) crosses
-  { key: "emc_gap", label: "EMC first-candle (gap) cross", strategies: [EMC],
-    hint: "COUNT, IGNORE", parse: (tok) => { const v = tok.trim().toUpperCase(); return ["COUNT", "IGNORE"].includes(v) ? { v: v === "COUNT" } : { err: `"${tok}" must be COUNT or IGNORE` }; },
-    apply: (c, v) => { c.first_candle_cross = v; }, fmt: (v) => (v ? "gapX" : "noGapX") },
-  { key: "emc_dir", label: "EMC direction", strategies: [EMC],
-    hint: "BOTH, CE, PE", parse: (tok) => { const v = tok.trim().toUpperCase(); return ["BOTH", "CE", "PE"].includes(v) ? { v } : { err: `"${tok}" must be BOTH, CE or PE` }; },
-    apply: (c, v) => { c.direction = v; }, fmt: (v) => v },
   ...FIB_AXES,   // ── FIB_V1_20261224 ── every setting of the form
   ...BB3_AXES,   // ── BB3_BACKTEST_20261226 ── every setting of the Beacon form
   ...SNX_AXES,   // ── SNX_V1_20261228 ── every setting of the Sphinx form
+  ...EMBER_AXES,   // ── EMBER_F_20270101 ── every setting of Ember's form but the units of a lot; DTE × lots is Timberwolf's axis above
 ];
 /* ── SWEEP_AXES END ── */
 

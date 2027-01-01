@@ -59,6 +59,7 @@ const ENDED = [
   [/^(MANUAL|MANUAL_EXIT|KILL|KILL_SWITCH|SQUARE_?OFF|USER)$/, "closed by you"],
   [/^BROKER_/, "closed at the broker"],
   [/^(UNWIND|ENTRY_\w+)$/, "entry not completed"],
+  [/^READING$/, "signal gone"], [/^INDEX_SL$/, "index went against it"], [/^INDEX_TP$/, "index went far enough"],   // ── EMBER_F_20270101 ── before "stop hit": these are marks of the index, not the option's stop and target
   [/^(MTC_COST|NOON_BE)$/, "stop at the entry price"],
   [/^(MAX_LOSS|MTC_MARKET_OUT|IV_SL\w*|(\w+_)?SL(_HIT)?)$/, "stop hit"],
   [/^(MAX_PROFIT|(\w+_)?TARGET|(\w+_)?TP(_HIT)?)$/, "target reached"],

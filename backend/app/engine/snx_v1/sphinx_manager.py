@@ -99,6 +99,7 @@ class SphinxPosition:
         self.by_stop = False                               # ── SNX_BROKER_STOP_20261229 ── its stop order at Zerodha has fired and sold it
         self.stop_tried, self.stop_lost, self.let_stop = False, 0, None      # one was sent; how often it was gone; the one that was given up, it may have sold
         self.stored = True                                 # the row in the trade book has all its units
+        self.missing: Optional[dict] = None                # ── EMBER_F_20270101 ── another strategy holds the option too, and so many units of this trade are not there
         self.__dict__.update(k)
 
 
@@ -112,7 +113,7 @@ class SphinxManager(SphinxOrders):
                                 "SNX_NOT_THERE", "RESUME_FAIL", "GTT_FAIL", "GTT_CANCEL_FAIL", "SNX_STOP_LATE", "SNX_STOP_GONE"})        # ── LIVE_DAY1_20261229 ── (RESUME_FAIL: a real trade may be open that the app cannot read)
     # ── BB3_LIVE_20261229 ── (TD-409) what is Sphinx's own; Beacon's manager says its own
     GROUP, LEG_WORDS, EXIT_WORDS, INDEX_LOT = GROUP, LEG_WORDS, EXIT_WORDS, INDEX_LOT
-    ALONE = False                                          # ── LIVE_DAY1_20261229 ── a contract that another strategy holds is not bought (Beacon)
+    ALONE = True                                           # ── LIVE_DAY1_20261229 ── a contract that another strategy holds is not bought (Beacon; ── EMBER_F_20270101 ── Sphinx too: Ember buys Sensex options now)
 
     def __init__(self, executor=None, *, cfg_fn: Optional[Callable] = None, notifier=None,
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep):

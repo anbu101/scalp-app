@@ -275,6 +275,9 @@ def save_config(req: SaveConfigRequest, request: Request = None):
                 "saved": _mask_config_response(req.strategy_id, merged),
             }
         # ── UI_MASK END ──
+        if req.strategy_id == "EMC_V1":   # ── EMBER_F_20270101 ── what is really written: a page from before the new edition cannot send LIVE
+            from app.config.strategy_loader import ember_settings
+            req.config = ember_settings(req.config)
 
         # ── LIVE_CONFIRM_20261224 ── (TD-340) a settings file damaged on disk must not stop the save that repairs it
         try:

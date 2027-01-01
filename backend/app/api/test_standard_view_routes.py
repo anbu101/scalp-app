@@ -136,18 +136,26 @@ _orb = NS(day=_orb_day, mode=lambda: "PAPER", day_stats={"entries": 1, "exits": 
 _orb_eng = NS(last_poll_ts=NOW - 2, last_spot=23415.0, last_spot_ts=NOW - 2, last_marks={PE: 181.5})
 ORB_RT.get_orb_manager, ORB_RT.get_orb_engine = (lambda: _orb), (lambda: _orb_eng)
 
-# Ember
-_emc = NS(mode=lambda: "PAPER", day_stats={"entries": 1, "exits": {"SL": 1}, "refused": None},
-          cfg=lambda: {"ema_fast": 7, "ema_slow": 20, "spot_tf": 5, "opt_tf": 5, "sel_prem_min": 150, "sel_prem_max": 200,
-                       "sl_pts": 31, "tp_pts": 100, "entry_cutoff": "14:00", "eod_square_off": "15:15", "max_losses_per_day": 2,
-                       "arm_skip_from": "12:00", "arm_skip_to": "13:00", "lots": 10, "arm_hyst_pct": 0.02, "rearm_after_tp": True,
-                       "blackout_no_entry": True, "expiry_sl_pts": 20, "expiry_entry_cutoff": "13:00"},
-          pos=NS(symbol=PE, side="PE", mode="PAPER", entry_px=175.0, qty=650, lots=10, sl=144.0, tp=275.0, entry_ts=NOW - 900,
-                 mark=181.5, row_id="r2"), kill_all=lambda: 1)
-_emc_eng = NS(last_poll_ts=NOW - 2, phase=lambda: "SETUP_PENDING", expiry_rules=True, refused=None,
-              spot=NS(guard=NS(frozen=False), today=[NS(ts=NOW - 60, close=23415.0)], last_vals=(23401.2, 23399.8), gap_cross_min=556),
-              last_cross=(612, 1), diag={"no_contract": 1}, dte=2, dte_tag="base",
-              core=NS(day_entries=1, day_losses=1, halted=False, setup={"side": "CE", "c": {"sym": CE, "price": 187.0}, "k": 612}))
+# Ember, ── EMBER_F_20270101 ── (TD-438) Edition F: a trend put held for real, a trade closed at its stop, the readings of the last minute
+import threading                                                                       # noqa: E402
+import numpy as _np                                                                    # noqa: E402
+from datetime import date as _date                                                     # noqa: E402
+from app.engine.emc.ember_core import FLAT_DEFAULTS as _EMC_CFG, NB as _NB, Book as _Book      # noqa: E402
+_emc = NS(mode=lambda: "PAPER", day_stats={"entries": 2, "exits": {"SL": 1}, "refused": None},
+          cfg=lambda: {"edition": "F", "trade_execution_mode": "PAPER", "lots": 10, "lot_size_n": 0, "lot_size_s": 0, "dte_lot_mult": {"1": 0}, "sensex_expiry_on": True,
+                       "pause_on": True, "trend_on": True, "turn_on": True, "trap_on": True, "morning_on": True},
+          pos=NS(symbol=PE, side="PE", mode="LIVE", entry_px=175.0, qty=650, lots=10, sl=122.5, tp=None, entry_ts=NOW - 900, sig_ts=NOW - 960,
+                 mark=181.5, row_id="r2", leg="trend", carried=False), stop_at_zerodha=lambda: True, close_by_hand=lambda: 1, late=None,
+          unsettled=lambda: {"action": "SELL", "symbol": PE, "qty": 650, "entry_ts": NOW - 40, "order": "445566"})
+_emc_book = _Book(_EMC_CFG)
+_emc_book.bought("pause", 0); _emc_book.sold("pause", -900.0, 70); _emc_book.bought("trend", 1)
+_emc_live = NS(cfg=dict(_EMC_CFG), book=_emc_book, u=212.5, quiet=_np.full(_NB, 1.24), loud=_np.full(_NB, 0.35), share=_np.full(_NB, 0.55),
+               seen=[(98, "Trend, a call: signal while a trade is open, one trade at a time")], signals=[{"leg": "trend", "side": 1, "m": 85, "last": 85, "done": True, "fails": 0}],
+               levels=lambda: {"index_in": 23450.0, "index_now": 23415.0, "index_stop": 23481.88, "index_target": None})
+_emc_eng = NS(last_poll_ts=NOW - 2, phase=lambda: "IN_POSITION", over=lambda: False, ready=True, refused=None, spot={"close": 23415.0, "ts": NOW - 60}, lock=threading.RLock(),
+              ix="N", why=None, left=2, expiry=_date(2026, 11, 19), size={"lots": 10, "lot": 65, "tag": "base"}, live=_emc_live, read_m=97, answers=97, missed=1,
+              picks=[{"at": "10:41", "leg": "trend", "strike": 23500, "asked": 2}], diag={"no_contract": 1}, _stored=lambda ix: 30, waits_for=lambda: None,
+              _out_by=lambda p: 346, _m=lambda ts: 85)
 EMC_RT.get_emc_manager, EMC_RT.get_emc_engine = (lambda: _emc), (lambda: _emc_eng)
 
 # ── BB3_PAPER_20261226 ── Beacon (TD-370): a call held, a closed one in the book, the day's levels and signals
@@ -325,11 +333,12 @@ ROUTES = [
      "dropped_open dropped_budget pending_side consumed_signals side_trades sl_spot tp sl_price tp_price",
      {"running": True, "mode": "PAPER", "position.symbol": PE, "position.side": "PE", "position.entry": 175.0, "position.qty": 650,
       "position.lots": 10, "position.mark": 181.5, "position.entry_ts": ANY, "trades.0.entry_price": ANY, "trades.0.entry_time": ANY}),
-    ("TC-UIRUL-0003", "Ember", "emc_state_routes.py", "/state", EMC.emc_state,
-     "ema_fast ema_slow spot_tf opt_tf sel_prem_min sel_prem_max sl_pts tp_pts entry_cutoff arm_skip_from arm_hyst_pct expiry_sl_pts "
-     "expiry_rules ema last_cross gap_cross setup dte dte_tag losses halted diag sl tp spot sl_price tp_price",
-     {"running": True, "mode": "PAPER", "position.symbol": PE, "position.entry": 175.0, "position.mark": 181.5, "position.qty": 650,
-      "trades.0.symbol": ANY, "trades.0.net_pnl": ANY}),
+    ("TC-UIRUL-0003", "Ember", "emc_state_routes.py", "/state", EMC.emc_state,   # ── EMBER_F_20270101 ──
+     "quiet_in quiet_out loud_in index_stop index_target index_in index_now stop_pct target_pct cap_pct risk_per_lot itm_steps max_losing last_signal out put_left "
+     "pause_on trend_on turn_on trap_on morning_on sensex_expiry_on dte_lot_mult edition index size readings ways switches usual spot expiry picks signals seen "
+     "refused losing entries exits diag sl tp leg row_id signal out_by sl_price tp_price order",
+     {"running": True, "mode": "PAPER", "phase": "IN_POSITION", "position.symbol": PE, "position.side": "PE", "position.entry": 175.0, "position.mark": 181.5, "position.qty": 650,
+      "position.lots": 10, "position.guarded": True, "position.entry_ts": ANY, "cfg.lots": 10, "trades.0.symbol": ANY, "trades.0.net_pnl": ANY}),
     ("TC-UIRUL-0046", "Beacon", "bb3_state_routes.py", "/state", BB3S.bb3_state,   # ── BB3_PAPER_20261226 ──
      "candle_min call_bb_k call_rsi call_st_len call_stop_pct put_until guard_from guard_until weekend_buy weekend_sell eod_square_off "
      "sl leg row_id signals seen picks levels diag losing armed refused next_session spot entries exits order",
@@ -577,7 +586,7 @@ def main():
                     ("REFUSED", "DTE_SKIP 3DTE"), ("REFUSED", "EXPIRY_SKIP: expiry day")):
         _emc_eng.phase, _emc_eng.refused = (lambda ph=ph: ph), ref
         _p[(ph, (ref or "")[:8])] = (as_("standard", EMC.emc_state).get("phase"), as_("admin", EMC.emc_state).get("phase"))
-    _emc_eng.phase, _emc_eng.refused = (lambda: "SETUP_PENDING"), None
+    _emc_eng.phase, _emc_eng.refused = (lambda: "IN_POSITION"), None
     WAIT = {"PRE_OPEN", "WINDOW", "ARMED", "NO_NEW_ENTRIES", "DONE", "BOOTING", "WAITING_CROSS", "SETUP_PENDING", "HALTED"}
     check("TC-UIRUL-0018 a standard licence sees waiting / in a position / paused / not running / cannot read its own trades: when the strategy starts, stops or arms stays unsaid",
           all(v[0] == ("WAITING" if k[0] in WAIT or k[1].startswith(("DTE", "EXPIRY")) else "PAUSED" if k[0] in ("FROZEN", "REFUSED") else k[0])
@@ -596,8 +605,8 @@ def main():
         raise RuntimeError("engine id=7 SL GTT 445566 still armed")
 
 
-    _orb.kill_all = _emc.kill_all = _brk.close_trade = _ic.force_square_off_all = _ts.square_off_all = _boom
-    _bb3.close_by_hand = _snx.close_by_hand = _boom   # ── BB3_PAPER_20261226 ──, ── SNX_V1_20261228 ──, ── SNX_LIVE_SAFE_20261228 ── its own way now
+    _orb.kill_all = _brk.close_trade = _ic.force_square_off_all = _ts.square_off_all = _boom
+    _bb3.close_by_hand = _snx.close_by_hand = _emc.close_by_hand = _boom   # ── BB3_PAPER_20261226 ──, ── SNX_V1_20261228 ──, ── SNX_LIVE_SAFE_20261228 ── its own way now, ── EMBER_F_20270101 ── Ember's too
     bad_s = {n: as_("standard", fn) for n, fn in OFF}
     bad_a = {n: as_("admin", fn) for n, fn in OFF}
     check("TC-UIRUL-0019 when it fails a standard user gets a sentence and where to look, not the engine's words",

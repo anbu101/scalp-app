@@ -1,4 +1,4 @@
-// frontend/scripts/test_group_trades.mjs — ── UI_SAY_IT_20261225 ── (TD-356) TC-UITRD-0001…0014: legs → whole trades.
+// frontend/scripts/test_group_trades.mjs — ── UI_SAY_IT_20261225 ── (TD-356) TC-UITRD-0001…0014, TC-EMF-0497…0499: legs → whole trades.
 // One row of /paper_trades or /trades/history is one leg. components/trades/groupTrades.js turns them into the trades a person counts, by the
 // Statement's rule; backend/app/api/test_trades_whole.py holds the two together on the real routes. Made-up trades only.
 //   node frontend/scripts/test_group_trades.mjs
@@ -95,6 +95,17 @@ eq("TC-SPHUI-0042", "the two new ways a trade ends, for an admin and for everybo
 { const page = readFileSync(join(SRC, "pages/PaperTrades.jsx"), "utf8"), f = new Function(`${/const ZCHARGES = \{[\s\S]*?\n\};/.exec(page)[0]}\n${/function calcCharges[\s\S]*?\n\}/.exec(page)[0]}\n${/^const chargesOf = .*$/m.exec(page)[0]}\nreturn chargesOf;`)();
   const row = (symbol) => ({ symbol, qty: 200, entry_price: 400, exit_price: 450 }), by = (rate) => Math.round((40 + 0.0015 * 90000 + rate * 170000 + 0.000001 * 170000 + 0.00003 * 80000 + 0.18 * (40 + rate * 170000 + 0.000001 * 170000)) * 100) / 100;
   eq("TC-SPHUI-0043", "charges the Trades page works out: a Sensex option pays BSE's 0.0325% on its premium, NIFTY and BankNifty as before", [f(row("SENSEX26DEC85000CE"), 1), f(row("NIFTY26DEC25000CE"), 1), f(row("BANKNIFTY26DEC57000CE"), 1)], [by(0.000325), by(0.0003553), by(0.0003553)]); }
+// ── EMBER_F_20270101 ── Ember (TD-438): NIFTY options, and Sensex options on the day Sensex's own contract ends
+{ const E = (id, sym, qty, o = {}) => ({ trade_id: id, strategy_id: "EMC_V1", symbol: sym, trade_direction: "LONG", qty, entry_price: 100, exit_price: 90, sl_price: 70, tp_price: 0, pnl_value: -10 * qty, total_charges: 60, entry_time: T(22, 10, 15), exit_time: T(22, 11, 0), state: "CLOSED", exit_reason: "SL", group_id: "EMC", trade_class: "trend", ...o });
+  const t = G.groupTrades([E("a", "NIFTY26D2926000CE", 650), E("b", "NIFTY26D2925900PE", 650, { exit_reason: "TIME", trade_class: "trap", entry_time: T(22, 11, 5), exit_time: T(22, 12, 36) }), E("c", "SENSEX26D2485000CE", 200, { exit_reason: "XOVER", entry_time: T(24, 10, 0), exit_time: T(24, 10, 40) }), E("d", "SENSEX2710785000PE", 250, { exit_reason: "READING", trade_class: "pause", entry_time: T(24, 11, 0), exit_time: T(24, 12, 0) })], { book: "LIVE" });
+  eq("TC-EMF-0497", "Ember: every row is a trade of its own although they share one group; NIFTY lots of 65, Sensex lots of 20, and of 25 from the contract of 7 Jan 2027",
+    t.map((x) => [x.kind, x.lots, x.qty, x.net, G.endedWords(x.reason, true)]).sort((a, b) => a[2] - b[2] || (a[0] < b[0] ? -1 : 1)),
+    [["Bought call", 10, 200, -2060, "Signal changed"], ["Bought put", 10, 250, -2560, "Signal gone"], ["Bought call", 10, 650, -6560, "Stop hit"], ["Bought put", 10, 650, -6560, "Time limit"]]); }
+eq("TC-EMF-0498", "how Ember's trades end, for an admin; everybody else reads Closed", ["SL", "TP", "READING", "XOVER", "INDEX_SL", "INDEX_TP", "TIME", "EOD"].map((r) => [G.endedWords(r, true), G.endedWords(r, false)]),
+  [["Stop hit", "Closed"], ["Target reached", "Closed"], ["Signal gone", "Closed"], ["Signal changed", "Closed"], ["Index went against it", "Closed"], ["Index went far enough", "Closed"], ["Time limit", "Closed"], ["End of day", "Closed"]]);
+{ const page = readFileSync(join(SRC, "pages/PaperTrades.jsx"), "utf8"), f = new Function(`${/const ZCHARGES = \{[\s\S]*?\n\};/.exec(page)[0]}\n${/function calcCharges[\s\S]*?\n\}/.exec(page)[0]}\n${/^const chargesOf = .*$/m.exec(page)[0]}\nreturn chargesOf;`)();
+  const row = (strategy_name, symbol) => f({ strategy_name, symbol, qty: 650, entry_price: 100, exit_price: 110 }, 1);
+  eq("TC-EMF-0499", "charges follow the contract, not the strategy: Ember's Sensex trade pays what Sphinx's pays, its NIFTY trade what Velvet's pays", [row("EMC_V1", "SENSEX2710785000PE") === row("SNX_V1", "SENSEX2710785000PE"), row("EMC_V1", "NIFTY26D2926000CE") === row("VET_V1", "NIFTY26D2926000CE"), row("EMC_V1", "SENSEX2710785000PE") < row("EMC_V1", "NIFTY26D2926000CE")], [true, true, true]); }
 // 10 speed: 10,000 rows
 { const rows = []; for (let i = 0; i < 2500; i++) rows.push(...condor(`G${i}`, 1 + (i % 24), [[60, T(24, 9, 16)], [101, T(24, 9, 16)], [4, T(24, 9, 16)], [2, T(24, 9, 16)]]));
   const ms = [], n = []; for (let i = 0; i < 5; i++) { const a = process.cpuUsage(), t = G.groupTrades(rows, { book: "LIVE", ...D(24) }); n.push(G.tradeStats(t).closed); ms.push(process.cpuUsage(a).user / 1000); }   // the processor's own time: a busy Mac must not fail this

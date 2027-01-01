@@ -3,9 +3,11 @@
 # ── REPLAY_OWN_INDEX_20261228 ── (TD-398, DEF-379) TC-RPLV-0002 … 0020. The replay of a Beacon (BankNifty) and of a Sphinx (Sensex) trade
 # showed no candle: the charts read the Dhan downloads alone, and those end on the day somebody last made one. Throw-away HOME, a fake Kite,
 # downloads that end on Thu 24 Dec 2026, trades on Mon 28 Dec.
+# ── EMBER_F_20270101 ── (TD-438) TC-EMF-0604 … 0608: Ember, which trades both NIFTY and Sensex.
 #
 #   cd backend && PYTHONPATH=$PWD python3 app/backtest/replay/test_replay_own_index.py
 import hashlib
+import json
 import os
 import sqlite3
 import sys
@@ -304,6 +306,68 @@ LR.keep_job()
 LR.load_rows = rows_of
 got = [sqlite3.connect(LR.own_file(u)).execute("SELECT COUNT(*) FROM backtest_candles_1m WHERE tradingsymbol=?", (s,)).fetchone()[0] for u, s in (("SENSEX", SX), ("BANKNIFTY", BN))]
 check("TC-RPLV-0017", "a trade that ended seven days ago is still kept, and one that is on the Analytics page only", min(got) >= 375, got)
+
+print("── 9b. Ember: NIFTY, and Sensex on the day its own contract ends")   # ── EMBER_F_20270101 ── (TD-438) TC-EMF-0604 … 0608
+from app.config import strategy_loader as SL               # noqa: E402
+from app.config.fixture_emc_e import EDITION_E             # noqa: E402
+SL.STRATEGY_DIR = TMP / "strategies"
+SL.STRATEGY_DIR.mkdir()
+SAVED = SL.STRATEGY_DIR / "EMC_V1.json"
+for p in list((HOMEDIR / "replay").glob("*")):
+    p.unlink()
+NOW[0] = at(31, 18, 0)
+fresh()
+ROWS[:] = [dict(row("e1", "EMC_V1", SX, at(31, 10, 5), at(31, 14, 11)), trade_class="pause"), dict(row("e2", "EMC_V1", NF, at(28, 10, 5), at(28, 14, 11)), trade_class="trend")]
+o, q = LR.build_live_replay("trades", "e1"), LR.build_live_replay("trades", "e2")
+mins = lambda dd: [at(d, 9, 15) + 60 * i for d in dd for i in range(375)]      # noqa: E731
+ovs = lambda w: {x.get("id") or x["label"].rsplit(" ", 1)[0]: x for x in w["spot"]["overlays"]}      # noqa: E731
+check("TC-EMF-0604", "a Sensex trade of Ember opens on the Sensex chart, the session before it too, with the 5-minute averages, the index level it is sold at, and the option's minutes",
+      o.get("ok") and o["underlying"] == "SENSEX" and [b[0] for b in o["spot"]["bars"]] == mins([30, 31]) and o["spot"]["bars"][3][4] == 82103.0
+      and [b[0] for b in o["legs_bars"][SX]] == mins([31]) and len(ovs(o)["ema_slow"]["points"]) == 150 and 80000 < ovs(o).get("index stop", {}).get("value", 0) < 82100
+      and "Ember · Pause" in o["config_brief"], (o.get("error"), o.get("notes"), o.get("config_brief")))
+check("TC-EMF-0604", "… all of it kept in the replay's own file for Sensex, nothing beside the downloads",
+      sqlite3.connect(LR.own_file("SENSEX")).execute("SELECT COUNT(DISTINCT tradingsymbol) FROM backtest_candles_1m").fetchone()[0] == 2 and not (CORPUS / "SENSEX.db").exists())
+check("TC-EMF-0605", "a NIFTY trade of Ember opens on NIFTY's, as before", q.get("ok") and q["underlying"] == "NIFTY" and [b[0] for b in q["spot"]["bars"]] == mins([24, 28])
+      and [b[0] for b in q["legs_bars"][NF]] == mins([28]) and "Ember · Trend" in q["config_brief"], (q.get("error"), q.get("notes"), q.get("config_brief")))
+SAVED.write_text(json.dumps(dict(EDITION_E, lots=3)))
+was = SAVED.read_bytes()
+c1, note = LR.live_cfg("EMC_V1")
+check("TC-EMF-0606", "a settings file of the edition before is read as the app runs it, the new rules with its lots, and is not written",
+      c1.get("edition") == "F" and c1["lots"] == 3 and "sel_prem_min" not in c1 and note is None and SAVED.read_bytes() == was, (c1, note))
+SAVED.unlink()
+w = {}
+for d in (28, 31):
+    NOW[0] = at(d, 18, 0)
+    fresh()
+    w[d] = LR.build_watch("EMC_V1")
+SAVED.write_text(json.dumps({"edition": "F", "sensex_expiry_on": False}))
+w["off"] = LR.build_watch("EMC_V1")
+SAVED.unlink()
+ER._engine = lambda i: (NS(day=date(2026, 12, 31), live=NS(ix="N")), None)
+w["engine"] = LR.build_watch("EMC_V1")
+ER._engine = lambda i: (None, None)
+check("TC-EMF-0607", "its chart without a trade: Sensex on the day Sensex's own weekly contract ends, else NIFTY; NIFTY too with that switch off, and what the running strategy itself trades comes first",
+      {k: v.get("underlying") for k, v in w.items()} == {28: "NIFTY", 31: "SENSEX", "off": "NIFTY", "engine": "NIFTY"} and all(v["ok"] and {"ema_fast", "ema_slow"} <= set(ovs(v)) for v in w.values())
+      and w[31]["spot"]["bars"][-1][4] > 80000 > w[28]["spot"]["bars"][-1][4], {k: (v.get("underlying"), v.get("error"), v.get("notes")) for k, v in w.items()})
+NOW[0] = at(31, 11, 0, 30)
+LR.live_session = lambda now=None: True
+fresh()
+ROWS[:] = []
+v = LR.build_watch("EMC_V1", live=True)
+ROWS[:] = [dict(row("e3", "EMC_V1", SX, at(31, 9, 50), None), trade_class="pause")]
+o = LR.build_live_replay("trades", "e3", live=True)
+LR.live_session = lambda now=None: False
+check("TC-EMF-0608", "during trading hours both follow the live price of that index, and the averages go on into the running candle",
+      v.get("ok") and v["live"]["spot_ltp"] == 82222.0 and o.get("ok") and o["live"]["spot_ltp"] == 82222.0 and o["spot"]["bars"][-1][0] == at(31, 11, 0)
+      and any(x.get("provisional") for x in o["spot"]["overlays"]), (v.get("error"), v.get("live"), o.get("error"), o.get("live"), o.get("notes")))
+for p in (HOMEDIR / "replay").glob("*"):
+    p.unlink()
+NOW[0] = at(31, 15, 52)
+fresh()
+ROWS[:] = [row("e4", "EMC_V1", SX, at(31, 9, 50), at(31, 10, 40)), row("e5", "EMC_V1", NF, at(29, 9, 50), at(29, 10, 40))]
+said = LR.keep_job()
+n = sqlite3.connect(LR.own_file("SENSEX")).execute("SELECT COUNT(*) FROM backtest_candles_1m WHERE tradingsymbol=?", (SX,)).fetchone()[0]
+check("TC-EMF-0608", "after the close its Sensex option's minutes are kept like Sphinx's; its NIFTY option is left to the recorder", n >= 375 and {x[0] for x in K.asked} == {265, 12}, (said, n, K.asked))
 
 print("── 10. NIFTY's recorder file is damaged")
 for p in list((HOMEDIR / "replay").glob("*")) + list((HOMEDIR / "recorder").glob("*")):

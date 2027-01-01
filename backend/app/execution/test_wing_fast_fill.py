@@ -211,7 +211,7 @@ def t_wiring():
     check("IC, TMA2 and VET confirm wings through confirm_wing() (TSG: its own 2 s re-peg loop)",
           all("confirm_wing(self.executor" in src[n] for n in ("IC", "TMA2", "VET"))
           and "wing_fill_timeout_s" in src["TSG"])
-    others = ["engine/orb/orb_engine.py", "engine/brk/brk_engine.py", "engine/emc/emc_engine.py",
+    others = ["engine/orb/orb_engine.py", "engine/brk/brk_engine.py", "engine/emc/ember_engine.py", "engine/emc/ember_manager.py",
               "engine/lvb/lvb_manager.py", "engine/ha_options/ha_trade_manager.py"]
     check("option-BUYING strategies untouched (no wing pricing on a ₹150 buy)",
           not any("place_wing" in ((root / p).read_text() if (root / p).exists() else "") for p in others))

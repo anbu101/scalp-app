@@ -241,6 +241,19 @@ BY_HAND = [
     ("SNX_SECOND_SALE", "SENSEX26D3185000CE: its units are sold, but a second sale 261228000123 is still open at Zerodha (status OPEN). Cancel it in Kite if you see it open there. "
                         "The app also takes it back, asked again in 5 s", "open_order"),
     ("SNX_NOTE_BAD", "the app's own note about its last real buy cannot be read (KeyError('lot_size')). Compare Sphinx's trade in the app with Orders and Positions in Kite.", "unsure"),
+    # ── EMBER_F_20270101 ── Ember: which index it trades today, what it waits for, a day it gives up in the middle
+    ("EMC_NIFTY_DAY", "Sensex's weekly contract ends today, but the app cannot read Sensex: its options are not in the broker's list of contracts. Ember trades NIFTY today instead.", "other_index"),
+    ("EMC_NO_HISTORY", "No new trades: NIFTY: the option prices of only 12 of its last 30 sessions are stored on this computer, Ember needs 20. It starts by itself when they are there.", "no_history"),
+    ("EMC_LOT_SIZE", "Settings say 70 units a lot for NIFTY, but a contract has 65: lots of 65 are traded today", "lot_size"),
+    ("SPOT_MISSING", "No option prices of NIFTY since 11:05: Pause and Trend wait for them. They come back by themselves when the prices do.", "some_wait"),
+    ("SPOT_MISSING", "no Sensex candle for 10:31 after 45 s — decisions wait for it (the stop and the last sale of an open trade still work)", "feed_down"),
+    ("DAY_REFUSED", "day refused — no option prices of Sensex since 11:05: Ember buys nothing more today, its open trade is still sold by its rules and at its own price", "day_over"),
+    ("DAY_REFUSED", "day refused — no BankNifty warm-up by 15:00 — not trading today", "no_prices_day"),
+    ("DAY_REFUSED", "day refused — NIFTY: its options are not in the broker's list of contracts by 15:00 — not trading today", "no_prices_day"),
+    ("NO_CHAIN", "NIFTY: its options are not in the broker's list of contracts: Ember buys nothing until it is there", "list_wait"),
+    ("NO_CHAIN", "no Sensex weekly options listed: Sphinx buys nothing until it is there", "list_wait"),
+    ("NO_CHAIN", "no BankNifty monthly options listed — Beacon waits for the list", "list_wait"),
+    ("NO_CHAIN", "S1 chain snapshot failed — session skipped", "no_prices"),
     ("SNX_NO_PRICES", "Kite gives no option prices of Sensex since 10:31: the range break waits for them. The morning and the evening trade are still tried, option by option.", "opt_silent"),
     ("SNX_SHORT", "SENSEX26D3185000CE: the account is SHORT 200 units of it now, more of it was sold than bought, by the app or in Kite. Look at Positions in Kite and buy them back there.", "short_now"),
     ("KILL_SWITCH", "SNX_V1: KILL waits for the sale of SENSEX26D3185000CE: Zerodha has not said yet how it ended. The app asks again and sells what is left. Do not sell it in Kite "
@@ -426,6 +439,15 @@ TABLE = [
      ("Velvet VET V1: daily loss limit reached", "No new trades today."), ("Velvet: done for today", "It makes no new trades today.")),
     ("IC_ADJUST", f"IC_V2 adjustment CE: BUY {SYM} @ 12.5", "IC_V2", ("Icarus IC V2: note", f"Adjustment CE: BUY {SHOWN} @ 12.5"), None),
     ("TSG_EVENT", f"TSG_V1 ENTERED (LIVE) lots=1: L1 SELL {SYM}", "TSG_V1", ("Tigris TSG V1: trade opened", f"ENTERED (LIVE) lots=1: L1 SELL {SHOWN}"), None),
+    ("EMC_NIFTY_DAY", "Sensex's weekly contract ends today, but the app cannot read Sensex: its options are not in the broker's list of contracts. Ember trades NIFTY today instead.", "EMC_V1",
+     ("Ember EMC V1: trades NIFTY today", "Sensex's weekly contract ends today, but the app cannot read Sensex, so it takes NIFTY instead."), ("Ember: trades NIFTY today", "The app cannot read Sensex today.")),   # ── EMBER_F_20270101 ──
+    ("EMC_NO_HISTORY", "No new trades: NIFTY: the option prices of only 12 of its last 30 sessions are stored on this computer, Ember needs 20. It starts by itself when they are there.", "EMC_V1",
+     ("Ember EMC V1: no new trades yet", "Option prices of its last days are missing on this computer. It starts by itself when they are there."), "Ember: no new trades yet"),
+    ("EMC_LOT_SIZE", "Settings say 70 units a lot for NIFTY, but a contract has 65: lots of 65 are traded today", "EMC_V1",
+     ("Ember EMC V1: units per lot do not fit", "Settings say 70 units a lot for NIFTY, but a contract has 65: lots of 65 are traded today"),
+     ("Ember: lot size corrected", "The app uses the contract's own lot size today.")),
+    ("DAY_REFUSED", "day refused — no Sensex prices since 11:05: Ember buys nothing more today", "EMC_V1",
+     ("Ember EMC V1: no more new trades today", "The prices it needs have stopped. An open trade is still sold by its rules."), ("Ember: no more new trades today", "Its prices have stopped. An open trade is still closed by the app.")),
     ("SUPPORT_CHANGE", "Changed by support (support): VET_V1 lots 2 → 3", "",
      ("Settings changed by support", "Changed by support (support): Velvet VET V1 lots 2 → 3"), ("Settings changed by support", "Support changed a setting of Velvet.")),
     ("LIVE_SIZER", "Live sizer suggests: IC_V2 2 → 3 lots (account ₹5,00,000). Suggest-only — change lots in Settings if you agree.", "",
@@ -498,6 +520,10 @@ check("TC-UIAL-0089 words that say something is closed, or that nothing is open,
 check("TC-UIAL-0090 Breaker without prices at its first session: that trade is skipped, not the day (the second session can still trade)",
       all("no trade today" not in str(one(alert(c, "x", sid="BRK_V1"), a)).lower() for c in ("NO_CHAIN", "NO_ENTRY_QUOTE") for a in (True, False))
       and "no trade today" in str(one(alert("TSG_NO_CHAIN", "x", sid="TSG_V1"), True)).lower())
+waits = [one(alert("NO_CHAIN", t, sid=sid), admin) for sid, t in (("EMC_V1", "NIFTY: its options are not in the broker's list of contracts: Ember buys nothing until it is there"),
+                                                                  ("BB_V3", "no BankNifty monthly options listed — Beacon waits for the list")) for admin in (True, False)]
+check("TC-EMF-0555 the contract list is missing and the strategy waits for it: the alert says that it waits, not that a trade was skipped",
+      all("no new trades yet" in str(w) and "starts by itself" in str(w) and "skipped" not in str(w) for w in waits), waits)
 check("TC-UIAL-0091 a part that was not placed: no sentence claims that the trade goes on (it can be closed already)",
       "goes on" not in str(one(alert("IC_ADJ_DROPPED", "adjustment dropped", sid="IC_V4"), False)))
 import app.execution.kill_switch as KS

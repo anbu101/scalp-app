@@ -31,8 +31,9 @@ import test_fleet_live as F                                          # noqa: E40
 from app.engine.brk import brk_engine as BRK                         # noqa: E402
 from app.engine.brk import brk_manager as BRM                        # noqa: E402
 from app.engine.brk import brk_runtime as BRR                        # noqa: E402
-from app.engine.emc import emc_engine as EMC                         # noqa: E402
-from app.engine.emc import emc_manager as EMM                        # noqa: E402
+from app.engine.emc import ember_engine as EME                       # noqa: E402  ── EMBER_F_20270101 ──
+from app.engine.emc import ember_manager as EMM                      # noqa: E402
+from app.engine.emc import emc_runtime as EMR                        # noqa: E402
 from app.engine.ic import ic_engine as ICE                           # noqa: E402
 from app.engine.ic import ic_runtime as ICR                          # noqa: E402
 from app.engine.orb import orb_engine as ORB                         # noqa: E402
@@ -323,7 +324,7 @@ def minor(sid):
         eng._day, eng._last_eval_min = "", None
         eng._roll_day = eng._try_select = eng._eval_minute = eng._tick_exits = nothing
     else:
-        eng = w.eng = EMC.EmcEngine.__new__(EMC.EmcEngine)
+        eng = w.eng = EME.EmberEngine.__new__(EME.EmberEngine)
         eng.clock, eng.sleep, eng.tick = w.time, w.sleep, nothing
     eng._running = True
     return w
@@ -423,24 +424,25 @@ w.run(w.eng._loop, "11:30")
 check("TC-BEAT-0095 Outrider without NIFTY: one alert, one note", len(OUT) == 2 and texts()[0].startswith(
       "Outrider cannot see prices since 10:42."), OUT)
 
-def ember(mode="LIVE", held=True):
-    """Ember's real engine, manager and price reader on a day that is set up. Only its once-a-minute entry decisions
-    are left out: they ask for the price of an option it may buy, as the real ones do, and buy nothing."""
+def ember(mode="LIVE", held=True, gtt=False):
+    """── EMBER_F_20270101 ── Ember's real engine, manager and price reader on a day that is set up. Only its once-a-minute decisions are left out: they ask
+    for the prices of the options it may buy, as the real ones do, and buy nothing. gtt = the stop of its trade is an order at Zerodha too."""
+    from app.engine.snx_v1.sphinx_manager import SphinxPosition
     w = World("EMC_V1", mode=mode)
     w.f = F.Fleet()
     w.f.kite.px["EMBER"], w.sold = 60.0, []
-    broker = NS(get_open_positions_or_none=lambda: [{"tradingsymbol": "EMBER", "quantity": 65}],
-                place_market_sell=lambda s, q: w.sold.append(w.now().strftime("%H:%M")) or "1",
-                get_order_fill=lambda oid: {"status": "COMPLETE", "avg_price": 60.0})
-    gm = w.gm = EMM.EmcManager(broker, cfg_fn=lambda: {"trade_execution_mode": mode}, notifier=NS(), clock=w.time,
-                               sleep=w.sleep)
-    eng = w.eng = EMC.EmcEngine(gm, w, clock=w.time, sleep=w.sleep, trading_day_fn=lambda d: True)
-    eng.day, eng.ds, eng.ready = w.now().date(), EMC.day_start_epoch_of(int(w.t)), True
-    eng.params = NS(eod_min=15 * 60 + 15)
-    eng._process_minute = lambda k, now_i: (eng._ltp("CANDIDATE") if gm.pos is None else None, True)[1]
+    gm = w.gm = EMM.EmberManager(NS(), cfg_fn=lambda: {"trade_execution_mode": mode}, notifier=NS(), clock=w.time, sleep=w.sleep)
+    gm.stop_at_zerodha = lambda: gtt
+    gm.close_trade = lambda **k: (w.sold.append(w.now().strftime("%H:%M")), setattr(gm, "pos", None), 60.0)[2]
+    eng = w.eng = EME.EmberEngine(gm, w, clock=w.time, sleep=w.sleep, trading_day_fn=lambda d: True, history_fn=lambda *a: {})
+    eng._reset_day(w.now().date())
+    eng.ds, eng.first_m, eng.ready, eng.fixed, eng._adopted, eng._hist_day = EME.day_start(int(w.t)), 0, True, True, True, eng.day
+    eng._fill = eng._decide = eng._keep_lines = lambda now_i: None
+    eng._ask = lambda now_i: eng.feed.quotes(["NFO:CANDIDATE"]) if gm.pos is None else None
     if held:
-        gm.pos = EMM.EmcPosition(row_id=None, symbol="EMBER", token=1, side="CE", entry_px=60.0, qty=65, lots=1, mode=mode,
-                                 sl=40.0, tp=120.0, entry_ts=int(w.t), decision_ts=int(w.t), entry_spot=25000.0, mark=60.0)
+        gm.pos = SphinxPosition(row_id=None, symbol="EMBER", token=1, side="CE", leg="trend", entry_px=60.0, qty=65, lots=1, mode=mode, sl=40.0, tp=None,
+                                entry_ts=int(w.t), sig_ts=int(w.t), mark=60.0, carried=False)
+    EMR._MANAGER = gm
     HELD["EMC_V1"] = lambda: gm.pos is not None and gm.pos.mode == "LIVE"
     eng._running = True
     return w
@@ -469,6 +471,11 @@ w.run(w.eng._loop, "11:30")
 check("TC-BEAT-0165 Ember holds a LIVE trade and its option has no price from 10:42 to 10:52: one alert, one note",
       texts() == ["Ember cannot see prices since 10:42. Its stop loss cannot act until they are back. Check Kite.",
                   "Ember can see prices again (10:52). They were missing since 10:42."] and all(o[2] for o in OUT), OUT)
+w = ember(gtt=True).no_prices("10:42:00", "10:52:00")
+w.run(w.eng._loop, "11:30")
+check("TC-EMF-0300 … and with its stop as an order at Zerodha the alert says that this one still stands",
+      texts() == ["Ember cannot see prices since 10:42. Its stop-loss orders at the broker still stand; its other exits wait for prices.",
+                  "Ember can see prices again (10:52). They were missing since 10:42."], OUT)
 w = ember(mode="PAPER").no_prices("10:42:00", "10:52:00")
 w.run(w.eng._loop, "11:30")
 check("TC-BEAT-0166 … on PAPER: the same two, in the bell only",
@@ -480,9 +487,10 @@ w.run(w.eng._loop, "16:00")
 silent("TC-BEAT-0167 Ember holds nothing: an option it might buy has no price for two hours: silent", w)
 w = ember().no_prices("10:42:00", "10:44:00")
 w.run(w.eng._loop, "16:00")
-silent("TC-BEAT-0168 Ember with a LIVE trade all day, prices away for two minutes: silent, the trade is sold at 15:15", w,
+silent("TC-BEAT-0168 Ember with a LIVE trade all day, prices away for two minutes: silent, the trade is sold at 15:01", w,
        least_good=5_000)
-check("     (one sale, at 15:15)", w.sold == ["15:15"] and w.gm.pos is None, w.sold)
+check("     (one sale, at 15:01)", w.sold == ["15:01"] and w.gm.pos is None, w.sold)
+EMR._MANAGER = None
 for mode, gtt, phone, told, back in (
         ("LIVE", "G1", True, "Breaker cannot see prices since 10:42. Its stop-loss orders at the broker still stand; its other "
                              "exits wait for prices.", "Breaker can see prices again (10:52). They were missing since 10:42."),
@@ -530,8 +538,8 @@ with contextlib.redirect_stdout(io.StringIO()):
 check("TC-BEAT-0097 nothing is open: no strategy says that stops stand", empty == [False] * 4, empty)
 check("TC-BEAT-0098 Icarus and Timberwolf hold a LIVE position with their stop orders at the broker: they say so",
       REAL_STOPS("IC_V2") and REAL_STOPS("TMA_V2"), (REAL_STOPS("IC_V2"), REAL_STOPS("TMA_V2")))
-check("TC-BEAT-0099 Tigris, Tigris 2, Velvet, Outrider, Ember: their stops live in the app, never said",
-      not any(REAL_STOPS(s) for s in ("TSG_V1", "TSG_V2", "VET_V1", "ORB_V1", "EMC_V1")), "")
+check("TC-BEAT-0099 Tigris, Tigris 2, Velvet, Outrider: their stops live in the app, never said",
+      not any(REAL_STOPS(s) for s in ("TSG_V1", "TSG_V2", "VET_V1", "ORB_V1")), "")
 short = next(leg for leg in f.ic.current_group().open_legs() if leg.is_short)
 ids, f.ic._rt[short.leg_id]["gtt_ids"] = f.ic._rt[short.leg_id]["gtt_ids"], []
 f.t2.group["sell"]["gtt_id"], gid = None, f.t2.group["sell"]["gtt_id"]

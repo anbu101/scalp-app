@@ -1046,9 +1046,9 @@ async def _run_heavy_startup():
             day_of_week="mon-fri", timezone="Asia/Kolkata")
         # ── BRK_V1 END ──
         # ── EMC_V1_LIVE_20261011 BEGIN ── 15:17 backstop UNDER the engine's own
-        # 15:15 square-off (intraday; the generic 15:25 paper sweep is a second
-        # backstop for PAPER rows). Lazy import: an EMC import error never
-        # blocks the scheduler. Unique id.
+        # sale at 15:01 (── EMBER_F_20270101 ──; the generic 15:25 sweep leaves Ember
+        # alone, as it does Sphinx and Beacon). Lazy import: an EMC import error
+        # never blocks the scheduler. Unique id.
         try:
             from app.jobs.emc_live_eod import emc_live_eod_job
             scheduler.add_job(
@@ -1423,12 +1423,11 @@ async def _run_heavy_startup():
             write_audit_log("[SYSTEM] BRK_V1 standalone runtime launched")
     # ── BRK_V1 END ──
 
-    # ── EMC_V1_LIVE_20261011 BEGIN ── "Ember": NIFTY 5m EMA7/20 cross arms a
-    # weekly option (₹150–200, highest); the option's own EMA alignment buys
-    # it. Decisions by the backtest's own EmcDayCore (parity by construction,
-    # 213/213 trades matched in the harness); REST only — NO new KiteTicker.
-    # Ships mode=PAPER, lots=1. Engine exits (SL/TP/opposite cross/EOD), no
-    # GTT. Own _boot_guard + lazy import: an EMC failure never aborts others.
+    # ── EMC_V1_LIVE_20261011 BEGIN ── "Ember", ── EMBER_F_20270101 ── (TD-438) Edition F:
+    # buys NIFTY's weekly options, Sensex's on the day its contract ends, on what the
+    # options themselves say. Decisions by engine/emc/ember_core.py, the backtest's rules;
+    # REST only — NO new KiteTicker. PAPER by default; LIVE = Sphinx's order code, with the
+    # stop at Zerodha. Own _boot_guard + lazy import: an EMC failure never aborts others.
     with _boot_guard("launch EMC_V1"):
         if STRATEGIES.get("EMC_V1", {}).get("enabled", False) and \
                 license_state.license_allows_strategy("EMC_V1"):

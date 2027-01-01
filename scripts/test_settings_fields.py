@@ -125,8 +125,16 @@ FIELDS = {
         trade_execution_mode mode""",
     "EMC_V1": """
         dte_lot_mult json
+        lot_size_n number 0//
+        lot_size_s number 0//
         lots number 1//
-        trade_execution_mode mode""",
+        morning_on select false|true
+        pause_on select false|true
+        sensex_expiry_on select false|true
+        trade_execution_mode mode
+        trap_on select false|true
+        trend_on select false|true
+        turn_on select false|true""",   # ── EMBER_F_20270101 ── two lot sizes, Sensex's expiry day and the five ways in
     "BB_V3": """
         lots number 1//
         trade_execution_mode mode""",   # ── BB3_PAPER_20261226 ──

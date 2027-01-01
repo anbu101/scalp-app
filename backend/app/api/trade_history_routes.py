@@ -229,6 +229,7 @@ def _query_brk_live(from_ts, to_ts, strategy_id=None):
             "tp_price": d.get("tp_price") or None,
             "trade_direction": "LONG",
             "pnl_value": round((float(exit_px) - entry) * qty, 2) if closed else None,
+            "total_charges": d.get("total_charges") if closed else None,   # ── EMBER_F_20270101 ── (DEF-423) what the app stored at the sale
             "state": d.get("state"),
             "sl_order_id": gtt,
             "entry_time": d.get("entry_time"),
@@ -659,7 +660,7 @@ def _with_charges(rows):
         if ent is None or ext is None or not qty:
             continue
         short = str(d.get("trade_direction") or "LONG").upper() == "SHORT"
-        ch, ok = _model_charges(short, ent, ext, qty)
+        ch, ok = _model_charges(short, ent, ext, qty, d.get("symbol"))   # ── EMBER_F_20270101 ── (DEF-423) BSE's rate for a Sensex option
         if not ok:
             continue
         d["total_charges"] = round(ch, 2)

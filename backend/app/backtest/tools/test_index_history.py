@@ -34,6 +34,7 @@ from app.backtest.tools import corpus_sanitizer as SAN                    # noqa
 from app.backtest.tools.index_history_days import EARLY_DAYS, EXTRA_SESSIONS   # noqa: E402
 from app.backtest.util import compact_store as CS                         # noqa: E402
 from app.backtest.vet.backtest_vet_runner import run_vet_backtest         # noqa: E402
+from app.config.fixture_emc_e import EDITION_E                           # noqa: E402
 from app.config.strategy_loader import load_strategy_config               # noqa: E402
 from app.parity.parity_core import to_runner_config                       # noqa: E402
 
@@ -385,7 +386,7 @@ real_list, synth_list = SAN.EARLY_DAYS, {d.isoformat(): round(next(r[10] for r i
 
 
 def trades(run, sid, db):
-    cfg = to_runner_config(sid, dict(load_strategy_config(sid)), D0)[0]
+    cfg = to_runner_config(sid, dict(EDITION_E if sid == "EMC_V1" else load_strategy_config(sid)), D0)[0]      # ── EMBER_F_20270101 ── Ember's older rules
     r = run(db_path=db, strategy_id=sid, underlying="NIFTY", date_from=D0, date_to=D1, config_override=cfg)
     out = []
     for t in r.get("trades") or []:

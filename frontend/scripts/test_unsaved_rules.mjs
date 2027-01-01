@@ -1,4 +1,4 @@
-// frontend/scripts/test_unsaved_rules.mjs — ── UI_SAY_IT_20261225 ── (TD-356, finding 5) TC-UISET-0001…0012, TC-SPHUI-0094
+// frontend/scripts/test_unsaved_rules.mjs — ── UI_SAY_IT_20261225 ── (TD-356, finding 5) TC-UISET-0001…0012, TC-SPHUI-0094, TC-EMF-0484…0488
 // What counts as "changed and not saved" on the Settings page, and the words the bar at the bottom uses for it
 // (components/settings/unsavedRules.js). The forms are the real default settings of every strategy, cut from Settings.jsx.
 //   node frontend/scripts/test_unsaved_rules.mjs
@@ -160,6 +160,42 @@ tc("TC-SPHUI-0094", "Sphinx: a saved file from before the weekend trade shows it
 tc("TC-UISET-0012", "A form that was never loaded has nothing to compare with and never counts as changed", () => {
   for (const was of [null, undefined]) eq(changeWords("VET_V1", was, put(FORMS.VET_V1, { [MODE]: "LIVE" })), [], J(was));
   eq(changeWords("VET_V1", FORMS.VET_V1, null), [], "no form");
+});
+
+// ── EMBER_F_20270101 ── (TD-438) Ember, Edition F
+const F = { ...FORMS.EMC_V1, edition: "F", lots: 10, lot_size_n: 0, lot_size_s: 0, sensex_expiry_on: true, pause_on: true, trend_on: true, turn_on: true, trap_on: true, morning_on: true };   // as the app of today answers
+const card = page.slice(page.indexOf('case "EMC_V1": return'), page.indexOf('case "BB_V3": return')), SWITCHES = [["sensex_expiry_on", "Sensex on its expiry day"], ["pause_on", "Pause"], ["trend_on", "Trend"], ["turn_on", "Turn"], ["trap_on", "Trap"], ["morning_on", "Morning put"]];
+const has = (list, what) => { for (const w of list) if (!card.includes(w)) throw new Error(`${what} lacks "${w}"`); }, lacks = (re) => { const m = re.exec(card); if (m) throw new Error(`still has "${m[0]}"`); };
+tc("TC-EMF-0484", "Ember's card: mode, lots, both lot sizes, DTE × lots, Sensex's expiry day and the five ways in, each with a line of its own", () => {
+  eq([...card.matchAll(/<Field label="([^"]+)" helper="[^"]{20,}"/g)].map((m) => m[1]), ["Mode", "Lots", "NIFTY units per lot", "Sensex units per lot", "DTE × lots (0 = skip)"], "the fields");
+  eq([...card.matchAll(/\["(\w+_on)", "([^"]+)", "[^"]{20,}"\]/g)].map((m) => [m[1], m[2]]), SWITCHES, "the switches");
+  has(["On the day Sensex's weekly contract ends, Ember trades Sensex instead of NIFTY.", "0 = the contract's own lot, 65 units.", "0 = the contract's own lot, 25 units.", 'updateEMC("lot_size_n"', 'updateEMC("lot_size_s"', 'updateEMC("dte_lot_mult"', '["OFF", "PAPER", "LIVE"]'], "the card");
+});
+tc("TC-EMF-0509", "the card says when a change counts, as the engine reads it: mode, lots and DTE × lots at every buy, the rest as it stands at 09:15, for the whole day", () => {
+  has(["Mode, lots and DTE × lots count from the next trade, the rest from the next trading day.", "The units of a lot and the switches count as they stand at 09:15, for the whole day."], "the card");
+  const helper = (label) => card.split(`<Field label="${label}" helper="`)[1].split('"')[0], py = readFileSync(join(SRC, "../../backend/app/engine/emc/ember_manager.py"), "utf8");
+  eq(["Mode", "Lots", "DTE × lots (0 = skip)"].map((l) => helper(l).endsWith(" Counts from the next trade.")), [true, true, true]);
+  if (!/def lots_now\(self\)/.test(py) || /day_lots/.test(py)) throw new Error("the engine does not read the lots at every buy: the card has to say so");
+});
+tc("TC-EMF-0485", "nothing of the older rules is left on the card, and no figure of a study", () => {
+  lacks(/EMA 7|₹150|₹200|31 points|100 points|09:30 to 10:59|14:00|4 losing|15:15|Edition E|0\.0075|18 points|13:15|3,562|\.pdf|lakh|drawdown/i);
+});
+tc("TC-EMF-0486", "what an older app does not know is not shown and not sent: the new fields stand behind the answer's edition, the form's own defaults name none of them", () => {
+  eq(Object.keys(FORMS.EMC_V1), [MODE, "lots", "dte_lot_mult"], "the defaults");
+  const gated = card.slice(card.indexOf('{emcConfig.edition === "F" && (<>'));
+  for (const k of ["lot_size_n", "lot_size_s"]) if (card.indexOf(`"${k}"`) < card.indexOf('{emcConfig.edition === "F" && (<>')) throw new Error(`${k} is shown without the edition`);
+  for (const [k] of SWITCHES) if (!gated.includes(`"${k}"`)) throw new Error(`${k} is shown without the edition`);
+  if (!/setEmcConfig\(markSaved\("EMC_V1", \{ \.\.\.DEFAULT_EMC_CONFIG, \.\.\.d \}\)\)/.test(page) || !/saveStrategyConfig\("EMC_V1", emcConfig\)/.test(page)) throw new Error("the save no longer sends back what the app answered, its edition with it");
+});
+tc("TC-EMF-0487", "each of the new settings counts as one change and stands in the open block, not under More settings", () => {
+  for (const [k, v] of [...SWITCHES.map(([k]) => [k, false]), ["lot_size_n", 75], ["lot_size_s", 20], ["dte_lot_mult", { 3: 0 }]]) eq([words("EMC_V1", { [k]: v }, F), changedBelow("EMC_V1", F, put(F, { [k]: v }))], ["1 setting", []], k);
+  eq(words("EMC_V1", { [MODE]: "LIVE", lots: 1, trap_on: false, lot_size_s: 20 }, F), "mode PAPER → LIVE, lots 10 → 1, 2 more settings");
+  eq(words("EMC_V1", { lot_size_n: "0" }, F), "", "0 written as text");
+});
+tc("TC-EMF-0488", "a standard user's page for Ember: lots and mode OFF, PAPER or LIVE as before, no word of a rule", () => {
+  const std = readFileSync(join(SRC, "pages/LotsOnlySettings.jsx"), "utf8"), row = /^ {2}EMC_V1: .*$/m.exec(std)[0];
+  eq([/paths: \["lots"\]/.test(row), /paths: \[[^\]]*,/.test(row), /helper: "([^"]+)"/.exec(row)[1]], [true, false, "For every trade it takes. 1 lot = 65 NIFTY units, or 25 Sensex units."], "the lots field");
+  if (!/const NO_TWIN = \[[^\]]*"EMC_V1"/.test(std) || !std.includes('modes={NO_TWIN.includes(id) ? ["OFF", "PAPER", "LIVE"] : undefined}') || !std.includes('NO_TWIN.includes(id) ? "" : "PAPER + LIVE: both. "')) throw new Error("the three modes and their words");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

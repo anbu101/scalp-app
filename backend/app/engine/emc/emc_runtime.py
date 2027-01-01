@@ -1,29 +1,32 @@
 # backend/app/engine/emc/emc_runtime.py
 #
-# ── EMC_V1 RUNTIME ── async entrypoint (ORB/BRK pattern). Fence: EMC_V1_LIVE_20261011
-# Never raises out; kill adapter registered at boot; executor re-attach loop.
-# Restart restore (open row, day counters) happens inside the engine's boot,
-# after the day's config is read.
-
+# ── EMBER_F_20270101 ── (TD-438) EMC_V1 "Ember": the async entrypoint of the new edition, Sphinx's and Beacon's pattern (the names are those of the editions
+# before). Never raises out; the KILL adapter is registered at boot; the order connection for LIVE is built at boot and tried again every minute until it is
+# there (PAPER does not need it). An open trade, today's trades and today's index are taken up by the engine.
 from __future__ import annotations
 
 import asyncio
 from typing import Optional
 
 from app.event_bus.audit_logger import write_audit_log
-from app.engine.emc.emc_manager import EmcManager, STRATEGY_ID
-from app.engine.emc.emc_engine import EmcEngine
+from app.engine.emc.ember_manager import EmberManager, STRATEGY_ID
+from app.engine.emc.ember_engine import EmberEngine
 
-_MANAGER: Optional[EmcManager] = None
-_ENGINE: Optional[EmcEngine] = None
+_MANAGER: Optional[EmberManager] = None
+_ENGINE: Optional[EmberEngine] = None
 
 
-def get_emc_manager() -> Optional[EmcManager]:
+def get_emc_manager() -> Optional[EmberManager]:
     return _MANAGER
 
 
-def get_emc_engine() -> Optional[EmcEngine]:
+def get_emc_engine() -> Optional[EmberEngine]:
     return _ENGINE
+
+
+def _executor():
+    from app.execution.executor_factory import get_executor_for_strategy
+    return get_executor_for_strategy(STRATEGY_ID)
 
 
 async def emc_v1_runtime(broker_manager, *args, **kwargs):
@@ -35,14 +38,12 @@ async def emc_v1_runtime(broker_manager, *args, **kwargs):
             return
         executor = None
         try:
-            from app.execution.executor_factory import get_executor_for_strategy
-            executor = get_executor_for_strategy(STRATEGY_ID)
+            executor = _executor()
             write_audit_log("[EMC][RUNTIME] executor pre-built")
         except Exception as e:
-            write_audit_log(f"[EMC][RUNTIME] executor build failed ({e!r}) — PAPER unaffected; LIVE will alert "
-                            f"at entry")
-        _MANAGER = EmcManager(executor=executor)
-        _ENGINE = EmcEngine(_MANAGER, broker_manager)
+            write_audit_log(f"[EMC][RUNTIME] executor build failed ({e!r}) — PAPER unaffected; LIVE will say so at the entry")
+        _MANAGER = EmberManager(executor=executor)
+        _ENGINE = EmberEngine(_MANAGER, broker_manager)
         _ENGINE.start()
         try:
             from app.execution import kill_switch
@@ -50,14 +51,13 @@ async def emc_v1_runtime(broker_manager, *args, **kwargs):
             write_audit_log("[EMC][RUNTIME] kill adapter registered")
         except Exception as e:
             write_audit_log(f"[EMC][RUNTIME] kill adapter failed: {e!r}")
-        write_audit_log("[EMC][RUNTIME] EMC_V1 runtime up (engine=on)")
+        write_audit_log(f"[EMC][RUNTIME] EMC_V1 runtime up (Edition F, engine on, mode {_MANAGER.mode()})")
         while True:
             await asyncio.sleep(60)
             if _MANAGER.executor is None:
                 try:
-                    from app.execution.executor_factory import get_executor_for_strategy
-                    _MANAGER.attach_executor(get_executor_for_strategy(STRATEGY_ID))
-                    write_audit_log("[EMC][RUNTIME] executor re-attached")
+                    _MANAGER.attach_executor(_executor())
+                    write_audit_log("[EMC][RUNTIME] executor attached")
                 except Exception:
                     pass
     except Exception as e:

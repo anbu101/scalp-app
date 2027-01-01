@@ -3,8 +3,8 @@
 // Harbor). Each takes its routes' own answers and gives the model of models.js.
 import { num, pointsWords, priceKey, strikeWords } from "./words";
 import { fmtDay, fmtMoney, fmtPrice, fmtTime, toMs } from "../kit/format";
-import { NOT_RUNNING, OFF, bookNotes, changeBar, closedFact, count, counted, dayStart, entryOf, highFact, inOrder, kindOf, leg, modeOf, note, ownExits, premiumBar, rowOf, silent, sinceFact, sizeOf,
-  stopFact, targetBar, tick, totalOf, unguarded, unwatched } from "./parts";
+import { NOT_RUNNING, NO_PRICE, OFF, bookNotes, changeBar, closedFact, count, counted, dayStart, entryOf, highFact, inOrder, kindOf, leg, modeOf, note, ownExits, premiumBar, rowOf, silent, sinceFact, sizeOf,
+  stopFact, targetBar, tick, totalOf, unguarded, unwatched, wayTo } from "./parts";
 
 const sideWord = (s) => (s === "CE" ? "call" : s === "PE" ? "put" : "option");
 const rupees = (v) => `₹${Number(v).toLocaleString("en-IN")}`;
@@ -19,7 +19,7 @@ const closedRows = (rows, pnl) => { const r = (rows || []).filter((t) => t.exit_
 const gross = (t) => ((t.exit_price ?? 0) - t.entry_price) * t.qty;
 const planned = (why) => /^(DTE_SKIP|EXPIRY_SKIP)/.test(String(why || ""));
 
-/** what Outrider, Ember and Breaker have in common: one bought contract, a route that says whether the strategy is there */
+/** what Outrider, Beacon, Sphinx, Ember and Breaker have in common: one bought contract, a route that says whether the strategy is there */
 function oneContract(id, d, c, { p, l, bars, mode, done, after, notes, waiting, details, since }) {
   // while it still reads its prices it has not looked yet whether it holds a trade; an open LIVE row of today without a trade in its memory: the same
   const open = !!p, stray = !open && (d.trades || []).some((t) => t.trade_mode === "LIVE" && t.state === "OPEN" && t.exit_price == null);
@@ -54,29 +54,6 @@ export function outrider(id, d, c) {
       ["Signals", `${day.signals ?? day.consumed_signals ?? 0}; left out: ${day.dropped_open ?? 0} while in a trade, ${day.dropped_budget ?? 0} over the day's limit, ${day.dropped_block ?? 0} too late`], ["Ended today", words(day.exits, endWord)],
       d.last_bar && ["Price bars", `${d.last_bar.bars} today, last ${fmtTime(d.last_bar.ts)}`], d.heartbeat_ts && ["Last check", fmtTime(d.heartbeat_ts, { seconds: true })], bad && ["Why no trades", d.refused || (typeof day.frozen === "string" && day.frozen) || "the price history changed afterwards"],
       ["Edition", `sealed 3 Sep 2026, config ${Number(cfg.target_value) === 60 ? "B (+60%)" : "A (+50%)"}, docs/ORB_V1_BIBLE.pdf`],
-    ] });
-}
-
-/* ── Ember ── GET /api/emc_v1/state */
-export function ember(id, d, c) {
-  const p = d.position, s = d.setup, a = c.admin, cfg = d.cfg || {}, day = d.day || {}, mode = modeOf(d.running ? d.mode : c.mode), net = (t) => (t.net_pnl != null ? t.net_pnl : gross(t)), done = closedRows(d.trades, net), ph = d.phase;
-  const l = p && leg(c, { symbol: p.symbol, cp: p.side, qty: p.qty, entry: p.entry, now: tick(c, p.symbol) ?? p.mark, stop: p.sl }), skip = planned(d.refused), bad = (d.frozen || (d.refused && ph === "REFUSED") || ph === "PAUSED") && (a || !skip), cap = num(cfg.max_losses_per_day) || 0;
-  const pair = `${cfg.ema_fast ?? 7} and ${cfg.ema_slow ?? 20}`, until = cfg.entry_cutoff || "14:00", now = s && tick(c, s.symbol), e = d.ema || {}, at = (t) => (typeof t === "string" ? t : fmtTime(t));
-  const watching = s ? `Watching ${strikeWords(s.symbol)}${now ? ` at ${fmtPrice(now)}` : ""}: buys it when its averages are the right way round, until ${until}` : "";
-  const wait = bad ? (skip ? "No trade today: its rules leave this day out" : "No trades today") : d.ready === false && !a ? "Not ready yet: no new trades until its prices are loaded" : !a ? "Waiting for the next entry" : { PRE_OPEN: "Waiting for the market to open", BOOTING: "Reading the price history", NO_NEW_ENTRIES: `No new trades after ${until}`, DONE: "Done for today",
-    HALTED: `Done for today: ${day.losses ?? cap} losing trades` }[ph] || watching || "Waiting for the averages of NIFTY to cross";
-  return oneContract(id, d, c, { p, l, mode, done, after: true, since: p?.entry_ts, waiting: wait, bars: p ? [boughtBar(c, l, p.tp)] : [],
-    notes: (book) => [bad && !skip && note("amber", "Paused by a safety check: no new trades today.", p ? "The open trade still closes by itself." : ""), p && book === "LIVE" && ownExits(), a && p && s && note("quiet", watching)],
-    details: [
-      ["Rule", `when the averages ${pair} of ${cfg.spot_tf ?? 5}-minute NIFTY cross, picks the dearest weekly option of ${rupees(cfg.sel_prem_min ?? 150)} to ${rupees(cfg.sel_prem_max ?? 200)} and buys it once its own ${cfg.opt_tf ?? 5}-minute averages agree; stop ${cfg.sl_pts ?? 31} points, target ${cfg.tp_pts ?? 100} points, looked at every 2 seconds; out by ${cfg.eod_square_off ?? "15:15"}`],
-      ["Limits", `no new trades from ${until}; ${cap ? `stops after ${count(cap, "losing trade")}` : "no limit on losing trades"}; no search from ${cfg.arm_skip_from || "—"} to ${cfg.arm_skip_to || "—"}${num(cfg.arm_hyst_pct) > 0 ? `; waits until the averages are ${cfg.arm_hyst_pct}% apart` : ""}${cfg.rearm_after_tp ? "; searches again after a target" : ""}`],
-      (num(cfg.expiry_sl_pts) > 0 || cfg.expiry_entry_cutoff) && ["Expiry day", `stop ${num(cfg.expiry_sl_pts) || cfg.sl_pts} points${cfg.expiry_entry_cutoff ? `, no new trades from ${cfg.expiry_entry_cutoff}` : ""}${d.expiry_rules ? "; these rules count today" : ""}`],
-      s && ["Watched", `${strikeWords(s.symbol)} since ${at(s.armed_at)}, then at ${fmtPrice(s.sel_px)}${s.warming ? "; its own averages are not ready yet" : ""}; ends at ${until} or when NIFTY crosses back`],
-      ["NIFTY", `${d.spot ? `${fmtPrice(d.spot.close)} at ${fmtTime(d.spot.ts)}` : "no price bar yet"}; averages ${e.fast != null ? `${fmtPrice(e.fast)} and ${fmtPrice(e.slow)}, ${e.fast > e.slow ? "rising" : e.fast < e.slow ? "falling" : "equal"}` : "not ready"}`],
-      ["Last cross", d.last_cross ? `${String(d.last_cross.dir).toLowerCase()} at ${at(d.last_cross.at)}` : "none today"], d.gap_cross && ["Cross at the open", at(d.gap_cross)],
-      ["Trades today", `${day.entries ?? 0}, ${day.losses ?? 0} at a loss${cap ? ` (stops after ${cap})` : ""}`], ["Ended today", words(day.exits, endWord)], d.dte_tag && d.dte_tag !== "base" && ["Days to expiry", `${d.dte ?? "?"} (${d.dte_tag})`],
-      d.heartbeat_ts && ["Last check", fmtTime(d.heartbeat_ts, { seconds: true })], bad && ["Why no trades", d.refused || "a cross of NIFTY changed afterwards"],
-      ["Edition", num(cfg.arm_hyst_pct) > 0 || cfg.rearm_after_tp ? "E (12 Dec 2026), EMC_V1_Ember_Bible_EdE_20261212.pdf" : "sealed 11 Oct 2026, EMC_V1_Strategy_Bible_20261011.pdf"],
     ] });
 }
 
@@ -128,7 +105,7 @@ const SPHINX_ENDS = { SL: "stop", TP: "target", TIME: "time exit", NEXT_MORNING:
 const SPHINX_SIDE = { 0: "call", 1: "put", CE: "call", PE: "put", call: "call", put: "put" };
 const lower = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 /** "range break, a call, at 10:35, 10:39; evening trade, a put, at 15:14": the signals of one kind and side stand together */
-const signalWords = (list) => { const by = new Map(); for (const s of list) { const k = `${lower(SPHINX_LEG[s.leg] || String(s.leg))}${SPHINX_SIDE[s.side] ? `, a ${SPHINX_SIDE[s.side]},` : ""}`; by.set(k, [...(by.get(k) || []), s.at]); } return [...by].map(([k, at]) => `${k} at ${at.join(", ")}`).join("; "); };
+const signalWords = (list, names = SPHINX_LEG) => { const by = new Map(); for (const s of list) { const k = `${lower(names[s.leg] || String(s.leg))}${SPHINX_SIDE[s.side] && names[s.leg] !== "Morning put" ? `, a ${SPHINX_SIDE[s.side]},` : ""}`; by.set(k, [...(by.get(k) || []), s.at]); } return [...by].map(([k, at]) => `${k} at ${at.join(", ")}`).join("; "); };
 /** "+0.42" · "−0.08": a share of the usual day range, or the gauge */
 const signed = (v, dp = 2) => (num(v) === null ? "—" : `${num(v) > 0 ? "+" : ""}${fmtPrice(v, dp)}`);
 const INDEX3 = [["S", "Sensex"], ["N", "NIFTY"], ["B", "BankNifty"]];
@@ -196,6 +173,85 @@ export function sphinx(id, d, c) {
       d.next_session && ["Next session", `${fmtDay(d.next_session.date, { now: c.now })}${d.next_session.break_days > 1 ? `, a break of ${count(d.next_session.break_days, "day")}` : ""}`],
       d.heartbeat_ts && ["Last check", fmtTime(d.heartbeat_ts, { seconds: true })], bad && ["Why no trades", d.refused || "a safety check"],
       has && ["Edition", "1 (29 Dec 2026): four kinds of trade and the yesterday rule, from the Sensex study; on PAPER first. More: SNX_V1_Sphinx_Bible_Ed1.2_20270101.pdf"],
+    ] });
+}
+
+/* ── Ember ── GET /api/emc_v1/state: one weekly option at a time, five ways in; NIFTY, and Sensex on the day its own weekly contract ends
+   ── EMBER_F_20270101 ── (TD-438) Edition F. An answer without edition "F" comes from an older app: its trade is shown, its rules are not told */
+const EMBER_WAY = { pause: "Pause", trend: "Trend", turn: "Turn", trap: "Trap", morning: "Morning put" };
+const EMBER_ENDS = { SL: "stop", TP: "target", READING: "signal gone", XOVER: "averages crossed back", INDEX_SL: "index went against it", INDEX_TP: "index went far enough", TIME: "90 minutes over", EOD: "end of day", KILL: "by you", MANUAL: "by you", STALE: "app closed", BROKER_FLAT: "closed at the broker" };
+const orWords = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} or ${a[a.length - 1]}`);
+const big = (t) => (t ? t[0].toUpperCase() + t.slice(1) : "");
+const share = (v) => `${Math.round(v)}% of the way`;
+/** The index of an open trade: how far it has come to the mark at which the option is sold. A Trap has a second mark, at which the index has gone far enough with it. */
+function indexBar(p, name, now) {
+  const from = num(p.index_in), stop = num(p.index_stop), goal = num(p.index_target);
+  if (from === null || stop === null || stop === from) return null;
+  const call = stop < from, back = wayTo(from, now, stop, !call), on = wayTo(from, now, goal, call), here = now === null ? "" : `${name} ${fmtPrice(now)}`, gap = now === null ? 0 : call ? now - stop : stop - now;
+  if (goal === null) return { key: "index", tone: "risk", pct: back, left: !here ? `${name} on its way to its mark` : gap > 0 ? `${here}, ${pointsWords(gap)} to its mark` : `${here}, at its mark`, end: `Sold at ${fmtPrice(stop)}`, note: here ? `${share(back)} against the trade` : NO_PRICE };
+  const zero = (Math.abs(from - stop) / Math.abs(goal - stop)) * 100, against = back > 0, pct = !here ? null : against ? (zero * back) / 100 : ((100 - zero) * on) / 100;
+  return { key: "index", tone: against ? "risk" : "good", zero, from: against ? zero - pct : zero, pct, start: `Against it at ${fmtPrice(stop)}`, left: "", end: `Far enough at ${fmtPrice(goal)}`, note: here ? `${here}, ${share(against ? back : on)} ${against ? "against" : "with"} the trade` : NO_PRICE };
+}
+export function ember(id, d, c) {
+  const p = d.position, a = c.admin, cfg = d.cfg || {}, day = d.day || {}, mode = modeOf(d.running ? d.mode : c.mode), net = (t) => (t.net_pnl != null ? t.net_pnl : gross(t)), done = closedRows(d.trades, net), ph = d.phase, old = a && !!d.running && d.edition !== "F";
+  const l = p && leg(c, { symbol: p.symbol, cp: p.side, qty: p.qty, entry: p.entry, now: tick(c, p.symbol) ?? p.mark, stop: p.sl }), u = d.unsettled, buying = u?.action === "BUY", lost = d.running && ph === "NO_BOOK";
+  const ix = d.index || {}, name = ix.name || (p?.index === "S" ? "Sensex" : "NIFTY"), held = (p?.index || ix.key) === "S", sensex = ix.key === "S", left = num(ix.left), size = d.size || {}, skip = size.tag === "skip" || planned(d.refused), bad = !skip && (!!d.refused || !!d.frozen || ph === "PAUSED");
+  // why the day is stopped, without the log's code in front; what happens to an open trade the panel says itself. few = not stopped, it only waits for its history
+  const told = a ? String(d.refused || "").replace(/^[A-Z_]+: *|, its open trade .*$|\.$/g, "") : "", few = a && /^EMC_NO_HISTORY/.test(d.refused || "");
+  const most = num(cfg.max_losing) ?? 2, losing = num(day.losing) ?? 0, last = cfg.last_signal || "13:00", out = p?.out_by || cfg.out || "15:01", clock = fmtTime(c.now), puts = left === null || left <= (num(cfg.put_left) ?? 2);
+  // what can still happen today, in the order of the clock: on in Settings, there on today's index, not used up, not over
+  const way = (k) => (d.ways || []).find((w) => w.key === k) || {}, on = (k) => way(k).on !== false, there = (k) => way(k).today !== false, had = (k, s) => (num(way(k).taken?.[s]) ?? 0) > 0, can = (k) => on(k) && there(k) && !way(k).full;
+  const cheap = [!had("pause", "CE") && "calls", puts && !had("pause", "PE") && "puts"].filter(Boolean);
+  const looks = [can("morning") && left === 0 && !had("morning", "PE") && clock < "09:36" && "the morning put", can("pause") && cheap.length > 0 && `unusually cheap ${orWords(cheap)}`, can("trend") && `a ${puts ? "trend" : "rise"} the crowd bets against`,
+    can("turn") && clock < "12:47" && "a morning that turns", can("trap") && puts && "a rise that does not hold"].filter(Boolean);
+  // the two readings: + = calls are the cheap side, + = the crowd leans to puts
+  const r = d.readings || {}, need = { ...cfg, ...r.need }, Q = num(r.quiet), C = num(r.loud), M = num(r.puts), why = r.note ? String(r.note).replace(/\.$/, "") : "", dp2 = (v) => fmtPrice(Math.abs(v)), enter = need.quiet_in ?? 2, leave = need.quiet_out ?? 0.6, loud = need.loud_in ?? 0.3;
+  const side = Q === null ? "" : Math.abs(Q) < 0.005 ? "calls and puts cost as usual" : `${Q > 0 ? "calls" : "puts"} are the cheap side, ${dp2(Q)}`, crowd = C === null ? "" : Math.abs(C) < 0.005 ? "the crowd leans to neither side" : `the crowd leans to ${C > 0 ? "puts" : "calls"}, ${dp2(C)}`;
+  const reads = [side && `${side}${can("pause") ? ` (Pause needs more than ${enter})` : ""}`, crowd && `${crowd}${can("trend") ? ` (Trend needs ${loud})` : ""}`].filter(Boolean), waits = why ? [can("pause") && Q === null && "Pause", can("trend") && (Q === null || C === null) && "Trend"].filter(Boolean) : [];
+  const ends = !ix.key ? "" : left === 0 ? "its contract ends today" : left === null ? "" : `${count(left, "session")} to its expiry on ${fmtDay(ix.expiry, { now: c.now })}`, units = `${count(size.lots, "lot")} of ${size.lot} units`, plain = num(cfg.lots);
+  const sized = skip ? "the lots of such a day are 0 in Settings" : num(size.lots) === null || num(size.lot) === null ? "" : `${units}${size.tag === "scaled" && plain !== null ? ` (${plain} on other days)` : ""}`;
+  const today = !ix.key ? "" : sensex ? [`Today Sensex instead of NIFTY: ${ix.why || "its weekly contract ends today"}.`, sized && `${big(sized)}.`].filter(Boolean).join(" ") : `Today NIFTY${ends || sized ? `: ${[ends, sized].filter(Boolean).join(", ")}` : ""}.${ix.why ? ` ${ix.why}.` : ""}`;
+  const theirs = (d.ways || []).filter((w) => w.today !== false), none = theirs.length > 0 && theirs.every((w) => w.on === false);
+  const wait = lost ? "The app cannot read its own trades yet" : buying ? `Waiting for Zerodha's answer to the order for ${strikeWords(u.symbol)}: nothing else is bought before that` : few ? "Not ready yet: too few earlier sessions are stored" : bad ? (done.n ? "No new trades today" : "No trades today") : d.ready === false && !a ? "Not ready yet: no new trades until its prices are loaded" : !a ? "Waiting for the next entry"
+    : skip ? "No trade today: Settings leave this day out" : { PRE_OPEN: "Waiting for the market to open", BOOTING: "Reading the price history of NIFTY and Sensex", DONE: "Done for today", HALTED: "Done for today" }[ph]
+    || (old ? "Waiting for the next entry" : losing >= most && most > 0 ? `Done for today: ${count(losing, "losing trade")}` : ph === "NO_NEW_ENTRIES" ? `No new trades after ${last}` : none ? (sensex ? "All ways in that trade Sensex are off in Settings" : "All five ways in are off in Settings")
+      : looks.length ? `Waiting${ix.key ? ` on ${name}` : ""} for ${orWords(looks)}` : "Done for today");
+  // an open trade: which way in, and everything that ends it
+  const g = p?.side === "PE" ? -1 : 1, mark = p ? num(p.index_stop) : null, goal = p ? num(p.index_target) : null, down = g > 0 ? "lower" : "higher", up = g > 0 ? "higher" : "lower", stopped = mark !== null && `when ${name} closes at ${fmtPrice(mark)} or ${down}`;
+  const sold = { pause: [`when ${g > 0 ? "calls" : "puts"} are no longer the cheap side by ${leave}${Q === null ? "" : ` (now ${fmtPrice(Q * g)})`}`, stopped], trend: ["when the averages cross back", stopped], turn: ["at its target"], morning: ["at its target"],
+    trap: [goal !== null && `when ${name} closes at ${fmtPrice(goal)} or ${up} (far enough)${mark === null ? "" : ` or at ${fmtPrice(mark)} or ${down} (against it)`}`] }[p?.leg];
+  // the stop of a real trade is an order at Zerodha too (snx_v1/sphinx_stop.py); an answer that does not say whether it stands there claims nothing
+  const order = p && (guardOf(p) === false ? unguarded() : old ? ownExits() : a && guardOf(p) ? note("quiet", "Its stop is an order at Zerodha.", "The other ways out need the app, so keep it running.") : null);
+  const spot = p && (tick(c, held ? "SENSEX" : "NIFTY50") ?? tick(c, held ? "BSE SENSEX" : "NIFTY") ?? num(p.index_now) ?? num(d.spot?.close));
+  const took = signalWords((d.signals || []).filter((x) => x.taken !== false), EMBER_WAY), missed = signalWords((d.signals || []).filter((x) => x.taken === false), EMBER_WAY), sigs = [took, missed && `not bought: ${missed}`].filter(Boolean).join("; "), seen = (d.seen || []).slice(-3).map((s) => `${s.at ? `${s.at} ` : ""}${s.text}`).join("; ");
+  const per = Object.keys(EMBER_WAY).map((k) => [EMBER_WAY[k], (num(way(k).taken?.CE) ?? 0) + (num(way(k).taken?.PE) ?? 0)]).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(", "), idx = num(cfg.index_stop) ?? 0.3, end = cfg.out || "15:01", pct = (v, or) => num(v) ?? or;
+  const rule = (k, t) => [EMBER_WAY[k], `${on(k) ? "" : "Off in Settings. "}${there(k) ? "" : `Not on ${name}. `}${t}`];
+  return oneContract(id, d, c, { p, l, mode, done, after: true, since: p?.entry_ts, waiting: wait, bars: p ? [boughtBar(c, l, num(p.tp)), a && !p.carried && indexBar(p, name, spot)].filter(Boolean) : [],
+    notes: (book) => [bad && note(few && /being read/.test(told) ? "quiet" : "amber", few ? "No new trades yet." : "Paused by a safety check: no new trades today.", [told && `${big(told)}.`, few && "It starts by itself when they are there.", p && "The open trade still closes by itself."].filter(Boolean).join(" ")),
+      ...orderNotes(u, p, lost, mode, "Ember"), book === "LIVE" && order, old && note("quiet", "This is an older version of the app: it trades Ember's rules of before Edition F."),
+      ...(!a || old || !d.running ? [] : p?.carried ? [note("amber", "It could not be sold on the day it was bought.", `The app sells it at ${out}.`)] : p ? [sold && note("quiet", `${EMBER_WAY[p.leg]}${p.signal ? `, signal at ${p.signal}` : ""}. Sold ${[...sold.filter(Boolean), "at its stop"].join(", ")}, or at ${out}.`), losing > 0 && losing < most && note("quiet", `${count(losing, "losing trade")} today: if this one loses too, nothing more is bought today.`)]
+        : mode === "OFF" || bad || lost || (losing >= most && most > 0) || ph === "DONE" || ph === "NO_NEW_ENTRIES" ? [] : [today && note("quiet", today), !skip && reads.length > 0 && note("quiet", `${r.at ? `At ${r.at} ` : ""}${reads.join(", and ")}.`),
+          !skip && waits.length > 0 && note("quiet", `${waits.join(" and ")} ${waits.length > 1 ? "have" : "has"} to wait: ${why}.`), !skip && losing > 0 && note("quiet", `${count(losing, "losing trade")} today: one more ends the day.`)])],
+    details: old ? [["Trades today", String(day.entries ?? 0)], ["Ended today", words(day.exits, (k) => EMBER_ENDS[k] || endWord(k))], d.heartbeat_ts && ["Last check", fmtTime(d.heartbeat_ts, { seconds: true })], bad && ["Why no trades", told || "a safety check"], ["Edition", "an older one, of before F"]].filter(Boolean) : [
+      ["Index today", !ix.key ? "not known yet" : `${sensex ? `Sensex instead of NIFTY: ${ix.why || "its weekly contract ends today"}` : `NIFTY${left === null ? "" : left === 0 ? ": its weekly contract ends today" : `: its weekly contract ends on ${fmtDay(ix.expiry, { now: c.now })}, ${count(left, "session")} left`}${ix.why ? `; ${ix.why}` : ""}`}${d.switches?.sensex === false ? "; Sensex on its expiry day is off in Settings" : ""}`],
+      ["Size today", skip ? "no trades: DTE × lots is 0 for this day" : num(size.lots) === null || num(size.lot) === null ? "not known yet" : size.tag === "scaled" ? `${units} by DTE × lots${plain === null ? "" : `, ${plain} on other days`}` : units],
+      ["Cheap side", Q === null ? `no reading yet${why ? `: ${why}` : ""}` : `${side.replace(" are the cheap side", "")}${r.at ? ` at ${r.at}` : ""} (Pause needs more than ${enter} and sells under ${leave})`],
+      ["Crowd", C === null ? "no reading yet" : `${crowd.replace("the crowd ", "")} (Trend needs ${loud})`],
+      there("turn") && M !== null && ["Last half hour", `${Math.round(Math.max(M, 1 - M) * 100)}% of the money went into ${M >= 0.5 ? "puts" : "calls"} (Turn needs 68% on one side)`],
+      rule("pause", `09:55 to ${last}: calls are the cheap side by more than ${enter} and the index stands under 60% of its last 40 minutes: a call; the other way round a put. Once a day each. Sold when the reading falls under ${leave}, when the index closes ${idx} usual day ranges against it, or at ${end}`),
+      rule("trend", `09:49 to ${last}, each time a 5-minute candle closes: its average (EMA) 7 is over the 20, the cross is at most 15 minutes old and the index at most 0.3 usual day ranges over yesterday's close, or the index is not over it, the crowd leans to puts by ${loud} and calls are not dear: a call; the other way round a put. At most 3 a day. Sold when the averages cross back, when the index closes ${idx} usual day ranges against it, or at ${end}`),
+      rule("turn", `10:00 to 12:45, the first time on each side: a deep fall of the morning turns up, or 68% of the money of half an hour went into puts and the index makes a new 20-minute high: a call; the other way round a put. Target ${pct(cfg.target_pct, 100)}%, sold by ${end}`),
+      rule("trap", `Puts only: a gap down is bought back (09:20 to 11:30), a level does not hold (to ${last}) or a high at R1 is sold (to 12:30). At most 2 a day. Sold when the index closes 0.4 usual day ranges with it or 0.2 against it, or after 90 minutes`),
+      rule("morning", `Expiry day only, at 09:19, 09:24, 09:29 or 09:34, after a calm day and while calls are not much the cheap side: a put. Target ${pct(cfg.target_pct, 100)}%, sold by ${end}`),
+      ["Option", `the weekly contract, from ${cfg.itm_steps ?? 10} strikes in the money outward: the first that costs at most ${pct(cfg.cap_pct, 0.9)}% of the index, loses at most ${rupees(pct(cfg.risk_per_lot, 3000))} a lot at its stop and traded ${cfg.min_units_n ?? 650} units (Sensex ${cfg.min_units_s ?? 200}) in the signal minute. Stop ${pct(cfg.stop_pct, 30)}% under the price paid`],
+      ["Limits", `One trade at a time; puts only with at most ${count(pct(cfg.put_left, 2), "session")} left to the expiry; the last signal at ${last}${most ? `; ${count(most, "losing trade")} end the day` : ""}`],
+      [name, `${d.spot ? `${fmtPrice(d.spot.close)} at ${fmtTime(d.spot.ts)}` : "no candle yet"}${num(d.usual) === null ? "" : `, usual day range ${fmtPrice(d.usual)}`}`],
+      u && unsettledRow(u),
+      ["Signals today", sigs || "none"], seen && ["Last seen", seen],
+      ["Trades today", `${day.entries ?? 0}${per ? `: ${per}` : ""}; ${losing} at a loss${most ? `, ${most} end the day` : ""}`], ["Ended today", words(day.exits, (k) => EMBER_ENDS[k] || endWord(k))],
+      r.history && ["History", `compared with the last ${count(r.history.N ?? 0, "session")} of NIFTY and ${r.history.S ?? 0} of Sensex${num(r.missed) ? `; ${count(r.missed, "minute")} without prices today` : ""}`],
+      d.heartbeat_ts && ["Last check", fmtTime(d.heartbeat_ts, { seconds: true })], bad && ["Why no trades", told || "a safety check"],
+      ["Edition", "F (1 Jan 2027): buys against what the crowd is paying for, five ways in; NIFTY, and Sensex on the day its weekly contract ends"],
     ] });
 }
 

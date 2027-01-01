@@ -71,7 +71,6 @@ import TMAPanel     from "../strategies/tma/TMAPanel.jsx";   // ── TMA_V1 �
 import TMA2Panel    from "../strategies/tma2/TMA2Panel.jsx";   // ── TMA_V2 ──
 import VETPanel     from "../strategies/vet/VETPanel.jsx";     // ── VET_V1 ──
 import ORBPanel     from "../strategies/orb/ORBPanel.jsx";     // ── ORB_V1 ──
-import EMCPanel     from "../strategies/emc/EMCPanel.jsx";     // ── EMC_V1_LIVE_20261011 ──
 import BRKPanel     from "../strategies/brk/BRKPanel.jsx";     // ── BRK_V1 ──
 import KillSwitch   from "./KillSwitch.jsx";   // ── KILL_SWITCH ──
 import PanelHost from "./panel/PanelHost";             // ── UI_ONE_LOOK_20261225 ──
@@ -186,7 +185,6 @@ function renderPanel(strategyId, ltpMap) {
     case "TMA_V2":    return <TMA2Panel    {...common} />;   // ── TMA_V2 ──
     case "VET_V1":    return <VETPanel     {...common} />;   // ── VET_V1 ──
     case "ORB_V1":    return <ORBPanel     {...common} />;   // ── ORB_V1 ──
-    case "EMC_V1":    return <EMCPanel     {...common} />;   // ── EMC_V1_LIVE_20261011 ──
     case "BRK_V1":    return <BRKPanel     {...common} />;   // ── BRK_V1 ──
     default:
       return (
@@ -387,7 +385,7 @@ export default function StrategyHost({ ltpMap, focus = null, onFocus = null, rai
       {hasModel(effectiveFocus) ? null : box(renderPanel(effectiveFocus, ltpMap))}
     </PanelHost>
   );
-  const oneHere = one || effectiveFocus === "BB_V3" || effectiveFocus === "SNX_V1";   // ── BB3_PAPER_20261226 ── ── SNX_V1_20261228 ── Beacon and Sphinx have no old panel: the one panel on every device
+  const oneHere = one || effectiveFocus === "BB_V3" || effectiveFocus === "SNX_V1" || effectiveFocus === "EMC_V1";   // ── BB3_PAPER_20261226 ── ── SNX_V1_20261228 ── ── EMBER_F_20270101 ── Beacon, Sphinx and Ember have no old panel: the one panel on every device
 
   if (isMobile) {
     return (

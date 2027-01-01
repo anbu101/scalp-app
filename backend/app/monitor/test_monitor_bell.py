@@ -125,8 +125,15 @@ import app.config.strategy_loader as SL          # noqa: E402
 tap._configured_paper, SL.load_strategy_config = REAL_CONFIGURED, lambda sid: {"trade_execution_mode": "PAPER"}
 IE.record_alert("SNX_ORDER_OPEN", "the buy order is still not settled", severity="critical", strategy_id="SNX_V1", mode="live")
 IE.record_alert("SNX_NO_PRICES", "no option prices", severity="error", strategy_id="SNX_V1", mode="paper")
-IE.record_alert("EMC_STUCK", "a paper strategy that does not say its mode", severity="error", strategy_id="EMC_V1", mode="live")
+IE.record_alert("BRK_STUCK", "a paper strategy that does not say its mode", severity="error", strategy_id="BRK_V1", mode="live")
 check("it is told; its paper alerts and those of a strategy on PAPER stay home", [x["data"].get("title") for x in rows()] == ["SNX_ORDER_OPEN"], rows())
+
+print("── TC-EMF-0626 the same for Ember, whose orders are Sphinx's code")       # ── EMBER_F_20270101 ──
+fresh("b10")
+IE.record_alert("SNX_ORDER_OPEN", "the buy order is still not settled", severity="critical", strategy_id="EMC_V1", mode="live")
+IE.record_alert("NO_QUOTE", "no price for the option right now", severity="error", strategy_id="EMC_V1", mode="paper")
+check("a real order that is still out is told although Ember stands on PAPER meanwhile; its paper alerts stay home",
+      [(x["data"].get("title"), x["data"].get("strategy_id")) for x in rows()] == [("SNX_ORDER_OPEN", "EMC_V1")], rows())
 
 print(f"\n{'FAILED: ' + ', '.join(FAILS) if FAILS else 'all passed'} — {len(FAILS)} failed")
 sys.exit(1 if FAILS else 0)

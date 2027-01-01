@@ -60,7 +60,7 @@ export const STRATEGY_DISPLAY = {
   VET_V1:    { real: "VET V1",        code: "Velvet",     sub: "NIFTY weekly", adminSub: "NIFTY 5m trend" },
   ORB_V1:    { real: "ORB V1",        code: "Outrider",   sub: "NIFTY options", adminSub: "15m ORB breakout" },   // ── ORB_V1 ──
   STFC_V1:   { real: "STFC V1",       code: "Sabre",      sub: "NIFTY options", adminSub: "SuperTrend flip-confirm" },   // ── STFC_OPT_20260913 ──
-  EMC_V1:    { real: "EMC V1",        code: "Ember",      sub: "NIFTY options", adminSub: "EMA 7/20 spot→option" },   // ── EMC_V1_20261011 ──
+  EMC_V1:    { real: "EMC V1",        code: "Ember",      sub: "NIFTY and SENSEX options", adminSub: "NIFTY + Sensex expiry, against the crowd" },   // ── EMBER_F_20270101 ── Sensex on the day its weekly contract ends
   FIB_V1:    { real: "FIB V1",        code: "Firebird",   sub: "NIFTY options", adminSub: "Fibonacci breakout" },   // ── FIB_V1_20261224 ── backtest only
   BB_V3:     { real: "BB V3",         code: "Beacon",     sub: "BANKNIFTY options", adminSub: "BankNifty Bollinger + RSI" },   // ── BB3_BACKTEST_20261226 ──
   SNX_V1:    { real: "SNX V1",        code: "Sphinx",     sub: "SENSEX options", adminSub: "Sensex weekend, evening, morning, break" },   // ── SNX_V1_20261228 ── the first one on Sensex

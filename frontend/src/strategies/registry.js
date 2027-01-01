@@ -162,20 +162,20 @@ export const STRATEGY_REGISTRY = [
     },
   },
   // ── ORB_V1 END ──
-  // ── EMC_V1_LIVE_20261011 BEGIN ──
+  // ── EMBER_F_20270101 ── BEGIN — EMC_V1 "Ember", Edition F (TD-438): NIFTY weekly options, and Sensex's on the day Sensex's own weekly contract ends
   {
     id: "EMC_V1",
     label: "EMC V1",
     broker: "ZERODHA",
-    timeframe: "1m",                    // spot crosses on 5m closes; option trigger at 1m closes
+    timeframe: "1m",                    // 1-minute index and option chain; 3 and 5-minute candles are made from them
     modeSupported: ["PAPER", "LIVE"],
     capabilities: {
-      hasSelection: true,   // premium band ₹150–200, highest, weekly expiry
-      hasSlots:     false,  // EmcManager owns all state (paper_trades)
-      hasCEPE:      true,   // side = spot cross direction
+      hasSelection: true,   // weekly contract, from 10 strikes in the money outward, under a price ceiling
+      hasSlots:     false,  // the manager of engine/emc owns all state (paper_trades, trades)
+      hasCEPE:      true,   // pause, trend and turn buy calls or puts; trap and morning put buy puts
     },
   },
-  // ── EMC_V1_LIVE_20261011 END ──
+  // ── EMBER_F_20270101 ── END
   // ── BB3_PAPER_20261226 ── BEGIN — BB_V3 "Beacon": BankNifty monthly options on BankNifty index signals   ── BB3_LIVE_20261229 ── PAPER and LIVE
   {
     id: "BB_V3",

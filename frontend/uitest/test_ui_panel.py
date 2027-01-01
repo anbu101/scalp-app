@@ -284,7 +284,7 @@ def right_trade(b):
     p.shot("question-changed")
     check("TC-UIPAN-0169", "What is open has changed" in q and not p.pg.locator("[data-testid=ask-close]").count() and sent(p) == [], "another trade began in the same contract while the question was open: the red button is gone, nothing was sent", (q, sent(p)))
     p.pg.locator("[data-testid=ask-cancel]").click()
-    p.state["EMC_V1"], p.fleet = dict(was, position=None, trades=[], phase="WAITING_CROSS"), feed([day(s) for s in IDS if s != "EMC_V1"] + [day("EMC_V1", state="CLOSED", open_legs=0, closed_trades=1)])
+    p.state["EMC_V1"], p.fleet = dict(was, position=None, trades=[], phase="WAITING"), feed([day(s) for s in IDS if s != "EMC_V1"] + [day("EMC_V1", state="CLOSED", open_legs=0, closed_trades=1)])
     p.tick(5100, 900)
     p.press("Go to paper")
     q = question(p)

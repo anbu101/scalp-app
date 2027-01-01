@@ -111,6 +111,18 @@ check("TC-UIBT-0048", skip["summary"]["varied_axes"] == ["Days to expiry lot mul
 warm = E.generate_report([run("a", "VET_V1", {"warmup_sessions": 10}, [100]), run("b", "VET_V1", {"warmup_sessions": 1}, [300])], "t", 0)
 check("TC-UIBT-0049", warm["summary"]["varied_axes"] == ["Warmup sessions"], "the warm-up sessions count as a setting", warm["summary"]["varied_axes"])
 
+# ── EMBER_F_20270101 ── (TD-438) Ember's runs of before Edition F have settings of their own
+EMC_E, EMC_F = {"lots": 10, "ema_fast": 7, "ema_slow": 20, "sel_prem_min": 40}, {"edition": "F", "lots": 10, "quiet_in": 3.0, "stop_pct": 30.0, "pause_on": True}
+rep = E.generate_report([run("a", "EMC_V1", EMC_E, [100]), run("b", "EMC_V1", EMC_F, [300]), run("c", "EMC_V1", dict(EMC_F, stop_pct=40.0), [500]), run("d", "VET_V1", VET, [1])], "t", 0)
+md = rep["markdown"]
+check("TC-EMF-0581", rep["summary"]["varied_axes"] == ["Stop %"] and cells(section(md, "1.")) == [["Setting", "EMC aaaaaaaa", "EMC F bbbbbbbb", "EMC F cccccccc", "VET dddddddd"], ["Stop %", "—", "30", "40", "—"]],
+      "a run of Ember's older rules and one of its new ones are not held against each other; two of the new ones are, as for every strategy", section(md, "1."))
+check("TC-EMF-0582", [r[:4] for r in cells(section(md, "3."))[1:]] == [["Stop %", "30", "1", "₹300"], ["", "40", "1", "₹500"]] and "### EMC F" in section(md, "3.")
+      and "**EMC, 1 run:** EMA fast 7" in md and "**EMC F, 2 runs:** Edition F" in md and rep["summary"]["strategies"] == ["EMC_V1", "VET_V1"],
+      "the effect of a setting is counted over the new runs alone, and the settings each of the two have in common stand apart at the end", (section(md, "3."), md[-1800:]))
+md = E.generate_report([run("a", "EMC_V1", EMC_E, [100]), run("b", "EMC_V1", EMC_F, [300])], "t", 0)["markdown"]
+check("TC-EMF-0581", "No setting differs" in section(md, "1.") and "Nothing was varied" in section(md, "3."), "one run of each: nothing is said to differ", section(md, "1."))
+
 js = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), *[".."] * 4, "frontend", "src", "pages", "backtest", "runDiff.js"), encoding="utf-8").read()
 twin = [json.loads(re.search(rf"export const {n} = (.*?);\n", js, re.S)[1]) for n in ("NAMES", "WORDS", "NOT_A_SETTING")]
 check("TC-UIBT-0042", twin == [E.AXIS_LABEL, E._WORDS, list(E._NOT_A_SETTING)], "the run list and the report call every setting by the same name", twin)

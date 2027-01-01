@@ -4,7 +4,7 @@
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clone, ts, NOW, icLeg, icState, CONDOR, REPAIR, tsgLeg, STRANGLE, tsgState, tsg2, TMA2, VET, row, ORB, EMC, BB3, SNX, SNX_OLD, BRK, S1, S5, HA, LTP, ROWS, ALL, setting, std } from "./panel_answers.mjs";
+import { clone, ts, NOW, icLeg, icState, CONDOR, REPAIR, tsgLeg, STRANGLE, tsgState, tsg2, TMA2, VET, row, ORB, EMC, EMC_OLD, BB3, SNX, SNX_OLD, BRK, S1, S5, HA, LTP, ROWS, ALL, setting, std } from "./panel_answers.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url)), FRONT = join(HERE, ".."), PANEL = join(FRONT, "src/components/panel");
 const { buildSync } = createRequire(join(FRONT, "package.json"))("esbuild");
 const built = buildSync({ stdin: { contents: `export * from "./models"; export * as W from "./words";`, resolveDir: PANEL, loader: "js" }, bundle: true, write: false, format: "esm" });
@@ -119,10 +119,11 @@ const cut = (v) => (v === null ? null : Math.round(v * 100) / 100);
     ["Waiting for 09:30: until then NIFTY draws the day's opening range", "Watching the opening range until 09:30", "Waiting for NIFTY to touch 25,388.60 (buys a put)", "Done for today: both sides were traded", "No new trades after 12:00", "No trade today: its rules leave this day out", "No trades today", "Waiting for the next entry", "Waiting for the next entry", "No trades today", "Not running: the app is still starting, waits for the broker login, or the strategy is off"]);
 }
 {
-  const m = admin("EMC_V1"), u = user("EMC_V1");
-  eq("TC-UIPAN-0051", "Ember: target bar, the way to its stop in the row, today's figure after charges", [cut(m.pnl), m.lots, m.bars.map((b) => [b.end, b.note]), m.legs[0].stopText, m.legs[0].way, m.facts, say(m)], [1950, 2, [["Target 218.00", "15% of the way to the target"]], "87.00", 0, [["In a trade since", "11:21"], ["If the stop is hit", "−₹4,030", "bad"], ["Closed today, after charges", "−₹1,396", "bad"]], ["quiet: No order at the broker guards this trade. Only the app closes it, so keep the app running."]]);
-  const w = (o, a = true) => (a ? admin : user)("EMC_V1", { ...clone(EMC), position: null, phase: "WAITING_CROSS", ...o }).waiting, setup = { side: "CE", symbol: "NIFTY26N2425400CE", sel_px: 171, armed_at: "11:20", warming: false };
-  eq("TC-UIPAN-0052", "Ember waiting", [w({}), w({ phase: "SETUP_PENDING", setup }), w({ phase: "HALTED", day: { ...EMC.day, losses: 2 } }), w({ phase: "SETUP_PENDING", setup }, false), w({ phase: "PRE_OPEN" }, false), user("EMC_V1").bars.map((b) => b.end), u.details], ["Waiting for the averages of NIFTY to cross", "Watching 25,400 CE at 168.40: buys it when its averages are the right way round, until 14:00", "Done for today: 2 losing trades", "Waiting for the next entry", "Waiting for the next entry", ["+12.7%"], []]);
+  // ── EMBER_F_20270101 ── (TD-438) the answer of an app of before Edition F; the new edition: test_ember_panel.mjs
+  const m = admin("EMC_V1", EMC_OLD), u = user("EMC_V1", EMC_OLD);
+  eq("TC-UIPAN-0051", "Ember, older rules: target bar, the way to its stop in the row, today's figure after charges", [cut(m.pnl), m.lots, m.bars.map((b) => [b.end, b.note]), m.legs[0].stopText, m.legs[0].way, m.facts, say(m)], [1950, 2, [["Target 218.00", "15% of the way to the target"]], "87.00", 0, [["In a trade since", "11:21"], ["If the stop is hit", "−₹4,030", "bad"], ["Closed today, after charges", "−₹1,396", "bad"]], ["quiet: No order at the broker guards this trade. Only the app closes it, so keep the app running.", "quiet: This is an older version of the app: it trades Ember's rules of before Edition F."]]);
+  const w = (o, a = true) => (a ? admin : user)("EMC_V1", { ...clone(EMC_OLD), position: null, phase: "WAITING_CROSS", ...o }).waiting, setup = { side: "CE", symbol: "NIFTY26N2425400CE", sel_px: 171, armed_at: "11:20", warming: false };
+  eq("TC-UIPAN-0052", "Ember, older rules, waiting: nothing of what it waits for", [w({}), w({ phase: "SETUP_PENDING", setup }), w({ phase: "HALTED", day: { ...EMC_OLD.day, losses: 2 } }), w({ phase: "SETUP_PENDING", setup }, false), w({ phase: "PRE_OPEN" }, false), u.bars.map((b) => b.end), u.details], ["Waiting for the next entry", "Waiting for the next entry", "Done for today", "Waiting for the next entry", "Waiting for the next entry", ["+12.7%"], []]);
 }
 {
   const m = admin("BRK_V1"), u = user("BRK_V1"), free = clone(BRK); free.position.tp = null;
@@ -182,11 +183,11 @@ const today = (id, book, o) => ({ rows: [{ id, book, state: "OPEN", closed_trade
   eq("TC-UIPAN-0151", "Outrider and Ember while the app is starting: \"not running\", and off only when the setting is off", ["ORB_V1", "EMC_V1"].flatMap((id) => [w(id, "LIVE"), w(id, null), w(id, "OFF")]), ["ORB_V1", "EMC_V1"].flatMap(() => [["LIVE", "Not running", false], [null, "Not running", false], ["OFF", "Off", true]]));
 }
 {
-  const ALONE = "No order at the broker guards this trade.", live = { VET_V1: clone(VET), ORB_V1: clone(ORB), EMC_V1: clone(EMC), HA_V1: clone(HA) }; live.VET_V1.position.mode = "LIVE"; live.ORB_V1.position.mode = "LIVE";
+  const ALONE = "No order at the broker guards this trade.", live = { VET_V1: clone(VET), ORB_V1: clone(ORB), EMC_V1: clone(EMC), HA_V1: clone(HA) }; live.VET_V1.position.mode = "LIVE"; live.ORB_V1.position.mode = "LIVE"; live.EMC_V1.position.guarded = false;   // ── EMBER_F_20270101 ──
   const told = (m) => m.notes.filter((n) => n.title === ALONE).map((n) => n.tone).join(), ids = Object.keys(live), guarded = clone(HA); Object.assign(guarded.live.open[0], { sl_order_id: "5", guarded: true }); const cold = { ...clone(VET), ready: false, engine: { ...VET.engine, warmup_ok: false, warmup_sessions: 12 }, position: null };
   eq("TC-UIPAN-0152", "everybody reads that no order at the broker guards a LIVE trade (Velvet, Outrider, Ember, Harbor), a paper trade does not say it; everybody reads that Velvet is not ready yet, and only the admin with its numbers; no word of a target for a standard user",
     [ids.map((id) => told(admin(id, live[id]))), ids.map((id) => told(user(id, live[id]))), told(user("VET_V1", VET)), told(user("HA_V1", guarded)), say(user("VET_V1", cold)), say(admin("VET_V1", cold)), ids.flatMap((id) => say(user(id, live[id]))).filter((t) => /target|\bstops?\b/i.test(t))],
-    [["quiet", "quiet", "quiet", "amber"], ["quiet", "quiet", "quiet", "amber"], "", "", ["amber: Not ready yet. No new trades until its prices are loaded."], ["amber: Not ready yet: 12 of 20 days of prices are loaded. It decides nothing until they are."], []]);
+    [["quiet", "quiet", "amber", "amber"], ["quiet", "quiet", "amber", "amber"], "", "", ["amber: Not ready yet. No new trades until its prices are loaded."], ["amber: Not ready yet: 12 of 20 days of prices are loaded. It decides nothing until they are."], []]);
 }
 {
   const none = { ...clone(EMC), position: null, trades: [] }, k = (id, d, o) => admin(id, d, { rows: [], ...o }).known, row1 = { rows: [{ id: "EMC_V1", book: "LIVE", state: "OPEN" }] };
@@ -209,7 +210,7 @@ const today = (id, book, o) => ({ rows: [{ id, book, state: "OPEN", closed_trade
   eq("TC-UIPAN-0072", "a failed read keeps the last answer and says from when it is; before the first answer there is no model", [say(user("VET_V1", VET, { failed: true, readAt: ts(17, 13, 2) * 1000 })), cut(user("VET_V1", VET, { failed: true, readAt: ts(17, 13, 2) * 1000 }).pnl), modelOf("VET_V1", null, ctx("VET_V1"))], [["amber: Not updated since 13:02. The app did not answer. It tries again every few seconds."], 3568.5, null]);
   // every figure and word that is a rule, taken off the admin's answers; none may be anywhere in the model a standard user's page is drawn from
   const RULES = { IC_V2: ["136.3", "124.95", "09:18", "15:28", "09:16", "protection", "repair", "stop"], TSG_V1: ["35,000", "35000", "17.2", "18.1", "volatility", "09:16", "15:26", "wing", "stop"], TSG_V2: ["35,000", "₹3,500", "14:30", "12:00", "noon", "wing", "stop"], TMA_V2: ["287.1", "38.3", "BEARISH", "bearish", "overnight", "stop", "arget", "average"],
-    VET_V1: ["99.7", "14.25", "channel", "14:30", "15:15", "signal", "stop", "arget"], ORB_V1: ["213", "25439", "25,439", "25461", "25388", "12:00", "range", "stop", "arget"], EMC_V1: ["87", "218", "14:00", "average", "cross", "stop", "arget"], BRK_V1: ["150", "243", "180", "S1", "stop", "arget"], SCALP_V1: ["130", "stop", "arget"], SCALP_V3: ["64", "100.00", "70.00", "stop", "arget"], SCALP_V5: ["65.00", "100.00", "stop", "arget"], HA_V1: ["70.00", "100.00", "stop", "arget", "average"] };
+    VET_V1: ["99.7", "14.25", "channel", "14:30", "15:15", "signal", "stop", "arget"], ORB_V1: ["213", "25439", "25,439", "25461", "25388", "12:00", "range", "stop", "arget"], EMC_V1: ["82.6", "25,594", "25594", "11:19", "15:01", "rend", "rap", "average", "cross", "crowd", "cheap", "ensex", "stop", "arget"], BRK_V1: ["150", "243", "180", "S1", "stop", "arget"], SCALP_V1: ["130", "stop", "arget"], SCALP_V3: ["64", "100.00", "70.00", "stop", "arget"], SCALP_V5: ["65.00", "100.00", "stop", "arget"], HA_V1: ["70.00", "100.00", "stop", "arget", "average"] };
   const values = (o) => (o && typeof o === "object" ? Object.values(o).flatMap(values) : o === null || typeof o === "boolean" ? [] : [String(o)]);
   const leak = [];
   for (const id of Object.keys(RULES)) for (const [how, m] of [["standard answer", user(id)], ["admin answer, not yet known to be one", modelOf(id, clone(ALL[id]), ctx(id, { admin: false }))]]) {

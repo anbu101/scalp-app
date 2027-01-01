@@ -99,6 +99,7 @@ SPOT_FALLBACK_SYMBOL = "NIFTYSPOT"
 # Only this file reads those: the engines and the backtests count the days of corpus/<INDEX>.db, so nothing is ever added there.
 OWN_INDEX = {"BANKNIFTY": (260105, "BANKNIFTYSPOT"), "SENSEX": (265, "SENSEXSPOT")}      # index -> Kite's token, its name in the downloads
 OWN_BACK_DAYS = 7               # calendar days of the index before the trade (nothing of theirs is drawn that needs a longer run-up)
+EMBER_BACK_DAYS = 30            # ── EMBER_F_20270101 ── Ember's index level on the Sensex chart needs the 14 sessions before
 KEEP_DAYS = 7                   # keep_job: trades that ended this many days ago or later
 # ── REPLAY_ONE_TRADE_20261228 ── (DEF-382) These buy one option a trade and write the same word on every row as its group ("EMC", "ORB", "BRK"),
 # so the chart of one trade drew all of them. A row of theirs is a trade of its own, as the Trades page and the Statement count it.
@@ -413,6 +414,8 @@ def live_cfg(sid: str) -> Tuple[dict, Optional[str]]:
             with p.open("r", encoding="utf-8") as f:
                 saved = json.load(f) or {}
             SL.deep_update(cfg, saved)
+            if sid == "EMC_V1":   # ── EMBER_F_20270101 ── a file of the edition before is the new one's, as the loader reads it
+                cfg = SL.ember_settings(saved)
             if sid == "VET_V1":   # ── VET_MIN_PREMIUM_20261222 ── the value the live engine reads
                 SL._vet_min_premium_move(saved, cfg)
             src = "settings"
@@ -617,7 +620,8 @@ def _fill(legs, underlying, notes, prev_sessions, main=None):
             sp = c.execute("SELECT instrument_token, tradingsymbol FROM backtest_candles_1m "
                            "WHERE underlying=? AND instrument_type='SPOT' LIMIT 1", (und,)).fetchone()
             ident = (int(sp[0]) if sp else ktok, und, sp[1] if sp else ksym, "SPOT", 0.0, "")
-            sdays = _sessions(d0 - timedelta(days=OWN_BACK_DAYS if own else WARM_CAL_DAYS + 3 * max(0, prev_sessions)), d1)
+            back = (EMBER_BACK_DAYS if prev_sessions else OWN_BACK_DAYS) if own else WARM_CAL_DAYS + 3 * max(0, prev_sessions)   # ── EMBER_F_20270101 ──
+            sdays = _sessions(d0 - timedelta(days=back), d1)
             lo, hi = RC.day_start(sdays[0]) if sdays else 0, RC.day_start(d1) + 86400
             st = _day_stats(c, "underlying=? AND expiry='' AND instrument_type='SPOT'", (und,), lo, hi)
             need = _needed(st, sdays, f"SPOT:{und}", today)
@@ -1080,9 +1084,25 @@ WATCH_FOCUS_MIN = 150           # default frame: the last 2½ hours
 
 
 # ── REPLAY_OWN_INDEX_20261228 ── Sphinx and Beacon: their Settings name no index, and its candles stand in a file of their own
-def _own_index(sid: str) -> Optional[str]:
+# ── EMBER_F_20270101 ── (TD-438) Ember trades NIFTY and Sensex: symbol = its contract, or the name of its index
+def _own_index(sid: str, symbol: str = "") -> Optional[str]:
     from app.backtest.replay import overlays as OV
-    return (OV.UNDERLYING_SOURCE.get(sid) or {}).get("corpus")
+    return OV.source_of(sid, symbol).get("corpus")
+
+
+def _index_of(sid: str, cfg: dict, d: date) -> str:
+    """── EMBER_F_20270101 ── The index Ember trades on day d: what its running engine says, else the calendar and its Settings. "" = not Ember."""
+    if sid != "EMC_V1":
+        return ""
+    try:
+        from app.backtest.replay.engine_readings import _engine
+        eng = _engine(sid)[0]
+        if eng is not None and eng.live is not None and eng.day == d:
+            return {"S": "SENSEX"}.get(eng.live.ix, "NIFTY")
+        from app.parity.parity_core import ember_index
+        return {"S": "SENSEX"}.get(ember_index(d, cfg), "NIFTY")
+    except Exception:
+        return "NIFTY"
 
 
 def own_file(underlying: str) -> Optional[str]:
@@ -1093,13 +1113,13 @@ def own_file(underlying: str) -> Optional[str]:
 def _drawn(sid: str, underlying: str) -> str:
     """── LIVE_CHART_FIX_20261228 ── (DEF-370) The index this strategy's chart is drawn on: Beacon's is BankNifty, although its Settings name none."""
     from app.backtest.replay import overlays as OV
-    return str((OV.UNDERLYING_SOURCE.get(sid) or {}).get("underlying") or underlying)
+    return str(OV.source_of(sid, underlying).get("underlying") or underlying)
 
 
-def _index_file(sid: str) -> str:
+def _index_file(sid: str, symbol: str = "") -> str:
     """The file replay_core reads for this strategy: the download of its own index when there is one, else backtest.db."""
     main = RC.runs_db_path()
-    own = Path(main).parent / "corpus" / f"{_own_index(sid)}.db"
+    own = Path(main).parent / "corpus" / f"{_own_index(sid, symbol)}.db"
     return str(own) if own.exists() else main
 
 
@@ -1108,10 +1128,6 @@ def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict
     if not sid:
         return {"ok": False, "error": "strategy required", "status": 400}
     cfg, cfg_note = live_cfg(sid)
-    underlying = str(_own_index(sid) or cfg.get("underlying") or "NIFTY").upper()   # ── REPLAY_OWN_INDEX_20261228 ──
-    if underlying not in RC.INDEX_UNDERLYINGS:
-        underlying = "NIFTY"
-    cfg["underlying"] = underlying
     now, today = _now_ts(), _today()
     in_session = live_session(now)
     try:
@@ -1124,7 +1140,12 @@ def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict
     else:
         prev = _sessions(today - timedelta(days=12), today - timedelta(days=1))
         D = prev[-1] if prev else today
-    path, own = _index_file(sid), own_file(underlying)   # ── REPLAY_OWN_INDEX_20261228 ──
+    at = _index_of(sid, cfg, D)   # ── EMBER_F_20270101 ──
+    underlying = str(_own_index(sid, at) or cfg.get("underlying") or "NIFTY").upper()   # ── REPLAY_OWN_INDEX_20261228 ──
+    if underlying not in RC.INDEX_UNDERLYINGS:
+        underlying = "NIFTY"
+    cfg["underlying"] = underlying
+    path, own = _index_file(sid, at), own_file(underlying)   # ── REPLAY_OWN_INDEX_20261228 ──
     notes: List[str] = []
     if fill:
         ghost_fill = {"tradingsymbol": "", "ghost": True, "token": None,
@@ -1170,14 +1191,7 @@ def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict
         run["corpus_hook"] = _hook_for(f_rows, errs)
     # ── TRADE_REPLAY_WAIT_20261029 ── what the strategy is waiting for (its own state code)
     from app.backtest.replay import waiting as WT
-    # ── TRADE_REPLAY_LVB_20261030 ── today's entries (a filled setup is consumed),
-    # handed to the explainer on the context (STRAT_PRUNE_20261216: LVB levels gone)
-    entries = _entries_on(sid, D_eff)
-
-    def _explain(ctx):
-        ctx.rp_entries = entries
-        return WT.explain(sid, ctx, now, (now - now % 60) if live_now else None)
-    run["explain"] = _explain
+    run["explain"] = lambda ctx: WT.explain(sid, ctx, now, (now - now % 60) if live_now else None)
     out = RC.build_replay_for(run, 1)
     if not out.get("ok"):
         return out
@@ -1227,21 +1241,6 @@ def build_watch(strategy: str, *, fill: bool = True, live: bool = False) -> dict
     return out
 
 
-def _entries_on(sid: str, d: date) -> List[int]:
-    """── TRADE_REPLAY_LVB_20261030 ── entry times of this strategy's trades on day d
-    (both pages' rows)."""
-    out: List[int] = []
-    try:
-        for scope in SCOPES:
-            for r in load_rows(scope):
-                et = _num(r.get("entry_time"))
-                if et is not None and _sid_of(r, scope) == sid and RC.ist_date(int(et)) == d:
-                    out.append(int(et))
-    except Exception:
-        pass
-    return sorted(set(out))
-
-
 # ─────────────────────────────────────────────────────────────────────
 # entry point
 # ─────────────────────────────────────────────────────────────────────
@@ -1256,12 +1255,13 @@ def build_live_replay(scope: str, key: str, *, fill: bool = True, live: bool = F
     if not legs:
         return {"ok": False, "error": "trade has no entry price/time to replay", "status": 404}
     cfg, cfg_note = live_cfg(sid)
-    underlying = str(_own_index(sid) or cfg.get("underlying") or legs[0].get("underlying") or "NIFTY").upper()   # ── REPLAY_OWN_INDEX_20261228 ──
+    at = legs[0]["tradingsymbol"]   # ── EMBER_F_20270101 ──
+    underlying = str(_own_index(sid, at) or cfg.get("underlying") or legs[0].get("underlying") or "NIFTY").upper()   # ── REPLAY_OWN_INDEX_20261228 ──
     if underlying not in RC.INDEX_UNDERLYINGS:
         underlying = "NIFTY"
     cfg["underlying"] = underlying
 
-    path, own = _index_file(sid), own_file(underlying)   # ── REPLAY_OWN_INDEX_20261228 ──
+    path, own = _index_file(sid, at), own_file(underlying)   # ── REPLAY_OWN_INDEX_20261228 ──
     notes: List[str] = []
     if fill:
         try:
@@ -1282,7 +1282,7 @@ def build_live_replay(scope: str, key: str, *, fill: bool = True, live: bool = F
     errs: List[str] = []
     if is_live:
         idents = {t["tradingsymbol"]: t for t in open_legs}
-        if underlying == "NIFTY" or _own_index(sid):
+        if underlying == "NIFTY" or _own_index(sid, at):
             idents = {f"SPOT:{underlying}": {}, **idents}
         _TRACKER.touch(list(idents))
         f_rows, info = _forming(path, idents, now, own)
@@ -1342,17 +1342,18 @@ def keep_job() -> List[str]:
     said: List[str] = []
     try:
         lo, meta = RC.day_start(_today()) - KEEP_DAYS * 86400, _Meta(RC.runs_db_path())
-        legs: Dict[str, List[dict]] = {}
+        legs: Dict[Tuple[str, str], List[dict]] = {}
         for scope in SCOPES:
             for r in load_rows(scope):
                 sid = _sid_of(r, scope)
-                if not _own_index(sid):
+                ix = _own_index(sid, r.get("tradingsymbol") or r.get("symbol") or "")   # ── EMBER_F_20270101 ── Ember's Sensex options too
+                if not ix:
                     continue
                 t = to_trade(r, scope, meta)
                 if t and not t["stale"] and (t["exit_ts"] is None or t["exit_ts"] >= lo):
-                    legs.setdefault(sid, []).append(t)
-        for sid, ts in legs.items():
-            said += ensure_candles(ts, _own_index(sid), main=_index_file(sid))
+                    legs.setdefault((sid, ix), []).append(t)
+        for (sid, ix), ts in legs.items():
+            said += ensure_candles(ts, ix, main=_index_file(sid, ix))
     except Exception as e:
         said.append(f"stopped: {type(e).__name__}: {str(e)[:120]}")
     if said:

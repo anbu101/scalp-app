@@ -43,6 +43,7 @@
 #           (── LIVE_FILL_20261229 ── as their backtests fill now; until then the close of those minutes)
 #           a minute without a trade: the next one that has one, as their backtests do (5 minutes for a buy, 15 for a sale)
 #           never the price before it; their candles: trust_prices.py
+#   EMC_V1  (── EMBER_F_20270101 ──) as those two; its fixed sales are the trap's after 90 minutes and the last one at 15:01
 # A missing candle falls back to the latest close within 180 s (STALE); none = NO_REF.
 #
 # SIGN. c = g·(F − D), g = +1 for a BUY fill and −1 for a SELL fill; c > 0 is a cost. F is the broker
@@ -113,6 +114,9 @@ RULE_EXITS["SNX"] = {"TIME", "NEXT_MORNING"}
 LOTS = {"BB3": 30, "SNX": 25}               # units of a lot; NIFTY = LOT
 LOTS_UNTIL = {"SNX": (date(2026, 12, 31), 20)}   # ── SNX_LOT25_20270101 ── the last day a trade was opened with the lot of before
 PLAN = {"BB3": 2.0, "SNX": 2.0}             # ₹ a unit an order may cost: what the backtest itself charges (Beacon ₹2, Sphinx 0.0025% of Sensex); others BANDS[1]
+# ── EMBER_F_20270101 ── (TD-438) Ember: these are its amounts on NIFTY, lot_in and plan_in below have those on Sensex
+RULE_EXITS["EMC"] = {"READING", "XOVER", "INDEX_SL", "INDEX_TP", "TIME", "EOD"}
+LOTS["EMC"], PLAN["EMC"] = LOT, 0.25
 BUY_WAIT, SELL_WAIT = 5, 16                 # minutes looked at, the planned one included (sphinx_sim, beacon_sim)
 T_UPPER_90 = {1: 3.078, 2: 1.886, 3: 1.638, 4: 1.533, 5: 1.476, 6: 1.440, 7: 1.415, 8: 1.397, 9: 1.383,
               10: 1.372, 11: 1.363, 12: 1.356, 13: 1.350, 14: 1.345, 15: 1.341, 16: 1.337, 17: 1.333,
@@ -129,7 +133,7 @@ def family(sid: str):
         return "TMA"
     if s == "TSG_V2":                                      # ── TRUST_TSG2_20261218 ── Tigris 2 only; Tigris (V1) is not bridged
         return "TSG"
-    return {"BB_V3": "BB3", "SNX_V1": "SNX"}.get(s)        # ── SLIP_REPORT_20261229 ──
+    return {"BB_V3": "BB3", "SNX_V1": "SNX", "EMC_V1": "EMC"}.get(s)        # ── SLIP_REPORT_20261229 ── ── EMBER_F_20270101 ──
 
 
 def lot_units(sid: str, opened=None) -> int:
@@ -140,6 +144,15 @@ def lot_units(sid: str, opened=None) -> int:
 
 def plan_of(sid: str) -> float:
     return PLAN.get(family(sid), BANDS[1])
+
+
+# ── EMBER_F_20270101 ── by the contract too: Ember trades NIFTY and Sensex. Sensex contracts of 2027 (the first ends on 7 January) have 25 units a lot
+def lot_in(sid: str, sym: str) -> int:
+    return lot_units(sid) if family(sid) != "EMC" or not sym.startswith("SENSEX") else 20 if sym[6:8] < "27" else 25
+
+
+def plan_in(sid: str, sym: str) -> float:
+    return 2.0 if family(sid) == "EMC" and sym.startswith("SENSEX") else plan_of(sid)
 
 
 # ── symbols ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -655,11 +668,16 @@ def s_table(fills, kills, cal):
                         and f["c"] is not None and in_view(view, f["day"], sid, kills, cal)]
                 point, lo, hi = bootstrap(rows)
                 n, k = len(rows), len({r["day"] for r in rows})
+                # ── EMBER_F_20270101 ── the allowance of a unit and the units of a lot over these orders (Ember's differ by the index)
+                units = sum(r["qty"] for r in rows)
+                plan = sum(r["qty"] * plan_in(sid, r["symbol"]) for r in rows) / units if units else plan_of(sid)
+                lot = units / sum(r["qty"] / lot_in(sid, r["symbol"]) for r in rows) if units else lot_units(sid)
                 v[metric] = {"value": _r(point), "lo": _r(lo), "hi": _r(hi), "n": n, "sessions": k,
                              "rupees": round(sum(r["c"] * r["qty"] for r in rows), 2),
                              "median": _r(_median([r["c"] for r in rows])),
                              "booked_share": _r(sum(1 for r in rows if "BOOKED" in r["flags"]) / n) if n else None,
-                             "read": band_text(point, lo, hi, n, k, GATE[metric], (plan_of(sid) / 2, plan_of(sid)))}
+                             "plan": _r(plan, 4), "lot": _r(lot, 4),
+                             "read": band_text(point, lo, hi, n, k, GATE[metric], (plan / 2, plan))}
             allx = [f for f in fills if f["strategy"] == sid and in_view(view, f["day"], sid, kills, cal)]
             v["excluded"] = {c: sum(1 for f in allx if f["cls"] == c)
                              for c in ("TRIGGER", "HUMAN", "OPS", "UNPRICED", "OPEN")}
@@ -1141,6 +1159,8 @@ def lots_by_day(legs):
         if lg["entry_dt"] and leg_role(lg) == "MAIN":
             k = (lg["strategy"], lg["entry_dt"].date().isoformat())
             out[k] = max(out.get(k, 0), max(1, lg["qty"] // lot_units(lg["strategy"], lg["entry_dt"].date())))
+            if family(lg["strategy"]) == "EMC":            # ── EMBER_F_20270101 ──
+                out[k] = max(out[k], lg["qty"] // lot_in(lg["strategy"], lg["symbol"]))
     return out
 
 

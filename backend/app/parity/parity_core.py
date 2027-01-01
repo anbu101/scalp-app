@@ -388,6 +388,69 @@ OWN_STORES = {"SNX_V1": ("S", "N", "B"), "BB_V3": ("B",)}
 _STORE_WORDS = {"S": "Sensex", "N": "NIFTY", "B": "BankNifty"}
 
 
+# ── EMBER_F_20270101 ── (TD-438) Ember's new rules read those stores too, one index a day: NIFTY's, or Sensex's on the day Sensex's own weekly
+# contract ends. A day whose settings are from before them goes through the NIFTY day pack as it always did.
+def stores_of(sid: str, d: date, cfg_provider=None) -> tuple:
+    """The indexes whose candles of day d the strategy's own runner needs; () = it is replayed from the day pack."""
+    if sid != "EMC_V1":
+        return OWN_STORES.get(sid, ())
+    from app.backtest.emc.backtest_emc_runner import older_rules
+    try:
+        cfg = (cfg_provider or config_for)(d, sid)[0]
+    except Exception:
+        cfg = None
+    return () if not cfg or older_rules(cfg) else (ember_index(d, cfg),)
+
+
+# said once on a day with a trade that only one side has. Measured on the stored days, read once with the minute's last prices and once with the
+# next minute's first.
+EMBER_DIFFERS = ("about one Ember trade in ten differs, one in six on Sensex days: the app reads the prices two seconds after the minute, "
+                 "the backtest the minute's last ones")
+
+
+EMBER_ON_NIFTY = "the app traded NIFTY, as it does when it cannot read Sensex before 09:15"
+
+
+def ember_index(d: date, cfg: dict) -> str:
+    """"N" or "S": the index the new Ember trades on day d, by the calendar and its settings."""
+    from app.backtest.engine.expiry_calendar import expected_expiry_for_day
+    from app.backtest.util.sensex_expiry import weekly_expiry_for_day
+    from app.engine.emc import ember_core as EC
+    from app.utils.market_hours import is_trading_day
+    left = {}
+    for ix, e in (("N", expected_expiry_for_day(d)), ("S", weekly_expiry_for_day(d))):
+        while e and e > d and not is_trading_day(e):       # an expiry on a holiday is the session before
+            e -= timedelta(days=1)
+        left[ix] = None if e is None else (e - d).days
+    return EC.index_of(left["N"], left["S"], cfg)
+
+
+def ember_as_traded(provider, legs):
+    """The provider of a day's settings, put right by what Ember's own trades of that day tell and the stored settings do not: that it traded by the
+    new rules on a day whose settings were stored before the update came, and that it traded NIFTY on Sensex's expiry day (which it does when Sensex
+    cannot be read before 09:15). `legs`: the store's own rows, with the way in."""
+    from app.backtest.emc.backtest_emc_runner import older_rules
+    from app.config.strategy_loader import ember_settings
+    from app.engine.emc.ember_core import PARTS
+    from app.utils.fo_exchange import fo_exchange
+    bought: dict = {}
+    for l in legs or []:
+        if l.get("entry_ts") and l.get("leg") in PARTS:
+            bought.setdefault(datetime.fromtimestamp(int(l["entry_ts"]), IST).date(), set()).add("S" if fo_exchange(l.get("symbol")) == "BFO" else "N")
+
+    def read(d: date, sid: str, until: Optional[date] = None):
+        cfg, notes = provider(d, sid, until=until)
+        if cfg and d in bought:
+            if older_rules(cfg):
+                cfg, notes = ember_settings(cfg), notes + [f"the settings stored for {d:%d %b} are from before Ember's new rules, but it traded by the new "
+                                                           "ones that day: it is compared by the new ones"]
+            if bought[d] == {"N"} and ember_index(d, cfg) == "S":
+                cfg, notes = {**cfg, "sensex_expiry_on": False}, notes + [f"on {d:%d %b}, Sensex's expiry day, {EMBER_ON_NIFTY}: it is compared with "
+                                                                         "the backtest on NIFTY"]
+        return cfg, notes
+    return read
+
+
 def _main_db(main_path=None) -> Path:
     from app.recorder import rec_db as RD
     return Path(str(main_path)) if main_path else RD.main_db_path()
@@ -466,19 +529,25 @@ def _lines_copy(src: Path, dst: Path) -> None:
             shutil.copyfile(p, str(dst) + end)
 
 
-def _holes(d: date, has) -> List[str]:
-    """Both strategies read a day against the 20 sessions before it: which of those are not here, in words. has(index, "YYYY-MM-DD")."""
+def _back(sid: str) -> int:
+    """How many sessions before a day the strategy reads it against."""
+    from app.engine.emc import ember_core as EC            # ── EMBER_F_20270101 ──
     from app.engine.snx_v1 import sphinx_core as SC
-    back = [x for x in session_calendar(d, d) if x < d.isoformat()][-int(SC.GAUGE_DAYS):]
-    gone = {ix: [x for x in back if not has(ix, x)] for ix in "SNB"}
+    return int(EC.BACK if sid == "EMC_V1" else SC.GAUGE_DAYS)
+
+
+def _holes(sid: str, d: date, has, ixs) -> List[str]:
+    """Which of the sessions the strategy reads a day against are not here, in words. has(index, "YYYY-MM-DD")."""
+    back = [x for x in session_calendar(d, d) if x < d.isoformat()][-_back(sid):]
+    gone = {ix: [x for x in back if not has(ix, x)] for ix in ixs}
     return [_no_candles([_STORE_WORDS[ix]], days[-3:]) for ix, days in gone.items() if days]
 
 
-def _replay_own(sid: str, d: date, cfg: dict, d_from: date, summary_out: Optional[dict], main_path=None) -> List[dict]:
-    from app.engine.snx_v1.sphinx_lines import FILE_NAME, LinesStore
+def _replay_own(sid: str, d: date, cfg: dict, d_from: date, summary_out: Optional[dict], main_path=None, ixs=()) -> List[dict]:
     main, s = _main_db(main_path), summary_out if summary_out is not None else {}
-    kw = dict(db_path=str(main), strategy_id=sid, underlying="", date_from=d_from, date_to=d, config_override=cfg,
-              held_into=next_session(d))
+    kw = dict(db_path=str(main), strategy_id=sid, underlying="", date_from=d_from, date_to=d, config_override=cfg)
+    if sid != "EMC_V1":                                    # ── EMBER_F_20270101 ── (Ember holds nothing overnight)
+        kw["held_into"] = next_session(d)
     if sid == "BB_V3":
         from app.backtest.bb3.backtest_bb3_runner import run_bb3_backtest
         res = run_bb3_backtest(**kw)
@@ -489,17 +558,22 @@ def _replay_own(sid: str, d: date, cfg: dict, d_from: date, summary_out: Optiona
                 here = {x.isoformat() for x in src.spot_days(d - timedelta(days=60), d)}
             finally:
                 src.close()
-            s["_holes"] = _holes(d, lambda ix, x: ix != "B" or x in here)
+            s["_holes"] = _holes(sid, d, lambda ix, x: x in here, ixs)
     else:
-        from app.backtest.snx.backtest_snx_runner import run_snx_backtest
+        if sid == "EMC_V1":                                # ── EMBER_F_20270101 ── the same way, with its own runner and its own memory
+            from app.backtest.emc.ember_runner import run_ember_backtest as run
+            from app.engine.emc import ember_lines as L
+        else:
+            from app.backtest.snx.backtest_snx_runner import run_snx_backtest as run
+            from app.engine.snx_v1 import sphinx_lines as L
         with tempfile.TemporaryDirectory(prefix="parity_lines_") as tmp:
-            lp = Path(tmp) / FILE_NAME
-            _lines_copy(main.parent / FILE_NAME, lp)
-            res = run_snx_backtest(**kw, lines_path=str(lp))
+            lp = Path(tmp) / L.FILE_NAME
+            _lines_copy(main.parent / L.FILE_NAME, lp)
+            res = run(**kw, lines_path=str(lp))
             if not res.get("aborted"):
-                with LinesStore(str(lp)) as st:
-                    s["_holes"] = _holes(d, lambda ix, x: st.signature(ix, x) is not None
-                                         or not candles_missing((ix,), date.fromisoformat(x), main_path))
+                with L.LinesStore(str(lp)) as st:
+                    s["_holes"] = _holes(sid, d, lambda ix, x: st.signature(ix, x) is not None
+                                         or not candles_missing((ix,), date.fromisoformat(x), main_path), ixs)
     s.update(res.get("summary") or {})
     if res.get("aborted"):
         s["_aborted_reason"] = str(res.get("reason") or "aborted")
@@ -1597,6 +1671,11 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
     legs, anotes = app_legs(sid, d) if legs_raw is None else app_legs(sid, d, raw=legs_raw)
     legs = [l for l in legs if l["book"] == book]
     fp = leg_fp(legs)                                      # ── PARITY_RECHECK_20261202 ── what was compared
+    if sid == "EMC_V1":                                    # ── EMBER_F_20270101 ──
+        if legs_raw is None:
+            from app.api import fleet_today_routes as F
+        cfg_provider = ember_as_traded(cfg_provider or config_for, [l for l in (F._legs_for(sid, []) if legs_raw is None else legs_raw)
+                                                                    if (l.get("book") or "PAPER") == book])
     # replay from the day the oldest position carried into d was entered
     first = min([datetime.fromtimestamp(l["entry_ts"], IST).date() for l in legs if l["entry_ts"]] + [d])
     d_from = max(first, d - timedelta(days=MAX_CARRY_DAYS))
@@ -1625,11 +1704,12 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
         if held_at_start:
             notes.append(f"the app already held a position on the morning of {d_from.isoformat()}, more than "
                          f"{MAX_CARRY_DAYS} days back — the backtest starts that day flat")
-    if sid in OWN_STORES:                                  # ── VPS_PARITY_20261229 ──
-        gone = candles_missing(OWN_STORES[sid], d, main_path)
+    stores = stores_of(sid, d, cfg_provider)               # ── EMBER_F_20270101 ──
+    if stores:                                             # ── VPS_PARITY_20261229 ──
+        gone = candles_missing(stores, d, main_path)
         if gone:
             return _not_yet(sid, d, book, _no_candles(gone, [d.isoformat()]), notes + anotes, fp)
-        if d_from == d:                                    # an option the backtest bought last evening is sold today
+        if d_from == d and sid in OWN_STORES:              # an option the backtest bought last evening is sold today
             prev = [x for x in session_calendar(d, d) if x < d.isoformat()][-1]
             try:
                 before = (cfg_provider or config_for)(date.fromisoformat(prev), sid)[0]
@@ -1640,7 +1720,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
                 notes.append(f"replayed from {prev}, so that an option the backtest bought that evening is sold today")
         for x in session_calendar(d_from, d):              # a day in between that is not here would leave its trades out
             if d_from.isoformat() <= x < d.isoformat():
-                gone = candles_missing(OWN_STORES[sid], date.fromisoformat(x), main_path)
+                gone = candles_missing(stores_of(sid, date.fromisoformat(x), cfg_provider), date.fromisoformat(x), main_path)
                 if gone:
                     return _not_yet(sid, d, book, _no_candles(gone, [x]), notes + anotes, fp)
     cfg_day = d_from
@@ -1675,7 +1755,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
         # of it (VET·START) must not use up one of the day's max_trades_per_day either.
         cfg = dict(cfg, parity_start_uncapped=True)
         variants = [dict(v, parity_start_uncapped=True) for v in variants]
-    own = sid in OWN_STORES                                # ── VPS_PARITY_20261229 ── no day pack: the runner's own stores
+    own = bool(stores)                                     # ── VPS_PARITY_20261229 ── no day pack: the runner's own stores
     pack, pinfo = (None, {}) if own else build_pack(d, main_path, d_from=d_from)
     summ: dict = {}
     vidx = None                                            # ── VET_NEAR_OBS_20261106 ──
@@ -1701,7 +1781,7 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
             return {"ok": False, "error": f"no option data recorded for {d}", "pack": pinfo, "notes": notes,
                     "app_fp": fp}
         def one(c, s):                                    # ── VPS_PARITY_20261229 ──
-            return (_replay_own(sid, d, c, d_from, s, main_path) if own
+            return (_replay_own(sid, d, c, d_from, s, main_path, stores) if own
                     else replay(sid, d, pack, c, d_from=d_from, summary_out=s))
         if len(variants) == 1:
             bt = one(cfg, summ)
@@ -1766,9 +1846,11 @@ def run_day(sid: str, d: date, book: str = "PAPER", main_path=None, legs_raw: Op
         sk = skip_notes(summ)
         notes.append("the backtest took no trade" + (": " + ", ".join(sk) if sk else " (no skip reason reported)"))
     total = summarise(rows)
+    if sid == "EMC_V1" and stores and (total["missed"] or total["extra"] or total["diff_strike"]) and not any(l["carried_in"] or l["open"] for l in legs):
+        notes.append(EMBER_DIFFERS)                        # ── EMBER_F_20270101 ── (one held overnight differs for another reason)
     if summ.get("_holes"):                                 # ── VPS_PARITY_20261229 ── the backtest had less to read than the app
         if total["verdict"] not in ("match", "no trades on either side"):
-            return _not_yet(sid, d, book, "; ".join(summ["_holes"]) + f", and {SUPPORTED[sid]} reads each day against the 20 before it",
+            return _not_yet(sid, d, book, "; ".join(summ["_holes"]) + f", and {SUPPORTED[sid]} reads each day against the {_back(sid)} before it",
                             notes + anotes, fp)
         notes.append("; ".join(summ["_holes"]))
     return {"ok": True, "strategy_id": sid, "name": SUPPORTED[sid], "day": d.isoformat(), "book": book,
@@ -2094,7 +2176,7 @@ def recheck(d: date) -> List[str]:
             try:
                 had = json.loads(rj)
                 waits = bool(had.get("pending"))          # ── VPS_PARITY_20261229 ── its candles were not here
-                if waits and candles_missing(OWN_STORES.get(sid, ()), date.fromisoformat(day)):
+                if waits and candles_missing(stores_of(sid, date.fromisoformat(day)), date.fromisoformat(day)):
                     continue
                 if day == d.isoformat() and not waits:
                     continue

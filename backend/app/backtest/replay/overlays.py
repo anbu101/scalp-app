@@ -64,6 +64,14 @@ UNDERLYING_SOURCE = {
 }
 
 
+def source_of(sid: str, symbol: str = "") -> dict:
+    """── EMBER_F_20270101 ── (TD-438) Where the index of this trade comes from: by the strategy, and for Ember, which trades NIFTY and
+    Sensex, by the contract (or the index's name). {} = NIFTY out of backtest.db."""
+    if sid == "EMC_V1" and str(symbol or "").upper().startswith("SENSEX"):
+        sid = "SNX_V1"
+    return UNDERLYING_SOURCE.get(sid) or {}
+
+
 def default_spec() -> dict:
     return {"spot_tf": 1, "prem_tf": 1, "spot_overlays": [], "prem_overlays": {},
             "osc": None, "ha": {}, "sl_basis": "premium", "tp_basis": "premium",
@@ -742,7 +750,9 @@ CONTEXT_PREV_SESSIONS = {"EMC_V1": 1}     # replay_core prepends these sessions
 
 
 def _emc(ctx) -> dict:
-    from app.backtest.emc.backtest_emc_runner import _merge_cfg, option_warm_bars
+    from app.backtest.emc.backtest_emc_runner import _merge_cfg, older_rules, option_warm_bars
+    if not older_rules(ctx.cfg):                          # ── EMBER_F_20270101 ──
+        return _ember(ctx)
     from app.backtest.emc.emc_v1_engine import EmcBar, EmaPair, crossed, resample_session
     cfg = _merge_cfg(ctx.cfg)
     stf, otf = int(cfg["spot_tf"]), int(cfg["opt_tf"])
@@ -877,6 +887,51 @@ def _emc(ctx) -> dict:
                                                      "(the run's EMA is continuous from its first day)"})}
     out.update(spec_extra)
     return out
+
+
+# ── EMBER_F_20270101 ── (TD-438) Ember's Edition F: the index traded that day, NIFTY or Sensex, with its 5-minute averages 7 and 20, and the
+# index level at which the option is sold. The stop and the target are on the option.
+def _ember(ctx) -> dict:
+    from app.backtest.emc.ember_runner import PART_WORDS
+    from app.engine.emc import ember_core as core
+    from app.engine.emc.ember_live import EmberDay
+    cfg, t, says = {**core.FLAT_DEFAULTS, **ctx.cfg}, ctx.primary(), str(ctx.primary().get("condition") or "")
+    avg, lines, seen = core.Averages(), ([], []), {}
+    for d in ctx.corpus.spot_days_before(ctx.days[0], DEEP_WARM) + ctx.days:
+        t0, last = day_start(d) + SESSION_OPEN_MIN * 60, d == ctx.days[-1]
+        rows = {(int(r["ts"]) - t0) // 60: (r["open"], r["high"], r["low"], r["close"]) for r in ctx.corpus.spot_1m(d)}
+        have = [m for m in rows if 0 <= m < core.NB]
+        if len(have) < (1 if last else core.MIN_CANDLES):  # the rules do not count such a session
+            continue
+        upto = max(have) if last else core.NB - 1          # the last one may still be running
+        seen[d] = x = core.index_day(rows, upto)
+        for k in range((upto + 1) // 5):
+            avg.close(x[5 * k:5 * k + 5, 3])
+            if d in ctx.days:
+                lines[0].append([t0 + 300 * k, float(avg.fast)])
+                lines[1].append([t0 + 300 * k, float(avg.slow)])
+    ovs = [{"type": "line", "id": i, "label": f"EMA {n}", "color": c, "tf": 5, "points": p}
+           for i, n, c, p in (("ema_fast", 7, "a", lines[0]), ("ema_slow", 20, "b", lines[1]))]
+    part = next((p for p, w in PART_WORDS.items() if says.split(" · ")[0] in (p, w)), None)
+    d0 = ist_date(int(t["entry_ts"]))
+    if part and d0 in seen:
+        t0, m = day_start(d0) + SESSION_OPEN_MIN * 60, _entry_minute(t) - SESSION_OPEN_MIN
+        ix, sig = "S" if ctx.underlying == "SENSEX" else "N", says.split("signal ")[1][:5] if "signal " in says else core.hm(m - 1)
+        live = EmberDay(ix, cfg, [x for d, x in seen.items() if d < d0], 0)
+        for i, row in enumerate(seen[d0]):
+            live.add(ix, i, row)
+        live.bought(part, 0 if t.get("instrument_type") == "CE" else 1, core.mm(sig), float(t["entry_price"]), m)
+        for k, w, c in (("index_stop", "index stop", "loss"), ("index_target", "index target", "profit")):
+            v = live.levels()[k]
+            if v is not None and v == v:                   # (not without the 14 sessions the usual day range is made of)
+                ovs.append({"type": "level", "label": f"{w} {v:,.2f}", "value": round(v, 2), "color": c, "dash": True, "from_ts": int(t["entry_ts"]),
+                            "to_ts": int(t.get("exit_ts") or t0 + live.out_by() * 60)})
+    how = {"pause": "sold when its reading is gone", "trend": "sold when the averages cross back", "trap": f"sold after {core.TRAP_HOLD} minutes"}.get(
+        part, f"target {cfg['target_pct']:g}%")
+    return {"spot_tf": 5, "spot_overlays": ovs,
+            "parity": {"tier": "converged", "detail": "the averages of the rules, warmed on the sessions before; the two readings of the option crowd are not drawn"},
+            "config_brief": f"Ember · {PART_WORDS[part]} · {how}, stop {cfg['stop_pct']:g}%, out {cfg['out']}" if part else
+                            "Ember · 5-minute averages 7 and 20 · one trade at a time"}
 
 
 # ════════════════════════════════════════════════════════

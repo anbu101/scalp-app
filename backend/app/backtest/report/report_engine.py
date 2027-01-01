@@ -62,6 +62,7 @@ STRAT_SHORT = {
     "IC_V1": "IC", "PST_V1": "PST", "PST_SELL": "PSTS", "PST_HEDGE": "PSTH",
     "BB_V1": "BB1", "BB_V2": "BB2",
     "IC_V2": "IC2", "IC_V3": "IC3", "IC_V4": "IC4", "TMA_V1": "TMA", "STFC_V1": "STFC", "EMC_V1": "EMC",   # ── UI_ONE_LOOK_20261225 ── the names of the page
+    "EMC_V1 F": "EMC F",   # ── EMBER_F_20270101 ── see _group
 }
 
 # ── UI_ONE_LOOK_20261225 ── (TD-360, finding 27) the names of the side-by-side view (PARAM_DEFS in RunComparison.jsx) for the
@@ -296,11 +297,18 @@ def _settings(run: dict) -> Dict[str, Any]:
     return {k: v for k, v in _flatten(run.get("config") or {}).items() if k not in _NOT_A_SETTING}
 
 
+def _group(run: dict) -> str:
+    """The strategy whose runs a run is held against. ── EMBER_F_20270101 ── (TD-438) Ember's runs of before Edition F have settings of their own: they
+    are a group apart, as in Compare Runs (runGroup in emberConfig.js)."""
+    sid, edition = run.get("strategy_id") or "?", (run.get("config") or {}).get("edition")
+    return f"{sid} {edition}" if sid == "EMC_V1" and edition else sid
+
+
 def varied_by_strategy(runs: List[dict], varied: Dict[str, List[Any]]) -> Dict[str, List[str]]:
     """strategy → the keys that differ between ITS runs, the one with the most values first (a sweep's own settings lead)."""
     where: Dict[str, List[int]] = {}
     for i, r in enumerate(runs):
-        where.setdefault(r.get("strategy_id") or "?", []).append(i)
+        where.setdefault(_group(r), []).append(i)
     out: Dict[str, List[str]] = {}
     for sid, idx in sorted(where.items()):
         n = {k: len({_kind(k, vals[i]) for i in idx}) for k, vals in varied.items()}
@@ -313,7 +321,7 @@ def config_axes(runs: List[dict]) -> Tuple[Dict[str, Any], Dict[str, List[Any]]]
     varied: flat key → per-run value list (aligned with `runs` order), only for keys that differ between runs of ONE strategy.
     A setting another strategy does not have, or has with another value, says nothing about the setting: it is in neither."""
     flats = [_settings(r) for r in runs]
-    sids = [r.get("strategy_id") for r in runs]
+    sids = [_group(r) for r in runs]
     keys = sorted({k for f in flats for k in f})
     shared: Dict[str, Any] = {}
     varied: Dict[str, List[Any]] = {}
@@ -336,7 +344,7 @@ LABEL_SETTINGS = 4   # ── UI_ONE_LOOK_20261225 ── a label stays readable
 
 
 def _run_name(run: dict) -> str:
-    return f"{STRAT_SHORT.get(run.get('strategy_id'), run.get('strategy_id') or '?')} {(run.get('run_id') or '')[:8]}"
+    return f"{STRAT_SHORT.get(_group(run), _group(run))} {(run.get('run_id') or '')[:8]}"
 
 
 def _value(key: str, v: Any) -> str:
@@ -526,7 +534,7 @@ def generate_report(runs: List[dict], title: str = "backtest-report",
         per_run.append({
             "run_id": r.get("run_id"), "strategy_id": r.get("strategy_id"),
             "date_from": r.get("date_from"), "date_to": r.get("date_to"),
-            "label": _run_label(r, varied, i, differs[r.get("strategy_id") or "?"]),
+            "label": _run_label(r, varied, i, differs[_group(r)]),
             "kpis": k, "years": {str(y): v for y, v in yrs.items()},
             "robust": robust_stats(yrs),
         })
@@ -539,7 +547,7 @@ def generate_report(runs: List[dict], title: str = "backtest-report",
     # ── UI_ONE_LOOK_20261225 ── one strategy at a time: [(strategy, {key: groups})]
     sens_by: List[Tuple[str, Dict[str, List[dict]]]] = []
     for sid, keys in differs.items():
-        idx = [i for i, r in enumerate(runs) if (r.get("strategy_id") or "?") == sid]
+        idx = [i for i, r in enumerate(runs) if _group(r) == sid]
         if keys:
             sens_by.append((sid, sensitivity({k: [varied[k][i] for i in idx] for k in keys}, [per_run[i] for i in idx])))
     several = len(differs) > 1
@@ -565,14 +573,14 @@ def generate_report(runs: List[dict], title: str = "backtest-report",
         md.append("No setting differs between runs of the same strategy." +
                   (" Each strategy runs with its own settings, listed at the end." if several else ""))
     else:
-        have = {sid: {k for i, r in enumerate(runs) if (r.get("strategy_id") or "?") == sid for k in varied if varied[k][i] is not None} for sid in differs}
+        have = {sid: {k for i, r in enumerate(runs) if _group(r) == sid for k in varied if varied[k][i] is not None} for sid in differs}
         if len(runs) <= SIDE_BY_SIDE:
             md.append(_md_table(["Setting"] + [_run_name(r) for r in runs],
-                                [[_axis_label(k)] + [_value(k, varied[k][i]) if k in have[r.get("strategy_id") or "?"] else "—" for i, r in enumerate(runs)] for k in order]))
+                                [[_axis_label(k)] + [_value(k, varied[k][i]) if k in have[_group(r)] else "—" for i, r in enumerate(runs)] for k in order]))
         else:
             tried = []
             for k in order:
-                vals = {_kind(k, v): v for v, r in zip(varied[k], runs) if k in have[r.get("strategy_id") or "?"]}
+                vals = {_kind(k, v): v for v, r in zip(varied[k], runs) if k in have[_group(r)]}
                 tried.append([_axis_label(k), ", ".join(_value(k, v) for v in sorted(vals.values(), key=_try_num))])
             md.append(_md_table(["Setting", "Value"], tried))
         md.append("")
@@ -695,7 +703,7 @@ def generate_report(runs: List[dict], title: str = "backtest-report",
     # ── UI_ONE_LOOK_20261225 ── what every run of a strategy has in common, as running text
     md.append("## Appendix — Settings that are the same")
     for sid in differs:
-        own = [r for r in runs if (r.get("strategy_id") or "?") == sid]
+        own = [r for r in runs if _group(r) == sid]
         flat = _settings(own[0])
         same = {k: v for k, v in flat.items() if k not in differs[sid]}
         on = sorted((_axis_label(k), _fmt_axis_value(k, v)) for k, v in same.items() if not _is_off(k, v))

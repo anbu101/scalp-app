@@ -1,5 +1,5 @@
 # backend/app/api/test_history_exit_day.py
-# ── STATEMENT_20261224 ── (DEF-247) TC-STMT-0001…0009
+# ── STATEMENT_20261224 ── (DEF-247) TC-STMT-0001…0009; TC-EMF-0589
 # Analytics counted a closed trade on the day it was ENTERED; the Dashboard, the Trades page and the fleet totals count it
 # on the day it CLOSED, so a position carried overnight sat on different days. /trades/history?day_by=exit counts closed
 # legs by exit day (IST). Proof: a seeded fortnight with carried positions, day by day against the Dashboard's own numbers
@@ -243,6 +243,22 @@ check("TC-STMT-0007 the strategy filter works with it", [r["strategy_id"] for r 
 check("TC-STMT-0007 all time = every row, all in range", len(allr) == len(ROWS) - 3 + 3 and all(r["in_range"] for r in allr), len(allr))
 since = H.get_trade_history(from_ts=ist("2026-12-07 00:00"), to_ts=None, strategy_id="TMA_V2", day_by="exit")
 check("TC-STMT-0007 a range with no end", [r["in_range"] for r in since] == [True, True], since)
+
+# ── TC-EMF-0589: ── EMBER_F_20270101 ── the charges of a real option trade are the ones the app stored for it; without them, those of its exchange ──
+from app.db import live_rows as LR   # noqa: E402
+db2 = TMP / "charges.db"
+with sqlite3.connect(db2) as c:
+    c.executescript(SCHEMA)
+    for col, kind in (*LR._NEW, ("token", "INTEGER"), ("sl_price", "REAL"), ("tp_price", "REAL"), ("created_at", "INTEGER")):
+        c.execute(f"ALTER TABLE trades ADD COLUMN {col} {kind}")
+    for rid, sym, ch in (("s1", "SENSEX2710785000CE", None), ("s2", "SENSEX2710785000CE", 77.77), ("n1", "NIFTY2710526200CE", None)):
+        c.execute("INSERT INTO trades (trade_id, strategy_id, symbol, trade_direction, qty, lots, entry_price, exit_price, exit_reason, entry_time, exit_time, state, total_charges)"
+                  " VALUES (?,'SNX_V1',?,'LONG',250,10,300,360,'TP',?,?,'CLOSED',?)", (rid, sym, ist("2027-01-07 10:00"), ist("2027-01-07 11:00"), ch))
+use(db2)
+got = {r["trade_id"]: (r["total_charges"], r["charges_est"], round(r["pnl_value"] - r["net_pnl"], 2)) for r in H.get_trade_history(from_ts=None, to_ts=None, strategy_id=None, day_by="exit")}
+bse, nse = (round(CR._model_charges(False, 300, 360, 250, x)[0], 2) for x in ("SENSEX2710785000CE", "NIFTY2710526200CE"))
+check("TC-EMF-0589 a real Sensex trade shows the charges stored with it, not an estimate; one without stored charges shows those of BSE, a NIFTY one those of NSE",
+      bse != nse and got == {"s1": (bse, True, bse), "s2": (77.77, False, 77.77), "n1": (nse, True, nse)}, (got, bse, nse))
 
 print(f"\n{'FAIL' if FAILS else 'OK'}: {len(FAILS)} failed")
 sys.exit(1 if FAILS else 0)

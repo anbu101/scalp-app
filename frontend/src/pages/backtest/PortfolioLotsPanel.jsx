@@ -6,7 +6,7 @@
 // ranges, ranked, with limits on drawdown, worst month, total lots and capital).
 // The maths is in portfolioLots.js; this file only draws it.
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { lotsSettingsOf, lotsModelOf, comboPlanOf, scanLotCombos, rankCombos, withCapital, rupeeKnobsOf,
+import { lotsSettingsOf, lotsModelOf, comboPlanOf, scanLotCombos, rankCombos, withCapital, rupeeKnobsOf, partLotsOf,
          RANKS, MAX_COMBOS, MAX_DIAL_LOTS } from "./portfolioLots";
 
 const FINDER_DEFAULTS = { open: false, ranges: {}, maxDD: "", worstMonth: "", maxTotalLots: "", capital: "", rank: "net" };
@@ -153,6 +153,10 @@ export default function PortfolioLotsPanel({ ui, selRuns, entries, sizing, patch
         Change a strategy's lots and every tab below follows at once: no new backtest. 0 leaves a strategy out. Each trade's gross P&L and
         its turnover charges (STT, exchange, stamp duty) move with the lots; the flat ₹20-an-order brokerage does not, so the figures
         match a real run at those lots.
+        {selRuns.map((r) => [r, partLotsOf(r, st.lots[r.strategy_id])]).filter(([, l]) => l.length).map(([r, l]) => (   // ── EMBER_F_20270101 ──
+          <span key={r.run_id} data-testid="pf-lots-parts"> Only near for {label(r.strategy_id)}: DTE × lots{" "}
+            {l.map((x) => `${x.dte}:${x.mult} makes ${x.real} ${x.real === 1 ? "lot" : "lots"} in a real run, here ${Number(x.here.toFixed(2))} are counted`).join("; ")}.</span>
+        ))}
         {knobs.length > 0 && (
           <span data-testid="pf-lots-knobs"> Rupee limits move with the lots, as they do live:{" "}
             {knobs.map(({ run, list }, i) => {

@@ -17,7 +17,7 @@ async function api(path, method = "GET", body) {
   return j;
 }
 const nameOf = (sid) => tradeName(sid, true);   // admin page
-const MEASURED = ["VET_V1", "IC_V2", "IC_V4", "TMA_V2", "TSG_V2", "BB_V3", "SNX_V1"];   // ── TRUST_TSG2_20261218 ──, SLIP_REPORT_20261229
+const MEASURED = ["VET_V1", "IC_V2", "IC_V4", "TMA_V2", "TSG_V2", "BB_V3", "SNX_V1", "EMC_V1"];   // ── TRUST_TSG2_20261218 ──, SLIP_REPORT_20261229, EMBER_F_20270101
 const VIEWS = [["CLEAN", "Clean sessions"], ["EXCL_KILL", "Without kill-button sessions"], ["ALL", "All sessions"]];
 const LINES = [["missed", "Missed"], ["extra", "Extra"], ["contract", "Other strike"], ["timing", "Timing"], ["human", "By hand"], ["ops", "Operations"],
   ["entry_px", "Entry price"], ["exit_px", "Exit price"], ["trigger_px", "Stop / target price"], ["path", "Other exit"], ["wing", "Wing"], ["charges", "Charges"]];

@@ -46,6 +46,30 @@ def lots_problem(strategy_id: str, before: dict, after: dict) -> str:
             return "Lots must be 1 or more."
         if n > MAX_LOTS:
             return f"Lots must be {MAX_LOTS} or fewer."
+    return ember_problem(before, after) if strategy_id == "EMC_V1" else ""
+
+
+# ── EMBER_F_20270101 ── (TD-438) what else Ember's Settings can change: its mode, five ways in, Sensex's expiry day, the units in a lot, days × lots
+EMBER_SWITCHES = {"sensex_expiry_on": "Sensex on its expiry day", "pause_on": "Pause", "trend_on": "Trend", "turn_on": "Turn", "trap_on": "Trap", "morning_on": "Morning put"}
+EMBER_UNITS = {"lot_size_n": "NIFTY", "lot_size_s": "Sensex"}
+
+
+def ember_problem(before: dict, after: dict) -> str:
+    """Why one of those is refused, "" when they are fine; as in lots_problem only what the save changes is judged."""
+    from app.backtest.engine.dte_lots import parse_dte_lot_mult
+    new = {k: v for k, v in after.items() if k not in before or type(v) is not type(before[k]) or v != before[k]}
+    if new.get(MODE_KEY, "OFF") not in ("OFF", "PAPER", "LIVE", "PAPER_LIVE"):
+        return "The mode is OFF, PAPER or LIVE."
+    for k, name in EMBER_SWITCHES.items():
+        if not isinstance(new.get(k, True), bool):
+            return f"{name} must be on or off."
+    for k, name in EMBER_UNITS.items():
+        v = new.get(k, 0)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 or v % 1:
+            return f"Units in a {name} lot must be a whole number, 0 = the contract's own lot."
+    days = new.get(DTE_KEY, {})
+    if not isinstance(days, dict) or len(parse_dte_lot_mult(days)) != len(days) or any(float(v) < 0 for v in days.values()):
+        return "DTE × lots must be like 0:2, 3:0 (trading days to expiry : times the lots, 0 = no trades that day)."
     return ""
 
 

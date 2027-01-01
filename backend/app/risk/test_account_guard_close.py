@@ -127,7 +127,7 @@ def t_not_ready():
     for sid, mod, made in (("EMC_V1", emc_runtime, {"closed": 0, "remaining": 0}), ("ORB_V1", orb_runtime, 0)):
         fresh(**{sid: "LIVE"})
         T.booked(sid, "LIVE", "E24000CE", "LONG", 100.0, at(hh=11) - 60)
-        mod._MANAGER = NS(pos=None)
+        mod._MANAGER = NS(pos=None, open_left=lambda: 0)              # ── EMBER_F_20270101 ── (Ember's says itself what a KILL has to wait for)
         KS._ADAPTERS[sid] = lambda made=made: made
         k = KS.kill(sid)
         check(f"TC-ACCG-0147b the same for {AG._name(sid)}", k["ok"] is False and k["remaining"] == 1 and MODES[sid] == "LIVE", k)

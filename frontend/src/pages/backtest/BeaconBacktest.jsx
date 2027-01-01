@@ -67,14 +67,14 @@ export function BeaconForm({ form, setForm, Field, inputStyle, sectionLabel }) {
   );
 }
 
-export function Table({ head, rows, first }) {   // ── SNX_V1_20261228 ── exported: Sphinx's results use the same table
+export function Table({ head, rows, first, even }) {   // ── SNX_V1_20261228 ── exported: Sphinx's results use the same table   // ── EMBER_F_20270101 ── even: the same shares of the width in every table, so the columns of tables under each other line up
   const cell = (right) => ({ padding: "7px 10px", textAlign: right ? "right" : "left", whiteSpace: "nowrap", borderTop: `1px solid ${colors.border.dark}` });
   return (
     <div style={{ overflowX: "auto" }}>
       <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
         <thead><tr>
           {[head, "Trades", "Won", "Net", "Worst trade", "Max drawdown"].map((h, i) => (
-            <th key={h} style={{ padding: "9px 10px", textAlign: i ? "right" : "left", ...typography.label, color: colors.text.muted }}>{h}</th>))}
+            <th key={h} style={{ padding: "9px 10px", width: even ? (i ? "16%" : "20%") : undefined, textAlign: i ? "right" : "left", ...typography.label, color: colors.text.muted }}>{h}</th>))}
         </tr></thead>
         <tbody>
           {rows.map((r) => (

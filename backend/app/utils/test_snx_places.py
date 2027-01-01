@@ -298,9 +298,9 @@ try:
     friend = LS.license_allows_strategy(S)
     LS.LICENSE_STATUS, LS.ENTITLEMENTS = keep
     check("TC-SNXP-0028", "an admin licence (\"*\") runs Sphinx without a change on the licence server; a licence with a list of strategies does not", admin is True and friend is False, (admin, friend))
-    AB.load_bindings = lambda: {S: "ANGELONE", "EMC_V1": "ANGELONE"}
+    AB.load_bindings = lambda: {S: "ANGELONE", "ORB_V1": "ANGELONE"}
     check("TC-SNXP-0029", "Sphinx cannot be put on Account 2 (Angel One knows NSE's contracts only), whatever the file says",
-          S not in AB.BINDABLE_STRATEGIES and AB.resolve_broker(S) == EF.get_broker_for_strategy(S) == "ZERODHA" and AB.resolve_broker("EMC_V1") == "ANGELONE", AB.resolve_broker(S))
+          S not in AB.BINDABLE_STRATEGIES and AB.resolve_broker(S) == EF.get_broker_for_strategy(S) == "ZERODHA" and AB.resolve_broker("ORB_V1") == "ANGELONE", AB.resolve_broker(S))
     from app.execution.strategy_executor import StrategyExecutor
     ex = tried(EF.get_executor_for_strategy, S)
     check("TC-SNXP-0030", "its orders pass the same guard as every LIVE strategy's (Stop button, loss limit, KILL, the other side held)", isinstance(ex, StrategyExecutor) and ex.broker == "ZERODHA", ex)

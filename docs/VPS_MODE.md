@@ -326,6 +326,8 @@ From the release after v12.0.78 a VPS is updated by an admin, not by its user:
   first, then writes `update-request.json` (`{"action": "rollback"}` for a roll-back) for
   `scalp-updater`, which installs, restarts, checks health and goes back by itself on a failure.
 - **Telegram**: `/update vps`, `/rollback vps`, `/restart vps` (add `force` to override the guards).
+- **Going back to a version before Ember's Edition F** (EMBER_F_20270101): set Ember to OFF first, with no Ember trade open. The older
+  version reads the same settings file and would trade its old rules in the mode that stands there, LIVE included.
 - The app's **Update banner is gone on a VPS** (`/system/version` says `managed_remotely`). The desktop
   app is unchanged.
 - Health (Support → Health) shows `vps_update`: the last update's state and the version it can go back to.
@@ -542,6 +544,16 @@ From the release after v12.0.78 a VPS is updated by an admin, not by its user:
 - Kept on the droplet in `DATA_DIR/sphinx_days/` (`license_server/sphinx_days.py`), per number of the reading rules
   (`sphinx_lines.RULES`), so another app version gets nothing instead of other numbers.
 - Log lines: `[SNX][HISTORY] … from the licence server {…}` on the machine, `[SNX][HANDOUT]` on the Mac.
+
+### 10g. Ember's option days for machines that lack them (EMBER_F_20270101, TD-438)
+- The same way as Sphinx's days (10f), through doors of their own: `POST /ember/days` from the sending Mac (17:10 and the retries,
+  and once more in the morning), `GET /ember/days` and `GET /ember/lines` from every machine that runs Ember. Its licence must
+  allow EMC_V1. NIFTY and Sensex come in two parts of 30 days each, because 60 days are over the 1 MB Caddy takes.
+- Kept on the droplet in `DATA_DIR/ember_days/` (`license_server/sphinx_days.py`), per number of the reading rules
+  (`ember_lines.RULES`), apart from Sphinx's.
+- Needs the licence server of January 2027. An older one answers 404: a machine then goes on with the days it has, and the
+  Mac's log says that the server does not know Ember's days yet.
+- Log line on the Mac: `[EMC][HANDOUT]`.
 
 ## 11. Migration checklist (per user)
 

@@ -23,6 +23,7 @@
 // move with the lots, as the live engines do with their per-lot settings.
 // rupeeKnobsOf() lists the ones a run carries so the page can say so.
 // A run that compounds on its own has no single lots figure and is refused.
+import { parseDteLotMult } from "./dteLots";
 import { baseLotsOf, lotCompOf } from "./lotCompounding";
 
 export const PF_LOTS_FENCE = "PF_LOTS_DIAL_20261219";
@@ -147,6 +148,15 @@ export function rupeeKnobsOf(run) {
     if (v > 0) out.push({ key, label, value: v, runLots: L0, perLot: L0 > 0 ? v / L0 : null });
   }
   return out;
+}
+
+// ── EMBER_F_20270101 ── DTE × lots that is no whole number ("0:1.5"). A real run trades whole lots on such a day, at least one (backtest/engine/dte_lots.py,
+// Python's rounding: half to the even number); the dial moves the run's own lots in proportion. The days where the two differ at `to` lots.
+const wholeLots = (base, mult) => { if (!(mult > 0)) return 0; const x = base * mult, f = Math.floor(x), up = x - f > 0.5 || (x - f === 0.5 && f % 2 === 1); return Math.max(1, up ? f + 1 : f); };
+export function partLotsOf(run, to) {
+  const cfg = (run && run.config) || {}, L0 = Math.floor(Number(baseLotsOf(cfg))) || 0, map = typeof cfg.dte_lot_mult === "string" ? parseDteLotMult(cfg.dte_lot_mult) : cfg.dte_lot_mult || {};
+  if (!(L0 > 0) || !(to > 0)) return [];
+  return Object.entries(map).map(([dte, m]) => ({ dte, mult: Number(m), here: (wholeLots(L0, Number(m)) * to) / L0, real: wholeLots(to, Number(m)) })).filter((x) => x.here !== x.real);
 }
 
 /* ── the combination scan ─────────────────────────────────────────────────────

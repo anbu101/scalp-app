@@ -614,6 +614,11 @@ def evening_job(now: Optional[float] = None) -> Optional[dict]:
             sphinx_share.evening(now)
         except Exception as e:
             _audit(f"Sphinx's days were not handed out: {type(e).__name__}")
+        try:                                               # ── EMBER_F_20270101 ── (TD-438) and Ember's
+            from app.engine.emc import ember_share
+            ember_share.evening(now)
+        except Exception as e:
+            _audit(f"Ember's days were not handed out: {type(e).__name__}")
         try:                                               # ── STOCK_SCREENER_20261231 ── (TD-434) the 10-year highs for the Fleet Monitor's stock screener
             from app.monitor import screener_highs
             screener_highs.evening(now)

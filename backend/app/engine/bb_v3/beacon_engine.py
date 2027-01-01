@@ -2,7 +2,7 @@
 #
 # ── BB3_PAPER_20261226 ── (TD-370) BB_V3 "Beacon": the live day loop. ── BB3_LIVE_20261229 ── (TD-409) PAPER and LIVE.
 #
-# Shape: EmcEngine's (Ember): its own daemon thread, REST only (no new KiteTicker), one tick() a second:
+# Shape: that of Ember's first engine: its own daemon thread, REST only (no new KiteTicker), one tick() a second:
 #   1. while a trade is open, the held option's price every 2 seconds: at or under the stop it sells. Nothing below can keep this
 #      from running (it needs no warm-up and no chain); a sale that has to be made is tried until it is through (pos.leaving).
 #      What is held from an earlier session is sold here too: the weekend call at 09:20, any other real option at 09:16;

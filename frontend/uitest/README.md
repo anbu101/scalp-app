@@ -74,6 +74,11 @@ Answers come from `payoff_fixture.py`: made-up positions put through the real ma
 
     PYTHONPATH=../backend python3 uitest/test_ui_snx.py         # its own port, so it may run while Scalp is open
 
+## EMC_V1 Ember, Edition F (EMBER_F_20270101)
+
+    PYTHONPATH=../backend python3 uitest/test_ui_ember.py       # the Backtest page; its own port, so it may run while Scalp is open
+    PYTHONPATH=../backend python3 uitest/test_ui_ember_panel.py [--shots FOLDER] [--only card,live,older,standard,panel,trades]   # Settings, the Dashboard panel and the lists of trades; its own port too
+
 ## Stop button and account loss limit (ACCOUNT_GUARD_20261224)
 
     PYTHONPATH=../backend python3 uitest/test_ui_stop_trading.py  # 125 checks: three layouts, two themes, 1440 and 390 px; its own port, so it may run while Scalp is open

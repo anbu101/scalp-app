@@ -1,5 +1,5 @@
 /* eslint-env node, es2020 */
-// frontend/scripts/test_portfolio_lots.mjs — ── PF_LOTS_DIAL_20261219 ── (TD-303) TC-PFLOTS-0001…0014
+// frontend/scripts/test_portfolio_lots.mjs — ── PF_LOTS_DIAL_20261219 ── (TD-303) TC-PFLOTS-0001…0019
 //
 // Backtest → Portfolio: "Set lots" (each strategy's lots changed on the page, no new run), the combination
 // finder, the Day · Week · Month tab and the Drawdowns tab.
@@ -258,6 +258,16 @@ await tc("TC-PFLOTS-0006", "The page names a run's plain-rupee limits and what t
 
 const three = () => compose([entryOf("A", 2), entryOf("B", 3), entryOf("V", 2)], { TMA_V2: 3, IC_V4: 2, VET_V1: 1 });
 
+await tc("TC-PFLOTS-0019", "DTE × lots that is no whole number (0:1.5) is rounded to whole lots, at least one, in a real run: the page names the lots of such a day where its figure "
+  + "is only near, and says nothing where it is exact", async () => {
+  const parts = (lots, mult, to) => L.partLotsOf(runOf("A", lots, { dte_lot_mult: mult }), to);
+  ok(JSON.stringify(parts(10, { 0: 1.5 }, 1)) === JSON.stringify([{ dte: "0", mult: 1.5, here: 1.5, real: 2 }]), JSON.stringify(parts(10, { 0: 1.5 }, 1)));
+  ok(JSON.stringify(parts(10, "0:1.5, 2:0.5, 3:0, 4:2", 1)) === JSON.stringify([{ dte: "0", mult: 1.5, here: 1.5, real: 2 }, { dte: "2", mult: 0.5, here: 0.5, real: 1 }]), "typed as text");
+  ok(JSON.stringify(parts(1, { 0: 1.5 }, 10)) === JSON.stringify([{ dte: "0", mult: 1.5, here: 20, real: 15 }]), JSON.stringify(parts(1, { 0: 1.5 }, 10)));
+  for (const [from, mult, to] of [[10, { 0: 1.5 }, 10], [10, { 0: 1.5 }, 20], [2, { 0: 1.5 }, 4], [10, { 0: 2, 3: 0 }, 1], [10, {}, 3], [10, undefined, 3], [10, "", 3], [10, { 0: 1.5 }, 0]])
+    ok(parts(from, mult, to).length === 0, `${from} → ${to} with ${JSON.stringify(mult)}: ${JSON.stringify(parts(from, mult, to))}`);
+});
+
 await tc("TC-PFLOTS-0007", "Net by day, week, month, quarter, year, financial year and DTE: every table adds up to the portfolio's net; the month "
   + "table is the page's own monthly table; weeks start on Monday and an idle week is listed; 31 Mar and 1 Apr (IST) fall in different "
   + "financial years; DTE runs 0 first, Unknown last, with its day counts", async () => {
@@ -441,6 +451,24 @@ await tc("TC-PFLOTS-0011", "On the page: Sizing → Set lots shows one stepper p
   click(q(p, '[data-testid="pf-lots-reset"]'));
   await until(() => kpi(p, "Combined Net P&L") === money(asRun.combinedNet) && q(p, '[data-testid="pf-lots-VET_V1"]').value === "2", "back to the run lots");
   p.unmount();
+});
+
+await tc("TC-PFLOTS-0020", "… and the sentence under the lots says so: which strategy, its DTE × lots, the lots of a real run and the lots counted here", async () => {
+  localStorage.clear();
+  RUNS.A.run.config.dte_lot_mult = { 0: 1.5, 3: 0 };
+  try {
+    const p = fresh();
+    await composed(p);
+    click(q(p, '[data-testid="pf-sizing-lots"]'));
+    await until(() => q(p, '[data-testid="pf-lots-panel"]'), "the dial");
+    ok(!q(p, '[data-testid="pf-lots-parts"]'), "nothing to say at the lots of the run");
+    click(q(p, '[data-testid="pf-lots-plus-TMA_V2"]'));
+    const said = await until(() => q(p, '[data-testid="pf-lots-parts"]'), "the sentence");
+    ok(said.textContent.trim() === "Only near for TMA2: DTE × lots 0:1.5 makes 4 lots in a real run, here 4.5 are counted.", said.textContent);
+    click(q(p, '[data-testid="pf-lots-plus-TMA_V2"]'));
+    await until(() => !q(p, '[data-testid="pf-lots-parts"]'), "4 lots are exact again");
+    p.unmount();
+  } finally { delete RUNS.A.run.config.dte_lot_mult; }
 });
 
 await tc("TC-PFLOTS-0012", "The lots are remembered for that set of strategies; with every strategy at 0 the page says so and keeps showing the figures as "

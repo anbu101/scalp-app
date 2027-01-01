@@ -737,52 +737,19 @@ DEFAULT_STRATEGY_CONFIGS = {
         "skip_expiry_day": False,
     },
     # ── ORB_V1 END ──
-    # ── EMC_V1_LIVE_20261011 BEGIN ── the SEALED configuration (2026-10-11,
-    # backtest d0df644b: ₹62.15L / DD ₹4.40L at 10 lots, 2020–26, 7/7 years).
-    # Keys are the backtest runner's own vocabulary — the live engine parses
-    # them with the runner's _merge_cfg / validate. User-facing: mode, lots,
-    # DTE × lots. Everything else is sealed.
-    # Live/backtest divergence ledger: (1) paper fills SL/TP at the first
-    # polled LTP through the level (backtest: AT the level); (2) entries at
-    # the market right after the decision minute (backtest: next 1m open);
-    # (3) no broker-side stop while the app is down; (4) a pending setup is
-    # not resurrected after a restart; (5) ── EMC_E_SEAL_20261212 ── nor is a
-    # pending re-arm after a TP (E11); (6) live warms the E10 arming state on
-    # the last warm-up sessions only (the backtest from its run start) — the
-    # same convergence the EMA pair already relies on.
+    # ── EMBER_F_20270101 ── BEGIN — EMC_V1 "Ember", Edition F (TD-438): what Settings can change. The rules are fixed and are NOT here: they come
+    # from engine/emc/ember_core.FLAT_DEFAULTS, for the backtest and the live engine alike. A file from before this edition is
+    # taken over by ember_settings() below.
     "EMC_V1": {
+        "edition": "F",
         "trade_execution_mode": "PAPER",
-        "underlying": "NIFTY",
         "lots": 1,
-        "lot_size": 0,                    # 0 = index constant (65)
-        "dte_lot_mult": {},
-        "skip_expiry_day": False,
-        "spot_tf": 5, "opt_tf": 5,
-        "ema_fast": 7, "ema_slow": 20,
-        "warmup_sessions": 5, "opt_warmup_sessions": 3, "opt_min_bars": 0,
-        "opt_check": "intrabar",
-        "direction": "BOTH",
-        "first_candle_cross": True,
-        "sel_prem_min": 150, "sel_prem_max": 200, "sel_pick": "highest",
-        "fill_mode": "next_open",
-        "sl_pts": 31, "tp_pts": 100,
-        "trail_on": False, "trail_trigger_pts": 20, "trail_gap_pts": 15,
-        "xover_exit": True,
-        "arm_skip_from": "09:30",
-        "arm_skip_to": "11:00",           # ── EMC_E_SEAL_20261212 ── was 10:00
-        "entry_cutoff": "14:00", "eod_square_off": "15:15",
-        "max_trades_per_day": 0, "max_losses_per_day": 4,
-        # ── EMC_E_SEAL_20261212 ── Edition E (TD-194, 12 Dec 2026): backtest
-        # 2020-08..2026-08, 10 lots, ₹0 slippage: ₹58.89L / DD ₹2.19L / 10 of 73
-        # months losing (the 2026-10-11 seal: ₹50.92L / ₹4.56L / 28 on the same
-        # realigned data). Runner vocabulary (E10–E13 in emc_v1_engine).
-        "arm_hyst_pct": 0.0075,           # a cross arms once EMA7 is 0.0075 % past EMA20
-        "rearm_after_tp": True,           # after a target, arm the same side again
-        "blackout_no_entry": True,        # no entries inside the 09:30–11:00 blackout
-        "expiry_sl_pts": 18,              # expiry day: SL 18 (31 on other days)
-        "expiry_entry_cutoff": "13:15",   # expiry day: no new entries from 13:15
+        "lot_size_n": 0, "lot_size_s": 0,  # units in a NIFTY and a Sensex lot, 0 = the contract's own (65; 20, and 25 from the 7 Jan 2027 expiry)
+        "dte_lot_mult": {},                # {"0": 2, "3": 0}: sessions left to the expiry of the contract traded that day → times the lots, 0 = no trades
+        "sensex_expiry_on": True,          # on the day Sensex's own weekly contract ends, Sensex's options instead of NIFTY's
+        "pause_on": True, "trend_on": True, "turn_on": True, "trap_on": True, "morning_on": True,      # the five ways in
     },
-    # ── EMC_V1_LIVE_20261011 END ──
+    # ── EMBER_F_20270101 ── END
     # ── BB3_PAPER_20261226 ── BEGIN — BB_V3 "Beacon" (TD-370): the BB3 study's candidate L, the backtest runner's own defaults
     # (engine/bb_v3/beacon_core.FLAT_DEFAULTS; test_beacon_engine checks they agree). Only mode and lots change in
     # Settings; the mode can be OFF, PAPER or LIVE (BB3_LIVE_20261229, TD-409). PAPER by default.
@@ -1143,6 +1110,21 @@ def _vet_min_premium_move(saved, merged: dict) -> None:
         write_audit_log(f"[CONFIG][VET_MIN_PREMIUM] skipped: {e!r}")
 
 
+# ── EMBER_F_20270101 ── (TD-438) Ember's Edition F has other rules, so other settings, than the editions before it. A file without its
+# "edition" is from before: it keeps its mode, its lots and its days × lots, the rest comes from the defaults. Nobody chose real money
+# for the new rules there: LIVE and PAPER_LIVE are PAPER until Settings are saved once; OFF stays OFF. From that save on the mode is
+# the one that was chosen. Used on every read (the file is not touched) and on every save: an app page from before the update, a
+# licence's change or Fleet Support can still send the old rules' keys, and what Ember does not know is left out.
+def ember_settings(saved) -> dict:
+    out, saved = deepcopy(DEFAULT_STRATEGY_CONFIGS["EMC_V1"]), saved if isinstance(saved, dict) else {}
+    before = saved.get("edition") != out["edition"]
+    keep = ("trade_execution_mode", "lots", "dte_lot_mult") if before else tuple(out)
+    out.update({k: deepcopy(saved[k]) for k in (*keep, "paper_lots") if k in saved})      # paper_lots: every strategy's own key (lots_whitelist)
+    if before and str(out["trade_execution_mode"]).upper() != "OFF":
+        out["trade_execution_mode"] = "PAPER"
+    return out
+
+
 def _get_strategy_path(strategy_id: str) -> Path:
     return STRATEGY_DIR / f"{strategy_id}.json"
 
@@ -1298,22 +1280,11 @@ def _load_strategy_config_ex_uncached(strategy_id: str):   # ── SCALP_BT_CFG
             and not (merged.get("trend_rules") or {}).get("enabled"):
         merged["weekend_kicker"] = {**merged.get("weekend_kicker", {}), "enabled": False}
 
-    # ── EMC_E_SEAL_20261212 ── Edition E became the EMC_V1 default in
-    # the release after v12.0.62. A file saved before it (no arm_hyst_pct key) that still holds
-    # the untouched 2026-10-11 seal moves to E in full (its blackout 09:30–10:00
-    # becomes 09:30–11:00; the new keys come from the default above) — the
-    # seal is not user-editable, so nobody chose those values. A file whose
-    # sealed keys were edited by hand keeps them, with the E rules OFF, so it
-    # never runs half of Edition E.
-    if strategy_id == "EMC_V1" and isinstance(cfg, dict) and "arm_hyst_pct" not in cfg:
-        _seal = {"ema_fast": 7, "ema_slow": 20, "sl_pts": 31, "tp_pts": 100, "sel_prem_min": 150,
-                 "sel_prem_max": 200, "entry_cutoff": "14:00", "eod_square_off": "15:15",
-                 "max_losses_per_day": 4, "arm_skip_from": "09:30", "arm_skip_to": "10:00"}
-        if all(k not in cfg or cfg[k] == v for k, v in _seal.items()):
-            merged["arm_skip_to"] = "11:00"
-        else:
-            merged.update({"arm_hyst_pct": 0.0, "rearm_after_tp": False, "blackout_no_entry": False,
-                           "expiry_sl_pts": 0, "expiry_entry_cutoff": ""})
+    if strategy_id == "EMC_V1":   # ── EMBER_F_20270101 ──
+        merged = ember_settings(cfg)
+        if not isinstance(merged["dte_lot_mult"], dict):   # typed into the file as "0:2, 3:0": the engine reads that, the page shows a table
+            from app.backtest.engine.dte_lots import parse_dte_lot_mult
+            merged["dte_lot_mult"] = {str(k): int(v) if v == int(v) else v for k, v in parse_dte_lot_mult(merged["dte_lot_mult"]).items()}
 
     # --------------------------------------------------
     # MIGRATION: strip target_override from persisted
@@ -1442,6 +1413,8 @@ _IC4_ED2_SAVE_WARNED = set()   # ── IC_ADJ_GRID_20261214 ── a failed mig
 
 
 def save_strategy_config(strategy_id: str, cfg: dict):
+    if strategy_id == "EMC_V1":   # ── EMBER_F_20270101 ── whoever saves
+        cfg = ember_settings(cfg)
     path = _get_strategy_path(strategy_id)
     path.parent.mkdir(parents=True, exist_ok=True)
 

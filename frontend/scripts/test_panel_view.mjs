@@ -2,15 +2,15 @@
 // frontend/scripts/test_panel_view.mjs — ── UI_ONE_LOOK_20261225 ── (TD-360, findings 10, 16, 29 and 34) TC-UIPAN-0081…: the one panel as it is drawn,
 // what it reads, and what stands under it. The numbers and words of each strategy: test_panel_models.mjs; the buttons: test_panel_close.mjs.
 //   node frontend/scripts/test_panel_view.mjs
-import { ALL, CONDOR, LTP, NOW, REPAIR, ROWS, TMA2, VET, clone, icState, std, ts, tsg2, STRANGLE, tsgLeg } from "./panel_answers.mjs";
+import { ALL, CONDOR, LTP, NOW, REPAIR, ROWS, TMA2, VET, clone, ember, emberDay, emberSensex, icState, std, ts, tsg2, STRANGLE, tsgLeg } from "./panel_answers.mjs";
 import { answer, app, clock, done, load, ok, page, same, size, sleep, tc, text, until } from "./panel_dom.mjs";
 
 const M = load(`
 import StrategyPanel from "./components/panel/StrategyPanel.jsx"; import PanelHost from "./components/panel/PanelHost.jsx"; import { modelOf } from "./components/panel/models.js"; import * as closing from "./components/panel/closing.js";
 import IC from "./strategies/ic/ICPanel.jsx"; import T1 from "./strategies/tsg_v1/TSGV1Panel.jsx"; import T2 from "./strategies/tsg_v1/TSGV2Panel.jsx"; import TMA from "./strategies/tma/TMAPanel.jsx"; import TMA2 from "./strategies/tma2/TMA2Panel.jsx";
-import VET from "./strategies/vet/VETPanel.jsx"; import ORB from "./strategies/orb/ORBPanel.jsx"; import EMC from "./strategies/emc/EMCPanel.jsx"; import BRK from "./strategies/brk/BRKPanel.jsx"; import KillSwitch from "./components/KillSwitch.jsx";
+import VET from "./strategies/vet/VETPanel.jsx"; import ORB from "./strategies/orb/ORBPanel.jsx"; import BRK from "./strategies/brk/BRKPanel.jsx"; import KillSwitch from "./components/KillSwitch.jsx";
 import S1 from "./strategies/scalp/ScalpPanel.jsx"; import S3 from "./strategies/scalp_v3/ScalpV3Panel.jsx"; import S5 from "./strategies/scalpv5/ScalpV5Panel.jsx"; import HA from "./strategies/ha_v1/HAPanel.jsx";
-const OLD = { IC_V1: IC, IC_V2: IC, IC_V4: IC, TSG_V1: T1, TSG_V2: T2, TMA_V1: TMA, TMA_V2: TMA2, VET_V1: VET, ORB_V1: ORB, EMC_V1: EMC, BRK_V1: BRK, SCALP_V1: S1, SCALP_V3: S3, SCALP_V5: S5, HA_V1: HA };
+const OLD = { IC_V1: IC, IC_V2: IC, IC_V4: IC, TSG_V1: T1, TSG_V2: T2, TMA_V1: TMA, TMA_V2: TMA2, VET_V1: VET, ORB_V1: ORB, BRK_V1: BRK, SCALP_V1: S1, SCALP_V3: S3, SCALP_V5: S5, HA_V1: HA };
 export { closing, modelOf };
 export const panel = (p) => <StrategyPanel {...p}><div id="buttons" /></StrategyPanel>;
 export const host = (p) => <PanelHost {...p} />;
@@ -50,7 +50,7 @@ await tc("TC-UIPAN-0083", "on the phone a leg is two lines, not a row of a table
 
 /* what must not reach a standard user's page: every level, threshold and time rule of the admin's answer, in the ways it could be written */
 const RULES = {
-  IC_V2: [136.3, 124.95], TSG_V1: [35000, 3500, "volatility"], TSG_V2: [35000, 3500, 150, "volatility", "noon"], TMA_V2: [287.1, 38.3, "41230019"], VET_V1: [99.7, 14.25, "15:15", "14:30"], ORB_V1: [213, 25439, 25461.2, 25388.6], EMC_V1: [87, 218, 100, 31], BRK_V1: [150, 243, 180, 176.2],
+  IC_V2: [136.3, 124.95], TSG_V1: [35000, 3500, "volatility"], TSG_V2: [35000, 3500, 150, "volatility", "noon"], TMA_V2: [287.1, 38.3, "41230019"], VET_V1: [99.7, 14.25, "15:15", "14:30"], ORB_V1: [213, 25439, 25461.2, 25388.6], EMC_V1: [82.6, 25594.7, 25531.6, "11:19", "15:01", "rend", "rap", "crowd", "verages", "NIFTY 2"], BRK_V1: [150, 243, 180, 176.2],
   SCALP_V1: [130, 200], SCALP_V3: [64, 70, 90], SCALP_V5: [65, 100], HA_V1: [70, 100],
 };
 const written = (v) => (typeof v === "string" ? [v] : [v.toFixed(2), v.toLocaleString("en-IN", { minimumFractionDigits: 2 }), ...(v >= 1000 ? [v.toLocaleString("en-IN"), String(v)] : [`"${v}"`])]);
@@ -62,7 +62,7 @@ await tc("TC-UIPAN-0084", "a standard user's page (text, tooltips, attributes) h
           const html = it("section").outerHTML.replace(/ style="[^"]*"/g, "");
           for (const v of RULES[id].flatMap(written)) { const hit = html.match(new RegExp(`.{0,80}(?<![\\d,.])${v.replace(/[.]/g, "\\.")}(?![\\d]|[.,]\\d).{0,40}`)); ok(!hit, `${id}, ${what}: ${v} in ${hit?.[0]}`); }
           ok(!/ADJ|NOON|L\d#|protection|repair|condor hint|(stop|target) (hit|reached)/i.test(html.replace("Iron condor", "")), `${id}, ${what}: ${html.match(/.{40}(ADJ|NOON|L\d#|protection|repair).{20}/i)?.[0]}`);
-          ok(all("[data-bar=target], [data-bar=stop], [data-bar=day], [data-testid=panel-trail]").length === 0 && !tid("panel-details"), `${id}, ${what}: a bar to a level, or the details`);
+          ok(all("[data-bar=target], [data-bar=stop], [data-bar=day], [data-bar=index], [data-testid=panel-trail]").length === 0 && !tid("panel-details"), `${id}, ${what}: a bar to a level, or the details`);
           ok(!id.startsWith("ORB") || all("[data-bar]").length === 1, `${id}: no bar`);
         });
       }
@@ -86,7 +86,9 @@ await tc("TC-UIPAN-0086", "nothing read yet is \"Loading…\", a strategy that c
 const JARGON = /\b(KILL|square[- ]?off|MTM|LTP|SL|TP|GTT|hedge|wing|IV|MTC|DTE|OTM|ITM|FLAT|ARMED|EOD|XOVER|ADJ|NIFTY\d\w+)\b/i;
 await tc("TC-UIPAN-0087", "no word of the trade's machine room outside the details, for nobody", async () => {
   const more = { IC_V1: icState([...CONDOR.map((l) => ({ ...l, carried: true, entry_date: "2026-11-16", gtt_ids: [] })), REPAIR], { mode: "PAPER" }, { mtc_fired: true, carry_committed: true }), TSG_V2: tsg2([...STRANGLE, tsgLeg("L2ADJ1", "BUY", "PE", 24650, 140, 151.5, 0.15, { iv_threshold: null }), tsgLeg("NOON", "BUY", "CE", 25500, 110, 121, 0.14, { iv_threshold: null })]) };
-  for (const [id, d] of [...Object.entries(ALL), ...Object.entries(more)]) for (const admin of [true, false]) for (const phone of [false, true]) await see(draw(id, admin ? clone(d) : std(id, clone(d)), { admin, phone }), async () => { const t = text(); ok(!JARGON.test(t), `${id} ${admin ? "admin" : "user"}: "${t.match(JARGON)?.[0]}" in ${t}`); });
+  const idle = [ember(), emberSensex(), ember({ day: { ...emberDay, entries: 1, losing: 1 } }), ember({ size: { lots: 0, lot: 65, tag: "skip" }, phase: "REFUSED", refused: "DTE_SKIP: 2 sessions left, x 0" }),   // ── EMBER_F_20270101 ── Ember while it waits: the whole idea of the day in words
+    ember({ readings: { ...ember().readings, quiet: null, loud: null, note: "no option prices of NIFTY since 10:12" } }), ember({ phase: "REFUSED", refused: "EMC_NO_HISTORY: NIFTY: the option prices of only 3 of its last 14 sessions are stored on this computer, Ember needs 9" })].map((d) => ["EMC_V1", d]);
+  for (const [id, d] of [...Object.entries(ALL), ...Object.entries(more), ...idle]) for (const admin of [true, false]) for (const phone of [false, true]) await see(draw(id, admin ? clone(d) : std(id, clone(d)), { admin, phone }), async () => { const t = text(); ok(!JARGON.test(t), `${id} ${admin ? "admin" : "user"}: "${t.match(JARGON)?.[0]}" in ${t}`); });
 });
 
 await tc("TC-UIPAN-0088", "the details are the admin's and closed; the legs of a trade that has ended stand in a fold for everybody", async () => {
@@ -108,9 +110,12 @@ const host = (id, d, fn, routes = {}, { fast, ...o } = {}) => { M.closing.forget
 const PACE = { IC_V2: 5000, TSG_V1: 4000, TSG_V2: 4000, TMA_V1: 5000, TMA_V2: 5000, VET_V1: 4000, ORB_V1: 4000, EMC_V1: 4000, BRK_V1: 4000, SCALP_V1: 3000, SCALP_V3: 3000, SCALP_V5: 3000, HA_V1: 3000 };
 
 await tc("TC-UIPAN-0089", "it asks the app for nothing the old panel and its KILL bar did not ask for, and not more often", async () => {
+  let orb = null;   // ── EMBER_F_20270101 ── Ember has no old panel any more: Outrider's calls at its own address, and Outrider's pace
   for (const id of [...IDS, "TMA_V1"]) {
     const d = clone(ALL[id] || TMA2), pace = () => app.every.filter((e) => e.startsWith("setInterval")).map((e) => Number(e.split(" ")[1])); let was, slow;
-    await page(M, () => M.old(id, LTP), { ...R(id, d), ...cfgOf(id, d) }, async () => { await sleep(60); was = new Set(app.asked); slow = Math.min(...pace()); });
+    if (id === "EMC_V1") [was, slow] = [new Set([...orb].map((x) => x.replace("orb_v1", "emc_v1"))), PACE.ORB_V1];
+    else await page(M, () => M.old(id, LTP), { ...R(id, d), ...cfgOf(id, d) }, async () => { await sleep(60); was = new Set(app.asked); slow = Math.min(...pace()); });
+    if (id === "ORB_V1") orb = was;
     await host(id, d, async () => { await until(() => it("section")?.dataset.open === "1", `${id}: the trade`); await sleep(60); same([...new Set(app.asked)].filter((a) => !was.has(a)), [], `${id}: asked in addition`); same([Math.min(...pace()), PACE[id]], [slow, slow], `${id}: the pace`); });
   }
 });

@@ -45,6 +45,7 @@ const ORDERED_IDS = [
   "BB_V3",    // ── BB3_PAPER_20261226 ──
   "SNX_V1",   // ── SNX_V1_20261228 ──
 ];
+const NO_TWIN = ["BB_V3", "SNX_V1", "EMC_V1"];   // ── SNX_V1_20261228 ── ── BB3_LIVE_20261229 ── ── EMBER_F_20270101 ── Beacon, Sphinx and Ember have no PAPER + LIVE
 
 /* Mirror of backend LOTS_PATHS grouped into user-facing fields. A field
    with several paths writes the SAME value to each (IC legs uniform). */
@@ -65,7 +66,7 @@ const LOTS_FIELDS = {
   TMA_V2:    [{ label: "Number of Lots", helper: "For both legs of every trade.", paths: ["s1.main.lots", "s1.hedge.lots"] }],
   VET_V1:    [{ label: "Number of Lots", helper: "One trade at a time, every leg with these lots.", paths: ["quantity.lots"] }],
   ORB_V1:    [{ label: "Number of Lots", helper: "For every trade it takes.", paths: ["lots"] }],   // ── ORB_V1 ──
-  EMC_V1:    [{ label: "Number of Lots", helper: "For every trade it takes.", paths: ["lots"] }],   // ── EMC_V1_LIVE_20261011 ──
+  EMC_V1:    [{ label: "Number of Lots", helper: "For every trade it takes. 1 lot = 65 NIFTY units, or 25 Sensex units.", paths: ["lots"] }],   // ── EMC_V1_LIVE_20261011 ── ── EMBER_F_20270101 ──
   BRK_V1:    [{ label: "Number of Lots", helper: "For every trade it takes. 1 lot = 65 units.", paths: ["quantity.lots"] }],   // ── BRK_V1 ──
   BB_V3:     [{ label: "Number of Lots", helper: "For every trade it takes. 1 lot = 30 BankNifty units.", paths: ["lots"] }],   // ── BB3_PAPER_20261226 ──
   SNX_V1:    [{ label: "Number of Lots", helper: "For every trade it takes. 1 lot = 25 Sensex units.", paths: ["lots"] }],   // ── SNX_V1_20261228 ──
@@ -276,8 +277,8 @@ function StrategyDetail({ id, shown, busy, maxLots, canLive, askSave, forms, onS
           <div style={{ marginTop: spacing.lg }}><SettingsLoadFailed onRetry={retry} unreadable={failed.unreadable} /></div>
         ) : (<>
         {/* ── AUDIT_FIXES_20261224 END ── */}
-        <Field label="Mode" helper="OFF: no new trades. PAPER: practice. LIVE: real orders. PAPER + LIVE: both. Counts from the next trade.">
-          <ModeToggle value={mode} onChange={setMode} modes={id === "BB_V3" || id === "SNX_V1" ? ["OFF", "PAPER", "LIVE"] : undefined} />   {/* ── SNX_V1_20261228 ── ── BB3_LIVE_20261229 ── Sphinx and Beacon have no PAPER + LIVE */}
+        <Field label="Mode" helper={`OFF: no new trades. PAPER: practice. LIVE: real orders. ${NO_TWIN.includes(id) ? "" : "PAPER + LIVE: both. "}Counts from the next trade.`}>
+          <ModeToggle value={mode} onChange={setMode} modes={NO_TWIN.includes(id) ? ["OFF", "PAPER", "LIVE"] : undefined} />
         </Field>
         {/* ── UI_SAY_IT_20261225 ── the server saves PAPER then (config_routes._whitelist_merge); it did so without a word */}
         {!canLive && isLiveMode(mode) && (

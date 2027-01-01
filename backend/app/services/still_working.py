@@ -218,9 +218,11 @@ def _stops_stand(sid: str) -> bool:
             from app.engine.brk.brk_runtime import get_brk_manager
             pos = get_brk_manager().pos
             return pos.mode == "LIVE" and bool(pos.gtt_id)
-        if sid in ("SNX_V1", "BB_V3"):                     # ── SNX_BROKER_STOP_20261229 ──
+        if sid in ("SNX_V1", "BB_V3", "EMC_V1"):           # ── SNX_BROKER_STOP_20261229 ── ── EMBER_F_20270101 ── Ember
             if sid == "SNX_V1":
                 from app.engine.snx_v1.sphinx_runtime import get_snx_manager as get
+            elif sid == "EMC_V1":
+                from app.engine.emc.emc_runtime import get_emc_manager as get
             else:
                 from app.engine.bb_v3.beacon_runtime import get_bb3_manager as get
             return get().stop_at_zerodha()

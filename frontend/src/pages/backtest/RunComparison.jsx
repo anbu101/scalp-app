@@ -30,6 +30,7 @@ import { lotCompOf, lotCompChip, scaleLots, lotSizeOf, perBaseLotOf } from "./lo
 import { fibParamSummary, isFibConfig } from "./fibConfig";   // ── FIB_V1_20261224 ──
 import { bb3ParamSummary, bb3Stored, isBb3Config } from "./beaconConfig";   // ── BB3_BACKTEST_20261226 ──
 import { snxParamSummary, snxForCompare, isSnxConfig } from "./sphinxConfig";   // ── SNX_V1_20261228 ──
+import { emberParamSummary, isEmberConfig, runGroup } from "./emberConfig";   // ── EMBER_F_20270101 ──
 import { Button } from "../../components/kit/ui";   // ── UI_SAY_IT_20261225 ──
 import { fmtDay, fmtMoney, fmtStamp } from "../../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
 import { differing, flatten, keyWords, partsOfLine, partsText, runDiffs, valueWords } from "./runDiff";   // ── UI_ONE_LOOK_20261225 ── what tells the runs of one strategy apart
@@ -568,6 +569,7 @@ function ownLine(cfg) {
   if (isFibConfig(cfg)) return fibParamSummary(cfg);   // ── FIB_V1_20261224 ──
   if (isBb3Config(cfg)) return bb3ParamSummary(cfg);   // ── BB3_BACKTEST_20261226 ──
   if (isSnxConfig(cfg)) return snxParamSummary(cfg);   // ── SNX_V1_20261228 ──
+  if (isEmberConfig(cfg)) return emberParamSummary(cfg);   // ── EMBER_F_20270101 ── a run of the older rules has its line below
   if (cfg.sel_prem_min != null && cfg.ema_slow != null) {   // ── EMC_V1_20261011 ── key: sel_prem_min + ema_slow
     return emcParamSummary(cfg);
   }
@@ -634,11 +636,11 @@ function paramParts(run) {
   if (cfg.quantity?.lots != null) out.push({ name: "Lots", value: String(cfg.quantity.lots) });
   return out;
 }
-const forDiff = (runs) => runs.map((r) => ({ id: r.run_id, group: r.strategy_id, config: isSnxConfig(r.config) ? snxForCompare(r.config) : isBb3Config(r.config) ? bb3Stored(r.config) /* ── LIVE_FILL_20261229 ── */ : r.config }));   // ── SNX_WEEKEND_20261229 ── a Sphinx run from before the weekend trade ran without it: "off", not "not set"
+const forDiff = (runs) => runs.map((r) => ({ id: r.run_id, group: runGroup(r) /* ── EMBER_F_20270101 ── its two sets of rules are never held against each other */, config: isSnxConfig(r.config) ? snxForCompare(r.config) : isBb3Config(r.config) ? bb3Stored(r.config) /* ── LIVE_FILL_20261229 ── */ : r.config }));   // ── SNX_WEEKEND_20261229 ── a Sphinx run from before the weekend trade ran without it: "off", not "not set"
 const diffsOf = (runs) => runDiffs(forDiff(runs));
 /** One run's line; name = how the page calls its strategy. The only run of its strategy has nothing to be held against: all its settings. */
 function diffWords(d, run, name) {
-  if (d?.state === "same") return `Same settings as the other ${name} runs here`;
+  if (d?.state === "same") return `Same settings as the other ${name}${isEmberConfig(run.config) ? " Edition F" : ""} runs here`;   // ── EMBER_F_20270101 ──
   return partsText(d?.state === "differs" ? d.parts : paramParts(run)) || "—";
 }
 /** What the settings filter looks through: the old short form, the names, and every setting in the words of the list and the report. */
@@ -1572,7 +1574,7 @@ function CompareView({
   const diffs = diffsOf(runs);
   // the names and the rule of the list and the report: a setting counts when it differs between runs of one strategy
   const { keys, flat } = differing(forDiff(runs));
-  const rowOf = (k) => ({ key: k, label: keyWords(k), vals: cols.map(({ run: r }) => (k in flat.get(r.run_id) || keys.get(r.strategy_id).includes(k) ? valueWords(k, flat.get(r.run_id)[k]) : null)) });
+  const rowOf = (k) => ({ key: k, label: keyWords(k), vals: cols.map(({ run: r }) => (k in flat.get(r.run_id) || keys.get(runGroup(r)).includes(k) ? valueWords(k, flat.get(r.run_id)[k]) : null)) });
   const differ = [...new Set([...keys.values()].flat())].map(rowOf);
   const shownParams = allParams ? [...new Set([...flat.values()].flatMap((f) => Object.keys(f)))].sort().map(rowOf) : differ;
 

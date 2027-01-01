@@ -24,8 +24,7 @@
 # ── TRADE_REPLAY_HOLD_20261030 ── + IN TRADE: each open position's exit
 # conditions, SL and TP (waiting.explain_hold), same cross-checks.
 # ── TRADE_REPLAY_METER_20261030 ── + the sentiment meter built from them.
-# ── TRADE_REPLAY_LVB_20261030 ── + LVB levels (lvb_conditions), EMC setups
-# consumed by a fill and the daily cap, money/timed formatting.
+# ── TRADE_REPLAY_LVB_20261030 ── + money/timed formatting.
 #
 #   cd backend && PYTHONPATH=$PWD python3 app/backtest/replay/test_live_replay.py
 
@@ -680,15 +679,17 @@ check("VET: headline names the condition and the target side", "Condition" in wt
       or "SELL CE" in wt["headline"] or "flat" in wt["headline"]), wt["headline"])
 check("VET: a condition held from a previous session is dated", "Mon" in wt["headline"] or "since 1" in wt["headline"]
       or "since 0" in wt["headline"], wt["headline"])
+# ── EMBER_F_20270101 ── Ember, Edition F: its reading comes from the running engine (test_readings_ember.py), like Beacon's and Sphinx's. The day is one on which
+# Sensex's weekly contract ends (a Tuesday in 2025), so the switch is off here: the candles of this suite are NIFTY's
+(SL.STRATEGY_DIR / "EMC_V1.json").write_text(json.dumps({"edition": "F", "sensex_expiry_on": False}))
 w = watch("EMC_V1", 11, 2)
 wt = w["waiting"]
-gap = last_line(w, "EMA 7") - last_line(w, "EMA 20")
-check("EMC: EMA7−EMA20 gap = the chart's lines", wt["items"][0]["value"] == f"{gap:+,.1f}", (wt["items"][0], gap))
-check("EMC: names the next arming cross", ("DOWN" if gap > 0 else "UP") in wt["headline"] or "armed" in wt["headline"], wt["headline"])
+check("Ember without a running engine: not known, and why; the chart has its 5-minute averages 7 and 20", wt["status"] == "unknown" and "not running in this app" in wt["headline"]
+      and wt["meter"]["score"] is None and last_line(w, "EMA 7") is not None and last_line(w, "EMA 20") is not None, (wt, [o.get("label") for o in w["spot"]["overlays"]]))
 check("TSG: time-based entry at 09:16", "09:16" in watch("TSG_V1", 11, 2)["waiting"]["headline"])
 # ── TRADE_REPLAY_WAIT_FIX1_20261029 ── mid-5m-bar (11:01:30 → bar 11:00–11:05) while the
 # 15m padding runs to 11:15: the provisional line is about THIS bar only
-for _sid in ("TMA_V2", "VET_V1", "EMC_V1", "TMA_V1"):
+for _sid in ("TMA_V2", "VET_V1", "TMA_V1"):
     _p = watch(_sid, 11, 1)["waiting"].get("provisional") or ""
     check(f"{_sid}: provisional names the forming bar's own close (11:05, not a padded 11:15)", "closes 11:05" in _p, _p)
 check("EMC watch: trade-only builder notes dropped", not any("not found in the drawn sessions" in n
@@ -804,26 +805,12 @@ check("VET: the held-condition item agrees with the watch chart's own condition 
       cond["text"] == "condition +1 held" and (cond["value"] == "now +1") == ("+1" in w_["headline"] and "Condition +1" in w_["headline"]),
       (cond, w_["headline"]))
 check("VET: status exit exactly when the condition left +1", (h["status"] == "exit") == (cond["ok"] is False) or h["status"] == "exit")
-# EMC open BUY CE (paper_trades) with SL −31 / TP +100
+# ── EMBER_F_20270101 ── an open trade of Ember's that its engine has not taken up (none runs here): not known, never calm
 _emc_ep = px(CE, ts_of(D25, 10, 40))
-paper_row("EMC-OPEN", "EMC_V1", CE, "CE", "LONG", ts_of(D25, 10, 40), _emc_ep, sl=_emc_ep - 31, tp=_emc_ep + 100)
+paper_row("EMC-OPEN", "EMC_V1", CE, "CE", "LONG", ts_of(D25, 10, 40), _emc_ep, sl=round(_emc_ep * .7, 2), tp=0)
 APP.commit()
-r = hold("EMC-OPEN", 11, 2, _emc_ep - 10)
-h = r["waiting"]
-egap = last_line(r, "EMA 7") - last_line(r, "EMA 20")
-xo = [x for x in h["items"] if x["text"].startswith("XOVER")]
-check("EMC open: SL / TP / EOD items", any(x["text"].startswith("SL ") for x in h["items"]) and
-      any(x["text"].startswith("TP ") for x in h["items"]) and any("EOD square-off 15:15" in x["text"] for x in h["items"]), h["items"])
-sl = [x for x in h["items"] if x["text"].startswith("SL ")][0]
-check("EMC: long SL 31 below entry, LTP 10 below → 21 away, 32% of the way", sl["value"].startswith("21.00 away")
-      and "32% of the way" in sl["value"], sl)
-# ── LEG_BAR_20261120
-_tp = [x for x in h["items"] if x["text"].startswith("TP ")][0]
-_b = sl.get("bar") or {}
-check("TC-LEGBAR-0002 EMC: SL and TP items of one leg carry the same bar (SL −31, TP +100, LTP −10, entry)",
-      _b and _b == _tp.get("bar") and _b["sl"] == round(_emc_ep - 31, 2) and _b["tp"] == round(_emc_ep + 100, 2)
-      and _b["tp_label"] == "TP" and _b["ltp"] == round(_emc_ep - 10, 2) and _b["entry"] == round(_emc_ep, 2), (_b, _tp))
-check("EMC: XOVER item (if xover_exit on) = the chart's spot EMA gap", (not xo) or xo[0]["value"] == f"{egap:+,.1f}", (xo, egap))
+h = hold("EMC-OPEN", 11, 2, _emc_ep - 10)["waiting"]
+check("Ember open, no engine: exit pressure not known, and why", h.get("mode") == "hold" and h["status"] == "unknown" and "has not taken this trade up" in h["headline"] and h["meter"]["score"] is None, h)
 # TSG open strangle (4 legs, 25 Feb 09:16) — time exit + basket MTM
 _live25 = [k for k in ("atm_ce", "atm_pe", "cew", "pew", "ce", "pe")
            if src.execute("SELECT 1 FROM backtest_candles_1m WHERE tradingsymbol=? AND ts=?", (SYMS[k], ts_of(D25, 9, 16))).fetchone()]
@@ -835,11 +822,21 @@ r = hold("TSG-O1", 11, 2, 80.0, live=False)
 h = r["waiting"]
 check("TSG open: time exit and basket MTM", h.get("mode") == "hold" and any(x["text"].startswith("time exit") for x in h["items"])
       and any(x["text"].startswith("basket MTM") for x in h["items"]), h)
-paper_row("ORB-OPEN", "ORB_V1", SYMS["atm_pe"], "PE", "LONG", ts_of(D25, 10, 0), px(SYMS["atm_pe"], ts_of(D25, 10, 0)), sl=40.0, tp=160.0)
+_orb_ep = px(CE, ts_of(D25, 10, 0))
+paper_row("ORB-OPEN", "ORB_V1", CE, "CE", "LONG", ts_of(D25, 10, 0), _orb_ep, sl=_orb_ep - 31, tp=_orb_ep + 100)
 APP.commit()
-r = hold("ORB-OPEN", 11, 2, 80.0)
+r = hold("ORB-OPEN", 11, 2, _orb_ep - 10)
 check("ORB open: per-leg SL/TP, says its other exits are not tracked",
-      "not tracked" in r["waiting"]["headline"] and any(x["text"].startswith("SL 40.00") for x in r["waiting"]["items"]), r["waiting"])
+      "not tracked" in r["waiting"]["headline"] and any(x["text"].startswith(f"SL {_orb_ep - 31:,.2f}") for x in r["waiting"]["items"]), r["waiting"])
+sl = [x for x in r["waiting"]["items"] if x["text"].startswith("SL ")][0]
+check("ORB: long SL 31 below entry, LTP 10 below → 21 away, 32% of the way", sl["value"].startswith("21.00 away")
+      and "32% of the way" in sl["value"], sl)
+# ── LEG_BAR_20261120
+_tp = [x for x in r["waiting"]["items"] if x["text"].startswith("TP ")][0]
+_b = sl.get("bar") or {}
+check("TC-LEGBAR-0002 ORB: SL and TP items of one leg carry the same bar (SL −31, TP +100, LTP −10, entry)",
+      _b and _b == _tp.get("bar") and _b["sl"] == round(_orb_ep - 31, 2) and _b["tp"] == round(_orb_ep + 100, 2)
+      and _b["tp_label"] == "TP" and _b["ltp"] == round(_orb_ep - 10, 2) and _b["entry"] == round(_orb_ep, 2), (_b, _tp))
 # ── TRADE_REPLAY_HOLD_FIX1_20261030 ── TMA_V1 open spread (tma_trades): XOVER = both fast EMAs vs EMA89
 _cols = [c[1] for c in APP.execute("PRAGMA table_info(tma_trades)")]
 for dirn, k in (("SELL", "atm_pe"), ("BUY", "pew")):
@@ -871,7 +868,7 @@ check("TMA_V1: SL/TP on the sold leg only", sum(1 for x in h["items"] if x["text
       and any(x["text"].startswith("TP ") for x in h["items"]), h["items"])
 # ── TRADE_REPLAY_METER_20261030 ── the sentiment meter, from the same checklist
 _m = []
-for _key, _ltp in (("tma2_trades:1", round(_ep * 1.2, 2)), (_vk, 80.0), (_tk, 80.0), ("EMC-OPEN", _emc_ep - 10)):
+for _key, _ltp in (("tma2_trades:1", round(_ep * 1.2, 2)), (_vk, 80.0), (_tk, 80.0), ("ORB-OPEN", _orb_ep - 10)):
     _r = hold(_key, 11, 2, _ltp)
     _m.append((_key, _r["waiting"]))
 for _key, _w in _m:
@@ -913,9 +910,6 @@ check("entry meter: side entry, counts the CLOSEST direction only (+ shared item
       mt.get("side") == "entry" and mt.get("of") == len(_best) + len(_shared)
       and mt.get("in_place") == sum(1 for c in _best + _shared if c["ok"] is True)
       and not any(i.get("role") == "cond" and ("window" in i["text"] or "extension" in i["text"]) for i in _ww["items"]), (mt, conds))
-_we = watch("EMC_V1", 11, 2)["waiting"]
-check("entry meter: EMC (no ✓/✗ conditions) uses the gap to the next cross", _we["meter"]["side"] == "entry"
-      and ("gap to the cross" in _we["meter"]["reason"] or "armed" in _we["meter"]["reason"]), _we["meter"])
 _wv = watch("VET_V1", 11, 2)["waiting"]
 check("entry meter: VET groups +1 / −1 needs separately", _wv["meter"]["side"] == "entry" and _wv["meter"]["of"] in (2, 3), _wv["meter"])
 _g = _wv["meter"]["reason"].split("nearest ")[-1].split(" pts")[0].replace(",", "") if "nearest" in _wv["meter"]["reason"] else "0"
@@ -925,20 +919,6 @@ _wb = watch("TMA_V2", *_TMA_SHUT)["waiting"]          # TMA2_TEST_WINDOW_2026121
 check(f"entry meter: entry window closed (after {_tma_end}) → blocked, ≤ 10", _wb["meter"]["word"] == "blocked" and _wb["meter"]["score"] <= 10, _wb["meter"])
 check("entry meter: time-based strategy → side timed", watch("TSG_V1", 11, 2)["waiting"]["meter"]["side"] == "timed")
 check("entry meter: untracked strategy → side none", watch("ORB_V1", 11, 2)["waiting"]["meter"]["side"] == "none")
-# ── TRADE_REPLAY_LVB_20261030 ── EMC: a FILLED setup is consumed; daily trade cap
-_we2 = watch("EMC_V1", 11, 2)["waiting"]
-_arm = [e for e in _we2["events"] if "armed a" in e]
-_last_arm = _arm[-1].split()[0] if _arm else None
-if _last_arm and _last_arm <= "10:40":
-    check("EMC: the arming cross before the 10:40 entry is reported as USED, not armed",
-          "was used by the 10:40 entry" in _we2["headline"] and _we2["status"] == "waiting", _we2["headline"])
-else:
-    check("EMC: no stale 'armed' setup once an entry followed it", "armed a" not in _we2["headline"] or _we2["status"] == "ready", _we2["headline"])
-check("EMC: today's entry listed as consuming its setup", any("10:40 entry — setup consumed" in e for e in _we2["events"]), _we2["events"])
-(SL.STRATEGY_DIR / "EMC_V1.json").write_text(json.dumps({"max_trades_per_day": 1}))
-_wc = watch("EMC_V1", 11, 2)["waiting"]
-check("EMC: daily trade cap reached → blocked (1/1)", _wc["status"] == "blocked" and "cap reached (1/1)" in _wc["headline"]
-      and _wc["meter"]["word"] == "blocked", (_wc["headline"], _wc["meter"]))
 (SL.STRATEGY_DIR / "EMC_V1.json").unlink()
 # TSG money format and IC timed reason
 _ts2 = hold("TSG-O1", 11, 2, 80.0, live=False)["waiting"]["meter"]

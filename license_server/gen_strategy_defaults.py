@@ -82,6 +82,7 @@ def build(configs=None, admin_only=None):
                      "lots": list(LOTS_PATHS.get(sid, []))})
         c = deepcopy(cfg)
         c.pop("trade_execution_mode", None)
+        c.pop("edition", None)                     # ── EMBER_F_20270101 ── under which rules a machine's file was saved: only its own app writes that
         for p in LOTS_PATHS.get(sid, []):
             _path_delete(c, p)
         defaults[sid] = c

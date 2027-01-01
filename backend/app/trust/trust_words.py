@@ -35,11 +35,12 @@ def pick(views: Optional[dict], metric: str) -> dict:
     return (views or {}).get(pick_view(views, metric)) or {} if views else {}
 
 
-def slippage(sid: str, per_unit: float) -> str:
-    """── SLIP_WORDS_20261229 ── (TD-420) An order's slippage and what was planned for it. Beacon's and Sphinx's backtests take it off
-    every price themselves; the backtests of the NIFTY strategies take off nothing, so for them it is our own limit."""
-    lot = TC.lot_units(sid)
-    cost, plan = round(per_unit * lot), round(TC.plan_of(sid) * lot)
+def slippage(sid: str, per_unit: float, S: Optional[dict] = None) -> str:
+    """── SLIP_WORDS_20261229 ── (TD-420) An order's slippage and what was planned for it. Beacon's, Sphinx's and Ember's backtests take it off
+    every price themselves; the backtests of the NIFTY strategies take off nothing, so for them it is our own limit. S: the measured
+    orders, with their own allowance and lot (── EMBER_F_20270101 ── Ember trades two indexes)."""
+    lot = (S or {}).get("lot") or TC.lot_units(sid)
+    cost, plan = round(per_unit * lot), round(_plan(sid, S) * lot)
     counted = TC.family(sid) in TC.PLAN
     said = f"The backtest counts {_amount(plan)}" if counted else f"Our limit is {_amount(plan)}"
     if cost < 0:
@@ -49,6 +50,10 @@ def slippage(sid: str, per_unit: float) -> str:
     if counted:
         return f"{_amount(cost)}. {said}, so {_amount(plan - cost)} {'better' if cost < plan else 'worse'} than planned"
     return f"{_amount(cost)}. {said}, so {_amount(plan - cost)} {'under' if cost < plan else 'over'} it"
+
+
+def _plan(sid: str, S: Optional[dict]) -> float:
+    return (S or {}).get("plan") or TC.plan_of(sid)
 
 
 def _result(per_lot: float) -> str:
@@ -86,7 +91,7 @@ def evening(summary: dict, name: Callable[[str], str], label: str = "") -> str:
         S, G = pick(s_all.get(sid), "S").get("S") or {}, pick(g_all.get(sid), "G")
         out: List[str] = []
         if S.get("value") is not None:
-            out += [verdict(S, TC.plan_of(sid)), f"Slippage per order: {slippage(sid, S['value'])}"]
+            out += [verdict(S, _plan(sid, S)), f"Slippage per order: {slippage(sid, S['value'], S)}"]
         no_ref = int((checks.get(sid) or {}).get("no_ref") or 0)
         if no_ref:
             out.append(f"No market price for {_n(no_ref, 'order')}, so not compared")
@@ -111,8 +116,8 @@ def evening(summary: dict, name: Callable[[str], str], label: str = "") -> str:
         return "\n".join(head[:1] + [f"{whose(label)}{span}. No real trades to compare yet."])
     foot = ["What this means",
             "The backtest is our test of each strategy on recorded market prices. This report checks that real trading keeps up with it.",
-            "Slippage per order: how much worse our real price was than the market price at the planned time. The backtests of Beacon and "
-            "Sphinx already take off an amount for it. The other backtests take off nothing, so there we set a limit.",
+            "Slippage per order: how much worse our real price was than the market price at the planned time. The backtests of Beacon, "
+            "Sphinx and Ember already take off an amount for it. The other backtests take off nothing, so there we set a limit.",
             "Result of a day: our average profit or loss, against the backtest on the same days."]
     return "\n\n".join(["\n".join(head)] + blocks + ["\n".join(foot)])
 
@@ -135,7 +140,7 @@ def week(summary: dict, day_rows: List[dict], today: date, name: Callable[[str],
             out.append(f"Result of a day this week: {_result(sum(float(r.get('g') or 0) for r in mine) / lots)} ({_n(len(mine), 'day')})")
         S = pick((summary.get("S") or {}).get(sid), "S").get("S") or {}
         if S.get("value") is not None:
-            out.append(f"Slippage per order so far: {slippage(sid, S['value'])}")
+            out.append(f"Slippage per order so far: {slippage(sid, S['value'], S)}")
         blocks.append("\n".join([name(sid)] + out))
     head = f"📊 {TITLE}: the week\n{whose(label)}{_day(mon.isoformat())} to {_day(today.isoformat(), True)}. All amounts are for 1 lot."
     return "\n\n".join([head] + (blocks or ["No real trades to compare this week."]))

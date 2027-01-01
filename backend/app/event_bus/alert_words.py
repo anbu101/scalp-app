@@ -119,6 +119,16 @@ _k("paper_only", "warning", "{N}: Paper only for now", "It does not trade live y
 _k("one_off", "warning", "{N}: one of its trades is off today", "The option prices it needs are not complete. The other trades go on, and it comes back by itself.",
    std=("{N}: some prices are missing", "One part of the strategy waits for prices. The rest goes on."))
 _k("one_short", "warning", "{N}: range break with less data", "{raw}", std=("{N}: some history is missing", "One part of the strategy has less data than usual. The rest goes on."))   # ── THIN_HISTORY_20261229 ──
+# ── EMBER_F_20270101 ── Ember: which index it trades today, what it waits for, a day it gives up in the middle
+_k("other_index", "warning", "{N}: trades NIFTY today", "Sensex's weekly contract ends today, but the app cannot read Sensex, so it takes NIFTY instead.",
+   std=(None, "The app cannot read Sensex today."))
+_k("no_history", "error", "{N}: no new trades yet", "Option prices of its last days are missing on this computer. It starts by itself when they are there.")
+_k("lot_size", "warning", "{N}: units per lot do not fit", "{raw}", SET, std=("{N}: lot size corrected", "The app uses the contract's own lot size today."))
+_k("list_wait", "error", "{N}: no new trades yet", "Its options are missing in today's contract list. It starts by itself when they are there.")
+_k("some_wait", "error", "{N}: some of its trades wait", "The option prices of NIFTY have stopped. Pause and Trend wait for them, the others go on.",
+   std=("{N}: some prices are missing", "One part of the strategy waits for prices. The rest goes on."))
+_k("day_over", "error", "{N}: no more new trades today", "The prices it needs have stopped. An open trade is still sold by its rules.",
+   std=(None, "Its prices have stopped. An open trade is still closed by the app."))
 _k("part_bought", "warning", "{N}: only part of the order filled", "The rest was cancelled. The app goes on with the part of {sym} that it has.")
 # ── SNX_LIVE_SAFE_20261228 ── (DEF-343) WAS "taken_over", which ended Sphinx's live day: now the order is followed until it is settled
 _k("buy_open", "error", "{N}: a buy is not confirmed yet", "Zerodha has not said how the order{for_sym} ended. The app asks again until it knows, sells what was bought when its time comes, and buys nothing else before that.")
@@ -303,8 +313,8 @@ for _kind, _codes in {
     "extra_not": "TMA2_KICKER_FAIL TSG_LANDING_FAIL",
     "no_leg": "TMA2_HEDGE_MISSING VET_WING_MISSING IC_WING_ABSENT",
     "skipped": "NO_CANDIDATE", "skipped_day": "IC_NO_ENTRY TSG_SKIP",
-    "no_prices": "NO_QUOTE NO_CHAIN NO_ENTRY_QUOTE",      # Breaker gives up one session: the second one can still trade
-    "no_prices_day": "TSG_NO_CHAIN DAY_REFUSED NO_WARMUP",
+    "no_prices": "NO_QUOTE NO_ENTRY_QUOTE",      # Breaker gives up one session: the second one can still trade
+    "no_prices_day": "TSG_NO_CHAIN NO_WARMUP", "other_index": "EMC_NIFTY_DAY", "no_history": "EMC_NO_HISTORY", "lot_size": "EMC_LOT_SIZE",      # ── EMBER_F_20270101 ──
     "too_late": "IC_LATE_SKIP SELECT_MISSED LATE_DECISION", "retry": "IC_ENTRY_RETRY OPT_FETCH",
     "guard": "OPEN_GUARD_UNKNOWN OPEN_GUARD_BLOCKED", "double": "DOUBLE_ENTRY TMA2_KICKER_BLOCK",
     "undone": "TMA_UNWOUND",
@@ -332,7 +342,7 @@ for _kind, _codes in {
     "carry_note": "IC_CARRY", "carry_old": "IC_CARRY_OVERDUE IC_CARRY_NOT_SQUARED_OFF IC_CARRY_RECONCILED IC_SESSION_ADOPTED",
     "carry_lost": "IC_CARRY_UNREADABLE IC_CARRY_STALE IC_CARRY_RESTORE_FAIL", "carry_save": "IC_CARRY_FAIL",
     "sess_lost": "IC_SESSION_UNREADABLE IC_SESSION_STALE IC_SESSION_RESTORE_FAIL",
-    "feed_down": "SPOT_MISSING WARMUP REPLAY_WAIT", "opt_silent": "SNX_NO_PRICES", "one_feed": "TMA_CANDLE_GAP", "paper_gap": "TMA_GAP_UNCHECKED",
+    "feed_down": "WARMUP REPLAY_WAIT", "opt_silent": "SNX_NO_PRICES", "one_feed": "TMA_CANDLE_GAP", "paper_gap": "TMA_GAP_UNCHECKED",
     "old_price": "TSG_OLD_PRICE", "no_price_exit": "IC_NOPRICE_EXIT SNX_OLD_SALE",
     "frozen": "FROZEN PREFIX_FROZEN", "died": "IC_RUNTIME_DOWN", "gate_err": "SKEW_GATE_ERROR",
     "no_save": "PERSIST_DOWN PERSISTENCE_DOWN",
@@ -363,6 +373,7 @@ MIXED = {
     "RISK_DAY_BLOCK": "loss_day", "IC_MODE_DEGRADED": "cfg", "VET_MODE": "mode_now", "EXEC_CONTRACT": "cannot",
     "TMA_NO_EXECUTOR": "cannot", "EXPIRED_SETTLE": "expired", "RESUME_FAIL": "sess_lost", "TSG_EVENT": "note",
     "STILL_WORKING": "working", "STILL_WORKING_OK": "working_ok",
+    "SPOT_MISSING": "feed_down", "DAY_REFUSED": "no_prices_day", "NO_CHAIN": "no_prices",      # ── EMBER_F_20270101 ──
     "BROKER_SESSION": "other", "CRITICAL": "other", "SYSTEM_ALERT": "other",
 }
 
@@ -407,6 +418,8 @@ TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     (r"KILL is not finished, so BUY", "kill_left"), (r"still works at Zerodha, so BUY", "unsure"), (r"is in no trade of the app, so BUY", "untracked"),
     (r"cannot be read.*, so BUY", "guard"),
     (r"could NOT sell it yet, the engine tries", "stuck"), (r"^Range break is off today", "one_off"),
+    (r"^No option prices of NIFTY since .* wait for them", "some_wait"), (r"Ember buys nothing more today", "day_over"),      # ── EMBER_F_20270101 ──
+    (r"(list of contracts|options listed): \w+ buys nothing until|waits for the list$", "list_wait"),
     # Zerodha, the computers, the account
     (r"overnight GTT", "login_stops"), (r"Kite session LOST", "signed_out"), (r"STILL NOT LOGGED IN", "login_late"), (r"[Nn]ot logged in yet", "login_first"),
     (r"Kite session ready|Kite logged in at", "signed_in"), (r"TRADING IS DISABLED", "paused"),

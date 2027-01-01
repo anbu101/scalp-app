@@ -65,6 +65,14 @@ export function lotSizeOf(cfg, strategyId, underlying, expiry) {
   if (!u || u === "NIFTY") return 65;
   return null;   // stock underlying without a configured lot — unknown
 }
+/** ── EMBER_F_20270101 ── (TD-438) the units a lot of ONE trade; lotSize = the run's lot, which is the answer for every other strategy. A run of
+ *  Ember's Edition F holds trades on NIFTY and on Sensex, each with a lot of its own; 0 = the contract's own: NIFTY 65, Sensex 20, and 25 from the
+ *  expiry of 7 Jan 2027 on (as ember_runner.lot_of). */
+export function lotSizeOfTrade(t, cfg, lotSize) {
+  if (cfg?.lot_size_n === undefined) return lotSize;
+  if (!/SENSEX/i.test(t?.tradingsymbol || "")) return Number(cfg.lot_size_n) || 65;
+  return Number(cfg.lot_size_s) || (String(t.expiry || "").slice(0, 10) >= "2027-01-07" ? 25 : 20);
+}
 
 export const fmtL = (rs) => String(+(Number(rs || 0) / 100000).toFixed(2));   // ₹ → lakh, trailing zeros trimmed
 
@@ -160,7 +168,7 @@ export function fyTaxOf(trades, cfg, dateTo) {
 // the figures equal the headline net / drawdown.
 export function perBaseLotOf(trades, cfg, lotSize) {
   const base = baseLotsOf(cfg);
-  const baseQtyOf = (t) => { const n = typeof lotSize === "function" ? lotSize(t) : lotSize; return base > 0 && n > 0 ? base * n : 0; };   // ── SNX_LOT25_20270101 ── a number, or trade → its lot
+  const baseQtyOf = (t) => { const n = lotSizeOfTrade(t, cfg, typeof lotSize === "function" ? lotSize(t) : lotSize) /* ── EMBER_F_20270101 ── */; return base > 0 && n > 0 ? base * n : 0; };   // ── SNX_LOT25_20270101 ── a number, or trade → its lot
   const closed = (trades || []).filter((t) => t && t.exit_price != null);
   if (!closed.length) return null;
   const netOf = (t) => (t.net_pnl != null ? Number(t.net_pnl) || 0 : (Number(t.pnl) || 0) - (Number(t.charges) || 0));

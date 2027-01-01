@@ -1,5 +1,5 @@
 from app.db.sqlite import get_conn
-from app.db.live_rows import book   # ── LIVE_TRADES_TABLE_20261229 ── Breaker's, Outrider's and Ember's LIVE rows are swept as before, in `trades`
+from app.db.live_rows import book   # ── LIVE_TRADES_TABLE_20261229 ── Breaker's and Outrider's LIVE rows are swept as before, in `trades`
 from app.event_bus.audit_logger import write_audit_log
 from app.db.paper_trades_repo import close_paper_trade
 
@@ -42,7 +42,12 @@ EXIT_REASON_EOD = "EOD_SQUARE_OFF"
 # overnight by design and the sweep would destroy the carry. Neither
 # mode wants this sweep, and exempting unconditionally cannot go stale
 # when the mode is flipped mid-week.
-OVERNIGHT_EXEMPT_STRATEGIES = ("IC_V2", "IC_V4", "TSG_V1", "TSG_V2", "TMA_V2", "VET_V1", "TMA_V1", "BB_V3", "SNX_V1")   # ── SNX_V1_20261228 ── SNX_V1 weekend and evening trade   # ── BB3_PAPER_20261226 ── BB_V3 weekend call   # ── TSG_V2_20261216 ── ── FLEET_MODES_20260923 ── TMA_V1 twins may carry
+# ── EMBER_F_20270101 ── (TD-438) EMC_V1: Ember holds nothing overnight on purpose, but it owns its rows as Sphinx and Beacon
+# do. Its engine sells at 15:01 and goes on until the option is gone, its own job looks at 15:17, and a real option that could not
+# be sold that day is taken up at the next start and sold at 09:16. The sweep here also closes LIVE rows (in the app only, no order
+# goes out): it would write a real option off as sold, and nobody would watch it any more. A paper row left behind ends as STALE at
+# its next start.
+OVERNIGHT_EXEMPT_STRATEGIES = ("IC_V2", "IC_V4", "TSG_V1", "TSG_V2", "TMA_V2", "VET_V1", "TMA_V1", "BB_V3", "SNX_V1", "EMC_V1")   # ── SNX_V1_20261228 ── SNX_V1 weekend and evening trade   # ── BB3_PAPER_20261226 ── BB_V3 weekend call   # ── TSG_V2_20261216 ── ── FLEET_MODES_20260923 ── TMA_V1 twins may carry
 # ── IC_V2 OVERNIGHT_EXEMPT END ─────────────────────────────────────────────
 
 

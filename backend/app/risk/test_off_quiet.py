@@ -21,43 +21,47 @@ def check(name, cond, detail=""):
 
 APP = Path(__file__).resolve().parents[1]
 
-print("── 1. EMC: OFF + flat → audit only")
-import app.engine.emc.emc_manager as MG
+# ── EMBER_F_20270101 ── Ember, Edition F, books its trades with Sphinx's manager: the same rule stands there
+print("── 1. Ember: OFF + flat → audit only")
+import app.engine.snx_v1.sphinx_manager as MG
+from app.engine.emc.ember_manager import EmberManager
 ALERTS = []
-MG.record_alert = lambda code, msg, **k: ALERTS.append((code, k.get("mode"), k.get("severity")))
+MG.record_alert = lambda code, msg, **k: ALERTS.append((code, k.get("mode"), k.get("severity"), k.get("strategy_id")))
 
 
 def mgr(mode, pos=None):
-    m = MG.EmcManager.__new__(MG.EmcManager)
+    m = EmberManager(cfg_fn=lambda: {"trade_execution_mode": mode})
     m.pos = pos
-    m.cfg = lambda: {"trade_execution_mode": mode}
     return m
 
 
+HELD = types.SimpleNamespace(mode="PAPER")
 ALERTS.clear(); mgr("OFF")._alert("SPOT_MISSING", "no spot candle", "error")
 check("OFF + flat: data alert not raised", ALERTS == [], ALERTS)
-ALERTS.clear(); mgr("OFF")._alert("CHAIN_FAIL", "x", "error")
-check("OFF + flat: chain failure not raised", ALERTS == [])
-ALERTS.clear(); mgr("OFF", pos=object())._alert("SPOT_MISSING", "x", "error")
-check("OFF with an open position: still alerts", ALERTS and ALERTS[0][0] == "SPOT_MISSING", ALERTS)
+ALERTS.clear(); mgr("OFF")._alert("EMC_NO_HISTORY", "x", "error")
+check("OFF + flat: too little history not raised", ALERTS == [])
+ALERTS.clear(); mgr("OFF", pos=HELD)._alert("SPOT_MISSING", "x", "error")
+check("OFF with an open position: still alerts", ALERTS and ALERTS[0][0] == "SPOT_MISSING" and ALERTS[0][3] == "EMC_V1", ALERTS)
 ALERTS.clear(); mgr("OFF")._alert("STALE_ROW", "old row", "error")
 check("OFF: stale-row (position bookkeeping) still alerts", ALERTS and ALERTS[0][0] == "STALE_ROW")
-ALERTS.clear(); mgr("OFF")._alert("SELL_FAIL", "x", "critical")
+ALERTS.clear(); mgr("OFF")._alert("SNX_EXIT_STUCK", "x", "critical")
 check("OFF: sell failure always alerts", bool(ALERTS))
 
-print("── 2. EMC: correct mode tag (was always LIVE)")
+print("── 2. Ember: correct mode tag (was always LIVE)")
 ALERTS.clear(); mgr("PAPER")._alert("SPOT_MISSING", "x", "error")
 check("PAPER tagged paper", ALERTS and ALERTS[0][1] == "paper", ALERTS)
 ALERTS.clear(); mgr("LIVE")._alert("SPOT_MISSING", "x", "error")
 check("LIVE tagged live", ALERTS and ALERTS[0][1] == "live", ALERTS)
 ALERTS.clear(); mgr("PAPER_LIVE")._alert("SPOT_MISSING", "x", "error")
 check("PAPER+LIVE tagged live", ALERTS and ALERTS[0][1] == "live", ALERTS)
-ALERTS.clear(); mgr("OFF", pos=object())._alert("SPOT_MISSING", "x", "error")
+ALERTS.clear(); mgr("OFF", pos=HELD)._alert("SPOT_MISSING", "x", "error")
 check("OFF with position tagged off", ALERTS and ALERTS[0][1] == "off", ALERTS)
+ALERTS.clear(); mgr("PAPER", pos=types.SimpleNamespace(mode="LIVE"))._alert("SPOT_MISSING", "x", "error")
+check("PAPER with a real trade still open tagged live", ALERTS and ALERTS[0][1] == "live", ALERTS)
 
-print("── 3. EMC: one transient spot-fetch failure no longer pages")
-src = (APP / "engine/emc/emc_engine.py").read_text()
-check("SPOT_FETCH is audit-only", '"SPOT_FETCH"' not in src and "[EMC][SPOT_FETCH]" in src)
+print("── 3. Ember: one failed read of the index no longer pages")
+src = (APP / "engine/emc/ember_engine.py").read_text()
+check("a failed read is audit-only", "[EMC][INDEX]" in src and '"INDEX"' not in src)
 check("SPOT_MISSING (data really late) still alerts", '"SPOT_MISSING"' in src)
 
 print("── 4. SCALP_V1 skew gate")

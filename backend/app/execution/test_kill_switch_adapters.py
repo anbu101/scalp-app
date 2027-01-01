@@ -257,8 +257,14 @@ METHODS = [
     ("engine/tsg/tsg_live_core.py", None, ["open_ids"], []),
     ("engine/brk/brk_manager.py", None, [], ["pos"]),
     ("engine/orb/orb_manager.py", None, [], ["pos"]),
-    ("engine/emc/emc_manager.py", None, [], ["pos"]),
+    ("engine/snx_v1/sphinx_manager.py", "SphinxManager", ["kill_all", "kill_adapter", "open_left", "live_left"], ["pos"]),   # ── EMBER_F_20270101 ── Ember's manager is this one (and Beacon's)
+    ("engine/snx_v1/sphinx_orders.py", "SphinxOrders", ["kill_pressed", "kill_waits"], []),
+    ("engine/emc/ember_manager.py", "EmberManager", [], []),
 ]
+
+
+def _holding(pos):   # ── EMBER_F_20270101 ── a manager as KILL sees it: Ember's says itself what a KILL has to wait for (open_left)
+    return types.SimpleNamespace(pos=pos, open_left=lambda: int(pos is not None))
 
 
 def _tree(rel):
@@ -739,9 +745,9 @@ def test_0267_pos_verifiers(sid):
     assert KS._verify(sid) == 0
     delattr(sys.modules[RUNTIMES[sid]], "_MANAGER")                # runtime never armed
     assert KS._verify(sid) == 0
-    _set_runtime(sid, types.SimpleNamespace(pos=None))
+    _set_runtime(sid, _holding(None))
     assert KS._verify(sid) == 0
-    _set_runtime(sid, types.SimpleNamespace(pos={"leg": 1}))
+    _set_runtime(sid, _holding({"leg": 1}))
     assert KS._verify(sid) == 1
 
 
@@ -1281,7 +1287,7 @@ def test_accg_0302_not_running_says_close_it_in_kite(sid):
 @pytest.mark.parametrize("sid", ["BRK_V1", "ORB_V1", "EMC_V1"])
 def test_accg_0303_flat_in_memory_open_in_the_book(sid):
     """TC-ACCG-0303: after a restart that lost the trade, a KILL must not call it flat and switch to PAPER."""
-    _set_runtime(sid, types.SimpleNamespace(pos=None))
+    _set_runtime(sid, _holding(None))
     BOOK[sid] = 1
     assert KS._verify(sid) == 1
     KS.register_adapter(sid, lambda: 0)                 # its kill_all() closed nothing

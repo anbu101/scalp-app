@@ -386,7 +386,7 @@ def exits():
 
 def one_shot():
     print("── the strategies that try an exit only once")
-    for i, sid in enumerate(("SCALP_V1", "EMC_V1", "ORB_V1")):
+    for n, sid in ((21, "SCALP_V1"), (23, "ORB_V1")):                 # (22 was Ember's: ── EMBER_F_20270101 ── it sells until it is sold, with Sphinx's order code)
         x = fresh(sid)
         held(x, "sell")
         WHAT.append(no_answer(after=25))
@@ -402,20 +402,20 @@ def one_shot():
         WHAT.append(no_answer(after=None))
         K.unreadable = True
         c = tried(lambda: EXITS["sell"](x))
-        check(f"TC-NOANS-{21 + i:04d} {sid} writes a trade off after one failed exit. So its call waits: it gets the order that shows up late, or a new one after a minute; with no list to read it fails "
+        check(f"TC-NOANS-{n:04d} {sid} writes a trade off after one failed exit. So its call waits: it gets the order that shows up late, or a new one after a minute; with no list to read it fails "
               "within a minute and a half, with the alert",
               a[0] == "O2" and na == 0 and sent_a == 2 and b[0] == "O2" and nb == 0 and 60 <= b[2] <= 70 and c[1] is not None and c[2] <= 95 and len(SENT) == 2 and len(said("closing order", "not known")) == 1,
               (a, na, b, nb, c, PAGES))
 
 
     by_hand = lambda qty=65: K.add(dict(tradingsymbol=S, transaction_type="SELL", quantity=qty, tag=None))
-    x = fresh("EMC_V1")
+    x = fresh("ORB_V1")
     held(x, "sell")
     WHAT.append(no_answer(after=None))
     later(40, by_hand)                                                # (the alert has sent the user to Kite)
     a = tried(lambda: EXITS["sell"](x))
     a = (a[0], len(SENT), K.net(), len(said("not open there as it was", "sends no new one")))
-    x = fresh("EMC_V1")
+    x = fresh("ORB_V1")
     held(x, "sell")
     WHAT.append(no_answer(after=None))
     later(40, lambda: by_hand(25))
@@ -546,13 +546,13 @@ def other_ways():
 # ───────────────────────────── KILL, a restart ─────────────────────────────
 def around():
     print("── KILL, a restart")
-    x = fresh("EMC_V1", no_answer(after=None))
+    x = fresh("ORB_V1", no_answer(after=None))
     tried(lambda: ENTRIES["buy"](x))
-    a = [n.symbol for n in ON.unresolved("EMC_V1")]
+    a = [n.symbol for n in ON.unresolved("ORB_V1")]
     watches()
-    check("TC-NOANS-0030 KILL knows of an entry without an answer until it is settled (before, it counted as never sent)", a == [S] and not ON.unresolved("EMC_V1") and ON.today("EMC_V1"), (a, [(n.symbol, n.status, n.oid) for n in ON.today("EMC_V1")]))
+    check("TC-NOANS-0030 KILL knows of an entry without an answer until it is settled (before, it counted as never sent)", a == [S] and not ON.unresolved("ORB_V1") and ON.today("ORB_V1"), (a, [(n.symbol, n.status, n.oid) for n in ON.today("ORB_V1")]))
 
-    x = fresh("EMC_V1", no_answer(after=None))
+    x = fresh("ORB_V1", no_answer(after=None))
     tried(lambda: ENTRIES["buy"](x))
     for r in list(getattr(NA, "_ALL", [])):
         [later(5 * i, r.look) for i in range(1, 15)]                  # what its background watch does meanwhile
@@ -560,14 +560,14 @@ def around():
     KC._open, KC_open = lambda sid: set(), KC._open
     try:
         t0 = C.t
-        out = KC.before("EMC_V1")
+        out = KC.before("ORB_V1")
         waited = C.t - t0
-        KC.ended("EMC_V1")
-        x = fresh("EMC_V1", no_answer(after=None))
+        KC.ended("ORB_V1")
+        x = fresh("ORB_V1", no_answer(after=None))
         K.unreadable = True
         tried(lambda: ENTRIES["buy"](x))
-        out2 = KC.before("EMC_V1")
-        KC.ended("EMC_V1")
+        out2 = KC.before("ORB_V1")
+        KC.ended("ORB_V1")
     finally:
         KC._ex, KC._open = KC_ex, KC_open
     check("TC-NOANS-0031 KILL right after it: it waits until the minute is over; with no list to read it says that nobody knows whether the order arrived, and where to look",

@@ -227,6 +227,19 @@ if $DO_BACKEND; then
     app.api.snx_state_routes
     app.jobs.snx_live_eod
     app.backtest.snx.backtest_snx_runner
+    app.engine.emc.ember_core
+    app.engine.emc.ember_lines
+    app.engine.emc.ember_share
+    app.engine.emc.ember_live
+    app.engine.emc.ember_engine
+    app.engine.emc.ember_manager
+    app.engine.emc.emc_runtime
+    app.api.emc_state_routes
+    app.jobs.emc_live_eod
+    app.backtest.emc.backtest_emc_runner
+    app.backtest.emc.ember_runner
+    app.backtest.emc.ember_sim
+    app.backtest.emc.ember_data
     app.utils.fo_exchange
   "
   MISSING=0
@@ -285,6 +298,19 @@ REQUIRED = [
     "app.api.snx_state_routes",
     "app.jobs.snx_live_eod",
     "app.backtest.snx.backtest_snx_runner",
+    "app.engine.emc.ember_core",
+    "app.engine.emc.ember_lines",
+    "app.engine.emc.ember_share",
+    "app.engine.emc.ember_live",
+    "app.engine.emc.ember_engine",
+    "app.engine.emc.ember_manager",
+    "app.engine.emc.emc_runtime",
+    "app.api.emc_state_routes",
+    "app.jobs.emc_live_eod",
+    "app.backtest.emc.backtest_emc_runner",
+    "app.backtest.emc.ember_runner",
+    "app.backtest.emc.ember_sim",
+    "app.backtest.emc.ember_data",
     "app.utils.fo_exchange",
 ]
 r = CArchiveReader("dist/scalp-backend/scalp-backend")

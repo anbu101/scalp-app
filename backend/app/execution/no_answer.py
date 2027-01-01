@@ -7,7 +7,7 @@
 # the market all the same: a trade that nobody watched, or an exit that the strategy sent a second time. (Angel One: an
 # order whose answer was lost went out again through the next relay, and once more directly.)
 #
-# THE RULE NOW, for every strategy but Sphinx (it follows its orders itself: instance_guard.order_tag(follow=True)):
+# THE RULE NOW, for every strategy but Sphinx, Beacon and Ember (they follow their orders themselves: instance_guard.order_tag(follow=True)):
 #   * the order is looked for in the broker's list of today. There → it IS the answer, and the strategy goes on with it.
 #   * not there → it is not sent again, the user gets a critical alert, and a watch goes on looking for three minutes.
 #   * an ENTRY that turns up after its strategy has given it up is cancelled, or, if it has filled, the user is told.
@@ -16,7 +16,7 @@
 #     order has turned up → the strategy gets that one; nobody knows yet → nothing is sent; a list that could be read has
 #     not shown it for one minute → a new one goes out. Never sent again would leave a position open, sent again at once
 #     could close it twice: one minute lies between, the same as after a restart (broker_truth.send_exit_once).
-#   * three strategies never try an exit twice (ONE_SHOT), nor is an unwind after a failed entry tried again (last_try()).
+#   * two strategies never try an exit twice (ONE_SHOT), nor is an unwind after a failed entry tried again (last_try()).
 #     There the call itself waits until it is known. Before it sends a second one it looks at the position: the alert has
 #     sent the user to Kite, who may have closed it by hand meanwhile. (Every other exit looks before each of its tries.)
 # A clear refusal (margin, wrong input, expired session, too many requests) never comes here. Nor does an order whose
@@ -32,7 +32,7 @@ from typing import Callable, List, Optional, Tuple
 # what the executors call their orders → how long the call itself goes on looking before it gives up (seconds)
 OPENS = {"BUY": 10.0, "SELL_ENTRY": 66.0}
 CLOSES = ("BUY_EXIT", "SELL", "MARKET_SELL")
-ONE_SHOT = ("SCALP_V1", "EMC_V1", "ORB_V1")     # they write the trade off after one failed exit
+ONE_SHOT = ("SCALP_V1", "ORB_V1")               # they write the trade off after one failed exit (── EMBER_F_20270101 ── Ember sells until it is sold)
 FIRST_GAPS, GAP_S, WATCH_GAP_S = (0.3, 0.7, 1.0), 2.0, 5.0
 SURE_S = 60.0                   # this long not in a list that could be read = it never arrived
 WATCH_S = 180.0

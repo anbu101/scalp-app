@@ -255,6 +255,13 @@ def _merge_cfg(override: Optional[dict]) -> dict:
     return cfg
 
 
+def older_rules(config: Optional[dict]) -> bool:
+    """── EMBER_F_20270101 ── (TD-438) Is this the configuration of a run of the older rules (Edition E and before: the crosses of the averages)?
+    They carry no edition and name settings the new rules do not have. This file repeats such a run as it was; everything else is
+    Edition F (ember_runner.py)."""
+    return bool(config) and "edition" not in config and any(k in DEFAULTS and k not in ("lots", "lot_size") for k in config)
+
+
 def run_emc_backtest(
     *, db_path: str, strategy_id: str, underlying: str,
     date_from: date, date_to: date,
@@ -262,6 +269,10 @@ def run_emc_backtest(
     progress_cb: Optional[Callable[[dict], None]] = None,
     cancel_cb: Optional[Callable[[], bool]] = None,
 ) -> Dict:
+    if not older_rules(config_override):                  # ── EMBER_F_20270101 ──
+        from app.backtest.emc.ember_runner import run_ember_backtest
+        return run_ember_backtest(db_path=db_path, strategy_id=strategy_id, underlying=underlying, date_from=date_from, date_to=date_to,
+                                  config_override=config_override, progress_cb=progress_cb, cancel_cb=cancel_cb)
     try:
         from app.event_bus.audit_logger import audit_muted
         with audit_muted():
@@ -383,7 +394,7 @@ def option_warm_bars(src, sym: str, ds: int, sessions: int, tf: int,
     sessions held in the corpus (per-session resample on the 09:15 grid).
 
     ── EMC_WARM_WEEKLY_20261030 ── only sessions on which the contract was the
-    EXPECTED WEEKLY count — the live engine's rule (emc_engine._track_of:
+    EXPECTED WEEKLY count — the rule of Edition E's live engine (its _track_of:
     "runner R3 parity: only sessions on which this contract was the expected
     weekly"). The Dhan corpus holds front-week contracts only, so this was
     implicit there; the recorder (and the June Kite backfill) also hold a

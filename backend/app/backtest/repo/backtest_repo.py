@@ -562,8 +562,8 @@ def run_trades_csv(run_id: str) -> Optional[str]:
             f"{t['exit_price']:.2f}" if t["exit_price"] is not None else "",
             t["exit_reason"] or "", f"{t['pnl']:.2f}",
             f"{t['charges']:.2f}", f"{t['net_pnl']:.2f}",
-            int(t["ambiguous_fill"]), f"{t['max_adverse']:.2f}",
-            f"{t['max_favorable']:.2f}", t["qty"],
+            int(t["ambiguous_fill"]), *(f"{t[k]:.2f}" if t[k] is not None else "" for k in ("max_adverse", "max_favorable")),   # ── EMBER_F_20270101 ── (DEF-422)
+            t["qty"],
             _g("signal_symbol") or "", _g("signal_side") or "",
             f"{sig_sl:.2f}" if sig_sl is not None else "",
             f"{sig_tp:.2f}" if sig_tp is not None else "",

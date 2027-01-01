@@ -1,6 +1,6 @@
 # backend/app/trust/trust_prices.py
 #
-# ── SLIP_REPORT_20261229 ── (TD-407) the market prices Beacon's and Sphinx's real orders are compared with.
+# ── SLIP_REPORT_20261229 ── (TD-407) the market prices Beacon's and Sphinx's real orders are compared with (── EMBER_F_20270101 ── and Ember's in Sensex).
 # The recorder of the admin's Mac holds NIFTY only. A 1-minute candle of a BankNifty or Sensex option comes from
 #   1. the LIVE machine: with its day book it keeps the day's candles of every such contract it traded
 #      (slippage/raw/prices-<day>.json, save_prices below; the nightly backup carries the folder);
@@ -83,7 +83,7 @@ def _kept(raw_dir) -> Prices:
 def _from_replay(ix: str, sid: str, legs: List[dict], want: List[tuple]) -> Prices:
     """What the Trade Replay's file holds for these (contract, day), after asking Kite for what is missing there."""
     from app.backtest.replay import live_replay as LR
-    main, own = LR._index_file(sid), LR.own_file(ix)
+    main, own = LR._index_file(sid, ix), LR.own_file(ix)
     ask = []
     for lg in legs:
         c = LR._parse_symbol(lg["symbol"])

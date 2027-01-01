@@ -41,7 +41,6 @@ BINDABLE_STRATEGIES = (
     # ── VET_V1 2026-08-29 ── same executor path (get_executor_for_strategy)
     "VET_V1",
     "ORB_V1",   # ── ORB_V1 2026-09-03 ── same executor path
-    "EMC_V1",   # ── EMC_V1_LIVE_20261011 ── same executor path (get_executor_for_strategy)
     # ── BRK_V1 BRK_V1_LIVE_20260902 ── same executor path (get_executor_for_strategy)
     "BRK_V1",
 )
@@ -50,10 +49,12 @@ BINDABLE_STRATEGIES = (
 # options, and the Angel One executor knows NSE's contracts only (exchange "NFO", NIFTY and BankNifty in its contract list).
 # They cannot be bound (above), but they do get the same guarded executor as the others (executor_factory): the Stop
 # button, the loss limit, KILL and "contract held the other way" stop their entries too. Not in STRATEGY_SIDE below: no
-# other strategy trades Sensex contracts, so nothing can net against them.
+# strategy sells Sensex contracts (Ember buys them too), so nothing can net against them.
 # ── BB3_LIVE_20261229 ── (TD-409) Beacon buys BankNifty monthly options with Sphinx's order code (snx_v1/sphinx_orders.py), which
 # settles an order by its tag in Zerodha's own list: Account 1 only as well.
-ZERODHA_ONLY_STRATEGIES = ("SNX_V1", "BB_V3")
+# ── EMBER_F_20270101 ── (TD-438) Ember buys Sensex options on their expiry day, with the same order code: Account 1 only, whatever
+# bindings.json still says from before. It stays in STRATEGY_SIDE below: on the other days it buys NIFTY options, which others sell.
+ZERODHA_ONLY_STRATEGIES = ("SNX_V1", "BB_V3", "EMC_V1")
 
 # Buy-side = net long options; Sell-side = net short options.
 # Used ONLY for the D8 warning — never to block.
@@ -65,7 +66,7 @@ STRATEGY_SIDE = {
     # this map is grouping metadata, not an execution constraint.
     "VET_V1": "BUY",
     "ORB_V1": "BUY",   # ── ORB_V1 ── long options only, both sides
-    "EMC_V1": "BUY",   # ── EMC_V1_LIVE_20261011 ── single long option, CE or PE
+    "EMC_V1": "BUY",   # ── EMC_V1_LIVE_20261011 ── one long option at a time, CE or PE
     "BRK_V1": "BUY",   # ── BRK_V1_LIVE_20260902 ── naked long option, buy-side book
 }
 
@@ -92,7 +93,7 @@ def load_bindings() -> Dict[str, str]:
         return {}
     try:
         raw = json.loads(BINDINGS_PATH.read_text())
-        return {k: v for k, v in raw.items() if v in VALID_BROKERS}
+        return {k: v for k, v in raw.items() if v in VALID_BROKERS and k in BINDABLE_STRATEGIES}   # ── EMBER_F_20270101 ── one that cannot be bound any more trades on Account 1, and the pages say so
     except Exception:
         # Unreadable bindings -> everything falls back to registry default
         # (fail closed onto the battle-tested primary).

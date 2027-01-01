@@ -1,7 +1,7 @@
 # backend/app/recorder/rec_index.py
 #
 # ── INDEX_RECORDER_20261229 ── (TD-423, DEF-410) the Sensex and BankNifty candles of the day, kept every trading evening.
-"""Why: a Sphinx or Beacon backtest over the last days reads Sensex and BankNifty from the Dhan downloads, which are made by
+"""Why: a Sphinx, Beacon or (since EMBER_F_20270101) Ember backtest over the last days reads Sensex and BankNifty from the Dhan downloads, which are made by
 hand. On 28 and 29 Dec 2026 BankNifty was not there, the range break was judged on two indexes instead of three, and the
 backtest bought at 13:02 what the live engine had bought at 12:15. Kite has these candles until the contract expires.
 
@@ -431,7 +431,7 @@ def watch(now: Optional[int] = None, *, notify=None) -> List[tuple]:
                 words.append(f"{spec['say']}: " + ", ".join(f"{RJ._day_words(m['day'])} ({RJ._WHY_DAY.get(m['why'], RJ._WHY_DAY['partial'])})" for m in due) + ".")
         if told:
             sent = bool((notify or RJ._tell_owner)("MARKET DATA NOT RECORDED", "\n".join(words + [
-                "The app has stopped trying. A Sphinx or Beacon backtest reads " + ("this day" if len({d for _, d in told}) == 1 else "these days")
+                "The app has stopped trying. A Sphinx, Ember or Beacon backtest reads " + ("this day" if len({d for _, d in told}) == 1 else "these days")
                 + " only after a download: Backtest, Backfill."])))
             for und in {u for u, _ in told}:
                 conn = RD.connect(path_for(und))

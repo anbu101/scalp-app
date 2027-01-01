@@ -356,106 +356,6 @@ def _vet(ctx, now: int, forming_ts: Optional[int]) -> dict:
 
 
 # ═════════════════════════════════════════════════════════════════════
-# EMC_V1 — a spot EMA fast/slow CROSS arms; the option's own EMAs trigger
-# ═════════════════════════════════════════════════════════════════════
-_X = {1: "UP", -1: "DOWN"}
-
-
-def _emc(ctx, now: int, forming_ts: Optional[int]) -> dict:
-    from app.backtest.emc.backtest_emc_runner import _merge_cfg
-    from app.backtest.emc.emc_v1_engine import EmaPair, EmcBar, crossed, resample_session
-    from app.backtest.replay.overlays import DEEP_WARM
-    cfg = _merge_cfg(ctx.cfg)
-    stf, fast, slow = int(cfg["spot_tf"]), int(cfg["ema_fast"]), int(cfg["ema_slow"])
-    D = ctx.days[-1]
-    before = ctx.corpus.spot_days_before(D, min(DEEP_WARM, int(cfg["warmup_sessions"]) + DEEP_WARM))
-
-    def tf_bars(dd):
-        b1 = [EmcBar(int(r["ts"]), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]))
-              for r in ctx.corpus.spot_1m(dd)]
-        return resample_session(b1, day_start_epoch=day_start(dd), tf_minutes=stf)
-
-    pair = EmaPair(fast, slow)
-    for wd in before:
-        for b in tf_bars(wd):
-            pair.update(b.close)
-    out = {"strategy_id": "EMC_V1", "items": [], "events": [], "provisional": None}
-    today = [b for b in tf_bars(D) if forming_ts is None or b.ts <= forming_ts]   # ── TRADE_REPLAY_WAIT_FIX1_20261029 ──
-    closed = [b for b in today if forming_ts is None or b.ts + stf * 60 <= forming_ts]
-    blk = None
-    if cfg.get("arm_skip_from") and cfg.get("arm_skip_to"):
-        blk = (_min(cfg["arm_skip_from"], 0), _min(cfg["arm_skip_to"], 0))
-    cutoff = _min(cfg.get("entry_cutoff"), 840)
-    last = None
-    f = s = None
-    for b in closed:
-        pf, ps = pair.values
-        f, s = pair.update(b.close)
-        x = crossed(pf, ps, f, s)
-        if x:
-            end_m = mod_of(b.ts) + stf
-            why = None
-            if blk and blk[0] <= end_m < blk[1]:
-                why = "in the arming blackout"
-            elif end_m >= cutoff:
-                why = "after the entry cutoff"
-            last = (x, b.ts + stf * 60, why)
-            out["events"].append(f"{_hm(b.ts + stf * 60)} {_X[x]} cross — " + (f"not armed ({why})" if why else
-                                 f"armed a {'CE' if x > 0 else 'PE'} setup"))
-    if f is None or s is None:
-        return dict(out, status="warming", headline=f"EMA{fast}/{slow} still warming up")
-    out["as_of_ts"] = (closed[-1].ts + stf * 60) if closed else None
-    gap = f - s
-    nxt = "DOWN" if gap > 0 else "UP"
-    now_mod = mod_of(now) if ist_date(now) == D else None
-    out["items"] = [
-        _item(f"EMA{fast} − EMA{slow} on {stf}m spot", None, _pts(gap)),
-        _item(f"next arming cross: {nxt} → {'PE' if nxt == 'DOWN' else 'CE'} setup (the gap must pass through 0)", None, _pts(gap)),
-    ]
-    if blk:
-        out["items"].append(_item(f"arming blackout {blk[0] // 60:02d}:{blk[0] % 60:02d}–{blk[1] // 60:02d}:{blk[1] % 60:02d}",
-                                  None if now_mod is None else not (blk[0] <= now_mod < blk[1])))
-    out["items"].append(_item(f"entry cutoff {cutoff // 60:02d}:{cutoff % 60:02d}", None if now_mod is None else now_mod < cutoff))
-    out["items"].append(_item("after a cross: the chosen option's own EMA must align (premium side — not tracked here)", None))
-    # ── TRADE_REPLAY_LVB_20261030 ── a FILLED setup is consumed (engine: setup = None on
-    # fill), so an earlier arming cross followed by an entry is not "armed" any more;
-    # and the daily trade cap expires setups (max_trades_per_day)
-    entries = sorted(e for e in (getattr(ctx, "rp_entries", None) or []) if ist_date(int(e)) == D)
-    cap = int(cfg.get("max_trades_per_day") or 0)
-    if cap:
-        out["items"].insert(len(out["items"]) - 1, _item(f"trades today {len(entries)}/{cap}", len(entries) < cap))
-    used_by = [e for e in entries if last and e >= last[1] - 60]
-    for e in entries:
-        out["events"].append(f"{_hm(e)} entry — setup consumed")
-    if now_mod is not None and now_mod >= cutoff:
-        out["status"], out["headline"] = "blocked", f"Past the {cutoff // 60:02d}:{cutoff % 60:02d} entry cutoff — no new setups today"
-    elif cap and len(entries) >= cap:
-        out["status"], out["headline"] = "blocked", f"Daily trade cap reached ({len(entries)}/{cap}) — no new setups today"
-    elif last and not last[2] and used_by:
-        out["status"] = "waiting"
-        out["headline"] = (f"The {_X[last[0]]} cross at {_hm(last[1])} was used by the {_hm(used_by[0])} entry — waiting for the "
-                           f"next {stf}m spot EMA{fast}/{slow} cross: {nxt} → {'PE' if nxt == 'DOWN' else 'CE'} "
-                           f"(EMA{fast} is {abs(gap):.1f} pts {'above' if gap > 0 else 'below'})")
-    elif last and not last[2]:
-        side = "CE" if last[0] > 0 else "PE"
-        out["status"] = "ready"
-        out["headline"] = (f"{_X[last[0]]} cross at {_hm(last[1])} armed a {side} setup — the engine buys when that "
-                           f"{side}'s own EMA{fast}/{slow} align; the setup dies on the next {nxt} cross or at the cutoff")
-    else:
-        out["status"] = "waiting"
-        out["headline"] = f"Waiting for a {stf}m spot EMA{fast}/{slow} {nxt} cross (EMA{fast} is {abs(gap):.1f} pts {'above' if gap > 0 else 'below'})"
-    if forming_ts is not None and len(today) > len(closed):
-        pf, ps = pair.values
-        nf, ns = pair.update(today[-1].close)
-        x = crossed(pf, ps, nf, ns)
-        end = _hm(today[-1].ts + stf * 60)
-        out["provisional"] = (f"forming bar (closes {end}): would close a {_X[x]} cross — arms a "
-                              f"{'CE' if x > 0 else 'PE'} setup if it holds" if x
-                              else f"forming bar (closes {end}): no cross (gap {_pts(nf - ns)})")
-    return out
-
-
-# ═════════════════════════════════════════════════════════════════════
 # time-based strategies: enter at a clock time
 # ═════════════════════════════════════════════════════════════════════
 def _timed(sid: str, what: str):
@@ -477,7 +377,6 @@ EXPLAINERS = {   # ── STRAT_PRUNE_20261216 ── LVB_V1 removed
     "TMA_V2": _tma_v2,
     "TMA_V1": _tma_v1,
     "VET_V1": _vet,
-    "EMC_V1": _emc,
     "TSG_V1": _timed("TSG_V1", "sells the strangle"),
     "TSG_V2": _timed("TSG_V2", "sells the strangle"),   # ── TSG_V2_20261216 ──
     "IC_V1": _timed("IC_V1", "sells the iron condor"),
@@ -509,8 +408,6 @@ def explain(sid: str, ctx, now: int, forming_ts: Optional[int], config_brief: st
 #           (POSITIONAL)
 #   VET_V1  the condition leaving the held side (→0 or flip), SL/TP %,
 #           EOD square-off when eod_square is on
-#   EMC_V1  SL (fixed / trailing) → TP → opposite spot cross (xover_exit)
-#           → eod_square_off
 #   TSG/IC  exit time; TSG basket MTM vs its MTM SL
 #   others  per-leg SL/TP only, says so
 # SL/TP read the position's OWN stored levels against the live LTP (or the
@@ -698,51 +595,6 @@ def _vet_hold(ctx, legs, now, forming_ts, ltp) -> dict:
     return out
 
 
-def _emc_hold(ctx, legs, now, forming_ts, ltp) -> dict:
-    from app.backtest.emc.backtest_emc_runner import _merge_cfg
-    cfg = _merge_cfg(ctx.cfg)
-    main = _main_leg(legs)
-    side = _trend_side(main)
-    out = {"strategy_id": "EMC_V1", "mode": "hold", "items": [], "events": [], "provisional": None}
-    sl_items, worst, breached = _sltp(ctx, legs, ltp)
-    w = _emc(ctx, now, forming_ts)                      # spot EMAs on the same bars
-    gap = None
-    for it in w.get("items", []):
-        if it["text"].startswith("EMA") and "on" in it["text"] and it.get("value"):
-            try:
-                gap = float(it["value"].replace(",", ""))
-            except ValueError:
-                pass
-            break
-    xo_on = bool(cfg.get("xover_exit"))
-    eod = _min(cfg.get("eod_square_off"), 915)
-    hit = gap is not None and ((gap < 0) if side == "CE" else (gap > 0))
-    since = _since(min(t["entry_ts"] for t in legs), ctx.days[-1])
-    out["headline"] = (f"In trade since {since} — {'BUY' if main['direction'] == 'LONG' else 'SELL'} {main.get('instrument_type') or ''}; "
-                       f"exits on SL → TP on the premium{', then the opposite spot cross' if xo_on else ''}, "
-                       f"or EOD {eod // 60:02d}:{eod % 60:02d}")
-    items = list(sl_items)
-    if cfg.get("trail_on"):
-        items.append(_item(f"trailing stop: arms at +{cfg.get('trail_trigger_pts'):g} pts, trails {cfg.get('trail_gap_pts'):g} pts "
-                           "below the peak (peak not tracked here)", None))
-    if xo_on and gap is not None:
-        items.insert(0, _item(f"XOVER: spot EMA{cfg['ema_fast']} must stay {'above' if side == 'CE' else 'below'} "
-                              f"EMA{cfg['ema_slow']}", not hit, _pts(gap)))
-    items.append(_item(f"EOD square-off {eod // 60:02d}:{eod % 60:02d}", None))
-    out["items"] = items
-    out["as_of_ts"] = w.get("as_of_ts")
-    try:
-        spot = float(ctx.corpus.spot_1m(ctx.days[-1])[-1]["close"])
-    except Exception:
-        spot = 0.0
-    near = worst >= NEAR_USED or (xo_on and gap is not None and spot > 0 and abs(gap) <= spot * NEAR_PCT / 100)
-    out["status"] = _status("holding", near, (xo_on and hit) or breached)
-    if w.get("provisional") and xo_on:
-        out["provisional"] = w["provisional"].replace("arms a", "would EXIT this position and arm a")
-    out["action"] = ", ".join(_leg_name(t) for t in legs if t.get("exit_ts") is None)
-    return out
-
-
 def _timed_hold(sid: str, what: str):
     def fn(ctx, legs, now, forming_ts, ltp) -> dict:
         cfg = ctx.cfg
@@ -840,7 +692,6 @@ HOLD_EXPLAINERS = {
     "TMA_V1": _tma_v1_hold,
     "TMA_V2": _tma_v2_hold,
     "VET_V1": _vet_hold,
-    "EMC_V1": _emc_hold,
     "TSG_V1": _timed_hold("TSG_V1", "short strangle"),
     "TSG_V2": _timed_hold("TSG_V2", "short strangle"),   # ── TSG_V2_20261216 ──
     "IC_V1": _timed_hold("IC_V1", "iron condor"),
@@ -942,8 +793,7 @@ def meter_for(w: dict, spot: Optional[float]) -> dict:
         it["role"] = _role(it)
     conds = [it for it in items if it["role"] == "cond"]
     hold = w.get("mode") == "hold"
-    has_gap = any(it["role"] == "info" and "EMA" in it.get("text", "") and it.get("value") for it in items)
-    if status in ("warming", "unknown") or (not conds and not hold and status != "timed" and not has_gap):
+    if status in ("warming", "unknown") or (not conds and not hold and status != "timed"):
         # ── TRADE_REPLAY_LVB_FIX1_20261030 ── the chip read "STATUS —": say what the status is
         return {"side": "none", "score": None, "level": None,
                 "word": {"blocked": "blocked", "warming": "warming up"}.get(status, "—"), "reason": w.get("headline", "")[:80]}
@@ -974,21 +824,6 @@ def meter_for(w: dict, spot: Optional[float]) -> dict:
             gp = [abs(v) for v in (_num_of(x.get("value")) for x in gr if x["ok"] is False) if v is not None]
             return (okn / len(gr), -(min(gp) if gp else 1e9))
         best = (max(groups.values(), key=rank) if groups else []) + shared
-        if not best:                                   # no ✓/✗ conditions (EMC): the gap to the cross is the distance
-            gaps = [_num_of(it.get("value")) for it in items if it["role"] == "info" and "EMA" in it.get("text", "")
-                    and it.get("value")]
-            c, g = closeness(gaps[:1], CLOSE_PCT_ENTRY)
-            score = 40.0 * c
-            if status == "ready":
-                score = max(score, 90.0)
-            blocked = status == "blocked" or any(it["role"] == "gate" and it.get("ok") is False for it in items)
-            if blocked:
-                score = min(score, 10.0)
-            lvl, word = _word(score, ENTRY_WORDS)
-            return {"side": "entry", "score": round(score), "level": lvl, "word": "blocked" if blocked else word,
-                    "reason": ("setup armed — waiting for the option's own trigger" if status == "ready" else
-                               (f"gap to the cross {g:,.1f} pts" if g is not None else "")),
-                    "in_place": 0, "of": 0}
         ok = [c_ for c_ in best if c_["ok"] is True]
         miss = [c_ for c_ in best if c_["ok"] is False]
         conds = best
@@ -1058,6 +893,7 @@ _explain_plain, _explain_hold_plain = explain, explain_hold
 
 
 # ── READINESS_BB3_SNX_20261229 ── (TD-417, DEF-403) Beacon and Sphinx: read from their running engine; they bring their own meter
+# ── EMBER_F_20270101 ── (TD-438) and Ember, Edition F: the crossing of the older editions, worked out from candles, is gone
 def _from_engine(kind: str, sid: str):
     def fn(*a):
         from app.backtest.replay import engine_readings as ER   # (it uses the helpers above: loaded when first asked)
@@ -1065,7 +901,7 @@ def _from_engine(kind: str, sid: str):
     return fn
 
 
-for _sid in ("BB_V3", "SNX_V1"):
+for _sid in ("BB_V3", "SNX_V1", "EMC_V1"):
     EXPLAINERS[_sid], HOLD_EXPLAINERS[_sid] = _from_engine("explain_wait", _sid), _from_engine("explain_open", _sid)
 
 

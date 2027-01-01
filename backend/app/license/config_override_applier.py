@@ -202,6 +202,10 @@ def apply_config_overrides():
                         "live_trading", False):
                     patch[_MODE_KEY] = "PAPER"
 
+            # ── EMBER_F_20270101 ── (TD-438) LIVE in an entry from before Ember's new rules does not start the new ones: name their edition in it
+            if strategy_id == "EMC_V1" and "edition" not in patch and patch.get(_MODE_KEY) in ("LIVE", "PAPER_LIVE"):
+                write_audit_log(f"[CFG_OVERRIDE] EMC_V1: {patch.pop(_MODE_KEY)} left out, the entry is from before its new rules (it needs \"edition\": \"F\")")
+
             # load (postmortem-safe: seeds default on genuine first run,
             # never clobbers on transient I/O)
             cfg = load_strategy_config(strategy_id)

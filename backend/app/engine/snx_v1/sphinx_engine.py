@@ -933,7 +933,7 @@ class SphinxEngine:
         with self.lock:
             fast = bool(c.K) and m >= 1 and bool(c.snap[m]) and bool(c.snap[m - 1])
             if fast:
-                k = core.pick_strike(a["spot"], side, cap, lambda K: c.quote(K, side, m), self.cfg)
+                k = core.pick_strike(a["spot"], side, cap, lambda K: c.quote(K, side, m) if (K, side) in c.listed and self.gm.alone(c.listed[(K, side)]["sym"]) else None, self.cfg)      # ── EMBER_F_20270101 ──
         self._heard, self._cut = True, 0                             # ── SNX_LIVE_SAFE_20261228 ── (DEF-350) "no option" and "no answer" are two things
         if fast:
             return self._picked(a, k, 0)
@@ -951,7 +951,7 @@ class SphinxEngine:
 
         def quote(K):
             v = meta.get(K)
-            if v is None:
+            if v is None or not self.gm.alone(v["sym"]):             # ── EMBER_F_20270101 ── (another LIVE strategy holds it: the next strike)
                 return None
             r = now_q.get(f"BFO:{v['sym']}") or {}
             px = float(r.get("last_price") or 0)

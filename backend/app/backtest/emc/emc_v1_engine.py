@@ -437,7 +437,8 @@ class EmcDayCore:
     exits them intraminute and reports back through external_close() so the
     daily losing-trade cap counts every exit identically.
     ── EMC_V1_LIVE_20261011 ── refactor of simulate_day; outputs proven
-    identical to the pre-refactor engine by test_emc_live.py."""
+    identical to the pre-refactor engine by a test of the live files,
+    which went with Edition F (EMBER_F_20270101)."""
 
     def __init__(self, *, p: DayParams, quotes_at, track_of, spot_at, net_of, fill_entry, fill_exit,
                  diag: dict, bars_of=None, session_open: int = SESSION_OPEN_MIN, trade_net=None):

@@ -14,7 +14,7 @@
 # Icefield one per leg, Timberwolf one per sold leg), and only for a leg that has a stop price. The others are
 # protected by the app only, by design (Tigris and Tigris 2: a rupee stop on the basket; Velvet: exits on its
 # signal), and so are bought wings and a leg whose stop is switched off in Settings. They are never asked for one.
-# ── SNX_BROKER_STOP_20261229 ── (TD-418) Sphinx and Beacon (BOUGHT_AT_BROKER) buy an option and put its stop there: an order that sells. Asked for from
+# ── SNX_BROKER_STOP_20261229 ── (TD-418) Sphinx, Beacon and Ember (BOUGHT_AT_BROKER) buy an option and put its stop there: an order that sells. Asked for from
 # ENTRY_S after the buy to the end of that day; their weekend and evening trades have no stop price.
 #
 # TWO CHECKS IN A ROW, at least CONFIRM_S apart, before anything is said, and as many before "fixed". Then one
@@ -55,7 +55,7 @@ POS_REUSE_S = 60
 CLOSED_S = 7 * 86400                        # ── ACCOUNT_GUARD_20261224 ── a LIVE trade closed since then is still looked after
 
 AT_BROKER = ("IC_V1", "IC_V2", "IC_V4", "TMA_V1", "TMA_V2", "SCALP_V1")
-BOUGHT_AT_BROKER = ("SNX_V1", "BB_V3")      # ── SNX_BROKER_STOP_20261229 ──
+BOUGHT_AT_BROKER = ("SNX_V1", "BB_V3", "EMC_V1")      # ── SNX_BROKER_STOP_20261229 ── ── EMBER_F_20270101 ── Ember, on both exchanges
 
 _lock = threading.Lock()
 _MEM: Dict[str, dict] = {}

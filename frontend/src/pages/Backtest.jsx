@@ -40,28 +40,15 @@ import { bb3ConfigOf, bb3Describe, isBb3Config } from "./backtest/beaconConfig";
 import { notesCsv } from "./backtest/notesText";   // ── INDEX_RECORDER_20261229 ──
 import { SphinxForm, SphinxLegs, loadSnxForm, saveSnxForm } from "./backtest/SphinxBacktest";   // ── SNX_V1_20261228 ──
 import { snxConfigOf, snxDescribe, isSnxConfig } from "./backtest/sphinxConfig";   // ── SNX_V1_20261228 ──
-import { emcFormFromSaved } from "../strategies/emc/emcFormDefaults";   // ── EMC_FORM_EDE_20261215 ──
+import { EmberForm, EmberLegs, OldEmberNote, loadEmberForm, saveEmberForm } from "./backtest/EmberBacktest";   // ── EMBER_F_20270101 ──
+import { emberConfigOf, emberDescribe, emberLeftOf, emberWayOf, emberWaysOn, isEmberConfig, isOldEmberConfig } from "./backtest/emberConfig";   // ── EMBER_F_20270101 ──
+import { dteMultChip, parseDteLotMult } from "./backtest/dteLots";   // ── DTE_LOT_MULT_20260911 ──   // ── EMBER_F_20270101 ── moved to a file of its own
 import { count, fmtMoney, fmtPrice, fmtStamp, fmtUntil } from "../components/kit/format";   // ── UI_ONE_LOOK_20261225 ──
 import { Money } from "../components/kit/ui";
-import { lotCompChip, lotCompOf, lotSizeOf, fmtL, fyTaxOf, underlyingOf /* ── SNX_V1_20261228 ── */ } from "./backtest/lotCompounding";   // ── LOT_COMP_TAX_20260924 ──   // ── LOT_COMP_20260924 ── ── LOT_COMP_MAX_20260924 ── ── LOT_COMP_EQ_20260924 ──   // ── IC_IV_SL ──
+import { lotCompChip, lotCompOf, lotSizeOf, lotSizeOfTrade /* ── EMBER_F_20270101 ── */, fmtL, fyTaxOf, underlyingOf /* ── SNX_V1_20261228 ── */ } from "./backtest/lotCompounding";   // ── LOT_COMP_TAX_20260924 ──   // ── LOT_COMP_20260924 ── ── LOT_COMP_MAX_20260924 ── ── LOT_COMP_EQ_20260924 ──   // ── IC_IV_SL ──
 
 const LS_KEY = "scalp_backtest_params_v1";
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-// ── DTE_LOT_MULT_20260911 ── "0:1.5, 1:0, 4:2" → {0:1.5, 1:0, 4:2}; junk ignored
-function parseDteLotMult(s) {
-  const out = {};
-  String(s || "").replace(/;/g, ",").split(",").forEach((part) => {
-    const m = part.match(/^\s*(\d+)\s*(?:DTE)?\s*:\s*([0-9]*\.?[0-9]+)\s*$/i);
-    if (m) out[Number(m[1])] = Math.max(0, Number(m[2]));
-  });
-  return out;
-}
-const dteMultChip = (cfg) => {
-  const m = cfg && cfg.dte_lot_mult && typeof cfg.dte_lot_mult === "object" ? cfg.dte_lot_mult : null;
-  if (!m) return null;
-  const parts = Object.keys(m).sort((a, b) => Number(a) - Number(b)).map((k) => `${k}DTE×${Number(m[k])}`);
-  return parts.length ? parts.join(" ") : null;
-};
 
 // ── LOT_COMP_20260924 ── calendar-stepped lot compounding (all strategies);
 // own LS key on purpose: zero coupling with the shared saveParams effect.
@@ -329,7 +316,8 @@ export function computeMetrics(trades) {
   const condMap = {};
   closed.forEach((t) => {
     if (!t.condition) return;
-    const k = t.condition.split(" | ")[0];   // ── FIB_V1_20261224 ── the part after " | " is per trade (Nifty points)
+    // ── FIB_V1_20261224 ── the part after " | " is per trade (Nifty points)   ── EMBER_F_20270101 ── Ember's words before it are too: its way in counts
+    const k = emberWayOf(t) || t.condition.split(" | ")[0];
     if (!condMap[k]) condMap[k] = { reason: k, trades: 0, wins: 0, pnl: 0 };
     const n = netOf(t);
     condMap[k].trades++; if (n > 0) condMap[k].wins++; condMap[k].pnl += n;
@@ -393,8 +381,8 @@ export function computeMetrics(trades) {
     // attached server-side from the corpus calendar (GET /runs/{id});
     // the calendar-day computation from BT_DTE_BREAKDOWN is retired.
     dteBreakdown: makeBreakdowns((t) => {
-      const d = Number(t.dte);
-      return t.dte != null && Number.isFinite(d) && d >= 0 ? `${d}DTE` : "Unknown";
+      const left = emberLeftOf(t), d = Number(left);   // ── EMBER_F_20270101 ── as Ember's runner counted them; every other trade: t.dte
+      return left != null && Number.isFinite(d) && d >= 0 ? `${d}DTE` : "Unknown";
     }).sort((a, b) => {
       const ka = a.name === "Unknown" ? 1e9 : parseInt(a.name, 10);
       const kb = b.name === "Unknown" ? 1e9 : parseInt(b.name, 10);
@@ -536,6 +524,10 @@ export function describeConfig(cfg) {
   }
   if (isSnxConfig(cfg)) {   // ── SNX_V1_20261228 ──
     snxDescribe(cfg).forEach(([k, v]) => add(k, v));
+    return out;
+  }
+  if (isEmberConfig(cfg)) {   // ── EMBER_F_20270101 ── a run of the older rules has its chips above
+    emberDescribe(cfg).forEach(([k, v]) => add(k, v));
     return out;
   }
   if (isFibConfig(cfg)) {   // ── FIB_V1_20261224 ──
@@ -1039,7 +1031,7 @@ function csvEscape(v) {
 // the strategy diag block, the run's OWN date range in the file name), one
 // file per run. Used by the Queue and Compare Runs tabs (per row + selected).
 const runDiagOf = (s) => s?.diag_brk || s?.diag_stfc
-  || s?.diag_emc || s?.diag_vet || s?.diag_tma2 || s?.diag_ic3 || s?.diag_fib || s?.diag_bb3 || s?.diag_snx /* ── SNX_V1_20261228 ── */;   // ── BB3_BACKTEST_20261226 ──   // ── FIB_V1_20261224 ──   // ── IC3_BACKTEST_20261205 ──
+  || s?.diag_emc || s?.diag_vet || s?.diag_tma2 || s?.diag_ic3 || s?.diag_fib || s?.diag_bb3 || s?.diag_snx /* ── SNX_V1_20261228 ── */ || s?.diag_ember /* ── EMBER_F_20270101 ── */;   // ── BB3_BACKTEST_20261226 ──   // ── FIB_V1_20261224 ──   // ── IC3_BACKTEST_20261205 ──
 export async function downloadRunCsvFiles(apiCall, runIds, onProgress) {
   const safe = (x) => String(x || "").replace(/[^0-9A-Za-z_-]/g, "");
   const ids = [...new Set((runIds || []).filter(Boolean))];
@@ -1164,7 +1156,7 @@ function buildCsv(trades, summary, metrics, strategyId, config, diag) {   // ─
   // ── HA_COND_FILTER END ──
 
   // ── FIB_V1_20261224 ── Nifty points by year, from the trades themselves
-  const fibRows = fibPointsByYear(trades);
+  const fibRows = strategyId === "EMC_V1" ? [] : fibPointsByYear(trades);   // ── EMBER_F_20270101 ── Ember: points of NIFTY and of Sensex do not add up
   if (fibRows.length) {
     lines.push("NIFTY POINTS BY YEAR", "Year,Trades,Won,Nifty points,Points per trade,Net P&L");
     for (const r of fibRows) lines.push([r.year, r.trades, r.wins, r.points.toFixed(2), (r.points / r.trades).toFixed(2), Math.round(r.net)].join(","));
@@ -1272,13 +1264,6 @@ function loadStfcParams() {
   try { return JSON.parse(localStorage.getItem(STFC_LS_KEY)) || {}; } catch { return {}; }
 }
 // ── STFC_OPT_20260913 END ──
-// ── EMC_V1_20261011 BEGIN ── EMA 9/21 spot → option cross (EMC_V1). Own LS key.
-const EMC_LS_KEY = "scalp_backtest_emc_v1";
-function loadEmcParams() {
-  // ── EMC_FORM_EDE_20261215 ── Edition E defaults; a form saved before 15 Dec 2026 moves to Edition E once (lots kept)
-  try { return emcFormFromSaved(JSON.parse(localStorage.getItem(EMC_LS_KEY))); } catch { return emcFormFromSaved(null); }
-}
-// ── EMC_V1_20261011 END ──
 // ── IC3_BACKTEST_20261205 BEGIN ── IC_V3 ("Ionic"), backtest only. Own LS key.
 const IC3_LS_KEY = "scalp_backtest_ic3";
 // ── IC3_HEDGED_20261213 ── Edition 1 (IC_V3_Ionic_Bible_Ed1, 13 Dec 2026) is the default for a
@@ -1357,7 +1342,6 @@ export default function Backtest() {
   const brkSaved = loadBrkParams();     // ── BRK_V1_UI_20260830 ──
   const orbSaved = loadOrbParams();     // ── ORB_V1_UI_20260903 ──
   const stfcSaved = loadStfcParams();   // ── STFC_OPT_20260913 ──
-  const emcSaved = loadEmcParams();     // ── EMC_V1_20261011 ──
   const ic3Saved = loadIc3Params();     // ── IC3_BACKTEST_20261205 ──
   const tsgSaved = loadTsgParams();   // ── TSG_V1 ──
 
@@ -1848,55 +1832,11 @@ export default function Backtest() {
     try { localStorage.setItem(STFC_LS_KEY, JSON.stringify({ tf: stfcTf, len: stfcLen, mult: stfcMult, dir: stfcDir, offset: stfcOffset, premMin: stfcPremMin, premMax: stfcPremMax, basis: stfcBasis, slTrig: stfcSlTrig, slFill: stfcSlFill, tpFill: stfcTpFill, slMode: stfcSlMode, slVal: stfcSlVal, tpMode: stfcTpMode, tpVal: stfcTpVal, exitMode: stfcExitMode, hold: stfcHold, blockTime: stfcBlockTime, eod: stfcEod, maxDay: stfcMaxDay, lots: stfcLots, lotSize: stfcLotSize, skipExpiry: stfcSkipExpiry, dteMult: stfcDteMult })); } catch { /* ignore */ }
   }, [stfcTf, stfcLen, stfcMult, stfcDir, stfcOffset, stfcPremMin, stfcPremMax, stfcBasis, stfcSlTrig, stfcSlFill, stfcTpFill, stfcSlMode, stfcSlVal, stfcTpMode, stfcTpVal, stfcExitMode, stfcHold, stfcBlockTime, stfcEod, stfcMaxDay, stfcLots, stfcLotSize, stfcSkipExpiry, stfcDteMult]);   // ── STFC_SPOT_20260913 ──
   // ── STFC_OPT_20260913 END ──
-  // ── EMC_V1_20261011 BEGIN ── EMA 9/21 spot cross → option EMA trigger ("Ember").
-  // Spot 5m EMA cross (candle close) arms a CE/PE picked by premium band; the
-  // option's own EMA pair buys it. Every field the runner reads lives here.
+  // ── EMBER_F_20270101 ── BEGIN: EMC_V1 "Ember", Edition F, one state object, the config itself (buildConfig dep: ember)
   const isEMC = strategyId === "EMC_V1";
-  const [emcSpotTf, setEmcSpotTf] = useState(emcSaved.spotTf ?? 5);
-  const [emcOptTf, setEmcOptTf] = useState(emcSaved.optTf ?? 5);
-  const [emcFast, setEmcFast] = useState(emcSaved.fast ?? 7);   // ── EMC_FORM_EDE_20261215 ── Bible Ed E
-  const [emcSlow, setEmcSlow] = useState(emcSaved.slow ?? 20);
-  const [emcOptCheck, setEmcOptCheck] = useState(emcSaved.optCheck ?? "intrabar");
-  const [emcDir, setEmcDir] = useState(emcSaved.dir ?? "BOTH");
-  const [emcSelMin, setEmcSelMin] = useState(emcSaved.selMin ?? 150);
-  const [emcSelMax, setEmcSelMax] = useState(emcSaved.selMax ?? 200);
-  const [emcSelPick, setEmcSelPick] = useState(emcSaved.selPick ?? "highest");
-  const [emcFill, setEmcFill] = useState(emcSaved.fill ?? "next_open");
-  const [emcOptMinBars, setEmcOptMinBars] = useState(emcSaved.optMinBars ?? 0);
-  const [emcOptWarm, setEmcOptWarm] = useState(emcSaved.optWarm ?? 3);
-  const [emcSl, setEmcSl] = useState(emcSaved.sl ?? 31);
-  const [emcTp, setEmcTp] = useState(emcSaved.tp ?? 100);
-  const [emcTrailOn, setEmcTrailOn] = useState(emcSaved.trailOn ?? false);
-  const [emcTrailTrig, setEmcTrailTrig] = useState(emcSaved.trailTrig ?? 20);
-  const [emcTrailGap, setEmcTrailGap] = useState(emcSaved.trailGap ?? 15);
-  const [emcXover, setEmcXover] = useState(emcSaved.xover ?? true);
-  const [emcCutoff, setEmcCutoff] = useState(emcSaved.cutoff ?? "14:00");
-  const [emcEod, setEmcEod] = useState(emcSaved.eod ?? "15:15");
-  const [emcMaxDay, setEmcMaxDay] = useState(emcSaved.maxDay ?? 0);
-  const [emcMaxLoss, setEmcMaxLoss] = useState(emcSaved.maxLoss ?? 4);
-  const [emcLots, setEmcLots] = useState(emcSaved.lots ?? 1);
-  const [emcLotSize, setEmcLotSize] = useState(emcSaved.lotSize ?? 0);
-  const [emcSkipExpiry, setEmcSkipExpiry] = useState(emcSaved.skipExpiry ?? false);
-  const [emcDteMult, setEmcDteMult] = useState(emcSaved.dteMult ?? "");
-  const [emcGapCross, setEmcGapCross] = useState(emcSaved.gapCross ?? true);
-  const [emcSkipFrom, setEmcSkipFrom] = useState(emcSaved.skipFrom ?? "09:30");   // ── EMC_V1_BLACKOUT_20261011 ── arming blackout [from, to)
-  const [emcSkipTo, setEmcSkipTo] = useState(emcSaved.skipTo ?? "11:00");
-  const [emcCarry, setEmcCarry] = useState(emcSaved.carry ?? false);
-  // ── EMC_E_SEAL_20261212 ── Edition E rules (blank / off = the 2026-10-11 seal)
-  const [emcArmHyst, setEmcArmHyst] = useState(emcSaved.armHyst ?? 0.0075);
-  const [emcRearmTp, setEmcRearmTp] = useState(emcSaved.rearmTp ?? true);
-  const [emcBlkNoEntry, setEmcBlkNoEntry] = useState(emcSaved.blkNoEntry ?? true);
-  const [emcExpSl, setEmcExpSl] = useState(emcSaved.expSl ?? 18);
-  const [emcExpCutoff, setEmcExpCutoff] = useState(emcSaved.expCutoff ?? "13:15");
-  // ── EMC_SELL_20261012 ── leg action + optional protective wing (backtest only)
-  const [emcLeg, setEmcLeg] = useState(emcSaved.leg ?? "BUY");
-  const [emcHedgeOn, setEmcHedgeOn] = useState(emcSaved.hedgeOn ?? false);
-  const [emcHedgeMax, setEmcHedgeMax] = useState(emcSaved.hedgeMax ?? 5);
-  const [emcHedgeSynth, setEmcHedgeSynth] = useState(emcSaved.hedgeSynth ?? true);   // ── EMC_CARRY_20261012 ── backtest-only carry overnight   // ── EMC_V1_FIX1_20261011 ── count first-candle (overnight-gap) crosses
-  useEffect(() => {
-    try { localStorage.setItem(EMC_LS_KEY, JSON.stringify({ ed: "E", spotTf: emcSpotTf, optTf: emcOptTf, fast: emcFast, slow: emcSlow, optCheck: emcOptCheck, dir: emcDir, selMin: emcSelMin, selMax: emcSelMax, selPick: emcSelPick, fill: emcFill, optMinBars: emcOptMinBars, optWarm: emcOptWarm, sl: emcSl, tp: emcTp, trailOn: emcTrailOn, trailTrig: emcTrailTrig, trailGap: emcTrailGap, xover: emcXover, cutoff: emcCutoff, eod: emcEod, maxDay: emcMaxDay, maxLoss: emcMaxLoss, lots: emcLots, lotSize: emcLotSize, skipExpiry: emcSkipExpiry, dteMult: emcDteMult, gapCross: emcGapCross, skipFrom: emcSkipFrom, skipTo: emcSkipTo, carry: emcCarry, leg: emcLeg, hedgeOn: emcHedgeOn, hedgeMax: emcHedgeMax, hedgeSynth: emcHedgeSynth, armHyst: emcArmHyst, rearmTp: emcRearmTp, blkNoEntry: emcBlkNoEntry, expSl: emcExpSl, expCutoff: emcExpCutoff })); } catch { /* ignore */ }
-  }, [emcSpotTf, emcOptTf, emcFast, emcSlow, emcOptCheck, emcDir, emcSelMin, emcSelMax, emcSelPick, emcFill, emcOptMinBars, emcOptWarm, emcSl, emcTp, emcTrailOn, emcTrailTrig, emcTrailGap, emcXover, emcCutoff, emcEod, emcMaxDay, emcMaxLoss, emcLots, emcLotSize, emcSkipExpiry, emcDteMult, emcGapCross, emcSkipFrom, emcSkipTo, emcCarry, emcLeg, emcHedgeOn, emcHedgeMax, emcHedgeSynth, emcArmHyst, emcRearmTp, emcBlkNoEntry, emcExpSl, emcExpCutoff]);   // ── EMC_E_SEAL_20261212 ──   /* ── EMC_SELL_20261012 ── */   // ── EMC_V1_BLACKOUT_20261011 ── ── EMC_CARRY_20261012 ──   // ── EMC_V1_FIX1_20261011 ──
-  // ── EMC_V1_20261011 END ──
+  const [ember, setEmber] = useState(loadEmberForm);
+  useEffect(() => { saveEmberForm(ember); }, [ember]);
+  // ── EMBER_F_20270101 ── END
   // ── IC3_BACKTEST_20261205 BEGIN ── one state object (buildConfig dep: ic3)
   const isIC3 = strategyId === "IC_V3";
   const [ic3, setIc3] = useState(ic3Saved);
@@ -2274,39 +2214,7 @@ export default function Backtest() {
         ...(Number(ic3.trailPct) > 0 ? { trail_pct: Number(ic3.trailPct) } : {}),
       };
     }
-    if (sid === "EMC_V1") {
-      // ── EMC_V1_20261011 ── sel_prem_min + ema_slow is the describeConfig /
-      // paramFormat detection key (no other Backtest config carries both).
-      return {
-        spot_tf: Number(emcSpotTf) || 5, opt_tf: Number(emcOptTf) || 5,
-        ema_fast: Number(emcFast) || 7, ema_slow: Number(emcSlow) || 20,   // ── EMC_FORM_EDE_20261215 ──
-        warmup_sessions: 5, opt_warmup_sessions: Number(emcOptWarm) || 0,
-        opt_min_bars: Number(emcOptMinBars) || 0, opt_check: emcOptCheck,
-        direction: emcDir,
-        first_candle_cross: !!emcGapCross,   // ── EMC_V1_FIX1_20261011 ──
-        arm_skip_from: (emcSkipFrom || "").trim(), arm_skip_to: (emcSkipTo || "").trim(),   // ── EMC_V1_BLACKOUT_20261011 ──
-        ...(emcCarry ? { carry_overnight: true } : {}),
-        // ── EMC_E_SEAL_20261212 ── Edition E keys only when set: saved seal configs stay byte-identical
-        ...(Number(emcArmHyst) > 0 ? { arm_hyst_pct: Number(emcArmHyst) } : {}),
-        ...(emcRearmTp ? { rearm_after_tp: true } : {}),
-        ...(emcBlkNoEntry ? { blackout_no_entry: true } : {}),
-        ...(Number(emcExpSl) > 0 ? { expiry_sl_pts: Number(emcExpSl) } : {}),
-        ...((emcExpCutoff || "").trim() ? { expiry_entry_cutoff: emcExpCutoff.trim() } : {}),
-        // ── EMC_SELL_20261012 ── keys only when SELL: saved BUY configs stay byte-identical
-        ...(emcLeg === "SELL" ? { leg_action: "SELL", ...(emcHedgeOn ? { hedge_enabled: true, hedge_max_premium: Number(emcHedgeMax) || 0,
-                                                                        hedge_synth_enabled: !!emcHedgeSynth } : {}) } : {}),   // ── EMC_CARRY_20261012 ── key only when ON: saved intraday configs stay byte-identical
-        sel_prem_min: Number(emcSelMin) || 0, sel_prem_max: Number(emcSelMax) || 0, sel_pick: emcSelPick,
-        fill_mode: emcFill,
-        sl_pts: Number(emcSl) || 0, tp_pts: Number(emcTp) || 0,
-        trail_on: !!emcTrailOn, trail_trigger_pts: Number(emcTrailTrig) || 0, trail_gap_pts: Number(emcTrailGap) || 0,
-        xover_exit: !!emcXover,
-        entry_cutoff: emcCutoff, eod_square_off: emcEod,
-        max_trades_per_day: Number(emcMaxDay) || 0, max_losses_per_day: Number(emcMaxLoss) || 0,
-        lots: Number(emcLots) || 1, lot_size: Number(emcLotSize) || 0,
-        skip_expiry_day: !!emcSkipExpiry,
-        dte_lot_mult: emcDteMult || "",
-      };
-    }
+    if (sid === "EMC_V1") return emberConfigOf(ember);   // ── EMBER_F_20270101 ──
     if (sid === "ORB_V1") {
       // ── ORB_V1_UI_20260903 ── orb_minutes + both_side_policy is the
       // detection key (ORV has no both_side_policy; CBO has no orb_minutes).
@@ -2736,6 +2644,7 @@ export default function Backtest() {
       fib,   // ── FIB_V1_20261224 ──
       bb3,   // ── BB3_BACKTEST_20261226 ──
       snx,   // ── SNX_V1_20261228 ──
+      ember,   // ── EMBER_F_20270101 ──
       icNextOpenTime, icExpiryExitTime, icAdjustOn, icAdjustDelay, icAdjust, icAdjustOnly,   // ── IC_V2 ──
       icWorkers, icMinEntryIv, icShortTpSkipExp, icAdjFill, icExpiryContract, icHedgeFlat, icOpenDrop, icSecond, icRsi,   // ── IC4_ICEFIELD_20261211 ──  ── IC2_HEDGE_FLAT_20261117 ── ── IC2_EXPIRY_NEXT_20261103 ── ── IC_PARALLEL / IC_MIN_ENTRY_IV / IC2_SHORT_TP_SKIP_EXP_20261015 / IC_ADJ_FILL_OPEN_20261101 ── stale-closure rule: buildConfig reads them, so they land here
       tsgAdjCe, tsgAdjPe, tsgAdjAfterIv, tsgAdjAfterSl, tsgAdjTrailArm, tsgAdjTrailGb, tsgAdjSlFrom, tsgEd2,   // ── TSG_V2_20261216 ── stale-closure rule ── TSG_V2_ED11_20261216 ── ── TSG_V2_ED2_20261217 ──
@@ -2754,7 +2663,6 @@ export default function Backtest() {
     brkSelTime, brkSelBelow, brkSelMin, brkBreak, brkSustain, brkFirst, brkLast, brkBoth, brkSl, brkTp, brkFb, brkFbMin, brkS2, brkS2Sel, brkS2First, brkS2Last, brkS2Flat, brkS2Loss, brkEod, brkLots, brkLotSize, brkSkipExpiry, brkDteMult,   // ── DTE_LOT_MULT_20260911 ──
     orbOrbMin, orbTrigger, orbPremMax, orbPremMin, orbTargetMode, orbTargetVal, orbSlMode, orbSlPts, orbSlFill, orbSlTrig, orbSlDistMode, orbPremSlMode, orbPremSlVal, orbBlockTime, orbMaxDay, orbMaxSide, orbEod, orbLots, orbLotSize, orbSkipExpiry, orbDteMult,   // ── DTE_LOT_MULT_20260911 / ORB_V1_UI_20260903 ── STALE-CLOSURE RULE: buildConfig reads every one of these.
     stfcTf, stfcLen, stfcMult, stfcDir, stfcOffset, stfcPremMin, stfcPremMax, stfcBasis, stfcSlTrig, stfcSlFill, stfcTpFill, stfcSlMode, stfcSlVal, stfcTpMode, stfcTpVal, stfcExitMode, stfcHold, stfcBlockTime, stfcEod, stfcMaxDay, stfcLots, stfcLotSize, stfcSkipExpiry, stfcDteMult,   // ── STFC_OPT_20260913 / STFC_SPOT_20260913 ── STALE-CLOSURE RULE: buildConfig reads every one of these.
-    emcSpotTf, emcOptTf, emcFast, emcSlow, emcOptCheck, emcDir, emcSelMin, emcSelMax, emcSelPick, emcFill, emcOptMinBars, emcOptWarm, emcSl, emcTp, emcTrailOn, emcTrailTrig, emcTrailGap, emcXover, emcCutoff, emcEod, emcMaxDay, emcMaxLoss, emcLots, emcLotSize, emcSkipExpiry, emcDteMult, emcGapCross, emcSkipFrom, emcSkipTo, emcCarry, emcLeg, emcHedgeOn, emcHedgeMax, emcHedgeSynth, emcArmHyst, emcRearmTp, emcBlkNoEntry, emcExpSl, emcExpCutoff,   /* ── EMC_SELL_20261012 ── ── EMC_E_SEAL_20261212 ── */   // ── EMC_V1_20261011 / EMC_V1_FIX1_20261011 / EMC_V1_BLACKOUT_20261011 / EMC_CARRY_20261012 ── STALE-CLOSURE RULE: buildConfig reads every one of these.
       v1BoEnabled, v1BoStart, v1BoEnd, v1MaxTradesDay,   // ── SCALP_V1_BT_FILTERS_UI_20260823 ──
       v1Workers,   // ── SCALP_V1_PARALLEL_20260823 ──
       v1RiskSizing, v1RupeeRisk, v1MaxSpread,   // ── SCALP_V1_ENTRY_SIZING_20260823 ──
@@ -2770,6 +2678,7 @@ export default function Backtest() {
   const buildConfig = useCallback((sid) => {
     const base = buildConfigBase(sid);
     if (sid === "BB_V3" || sid === "SNX_V1") return base;   // ── BB3_BACKTEST_20261226 ── ── SNX_V1_20261228 ── fixed lots: Beacon and Sphinx take no lot compounding
+    if (sid === "EMC_V1") return base;   // ── EMBER_F_20270101 ── the same for Ember
     const step = Math.floor(Number(compStep)) || 0, add = Math.floor(Number(compAdd)) || 0;
     // ── LOT_COMP_MAX_20260924 ── cap only when set; scale_rs only when OFF
     // (absent = true), so a default form still emits exactly the two keys.
@@ -3187,8 +3096,8 @@ export default function Backtest() {
             ? `FIB_V1 · NIFTY · OPENING-CANDLE FIBONACCI BREAKOUT · Backtest only. ${fib.extra_rules?.length ? `${fib.extra_rules.length + 1} rules in one run` /* ── FIB_RULES_20261225 ── */ : "One trade at a time"}, every trade closes ${fib.extra_rules?.length ? "the same day" : `at ${fib.eod_square_off}`}.`
             : isIC3   /* ── IC3_BACKTEST_20261205 ── */
             ? `IC_V3 · NIFTY · SHORT STRANGLE${Number(ic3.wingMax) > 0 ? ` + ₹${ic3.wingMax} WINGS` : ""} (backtest only) · sell CE ≤₹${ic3.ceCap} + PE ≤₹${ic3.peCap} at ${ic3.entryTime} on the first ${ic3.entryDays} trading day${Number(ic3.entryDays) === 1 ? "" : "s"} after expiry · SL +${ic3.ceSl}${ic3.slMode === "pts" ? " pts" : "%"}${Number(ic3.trailPct) > 0 ? ` (→ entry after −${ic3.trailPct}%)` : ""} · ${ic3.checkTime} daily: close ${Number(ic3.lossBuf) > 0 ? `a leg more than ${ic3.lossBuf}% above its entry` : "every leg in loss"}${Number(ic3.reentryDays) > 0 ? ` · a side lost on day 1 is sold again on day${Number(ic3.reentryDays) > 2 ? `s 2–${ic3.reentryDays}` : " 2"}` : ""} · expiry day: close all at ${ic3.expiryExitTime}`   /* ── IC3_HEDGED_20261213 ── */
-            : isEMC   /* ── EMC_V1_20261011 ── */
-            ? `EMC_V1${emcLeg === "SELL" ? ` · SELL ${emcHedgeOn ? `+ wing ≤₹${emcHedgeMax}` : "(naked)"} — up sells PE, down sells CE` : ""} · NIFTY spot ${emcSpotTf}m EMA${emcFast}/${emcSlow} cross (candle close) → weekly ${emcDir === "BOTH" ? "CE/PE" : emcDir} ₹${emcSelMin}–₹${emcSelMax} (${emcSelPick}) → bought on its own ${emcOptTf}m EMA${emcFast}/${emcSlow} alignment (${emcOptCheck === "intrabar" ? "intrabar" : "candle close"}) · SL ${Number(emcSl) > 0 ? emcSl : "off"} / TP ${Number(emcTp) > 0 ? emcTp : "off"} pts${emcTrailOn ? ` · trail ${emcTrailGap}` : ""}${emcXover ? " · opposite-cross exit" : ""}${emcGapCross ? "" : " · gap crosses ignored"}${emcSkipFrom && emcSkipTo ? ` · no arming ${emcSkipFrom}–${emcSkipTo}` : ""} · entries < ${emcCutoff} · ${emcCarry ? "carry overnight (EOD only on expiry day)" : `EOD ${emcEod}`}`
+            : isEMC   /* ── EMBER_F_20270101 ── */
+            ? `EMC_V1 · EDITION F · NIFTY${ember.sensex_expiry_on ? ", AND SENSEX ON ITS EXPIRY DAY" : ""} · WEEKLY OPTIONS BOUGHT · ${emberWaysOn(ember) ? `One trade at a time: ${emberWaysOn(ember)}` : "All five ways in are off"}. Last signal ${ember.last_signal}, sold by ${ember.out}.`
             : isVET
             ? `VET_V1 · ${vetUnderlying} spot signals @ ${vetTf}m (EMA${vetEma1}/${vetEma2} + SMA${vetTrendLen} ± ATR${vetTrendLen}×${vetRangeLen} regime channel; inside the channel the trend reads FLAT and an open position is HELD, not closed) · option BUYING ${vetStrikeSel === "premium" ? `highest premium <${vetPremMax}` : `ATM${Number(vetAtmOffset) ? (Number(vetAtmOffset) > 0 ? `+${vetAtmOffset}` : vetAtmOffset) : ""}`} · ${vetDir === "BOTH" ? "long CE on up-trend, long PE on down-trend" : vetDir === "LONG" ? "CE only" : "PE only"} · ${vetEodSquare ? `squared daily at ${vetExitTime}` : "CARRIES OVERNIGHT"} · ${vetRollover ? `rolls at ${vetRollTime} on expiry day` : "exits on expiry day"}${Number(vetSlPct) > 0 ? ` · SL ${vetSlPct}%` : ""}${Number(vetTpPct) > 0 ? ` · TP ${vetTpPct}%` : ""}`
             : isVAP
@@ -3499,7 +3408,7 @@ export default function Backtest() {
           { id: "FIB_V1", label: "FIB V1", sub: "Fibonacci breakout" },   // ── FIB_V1_20261224 ── backtest only
           { id: "BB_V3", label: "BB V3", sub: "BankNifty Bollinger + RSI" },   // ── BB3_BACKTEST_20261226 ──
           { id: "SNX_V1", label: "SNX V1", sub: "Sensex weekend, evening, morning, break" },   // ── SNX_V1_20261228 ──
-          { id: "EMC_V1", label: "EMC V1", sub: "EMA 7/20 spot→option" },   // ── EMC_FORM_EDE_20261215 ──   // ── EMC_V1_20261011 ──
+          { id: "EMC_V1", label: "EMC V1", sub: "NIFTY + Sensex expiry, against the crowd" },   // ── EMBER_F_20270101 ──
         ].map((o) => {
           const active = strategyId === o.id;
           return (
@@ -4923,144 +4832,10 @@ export default function Backtest() {
             </div>
             /* ── STFC_OPT_20260913 END ── */
           )}
-          {isEMC && (
-            /* ── EMC_V1_20261011 BEGIN ── EMA 9/21 spot cross → option EMA trigger.
-               Shared premium/RR/session/lots fields are HIDDEN for EMC —
-               everything the runner reads is defined here. */
-            <div style={{ gridColumn: "1 / -1", marginTop: 8 }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: colors.text.muted, margin: "2px 0 6px", letterSpacing: 0.4 }}>SIGNAL — NIFTY SPOT CROSS, THEN THE OPTION'S OWN CROSS</div>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap" }}>
-                <Field label="Spot tf (min)"><input type="number" min="1" max="60" style={inputStyle} value={emcSpotTf} onChange={(e) => setEmcSpotTf(Number(e.target.value))} title="NIFTY SPOT 1m resampled on the 09:15 grid (TradingView NSE buckets). The EMA cross is read on the CLOSE of these candles. The spot EMAs run continuously across days, like a chart." /></Field>
-                <Field label="Option tf (min)"><input type="number" min="1" max="60" style={inputStyle} value={emcOptTf} onChange={(e) => setEmcOptTf(Number(e.target.value))} title="Candle size of the selected option's own chart, on which its EMA pair is computed." /></Field>
-                <Field label="EMA fast"><input type="number" min="1" max="199" style={inputStyle} value={emcFast} onChange={(e) => setEmcFast(Number(e.target.value))} title="Pine ta.ema (SMA seed) — same on spot and option." /></Field>
-                <Field label="EMA slow"><input type="number" min="2" max="200" style={inputStyle} value={emcSlow} onChange={(e) => setEmcSlow(Number(e.target.value))} /></Field>
-                <Field label="Option trigger">
-                  <select style={inputStyle} value={emcOptCheck} onChange={(e) => setEmcOptCheck(e.target.value)} title="intrabar = checked at every 1m close with the forming option candle at its latest price (what a live chart shows mid-candle) — your spec. candle close = only on closed option candles (comparison mode).">
-                    <option value="intrabar">intrabar (every 1m)</option><option value="bar_close">option candle close</option>
-                  </select>
-                </Field>
-                <Field label="Direction">
-                  <select style={inputStyle} value={emcDir} onChange={(e) => setEmcDir(e.target.value)} title="CE = only bullish spot crosses; PE = only bearish.">
-                    <option value="BOTH">both</option><option value="CE">bullish only (up cross)</option><option value="PE">bearish only (down cross)</option>
-                  </select>
-                </Field>
-                {/* ── EMC_V1_FIX1_20261011 ── overnight-gap crosses */}
-                <Field label="First-candle (gap) cross">
-                  <select style={inputStyle} value={emcGapCross ? "1" : "0"} onChange={(e) => setEmcGapCross(e.target.value === "1")} title="The spot EMAs run continuously across days, so the 09:15 candle's cross is measured against YESTERDAY's last candle — it is made by the overnight gap. count = TradingView-faithful (a gap cross arms a setup). ignore = a gap cross arms nothing; the next intraday cross does. gap_crosses / gap_crosses_ignored in the diag count them.">
-                    <option value="1">count</option><option value="0">ignore</option>
-                  </select>
-                </Field>
-              </div>
-              {/* ── EMC_SELL_20261012 ── leg action (VET V1's field) + optional protective wing — backtest only */}
-              <div style={{ fontSize: 11, fontWeight: 700, color: colors.text.muted, margin: "2px 0 6px", letterSpacing: 0.4 }}>LEG ACTION (BACKTEST ONLY)</div>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap" }}>
-                <Field label="Leg action">
-                  <select style={inputStyle} value={emcLeg} onChange={(e) => setEmcLeg(e.target.value)} title="BUY = an up cross buys the CE, a down cross buys the PE (the sealed strategy). SELL = the same signal expressed by SELLING the opposite option: an up cross sells the PE, a down cross sells the CE. Band / pick apply to the sold contract; it triggers when the sold option's own EMA fast is BELOW slow (its premium falling); SL is above and TP below the entry premium; the opposite spot cross still buys it back. Paper/live refuse SELL for now.">
-                    <option value="BUY">BUY (up → CE, down → PE)</option><option value="SELL">SELL (up → sell PE, down → sell CE)</option>
-                  </select>
-                </Field>
-                <Field label="Hedge wing (SELL only)">
-                  <select style={inputStyle} value={emcHedgeOn ? "1" : "0"} disabled={emcLeg !== "SELL"} onChange={(e) => setEmcHedgeOn(e.target.value === "1")} title="VET V1's rule: with every short, BUY a protective option of the same type and expiry — the DEAREST one at or under the cap below. No wing available → no trade. One row per position carrying the pair's P&L; wing economics in the diag (hedge_cost_total).">
-                    <option value="0">off (naked)</option><option value="1">on</option>
-                  </select>
-                </Field>
-                <Field label="Wing max ₹"><input type="number" min="0.05" step="0.5" style={inputStyle} value={emcHedgeMax} disabled={emcLeg !== "SELL" || !emcHedgeOn} onChange={(e) => setEmcHedgeMax(Number(e.target.value))} title="Premium cap for the protective wing; the dearest contract at or under it is bought (closest strike that fits the budget). Must stay below the sold band." /></Field>
-                <Field label="Model-priced wing fallback">
-                  <select style={inputStyle} value={emcHedgeSynth ? "1" : "0"} disabled={emcLeg !== "SELL" || !emcHedgeOn} onChange={(e) => setEmcHedgeSynth(e.target.value === "1")} title="A cheap wing is exactly the contract that stops printing. on = when no real print fits the cap, price one with the IC/VET synthetic primitives (rows flagged synthetic; diag hedge_synth_pnl_gross shows the model-attributed share). off = no real wing → no trade.">
-                    <option value="1">on (IC / VET convention)</option><option value="0">off (real prints only)</option>
-                  </select>
-                </Field>
-              </div>
-              <div style={{ fontSize: 11, fontWeight: 700, color: colors.text.muted, margin: "2px 0 6px", letterSpacing: 0.4 }}>CONTRACT SELECTION &amp; FILL</div>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap" }}>
-                <Field label="Premium min ₹"><input type="number" min="0" style={inputStyle} value={emcSelMin} onChange={(e) => setEmcSelMin(Number(e.target.value))} title="At the spot-cross candle close every CE (up) / PE (down) of the current weekly expiry is priced at its 1m close. Band is inclusive." /></Field>
-                <Field label="Premium max ₹"><input type="number" min="1" style={inputStyle} value={emcSelMax} onChange={(e) => setEmcSelMax(Number(e.target.value))} /></Field>
-                <Field label="When several qualify">
-                  <select style={inputStyle} value={emcSelPick} onChange={(e) => setEmcSelPick(e.target.value)} title="highest = your spec. Ties go to the strike nearer spot. The picked contract is FIXED until it fills, is replaced by the opposite cross, or expires.">
-                    <option value="highest">highest premium</option><option value="lowest">lowest premium</option>
-                  </select>
-                </Field>
-                <Field label="Fill">
-                  <select style={inputStyle} value={emcFill} onChange={(e) => setEmcFill(e.target.value)} title="next 1m open = the trigger is seen at a 1m close and the order fills at the next minute's open (latency-honest default). 1m close = fill at the triggering minute's close. Applies to entries AND spot-cross exits.">
-                    <option value="next_open">next 1m open</option><option value="close">trigger 1m close</option>
-                  </select>
-                </Field>
-                <Field label="Option min bars (0 = slow)"><input type="number" min="0" max="400" style={inputStyle} value={emcOptMinBars} onChange={(e) => setEmcOptMinBars(Number(e.target.value))} title="The option EMA is 'not ready' (keep waiting, no entry) until the contract has this many option candles of history. 0 = the slow EMA period. On the first day of a weekly cycle the corpus usually has no earlier data for the new contract — see setups_expired_unready in the diag." /></Field>
-                <Field label="Option warm-up sessions"><input type="number" min="0" max="10" style={inputStyle} value={emcOptWarm} onChange={(e) => setEmcOptWarm(Number(e.target.value))} title="Earlier sessions of the selected contract loaded to warm its EMAs (whatever the corpus holds for that symbol)." /></Field>
-              </div>
-              <div style={{ fontSize: 11, fontWeight: 700, color: colors.text.muted, margin: "2px 0 6px", letterSpacing: 0.4 }}>EXITS (OPTION PREMIUM POINTS)</div>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap" }}>
-                <Field label="SL pts (0 = off)"><input type="number" min="0" step="0.5" style={inputStyle} value={emcSl} onChange={(e) => setEmcSl(Number(e.target.value))} title="Entry premium − this. Checked every minute BEFORE the target; a touch books AT the level, a candle opening through it books the open." /></Field>
-                <Field label="TP pts (0 = off)"><input type="number" min="0" step="0.5" style={inputStyle} value={emcTp} onChange={(e) => setEmcTp(Number(e.target.value))} title="Entry premium + this. Books AT the level (open if gapped through)." /></Field>
-                <Field label="Trailing SL">
-                  <select style={inputStyle} value={emcTrailOn ? "1" : "0"} onChange={(e) => setEmcTrailOn(e.target.value === "1")} title="Once the premium has gained 'trigger' points, the stop trails 'gap' points below the highest premium since entry (never below the fixed SL). The peak used is through the PREVIOUS minute — no same-candle high-then-low assumption.">
-                    <option value="0">off</option><option value="1">on</option>
-                  </select>
-                </Field>
-                <Field label="Trail trigger pts"><input type="number" min="0" step="0.5" style={inputStyle} value={emcTrailTrig} disabled={!emcTrailOn} onChange={(e) => setEmcTrailTrig(Number(e.target.value))} title="Gain that arms the trail. 0 = trails from entry." /></Field>
-                <Field label="Trail gap pts"><input type="number" min="0.5" step="0.5" style={inputStyle} value={emcTrailGap} disabled={!emcTrailOn} onChange={(e) => setEmcTrailGap(Number(e.target.value))} /></Field>
-                <Field label="Exit on opposite spot cross">
-                  <select style={inputStyle} value={emcXover ? "1" : "0"} onChange={(e) => setEmcXover(e.target.value === "1")} title="Your spec: a CE exits when spot EMA fast crosses BELOW slow (candle close), a PE when it crosses above — and the opposite side is armed in the same minute. 'no' = SL/TP/EOD only (comparison mode).">
-                    <option value="1">yes</option><option value="0">no (SL/TP/EOD only)</option>
-                  </select>
-                </Field>
-                {/* ── EMC_CARRY_20261012 ── backtest only */}
-                <Field label="Carry to next day (backtest only)">
-                  <select style={inputStyle} value={emcCarry ? "1" : "0"} onChange={(e) => setEmcCarry(e.target.value === "1")} title="yes = a position still open at the square-off is NOT sold — it is carried to the next session (managed until 15:29, then from the next open: SL / TP — a gap through a level books the open — and the opposite spot cross). On its contract's EXPIRY day it exits at the square-off as usual. A carried position keeps its entry-day lots and counts toward the losing-trade cap of the day it closes. Paper/live refuse this setting for now.">
-                    <option value="0">no (flat every day)</option><option value="1">yes — exit at EOD only on expiry day</option>
-                  </select>
-                </Field>
-              </div>
-              {/* ── EMC_E_SEAL_20261212 BEGIN ── Edition E rules */}
-              <div style={{ fontSize: 11, fontWeight: 700, color: colors.text.muted, margin: "2px 0 6px", letterSpacing: 0.4 }}>EDITION E (12 DEC 2026)</div>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap", alignItems: "flex-end" }}>
-                <Field label="Arm delay % (0 = off)"><input type="number" min="0" max="1" step="0.0025" style={inputStyle} value={emcArmHyst} onChange={(e) => setEmcArmHyst(Number(e.target.value))} title="A spot cross ARMS a setup only once EMA fast is this % of EMA slow past EMA slow (Edition E: 0.0075 — about 2 NIFTY points). The plain cross still exits an opposite position. 0 = the plain cross arms (the 2026-10-11 seal)." /></Field>
-                <Field label="After a target">
-                  <select style={inputStyle} value={emcRearmTp ? "1" : "0"} onChange={(e) => setEmcRearmTp(e.target.value === "1")} title="re-arm = after a TP exit, arm the SAME side again at the next allowed minute (outside the blackout, entries open), with a fresh band pick; an arming cross first cancels it (Edition E). wait = wait for the next spot cross (the seal).">
-                    <option value="0">wait for the next cross (seal)</option><option value="1">re-arm the same side (Edition E)</option>
-                  </select>
-                </Field>
-                <Field label="Expiry-day SL pts (0 = same)"><input type="number" min="0" step="0.5" style={inputStyle} value={emcExpSl} onChange={(e) => setEmcExpSl(Number(e.target.value))} title="Stop on the contract's expiry day (Edition E: 18). 0 = the normal SL." /></Field>
-                <Field label="Expiry-day no entries from"><input type="text" style={inputStyle} value={emcExpCutoff} placeholder="13:15" onChange={(e) => setEmcExpCutoff(e.target.value)} title="HH:MM entry cutoff on expiry day (Edition E: 13:15). Blank = the normal cutoff." /></Field>
-                <button type="button" style={{ ...inputStyle, cursor: "pointer", width: "auto" }} title="Fill the whole form with Edition E: EMA 7/20, ₹150–200 highest, SL 31 / TP 100, cutoff 14:00, square-off 15:15, 4 losing trades, no arming 09:30–11:00 and no entries inside it, arm delay 0.0075 %, re-arm after TP, expiry day SL 18 and no entries from 13:15. Lots are kept."
-                        onClick={() => { setEmcSpotTf(5); setEmcOptTf(5); setEmcFast(7); setEmcSlow(20); setEmcOptCheck("intrabar"); setEmcDir("BOTH"); setEmcSelMin(150); setEmcSelMax(200); setEmcSelPick("highest"); setEmcFill("next_open"); setEmcOptMinBars(0); setEmcOptWarm(3); setEmcSl(31); setEmcTp(100); setEmcTrailOn(false); setEmcXover(true); setEmcCutoff("14:00"); setEmcEod("15:15"); setEmcMaxDay(0); setEmcMaxLoss(4); setEmcSkipExpiry(false); setEmcGapCross(true); setEmcSkipFrom("09:30"); setEmcSkipTo("11:00"); setEmcCarry(false); setEmcLeg("BUY"); setEmcHedgeOn(false); setEmcBlkNoEntry(true); setEmcArmHyst(0.0075); setEmcRearmTp(true); setEmcExpSl(18); setEmcExpCutoff("13:15"); }}>Edition E</button>
-              </div>
-              {/* ── EMC_E_SEAL_20261212 END ── */}
-              <div style={{ fontSize: 11, fontWeight: 700, color: colors.text.muted, margin: "2px 0 6px", letterSpacing: 0.4 }}>SESSION &amp; DAILY LIMITS</div>
-              <div style={{ display: "flex", gap: spacing.md, marginBottom: spacing.md, flexWrap: "wrap" }}>
-                <Field label="No new entries from"><input type="text" style={inputStyle} value={emcCutoff} onChange={(e) => setEmcCutoff(e.target.value)} title="HH:MM. The last possible entry is on the minute before (14:29 close for 14:30). A pending setup expires here." /></Field>
-                <Field label="Square-off at"><input type="text" style={inputStyle} value={emcEod} onChange={(e) => setEmcEod(e.target.value)} title="HH:MM, ≤ 15:29. Open positions are sold at this minute's option open." /></Field>
-                {/* ── EMC_V1_BLACKOUT_20261011 ── arming blackout */}
-                <Field label="No arming from (blank = off)"><input type="text" style={inputStyle} value={emcSkipFrom} placeholder="09:30" onChange={(e) => setEmcSkipFrom(e.target.value)} title="Arming blackout [from, to), HH:MM. A spot cross whose candle closes on a minute inside the window arms NO setup (it still exits an opposite position and cancels a pending setup). Matches the 'arm' time in the trade condition: 09:30–10:00 skips arms 09:30…09:59. Leave both blank for off." /></Field>
-                <Field label="…to (exclusive)"><input type="text" style={inputStyle} value={emcSkipTo} placeholder="10:00" onChange={(e) => setEmcSkipTo(e.target.value)} /></Field>
-                {/* ── EMC_E_SEAL_20261212 ── Edition E */}
-                <Field label="Entries in the blackout">
-                  <select style={inputStyle} value={emcBlkNoEntry ? "1" : "0"} onChange={(e) => setEmcBlkNoEntry(e.target.value === "1")} title="none = a setup armed BEFORE the blackout whose option aligns inside it is dropped (Edition E). allowed = it may still enter inside the window (the 2026-10-11 seal).">
-                    <option value="0">allowed (seal)</option><option value="1">none (Edition E)</option>
-                  </select>
-                </Field>
-                <Field label="Max trades/day (0 = ∞)"><input type="number" min="0" style={inputStyle} value={emcMaxDay} onChange={(e) => setEmcMaxDay(Number(e.target.value))} /></Field>
-                <Field label="Max losing trades/day (0 = ∞)"><input type="number" min="0" style={inputStyle} value={emcMaxLoss} onChange={(e) => setEmcMaxLoss(Number(e.target.value))} title="A losing trade = net of charges < 0. Reaching the cap stops new entries for the day; an open position is still managed to its exit." /></Field>
-                <Field label="Lots"><input type="number" min="1" style={inputStyle} value={emcLots} onChange={(e) => setEmcLots(Number(e.target.value))} /></Field>
-                <Field label="Lot size (0 = index)"><input type="number" min="0" style={inputStyle} value={emcLotSize} onChange={(e) => setEmcLotSize(Number(e.target.value))} /></Field>
-                <Field label="Skip expiry day">
-                  <select style={inputStyle} value={emcSkipExpiry ? "1" : "0"} onChange={(e) => setEmcSkipExpiry(e.target.value === "1")}>
-                    <option value="0">no</option><option value="1">yes</option>
-                  </select>
-                </Field>
-                <Field label="DTE × lots (0 = skip)"><input type="text" style={inputStyle} value={emcDteMult} onChange={(e) => setEmcDteMult(e.target.value)} placeholder="e.g. 0:0, 4:2" title="Per-DTE lot multiplier — DTE = trading SESSIONS to expiry. Format 0:1.5, 1:0, 4:2 · absent DTE = ×1 · 0 = SKIP that day. Blank = off." /></Field>
-              </div>
-              <div style={{ marginTop: 6, fontSize: 11, color: colors.text.tertiary }}>
-                {emcLeg === "SELL" && <><b>SELL MODE:</b> the cross is expressed by SELLING the opposite option (up → sell PE, down → sell CE); the sold option's own EMA{emcFast} must be BELOW EMA{emcSlow} (its premium falling); SL is +{emcSl} and TP −{emcTp} on the premium{emcHedgeOn ? `; a protective wing of the same type/expiry (dearest ≤ ₹${emcHedgeMax}${emcHedgeSynth ? ", model-priced if nothing real fits" : ", real prints only — none → no trade"}) is bought with every short` : " (naked — no protective wing)"}. The sentence below describes the BUY wording of the same signal.<br /></>}
-                On each {emcSpotTf}m NIFTY spot candle close where EMA{emcFast} crosses {emcDir === "PE" ? "below" : emcDir === "CE" ? "above" : "above (below)"} EMA{emcSlow}, the {emcDir === "PE" ? "PE" : emcDir === "CE" ? "CE" : "CE (PE)"} of the weekly expiry with the {emcSelPick} premium in ₹{emcSelMin}–₹{emcSelMax} is selected. It is bought when its own {emcOptTf}m EMA{emcFast} is {emcDir === "PE" ? "below" : "above"} EMA{emcSlow}{emcDir === "BOTH" ? " (below for PE)" : ""} — immediately if already so, else {emcOptCheck === "intrabar" ? "at the first 1m close where it gets there (intrabar)" : "on the first option candle close where it gets there"}; fill at the {emcFill === "next_open" ? "next 1m open" : "trigger 1m close"}. Exits: SL {Number(emcSl) > 0 ? `−${emcSl}` : "off"} / TP {Number(emcTp) > 0 ? `+${emcTp}` : "off"} premium pts{emcTrailOn ? `, trailing ${emcTrailGap} pts below the peak once +${emcTrailTrig}` : ""}{emcXover ? ", the opposite spot cross" : ""}, square-off {emcEod}. One position at a time{emcSkipFrom && emcSkipTo ? `; no setup armed ${emcSkipFrom}–${emcSkipTo}` : ""}; no new entries from {emcCutoff}{Number(emcMaxDay) > 0 ? `, ≤ ${emcMaxDay} trades/day` : ""}{Number(emcMaxLoss) > 0 ? `, stop after ${emcMaxLoss} losing trade${Number(emcMaxLoss) > 1 ? "s" : ""}` : ""}. After an SL/TP exit the strategy waits for the next spot cross. {emcCarry ? "Positions open at the square-off are CARRIED to the next day (exit at the square-off only on the contract's expiry day). " : ""}{emcGapCross ? "A cross on the day's first candle (made by the overnight gap) counts." : "A cross on the day's first candle (made by the overnight gap) is ignored."}
-                <br /><b>Before reading the P&amp;L:</b> in the CSV diag compare setup_no_band with setups (a band that rejects most crosses tests a sparser strategy), entries_aligned_at_setup with entries_after_wait (if nearly all are "already aligned" the option gate is decorative), and sl/tp/tsl/xover_pnl_share_pct (which exit carries the net). setups_expired_unready counts weekly-cycle day-one setups whose option had no history.
-              </div>
-            </div>
-            /* ── EMC_V1_20261011 END ── */
-          )}
           {isFIB && <FibForm form={fib} setForm={setFib} Field={Field} inputStyle={inputStyle} sectionLabel={tmaSecLabel} />}   {/* ── FIB_V1_20261224 ── */}
           {isBB3 && <BeaconForm form={bb3} setForm={setBb3} Field={Field} inputStyle={inputStyle} sectionLabel={tmaSecLabel} />}   {/* ── BB3_BACKTEST_20261226 ── */}
           {isSNX && <SphinxForm form={snx} setForm={setSnx} Field={Field} inputStyle={inputStyle} sectionLabel={tmaSecLabel} />}   {/* ── SNX_V1_20261228 ── */}
+          {isEMC && <EmberForm form={ember} setForm={setEmber} Field={Field} inputStyle={inputStyle} sectionLabel={tmaSecLabel} />}   {/* ── EMBER_F_20270101 ── */}
           {isIC3 && (
             /* ── IC3_BACKTEST_20261205 BEGIN ── IC_V3 ("Ionic"), backtest only */
             <div style={{ gridColumn: "1 / -1", marginTop: 8 }}>
@@ -5327,7 +5102,7 @@ export default function Backtest() {
               below the strategy's own parameters so it is never mixed into
               them. Two modes — calendar step (blank step or lots = off) and
               equity-based (lots follow realised P&L ÷ capital per lot). */}
-          <div style={{ gridColumn: "1 / -1", marginTop: 8, paddingTop: 10, borderTop: `1px solid ${colors.border.dark}`, display: isBB3 || isSNX ? "none" : undefined /* ── BB3_BACKTEST_20261226 ── ── SNX_V1_20261228 ── */ }}>
+          <div style={{ gridColumn: "1 / -1", marginTop: 8, paddingTop: 10, borderTop: `1px solid ${colors.border.dark}`, display: isBB3 || isSNX || isEMC ? "none" : undefined /* ── BB3_BACKTEST_20261226 ── ── SNX_V1_20261228 ── ── EMBER_F_20270101 ── */ }}>
             <div style={{ ...tmaSecLabel, marginTop: 0 }}>Lot compounding <span style={{ textTransform: "none", letterSpacing: 0, fontWeight: 400 }}>· all strategies · {compMode === "equity" ? "equity-based sizing" : "blank = off"}</span></div>
             <div style={tmaSecRow}>
               <Field label="Mode">
@@ -5399,7 +5174,7 @@ export default function Backtest() {
             ── RECORDED_AUTO_20261216 ── a note, no box: after a passed seam check every run
             (Run, Queue, Sweeps, Portfolio) adds the recorded data by itself, as one stretch
             (── DHAN_RECORDED_SPAN_20261212 ──). SCALP V1 / V3 read backtest.db only. */}
-        {coverage?.full_chain_to && dateTo && dateTo > coverage.full_chain_to && (() => {
+        {coverage?.full_chain_to && dateTo && dateTo > coverage.full_chain_to && !["EMC_V1", "SNX_V1", "BB_V3"].includes(strategyId) && (() => {   /* ── EMBER_F_20270101 ── these three choose their days themselves, and a run says which were missing */
           const recOk = coverage.seam_ok && !["SCALP_V1", "SCALP_V3"].includes(strategyId);
           const sk = (coverage.partial_days || []).filter((d) => (!dateFrom || d >= dateFrom) && (!dateTo || d <= dateTo));   /* ── RECORDED_SKIP_PARTIAL_20261031 ── */
           const dl = (coverage.downloaded_days || []).filter((d) => (!dateFrom || d >= dateFrom) && (!dateTo || d <= dateTo));   /* ── DAY_SOURCE_20261226 ── */
@@ -5445,6 +5220,7 @@ export default function Backtest() {
       {/* ── RESULTS ── */}
       {s && (
         <>
+          {isOldEmberConfig(resultConfig) && <OldEmberNote />}   {/* ── EMBER_F_20270101 ── */}
           {/* ── RUN_PARAMS_DISPLAY BEGIN ── exactly which knobs produced these
               numbers. Sourced from the PERSISTED run config (or the just-sent
               override for a fresh run), NOT the form above — so it stays true
@@ -5548,6 +5324,7 @@ export default function Backtest() {
               {resultStrategy === "FIB_V1" && <FibPoints trades={trades} config={resultConfig} Card={Card} />}   {/* ── FIB_V1_20261224 ── */}
               {resultStrategy === "BB_V3" && <BeaconLegs trades={trades} Card={Card} diag={runDiagOf(s)} />}   {/* ── BB3_BACKTEST_20261226 ── */}
               {resultStrategy === "SNX_V1" && <SphinxLegs trades={trades} Card={Card} diag={runDiagOf(s)} />}   {/* ── SNX_V1_20261228 ── */}
+              {isEmberConfig(resultConfig) && <EmberLegs trades={trades} Card={Card} diag={runDiagOf(s)} />}   {/* ── EMBER_F_20270101 ── a run of the older rules has no such tables */}
               <Card>
                 <div style={{ overflowX: "auto" }}>
                   <table style={{ width: "100%", borderCollapse: "collapse", ...typography.bodyMedium }}>
@@ -5603,7 +5380,7 @@ export default function Backtest() {
                             {(() => {
                               const q = Number(t.qty) || 0;
                               if (!q) return "—";
-                              const ls = lotSizeOf(resultConfig, resultStrategy, resultConfig?.underlying, t.expiry);
+                              const ls = lotSizeOfTrade(t, resultConfig, lotSizeOf(resultConfig, resultStrategy, resultConfig?.underlying, t.expiry));   // ── EMBER_F_20270101 ── the lot of this trade
                               return ls && q % ls === 0 ? `${q / ls}L` : `${q}q`;
                             })()}
                           </td>

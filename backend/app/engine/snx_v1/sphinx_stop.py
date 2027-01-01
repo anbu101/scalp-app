@@ -209,6 +209,8 @@ class SphinxStop:
             return
         s, units, px = self.stop, self._to_cover(p, t), self._trigger(p.sl)
         if s is None:
+            if units <= 0 and p.stop_tried:                # ── EMBER_F_20270101 ──
+                self._bare(p)
             return self._place(p, units, px, t)
         self._stop_at = t + (LOOK_S if s["id"] else LOOK_SOON_S)
         rows = self._read_gtts()
@@ -248,15 +250,18 @@ class SphinxStop:
                 self.close_trade(reason="SL")
             return
         self._stop_gone(s)
-        if st != "gone":
+        if units <= 0:                                     # ── EMBER_F_20270101 ── (TD-438) first: WAS after the next question, so a stop order that the user took off with the option was promised again
+            self._bare(p)
+        elif st != "gone":
             p.stop_lost = p.stop_lost + 1
             self._stop_said = True
             self._alert("GTT_FAIL", f"{p.symbol}: its stop order is gone at Zerodha ({st}). The app watches the stop itself every 2 seconds, so keep it running" + (
                 ", and places the order again." if p.stop_lost < LOST_N else f". It was gone {p.stop_lost} times, so it is not placed again."), "critical" if p.stop_lost >= LOST_N else "error")
-        elif units <= 0:
-            self.alert_once(f"bare{p.symbol}{p.sig_ts}", "SNX_NOT_THERE", f"{p.symbol}: Zerodha shows no holding of it any more, so its stop order was taken off: it would have "
-                            "opened a new position. The app books the trade as closed when its exit comes.", "error")
         self._place(p, units, px, t)
+
+    def _bare(self, p) -> None:
+        self.alert_once(f"bare{p.symbol}{p.sig_ts}", "SNX_NOT_THERE", f"{p.symbol}: Zerodha shows no units of this trade any more, so it has no stop order there: that would "
+                        "open a new position. The app books the trade as closed when its exit comes.", "error")
 
     def _to_cover(self, p, t: float) -> int:
         """The units the stop order has to sell: those of the trade. Fewer only when Zerodha's positions and its orders of today both say that some were sold outside
@@ -264,11 +269,11 @@ class SphinxStop:
         n = p.qty - p.sold_units
         if p.carried or t - p.booked_at < LAG_S:
             return n
-        held = self._held(p.symbol)
-        if held is None or held >= n:
+        held, theirs = self._held(p.symbol), self._theirs(p.symbol)      # ── EMBER_F_20270101 ── (TD-438) another strategy's units of the same option are not this trade's
+        if held is None or held >= n + theirs:
             return n
         told = self._by_orders(p)
-        return n if told is None or told >= n else max(held, told, 0)
+        return n if told is None or told >= n + theirs else max(held - theirs, told - theirs, 0)
 
     def _place(self, p, units: int, px: float, t: float) -> None:
         if t < self._place_at:                             # (tried a moment ago)

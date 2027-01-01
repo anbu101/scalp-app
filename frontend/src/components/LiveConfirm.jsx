@@ -114,7 +114,7 @@ function LiveConfirmDialog({ q }) {
           <>
             <div style={{ marginTop: 12, padding: "4px 12px", borderRadius: 6, background: colors.bg.tertiary }}>
               {row("Mode", change.turnsLive && change.was ? `${modeText(change.was)} → ${modeText(change.now)}` : modeText(change.now))}
-              {change.lines.map((l) => row(l.label, lineText(l, change)))}
+              {change.lines.map((l) => row(l.label, lineText(l)))}
             </div>
             <p style={{ ...para, color: colors.text.primary }}>
               {change.turnsLive ? `Real orders will be sent to ${where ? "that machine's broker" : q.broker === "ANGELONE" ? "Angel One" : "Zerodha"} from the next entry.`

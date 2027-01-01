@@ -96,7 +96,7 @@ def seed():
     from app.engine.vet.vet_common import VetRepo
     TMA2Repo(str(SQ.DB_PATH)).ensure_schema()
     VetRepo(str(SQ.DB_PATH)).ensure_schema()
-    for sid, gid, a, b in (("ORB_V1", "ORB", "TARGET", "SL"), ("EMC_V1", "EMC", "EMA_EXIT", "TP"), ("BRK_V1", "09:25", "OCO_SL", "EOD_SQUARE_OFF")):
+    for sid, gid, a, b in (("ORB_V1", "ORB", "TARGET", "SL"), ("EMC_V1", "EMC", "INDEX_SL", "READING"), ("BRK_V1", "09:25", "OCO_SL", "EOD_SQUARE_OFF")):
         trade("PAPER", sid, gid + "a", "L1", CE, "LONG", 170.0, 150.0, a)
         trade("PAPER", sid, gid + "b", "L1", PE, "LONG", 160.0, 190.0, b)
         trade("LIVE", sid, gid + "c", "L1", CE, "LONG", 171.0, 151.0, a)
@@ -253,14 +253,14 @@ def admin(b):
 
 KILLED = {"ok": False, "closed": 1, "remaining": 2, "mode_flipped": False, "detail": [
     "manager not running", "weekend kicker still open — sell it by hand", f"L2ADJ {PE} still open", f"GTT 445566 on {CE} (L1) STILL ARMED — delete in Kite, then retry", "2 open IC row(s) still in trades DB",
-    "watching: flips to PAPER when flat", "engine id=140234 ERROR square_off: list index out of range", "EMC_V1 closed 1"]}
+    "watching: flips to PAPER when flat", "engine id=140234 ERROR square_off: list index out of range", "BRK_V1 closed 1"]}
 
 
 def kill(b):
-    """KILL and its report. The strategies' answers are canned: what they can say is in backend/app/execution/kill_switch.py."""
+    """KILL and its report, on a strategy that has a panel of its own. The strategies' answers are canned: what they can say is in backend/app/execution/kill_switch.py."""
     def scene(report, level="standard"):
-        pg = open_page(b, WIDE, focus="EMC_V1", level=level, panel="old", over={
-            "**/api/kill/eligibility": {"EMC_V1": {"eligible": True, "mode": "PAPER", "reason": "LIVE group open (mode PAPER)"}}, "**/api/kill/EMC_V1": report})
+        pg = open_page(b, WIDE, focus="BRK_V1", level=level, panel="old", over={   # ── EMBER_F_20270101 ── (was Ember: it has the one panel everywhere now, without this bar)
+            "**/api/kill/eligibility": {"BRK_V1": {"eligible": True, "mode": "PAPER", "reason": "LIVE group open (mode PAPER)"}}, "**/api/kill/BRK_V1": report})
         pg.get_by_role("button", name="KILL").click()
         pg.get_by_role("button", name=re.compile("KILL|CONFIRM", re.I)).first.click()
         pg.wait_for_timeout(900)
@@ -271,10 +271,10 @@ def kill(b):
     t = scene(KILLED)
     check("TC-UIRUL-0027", not found(t.replace("GTT 445566", "")) and not re.search(r"manager|engine|ERROR|weekend|L2ADJ|index out|trades DB", t),
           "after KILL a standard user reads no note of the program and no rule", (found(t), re.findall(r".*(?:manager|engine|ERROR|weekend|L2ADJ|index out|trades DB).*", t)))
-    missing = [w for w in ("Ember", f"{PE} still open", f"An order for {CE} (GTT 445566) is still active", "switched to PAPER by itself") if w not in t]
+    missing = [w for w in ("Breaker", f"{PE} still open", f"An order for {CE} (GTT 445566) is still active", "switched to PAPER by itself") if w not in t]
     check("TC-UIRUL-0027", not missing, "... but which contract is still open, which order is left at the broker, and what happens next", missing)
-    t = scene({"ok": False, "error": "ADAPTER_ERROR: KeyError('EMC_V1')", "closed": 0, "remaining": None, "mode_flipped": False, "detail": ["Traceback (most recent call last)"]})
-    check("TC-UIRUL-0028", "Look in Kite now" in t and not re.search(r"ADAPTER|KeyError|Traceback|EMC_V1", t), "KILL that broke off: look in Kite now, and no program text", re.findall(r".*(?:ADAPTER|KeyError|Traceback|EMC_V1|Kite now).*", t))
+    t = scene({"ok": False, "error": "ADAPTER_ERROR: KeyError('BRK_V1')", "closed": 0, "remaining": None, "mode_flipped": False, "detail": ["Traceback (most recent call last)"]})
+    check("TC-UIRUL-0028", "Look in Kite now" in t and not re.search(r"ADAPTER|KeyError|Traceback|BRK_V1", t), "KILL that broke off: look in Kite now, and no program text", re.findall(r".*(?:ADAPTER|KeyError|Traceback|BRK_V1|Kite now).*", t))
     t = scene(KILLED, level="admin")
     check("TC-UIRUL-0028", all(d in t for d in KILLED["detail"]), "the admin reads the report line by line as before", [d for d in KILLED["detail"] if d not in t])
 

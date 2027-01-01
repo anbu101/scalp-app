@@ -26,6 +26,7 @@ import { lotCompChip, underlyingOf /* ── SNX_V1_20261228 ── */ } from ".
 import { fibParamSummary, isFibConfig } from "./fibConfig";   // ── FIB_V1_20261224 ──
 import { bb3ParamSummary, isBb3Config } from "./beaconConfig";   // ── BB3_BACKTEST_20261226 ──
 import { snxParamSummary, isSnxConfig } from "./sphinxConfig";   // ── SNX_V1_20261228 ──
+import { emberParamSummary, isEmberConfig } from "./emberConfig";   // ── EMBER_F_20270101 ──
 import { fmtIcSl, brkParamSummary, orvParamSummary, orbParamSummary, stfcParamSummary, emcParamSummary } from "./paramFormat";   // ── STRAT_PRUNE_20261216 ── cbo/fvg formatters gone   // ── EMC_V1_20261011 ──   // ── FVG_V1_20260916 ── ── STFC_OPT_20260913 ──   // ── IC_IV_SL ── ── CBO_PARAMS_EXPORT_20260830 ──
 
 // ── WICK_PST_V1_REMOVAL ── WICK_V1 and PST_V1 are RETIRED (not launchable,
@@ -91,6 +92,7 @@ function paramLineBase(cfg) {
   if (isFibConfig(cfg)) return fibParamSummary(cfg);   // ── FIB_V1_20261224 ──
   if (isBb3Config(cfg)) return bb3ParamSummary(cfg);   // ── BB3_BACKTEST_20261226 ──
   if (isSnxConfig(cfg)) return snxParamSummary(cfg);   // ── SNX_V1_20261228 ──
+  if (isEmberConfig(cfg)) return emberParamSummary(cfg);   // ── EMBER_F_20270101 ── a job of the older rules has its line below
   if (cfg.sel_prem_min != null && cfg.ema_slow != null) {   // ── EMC_V1_20261011 ── key: sel_prem_min + ema_slow
     return emcParamSummary(cfg);
   }

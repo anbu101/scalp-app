@@ -21,7 +21,7 @@ FENCE = "TRUST_BRIDGE_20261217"
 IST = timezone(timedelta(hours=5, minutes=30))
 # ── SLIP_REPORT_20261229 ── (TD-407) Beacon and Sphinx: their orders are priced, their days are not replayed: the backtest reads
 # BankNifty's and Sensex's downloads, which nobody makes every day, and a replay without them would call every LIVE trade "extra"
-PRICE_ONLY = ("BB_V3", "SNX_V1")
+PRICE_ONLY = ("BB_V3", "SNX_V1", "EMC_V1")                 # ── EMBER_F_20270101 ── Ember trades Sensex options too
 SIDS = ("VET_V1", "IC_V2", "IC_V4", "TMA_V2", "TSG_V2") + PRICE_ONLY   # ── TRUST_TSG2_20261218 ── + Tigris 2 · strategies the bridge can price today
 LOT = 65
 
@@ -66,10 +66,17 @@ def _leg(sid, row_id, label, direction, symbol, qty, e_ts, e_px, x_ts, x_px, rea
 
 def _planned(lg: dict, signal: Optional[datetime]) -> None:
     """── SLIP_REPORT_20261229 ── The minutes the backtest prices this trade at: it buys at the open of the minute after the signal
-    minute, and Sphinx sells at a fixed minute. A late order is measured against these, so that being late counts as a cost."""
+    minute, and Sphinx and Ember have sales at a fixed minute. A late order is measured against these, so that being late counts as a cost."""
     if signal is not None and lg["entry_dt"] is not None and signal.date() == lg["entry_dt"].date():
         lg["entry_rule_dt"] = _minute(signal) + timedelta(minutes=1)
     x = lg["exit_dt"]
+    if (lg["strategy"] == "EMC_V1" and lg["reason"] in ("TIME", "EOD") and x is not None and lg["entry_dt"] is not None      # ── EMBER_F_20270101 ──
+            and x.date() == lg["entry_dt"].date()):        # (one kept overnight was sold at a minute no rule names)
+        from app.engine.emc import ember_core as C
+        t = x.replace(hour=0, minute=0) + timedelta(minutes=C.OPEN_MIN)
+        t += timedelta(minutes=C.out_by(lg["leg"], int((lg["entry_dt"] - t).total_seconds() // 60), C.FLAT_DEFAULTS))
+        if t <= x:
+            lg["exit_rule_dt"] = t
     if lg["strategy"] != "SNX_V1" or x is None or lg["entry_dt"] is None:
         return
     from app.engine.snx_v1.sphinx_core import FLAT_DEFAULTS as F
@@ -89,6 +96,7 @@ def read_legs(app_db, sids=SIDS, d_from: Optional[str] = None) -> Tuple[List[dic
     legs, notes = [], []
     still_open: Dict[str, int] = {}
     other: Dict[str, int] = {}
+    older = 0
     c = _ro(app_db)
     try:
         have = _tables(c)
@@ -134,10 +142,14 @@ def read_legs(app_db, sids=SIDS, d_from: Optional[str] = None) -> Tuple[List[dic
                                  r["entry_price"], r["exit_ts"], r["exit_price"], r["exit_reason"],
                                  r["entry_order_id"], None, r["group_id"]))
         if "paper_trades" in have and any(s in sids for s in PRICE_ONLY):      # ── SLIP_REPORT_20261229 ── their LIVE rows are here
-            for r in c.execute(on_book(c, "SELECT * FROM paper_trades WHERE upper(trade_mode)='LIVE' AND strategy_name IN (?,?) "   # ── LIVE_TRADES_TABLE_20261229 ──
+            for r in c.execute(on_book(c, "SELECT * FROM paper_trades WHERE upper(trade_mode)='LIVE' "   # ── LIVE_TRADES_TABLE_20261229 ──
+                                          f"AND strategy_name IN ({','.join('?' * len(PRICE_ONLY))}) "
                                           "AND paper_trade_id NOT LIKE 'SHD:%' ORDER BY entry_time, paper_trade_id"), PRICE_ONLY):
                 sid = r["strategy_name"]
                 if sid not in sids:
+                    continue
+                if sid == "EMC_V1" and not r["trade_class"]:   # ── EMBER_F_20270101 ── every trade of its rules has its way in
+                    older += 1
                     continue
                 if str(r["state"] or "").upper() != "CLOSED" or not r["exit_time"]:
                     still_open[sid] = still_open.get(sid, 0) + 1
@@ -155,6 +167,8 @@ def read_legs(app_db, sids=SIDS, d_from: Optional[str] = None) -> Tuple[List[dic
     if bad:
         notes.append(f"{len(bad)} LIVE leg(s) without an entry time, price or quantity left out")
         legs = [lg for lg in legs if lg not in bad]
+    if older:                                              # ── EMBER_F_20270101 ──
+        notes.append(f"{older} LIVE trade(s) of Ember's older rules left out: their backtest priced other minutes")
     for sid, n in sorted(still_open.items()):
         notes.append(f"{sid}: {n} leg(s) still open, counted once they close")
     if other:

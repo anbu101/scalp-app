@@ -302,7 +302,7 @@ w.commit(), w.close()
 s2 = RX.status()["files"]["SENSEX"]
 check("TC-REC-0256", "a day given up as incomplete is told to the owner on Telegram once (again after an hour when no chat took it) and stays on the card after the next evening, until it is downloaded",
       w0 == [[], [], [], [], None] and w1 == w3 == [("SENSEX", "2026-12-16")] and w2 == w4 == wd == [] and len(MSG) == 2 and MSG[0] == ("MARKET DATA NOT RECORDED",
-      "Sensex: Wed 16 Dec (recorded only in part).\nThe app has stopped trying. A Sphinx or Beacon backtest reads this day only after a download: Backtest, Backfill.")
+      "Sensex: Wed 16 Dec (recorded only in part).\nThe app has stopped trying. A Sphinx, Ember or Beacon backtest reads this day only after a download: Backtest, Backfill.")
       and s["SENSEX"]["day"] == "2026-12-17" and s["SENSEX"]["quality"] == "clean" and s["SENSEX"]["missed"] == [{"day": "2026-12-16", "why": "partial"}] and s["BANKNIFTY"]["missed"] == [] and s2["missed"] == [],
       (w0, w1, w2, w3, w4, MSG, s, s2["missed"]))
 reset()

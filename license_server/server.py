@@ -112,7 +112,7 @@ app = FastAPI(title="Scalp License Server", docs_url=None, redoc_url=None)
 def _admin_allowed(path: str, scheme: str) -> bool:
     # ── VPS_OFFSITE_BACKUP_20261208 ── user backups never cross in clear either
     # ── TRUST_MIRROR_20261217 ── nor does a mirror of one
-    return not path.startswith(("/admin", "/backup", "/logs", "/mirror", "/sphinx")) or scheme == "https"   # ── VPS_LOG_UPLOAD_20261215 ── day logs too
+    return not path.startswith(("/admin", "/backup", "/logs", "/mirror", "/sphinx", "/ember")) or scheme == "https"   # ── VPS_LOG_UPLOAD_20261215 ── day logs too
 
 
 @app.middleware("http")
@@ -572,9 +572,14 @@ def admin_mirror_audit(n: int = 200, x_admin_secret: str = Header(default="")):
 
 # ── SNX_HANDOUT_20261230 ── (TD-427) Sphinx's option history (sphinx_days.py): the admin's Mac brings it every evening, a
 # machine whose licence may run Sphinx fetches the days it lacks. Key and machine in the headers, HTTPS only.
-def _sphinx_caller(key: str, machine: str) -> dict | None:
+# ── EMBER_F_20270101 ── (TD-438) the same three doors under /ember for Ember's days: the first word of the address says whose.
+def _days_kind(request: Request):
+    return sphinx_days.KINDS[request.url.path.split("/")[1]]
+
+
+def _sphinx_caller(key: str, machine: str, kind) -> dict | None:
     lic = db.get_license(key.strip().upper()) if key else None
-    if _validate_common(lic) or not lic["machine_id"] or lic["machine_id"] != machine.strip() or not sphinx_days.may_run(lic["entitlements"]):
+    if _validate_common(lic) or not lic["machine_id"] or lic["machine_id"] != machine.strip() or not sphinx_days.may_run(lic["entitlements"], kind):
         return None
     return lic
 
@@ -584,39 +589,45 @@ def _sphinx_no(code: int, why: str):
 
 
 @app.get("/sphinx/days")
-def sphinx_days_list(rules: int = 0, x_scalp_key: str = Header(default=""), x_scalp_machine: str = Header(default="")):
-    if _sphinx_caller(x_scalp_key, x_scalp_machine) is None:
-        return _sphinx_no(403, "a licence with Sphinx on its own machine is required")
-    m = sphinx_days.meta_of(rules)
+@app.get("/ember/days")
+def sphinx_days_list(request: Request, rules: int = 0, x_scalp_key: str = Header(default=""), x_scalp_machine: str = Header(default="")):
+    kind = _days_kind(request)
+    if _sphinx_caller(x_scalp_key, x_scalp_machine, kind) is None:
+        return _sphinx_no(403, f"a licence with {kind.name} on its own machine is required")
+    m = sphinx_days.meta_of(rules, kind)
     return {"ok": True, **m} if m else _sphinx_no(404, "no days for this version")
 
 
 @app.get("/sphinx/lines")
-def sphinx_days_lines(rules: int = 0, ix: str = "", x_scalp_key: str = Header(default=""), x_scalp_machine: str = Header(default="")):
-    lic = _sphinx_caller(x_scalp_key, x_scalp_machine)
+@app.get("/ember/lines")
+def sphinx_days_lines(request: Request, rules: int = 0, ix: str = "", x_scalp_key: str = Header(default=""), x_scalp_machine: str = Header(default="")):
+    kind = _days_kind(request)
+    lic = _sphinx_caller(x_scalp_key, x_scalp_machine, kind)
     if lic is None:
-        return _sphinx_no(403, "a licence with Sphinx on its own machine is required")
+        return _sphinx_no(403, f"a licence with {kind.name} on its own machine is required")
     try:
-        blob, m = sphinx_days.part(rules, ix)
-        sphinx_days.count("get", vps_backups.slot_of(lic["key"]))
+        blob, m = sphinx_days.part(rules, ix, kind)
+        sphinx_days.count(f"{kind.name} get", vps_backups.slot_of(lic["key"]))
     except sphinx_days.Refused as e:
         return _sphinx_no(e.code, str(e))
-    return Response(blob, media_type="application/gzip", headers={"X-Sphinx-Sha256": m["sha256"]})
+    return Response(blob, media_type="application/gzip", headers={f"X-{kind.name}-Sha256": m["sha256"]})
 
 
 @app.post("/sphinx/days")
+@app.post("/ember/days")
 async def sphinx_days_put(request: Request, x_scalp_key: str = Header(default=""), x_scalp_machine: str = Header(default="")):
     lic = _mirror_caller(x_scalp_key, x_scalp_machine)         # an admin licence on its own machine
     if lic is None:
         return _sphinx_no(403, "an admin licence on its own machine is required")
+    kind = _days_kind(request)
     try:
-        sphinx_days.count("put", vps_backups.slot_of(lic["key"]))
+        sphinx_days.count(f"{kind.name} put", vps_backups.slot_of(lic["key"]))
         buf = bytearray()
         async for chunk in request.stream():
             buf += chunk
             if len(buf) > sphinx_days.MAX_BYTES:
                 raise sphinx_days.Refused(413, "too large")
-        return {"ok": True, **await asyncio.to_thread(sphinx_days.store, bytes(buf))}
+        return {"ok": True, **await asyncio.to_thread(sphinx_days.store, bytes(buf), None, kind)}
     except sphinx_days.Refused as e:
         return _sphinx_no(e.code, str(e))
 

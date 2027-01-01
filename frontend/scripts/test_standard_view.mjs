@@ -64,10 +64,10 @@ tc("TC-UIRUL-0021", "Under a strategy's name a standard user reads the instrumen
   ok(ids.length >= 20, `only ${ids.length} strategies found`);
   for (const id of ids) {
     const sub = m.stratSub(id, false), name = m.stratName(id, false);
-    ok(["NIFTY weekly", "NIFTY options", "BANKNIFTY options", "SENSEX options"].includes(sub), `${id}: "${sub}"`);   // ── SNX_V1_20261228 ──
+    ok(["NIFTY weekly", "NIFTY options", "BANKNIFTY options", "SENSEX options", "NIFTY and SENSEX options"].includes(sub), `${id}: "${sub}"`);   // ── SNX_V1_20261228 ── ── EMBER_F_20270101 ──
     ok(name && name !== id && name !== m.STRATEGY_DISPLAY[id].real && !/_V\d/.test(name), `${id}: name "${name}"`);
   }
-  const admin = { VET_V1: "NIFTY 5m trend", ORB_V1: "15m ORB breakout", EMC_V1: "EMA 7/20 spot→option", BRK_V1: "09:25 ₹180 breakout",
+  const admin = { VET_V1: "NIFTY 5m trend", ORB_V1: "15m ORB breakout", EMC_V1: "NIFTY + Sensex expiry, against the crowd", BRK_V1: "09:25 ₹180 breakout",
     STFC_V1: "SuperTrend flip-confirm", FIB_V1: "Fibonacci breakout", IC_V2: "NIFTY weekly", SNX_V1: "Sensex weekend, evening, morning, break" };
   for (const [id, was] of Object.entries(admin)) ok(m.stratSub(id, true) === was, `admin ${id}: "${m.stratSub(id, true)}"`);
 });

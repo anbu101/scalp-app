@@ -75,8 +75,9 @@ SM.run(3, kite=FakeKite(), main=MAIN)
 
 print("── 2. recorded data source")
 from app.backtest import queue_worker as QW                 # noqa: E402
+from app.config.fixture_emc_e import EDITION_E              # noqa: E402  ── EMBER_F_20270101 ── the runs here are of Ember's older rules
 from app.config.strategy_loader import load_strategy_config  # noqa: E402
-cfg = {**load_strategy_config("EMC_V1"), "data_source": "recorded"}
+cfg = {**EDITION_E, "data_source": "recorded"}
 
 
 def _set_cutover(day):                                       # ── DHAN_RECORDED_SPAN_20261212 ──
@@ -126,7 +127,7 @@ _orig_rec = QW._dispatch_recorded
 QW._dispatch_recorded = lambda **k: (_CALLS.append(1), _orig_rec(**k))[1]
 with audit_muted():
     run_start(RunRequest(strategy_id="EMC_V1", underlying="NIFTY", date_from="2025-02-24", date_to="2025-02-27",
-                         config_override={**load_strategy_config("EMC_V1"), "data_source": "recorded"}))
+                         config_override={**EDITION_E, "data_source": "recorded"}))
     for _ in range(600):
         if not _JOBS.run["running"] or _JOBS.run.get("result") or _JOBS.run.get("error"):
             if _JOBS.run.get("result") or _JOBS.run.get("error"):

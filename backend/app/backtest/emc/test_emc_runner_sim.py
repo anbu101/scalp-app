@@ -733,9 +733,8 @@ if APP:
         last = sorted(rr2["trades"], key=lambda t: t.exit_ts)[-1]
         check("carry: a position open when the run ends is closed at its last mark (RUN_END)",
               last.exit_reason == "RUN_END" and rr2["summary"]["diag_emc"]["run_end_exits"] == 1)
-    from app.engine.emc.emc_live_core import live_params
-    check("carry is refused by the paper/live engine (backtest-only)",
-          live_params(dict(DEFAULTS, carry_overnight=True))[2] is not None and live_params(dict(DEFAULTS))[2] is None)
+    from app.engine.emc.ember_core import LIVE_KEYS                    # ── EMBER_F_20270101 ── paper and live trade Edition F, which has no such setting
+    check("carry is unknown to the paper/live engine (backtest-only)", "carry_overnight" in DEFAULTS and "carry_overnight" not in LIVE_KEYS)
 
     print("── SELL + wing (EMC_SELL_20261012, backtest only) ──")
     SB = dict(base, fill_mode="close", leg_action="SELL")
@@ -813,9 +812,7 @@ if APP:
         r_ = run_emc_backtest(db_path=db, strategy_id="EMC_V1", underlying="NIFTY", date_from=date(2025, 2, 3),
                               date_to=date(2025, 2, 4), config_override=over)
         check(f"abort: {nm}", r_.get("aborted") and not r_["trades"], r_.get("reason"))
-    from app.engine.emc.emc_live_core import live_params as _lp
-    check("SELL / hedge refused by the paper/live engine (backtest-only)",
-          _lp(dict(DEFAULTS, leg_action="SELL"))[2] is not None and _lp(dict(DEFAULTS, hedge_enabled=True))[2] is not None)
+    check("SELL / hedge are unknown to the paper/live engine (backtest-only)", {"leg_action", "hedge_enabled"} <= set(DEFAULTS) and not {"leg_action", "hedge_enabled"} & set(LIVE_KEYS))
 
     print("── runner: config guards (abort, never run) ──")
     for name, over in (("fast >= slow", {"ema_fast": 21, "ema_slow": 9}),

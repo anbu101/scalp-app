@@ -401,8 +401,8 @@ class LiveLedger:
         with self._lock:
             return self._reserved_at.get(str(sid)) if self._reserved.get(str(sid)) else None
 
-    def _view(self, sid: str) -> Optional[Dict[str, int]]:
-        """Holdings of one strategy; None when its provider failed (unknown)."""
+    def _view(self, sid: str, booked: bool = False) -> Optional[Dict[str, int]]:
+        """Holdings of one strategy; None when its provider failed (unknown). booked = without what it has only chosen or asked for."""
         out: Dict[str, int] = {}
         alive = []
         for ref in list(self._providers.get(sid) or []):
@@ -420,6 +420,8 @@ class LiveLedger:
                 return None
         if sid in self._providers:
             self._providers[sid] = alive
+        if booked:                                    # ── EMBER_F_20270101 ── (an order to buy may be refused: its claim stays for CLAIM_TTL_S)
+            return out
         for s, q in (self._reserved.get(sid) or {}).items():
             if s not in out and q:
                 out[s] = int(q)
@@ -436,9 +438,10 @@ class LiveLedger:
                 self._claims.pop(sid, None)
         return out
 
-    def holders(self, symbol: str, me: Optional[str] = None) -> Optional[Dict[str, int]]:
+    def holders(self, symbol: str, me: Optional[str] = None, booked: bool = False) -> Optional[Dict[str, int]]:
         """{strategy: signed qty} of every OTHER strategy holding `symbol`.
-        None = some provider could not answer (treat the symbol as shared)."""
+        None = some provider could not answer (treat the symbol as shared).
+        booked = only what stands in their books (── EMBER_F_20270101 ──)."""
         with self._lock:
             sids = set(self._providers) | set(self._reserved) | set(self._claims)   # ── OPEN_GUARD_20261217 ──
             out: Dict[str, int] = {}
@@ -447,7 +450,7 @@ class LiveLedger:
                     continue
                 if me is not None and not _same_account(str(me), sid):
                     continue                      # a different broker account
-                v = self._view(sid)
+                v = self._view(sid, booked)
                 if v is None:
                     return None
                 q = v.get(str(symbol), 0)
@@ -689,8 +692,9 @@ def _db_unknown(me: str, registered) -> Optional[str]:
     err = _DB_BOOK.get("err") or ""
     if err:
         try:
-            from app.config.account_bindings import BINDABLE_STRATEGIES as _ALL
-            bad = sorted(set(bad) | set(_ALL))
+            # ── EMBER_F_20270101 ── (TD-438) those of account 1 only (Sphinx, Beacon, now Ember) can hold LIVE legs too
+            from app.config.account_bindings import BINDABLE_STRATEGIES as _ALL, ZERODHA_ONLY_STRATEGIES as _ONE
+            bad = sorted(set(bad) | set(_ALL) | set(_ONE))
         except Exception:
             return f"open legs could not be read ({err})"
     for sid in bad:

@@ -125,8 +125,8 @@ check("TC-RPLV-0025", "an old SCALP_V2 trade keeps its three legs", got == four(
 print("── 3. nobody else writes one word for all trades")
 # file → what it writes as group_id. A new writer, or a new expression, fails here until somebody looks: one word for every trade belongs in
 # LR.ONE_OPTION (or the strategy has an index of its own); an id per position needs nothing.
-WORD = {"emc_manager.py": "'EMC'", "orb_manager.py": "'ORB'", "brk_manager.py": "tag", "sphinx_manager.py": "self.GROUP"}
-THROUGH = {"beacon_manager.py"}                             # ── LIVE_DAY1_20261229 ── Beacon's manager is Sphinx's, with a word of its own
+WORD = {"orb_manager.py": "'ORB'", "brk_manager.py": "tag", "sphinx_manager.py": "self.GROUP"}
+THROUGH = {"beacon_manager.py", "ember_manager.py"}         # ── LIVE_DAY1_20261229 ── Beacon's manager is Sphinx's, with a word of its own; ── EMBER_F_20270101 ── so is Ember's
 PER_TRADE = {"ic_group_manager.py": "group_id", "tsg_manager.py": "self._group_id", "tma_common.py": "row.get('group_id')", "tma2_common.py": "row.get('group_id')",
              "vet_common.py": "row.get('group_id')", "shadow_book.py": "group_id"}
 APPDIR, seen, sids = Path(__file__).resolve().parents[2], {}, {}

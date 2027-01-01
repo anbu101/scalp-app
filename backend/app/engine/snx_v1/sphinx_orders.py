@@ -50,6 +50,7 @@ GONE_S = 900.0                     # one that Zerodha did take (it has a number)
 NONE_READS, NONE_S = 3, 120.0      # so many readings over so long must say "nothing" before it is believed
 BLIND_S = 60.0                     # the list of orders cannot be read for so long: the holdings speak instead
 LAG_S = 30.0                       # the list of positions may be so far behind the list of orders
+THEIRS_S = 12.0                    # ── EMBER_F_20270101 ── what the others hold is asked every ten seconds while a trade is open: a sale uses that answer
 RESEND_S = 60.0                    # a sale nobody answered is sent again when a readable list has not shown it for so long
 WATCH_S = 1900.0                   # kill_switch's own watch over an unfinished KILL is over after this
 SAY_S = 10.0                       # the panel speaks of a sale without an answer after this
@@ -200,6 +201,22 @@ class SphinxOrders(SphinxStop):
             return None
         return sum(int(p.get("quantity") or p.get("qty") or 0) for p in rows if (p.get("tradingsymbol") or p.get("symbol")) == symbol)
 
+    _asked = ("", 0.0, 0)                                  # (the last answer of _theirs: option, when, units)
+
+    def _theirs(self, symbol: str, old: float = 0.0) -> int:
+        """── EMBER_F_20270101 ── (TD-438) Units of the option that other LIVE strategies have bought on the same account, by their own books: one may buy it after this one (see
+        alone()). What they have only asked for does not count. old = "none" of so many seconds ago will do. 0 = none, or nobody can say."""
+        sym, at, n = self._asked
+        if old and sym == symbol and not n and 0 <= self.clock() - at <= old:
+            return 0
+        try:
+            from app.execution import broker_truth as BT
+            n = sum(max(0, int(n)) for n in (BT.LEDGER.holders(symbol, self.SID, booked=True) or {}).values())
+        except Exception:
+            n = 0
+        self._asked = (symbol, self.clock(), n)
+        return n
+
     def _by_orders(self, pos) -> Optional[int]:
         """Units left of a trade of today by Zerodha's list of today's orders, where every order of the option counts, also one given in Kite.
         None = it does not tell: it cannot be read, the option was not bought today, or a sale of it was given up because this list did not show it."""
@@ -307,6 +324,12 @@ class SphinxOrders(SphinxStop):
         if missing:
             self._alert("EXEC_CONTRACT", f"LIVE blocked — the executor has no {missing}; no order was sent", "error")
             return True
+        try:                                               # ── EMBER_F_20270101 ── (TD-438) the Stop button, the day's loss limit: said once a day, not at every signal
+            from app.risk import account_guard as AG
+            if AG.refuse(self.SID):
+                return True
+        except Exception as e:                             # (place_buy asks it too)
+            write_audit_log(f"[{self.TAG}][GUARD] {e!r}")
         if not self._buys_known:                           # the first real buy of this run: is one from before a restart left?
             loose = self._loose_buy()
             if loose:
@@ -314,6 +337,18 @@ class SphinxOrders(SphinxStop):
                 return True
             self._buys_known = True
         return False
+
+    def alone(self, symbol: str) -> bool:
+        """── EMBER_F_20270101 ── (TD-438) May this contract be the one to buy? Not when another LIVE strategy holds it on the same account: a sale asks Zerodha how
+        many units the account has, and could sell theirs. Asked while the strike is chosen, so the next one that fits is taken. On PAPER always yes; what cannot be
+        read is refused by _buy_live."""
+        if not self.ALONE or self.mode() != "LIVE":
+            return True
+        try:
+            from app.execution import broker_truth as BT
+            return not BT.LEDGER.holders(symbol, self.SID)
+        except Exception:
+            return True
 
     def _buy_live(self, b: dict) -> Optional[Tuple[float, int]]:
         """One real buy order. -> (average price, units bought) or None: nothing bought, or (self.late is set) not settled."""
@@ -625,17 +660,28 @@ class SphinxOrders(SphinxStop):
         if pos.sold_units >= pos.qty:
             return self._average(pos), reason
         held, rest = self._held(pos.symbol), pos.qty - pos.sold_units
-        if held is None or held < rest and not self._orders_behind(pos):      # (── SNX_BROKER_STOP_20261229 ── its stop order may have sold them, and for a minute only the holdings show it) not readable, behind, or empty by mistake: the orders of today tell what is left of a trade of today
+        theirs = self._theirs(pos.symbol, THEIRS_S if held == rest else 0.0) if held is not None else 0      # ── EMBER_F_20270101 ── (just these units are there: what the stop order's check was told within ten seconds will do)
+        if held is None or held < rest + theirs and not self._orders_behind(pos):      # (── SNX_BROKER_STOP_20261229 ── its stop order may have sold them, and for a minute only the holdings show it) not readable, behind, or empty by mistake: the orders of today tell what is left of a trade of today
             told = self._by_orders(pos)
             if told is not None and told > (held or 0):
                 write_audit_log(f"[{self.TAG}][HOLDINGS] {pos.symbol}: Zerodha's positions say {held}, its orders of today {told} units: the orders count")
             held = told if held is None else max(held, told or 0)
         if held is None:
             return self._unreadable(pos, "the positions")
-        if held < rest and self.clock() - pos.booked_at < LAG_S:
+        if held < rest + theirs and self.clock() - pos.booked_at < LAG_S:
             self._wait(2.0)
             write_audit_log(f"[{self.TAG}][HOLDINGS] {pos.symbol}: Zerodha shows {held} units, {rest} were just bought — asked again")
             return None
+        if pos.missing and held > pos.missing.get("left", held) and self.clock() - self._sold_at < LAG_S:      # ── EMBER_F_20270101 ── (the positions do not show the sale of the first part yet: what they show too much is not this trade's)
+            self._wait(2.0)
+            return None
+        if theirs and held < rest + theirs:                # ── EMBER_F_20270101 ──
+            rest = self._beside(pos, max(0, held - theirs), rest, px)
+            if pos.missing:
+                pos.missing["left"] = theirs
+            if not rest:
+                return (self._average(pos), reason if reason in ("KILL", "MANUAL") else "BROKER_FLAT") if pos.sold_units >= pos.qty else None
+            held = rest
         if held <= 0:
             return self._not_there(pos, rest, px, reason)
         if held < rest:
@@ -730,6 +776,7 @@ class SphinxOrders(SphinxStop):
         if held is None:
             self._unreadable(pos, "the positions")
             return False
+        held -= self._theirs(pos.symbol)                   # ── EMBER_F_20270101 ──
         n, px = min(int(s["units"]), max(0, pos.qty - pos.sold_units - held)), float(s.get("avg") or s.get("px") or pos.mark or pos.entry_px)
         k = min(n, pos.qty - pos.sold_units)
         pos.sold_units, pos.sold_value, pos.sale = pos.sold_units + k, pos.sold_value + k * px, None
@@ -742,6 +789,35 @@ class SphinxOrders(SphinxStop):
         write_audit_log(f"[{self.TAG}][SALE] {pos.symbol}: the sale {s.get('order') or 'without an answer'} of {s['units']} units is of an earlier day. The account holds {held} units, "
                         f"so it has sold {n}")
         return True
+
+    def _beside(self, pos, own: int, rest: int, px: float) -> int:
+        """── EMBER_F_20270101 ── (TD-438) Another LIVE strategy has bought this option too, and the account has fewer units than both together: own = what is left when
+        theirs are taken off. Theirs are not sold. Ours that are missing were sold in Kite when an order there shows it, else when it stays so for two minutes (for some
+        seconds the other strategy's book may still list what it has just sold). -> the units that may be sold now, 0 = none now."""
+        from app.execution import broker_truth as BT
+        t, miss = self.clock(), rest - own
+        n, avg, ids = BT.closed_outside(self.executor, pos.symbol, self.SID, False, want=rest, entry_ts=pos.entry_ts)
+        if n:
+            say = f"{n} units of it were sold in Kite at ₹{avg:,.2f}. The app books them at that price and sends no order for them."
+        else:
+            m = pos.missing = pos.missing if pos.missing and pos.missing["n"] == miss else {"n": miss, "at": t, "k": 0}
+            m["k"] += 1
+            if m["k"] < NONE_READS or t - m["at"] < NONE_S:
+                write_audit_log(f"[{self.TAG}][HOLDINGS] {pos.symbol}: another strategy holds it too, {own} of {rest} units are left for this one")
+                if not own:
+                    s = self._wait(None if t - m["at"] >= LAG_S else 2.0)
+                    if t - m["at"] >= LAG_S:
+                        self.alert_once(f"flat{pos.symbol}{pos.sig_ts}", "SNX_NOT_THERE", f"{pos.symbol}: Zerodha shows only the units of another strategy, and no sale explains "
+                                        f"that. No order is sent. The app looks again in {s:.0f} s, and books it as closed when that stays so for 2 minutes.", "error")
+                return own
+            n, avg = miss, self._gone(pos.symbol, miss, px) / miss
+            say = (f"{n} units of it are not in the account any more, only those of another strategy. At what price they were sold is not known: ₹{avg:,.2f} is booked, take the "
+                   "result from Kite.")
+        pos.missing = None
+        pos.sold_units, pos.sold_value = pos.sold_units + n, pos.sold_value + n * avg
+        self._keep_sale(pos)
+        self._alert("BROKER_FLAT", f"{pos.symbol}: {say}", "warning")
+        return min(own, pos.qty - pos.sold_units)
 
     def _not_there(self, pos, rest: int, px: float, reason: str) -> Optional[Tuple[float, str]]:
         """The account shows nothing of it: believed with a proof only."""

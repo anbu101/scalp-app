@@ -317,8 +317,8 @@ def _v_pos(module: str, sid: str) -> Callable[[], int]:   # ── ACCOUNT_GUARD
     return lambda: _book_left(sid) if getattr(_runtime_mgr(module), "pos", None) is None else 1
 
 
-# ── SNX_LIVE_SAFE_20261228 ── Sphinx, and ── BB3_LIVE_20261229 ── (TD-409) Beacon: one manager class, the same questions
-_SNX_LIKE = {"SNX_V1": "app.engine.snx_v1.sphinx_runtime", "BB_V3": "app.engine.bb_v3.beacon_runtime"}
+# ── SNX_LIVE_SAFE_20261228 ── Sphinx, and ── BB3_LIVE_20261229 ── (TD-409) Beacon, and ── EMBER_F_20270101 ── (TD-438) Ember: one manager class, the same questions
+_SNX_LIKE = {"SNX_V1": "app.engine.snx_v1.sphinx_runtime", "BB_V3": "app.engine.bb_v3.beacon_runtime", "EMC_V1": "app.engine.emc.emc_runtime"}
 
 
 def _snx(sid: str, do: Callable, say: bool = True):   # asks its manager; None when it does not run or cannot answer
@@ -379,7 +379,7 @@ _VERIFIERS: Dict[str, Callable[[], int]] = {
     "VET_V1":   _v_selection("app.engine.vet.vet_selection_loop", "pos", "VET_V1"),
     "BRK_V1":   _v_pos("app.engine.brk.brk_runtime", "BRK_V1"),
     "ORB_V1":   _v_pos("app.engine.orb.orb_runtime", "ORB_V1"),
-    "EMC_V1":   _v_pos("app.engine.emc.emc_runtime", "EMC_V1"),
+    "EMC_V1":   _v_snx("EMC_V1"),   # ── EMBER_F_20270101 ──
     "TSG_V1":   _v_tsg,
     "TSG_V2":   _v_tsg2,   # ── TSG_V2_20261216 ──
     "BB_V3":    _v_snx("BB_V3"),   # ── BB3_PAPER_20261226 ── ── BB3_LIVE_20261229 ──

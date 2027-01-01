@@ -5,7 +5,7 @@
  *
  * It asks only when a save (1) turns real orders on (LIVE or PAPER+LIVE), or (2) raises the lots of a strategy that is
  * or becomes LIVE: its lots fields, the expiry-day lots, a day of the days-to-expiry table, or the lot size they are
- * multiplied by. A jump of 5 times or more, or more than 10 lots, needs the number of lots typed. Fewer lots, PAPER, OFF
+ * multiplied by (Ember has two: NIFTY's, and Sensex's on its expiry day). A jump of 5 times or more, or more than 10 lots, needs the number of lots typed. Fewer lots, PAPER, OFF
  * and every other setting never ask.
  */
 import { lotSizeOf } from "../pages/backtest/lotCompounding.js";
@@ -16,6 +16,7 @@ const EXPIRY = "expiry_lots";
 const TYPE_ABOVE = 10;   // more lots than this are typed
 const TYPE_JUMP = 5;     // and so is a jump of this many times
 const MAX_LOTS = 999;    // the server's ceiling (config/live_change.py)
+const SENSEX_LOT = 25;   // ── EMBER_F_20270101 ── a Sensex contract's own lot, from the one of 7 Jan 2027 on
 
 const ONE = [["quantity.lots", "Lots"]];
 const TSG = [["lots", "Lots"], [EXPIRY, "Expiry day"]];
@@ -78,8 +79,8 @@ export function dayLots(base, mult) {
   return Math.max(1, Math.abs(x % 1) === 0.5 && r % 2 ? r - 1 : r);
 }
 
-/** One row per lots number the strategy can trade: {label, from, to, base}. from null = not known. */
-function rowsOf(id, saved, next) {
+/** One row per lots number the strategy can trade: {label, from, to, base, sizeWas, size}. from null = not known. */
+function rowsOf(id, saved, next, sizeWas, size) {
   const rows = [];
   for (const [path, label] of LOTS[id] || []) {
     const from = num(read(saved, path)), to = num(after(saved, next, path));
@@ -94,27 +95,33 @@ function rowsOf(id, saved, next) {
         from: first.from == null ? null : dayLots(first.from, was[d]), to: dayLots(first.to, now[d]) });
     }
   }
-  return rows;
+  const out = rows.map((r) => ({ ...r, sizeWas, size }));
+  // ── EMBER_F_20270101 ── (TD-438) Ember trades Sensex on the day Sensex's own contract ends: the lots of an expiry day, in Sensex's units. The switch itself is no raise: that day traded the normal lots, of NIFTY
+  if (first && after(saved, next, "lot_size_s") !== undefined && after(saved, next, "sensex_expiry_on") !== false) {
+    const units = (cfg) => num(after(saved, cfg, "lot_size_s")) || SENSEX_LOT, off = read(saved, "sensex_expiry_on") === false;
+    out.push({ label: "Sensex on its expiry day", base: false, from: first.from == null ? null : off ? first.from : dayLots(first.from, was[0]), to: dayLots(first.to, now[0]), sizeWas: units(saved || next), size: units(next) });
+  }
+  return out;
 }
 
 /** Rows with the same numbers become one line; all nBase legs of a spread together read "Lots, each leg". */
 function linesOf(rows, nBase) {
   const by = new Map();
   for (const r of rows) {
-    const k = `${r.from}|${r.to}|${r.base}`;
+    const k = `${r.from}|${r.to}|${r.base}|${r.sizeWas}|${r.size}`;
     if (!by.has(k)) by.set(k, []);
     by.get(k).push(r);
   }
   return [...by.values()].map((g) => ({
     label: g[0].base && g.length === nBase ? (nBase > 1 ? "Lots, each leg" : "Lots") : g.map((r) => r.label).join(", "),
-    from: g[0].from, to: g[0].to,
+    from: g[0].from, to: g[0].to, sizeWas: g[0].sizeWas, size: g[0].size,
   }));
 }
 
 export const turnsLive = (saved, next) => isLiveMode(read(next, MODE)) && !isLiveMode(read(saved, MODE));
 
 /**
- * null = nothing to ask. Otherwise {was, now, turnsLive, sizeWas, size, lines: [{label, from, to}], type, highest}:
+ * null = nothing to ask. Otherwise {was, now, turnsLive, lines: [{label, from, to, sizeWas, size}], type, highest}:
  * from / to in lots, sizeWas / size the lot size; type = the number the user must type (null = a normal Confirm),
  * highest = the lines hold different new numbers.
  */
@@ -123,27 +130,27 @@ export function liveChange(id, saved, next) {
   const now = read(next, MODE) || was;
   if (!isLiveMode(now)) return null;
   const on = !isLiveMode(was);
-  const sizeOf = (cfg) => lotSizeOf({ lot_size: after(saved, cfg, "lot_size") || after(saved, cfg, "quantity.lot_size") }, id);
+  const sizeOf = (cfg) => lotSizeOf({ lot_size: after(saved, cfg, "lot_size") || after(saved, cfg, "quantity.lot_size") || after(saved, cfg, "lot_size_n") }, id);   // ── EMBER_F_20270101 ── lot_size_n
   const size = sizeOf(next), sizeWas = saved == null ? size : sizeOf(saved);
-  const rows = rowsOf(id, saved, next).map((r) => ({ ...r, raised: r.to * size > (r.from || 0) * sizeWas }));
+  const rows = rowsOf(id, saved, next, sizeWas, size).map((r) => ({ ...r, raised: r.to * r.size > (r.from || 0) * r.sizeWas }));
   const raised = rows.filter((r) => r.raised);
   if (!on && !raised.length) return null;
   // LIVE going on shows every size it can trade; a day that trades the normal lots is not repeated
   const base = rows.find((r) => r.base);
-  const same = (r) => !r.base && r.to === base.to && (on || r.from === base.from);
+  const same = (r) => !r.base && r.to === base.to && (on || r.from === base.from) && r.size === size && r.sizeWas === sizeWas;
   const shown = (on ? rows.filter((r) => r.to > 0) : raised).filter((r) => !same(r));
   const before = Math.max(1, ...rows.map((r) => r.from || 0));
   const top = Math.max(0, ...shown.map((r) => r.to));
-  const jump = saved != null && raised.some((r) => r.to * size >= TYPE_JUMP * (r.from || before) * sizeWas);
+  const jump = saved != null && raised.some((r) => r.to * r.size >= TYPE_JUMP * (r.from || before) * r.sizeWas);
   const needs = jump || top > TYPE_ABOVE;
-  return { was, now, turnsLive: on, sizeWas, size,
+  return { was, now, turnsLive: on,
     lines: linesOf(shown, rows.filter((r) => r.base).length), type: needs ? top : null, highest: new Set(shown.map((r) => r.to)).size > 1 };
 }
 
 const n = (v) => Number(v).toLocaleString("en-IN");
 
 /** "1 → 10 lots (65 → 650 quantity)"; a number that does not change is written once: "10 lots (650 quantity)". */
-export function lineText({ from, to }, { sizeWas, size }) {
+export function lineText({ from, to, sizeWas, size }) {
   const step = (a, b) => (from == null || a === b ? n(b) : `${n(a)} → ${n(b)}`);
   return `${step(from, to)} lot${to === 1 ? "" : "s"} (${step(from * sizeWas, to * size)} quantity)`;
 }

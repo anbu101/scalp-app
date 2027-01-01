@@ -483,11 +483,9 @@ def run_start(req: RunRequest):
                     }
                     # ── STFC_OPT_20260913 END ──
                 elif req.strategy_id == "EMC_V1":
-                    # ── EMC_V1_20261011 BEGIN ── "Ember": NIFTY spot EMA(9/21)
-                    # cross on candle close arms the weekly CE/PE picked by
-                    # premium band; the option's own EMA(9/21) alignment buys
-                    # it. Premium-point SL/TP (+ optional trail), opposite-cross
-                    # exit, cutoff/EOD, daily trade + losing-trade caps. Keep this
+                    # ── EMC_V1_20261011 BEGIN ── "Ember", weekly options, bought.
+                    # ── EMBER_F_20270101 ── Edition F, and a saved run of the older
+                    # rules as it was: run_emc_backtest knows which. Keep this
                     # chain in sync with queue_worker._dispatch_run_impl — two
                     # hand-maintained copies.
                     from app.utils.app_paths import APP_HOME

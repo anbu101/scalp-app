@@ -30,11 +30,13 @@ from app.event_bus.audit_logger import audit_muted          # noqa: E402
 from app.recorder import rec_db as RD                       # noqa: E402
 from app.parity import parity_core as PC                    # noqa: E402
 from app.backtest import queue_worker as QW                 # noqa: E402
+from app.config.fixture_emc_e import EDITION_E              # noqa: E402
 from app.config.strategy_loader import load_strategy_config  # noqa: E402
 import app.api.fleet_today_routes as F                      # noqa: E402
 # ── EMC_E_SEAL_20261212 ── this suite tests the parity plumbing on the trades of the 2026-10-11 seal
 # (Ember's default is Edition E since v12.0.63; E gives 1 trade on the synthetic 24 Feb, the seal 2)
-EMC_SEAL = dict(load_strategy_config("EMC_V1"), arm_skip_to="10:00", arm_hyst_pct=0.0, rearm_after_tp=False,
+# ── EMBER_F_20270101 ── …written out (EDITION_E) since the new rules: a day of the old ones is replayed as it always was
+EMC_SEAL = dict(EDITION_E, arm_skip_to="10:00", arm_hyst_pct=0.0, rearm_after_tp=False,
                 blackout_no_entry=False, expiry_sl_pts=0.0, expiry_entry_cutoff="")
 
 MAIN = APP_HOME / "backtest" / "backtest.db"

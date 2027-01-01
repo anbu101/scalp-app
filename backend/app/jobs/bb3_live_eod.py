@@ -26,6 +26,8 @@ def bb3_live_eod_job():
         sym = pos.symbol
         own = "" if getattr(pos, "leaving", None) else " — the engine's own square-off did not run; investigate"      # ── BB3_LIVE_20261229 ── (it is at it, and has not got through)
         done = mgr.close_trade(reason="EOD")               # at what it sells for now, else the last price seen
+        if done is None and mgr.pos is not pos:            # ── EMBER_F_20270101 ── the engine's own sale was running, and it is through
+            return
         mgr._alert("EOD_BACKSTOP", f"{sym}: the 15:23 check " + ("sold it" if done is not None else "could NOT sell it yet, the engine tries "
                    "again; look at Positions in Kite") + own, "critical")
     except Exception as e:

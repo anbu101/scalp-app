@@ -368,7 +368,7 @@ def build_replay_for(run: dict, trade_id: int) -> dict:
     cfg = dict(run.get("config") or {})
     underlying = str(cfg.get("underlying") or run.get("underlying") or "NIFTY").upper()
     spec_fn = OV.REGISTRY.get(sid)
-    under_src = OV.UNDERLYING_SOURCE.get(sid)       # e.g. BB → BANKNIFTYFUT bars
+    under_src = OV.source_of(sid, legs[0].get("tradingsymbol"))       # e.g. BB → BANKNIFTYFUT bars · ── EMBER_F_20270101 ── by the contract too
     if under_src and under_src.get("underlying"):
         underlying = under_src["underlying"]
 

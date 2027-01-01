@@ -200,16 +200,15 @@ const DEFAULT_ORB_CONFIG = {
   target_value: 50,        // 50 = Config A (risk-first) · 60 = Config B
 };
 // ── ORB_V1 END ──
-// ── EMC_V1_LIVE_20261011 BEGIN ── SEALED strategy: only mode, lots and
-// DTE × lots are user-facing; every other key is frozen backend-side by the
-// 2026-10-11 seal and survives saves untouched (the form starts from the
-// loaded config, merged over these defaults).
+// ── EMBER_F_20270101 ── BEGIN ── EMC_V1 "Ember", Edition F (TD-438): fixed rules; mode (OFF, PAPER or LIVE), lots, the units of a lot, days × lots, Sensex's expiry
+// day and the five ways in change here. Only the three settings every edition has stand in these defaults: the others come with the app's answer and
+// go back with it, so an app of before Edition F is not sent what it does not know.
 const DEFAULT_EMC_CONFIG = {
   trade_execution_mode: "PAPER",
   lots: 1,
   dte_lot_mult: {},
 };
-// ── EMC_V1_LIVE_20261011 END ──
+// ── EMBER_F_20270101 ── END
 // ── BB3_PAPER_20261226 ── BEGIN ── BB_V3 "Beacon": fixed rules (the BB3 study's L); only mode (OFF, PAPER or LIVE: ── BB3_LIVE_20261229 ──) and lots change
 // here, every other key survives saves untouched (the form starts from the loaded config).
 const DEFAULT_BB3_CONFIG = {
@@ -593,6 +592,7 @@ function SideToggle({ value, onChange }) {
 
 // ── DTE_LOT_MULT_LIVE_20260911 ── "0:0, 4:1.5" ⇄ {0:0, 4:1.5}; edits commit on blur
 function fmtDteMult(obj) {
+  if (typeof obj === "string") return obj;   // ── EMBER_F_20270101 ── a text that could not be read, as it was typed
   if (!obj || typeof obj !== "object") return "";
   return Object.keys(obj).sort((a, b) => Number(a) - Number(b)).map((k) => `${k}:${Number(obj[k])}`).join(", ");
 }
@@ -605,7 +605,7 @@ function parseDteMult(s) {
   return out;
 }
 const DTE_TEXT = /^\s*(\d+\s*(DTE)?\s*:\s*[0-9]*\.?[0-9]+\s*([,;]\s*|$))*$/i;   // ── UI_SAY_IT_20261225 ── nothing in it that parseDteMult would leave out
-function DteMultInput({ value, onCommit, style }) {
+function DteMultInput({ value, onCommit, style, keep }) {   // ── EMBER_F_20270101 ── keep: a text with a slip stays in the field, and Save says what is wrong with it
   const isMobile = useIsMobile();
   const [text, setText] = useState(fmtDteMult(value));
   // ── UI_SAY_IT_20261225 ── (TD-356) the form takes a readable text while it is typed, so that "not saved yet" shows at once;
@@ -615,7 +615,7 @@ function DteMultInput({ value, onCommit, style }) {
   return (
     <input type="text" value={text} placeholder="like 0:0, 4:1.5" style={{ ...fieldStyle(isMobile), width: "100%", ...style }}
       onChange={(e) => { typing.current = true; setText(e.target.value); if (DTE_TEXT.test(e.target.value)) onCommit(parseDteMult(e.target.value)); }}
-      onBlur={() => { typing.current = false; onCommit(parseDteMult(text)); setText(fmtDteMult(parseDteMult(text))); }} />
+      onBlur={() => { typing.current = false; if (keep && !DTE_TEXT.test(text)) return onCommit(text); onCommit(parseDteMult(text)); setText(fmtDteMult(parseDteMult(text))); }} />
   );
 }
 // Trading days to expiry, in the Tuesday era: Wednesday 4 … Monday 1, Tuesday 0; a holiday week shifts by itself. The lots become
@@ -1086,7 +1086,7 @@ function AdminSettings() {
     } finally { setOrbSaving(false); }
   }
   // ── ORB_V1 END ──
-  // ── EMC_V1_LIVE_20261011 BEGIN ── load / update / save (sealed: mode, lots, DTE × lots).
+  // ── EMC_V1_LIVE_20261011 BEGIN ── load / update / save (fixed rules).
   async function loadEMC() {
     try {
       const d = await fetchSettings("EMC_V1");
@@ -2239,35 +2239,64 @@ function AdminSettings() {
               {/* ── ORB_V1 END ── */}
             </>);
       case "EMC_V1": return (<>
-              {/* ── EMC_V1_LIVE_20261011 BEGIN ── fixed rules: only the fields below are meant to change. */}
+              {/* ── EMBER_F_20270101 ── BEGIN ── (TD-438) Ember, Edition F: fixed rules (engine/emc/ember_core.py); mode, size, Sensex's expiry day and which of its five ways in it takes.
+                  What an app of before this edition does not know is not shown: its answer has no edition. */}
               <Group title="Mode and size" top>
-                <Field label="Mode" helper="OFF: no new trades. PAPER: practice. LIVE: real orders. PAPER + LIVE: both. Counts from the next trade.">
-                  <ModeToggle value={emcConfig.trade_execution_mode} onChange={(v) => updateEMC("trade_execution_mode", v)} />
+                <Field label="Mode" helper="OFF: no new trades. PAPER: practice. LIVE: real orders. Counts from the next trade.">
+                  <ModeToggle value={emcConfig.trade_execution_mode} modes={emcConfig.edition ? ["OFF", "PAPER", "LIVE"] : undefined} onChange={(v) => updateEMC("trade_execution_mode", v)} />
                 </Field>
                 {between}
-                <Field label="Lots" helper="1 lot = 65 units. Counts from the next trade.">
+                <Field label="Lots" helper="For every trade it takes. Counts from the next trade.">
                   <Input type="number" min="1" value={emcConfig.lots}
                     onChange={(e) => updateEMC("lots", Number(e.target.value) || 1)}
                     style={{ maxWidth: 120 }} />
                 </Field>
-                <Field label="DTE × lots" helper="Trading days to expiry : times the lots, like 0:0, 4:1.5. 0 = no new trade that day. Days not listed trade the lots above. Counts from the next trading day.">
-                  <DteMultInput value={emcConfig.dte_lot_mult} onCommit={(o) => updateEMC("dte_lot_mult", o)} style={{ maxWidth: 220 }} />
+                {emcConfig.edition === "F" && (<>
+                  <Field label="NIFTY units per lot" helper="0 = the contract's own lot, 65 units. Only multiples of it can be traded.">
+                    <Input type="number" min="0" value={emcConfig.lot_size_n}
+                      onChange={(e) => updateEMC("lot_size_n", Math.max(0, Math.floor(Number(e.target.value)) || 0))}
+                      style={{ maxWidth: 120 }} />
+                  </Field>
+                  <Field label="Sensex units per lot" helper="0 = the contract's own lot, 25 units. Only multiples of it can be traded.">
+                    <Input type="number" min="0" value={emcConfig.lot_size_s}
+                      onChange={(e) => updateEMC("lot_size_s", Math.max(0, Math.floor(Number(e.target.value)) || 0))}
+                      style={{ maxWidth: 120 }} />
+                  </Field>
+                </>)}
+                <Field label="DTE × lots (0 = skip)" helper="Trading days to expiry : times the lots, like 0:2, 3:0. 0 = no new trade that day. Days not listed trade the lots above. Counts from the next trade.">
+                  <DteMultInput keep value={emcConfig.dte_lot_mult} onCommit={(o) => updateEMC("dte_lot_mult", o)} style={{ maxWidth: 220 }} />
                 </Field>
-                <Note>Fixed rules, see the strategy's PDF. The app watches the exits: keep it running.</Note>
+                {emcConfig.edition === "F" && (<>
+                  {[["sensex_expiry_on", "Sensex on its expiry day", "On the day Sensex's weekly contract ends, Ember trades Sensex instead of NIFTY. For DTE × lots that day counts as 0."],
+                    ["pause_on", "Pause", "Calls are unusually cheap against puts and the index has not run yet: it buys a call. The other way round a put. 09:55 to 13:00, once a day each side."],
+                    ["trend_on", "Trend", "The 5-minute averages point up, the crowd leans to puts and calls are not dear: it buys a call. The other way round a put. 09:49 to 13:00, at most 3 a day."],
+                    ["turn_on", "Turn", "A washed-out morning turns up, or everybody has paid for puts and the index makes a new high: it buys a call. The other way round a put. NIFTY only, 10:00 to 12:45, target 100%."],
+                    ["trap_on", "Trap", "Puts only: a gap down is bought back, a level does not hold, or a high at R1 is sold. NIFTY only, 09:20 to 13:00, at most 2 a day, out after 90 minutes."],
+                    ["morning_on", "Morning put", "Only on expiry day, between 09:19 and 09:34, after a calm day: it buys a put. Target 100%."]].map(([k, label, helper]) => (
+                    <Field key={k} label={label} helper={helper}>
+                      <Select value={emcConfig[k] === false ? "OFF" : "ON"} onChange={(e) => updateEMC(k, e.target.value === "ON")} style={{ maxWidth: 160 }}>
+                        <option value="OFF">Off</option>
+                        <option value="ON">On</option>
+                      </Select>
+                    </Field>
+                  ))}
+                  <Note>It buys weekly options, one at a time, a call or a put. Mode, lots and DTE × lots count from the next trade, the rest from the next trading day. The app watches the exits: keep it running.</Note>
+                </>)}
               </Group>
+              {emcConfig.edition === "F" && (
               <More key={id} {...more} title="Fixed rules">
-                {/* ── EMC_E_SEAL_20261212 ── ── EMC_FORM_EDE_20261215 ── ── EMC_BIBLE_EDE_20261212 ── */}
-                <Note>When NIFTY's 5-minute EMA 7 crosses its EMA 20 at a candle close, it picks a weekly option: a call going up, a put going down. It takes the dearest one between ₹150 and ₹200.</Note>
-                <Note>It buys once the option's own 5-minute EMA 7 is on the trend's side of its EMA 20. Stop 31 points, target 100 points. It also sells when NIFTY crosses back.</Note>
-                <Note>No signal is taken from 09:30 to 10:59, no new trade starts from 14:00. After 4 losing trades it stops for the day. Everything is closed by 15:15.</Note>
-                <Note>Edition E, since 12 December 2026: a cross counts only once EMA 7 is 0.0075% past EMA 20. After a target the same side may trade again.
-                  A signal from before 09:30 does not trade between 09:30 and 11:00. On expiry day the stop is 18 points and no new trade starts from 13:15.</Note>
-                <Note>Mode and lots count from the next trade; an open one keeps the mode and size it has. DTE × lots is read once, when the day starts.
-                  OFF: an open trade is still managed to its exit. While the app is closed, no stop stands at the broker.</Note>
-                <Note>Before LIVE: one month on PAPER, with the real prices and the average result held against the backtest's ₹3,562 a trade (Edition E, data to 11 December 2026).</Note>
-                <Note>More: EMC_V1_Ember_Bible_EdE_20261212.pdf. The first edition: EMC_V1_Strategy_Bible_20261011.pdf.</Note>
-              </More>
-              {/* ── EMC_V1_LIVE_20261011 END ── */}
+                <Note>The idea: it buys against what the option crowd is paying for. Two readings of the option chain say what that is, each measured against the sessions before. The first: how much cheaper than usual calls are against puts. The second: how far the crowd leans to puts.</Note>
+                <Note>Pause: the first reading is over 2, and the index stands under 60% of the range of its last 40 minutes: a call. The other way round a put. Sold when the reading is back under 0.6, or when the index closes 0.3 of its usual day range against the trade.</Note>
+                <Note>Trend: it looks each time a 5-minute candle closes. The average (EMA) 7 is over the 20, the crowd leans to puts by 0.3 or more, and calls are not dear: a call. The cross must be at most 15 minutes old, with the index at most 0.3 of its usual day range over yesterday's close, or the index is not over that close at all. The other way round a put. Sold when the averages cross back, or when the index closes 0.3 of its usual day range against the trade.</Note>
+                <Note>Turn: only the first time on each side. A morning that fell far closes over the high of its last 75 minutes, or 68% of the money of half an hour went into puts and the index closes over its 20-minute high: a call. The other way round a put.</Note>
+                <Note>Trap: a gap down that is bought back over yesterday's close, a level that does not hold after a higher open, or a high at R1 that is sold: a put, unless calls are much cheaper than usual. Sold after 90 minutes, or when the index has gone 0.4 of its usual day range with the trade or 0.2 against it.</Note>
+                <Note>Morning put: it looks at 09:19, 09:24, 09:29 and 09:34. Yesterday was a calm day, and calls are not much cheaper than usual.</Note>
+                <Note>Every option has a stop 30% under the price paid. What is still open is sold at 15:01. Puts are bought only with at most two sessions left to the expiry. The last signal is the one of 13:00. Two losing trades, after charges, end the day.</Note>
+                <Note>The option: the weekly contract, from 10 strikes in the money outward, the first that costs no more than 0.9% of the index and loses no more than ₹3,000 a lot at its stop. So more units in a lot mean a cheaper option. In the signal minute it must have traded 650 units on NIFTY, 200 on Sensex.</Note>
+                <Note>On Sensex's expiry day it takes Pause, Trend and Morning put only. When NIFTY's own contract ends on the same day, it stays on NIFTY.</Note>
+                <Note>Mode, lots and DTE × lots count from the next trade; an open one keeps the mode and size it has. The units of a lot and the switches count as they stand at 09:15, for the whole day. The stop of a real trade is an order at Zerodha too: it works while the app is closed. The other ways out need the app.</Note>
+              </More>)}
+              {/* ── EMBER_F_20270101 ── END */}
             </>);
       case "BB_V3": return (<>
               {/* ── BB3_PAPER_20261226 ── BEGIN ── Beacon: fixed rules; mode and lots. ── BB3_LIVE_20261229 ── (TD-409) with LIVE */}

@@ -1,8 +1,8 @@
 // frontend/src/strategies/StandardPanel.jsx — ── UI_SAY_IT_20261225 ── (TD-356)
-// Outrider, Ember, Breaker and Velvet for a licence that is not the admin's: is it running, the open position with its price
+// Outrider, Breaker and Velvet for a licence that is not the admin's: is it running, the open position with its price
 // now and P&L, what it closed, and the button that closes it where the strategy has one. The app's server sends such a licence
 // no rule, stop, target, signal or time rule (backend/app/api/standard_view.py), so nothing here has an empty place for one.
-// Each of the four panels shows this until the licence is read and says admin.
+// Each of the three panels shows this until the licence is read and says admin.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getApiBase } from "../api/base";
 import { getStrategyConfig } from "../api";
@@ -121,7 +121,7 @@ export default function StandardPanel({ strategyId, url, closeUrl, closedNet = f
   };
   const legs = pos ? [pos, pos.second_leg].filter(Boolean).map(now) : [];
 
-  // What it closed: today's trades (Outrider, Ember, Breaker) or whole positions, today's and earlier ones (Velvet).
+  // What it closed: today's trades (Outrider, Breaker) or whole positions, today's and earlier ones (Velvet).
   const rows = st?.closed
     ? st.closed.map((g) => ({ ...g, key: g.group_id, mode: live(g.book), when: `closed ${fmtWhen(g.exit_ts)}`, pnl: g.net, more: g.second_leg }))
     : (st?.trades || []).filter((t) => !isOpenRow(t)).map((t, i) => ({

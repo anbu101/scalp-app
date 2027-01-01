@@ -63,8 +63,8 @@ IC_ADJ = {"kind": "grid", "head": ["After a stop of", "L1: buy CE", "L2: buy PE"
 GRIDS = {("TMA_V1", "legs"): _spread("c1.sell", "c1.buy"), ("TMA_V2", "legs"): _spread("s1.main", "s1.hedge"),
          ("IC_V1", "legs"): IC_LEGS, ("IC_V2", "legs"): IC_LEGS, ("IC_V4", "legs"): IC_LEGS,
          ("IC_V2", "adjust"): IC_ADJ, ("IC_V4", "adjust"): IC_ADJ}
-# Two forms show only mode, lots, DTE × lots and the target; the portal has never shown a form for them.
-MODE_ONLY = {"ORB_V1", "EMC_V1"}
+# One form shows only mode, lots, DTE × lots and the target; the portal has never shown a form for it. (── EMBER_F_20270101 ── Ember's card of Edition F is shown, as Sphinx's is)
+MODE_ONLY = {"ORB_V1"}
 # A Field the page draws once per element of a list (its label built from the element).
 REPEATS = {
     ("TSG_V1", "Option prices"): {"kind": "repeat", "over": "legs", "label": "{id} {action} {opt_type} — premium ≤",

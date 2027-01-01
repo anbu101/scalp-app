@@ -1,4 +1,4 @@
-// frontend/scripts/test_live_confirm.mjs — ── LIVE_CONFIRM_20261224 ── (TD-340) TC-LCONF-0001…0016, 0043
+// frontend/scripts/test_live_confirm.mjs — ── LIVE_CONFIRM_20261224 ── (TD-340) TC-LCONF-0001…0016, 0043, TC-EMF-0427, 0490…0495
 // Which settings changes ask before real money is at risk, which of them need the new lots typed, and what the question
 // says (components/liveConfirmRules.js). Plus: every place that can save a mode or lots goes through the question.
 // Run: node frontend/scripts/test_live_confirm.mjs   (copies the pure modules to a temp dir and imports them)
@@ -198,6 +198,49 @@ tc("TC-LCONF-0016", "Every page that can save a mode or lots asks first, and no 
   before("pages/LotsOnlySettings.jsx", "await askSave(id,", "await saveStrategyConfig(id, payload)");
   before("pages/Setup.jsx", "await askSave(row.id,", "await setupStrategy(row.id,");
   before("pages/FleetSupport.jsx", "await ask({ id: st.sid,", "onSave({");
+});
+
+// ── EMBER_F_20270101 ── (TD-438) Ember buys NIFTY options, and Sensex options on the day Sensex's own contract ends: two lot sizes, 0 = the contract's own
+const emc = (mode, lots, extra = {}) => ({ edition: "F", trade_execution_mode: mode, lots, lot_size_n: 0, lot_size_s: 0, dte_lot_mult: {}, sensex_expiry_on: true, ...extra });
+const E = (a, b) => C("EMC_V1", a, b);
+tc("TC-EMF-0490", "Ember, LIVE on: the question shows both sizes it can trade, NIFTY's lots of 65 and Sensex's of 25", () => {
+  const c = E(emc("PAPER", 10), emc("LIVE", 10));
+  eq([text(c), c.turnsLive, c.type], [["Lots: 10 lots (650 quantity)", "Sensex on its expiry day: 10 lots (250 quantity)"], true, null], "10 lots");
+  eq(text(E(emc("PAPER", 10), emc("LIVE", 10, { sensex_expiry_on: false }))), ["Lots: 10 lots (650 quantity)"], "Sensex switched off");
+  eq(text(E(null, emc("LIVE", 2))), ["Lots: 2 lots (130 quantity)", "Sensex on its expiry day: 2 lots (50 quantity)"], "settings that could not be read");
+});
+tc("TC-EMF-0491", "Ember, LIVE: more lots ask with both sizes, fewer lots and the switches never do, not even Sensex's", () => {
+  eq(text(E(emc("LIVE", 1), emc("LIVE", 2))), ["Lots: 1 → 2 lots (65 → 130 quantity)", "Sensex on its expiry day: 1 → 2 lots (25 → 50 quantity)"], "1 → 2");
+  eq(E(emc("LIVE", 10), emc("LIVE", 5)), null, "fewer lots");
+  eq(E(emc("LIVE", 10, { sensex_expiry_on: false }), emc("LIVE", 10)), null, "Sensex switched on: the same lots, another index");
+  eq(E(emc("LIVE", 10, { trap_on: false }), emc("LIVE", 10, { trap_on: true })), null, "a way in switched on");
+  eq(E(emc("LIVE", 1), emc("LIVE", 10)).type, 10, "a ten-fold jump is typed");
+});
+tc("TC-EMF-0492", "Ember, LIVE: a bigger lot size of either index asks like more lots; a smaller one, and 0 for the size it has anyway, do not", () => {
+  eq(text(E(emc("LIVE", 2), emc("LIVE", 2, { lot_size_n: 75 }))), ["Lots: 2 lots (130 → 150 quantity)"], "NIFTY");
+  const s = E(emc("LIVE", 2), emc("LIVE", 2, { lot_size_s: 250 }));
+  eq([text(s), s.type], [["Sensex on its expiry day: 2 lots (50 → 500 quantity)"], 2], "250 typed for 25");
+  for (const [a, b] of [[{}, { lot_size_n: 65, lot_size_s: 25 }], [{ lot_size_n: 65, lot_size_s: 25 }, {}], [{}, { lot_size_s: 20 }], [{ lot_size_n: 75 }, {}], [{}, { lot_size_s: 250, sensex_expiry_on: false }]])
+    eq(E(emc("LIVE", 2, a), emc("LIVE", 2, b)), null, J([a, b]));
+});
+tc("TC-EMF-0493", "Ember: the lots of an expiry day count for Sensex's own day too, whichever way the days table is changed", () => {
+  eq(text(E(emc("LIVE", 5), emc("LIVE", 5, { dte_lot_mult: { 0: 2 } }))), ["Expiry day: 5 → 10 lots (325 → 650 quantity)", "Sensex on its expiry day: 5 → 10 lots (125 → 250 quantity)"], "twice the lots");
+  eq(text(E(emc("LIVE", 5, { dte_lot_mult: { 0: 0 } }), emc("LIVE", 5))), ["Expiry day: 0 → 5 lots (0 → 325 quantity)", "Sensex on its expiry day: 0 → 5 lots (0 → 125 quantity)"], "a day left out is traded again");
+  eq(text(E(emc("PAPER", 5, { dte_lot_mult: { 0: 0 } }), emc("LIVE", 5, { dte_lot_mult: { 0: 0 } }))), ["Lots: 5 lots (325 quantity)"], "LIVE on with expiry days left out");
+  eq(E(emc("LIVE", 5), emc("LIVE", 5, { dte_lot_mult: { 0: 0, 3: 0 } })), null, "days left out from now on");
+});
+tc("TC-EMF-0427", "Ember, LIVE: Sensex's expiry day switched on where expiry days trade more lots: that day traded NIFTY's normal lots until now, so the question comes", () => {
+  const more = { dte_lot_mult: { 0: 3 } }, c = E(emc("LIVE", 4, { ...more, sensex_expiry_on: false }), emc("LIVE", 4, more));
+  eq([text(c), c.turnsLive, c.type], [["Sensex on its expiry day: 4 → 12 lots (100 → 300 quantity)"], false, 12], "4 lots, times 3");
+  eq(E(emc("LIVE", 4, { dte_lot_mult: { 0: 0 }, sensex_expiry_on: false }), emc("LIVE", 4, { dte_lot_mult: { 0: 0 } })), null, "a day of no lots");
+  eq(E(emc("LIVE", 4, more), emc("LIVE", 4, { ...more, sensex_expiry_on: false })), null, "switched off");
+});
+tc("TC-EMF-0494", "Ember: an answer without the new settings (an older app, a standard user's page) asks as before, and says nothing of Sensex", () => {
+  const old = (mode, lots) => ({ trade_execution_mode: mode, lots, dte_lot_mult: {} });
+  eq([text(E(old("PAPER", 10), old("LIVE", 10))), text(E(old("LIVE", 1), old("LIVE", 2)))], [["Lots: 10 lots (650 quantity)"], ["Lots: 1 → 2 lots (65 → 130 quantity)"]]);
+});
+tc("TC-EMF-0495", "no other strategy's question has a line of Sensex or a size of its own", () => {
+  for (const id of ["VET_V1", "SNX_V1", "ORB_V1", "BB_V3", "TMA_V2", "IC_V2"]) { const c = C(id, R.withLots(id, "PAPER", 1), R.withLots(id, "LIVE", 2)); ok(c.lines.length === 1 && !text(c).join().includes("Sensex"), `${id}: ${J(text(c))}`); }
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

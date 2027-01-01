@@ -360,6 +360,9 @@ def do_settings(args: Dict[str, Any]) -> Dict[str, Any]:
             if only and sid.upper() != only:
                 continue
             strategies[sid] = _redact(_read_json(f, {"unreadable": True}))
+            if sid == "EMC_V1" and "unreadable" not in strategies[sid]:   # ── EMBER_F_20270101 ── a file from before the new edition: what the app runs
+                from app.config.strategy_loader import ember_settings
+                strategies[sid] = ember_settings(strategies[sid])
     try:
         from app.config.lots_whitelist import LOTS_PATHS
         lots_paths = {k: v for k, v in LOTS_PATHS.items() if not only or k.upper() == only}

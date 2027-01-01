@@ -25,8 +25,8 @@ METERS = {
                  "0/1 flipped · edge 10.6 pts"),
     "TSG_V1": _w("holding", "Strangle held to 15:15 or the basket stop", "exit", 20, "calm",
                  [{"ok": True, "text": "Basket MTM above the stop", "value": "+3,920 vs −35,000"}]),
-    "EMC_V1": _w("waiting", "Needs an EMA 7/20 cross on a 5-minute close", "entry", 40, "building",
-                 [{"ok": False, "text": "EMA7 above EMA20", "value": "-4.2"}], "EMA 7 is 4.2 pts under EMA 20"),
+    "EMC_V1": _w("waiting", "Nearest to a buy: trend call, 2 of 4 conditions in place", "entry", 40, "building",   # ── EMBER_F_20270101 ── words of the new rules
+                 [{"ok": False, "text": "Trend call · 5-minute average 7 over the 20", "value": "-4.2 pts"}], "Trend call: 2/4 in place, missing: 5-minute average 7 over the 20 (-4.2 pts)"),
     "BRK_V1": _w("waiting", "Needs a break of the opening range", "entry", 25, "far",
                  [{"ok": False, "text": "Close beyond the range", "value": "38 pts away"}], "range high 25,412 · 38 pts away"),
 }

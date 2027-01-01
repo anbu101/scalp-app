@@ -223,21 +223,17 @@ STRATEGIES = {
         "slots": [],                # standalone runtime (LD5)
     },
     # ── ORB_V1 END ──
-    # ── EMC_V1_LIVE_20261011 BEGIN ── "Ember" EMA cross, long weekly options.
-    # Sealed 2026-10-11 (EMC_V1_Strategy_Bible_20261011.pdf). Standalone
-    # runtime (slots []), engine exits only, REST data (no KiteTicker).
-    # REMOVAL: delete this entry + the EMC_V1 blocks in strategy_loader,
-    # api_server, kill_switch, telegram_api, fleet_today_routes,
-    # account_bindings, lots_whitelist; drop app/engine/emc,
-    # api/emc_state_routes, jobs/emc_live_eod.
+    # ── EMBER_F_20270101 ── BEGIN — EMC_V1 "Ember", Edition F (TD-438): weekly options bought on five signals (pause, trend, turn, trap, morning
+    # put), NIFTY's, and Sensex's on the day Sensex's own weekly contract ends; one position at a time, nothing held overnight. Own runtime
+    # (engine/emc), REST only (no new KiteTicker). OFF / PAPER / LIVE, ships PAPER. Zerodha only (account_bindings.ZERODHA_ONLY_STRATEGIES).
     "EMC_V1": {
         "enabled": True,
         "broker": "ZERODHA",
-        "timeframe": "1m",          # decisions at 1m closes (spot crosses on 5m)
+        "timeframe": "1m",          # decisions at 1m closes of the index and its option chain (the two averages: 5m closes)
         "timeframe_sec": 60,
         "slots": [],
     },
-    # ── EMC_V1_LIVE_20261011 END ──
+    # ── EMBER_F_20270101 ── END
     # ── BB3_PAPER_20261226 ── BEGIN — BB_V3 "Beacon" (TD-370): BankNifty monthly options bought on BankNifty index signals, the
     # BB3 study's candidate L. Own runtime (engine/bb_v3), REST only (no new KiteTicker). Real orders since
     # BB3_LIVE_20261229 (TD-409), by Sphinx's order code. Admin licences only (license_server ADMIN_ONLY).

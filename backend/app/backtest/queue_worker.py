@@ -281,6 +281,10 @@ _NO_PACK = ("SCALP_V1", "SCALP_V3", "BB_V3", "SNX_V1")   # ── BB3_BACKTEST_2
 
 
 def recorded_wanted(strategy_id, underlying, dt, config) -> bool:
+    if strategy_id == "EMC_V1":                          # ── EMBER_F_20270101 ── the new rules read the recorder themselves, like Sphinx
+        from app.backtest.emc.backtest_emc_runner import older_rules
+        if not older_rules(config):
+            return False
     ds = str((config or {}).get("data_source") or "").strip().lower()
     if ds == "recorded":
         return True
@@ -736,9 +740,9 @@ def _dispatch_run_impl(*, strategy_id, underlying, df, dt, config, progress_cb, 
                 "aborted": stf.get("aborted"), "reason": stf.get("reason")}
 
     if strategy_id == "EMC_V1":
-        # ── EMC_V1_20261011 ── spot EMA(9/21) cross → option EMA(9/21) trigger,
-        # premium SL/TP. Keep this chain in sync with backtest_routes — two
-        # hand-maintained copies.
+        # ── EMC_V1_20261011 ── "Ember", weekly options, bought. ── EMBER_F_20270101 ── Edition F, and a
+        # saved run of the older rules as it was: run_emc_backtest knows which. Keep this chain in sync
+        # with backtest_routes — two hand-maintained copies.
         from app.backtest.emc.backtest_emc_runner import run_emc_backtest
         emc = run_emc_backtest(db_path=str(db), strategy_id=strategy_id,
                                underlying=underlying, date_from=df, date_to=dt,

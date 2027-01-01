@@ -12,9 +12,9 @@ import { CloseOnCard, useClose } from "./components/panel/CloseTrade.jsx";
 import { HAS_CLOSE, modelOf } from "./components/panel/models.js";
 import * as closing from "./components/panel/closing.js";
 import IC from "./strategies/ic/ICPanel.jsx"; import T1 from "./strategies/tsg_v1/TSGV1Panel.jsx"; import T2 from "./strategies/tsg_v1/TSGV2Panel.jsx";
-import ORB from "./strategies/orb/ORBPanel.jsx"; import EMC from "./strategies/emc/EMCPanel.jsx"; import BRK from "./strategies/brk/BRKPanel.jsx";
+import ORB from "./strategies/orb/ORBPanel.jsx"; import BRK from "./strategies/brk/BRKPanel.jsx";
 export { HAS_CLOSE, closing, killWords, modelOf };
-const OLD = { IC_V1: IC, IC_V2: IC, IC_V4: IC, TSG_V1: T1, TSG_V2: T2, ORB_V1: ORB, EMC_V1: EMC, BRK_V1: BRK };
+const OLD = { IC_V1: IC, IC_V2: IC, IC_V4: IC, TSG_V1: T1, TSG_V2: T2, ORB_V1: ORB, BRK_V1: BRK };
 function Panel(p) { const c = useClose(p); return <div><div id="end">{c.end}</div>{c.row}</div>; }
 export function show(what, props) {
   const Old = OLD[props.id];
@@ -69,16 +69,16 @@ await tc("TC-UIPAN-0102", "a press only asks: what is open in words with its P&L
 });
 
 await tc("TC-UIPAN-0103", "\"Close this trade\" sends exactly what the old panel's button sends, once, for every strategy that has the button", async () => {
-  let emberSent = null;
-  const NEW = { BB_V3: "bb_v3", SNX_V1: "snx" };   // ── SNX_V1_20261228 ── the two without an old panel, and their address
+  let orbSent = null;
+  const NEW = { BB_V3: "bb_v3", SNX_V1: "snx", EMC_V1: "emc_v1" };   // ── SNX_V1_20261228 ── ── EMBER_F_20270101 ── the three without an old panel, and their address
   for (const id of [...WITH].sort((a, b) => (a in NEW) - (b in NEW))) {
     const data = dataOf(id), route = Object.fromEntries(["ic/" + id, "tsg_v1", "tsg_v2", "orb_v1", "emc_v1", "bb_v3", "snx", "brk"].flatMap((p) => [[`GET /api/${p}/state`, () => answer(data)], [`POST /api/${p}/square_off`, () => answer({ ok: true, closed: 4 })]]));
     let old = null;
-    if (id in NEW) old = emberSent.map((c) => JSON.parse(JSON.stringify(c).replaceAll("emc_v1", NEW[id])));   // ── ── BB3_PAPER_20261226 ── ── it has no old panel: Ember's call, at its own address
+    if (id in NEW) old = orbSent.map((c) => JSON.parse(JSON.stringify(c).replaceAll("orb_v1", NEW[id])));   // ── BB3_PAPER_20261226 ── it has no old panel: Outrider's call, at its own address
     else await page("old", { id, ltp: LTP }, route, async () => {
       const tap = () => [...document.querySelectorAll("#it button")].find((b) => /square.off/i.test(b.textContent));
       await until(tap, `${id}: the old button`); tap().click(); await sleep(10); tap().click();
-      await until(() => app.sent.length, `${id}: the old call`); await sleep(20); old = app.sent.slice(); if (id === "EMC_V1") emberSent = old;
+      await until(() => app.sent.length, `${id}: the old call`); await sleep(20); old = app.sent.slice(); if (id === "ORB_V1") orbSent = old;
     });
     ok(old?.length === 1 && (!(id in NEW) || JSON.stringify(old).includes(`/api/${NEW[id]}/square_off`)), `${id}: what it is compared with`);
     await page("panel", props(id), { ...route, ...NOT(id) }, async () => {
@@ -335,7 +335,7 @@ await tc("TC-UIPAN-0155", "LIVE + PAPER: the paper copy of an open LIVE trade ha
 });
 
 await tc("TC-UIPAN-0156", "\"Closed\" is said only when the app has read that the trade is gone: not while the panel cannot be read, the strategy is starting, or the day's list still has the LIVE trade", async () => {
-  const p = props("EMC_V1"), boot = { ...clone(ALL.EMC_V1), position: null, phase: "BOOTING", trades: [] }, off = { ...boot, phase: "WAITING_CROSS" }, m = (d, o = {}) => M.modelOf("EMC_V1", d, { admin: true, name: "Ember", ltp: LTP, now: NOW, mode: "LIVE", rows: [], ...o });
+  const p = props("EMC_V1"), boot = { ...clone(ALL.EMC_V1), position: null, phase: "BOOTING", trades: [] }, off = { ...boot, phase: "WAITING" }, m = (d, o = {}) => M.modelOf("EMC_V1", d, { admin: true, name: "Ember", ltp: LTP, now: NOW, mode: "LIVE", rows: [], ...o });
   await page("panel", p, { ...LIVE("EMC_V1"), "POST /api/emc_v1/square_off": gone }, async (h) => {
     await press("Close this trade"); inDialog("Close this trade").click(); await until(result, "the result"); ok(result().textContent.includes("The trade may still be open"), result().textContent);
     for (const [name, x] of [["cannot be read", null], ["reads its prices", m(boot)], ["not running", m({ ...off, running: false })], ["the day's list has it", m(off, { rows: [ROW("EMC_V1")] })]]) {
@@ -349,7 +349,7 @@ await tc("TC-UIPAN-0156", "\"Closed\" is said only when the app has read that th
 });
 
 await tc("TC-UIPAN-0157", "\"Go to paper\" is offered only when the app knows that nothing is open; otherwise the button is \"Close it and go to paper\" and says that it cannot read what is open", async () => {
-  const none = { ...clone(ALL.EMC_V1), position: null, phase: "WAITING_CROSS", trades: [] }, m = (d, o = {}) => ({ id: "EMC_V1", name: "Ember", admin: true, m: M.modelOf("EMC_V1", d, { admin: true, name: "Ember", ltp: LTP, now: NOW, mode: "LIVE", rows: [], ...o }) });
+  const none = { ...clone(ALL.EMC_V1), position: null, phase: "WAITING", trades: [] }, m = (d, o = {}) => ({ id: "EMC_V1", name: "Ember", admin: true, m: M.modelOf("EMC_V1", d, { admin: true, name: "Ember", ltp: LTP, now: NOW, mode: "LIVE", rows: [], ...o }) });
   await page("panel", m(none), LIVE("EMC_V1"), async () => { await until(() => button("Go to paper"), "nothing open"); same(buttons(), ["Go to paper"]); });
   for (const p of [m({ ...none, phase: "BOOTING" }), m({ ...none, running: false }), m(none, { rows: [ROW("EMC_V1")] })]) await page("panel", p, LIVE("EMC_V1"), async () => {
     await press("Close it and go to paper"); same(buttons(), ["Close it and go to paper"]); ok(said().includes("cannot read right now what is open") && said().includes("real orders") && !said().includes("no open trade"), said());
@@ -357,7 +357,7 @@ await tc("TC-UIPAN-0157", "\"Go to paper\" is offered only when the app knows th
 });
 
 await tc("TC-UIPAN-0158", "a question is good only for what it was asked about: when another trade begins, a leg goes or the size changes, it closes, says that nothing was sent, and the next press asks with the new words", async () => {
-  const none = { ...clone(ALL.EMC_V1), position: null, phase: "WAITING_CROSS", trades: [] }, m = (d) => ({ id: "EMC_V1", name: "Ember", admin: true, m: M.modelOf("EMC_V1", d, { admin: true, name: "Ember", ltp: LTP, now: NOW, mode: "LIVE", rows: [] }) });
+  const none = { ...clone(ALL.EMC_V1), position: null, phase: "WAITING", trades: [] }, m = (d) => ({ id: "EMC_V1", name: "Ember", admin: true, m: M.modelOf("EMC_V1", d, { admin: true, name: "Ember", ltp: LTP, now: NOW, mode: "LIVE", rows: [] }) });
   const second = clone(ALL.EMC_V1); second.position.entry = 95;       // the same contract, another trade
   for (const [from, label, to] of [[none, "Go to paper", clone(ALL.EMC_V1)], [clone(ALL.EMC_V1), "Close this trade", second], [clone(ALL.EMC_V1), "Close this trade", none]]) await page("panel", m(from), { ...LIVE("EMC_V1") }, async (h) => {
     await press(label); const yes = inDialog(label); h.again(m(to)); await until(() => said().includes("What is open has changed"), label); ok(said().includes("Nothing was sent.") && !inDialog(label), said());
@@ -408,7 +408,7 @@ await tc("TC-UIPAN-0163", "the question of \"Close it and go to paper\" says tha
 });
 
 await tc("TC-UIPAN-0171", "the Dashboard's list may know a second before the panel that the trade is closed: \"Closed.\" stays on the screen, and goes when a new trade opens", async () => {
-  const p = props("EMC_V1"), flat = M.modelOf("EMC_V1", { ...clone(ALL.EMC_V1), position: null, phase: "WAITING_CROSS", trades: [] }, { admin: true, name: "Ember", ltp: LTP, now: NOW, mode: "LIVE", rows: [] });
+  const p = props("EMC_V1"), flat = M.modelOf("EMC_V1", { ...clone(ALL.EMC_V1), position: null, phase: "WAITING", trades: [] }, { admin: true, name: "Ember", ltp: LTP, now: NOW, mode: "LIVE", rows: [] });
   await page("panel", p, { ...LIVE("EMC_V1"), "POST /api/emc_v1/square_off": () => answer({ ok: true, closed: 1 }) }, async (h) => {
     await press("Close this trade"); inDialog("Close this trade").click(); await until(result, "the result"); M.closing.markGone("EMC_V1"); await sleep(20); ok(result(), "lost because the panel was one read behind");
     h.again({ m: flat }); await sleep(20); ok(result()?.textContent.includes("Closed."), "closed"); h.again(p); await until(() => !result(), "a new trade");

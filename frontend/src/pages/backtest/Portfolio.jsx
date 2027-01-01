@@ -37,7 +37,8 @@
 
 import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { fyTaxOf } from "./lotCompounding";   // ── PF_NET_AFTER_TAX_20260930 ── fallback when a run has no stamped schedule
-import { lotCompOf, baseLotsOf, lotSizeOf, taxActiveOf, underlyingOf /* ── SNX_V1_20261228 ── */ } from "./lotCompounding";   // ── PF_PDF_REDACT_20261015 ──
+import { lotCompOf, baseLotsOf, lotSizeOf, lotSizeOfTrade /* ── EMBER_F_20270101 ── */, taxActiveOf, underlyingOf /* ── SNX_V1_20261228 ── */ } from "./lotCompounding";   // ── PF_PDF_REDACT_20261015 ──
+import { emberLeftOf, isEmberConfig } from "./emberConfig";   // ── EMBER_F_20270101 ──
 import { SHARED_DEFAULTS, sharedSettingsOf, sharedSizingErrors, applySharedEquity,
          sharedSizingBlockOf, sharedAccountBlockOf } from "./portfolioSizing";   // ── PF_SHARED_EQUITY_20261024 ── portfolio-level compounding
 import { lotsDialErrors, applyFixedLots, fixedLotsSizingBlockOf } from "./portfolioLots";   // ── PF_LOTS_DIAL_20261219 ── set lots without a new run
@@ -274,7 +275,7 @@ export function composePortfolio(entries, opts = {}) {
     // realization events at exit_ts (see header note); after-tax: FY factor per trade
     const events = closed
       .map((t) => ({ ts: t.exit_ts, net: useTax ? netOf(t) * plan.factorOf(t) : netOf(t),
-                     dte: t.dte, ets: t.entry_ts }))   // ── PF_DTE_PERIODS_20261219 ── the DTE table groups by these
+                     dte: emberLeftOf(t) /* ── EMBER_F_20270101 ── every other trade: t.dte */, ets: t.entry_ts }))   // ── PF_DTE_PERIODS_20261219 ── the DTE table groups by these
       .sort((a, b) => a.ts - b.ts);
     let eq = 0, peak = 0, dd = 0;
     const curve = events.map((e) => {
@@ -412,6 +413,8 @@ export function reportSizingOf(run, closed) {
   }
   // ── SNX_LOT25_20270101 ── the lot of the contract that was traded with this quantity: Sensex had 20 units, then 25
   const lots = (q) => { const ls = lotSizeOf(cfg, run?.strategy_id, run?.underlying, (closed || []).find((t) => Number(t.qty) === q)?.expiry); return q != null && ls ? Math.round(q / ls) : null; };
+  // ── EMBER_F_20270101 ── its trades have two sizes of lot (65 units on NIFTY, 25 on Sensex): the lots are counted trade by trade
+  const own = isEmberConfig(cfg) ? (closed || []).filter((t) => Number(t.qty) > 0).map((t) => Math.round(Number(t.qty) / lotSizeOfTrade(t, cfg))) : [];
   const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
   return {
     base_lots: baseLotsOf(cfg),
@@ -423,7 +426,7 @@ export function reportSizingOf(run, closed) {
     dd_limit_pct: lc && lc.ddLimit ? lc.ddLimit : null,
     dd_mode: lc && lc.ddLimit ? lc.ddMode : null,
     dd_release_pct: lc && lc.ddLimit ? lc.ddRelease : null,
-    lots_min: lots(qMin), lots_max: lots(qMax),
+    lots_min: own.length ? Math.min(...own) : lots(qMin), lots_max: own.length ? Math.max(...own) : lots(qMax),
     tax_pct: taxActiveOf(cfg) ? Number(cfg.lot_comp_tax_pct) : null,
   };
 }

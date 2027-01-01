@@ -658,7 +658,14 @@ check("TC-SAUD-0046 its stop has fired a moment ago, and the sale is being booke
 fresh(**LIVE2); snx(S, 20, sid="SNX_V1"); DB.execute("UPDATE trades SET exit_time=?, exit_price=99", (ts_of(D, 10, 0),)); DB.commit(); B.gtts = [low(S, 20)]
 at(10, 10); at(10, 14)
 check("TC-SAUD-0047 the trade is closed and its stop still active: it would open a new position, told", len(crit()) == 1 and S in crit()[0], BELL)
-check("TC-SAUD-0048 who buys and keeps a stop at the broker is known here", SA.BOUGHT_AT_BROKER == ("SNX_V1", "BB_V3"))
+check("TC-SAUD-0048 who buys and keeps a stop at the broker is known here", SA.BOUGHT_AT_BROKER == ("SNX_V1", "BB_V3", "EMC_V1"))
+N = "NIFTY26N1726000PE"                                                       # ── EMBER_F_20270101 ── Ember buys in NIFTY (NFO) or in Sensex (BFO)
+for sym, exch, n in ((N, "NFO", 65), (S, "BFO", 20)):
+    fresh(EMC_V1="LIVE"); snx(sym, n, sid="EMC_V1"); B.pos = [pos(sym, n, exch)]; B.gtts = [low(sym, n, exch)]; r = at(10, 0), at(10, 4)
+    ok = r[1]["ok"] and not r[1]["found"] and (r[1]["contracts"], r[1]["covered"]) == (1, 1) and not BELL
+    B.gtts = []; at(10, 8); at(10, 12)
+    check(f"TC-EMF-0627 Ember's bought option on {exch}: with its selling stop nobody is told, without it once, with the contract and the units",
+          ok and len(crit()) == 1 and sym in crit()[0] and f"{n} bought" in crit()[0], (r, BELL))
 
 print(f"\n{PASSES[0]} passed, {len(FAILS)} failed")
 if FAILS:

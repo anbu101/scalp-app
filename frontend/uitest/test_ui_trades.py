@@ -351,12 +351,12 @@ def analytics(b):
     pg = open_page(b, "/analytics", zone="America/New_York")           # a computer in another zone: the days and times stay India's
     got = rows(pg)
     check("TC-UITRD-0068", [r.split()[0] for r in got] == ["Outrider", "Icarus", "Ember", "Icarus"] and "open +₹1,755" in got[0] and got[1].startswith("Icarus IC V2 Iron condor 3 09:18 open")
-          and "12:30 Target reached ≈₹70 +₹1,945" in got[2] and "Mon 16 Nov, 09:18 09:16" in got[3], "Analytics: the live trades, open first, also those Outrider and Ember keep in the paper table, with their charges", got)
+          and "12:30 Target reached ₹60 +₹1,955" in got[2] and "Mon 16 Nov, 09:18 09:16" in got[3], "Analytics: the live trades, open first, also those Outrider and Ember keep in the paper table, with their charges", got)
     check("TC-UITRD-0068", pg.locator("[data-page] [data-mode]").all_inner_texts() == ["LIVE"] and not re.search(r"25,700|25,300|\bPAPER\b", pg.evaluate(MINE)), "and no paper trade", pg.evaluate(MINE)[:400])
     shot(pg, "analytics-1440")
     like_statement(pg, "LIVE")
     period(pg, "yesterday")
-    check("TC-UITRD-0068", any(r.startswith("Breaker") and "−₹1,496" in r for r in rows(pg)), "Breaker's live trade of Monday stands under Yesterday", rows(pg))
+    check("TC-UITRD-0068", any(r.startswith("Breaker") and "−₹1,490" in r for r in rows(pg)), "Breaker's live trade of Monday stands under Yesterday", rows(pg))
     period(pg, "all")
     legs = csv_file(pg)
     closed = [r for r in H.get_trade_history(from_ts=None, to_ts=None, strategy_id=None, day_by="exit", open_now=True) if r["state"] == "CLOSED"]
