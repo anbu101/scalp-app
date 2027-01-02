@@ -5,7 +5,7 @@ Open the file named here first. Line numbers are hints: `grep -n` to confirm, th
 
 ## Strategies — live · backtest · SL/ST/BT lines · panel (F/strategies/<id>/) · test suites
 Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core = fleet-wide live changes cover it.
-- **Icarus IC_V2** (+Indica IC_V1) (+Icefield IC_V4) core — E/ic/ (ic_group_manager, ic_live_core, ic_runtime) · B/ic/backtest_ic_runner.py QW:638 · SL:496–562 ST:3166–3425 BT:4323–4595 · ICPanel.jsx · tests E/ic 27, B/ic 6
+- **Icarus IC_V2** (+Indica IC_V1) (+Icefield IC_V4) core — E/ic/ (ic_group_manager, ic_live_core, ic_runtime) · B/ic/backtest_ic_runner.py QW:638 · SL:496–562 ST:3166–3425 BT:4323–4595 · ICPanel.jsx · tests E/ic 28, B/ic 6
 - **Timberwolf TMA_V2** core — E/tma2/ (tma2_live_core, tma2_selection_loop, tma2_trade_manager) · B/tma/backtest_tma_v2_runner.py QW:608 · SL:885–934 ST:2544–2748 BT:3827–4109 · TMA2Panel.jsx · tests E/tma2 15, B/tma 8
 - **Tigris TSG_V1** (+Tigris 2 TSG_V2) core — E/tsg/ (tsg_live_core, tsg_manager, tsg_runtime) · B/tsg/backtest_tsg_runner.py QW:623 · SL:942–964 ST:2848–2954 BT:4596–4682 · TSGV1Panel.jsx A/tsg_v1_state_routes.py A/tsg_v2_state_routes.py · tests E/tsg 10, B/tsg 5
 - **Velvet VET_V1** core — E/vet/ (vet_live_core, vet_manager, vet_selection_loop) · B/vet/backtest_vet_runner.py QW:794 · SL:813–883 ST:2367–2543 BT:4971–5079 · VETPanel.jsx · tests E/vet 16, B/vet 15
@@ -28,9 +28,9 @@ Each live one also has `A/<key>_state_routes.py` and `J/<key>_live_eod.py`. core
 ## Dual tree
 - `backend/` ↔ `desktop/src-tauri/backend/`, `frontend/` ↔ `desktop/src-tauri/frontend/`: the copies are git-ignored, re-synced by `./desktop/build-scalp.sh frontend|backend|both`. Edit the source; apply scripts also write the copy when it exists (`BUILD_COPIES`).
 
-## Tests — 367 backend scripts (exit code) + 34 pytest files
+## Tests — 368 backend scripts (exit code) + 34 pytest files
 - Failures + summary only: `python3 scripts/run_suites.py PATH...` — runs each suite its own way: scripts from backend/; pytest files (E/ic, backend/app/config, backend/app/db, backend/app/execution, backend/app/monitor) via `-m pytest` from their folder; 2 BRK suites from the root. A pytest file run as a plain script exits 0 untested.
-- 496 suites (under backend/app/ unless shown): api/ 34 · backtest/ 92 · config/ 5 · db/ 4 · engine/ 126 · execution/ 34 · jobs/ 5 · license/ 6 · marketdata/ 5 · monitor/ 6 · parity/ 15 · recon/ 4 · recorder/ 7 · risk/ 8 · services/ 6 · slippage/ 4 · tests/ 4 · trust/ 11 · utils/ 13 · frontend/uitest/ 49 · license_server/ 15 · monitor_server/ 12 · scripts/ 13 · vps/ 4 · 14 more in 10 small folders
+- 497 suites (under backend/app/ unless shown): api/ 34 · backtest/ 92 · config/ 5 · db/ 4 · engine/ 127 · execution/ 34 · jobs/ 5 · license/ 6 · marketdata/ 5 · monitor/ 6 · parity/ 15 · recon/ 4 · recorder/ 7 · risk/ 8 · services/ 6 · slippage/ 4 · tests/ 4 · trust/ 11 · utils/ 13 · frontend/uitest/ 49 · license_server/ 15 · monitor_server/ 12 · scripts/ 13 · vps/ 4 · 14 more in 10 small folders
 - Fleet, one fake Kite account: `python3 scripts/run_suites.py E/test_fleet_adversarial.py E/test_fleet_live.py E/test_safety_layers.py`
 - Before a release: `python3 scripts/run_suites.py backend/app/execution/test_execution_router_contract.py` (E/ B/ A/ J/ prefixes work).
 - UI (Playwright, app closed): `cd frontend && CI=false npm run build && PYTHONPATH=../backend python3 uitest/test_ui_<name>.py` (frontend/uitest/README.md).

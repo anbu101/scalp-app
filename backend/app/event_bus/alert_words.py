@@ -133,6 +133,13 @@ _k("day_over", "error", "{N}: no more new trades today", "The prices it needs ha
 _k("part_bought", "warning", "{N}: only part of the order filled", "The rest was cancelled. The app goes on with the part of {sym} that it has.")
 # ── SNX_LIVE_SAFE_20261228 ── (DEF-343) WAS "taken_over", which ended Sphinx's live day: now the order is followed until it is settled
 _k("buy_open", "error", "{N}: a buy is not confirmed yet", "Zerodha has not said how the order{for_sym} ended. The app asks again until it knows, sells what was bought when its time comes, and buys nothing else before that.")
+# ── ADJ_PART_FILL_20270102 ── (DEF-446) Icarus, Icefield: the extra buy after a stop
+_k("adj_part", "warning", "{N}: smaller extra buy", "Only part of the order{for_sym} was filled, the rest is over. The app watches what was bought and sells it by its rules.")
+_k("adj_open", "error", "{N}: a buy is not confirmed yet", "Zerodha has not said how the order{for_sym} ended. The app asks again until it knows, and takes care of what was bought. Look at Orders in Kite.",
+   std=(None, "Zerodha has not said how the order{for_sym} ended. The app asks again until it knows, then it watches what was bought. Look at Orders in Kite."))
+_k("adj_lost", "error", "{N}: check your position in Kite", "The app never learned how its order{for_sym} ended. If Kite shows more of it than the app, sell that there.")
+_k("adj_hand", "warning", "{N}: you sold a part in Kite", "What you have sold of {sym} in Kite, the app does not count. Take the result of that part from Kite.")
+_k("expired_kite", "error", "{N}: result only in Kite", "What the app bought of {sym} could not be sold before the option ended. The exchange settles it. Take the result from Kite.")
 _k("order_known", "info", "{N}: order confirmed", "Zerodha has now said what was bought. The app goes on.")
 _k("order_none", "info", "{N}: nothing was bought", "The order{for_sym} is over and bought nothing. The app goes on.")
 _k("order_sold", "info", "{N}: order confirmed, sold now", "Zerodha has now said what was bought. The app sells it right away.")
@@ -362,6 +369,7 @@ for _kind, _codes in {
     "sizer": "LIVE_SIZER", "holidays": "MARKET_CALENDAR", "support": "SUPPORT_CHANGE", "paper_late": "STALE_EOD_SWEEP",
     "stop_check": "STOP_MISSING", "stop_loose": "GTT_LOOSE", "stop_foreign": "GTT_NOT_OURS", "stop_fixed": "STOP_FIXED",
     "close_all": "CLOSE_ALL", "one_short": "SNX_GAUGE_SHORT",
+    "adj_part": "IC_ADJ_PART", "adj_open": "IC_ADJ_OPEN", "adj_lost": "IC_ADJ_UNKNOWN", "adj_hand": "IC_ADJ_BY_HAND", "expired_kite": "IC_ADJ_EXPIRED",      # ── ADJ_PART_FILL_20270102 ──
 }.items():
     CODES.update(dict.fromkeys(_codes.split(), _kind))
 
@@ -445,6 +453,8 @@ TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     (r"the order .* has not arrived at .*Nothing has to be done", "answer_never"), (r"KEPT on purpose", "hedge_kept"),
     (r"LIVE entry failed at .* kept: nobody can say yet", "hedge_waits"),
     (r"nobody can say whether the main entry order on ", "unsure"),
+    (r"nobody can say yet how the order .* ended", "adj_open"), (r"nobody could say how the order .* ended", "adj_lost"),
+    (r"were already sold in Kite, not by the app\. The app does not count them", "adj_hand"), (r"learnt of it only after the option had stopped trading", "expired_kite"),      # ── ADJ_PART_FILL_20270102 ──
     (r"arrived at Zerodha LATE.*has been CANCELLED", "late_gone"), (r"arrived at Zerodha LATE", "late_open"),
     (r"^New LIVE trades are allowed again", "account_go"), (r"^No new LIVE trades today\.", "account_stop"),
     (r"^Close everything", "close_all"), (r"^(The )?[Aa]ccount (loss )?limit", "account"),

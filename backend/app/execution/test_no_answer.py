@@ -724,6 +724,7 @@ def condor(sid="IC_V2", second=False):
     g = object.__new__(cls)
     IM.write_audit_log, IM.record_alert, IM.notify_critical = (lambda m, *a, **k: LOG.append(str(m))), (lambda *a, **k: None), PAGE
     g.strategy_id, g.executor, g._group_id, g._paper, g._run_id, g._sleep, g._clock = sid, x, "G1", False, "r", sleep, now
+    g._mutex = threading.RLock()                                      # ── ADJ_PART_FILL_20270102 ──
     g._premium, g._flat_proven, g._after_close_housekeeping = (lambda *a, **k: 100.0), (lambda leg: True), (lambda: None)
     core = g._core = LC.GroupCore()
     n = "N" if second else ""
@@ -788,6 +789,26 @@ def condors():
         out.append((net(), len(said("KEPT on purpose", "24500PE")), PAGES[-1][1]))
     check("TC-NOANS-0058 Icarus: nobody knows whether the short put was sold → its hedge stays, the call side is closed; it is certain that it was not → all is closed, as before",
           out[0][0] == {"L4": 65} and out[0][1] == 1 and "NOT confirmed closed" in out[0][2] and "Nobody can say yet" in out[0][2] and out[1][0] == {} and out[1][1] == 0 and "No live position is open" in out[1][2], out)
+
+    out = []                                                          # ── ADJ_PART_FILL_20270102 ── (DEF-474) two orders for one leg
+    for sid, second in (("IC_V2", False), ("IC_V4", True)):
+        g, core, unwind, net = condor(sid, second)
+        g.executor = like(g.executor)
+        dead, sell, n = ("L2N" if second else "L2"), g.executor.place_sell_entry, []
+
+        def first_only(**kw):
+            n.append(1)
+            if len(n) > 1:
+                raise lost("SELL_ENTRY", False)
+            return sell(**kw)
+        g.executor.place_sell_entry = first_only
+        g._rt[dead]["slices"] = [65, 65]
+        g._place_and_confirm(core.legs[dead])
+        K.positions = raises(RuntimeError("Read timed out"))
+        unwind("L2")
+        out.append((net(), len(said("KEPT on purpose", "24500PE"))))
+    check("TC-NOANS-0076 the short put is sold in two orders, the first is filled, nobody knows about the second → the first is bought back, and the put hedge stays (Icarus, and Icefield's second condor)",
+          out == [({"L4": 65}, 1)] * 2, out)
 
 
 def tigris():

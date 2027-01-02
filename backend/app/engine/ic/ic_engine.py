@@ -384,6 +384,9 @@ class ICEngine:
                          "positions manually.",
                          severity="error", strategy_id=self.sid)
             return
+        if payload.get("adj_open") and not self.gm.has_open_group():     # ── ADJ_PART_FILL_20270102 ── nothing is open, only a buy is still
+            write_audit_log(f"[IC][{self.sid}][ENGINE] the condor is closed, a buy of it is still followed (entry_date={entry_date_s})")
+            return                                                       # asked about: what becomes of it, process_due tells the user
         if adopt:
             record_alert("IC_SESSION_ADOPTED",
                          f"{self.sid}: adopted a {entry_date_s} session that "

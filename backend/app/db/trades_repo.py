@@ -45,6 +45,7 @@ def insert_trade(
     group_id: Optional[str] = None,
     trade_class: Optional[str] = None,
     # ── IC_GROUPING END ──
+    entry_time: Optional[int] = None,      # ── ADJ_PART_FILL_20270102 ── None = now; else when it was bought (the app learnt of it later)
 ):
     conn = get_conn()
     try:
@@ -77,7 +78,7 @@ def insert_trade(
                 slot,
                 symbol,
                 token,
-                int(time.time()),
+                int(entry_time or time.time()),
                 entry_price,
                 qty,
                 buy_order_id,
@@ -104,7 +105,7 @@ def insert_trade(
                                 side="", entry_price=entry_price, qty=qty, token=token,
                                 sl_price=sl_price, tp_price=tp_price,
                                 trade_direction=trade_direction, group_id=group_id,
-                                trade_class=trade_class)
+                                trade_class=trade_class, candle_ts=entry_time)      # ── ADJ_PART_FILL_20270102 ── + candle_ts
 
     except Exception as e:
         conn.rollback()

@@ -474,8 +474,8 @@ def leg_role(lg):
         return "MAIN"                                      # ── SLIP_REPORT_20261229 ── one bought option, whatever it costs
     lab = str(lg.get("leg") or "").upper()
     cond = str(lg.get("condition") or "").upper()
-    if fam == "IC" and ("ADJ" in cond or re.fullmatch(r"L\dA", lab)):
-        return "ADJ"
+    if fam == "IC" and ("ADJ" in cond or re.fullmatch(r"L\dA+", lab)):
+        return "ADJ"                                       # ── ADJ_PART_FILL_20270102 ── A+: one that was bought in parts (L1A, L1AA)
     if fam == "TSG" and ("ADJ" in lab or "ADJ" in cond or "NOON" in (lab, cond.split("·")[0])):
         return "ADJ"                                       # ── TRUST_TSG2_20261218 ── the adjustment buys and the noon buy
     if lg["direction"] != "LONG":
@@ -770,6 +770,15 @@ def pair_legs(live, bt, tol_s=180, timing_s=900):
                 used_b.add(best[1])
                 used_l.add(li)
                 pairs.append((li, best[1], status))
+    # ── ADJ_PART_FILL_20270102 ── an adjustment that was bought in parts (L1A, L1AA) is one purchase in the backtest: every part meets that one
+    part = {i: m.group(1) for i, L in enumerate(live) if family(L.get("strategy")) == "IC" and (m := re.fullmatch(r"(L\d)A+", str(L.get("leg") or "").upper()))}
+    for li in [i for i in part if i not in used_l]:
+        L = live[li]
+        mate = next((p for p in pairs if part.get(p[0]) == part[li] and live[p[0]]["symbol"] == L["symbol"] and live[p[0]]["strategy"] == L["strategy"]
+                     and live[p[0]]["entry_dt"].date() == L["entry_dt"].date()), None)
+        if mate:
+            used_l.add(li)
+            pairs.append((li, mate[1], mate[2]))
     return pairs, [i for i in range(len(live)) if i not in used_l], [i for i in range(len(bt)) if i not in used_b]
 
 

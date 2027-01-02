@@ -463,6 +463,7 @@ def _v_ic(sid: str) -> Callable[[], int]:
                 legs = len(core.open_legs())
             elif gm.has_open_group():
                 legs = 1
+            legs += len(getattr(gm, "_adj_open", None) or ())      # ── ADJ_PART_FILL_20270102 ── a buy whose end nobody knows is not "flat"
         db = _open_trades_rows(sid)
         return -1 if db < 0 else max(legs, db)
     return _f
@@ -908,7 +909,7 @@ def _ic_live_group_open(sid: str) -> bool:
     try:
         from app.engine.ic.ic_runtime import get_ic_manager
         gm = get_ic_manager(sid)
-        return bool(gm and gm.has_open_group() and not gm.is_paper())
+        return bool(gm and (gm.has_open_group() or getattr(gm, "_adj_open", None)) and not gm.is_paper())      # ── ADJ_PART_FILL_20270102 ── + _adj_open
     except Exception:
         return False
 

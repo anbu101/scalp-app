@@ -66,6 +66,7 @@
 import json
 import os
 import tempfile
+import copy
 import threading
 import time
 import uuid
@@ -96,6 +97,7 @@ from app.engine.ic.ic_live_core import (
     GroupCore, LegCore, StrikePick, slice_qty, sl_price, tp_price,
     select_strike,
     G_OPEN, G_CLOSING, G_CLOSED, G_ABORTED,
+    G_ENTERING,                    # ── ADJ_PART_FILL_20270102 ──
     L_OPEN, L_CLOSED, L_PENDING,   # ── IC4_ICEFIELD_20261211 ── L_PENDING: second-condor entry
     MTC_REPIN, MTC_MARKET_OUT, MTC_DELAY_S, ADJ_ARM_REASONS,
 )
@@ -253,6 +255,12 @@ ADJ_CUTOFF_MIN = 15 * 60 + 29
 # more times, then dropped with the same alert as before (fail closed).
 ADJ_CHAIN_RETRIES = 3
 ADJ_CHAIN_RETRY_S = 5
+# ── ADJ_PART_FILL_20270102 ── (DEF-446) an adjustment buy that is neither filled nor cancelled: asked again this often, until this minute
+# of the day (the night's list of legs waits for it)
+ADJ_FOLLOW_S = 5
+ADJ_FOLLOW_UNTIL_MIN = 15 * 60 + 55
+ADJ_HAND_WAIT_S = 60.0           # so long nobody can say what of a buy the user has sold already: then what is there for certain gets its stop order
+ADJ_EXPIRED_MIN      = 15 * 60 + 30      # an option that expires today is traded until then
 
 # ── IC2_HEDGE_FLAT_20261117 ── orphaned wings are sold only while the market
 # takes orders (09:15–15:30 IST); outside it they stay for the morning close.
@@ -353,6 +361,11 @@ class ICGroupManager:
         self._pending_mtc:    Dict[str, int] = {}   # partner_id -> activate_ts
         self._pending_adjust: Dict[str, int] = {}   # src_leg_id -> activate_ts
         self._adj_chain_tries: Dict[str, int] = {}  # ── IC_ADJ_CHAIN_RETRY_20261121 ── src -> failed snapshots
+        self._adj_open: Dict[str, dict] = {}        # ── ADJ_PART_FILL_20270102 ── src -> the buy that is out, or whose end nobody knows yet
+        self._adj_lock = threading.RLock()          # (held while bought units join: with their stop order and their row, in one piece)
+        self._forced = 0                            # (how often everything was closed: nothing is bought on a decision from before that)
+        self._closing_reason: Optional[str] = None  # (set by a forced close; saved with the session)
+        self._second_out = False                    # (the orders of the second condor are going out)
         # ── IC4_ICEFIELD_20261211 ── set by the engine at entry: why no
         # adjustment may be armed today (NIFTY opened down more than
         # adjust_open_drop_pct), None = adjustments allowed.
@@ -904,6 +917,7 @@ class ICGroupManager:
             self._carry_committed = False
             self._pending_mtc.clear()
             self._pending_adjust.clear()
+            self._adj_open.clear()                   # ── ADJ_PART_FILL_20270102 ──
             core.begin_entry()
 
         write_audit_log(
@@ -993,8 +1007,12 @@ class ICGroupManager:
                                     "unknown": _NA.unknown(e)}               # ── NO_ANSWER_20261228 ── (DEF-369)
                 if rt["entry_dead"]["unknown"]:
                     rt["entry_dead"]["status"], rt["no_answer"] = "NOT CONFIRMED", True
+                if fills:                            # ── ADJ_PART_FILL_20270102 ── (DEF-474) the parts before this one were bought (sold)
+                    rt["entry_partial_fills"], rt["slices"] = fills, [int(q) for q, _ in fills]
                 return False
             rt["order_ids"].append(oid)
+            if leg.is_adjust:                        # ── ADJ_PART_FILL_20270102 ── after a restart the app goes on with this order
+                self._persist_session()
 
             if leg.is_short:
                 avg = self._confirm_fill(oid)
@@ -1016,18 +1034,20 @@ class ICGroupManager:
                                      chase_s=0, repeg=False, log=write_audit_log,
                                      sleep=self._sleep, clock=self._clock)
                 if r.outcome == "UNRESOLVED":
-                    self._alert_stuck(leg, "ENTRY", f"entry order {oid} could not be "
-                                      f"confirmed filled OR cancelled — check Kite "
-                                      f"Orders → Open NOW")
+                    if not leg.is_adjust:            # ── ADJ_PART_FILL_20270102 ── (an adjustment is followed: _follow_adjust)
+                        self._alert_stuck(leg, "ENTRY", f"entry order {oid} could not be "
+                                          f"confirmed filled OR cancelled — check Kite "
+                                          f"Orders → Open NOW")
                     # ── SAME_STRIKE_20270101 ── (DEF-439) it can have filled meanwhile (the alert takes a moment): look once more.
                     _r = drive_exit_order(self.executor, str(oid), symbol=leg.symbol, side=("SELL" if leg.is_short else "BUY"), chase_s=0,
                                           repeg=False, log=write_audit_log, sleep=self._sleep, clock=self._clock)
                     rt["entry_open"] = str(oid) if _r.outcome == "UNRESOLVED" else None
                     r = _r if _r.outcome != "UNRESOLVED" or _r.filled_qty >= r.filled_qty else r      # (unread now: what was seen counts)
-                if r.filled_qty > 0 and r.avg_price > 0:
-                    fills.append((r.filled_qty, r.avg_price))
+                late = r.filled_qty or (chunk if r.outcome == "FILLED" else 0)
+                if late > 0:                         # ── ADJ_PART_FILL_20270102 ── (WAS: and a price: units without one were forgotten)
+                    fills.append((late, r.avg_price if r.avg_price > 0 else limit_px or leg.entry_price))
                     write_audit_log(f"[IC][{self.strategy_id}][ENTRY][{leg.leg_id}]"
-                                    f"[LATE_FILL] order={oid} {r.filled_qty}@{r.avg_price}")
+                                    f"[LATE_FILL] order={oid} {late}@{r.avg_price}")
                 if r.outcome != "FILLED":
                     info = getattr(self, "_last_fill_info", None) or {}     # ── IC_ENTRY_FAIL_REPORT_20261105 ──
                     rt["entry_dead"] = {"order_id": str(oid),
@@ -1046,6 +1066,8 @@ class ICGroupManager:
         total = sum(q for q, _ in fills)
         if total > 0:
             leg.entry_price = sum(q * p for q, p in fills) / total
+        if leg.is_adjust:
+            rt["entry_partial_fills"] = fills        # ── ADJ_PART_FILL_20270102 ── (all of it: _activate_adjust takes it over)
         return True
 
     def _place_wing_buy(self, symbol, token, qty):
@@ -1081,8 +1103,11 @@ class ICGroupManager:
         part = self._entry_filled(dead)        # ── SAME_STRIKE_20270101 ── also what an unconfirmed order has filled since
         closed, stuck = [], []                          # ── IC_ENTRY_FAIL_REPORT_20261105 ──
         if dead is not None and part:
+            unsure = (self._rt.get(dead_leg_id) or {}).get("no_answer")      # ── ADJ_PART_FILL_20270102 ── (a later part of this entry; the buy-back clears it)
             with _NA.last_try() as t:          # ── NO_ANSWER_20261228 ── nobody tries an unwind again
                 st, _ = self._flatten_live(dead, reason="UNWIND", force=True)
+            if unsure:                         # …and the wing waits for that order as before (_covers_unsure)
+                self._rt[dead_leg_id]["no_answer"] = True
             if st != "FLAT" and not t.gone and t.unsure:
                 self._alert_stuck(dead, "UNWIND", "unwind not confirmed — it may still be open, all of it or a part. Look under "
                                   "Orders and Positions in Kite, and close there only what is still open (shorts before wings)")
@@ -1652,14 +1677,15 @@ class ICGroupManager:
                 return
             self._rt[leg.leg_id]["_exiting"] = True
             self._stop_inflight += 1          # ── IC2_HEDGE_RACE_20261119 ──
+            closes = self._forced if core.state == G_OPEN else -1      # ── ADJ_PART_FILL_20270102 ── (everything is being closed already: nothing follows)
         try:
-            self._short_stop_path_body(leg, ltp_hint, already_filled_at, escalate)
+            self._short_stop_path_body(leg, ltp_hint, already_filled_at, escalate, closes)
         finally:
             with self._mutex:
                 self._stop_inflight -= 1
 
     def _short_stop_path_body(self, leg: LegCore, ltp_hint: Optional[float],
-                              already_filled_at: Optional[float], escalate: bool):
+                              already_filled_at: Optional[float], escalate: bool, closes: int):
         """── IC2_HEDGE_RACE_20261119 ── the original _short_stop_path body,
         run while _stop_inflight is held (unchanged logic)."""
         core = self._core
@@ -1668,7 +1694,7 @@ class ICGroupManager:
         elif self._paper or self._rt[leg.leg_id].get("phantom"):
             exit_px = self._premium(leg.symbol, ltp_hint) or leg.sl
         else:
-            status, px = self._flatten_live(leg, reason="SL", force=escalate)
+            status, px = self._flatten_safe(leg, reason="SL", force=escalate)
             if status == "DEFER":
                 return   # GTT still armed — backstop will land here with the fill
             if status == "FAIL":
@@ -1696,7 +1722,9 @@ class ICGroupManager:
         if ap and not self._is_second(leg):          # ── IC4_ICEFIELD_20261211 ── H legs never adjust
             self._schedule_adjust(ap["src"], ts)
         self._rsi_drop(leg.leg_id, "closed")         # ── IC4_ICEFIELD_20261211 ──
-        self._maybe_schedule_second(ts)              # ── IC4_ICEFIELD_20261211 ── H
+        if not self._closed_since(closes):           # ── ADJ_PART_FILL_20270102 ──
+            self._maybe_schedule_second(ts)          # ── IC4_ICEFIELD_20261211 ── H
+            self._closed_since(closes)
 
         core.finalize_if_done()
         self._after_close_housekeeping()   # persists session when still open
@@ -1748,13 +1776,18 @@ class ICGroupManager:
             del self._pending_mtc[partner_id]
             self._activate_mtc(partner_id)
 
+        for src, w in list(self._adj_open.items()):      # ── ADJ_PART_FILL_20270102 ── (before a new one is bought)
+            if now_ts >= int(w.get("next") or 0):
+                self._follow_adjust(src, now_ts)
+
         # ── CONTRACT_LIST_20261229 ── nothing opens on a verdict that is not final: it waits (and the wings with it) until the
         # engine has read the candle, or has given up on it after 5 minutes
         for src, act_ts in list(self._pending_adjust.items()):
             if now_ts < act_ts or self._open_drop_check:
                 continue
-            del self._pending_adjust[src]
-            self._activate_adjust(src)
+            closes = self._forced                    # ── ADJ_PART_FILL_20270102 ── (read before it is taken off the list)
+            if self._pending_adjust.pop(src, None) is not None:
+                self._activate_adjust(src, closes)
 
         self._rsi_minute_check(now_ts)               # ── IC4_ICEFIELD_20261211 ── R
         self._adj_trail_minute_check(now_ts)         # ── IC4_ED2_20261213 ── T
@@ -1793,7 +1826,7 @@ class ICGroupManager:
                 return 0
             if any(l.is_short for l in core.open_legs()):
                 return 0
-        if self._pending_adjust or self._carry_committed or any(l.carried for l in open_legs):
+        if self._pending_adjust or self._adj_open or self._carry_committed or any(l.carried for l in open_legs):     # ── ADJ_PART_FILL_20270102 ── + _adj_open
             return 0
         if not self._hedge_flat_enabled(self._cfg()):
             return 0
@@ -1834,9 +1867,12 @@ class ICGroupManager:
         if action["action"] == MTC_MARKET_OUT:
             write_audit_log(f"[IC][{self.strategy_id}][MTC][ACTIVATE] partner={partner_id} "
                             f"ltp={partner_ltp} at/through cost → MARKET_OUT")
+            closes = self._forced                    # ── ADJ_PART_FILL_20270102 ──
             self._close_leg(partner_id, reason="MTC_MARKET_OUT", ltp_hint=partner_ltp)
             self._rsi_drop(partner_id, "MTC market-out")     # ── IC4_ICEFIELD_20261211 ──
-            self._maybe_schedule_second(int(time.time()))    # ── IC4_ICEFIELD_20261211 ── H
+            if not self._closed_since(closes):
+                self._maybe_schedule_second(int(time.time()))    # ── IC4_ICEFIELD_20261211 ── H
+                self._closed_since(closes)
             self._after_close_housekeeping()
             return
         self._repin_partner(partner_id, action["cost_stop"])
@@ -1879,7 +1915,7 @@ class ICGroupManager:
                 write_audit_log(f"[IC][{self.strategy_id}][MTC][ALREADY_FIRED] {partner.symbol} gtt={gid} — no re-pin, the stop is the exit")
                 self._short_stop_path(partner, None)
                 return
-            rt["gtt_ids"].remove(gid)
+            self._gtt_off(rt, gid)
 
         # 2) place cost-stop GTT(s); failure here = UNPROTECTED → market out
         placed = []
@@ -1971,10 +2007,16 @@ class ICGroupManager:
         cfg = self._cfg_order()
         if cfg is None:                              # ── ENTRY_ON_TIME_20270101 ── (DEF-459) asked again until its time has passed
             return False
-        sec, self._second = self._second, None
+        sec, self._second, closes = self._second, None, self._forced
         core = self._core
         tag = f"[IC][{self.strategy_id}][SECOND]"
         mode = "paper" if self._paper else "live"
+
+        def _again() -> bool:                        # ── ADJ_PART_FILL_20270102 ── at the next pass, unless everything was closed meanwhile
+            self._second = sec
+            return _skip(CLOSED) if self._closed_since(closes) else False
+
+        CLOSED = "everything was closed meanwhile"
 
         def _skip(why: str, sev: str = "warning") -> bool:
             write_audit_log(f"{tag}[SKIP] {why}")
@@ -2017,9 +2059,8 @@ class ICGroupManager:
             expiry, ce, pe, tokens = None, [], [], {}
             write_audit_log(f"{tag} chain snapshot raised {e!r}")
         if expiry is None:                           # ── ENTRY_ON_TIME_20270101 ── (DEF-444) one refusal of Kite cost the second condor:
-            self._second = sec                       # asked again at the next pass, until its time has passed
-            write_audit_log(f"{tag} chain snapshot failed — asked again")
-            return False
+            write_audit_log(f"{tag} chain snapshot failed — asked again")      # asked again at the next pass, until its time has passed
+            return _again()
         from app.engine.ic.ic_selection import select_ic_strikes
         legs_cfg = self._legs_cfg(cfg)
         # never the contract of today's adjustment buy (open or closed — the
@@ -2036,8 +2077,7 @@ class ICGroupManager:
         if not self._paper:
             _og_skip, _og_why = self.og_entry_skip("LIVE")
             if _og_why:
-                self._second = sec
-                return False
+                return _again()
         sel = select_ic_strikes(legs_cfg, ce, pe, tokens, expiry, skip=_og_skip)
         try:                                               # ── PICK_RECORD_20261218 ── (TD-297) what the pick saw: log only
             from app.engine import pick_record as _PR
@@ -2094,8 +2134,13 @@ class ICGroupManager:
             if _why:
                 _bt().open_refused(self.strategy_id, "OPEN", _sym, _why,
                                    where="second condor — retried until its time passes")
-                self._second = sec
-                return False
+                return _again()
+        if self._forced != closes:                   # ── ADJ_PART_FILL_20270102 ── (DEF-481) the last look before the legs are on the book
+            try:
+                _bt().LEDGER.unclaim(self.strategy_id, [l.symbol for l in new_legs])
+            except Exception:
+                pass
+            return _skip(CLOSED)
 
         with self._mutex:
             self._rt.update(rt_new)
@@ -2114,38 +2159,85 @@ class ICGroupManager:
                                                         for l in new_legs})
             except Exception:
                 pass
+            self._second_out = True                  # ── ADJ_PART_FILL_20270102 ──
             try:
                 order = [i for i in ("L3N", "L4N", "L1N", "L2N") if i in core.legs] + \
                         [i for i in ids if i not in ("L3N", "L4N", "L1N", "L2N")]
                 for lid in order:
                     leg = core.legs[lid]
+                    if self._forced != closes:       # ── ADJ_PART_FILL_20270102 ──
+                        return self._stop_second(new_legs, entry_ts, closes)
                     if not self._place_and_confirm(leg):
-                        self._unwind_second(lid, ids)
+                        self._unwind_second(lid, ids, closes)
+                        self._close_the_rest(closes)
                         return False
                     core.leg_filled(lid)
+                self._second_out = False
+                with self._mutex:                    # from here until they have their stop orders and rows no other thread closes them
+                    late = self._forced != closes
+                    if not late:
+                        for leg in new_legs:
+                            self._rt[leg.leg_id]["joining"] = True
+                if late:                             # (closed while the last order was out)
+                    return self._stop_second(new_legs, entry_ts, closes)
                 for leg in new_legs:
                     self._anchor_on_fill(leg)
                 for leg in new_legs:
                     if leg.is_short:
                         self._protect_short(leg)
                 for leg in new_legs:
-                    rt = self._rt[leg.leg_id]
-                    self._insert_row(leg, entry_ts, order_id=(rt["order_ids"][0] if rt["order_ids"] else ""))
+                    self._book_second(leg, entry_ts)
             finally:
+                self._second_out = False
+                for leg in new_legs:
+                    self._rt[leg.leg_id].pop("joining", None)
                 try:
                     _bt().LEDGER.release(self.strategy_id)
                     _bt().LEDGER.unclaim(self.strategy_id)    # ── OPEN_GUARD_20261217 ──
                 except Exception:
                     pass
+        self._persist_session()
+        self._close_the_rest(closes)                 # ── ADJ_PART_FILL_20270102 ── (everything was closed meanwhile: before the messages)
         self._notify_entry(mode, only=ids)
         record_alert("IC_SECOND_OPENED",
                      f"{self.strategy_id}: second condor sold — "
                      + ", ".join(f"{l.leg_id} {l.symbol} @ {l.entry_price:g}" for l in new_legs),
                      severity="info", strategy_id=self.strategy_id, mode=mode)
-        self._persist_session()
         return True
 
-    def _unwind_second(self, dead_id: str, ids: List[str]) -> None:
+    # ── ADJ_PART_FILL_20270102 BEGIN ── (DEF-481) everything is closed while the second condor's orders go out. What was opened takes the
+    # ordinary way of closing: one thread for each leg, its wing stays as long as it is open, and a refused order is tried again.
+    def _stop_second(self, legs: List[LegCore], entry_ts: int, closes: int) -> bool:
+        for leg in legs:
+            self._core.mark_dead(leg.leg_id)         # (only what was not opened)
+        self._second_out = False
+        mine = [l for l in legs if l.state in (L_OPEN, L_CLOSED)]
+        for leg in mine:
+            self._book_second(leg, entry_ts)
+        write_audit_log(f"[IC][{self.strategy_id}][SECOND][STOPPED] everything was closed meanwhile — opened by then: {[l.leg_id for l in mine]}")
+        record_alert("IC_SECOND_SKIPPED", f"{self.strategy_id}: no second condor — everything was closed meanwhile"
+                     + (f". The {len(mine)} leg(s) that were opened by then are closed too" if mine else ""),
+                     severity="warning", strategy_id=self.strategy_id, mode="live")
+        self._close_the_rest(closes)
+        return False
+
+    def _book_second(self, leg: LegCore, entry_ts: int) -> None:
+        """Its row in the trade book; closed at once when a close on another thread was quicker than the row."""
+        rt = self._rt[leg.leg_id]
+        self._insert_row(leg, entry_ts, order_id=(rt["order_ids"][0] if rt["order_ids"] else ""))
+        if leg.state == L_CLOSED:
+            self._close_row(leg)
+
+    def _close_the_rest(self, closes: int) -> None:
+        if self._forced != closes:
+            if self._core.open_legs():
+                self.force_square_off_all(reason=self._closing_reason or "MANUAL")
+            else:
+                self._core.finalize_if_done()
+                self._after_close_housekeeping()
+    # ── ADJ_PART_FILL_20270102 END ──
+
+    def _unwind_second(self, dead_id: str, ids: List[str], closes: Optional[int] = None) -> None:
         """A second-condor leg's entry died: flatten the H legs that DID fill
         (shorts first) and mark the rest dead. The day's other legs (an ·ADJ
         still riding) are untouched — no group abort."""
@@ -2155,25 +2247,41 @@ class ICGroupManager:
         stuck = []
         dead = core.legs.get(dead_id)
         if self._entry_filled(dead):           # ── SAME_STRIKE_20270101 ── also what an unconfirmed order has filled since
+            unsure = (self._rt.get(dead_id) or {}).get("no_answer")          # ── ADJ_PART_FILL_20270102 ── (as in _unwind_after_dead)
             with _NA.last_try() as t:          # ── NO_ANSWER_20261228 ──
                 st, _ = self._flatten_live(dead, reason="UNWIND", force=True)
+            if unsure:
+                self._rt[dead_id]["no_answer"] = True
             if st != "FLAT" and not t.gone:
                 stuck.append(dead)
         if (self._rt.get(dead_id) or {}).get("entry_open") and dead not in stuck:
             stuck.append(dead)                 # ── SAME_STRIKE_20270101 ── its order may still fill
-        for leg in filled:
-            if self._covers_unsure(leg):       # ── NO_ANSWER_20261228 ──
+        for leg in list(filled):
+            kept = self._covers_unsure(leg)    # ── NO_ANSWER_20261228 ── (asks Zerodha and tells the user: not under the lock)
+            with self._mutex:                  # ── ADJ_PART_FILL_20270102 ── (everything is being closed on another thread: what it has begun it ends)
+                rt = self._rt[leg.leg_id]
+                busy = leg.state != L_OPEN or rt.get("_exiting") or (closes is not None and self._forced != closes and self._wing_held(leg) and not kept)
+                if not busy:
+                    rt["_exiting"] = True
+            if busy:
+                filled.remove(leg)
+                continue
+            if kept:
                 stuck.append(leg)
                 core.record_unwind(leg.leg_id, exit_price=leg.entry_price)
                 continue
             st, px = "FAIL", None
-            for _ in range(2):
-                with _NA.last_try() as t:      # ── NO_ANSWER_20261228 ──
-                    st, px = self._flatten_live(leg, reason="UNWIND", force=True)
-                if t.gone:
-                    st = "FLAT"
-                if st == "FLAT" or t.unsure:   # (unsure: the user has been told that the app sends no more)
-                    break
+            try:
+                for _ in range(2):
+                    with _NA.last_try() as t:  # ── NO_ANSWER_20261228 ──
+                        st, px = self._flatten_live(leg, reason="UNWIND", force=True)
+                    if t.gone:
+                        st = "FLAT"
+                    if st == "FLAT" or t.unsure:   # (unsure: the user has been told that the app sends no more)
+                        break
+            except BaseException:
+                rt["_exiting"] = False
+                raise
             if st != "FLAT" and t.unsure:      # ── NO_ANSWER_20261228 ──
                 stuck.append(leg)
                 self._alert_stuck(leg, "UNWIND", "unwind not confirmed — it may still be open, all of it or a part. Look under "
@@ -2233,12 +2341,15 @@ class ICGroupManager:
         write_audit_log(f"[IC][{self.strategy_id}][ADJ][ARMED] src={src_leg_id} activate_ts={act_ts}")
         self._persist_session()   # IC_RESTART (pending survives a restart)
 
-    def _activate_adjust(self, src_leg_id: str):
+    def _activate_adjust(self, src_leg_id: str, closes: Optional[int] = None):
+        """closes: how often everything had been closed when this adjustment came up (ADJ_PART_FILL_20270102)."""
+        closes = self._forced if closes is None else closes
         core = self._core
         cfg  = self._cfg_order()
         if cfg is None:                              # ── ENTRY_ON_TIME_20270101 ── (DEF-459) asked again, as after a chain that cannot be read
             self._pending_adjust[src_leg_id] = int(time.time()) + ADJ_CHAIN_RETRY_S
             write_audit_log(f"[IC][{self.strategy_id}][ADJ] the settings cannot be read — {src_leg_id} again in {ADJ_CHAIN_RETRY_S}s")
+            self._closed_since(closes)               # ── ADJ_PART_FILL_20270102 ──
             self._persist_session()
             return
         src  = core.legs.get(src_leg_id)
@@ -2272,6 +2383,9 @@ class ICGroupManager:
             _chain_err = None if expiry is not None else "CHAIN_EMPTY"
         except Exception as e:
             expiry, _chain_err = None, f"CHAIN_FAIL {e!r}"
+        if self._forced != closes:                   # ── ADJ_PART_FILL_20270102 ── everything was closed while the prices were fetched
+            write_audit_log(f"[IC][{self.strategy_id}][ADJ][CLOSED] {src_leg_id} — everything was closed meanwhile → not bought")
+            return
         if _chain_err is not None:
             # ── IC_ADJ_CHAIN_RETRY_20261121 ── retry a failed snapshot before
             # giving up; the pending entry keeps the wings held meanwhile.
@@ -2281,6 +2395,7 @@ class ICGroupManager:
                 self._pending_adjust[src_leg_id] = int(time.time()) + ADJ_CHAIN_RETRY_S
                 write_audit_log(f"[IC][{self.strategy_id}][ADJ][CHAIN_RETRY] {src_leg_id} "
                                 f"{_chain_err} — retry {_n}/{ADJ_CHAIN_RETRIES} in {ADJ_CHAIN_RETRY_S}s")
+                self._closed_since(closes)           # ── ADJ_PART_FILL_20270102 ──
                 self._persist_session()
                 return
             self._adj_chain_tries.pop(src_leg_id, None)
@@ -2369,6 +2484,14 @@ class ICGroupManager:
             "trail": self._trail_spec(acfg, pick.ltp),   # ── IC4_ED2_20261213 ── T (None = no trail)
         }
         entry_ts = int(time.time())
+        w = self._adj_open[src_leg_id] = {           # ── ADJ_PART_FILL_20270102 ── noted (LIVE: and saved) before the order goes out: _follow_adjust
+            "leg": leg, "rt": {k: v for k, v in self._rt[aid].items() if k not in ("slices", "order_ids", "gtt_ids")}, "slices": list(slices),
+            "ids": self._rt[aid]["order_ids"], "seen": {}, "taken": {}, "entry_ts": entry_ts, "day": now.strftime("%Y-%m-%d"), "out": True}
+        if self._paper or self._forced != closes:    # (paper: nothing to follow. Or everything was closed: the last look before the order)
+            self._adj_open.pop(src_leg_id)
+        if self._forced != closes:
+            self._rt.pop(aid, None)
+            return
 
         if self._paper:
             core.add_adjust_leg(leg)
@@ -2381,41 +2504,159 @@ class ICGroupManager:
                 _bt().LEDGER.reserve(self.strategy_id, {leg.symbol: int(qty)})   # ── RESERVE_SIGNED_20261115 ── a long, real qty
             except Exception:
                 pass
+            # ── ADJ_PART_FILL_20270102 ── (DEF-446) WAS: anything but a complete fill dropped the adjustment, and with it the units that were
+            # bought. What is bought is a leg; an order whose end nobody knows yet is followed until it has one (_adj_open).
             try:
+                self._persist_session()
                 with _adjustment():                    # ── ACCOUNT_GUARD_20261224 ── a running trade's own buy: always allowed
                     ok = self._place_and_confirm(leg)
-                if ok:
-                    core.add_adjust_leg(leg)           # our own state now shows the leg
+                rt = self._rt[aid]
+                w["seen"] = {str(o): [int(q), float(p or 0)] for o, (q, p) in zip(w["ids"], rt.get("entry_partial_fills") or [])}
+                w["open"], over = rt.get("entry_open"), ok or not rt.get("entry_open")
+                w["unknown"] = bool((rt.get("entry_dead") or {}).get("unknown"))      # (the last order had no answer: no_answer.py stays with it)
             finally:
+                w["out"] = False                       # (from here on other threads may look at it too)
+                self._rt.pop(aid, None)
                 try:
                     _bt().LEDGER.release(self.strategy_id, {leg.symbol: 1})   # ── LEDGER_BOOT_20261115 ── only the adjustment's
-                    _bt().LEDGER.unclaim(self.strategy_id, [leg.symbol])    # ── OPEN_GUARD_20261217 ──
                 except Exception:
                     pass
-            if not ok:
-                self._rt.pop(aid, None)
-                write_audit_log(f"[IC][{self.strategy_id}][ADJ][LIVE][DEAD] {aid} entry failed → dropped")
-                record_alert("IC_ADJ_DROPPED",
-                             f"{self.strategy_id} adjustment {aid} entry failed — dropped",
-                             severity="error", strategy_id=self.strategy_id, mode="live")
-                return
-            # ── IC_FILL_ANCHOR_20261102 ── SL/TP off the CONFIRMED FILL (was:
-            # the pick LTP, "fill-independent"). 2026-11-02 L2·ADJ: picked at
-            # 91.20, bought at 88.30 → SL 63.84 / TP 182.40 vs the backtest's
-            # 61.42 / 175.50 off its own entry; anchored on the fill: 61.81 / 176.60.
-            self._anchor_on_fill(leg)
-            self._protect_adjust_long(leg)
-            self._insert_row(leg, entry_ts, order_id=(
-                self._rt[aid]["order_ids"][0] if self._rt[aid]["order_ids"] else ""))
-            write_audit_log(f"[IC][{self.strategy_id}][ADJ][LIVE] {aid} {leg.symbol}@{leg.entry_price} "
-                            f"qty={qty} sl={leg.sl} tp={leg.tp} "
-                            f"gtts={self._rt[aid]['gtt_ids']}")
+            self._take_over(src_leg_id, w, fresh=True)
+            if over:
+                self._end_follow(src_leg_id, w)
+            else:
+                w["next"], w["told"] = entry_ts + ADJ_FOLLOW_S, self._clock()
+                self._hold_claim(w)
+                self._persist_session()
+                self._adjust_unsure(w)
+            return
+        self._say_adjust(leg)
 
+    # ── ADJ_PART_FILL_20270102 BEGIN ── (TD-456, DEF-446) what an adjustment buy has bought is a leg of the condor, however its order ended.
+    # self._adj_open[src], from before the order until its end is known, also over a restart: leg = what was ordered; rt = what every leg made
+    # of it starts with; slices / ids = the orders; seen = {order: [units, price]}, bought for certain; taken = what of it is a leg already.
+    def _take_over(self, src: str, w: dict, fresh: bool = False, last: bool = False) -> Optional[bool]:
+        """What is bought for certain and is not a leg yet becomes one: with its stop order at Zerodha, its row and its message. A later part of
+        the same buy is a leg of its own (L1A, L1AA, …). When everything was closed meanwhile (w["sell"]: KILL, by hand), it is sold at once.
+        None: of some of it nobody can say now whether the user has sold it already; look again (last: there is no next look)."""
+        def news():
+            out = []
+            for oid, (q, px) in list(w["seen"].items()):
+                q0, p0 = w["taken"].get(oid) or (0, 0.0)
+                if q > q0:
+                    px = px or w["leg"].entry_price
+                    out.append((oid, q - q0, (q * px - q0 * (p0 or px)) / (q - q0), px))
+            return out
+        todo = news()
+        if not todo or self._core is None:
+            return False
+        o, now = w["leg"], _now_ist()
+        # learnt only after its contract had stopped trading: no leg that nobody could sell
+        gone = not fresh and bool(o.expiry) and (o.expiry, ADJ_EXPIRED_MIN) <= (now.strftime("%Y-%m-%d"), _min_of_day(now))
+        hand, ids = (0, []) if fresh or gone else self._sold_by_hand(w, sum(q for _, q, _, _ in todo))
+        seen, wait = todo, hand is None
+        if wait:
+            since, sure = w.setdefault("since", self._clock()), ids
+            if not last and self._clock() - since < ADJ_HAND_WAIT_S:
+                return None
+            # not longer without a stop order, as far as they are there for certain (sure); the others wait on, or the user is told at the end of the day
+            hand, ids, todo, left = 0, [], [], (sum(q for _, q, _, _ in seen) if sure is None and last else sure or 0)
+            for oid, q, price, px in seen:
+                if left > 0:
+                    todo.append((oid, min(q, left), price, px))
+                    left -= q
+            wait = [x[:2] for x in todo] != [x[:2] for x in seen]
+            if not todo:
+                return None
+        else:
+            w.pop("since", None)
+        with self._adj_lock:
+            if news() != seen:
+                return False                         # another thread was quicker
+            qty = sum(q for _, q, _, _ in todo)
+            for oid, q, price, px in todo:           # (how many, and the average price of just those)
+                q0, p0 = w["taken"].get(oid) or (0, 0.0)
+                w["taken"][oid] = [int(q0) + q, (q0 * (p0 or px) + q * price) / (q0 + q)]
+            if ids:
+                _bt().claim_orders(ids)              # (they have served: no later look takes them for the sale of the rest)
+            if gone or hand >= qty:
+                self._persist_session()
+            else:
+                aid = f"{src}A"
+                while aid in self._core.legs:
+                    aid += "A"                       # (the trade book knows an adjustment by the A at the end)
+                leg = LegCore.from_carry(dict(o.to_carry(), leg_id=aid, qty=qty - hand, entry_price=sum(q * p for _, q, p, _ in todo) / qty))
+                leg.carried = False
+                rt = self._rt[aid] = dict(copy.deepcopy(w["rt"]), order_ids=[x for x, _, _, _ in todo], gtt_ids=[], joining=True,
+                                          slices=slice_qty(leg.qty, self._freeze_qty(self._cfg()), self._lot_size(self._cfg())) if hand or wait else [q for _, q, _, _ in todo])
+                try:                                 # (saved after each step: a restart in between neither takes them twice nor places a second stop order)
+                    self._core.add_adjust_leg(leg)
+                    self._persist_session()
+                    # ── IC_FILL_ANCHOR_20261102 ── SL/TP off the CONFIRMED FILL (was:
+                    # the pick LTP, "fill-independent"). 2026-11-02 L2·ADJ: picked at
+                    # 91.20, bought at 88.30 → SL 63.84 / TP 182.40 vs the backtest's
+                    # 61.42 / 175.50 off its own entry; anchored on the fill: 61.81 / 176.60.
+                    self._anchor_on_fill(leg)
+                    self._protect_adjust_long(leg)
+                    self._persist_session()
+                    self._insert_row(leg, w["entry_ts"], late=not fresh, order_id=rt["order_ids"][0])
+                finally:
+                    rt["joining"] = False            # (_close_leg leaves it alone until here)
+                write_audit_log(f"[IC][{self.strategy_id}][ADJ][LIVE] {aid} {leg.symbol}@{leg.entry_price} "
+                                f"qty={leg.qty} sl={leg.sl} tp={leg.tp} gtts={rt['gtt_ids']}")
+        joined = not gone and hand < qty
+        if joined and w.get("sell"):
+            self.force_square_off_all(reason=w["sell"])            # (before the messages: Telegram may take its time)
+        if hand:
+            self._tell("IC_ADJ_BY_HAND", f"{self.strategy_id}: {hand} of the {qty} {o.symbol} that the adjustment {o.leg_id} had bought were already sold in Kite, not by the "
+                       f"app. The app does not count them: take their result from Kite." + (f" It goes on with the other {qty - hand}." if hand < qty else ""), o)
+        if gone:
+            self._tell("IC_ADJ_EXPIRED", f"{self.strategy_id}: {qty} {o.symbol} ({o.leg_id}) were bought, and the app learnt of it only after the option had stopped trading. "
+                       f"They cannot be sold any more: the exchange settles them. Take the result from Kite.", o)
+        if joined:
+            self._say_adjust(leg)
+            if w.get("sell") and leg.state == L_OPEN:              # (everything was closed in just these seconds)
+                self.force_square_off_all(reason=w["sell"])
+        return None if wait else joined
+
+    def _end_follow(self, src: str, w: dict, over: bool = True) -> None:
+        """Nobody asks about this buy any more: it is over, or the day is (over=False)."""
+        with self._adj_lock:
+            if self._adj_open.get(src) is not w:
+                return                               # another thread was quicker
+            self._adj_open.pop(src)
+            try:
+                _bt().LEDGER.unclaim(self.strategy_id, [w["leg"].symbol])    # ── OPEN_GUARD_20261217 ──
+            except Exception:
+                pass
+            self._after_close_housekeeping()         # (saves; a condor that is closed and waits for nothing any more clears its file)
+        o, known, wanted = w["leg"], sum(q for q, _ in w["taken"].values()), sum(int(c) for c in w["slices"])
+        more = sum(int(q) for q, _ in w["seen"].values()) - known
+        write_audit_log(f"[IC][{self.strategy_id}][ADJ][END] {o.leg_id} {o.symbol} bought={known} of {wanted} over={over}")
+        sold = " They are sold, because everything was closed." if w.get("sell") else ""
+        if more > 0:
+            self._tell("IC_ADJ_UNKNOWN", f"{self.strategy_id}: until the end of the day nobody could say how the order for {o.symbol} ({o.leg_id}) ended for {more} of {wanted} units: they were bought, "
+                       f"but Zerodha's lists do not show whether they are still in the account. The app does not watch these {more}, and there is no stop order on them. "
+                       f"Look at Positions in Kite and sell there what the app does not show.", o)
+        elif not over:
+            self._tell("IC_ADJ_UNKNOWN", f"{self.strategy_id}: until the end of the day nobody could say how the order {w.get('open') or ''} for {o.symbol} ({o.leg_id}, BUY {wanted}) "
+                       f"ended. {known} are known to be bought, and the app has taken care of them; it does not watch what may have been bought besides. "
+                       f"Look at Positions in Kite and sell there what the app does not show.", o)
+        elif not known:
+            record_alert("IC_ADJ_DROPPED", f"{self.strategy_id} adjustment {o.leg_id} entry failed, nothing was bought — dropped",
+                         severity="error", strategy_id=self.strategy_id, mode="live")
+        elif known < wanted:
+            rest = ("nobody can say yet whether the rest was bought too: look at Orders and Positions in Kite" if w.get("unknown") else "the rest of the order was not filled")
+            record_alert("IC_ADJ_PART", f"{self.strategy_id}: the adjustment {o.leg_id} bought {known} of {wanted} {o.symbol}, {rest}."
+                         + (sold or f" The app treats these {known} like a complete adjustment, with their own stop."),
+                         severity="warning", strategy_id=self.strategy_id, symbol=o.symbol, mode="live")
+
+    def _say_adjust(self, leg: LegCore) -> None:
         try:
             notify_trade_entry({
                 "strategy_id": self.strategy_id,
                 "mode": "paper" if self._paper else "live",
-                "symbol": leg.symbol, "side": aid,
+                "symbol": leg.symbol, "side": leg.leg_id,
                 "action": getattr(leg, "action", "") or "BUY",   # ── TRADE_SIDE_20261216 ── (TD-253) adjustments are bought legs
                 "entry_price": leg.entry_price, "quantity": leg.qty,
                 "sl": leg.sl, "tp": leg.tp,
@@ -2423,11 +2664,152 @@ class ICGroupManager:
         except Exception as e:
             write_audit_log(f"[IC][{self.strategy_id}][TG_ENTRY_FAIL] {e}")
         record_alert("IC_ADJUST",
-                     f"{self.strategy_id} adjustment {aid}: BUY {leg.symbol} @ {leg.entry_price}",
+                     f"{self.strategy_id} adjustment {leg.leg_id}: BUY {leg.symbol} @ {leg.entry_price}",
                      severity="info", strategy_id=self.strategy_id,
                      symbol=leg.symbol,
                      mode="paper" if self._paper else "live")
         self._persist_session()   # IC_RESTART
+
+    def _tell(self, code: str, msg: str, leg: LegCore) -> None:
+        record_alert(code, msg, severity="error", strategy_id=self.strategy_id, symbol=leg.symbol, mode="live")
+        try:
+            notify_critical({"message": msg, "severity": "error"})
+        except Exception:
+            pass
+
+    def _adjust_unsure(self, w: dict) -> None:
+        o, known = w["leg"], sum(q for q, _ in w["taken"].values())
+        more = sum(int(q) for q, _ in w["seen"].values()) - known
+        if more > 0:
+            self._tell("IC_ADJ_OPEN", f"{self.strategy_id}: nobody can say yet how the order for {o.symbol} ({o.leg_id}) ended for {more} units: they were bought, but Zerodha's lists do not "
+                       f"show whether all of them are still in the account. So far {'they are not sold' if w.get('sell') else 'there is no stop order on them'}. The app goes on asking. "
+                       f"Look at Positions in Kite.", o)
+            return
+        care = ("sells what it has bought, because everything was closed" if w.get("sell") else "takes over what it has bought, with a stop order")
+        self._tell("IC_ADJ_OPEN", f"{self.strategy_id}: nobody can say yet how the order {w.get('open') or ''} for {o.symbol} ({o.leg_id}, BUY {sum(int(c) for c in w['slices'])}) ended: "
+                   f"neither filled nor cancelled. {known} are known to be bought so far. The app goes on asking and {care}. Look at Orders in Kite.", o)
+
+    def _hold_claim(self, w: dict) -> None:
+        """Meanwhile the option counts as this strategy's for the others (a claim runs out by itself: renewed at every look)."""
+        rest = sum(int(c) for c in w["slices"]) - sum(q for q, _ in w["taken"].values())
+        try:
+            _bt().LEDGER.claim(w["leg"].symbol, self.strategy_id, "BUY", max(1, rest))
+        except Exception as e:
+            write_audit_log(f"[IC][{self.strategy_id}][ADJ][CLAIM_ERR] {w['leg'].symbol} {e!r}")
+
+    def _adjust_look(self, w: dict, patience: float) -> bool:
+        """Are all orders of this buy over? What each has bought goes into w["seen"]. One that still works is cancelled."""
+        leg = w["leg"]
+        if w.get("lost"):                            # the app was ended while the order was out: was one sent whose number is not noted?
+            book = _bt().read_orders(self.executor)
+            if book is None:
+                return False
+            owners = _bt().order_owners()
+            for o in book:
+                oid, t = str(o.get("order_id") or ""), _fill_pick().order_ts(o)
+                if (oid and oid not in w["ids"] and str(o.get("tradingsymbol") or "") == leg.symbol and str(o.get("transaction_type") or "").upper() == "BUY"
+                        and (_bt()._app_tag(o) or oid in owners) and (owners.get(oid) or (self.strategy_id, True))[0] == self.strategy_id
+                        and t is not None and t >= w["entry_ts"] - 2):
+                    w["ids"].append(oid)
+            w["lost"] = False
+        over = True
+        for n, oid in enumerate(list(w["ids"])):
+            try:
+                i = self.executor.get_order_fill(str(oid)) or {}
+            except Exception:
+                i = {}
+            st, q, px = str(i.get("status") or "").upper(), int(i.get("filled_qty") or 0), float(i.get("avg_price") or 0)
+            if st != "COMPLETE" and st not in _DEAD_ORDER_STATUSES:
+                r = drive_exit_order(self.executor, str(oid), symbol=leg.symbol, side="BUY", chase_s=0, settle_s=patience, repeg=False,
+                                     log=write_audit_log, sleep=self._sleep, clock=self._clock)
+                if r.outcome == "UNRESOLVED":
+                    over, w["open"] = False, str(oid)
+                st, q, px = str(r.status or "").upper(), r.filled_qty, r.avg_price
+            if st == "COMPLETE" and not q and n < len(w["slices"]):
+                q = int(w["slices"][n])
+            if q > int((w["seen"].get(str(oid)) or [0])[0]):
+                w["seen"][str(oid)] = [q, px]
+        return over
+
+    def _sold_by_hand(self, w: dict, qty: int):
+        """(how many of these `qty` units the user has already sold in Kite, by which orders): the account has fewer, and sales that are not
+        the app's explain it. (The positions alone are no proof: they can lag behind a fill.) On them no stop order may go: it would open a short.
+        (None, n): that cannot be told now; n of them are there for certain, beside what the legs hold (None: not known either)."""
+        leg, bt = w["leg"], _bt()
+        try:
+            there = self._observed_qty(leg)
+            both = there is None and bt.LEDGER.shared(leg.symbol, self.strategy_id)      # (another strategy is in the option too)
+            if there is None and not both:
+                return None, None
+            on = [l for l in self._core.open_legs() if l.symbol == leg.symbol and not l.is_short]
+            mine = sum(l.qty for l in on)
+            if both:                                 # (what is left for this strategy when the others' units are taken off)
+                there = bt.lots_left(self.executor, leg.symbol, self.strategy_id, False)
+                if there is None:
+                    return None, None
+            short = mine + qty - there
+            if short <= 0:
+                return 0, []
+            lot = max(1, self._lot_size(self._cfg()))
+            sure = max(0, min(qty, there - mine)) // lot * lot
+            # a stop order of a part that is a leg already may have fired, and the stop monitor has not booked it yet: its sale is no sale by hand
+            gtts, book = bt.read_gtts(self.executor), bt.read_orders(self.executor)
+            if gtts is None or book is None:
+                return None, sure
+            own, fired, sold = {str(g) for l in on for g in self._rt[l.leg_id].get("gtt_ids") or []}, set(), 0
+            for g in gtts:
+                res = [o.get("result") or {} for o in g.get("orders") or []]
+                names = {str(i) for i in ((r.get("order_result") or {}).get("order_id") or r.get("order_id") for r in res) if i}
+                if str(g.get("id")) in own:          # (the user can have stop orders of their own in this option: those are sales by hand)
+                    fired |= names
+                    if (not names and str(g.get("status") or "").lower() == "triggered"
+                            and not any(str((r.get("order_result") or {}).get("status") or "").lower() == "failed" for r in res)):
+                        return None, sure            # (it does not name its order yet)
+                    sold += sum(int(o.get("filled_quantity") or 0) for o in book if str(o.get("order_id")) in names)
+            # what closed a part that is not open any more is booked already: no sale by hand either
+            past = [self._rt.get(l.leg_id) or {} for l in self._core.legs.values() if l.symbol == leg.symbol and l not in on]
+            done = {str(i) for rt in past for i in [*str(rt.get("exit_order_id") or "").split(","), *(rt.get("exit_fill_oids") or [])] if i}
+            if both:
+                if sold:
+                    return None, sure                # (the stop monitor books it at its next look; then the rest can be told)
+                n = int(bt.closed_outside(self.executor, leg.symbol, self.strategy_id, False, want=mine + qty, entry_ts=w["entry_ts"],
+                                          entry_order_id=(w["ids"] or [None])[0], own_ids=done)[0])
+                return (min(qty, n), []) if n else (None, sure)      # (0: not proven, which is not the same as nothing sold)
+            ours = bt.app_order_ids() | fired | done
+            hand = [o for o in book if str(o.get("tradingsymbol") or "") == leg.symbol and str(o.get("transaction_type") or "").upper() == "SELL"
+                    and int(o.get("filled_quantity") or 0) and str(o.get("order_id")) not in ours and not bt._app_tag(o)
+                    and (_fill_pick().order_ts(o) or 0) >= w["entry_ts"]]
+            return max(0, min(sum(int(o["filled_quantity"]) for o in hand), short - sold, qty)), [str(o["order_id"]) for o in hand]
+        except Exception as e:
+            write_audit_log(f"[IC][{self.strategy_id}][ADJ][HAND_ERR] {leg.symbol} {e!r}")
+            return 0, []
+
+    def _follow_adjust(self, src: str, now_ts: int, patience: float = 0.0) -> None:
+        """One more look at an adjustment buy that had no end."""
+        w = self._adj_open.get(src)
+        if w is None or w.get("out") or self._core is None:
+            return
+        now = _now_ist()
+        old = w["day"] != now.strftime("%Y-%m-%d")   # (Zerodha lists the orders of today only)
+        last = old or _min_of_day(now) >= ADJ_FOLLOW_UNTIL_MIN
+        over = not old and self._adjust_look(w, patience)
+        clear = old or self._take_over(src, w, last=last) is not None
+        if last or (over and clear):
+            self._end_follow(src, w, over)
+            return
+        w["next"] = now_ts + ADJ_FOLLOW_S
+        self._hold_claim(w)
+        if self._clock() - float(w.get("told") or 0) >= _EXIT_REALERT_S:
+            w["told"] = self._clock()
+            self._adjust_unsure(w)
+
+    def _look_once_more(self) -> None:
+        """Everything is closed: one patient look at a buy that is still followed (one: the next tries of a close come every 20 seconds)."""
+        for src, w in list(self._adj_open.items()):
+            if not w.get("waited") and not w.get("out"):
+                w["waited"] = True
+                self._follow_adjust(src, int(time.time()), patience=6.0)
+    # ── ADJ_PART_FILL_20270102 END ──
 
     # ==================================================================
     # BACKSTOP HANDOFF (ic_gtt_monitor → here; monitor never mutates)
@@ -2487,7 +2869,7 @@ class ICGroupManager:
         with self._mutex:
             if leg.state != L_OPEN:
                 return True
-            if self._rt[leg_id].get("_exiting"):
+            if self._rt[leg_id].get("_exiting") or self._rt[leg_id].get("joining"):      # ── ADJ_PART_FILL_20270102 ── + joining (_take_over)
                 return False
             self._rt[leg_id]["_exiting"] = True
 
@@ -2512,7 +2894,7 @@ class ICGroupManager:
                     self._noprice_note(leg, reason, deferred=False)
                 px = leg.entry_price
         else:
-            status, px = self._flatten_live(leg, reason=reason, force=force,
+            status, px = self._flatten_safe(leg, reason=reason, force=force,
                                             strict=strict)
             if status == "DEFER":
                 return False   # armed GTT owns this exit; backstop closes it
@@ -2531,24 +2913,56 @@ class ICGroupManager:
         self._finish_close(leg)
         return True
 
+    def _drop_pendings(self, why: str) -> None:      # ── ADJ_PART_FILL_20270102 ──
+        self._pending_adjust.clear()
+        self._pending_mtc.clear()
+        self._cancel_second(why)                     # ── IC4_ICEFIELD_20261211 ── (DEF-481: also of a condor that is closed by now)
+
+    def _closed_since(self, closes: int) -> bool:    # ── ADJ_PART_FILL_20270102 ──
+        """Was everything closed since `closes` was read? Then nothing stays on the list. (Asked AFTER something was put there: the close
+        counts first and clears the list last, so one of the two always sees the other.)"""
+        if self._forced == closes:
+            return False
+        self._drop_pendings("everything was closed meanwhile")
+        return True
+
     def force_square_off_all(self, reason: str = "EOD") -> int:
         """MTM / MANUAL / legacy-EOD — flatten everything, shorts first."""
+        with self._mutex:                        # ── ADJ_PART_FILL_20270102 ── nothing is bought after this on a decision from before it
+            self._forced += 1
+            if self._core is not None and self._core.state == G_OPEN:
+                self._core.state, self._closing_reason = G_CLOSING, reason
+        self._drop_pendings(f"square-off {reason}")
+        for w in list(self._adj_open.values()):
+            w["sell"] = reason                   # what it has bought is sold as soon as that is known (_take_over)
         core = self._core
         if core is None or core.state not in (G_OPEN, G_CLOSING):
+            self._after_close_housekeeping()
+            self._look_once_more()
             return 0
         with self._mutex:
             core.state = G_CLOSING
         self._closing_reason = reason            # ── IC_EXIT_CONFIRM_20261026 ──
-        self._cancel_second(f"square-off {reason}")   # ── IC4_ICEFIELD_20261211 ──
+        self._persist_session()
         legs = sorted(core.open_legs(), key=lambda l: (0 if l.is_short else 1, l.leg_id))
-        n = 0
+        n, tried = 0, set()
         for leg in legs:
             if self._wing_held(leg):
                 continue
+            if not self._rt[leg.leg_id].get("joining"):
+                tried.add(leg.leg_id)
             if self._close_leg(leg.leg_id, reason=reason, force=True):
                 n += 1
+                self._persist_session()          # ── ADJ_PART_FILL_20270102 ── (ended in the middle: the next start knows what is closed already)
+        with self._adj_lock:                     # ── ADJ_PART_FILL_20270102 ── an adjustment was joining: it has its stop order and its row now.
+            pass                                 # (Last: the sold legs above do not wait for it.)
+        for leg in [l for l in core.open_legs() if l.is_adjust and l.leg_id not in tried]:
+            if self._close_leg(leg.leg_id, reason=reason, force=True):
+                n += 1
+        self._drop_pendings(f"square-off {reason}")      # (a stop that was booked while all this was closed has armed them again)
         core.finalize_if_done()
         self._after_close_housekeeping()
+        self._look_once_more()
         write_audit_log(f"[IC][{self.strategy_id}][SQUAREOFF] reason={reason} closed={n} state={core.state}")
         return n
 
@@ -2561,6 +2975,11 @@ class ICGroupManager:
                    if l.expiry == today_str and l.entry_date == today_str]
         if not targets:
             return 0
+        # ── ADJ_PART_FILL_20270102 ── nothing is bought any more, and what a buy that hangs still brings is sold at once
+        self._forced += 1
+        self._drop_pendings("expiry day 15:28")
+        for w in list(self._adj_open.values()):
+            w["sell"] = w.get("sell") or "EOD"
         targets.sort(key=lambda l: (0 if l.is_short else 1, l.leg_id))
         n = 0
         for leg in targets:
@@ -2586,6 +3005,11 @@ class ICGroupManager:
             return False
         if self._carry_committed:
             return True
+        for src in list(self._adj_open):         # ── ADJ_PART_FILL_20270102 ── what a buy without an end has bought belongs on this list
+            self._follow_adjust(src, int(time.time()), patience=6.0)
+        if self._adj_open:                       # (the engine asks again; at 15:55 _follow_adjust ends it)
+            write_audit_log(f"[IC][{self.strategy_id}][CARRY] waits for the end of the order for {[w['leg'].symbol for w in self._adj_open.values()]}")
+            return False
         if self._pending_mtc or self._pending_adjust:
             write_audit_log(f"[IC][{self.strategy_id}][CARRY] dropping pending at commit "
                             f"mtc={list(self._pending_mtc)} "
@@ -2732,6 +3156,7 @@ class ICGroupManager:
                 self._carry_entry_date = str(payload.get("entry_date") or "") or None
                 self._pending_mtc.clear()
                 self._pending_adjust.clear()
+                self._adj_open.clear()               # ── ADJ_PART_FILL_20270102 ──
             except Exception as e:
                 write_audit_log(f"[IC][{self.strategy_id}][CARRY][RESTORE_FAIL] {e!r}")
                 return False
@@ -2754,7 +3179,9 @@ class ICGroupManager:
         core = self._core
         if core is None:
             return
-        if core.state in (G_CLOSED, G_ABORTED):
+        if core.state == G_ENTERING:                 # ── ADJ_PART_FILL_20270102 ── (a close in the middle of the entry: the entry saves itself once it is done)
+            return
+        if core.state in (G_CLOSED, G_ABORTED) and not self._adj_open:     # ── ADJ_PART_FILL_20270102 ── + _adj_open
             ic_carry_store.clear_session(self.strategy_id)
             return
         rt_out = {}
@@ -2789,6 +3216,8 @@ class ICGroupManager:
             "rt": rt_out,
             "pending_mtc": dict(self._pending_mtc),
             "pending_adjust": dict(self._pending_adjust),
+            "closing_reason": self._closing_reason if core.state == G_CLOSING else None,      # ── ADJ_PART_FILL_20270102 ── (a close goes on after a restart)
+            "adj_open": {src: dict(w, leg=w["leg"].to_carry(), ids=[str(x) for x in w["ids"]]) for src, w in list(self._adj_open.items())},      # ── ADJ_PART_FILL_20270102 ──
             "second": dict(self._second) if self._second else None,   # ── IC4_ICEFIELD_20261211 ── H
             "second_done": self._second_done,
             "adj_open_drop": self._adj_open_drop,     # ── IC4_ICEFIELD_20261211 ──
@@ -2839,6 +3268,10 @@ class ICGroupManager:
                 self._group_id = payload.get("group_id")
                 self._pending_mtc.clear()
                 self._pending_adjust.clear()
+                self._closing_reason = (payload.get("closing_reason") or "MANUAL") if core.state == G_CLOSING else None      # ── ADJ_PART_FILL_20270102 ──
+                self._adj_open.clear()               # ── ADJ_PART_FILL_20270102 ── (one of an earlier day: its first look tells the user)
+                for src, w in (payload.get("adj_open") or {}).items():
+                    self._adj_open[str(src)] = dict(w, leg=LegCore.from_carry(w["leg"]), next=0, out=False, lost=bool(w.get("out") or w.get("lost")))
                 if adopt_as_carry:
                     for leg in core.open_legs():
                         leg.carried = True
@@ -2978,7 +3411,7 @@ class ICGroupManager:
                         write_audit_log(f"[IC][{self.strategy_id}][PREMARKET][FIRED] gtt={gid} on "
                                         f"{leg.symbol} triggered during the cancel — kept for the square-off")
                         continue
-                    rt["gtt_ids"].remove(gid)
+                    self._gtt_off(rt, gid)
                 else:
                     all_clear = False
                     write_audit_log(f"[IC][{self.strategy_id}][PREMARKET][CANCEL_UNVERIFIED] "
@@ -3042,7 +3475,7 @@ class ICGroupManager:
         if core.state in (G_CLOSED, G_ABORTED):
             if ic_carry_store.carry_exists(self.strategy_id):
                 ic_carry_store.clear_carry(self.strategy_id)
-            ic_carry_store.clear_session(self.strategy_id)
+            self._persist_session()     # ── ADJ_PART_FILL_20270102 ── (clears it, unless a buy is still followed)
             self._sweep_orphan_gtts()   # ── GTT_VERIFY_STRICT_20261112 ──
         else:
             self._persist_session()
@@ -3188,6 +3621,24 @@ class ICGroupManager:
             self._orphan_swept_for = gid_key
     # ── GTT_VERIFY_STRICT_20261112 END ──
 
+    # ── ADJ_PART_FILL_20270102 BEGIN ── (DEF-480) two closers at the same moment: KILL took a stop order off the list, the other one could
+    # not find it there, and its error left the leg marked as "being closed" for good: no later try touched it
+    def _flatten_safe(self, leg: LegCore, **kw):
+        try:
+            return self._flatten_live(leg, **kw)
+        except Exception as e:
+            write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][ERR] {leg.leg_id} {leg.symbol} {e!r} — tried again")
+            return "FAIL", None
+
+    @staticmethod
+    def _gtt_off(rt: dict, gid) -> None:
+        """This stop order is not on the leg any more (another thread may have said so already)."""
+        try:
+            rt["gtt_ids"].remove(gid)
+        except ValueError:
+            pass
+    # ── ADJ_PART_FILL_20270102 END ──
+
     def _flatten_live(self, leg: LegCore, *, reason: str, force: bool,
                       strict: bool = False):
         """
@@ -3270,7 +3721,7 @@ class ICGroupManager:
                             break
                         self._sleep(1.0)
                     if _ids and len(rt["slices"]) > 1:
-                        rt["gtt_ids"].remove(gid)        # ── SAME_STRIKE_20270101 ── its order is followed here from now on, not by the monitor
+                        self._gtt_off(rt, gid)        # ── SAME_STRIKE_20270101 ── its order is followed here from now on, not by the monitor
                     for _oid in _ids:
                         if _oid not in rt.setdefault("exit_working", []) and _oid not in (rt.get("exit_fill_oids") or []):     # ── SAME_STRIKE_20270101 ── counted once, also at the next try
                             rt["exit_working"].append(_oid)
@@ -3301,7 +3752,7 @@ class ICGroupManager:
                 continue
             # ── IC_GTT_RACE_20260814 END ──
             if gone:
-                rt["gtt_ids"].remove(gid)
+                self._gtt_off(rt, gid)
                 continue
             if not force:
                 write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][DEFER] {leg.symbol} gtt={gid} still armed "
@@ -3710,8 +4161,9 @@ class ICGroupManager:
         if leg.is_short or leg.is_adjust or self._paper:
             return False
         core = self._core
-        held = any(l.is_short and l.opt_type == leg.opt_type and l.state == L_OPEN
-                   for l in core.open_legs())
+        # ── ADJ_PART_FILL_20270102 ── + PENDING: its sale is on its way (the second condor: who sells it sees the close, and undoes all of it)
+        held = any(l.is_short and l.opt_type == leg.opt_type and (l.state == L_OPEN or (l.state == L_PENDING and self._second_out))
+                   for l in list(core.legs.values()))
         if held:
             write_audit_log(f"[IC][{self.strategy_id}][WING_HELD] {leg.leg_id} "
                             f"{leg.symbol} kept — its {leg.opt_type} short is still open")
@@ -3816,7 +4268,7 @@ class ICGroupManager:
             oid = rt["order_ids"][0] if rt["order_ids"] else ""
             self._insert_row(leg, entry_ts, order_id=oid)
 
-    def _insert_row(self, leg: LegCore, entry_ts: int, *, order_id: str):
+    def _insert_row(self, leg: LegCore, entry_ts: int, *, order_id: str, late: bool = False):
         rt = self._rt[leg.leg_id]
         rt.setdefault("entry_ts", int(entry_ts))   # ── FILL_TRUTH_20261102 ── exit-fill floor
         if rt.get("phantom"):
@@ -3856,20 +4308,14 @@ class ICGroupManager:
                     tp_price=leg.tp or 0.0, tp_mode="GTT",
                     state="PROTECTED", trade_direction=direction,
                     group_id=group_id, trade_class=leg.leg_id,
+                    **({"entry_time": int(entry_ts)} if late else {}),      # ── ADJ_PART_FILL_20270102 ── when it was bought, not when that was known
                 )
                 rt["db_id"] = tid
         except Exception as e:
             write_audit_log(f"[IC][{self.strategy_id}][DB_INSERT_FAIL][{leg.leg_id}] {e}")
 
-    def _finish_close(self, leg: LegCore):
+    def _close_row(self, leg: LegCore) -> None:      # ── ADJ_PART_FILL_20270102 ── (was a part of _finish_close)
         rt = self._rt.get(leg.leg_id) or {}
-        if rt.get("phantom"):
-            write_audit_log(
-                f"[IC][LEG_CLOSE][PHANTOM] {leg.leg_id} {leg.symbol} "
-                f"reason={leg.exit_reason} exit={leg.exit_price} pnl={leg.pnl()} "
-                f"(ADJ_ONLY simulation — not booked)"
-            )
-            return
         db_id = rt.get("db_id")
         try:
             if db_id:
@@ -3885,6 +4331,16 @@ class ICGroupManager:
         except Exception as e:
             write_audit_log(f"[IC][{self.strategy_id}][DB_CLOSE_FAIL][{leg.leg_id}] {e}")
 
+    def _finish_close(self, leg: LegCore):
+        rt = self._rt.get(leg.leg_id) or {}
+        if rt.get("phantom"):
+            write_audit_log(
+                f"[IC][LEG_CLOSE][PHANTOM] {leg.leg_id} {leg.symbol} "
+                f"reason={leg.exit_reason} exit={leg.exit_price} pnl={leg.pnl()} "
+                f"(ADJ_ONLY simulation — not booked)"
+            )
+            return
+        self._close_row(leg)
         payload = {
             "strategy_id": self.strategy_id,
             "mode": "paper" if self._paper else "live",
@@ -4054,7 +4510,9 @@ class ICGroupManager:
         """
         core = self._core
         if core is None or core.state not in (G_OPEN, G_CLOSING):
-            return {"ok": True, "closed": 0, "remaining": 0, "stuck_gtts": []}
+            n = self.force_square_off_all(reason="MANUAL")      # ── ADJ_PART_FILL_20270102 ── (the second condor that waits, a buy without an end)
+            left = (len(core.open_legs()) if core is not None else 0) + len(self._adj_open)
+            return {"ok": not left, "closed": n, "remaining": left, "stuck_gtts": []}
 
         write_audit_log(f"[IC][{self.strategy_id}][KILL] initiated — pendings dropped "
                         f"mtc={list(self._pending_mtc)} "
@@ -4078,7 +4536,7 @@ class ICGroupManager:
                         write_audit_log(f"[IC][{self.strategy_id}][KILL][CANCEL_ERR] gtt={gid} {e}")
                     if gone:
                         if not _bt().stop_fired(self.executor, gid):     # ── SAME_STRIKE_20270101 ── (DEF-437) fired: it stays, _flatten_live counts its order
-                            rt["gtt_ids"].remove(gid)
+                            self._gtt_off(rt, gid)
                     else:
                         stuck.append({"leg_id": leg.leg_id,
                                       "symbol": leg.symbol, "gtt_id": str(gid)})
@@ -4103,7 +4561,7 @@ class ICGroupManager:
 
         # ── 3: flatten everything (reason MANUAL — existing DB vocabulary) ──
         closed = self.force_square_off_all(reason="MANUAL")
-        remaining = len(core.open_legs())
+        remaining = len(core.open_legs()) + len(self._adj_open)      # ── ADJ_PART_FILL_20270102 ── + a buy whose end nobody knows
         write_audit_log(f"[IC][{self.strategy_id}][KILL] square-off closed={closed} "
                         f"remaining={remaining} state={core.state}")
         record_alert("IC_KILL",
@@ -4167,4 +4625,4 @@ class ICGroupManager:
         return self._core is not None and self._core.state in (G_OPEN, G_CLOSING)
 
     def second_pending(self) -> bool:            # ── IC4_ICEFIELD_20261211 ── H waits on process_due
-        return bool(self._second)
+        return bool(self._second or self._adj_open)     # ── ADJ_PART_FILL_20270102 ── (so does a buy without an end, also when all else is closed)

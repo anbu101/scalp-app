@@ -112,8 +112,8 @@ def _row_path(strategy_id: str, cfg: dict, *, side, symbol, trade_class,
     if strategy_id in ("IC_V1", "IC_V2", "IC_V4"):   # ── IC4_ICEFIELD_20261211 ──
         if strategy_id == "IC_V4" and tc.endswith("N") and tc[:-1] in ("L1", "L2", "L3", "L4"):
             tc = tc[:-1]          # second-condor leg "L1N" sizes like "L1"
-        if tc.endswith("A") and tc[:-1] in ("L1", "L2"):   # adjustment leg "L1A"
-            p = f"adjust.{tc[:-1]}.lots"
+        if tc.endswith("A") and tc.rstrip("A") in ("L1", "L2"):   # adjustment leg "L1A" ── ADJ_PART_FILL_20270102 ── bought in parts: "L1AA" too
+            p = f"adjust.{tc.rstrip('A')}.lots"
             return p if p in paths else None
         legs = cfg.get("legs") or []
         for i, leg in enumerate(legs):
