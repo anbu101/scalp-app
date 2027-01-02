@@ -620,7 +620,17 @@ class ICGroupManager:
         if bt.is_unknown(why):
             bt.open_refused(sid, "OPEN", "", why, where="condor entry — retried inside the grace window")
             return None, why
-        return (lambda sym, action: sym in lost or bool(bt.open_block(sym, sid, action))), None
+        said = set()
+
+        def skip(sym, action):
+            if sym in lost:
+                return True
+            why = bt.open_block(sym, sid, action)
+            if why and "old stop order" in str(why) and why not in said:          # ── OWN_STOP_20270102 ── the log says why it is not the rule's strike
+                said.add(why)
+                write_audit_log(f"[IC][{sid}][OPEN_GUARD] {sym} left out of the choice — {why}")
+            return bool(why)
+        return skip, None
 
     def og_lose(self, symbol: str) -> None:
         """A contract another strategy claimed in the same instant: left out
@@ -716,7 +726,8 @@ class ICGroupManager:
     # ── STUCK_STOP_20270101 ── (DEF-462)
     def _stuck_stops(self) -> Dict[str, str]:
         """{GTT id: contract} of the stop orders at the broker that would outlive their leg. The account guard asks for them before another
-        strategy opens a trade (broker_truth.leftover_stops): when such a stop order fires, it closes that trade. They are
+        strategy, or this one (── OWN_STOP_20270102 ──), opens a trade (broker_truth.leftover_stops): when such a stop order fires, it
+        closes that trade. They are
           * those that a forced close had to leave (_flatten_live), from that moment on. They go on the list (_gtt_kill) only when the whole
             condor is done, which takes half a minute and more when Zerodha's stop-order service is down;
           * on the morning after, all that are still on record of a leg carried overnight: they are taken off from 09:14 on, so what is there
@@ -3641,6 +3652,30 @@ class ICGroupManager:
 
     def _flatten_live(self, leg: LegCore, *, reason: str, force: bool,
                       strict: bool = False):
+        """── OWN_STOP_20270102 ── (DEF-468) The exit is _flatten_now(). What it has to tell the user about a stop order that does not come off is
+        told when that exit is through, also when it failed. It used to go out before the exit order, which then waited for Telegram: up to
+        10 seconds for each channel. What the exit says after that waits with it, so the messages keep their order (_tell_in_turn)."""
+        rt = self._rt[leg.leg_id]
+        say: List[dict] = []
+        rt["_say"] = say
+        try:
+            return self._flatten_now(leg, reason=reason, force=force, strict=strict, say=say)
+        finally:
+            rt.pop("_say", None)
+            _NA.page(notify_critical, say)
+
+    def _tell_in_turn(self, leg: LegCore, alert: dict) -> None:
+        """── OWN_STOP_20270102 ── (DEF-468) At once, as ever; but after "delete the stop order" when this exit still has that to tell."""
+        say = (self._rt.get(leg.leg_id) or {}).get("_say")
+        if say:
+            say.append(alert)
+            return
+        try:
+            notify_critical(alert)
+        except Exception:
+            pass
+
+    def _flatten_now(self, leg: LegCore, *, reason: str, force: bool, strict: bool, say: List[dict]):
         """
         Cancel this leg's GTTs (verified), then flatten at market/protected.
         force=True (EOD/MTM/UNWIND/NEXT_OPEN): flatten even if a GTT stays
@@ -3782,13 +3817,10 @@ class ICGroupManager:
                                         f"{len(_w)} working, filled {_q} @{_px}: adopted, not bought again")
                 except Exception as e:
                     write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][BLIND_STOP_ERR] gtt={gid} {e!r}")
-            try:
-                notify_critical({"message":
-                    f"{self.strategy_id} {reason}: GTT {gid} on {leg.symbol} could not be cancelled "
-                    f"but position is being flattened NOW. DELETE THE GTT MANUALLY in Kite.",
-                    "severity": "error"})
-            except Exception:
-                pass
+            say.append({"message":                # ── OWN_STOP_20270102 ── (DEF-468) after the exit (_flatten_live)
+                f"{self.strategy_id} {reason}: GTT {gid} on {leg.symbol} could not be cancelled "
+                f"but position is being flattened NOW. DELETE THE GTT MANUALLY in Kite.",
+                "severity": "error"})
 
         # ── IC_EXIT_CONFIRM_20261026 ── FIRST settle any exit order a previous
         # attempt left working (drive → filled / cancelled). Must precede the
@@ -3850,14 +3882,11 @@ class ICGroupManager:
                              f"the broker at {reason} — exit orders skipped, close "
                              f"booked at the broker fill. Verify in Kite.",
                              severity="warning", strategy_id=self.strategy_id)
-                try:
-                    notify_critical({"message":
-                        f"{self.strategy_id} {reason}: {leg.symbol} already flat at "
-                        f"the broker — app exit orders SKIPPED (double-fire guard). "
-                        f"Close booked from the broker fill; verify positions in Kite.",
-                        "severity": "warning"})
-                except Exception:
-                    pass
+                self._tell_in_turn(leg, {"message":       # ── OWN_STOP_20270102 ──
+                    f"{self.strategy_id} {reason}: {leg.symbol} already flat at "
+                    f"the broker — app exit orders SKIPPED (double-fire guard). "
+                    f"Close booked from the broker fill; verify positions in Kite.",
+                    "severity": "warning"})
                 px = self._last_fill_px(leg.symbol,
                                         "BUY" if leg.is_short else "SELL", leg=leg)
                 return ("FLAT", px if px else self._premium(leg.symbol, None))
@@ -4115,13 +4144,10 @@ class ICGroupManager:
         rt["exit_fills"], rt["exit_working"] = [], []
         rt.pop("exit_retry_at", None)
         if rt.pop("exit_alerted_at", None):
-            try:
-                notify_critical({"message": f"{self.strategy_id}: {leg.symbol} "
-                                            f"({leg.leg_id}) exit now CONFIRMED"
-                                            + (f" @{px:.2f}" if px else "") + ".",
-                                 "severity": "warning"})
-            except Exception:
-                pass
+            self._tell_in_turn(leg, {"message": f"{self.strategy_id}: {leg.symbol} "      # ── OWN_STOP_20270102 ──
+                                                f"({leg.leg_id}) exit now CONFIRMED"
+                                                + (f" @{px:.2f}" if px else "") + ".",
+                                     "severity": "warning"})
         return ("FLAT", px if px else self._premium(leg.symbol, None))
 
     def _exit_fail(self, leg: LegCore, reason: str, why: str, *,
@@ -4149,10 +4175,7 @@ class ICGroupManager:
                f"{'SHORT' if leg.is_short else 'LONG'} x{leg.qty}) — {why}")
         record_alert("IC_EXIT_STUCK", msg, severity="error",
                      strategy_id=self.strategy_id, symbol=leg.symbol, mode="live")
-        try:
-            notify_critical({"message": msg, "severity": "error"})
-        except Exception:
-            pass
+        self._tell_in_turn(leg, {"message": msg, "severity": "error"})      # ── OWN_STOP_20270102 ──
 
     def _wing_held(self, leg: LegCore) -> bool:
         """A WING (non-adjust BUY) is not sold while a SHORT of the same

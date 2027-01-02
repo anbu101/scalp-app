@@ -27,7 +27,7 @@
 #   a stop order left at Zerodha (DEF-441)
 #   TC-STRK-0200  Ember's stop order could not be taken off: Velvet's wing in that option is refused, and the late stop order hits nobody
 #   TC-STRK-0201  a condor's stop order (it buys back) could not be taken off: Velvet's sale there is refused
-#   TC-STRK-0202  the strategy's own re-entry is not stopped by this rule
+#   TC-STRK-0202  the strategy's own old stop order counts for its next entry too, until it is off (since OWN_STOP_20270102; before that it did not)
 #   TC-STRK-0203  free again as soon as the stop order is off; one that has fired long ago ("spent") never counted
 #   TC-STRK-0204  after a restart: the list of a strategy that is not running counts too
 #   TC-STRK-0205  a strategy on the other broker account is not stopped
@@ -35,6 +35,20 @@
 #   TC-STRK-0207  the disk is full and the list cannot be written: the stop order still counts
 #   TC-STRK-0208  an exit is never stopped by it
 #   TC-STRK-0209  stop_fired: True only for a stop order whose own order is out
+#   ... and it fires (DEF-494, OWN_STOP_20270102): the option stays shut, unless that was the exit of a trade after all
+#   TC-STRK-0434  shut for everybody; free as soon as the app books its sale as the exit of that trade, which its strategy still has in its book
+#   TC-STRK-0435  booked before the app looks at the list: free at once
+#   TC-STRK-0436  two orders: free when both are booked; one that has filled nothing does not count
+#   TC-STRK-0437  Zerodha does not say which order it has sent: shut, whatever else the app books
+#   TC-STRK-0439  its trade is over, and another strategy takes that order for its own exit: still shut, a part of it can be left in the account
+#   TC-STRK-0440  Zerodha has refused its order: nothing was traded, the option is free; not when that is said of one of two orders, or of none
+#   TC-STRK-0441  its order has filled in part, and the app cancels the rest: shut
+#   TC-STRK-0442  two tries of one list at the same time: the user is told once
+#   TC-STRK-0443  there is no gap between the list and the lock, and the message waits for neither
+#   TC-STRK-0444  found by the broker check's job, for a strategy that does not run: shut
+#   TC-STRK-0445  Timberwolf, which asks about the others only, is kept out as well
+#   TC-STRK-0449  what does not count as "its trade is still in the book": a claim, another strategy's trade there, a trade in another option
+#   TC-STRK-0450  two orders, one booked before the trade was over, the other one later by somebody: still shut
 #   ... and its strategy does not run: OFF since the last start, or without a licence (DEF-441)
 #   TC-STRK-0275  the broker check's job takes the armed stop order off, on every licence; the contract is free, and the order cannot fire any more
 #   TC-STRK-0276  the user has deleted it in Kite, as he was told: the contract is free at the next look, not only at its expiry
@@ -65,6 +79,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import types
 from datetime import datetime, timedelta, timezone
@@ -477,10 +492,14 @@ def t_left_buys():
 def t_left_own():
     fresh()
     k = Account()
-    left_by("EMC_V1", k)
-    why = tries(orders_of("EMC_V1", k).place_buy, X, 1, 650)
-    check("TC-STRK-0202 Ember's own list does not stop Ember here (its order code asks it before this, and takes the old one off first)",
-          why is None and k.net == {X: 650} and BT.leftover_stops(X, "EMC_V1") == [] and [s for s, _g in BT.leftover_stops(X)] == ["EMC_V1"], (why, k.net))
+    gid, kl = left_by("EMC_V1", k)
+    why, none = tries(orders_of("EMC_V1", k).place_buy, X, 1, 650), sent(k)
+    named = BT.leftover_stops(X, "EMC_V1")
+    kl.drop(gid)
+    again = tries(orders_of("EMC_V1", k).place_buy, X, 1, 650)
+    # ── OWN_STOP_20270102 ── (DEF-467) until then a strategy's own list stopped only the others
+    check("TC-STRK-0202 Ember's own old stop order counts for Ember too, it would sell what Ember buys there: the buy is not sent. Its order code takes the old one off before it buys, and then the buy goes out",
+          why and gid in why and none == [] and named == [("EMC_V1", gid)] and again is None and k.net == {X: 650}, (why, none, named, again, k.net))
 
 
 def t_left_cleared():
@@ -580,6 +599,173 @@ def t_stop_fired():
           "or an executor that cannot say: False",
           gone and fired is True and k.net == {X: 650} and never is False and off is False and BT.stop_fired(object(), gid) is False
           and BT.stop_fired(types.SimpleNamespace(gtt_last_state=down), gid) is False, (gone, fired, never, off, k.net))
+
+
+# ── OWN_STOP_20270102 ── (DEF-494) it has fired: did it sell what belongs to nobody, or was it the exit of its trade after all?
+def has_fired(*filled, booked=(), named=True, trade=False, beside=None):
+    """Ember has let go of its stop order, and it fires. `filled`: the units of each order that it has sent; `booked`: the app has booked these (their places) as the exit of a trade before it looks at
+    its list; `trade`: Ember still has that trade in its book ("says so": it answers for itself, its row is not written); `beside`: writes down first what else there is.
+    -> (who may open something in X now, the numbers of these orders)"""
+    fresh()
+    k = Account(**{X: 650})
+    if beside:
+        beside()
+    gid, kl = left_by("EMC_V1", k)
+    if trade == "says so":
+        says_so(X)
+    elif trade:
+        holds("EMC_V1", 650)
+    k.set_px(X, 69.0)
+    first, ids = k.orders[-1], []
+    for n, units in enumerate(filled):
+        ids.append(f"Z{n}")
+        k.orders.append(dict(first, order_id=ids[-1], quantity=650, filled_quantity=units, status="COMPLETE" if units else "CANCELLED"))
+    k.orders.remove(first)
+    k.gtts[gid]["orders"] = [{"result": {"order_result": {"order_id": i}}} for i in ids] if named else [{"result": None}]
+    BT.claim_orders([ids[n] for n in booked])
+    left = kl.retry(ExecutionRouter(k), force=True)
+    assert not left and k.gtts[gid]["status"] == "triggered", (left, k.gtts)
+    return may_open(), ids
+
+
+def asked_for():
+    assert BT.LEDGER.claim(X, "EMC_V1", "BUY", 650) is None and BT.LEDGER._view("EMC_V1") == {X: 650}
+
+
+def says_so(sym):
+    VIEWS[:] = [type("Ember", (), {"legs": lambda self: {sym: 650}})()]
+    BT.LEDGER.register("EMC_V1", VIEWS[0].legs)
+
+
+def may_open():
+    return [(who, side) for who in ("EMC_V1", "SNX_V1", "VET_V1", "TSG_V2") for side in ("BUY", "SELL") if BT.open_block(X, who, side) is None]
+
+
+def books_exit(ids):
+    """The app books these orders as the exit of Ember's trade. -> who may open something in X now"""
+    BT.claim_orders(ids)
+    get_conn().execute("DELETE FROM trades")
+    BT.LEDGER.unregister("EMC_V1")
+    BT.LEDGER.unclaim("EMC_V1")
+    again()
+    return may_open()
+
+
+def t_left_booked():
+    shut, ids = has_fired(650, trade=True)
+    everybody = books_exit(ids)
+    itself = has_fired(650, trade="says so")
+    itself = itself[0], books_exit(itself[1])
+    check("TC-STRK-0434 an old stop order has fired, and no strategy books what it sold: nobody opens anything in that option. When the app books it as the exit of that trade after all (Zerodha's lists were behind, "
+          "the trade was still in the strategy's book), the option is free from then on", shut == [] and len(everybody) == 8 and itself == (shut, everybody), (shut, everybody, itself))
+    at_once, _ = has_fired(650, booked=(0,))
+    check("TC-STRK-0435 ...booked before the app looks at its list of old stop orders: free at once", at_once == everybody, at_once)
+    one, ids = has_fired(130, 520, booked=(0,), trade=True)
+    both = books_exit(ids[1:])
+    empty, _ = has_fired(650, 0, booked=(0,))
+    check("TC-STRK-0436 ...it has sent two orders: free when both are booked, not with one of them; one that has filled nothing does not count", one == [] and both == empty == everybody, (one, both, empty))
+    blank, ids = has_fired(650, named=False)
+    BT.claim_orders(ids + ["another one"])
+    check("TC-STRK-0437 ...and Zerodha does not say which order it has sent: shut, whatever the app books", blank == [] and may_open() == [], (blank, may_open()))
+    over, ids = has_fired(650)
+    BT.claim_orders(ids)
+    check("TC-STRK-0439 ...Ember's trade was over when it fired. Another strategy that closes its own trade in that option takes the order for its exit, and its trade was smaller: a part of it is left in the account, so it "
+          "stays shut", over == [] and may_open() == [], (over, may_open()))
+    others = {}
+    for name, beside in (("asked for it two minutes ago, its claim is still there", asked_for), ("another strategy's trade there", lambda: holds("SNX_V1", 130)),
+                         ("its row: a trade in another option", lambda: holds("EMC_V1", 650, sym=Y)), ("its own answer: a trade in another option", lambda: says_so(Y))):
+        now, ids = has_fired(650, beside=beside)
+        others[name] = len(now), len(books_exit(ids))
+    check("TC-STRK-0449 ...only a trade of Ember's own in that very option is \"still in its book\": not one that it has only asked for, not another strategy's trade there, not its own trade in another option. Whoever books the "
+          "order then, the option stays shut", set(others.values()) == {(0, 0)}, others)
+    now, ids = has_fired(130, 520, booked=(0,))
+    check("TC-STRK-0450 ...it has sent two orders, and the app had booked only one of them when Ember's trade was over: shut, also when somebody books the other one later", now == [] and books_exit(ids) == [], (now, may_open()))
+    check("TC-STRK-0445 ...Timberwolf asks about the OTHER strategies only (its own trades it keeps apart itself): kept out of that option as well", all(
+        "has fired" in (BT.open_block(X, "TMA_V2", side, False) or "") for side in ("BUY", "SELL")), BT.open_block(X, "TMA_V2", "SELL", False))
+
+
+def fires(px=69.9, **gtt):
+    """Ember's trade is closed, and its old stop order fires: at 69.90 its order sells everything, at 69.00 it waits at 69.80. -> (account, GTT id, the list, its order)"""
+    fresh()
+    k = Account(**{X: 650})
+    gid, kl = left_by("EMC_V1", k)
+    k.set_px(X, px)
+    return k, gid, kl, k.orders[-1]
+
+
+def t_left_fired():
+    no = {"order_result": {"status": "failed", "order_id": "", "rejection_reason": "Your order price is lower than the current lower circuit limit of 70.65. Place an order within the daily range."}}
+    got = []
+    for results in ([no], [no, None], [no, {"order_result": {"status": "success", "order_id": ""}}], []):
+        k, gid, kl, _o = fires()
+        k.orders.clear(), k.net.update({X: 650})
+        k.gtts[gid]["orders"] = [{"result": r} for r in results]
+        said = []
+        left = kl.retry(ExecutionRouter(k), force=True, page=lambda m, sev="error", said=said: said.append((sev, m)))
+        got.append((len(may_open()), left, [(sev, "No trade resulted" in m, "unintended trade" in m) for sev, m in said]))
+    unsure = (0, 0, [("error", False, True)])
+    check("TC-STRK-0440 an old stop order fires, and Zerodha refuses its order (its list says \"failed\", without an order number, as Kite's documentation shows it): nothing was traded, the user is told so, and the option is free. When "
+          "that is not said of all its orders, or the list names none yet, it counts as an unintended trade", got == [(8, 0, [("warning", True, False)]), unsure, unsure, unsure], got)
+
+    k, gid, kl, o = fires(69.0)
+    o.update(filled_quantity=130, pending_quantity=520)
+    k.net[X] -= 130
+    said = []
+    left = kl.retry(ExecutionRouter(k), force=True, page=lambda m, sev="error": said.append(m))
+    check("TC-STRK-0441 its order sells 130 of 650, and the app cancels the rest: the user is told of the 130, and the option is shut",
+          left == 0 and o["status"] == "CANCELLED" and len(said) == 1 and "filled 130." in said[0] and may_open() == [], (left, o["status"], said, may_open()))
+
+    k, gid, kl, _o = fires()
+    seen, real = [], BT.LEDGER.note_fired
+    BT.LEDGER.note_fired = lambda *a, **kw: (seen.append(("the lock", kl.ids())), real(*a, **kw))[1]
+    try:
+        kl.retry(ExecutionRouter(k), force=True, page=lambda m, sev="error": seen.append(("the message", may_open())))
+    finally:
+        del BT.LEDGER.note_fired
+    check("TC-STRK-0443 the stop order is on the list until the lock is there, and the lock is there before the message goes out, which can take half a minute: at no moment can a strategy open something in that option",
+          seen == [("the lock", [gid]), ("the message", [])] and not kl.ids(), (seen, kl.ids()))
+
+    k, gid = rests("TMA_V2", **{X: 650})
+    k.set_px(X, 69.9)
+    job(k)
+    said = [m for m in SENT["telegram"] if gid in str(m)]
+    check("TC-STRK-0444 Timberwolf does not run, and the broker check's job finds that its old stop order has fired and has sold: the user is told once of the unintended trade, and the option is shut",
+          len(said) == 1 and "unintended trade" in str(said[0]) and may_open() == [] and len(BT.GttKillList("TMA_V2")) == 0, (said, may_open()))
+
+
+def side_by_side(fired):
+    """Two tries of one list at the same time: the first waits for Zerodha's answer until the second is through. -> (what the user is told, how many may open something, what is left on the list)"""
+    fresh()
+    k = Account(**{X: 650})
+    gid, kl = left_by("EMC_V1", k)
+    said, asked, answer = [], threading.Event(), threading.Event()
+    k.stuck = True
+    kl.retry(ExecutionRouter(k), force=True, page=lambda m, sev="error": said.append(m))
+    k.stuck = False
+    if fired:
+        k.set_px(X, 69.9)
+    name = "get_gtts" if fired else "cancel_gtt_verified"
+    real = getattr(k, name)
+
+    def slow(*a, **kw):
+        if threading.current_thread() is first:
+            asked.set()
+            answer.wait(20)
+        return real(*a, **kw)
+    setattr(k, name, slow)
+    first = threading.Thread(target=lambda: kl.retry(ExecutionRouter(k), force=True, page=lambda m, sev="error": said.append(m)), daemon=True)
+    first.start()
+    assert asked.wait(20)
+    kl.retry(ExecutionRouter(k), force=True, page=lambda m, sev="error": said.append(m))
+    answer.set()
+    first.join(20)
+    return [next((w for w in ("STILL ARMED", "now CANCELLED", "unintended trade") if w in m), m) for m in said], len(may_open()), kl.ids()
+
+
+def t_left_twice():
+    off, fired = side_by_side(False), side_by_side(True)
+    check("TC-STRK-0442 Zerodha answers slowly, and a second try begins while the first still waits: that the stop order is off, or that it has fired, is told once, by the try that gets there first",
+          off == (["STILL ARMED", "now CANCELLED"], 8, []) and fired == (["STILL ARMED", "unintended trade"], 0, []), (off, fired))
 
 
 # ── an order without an answer ─────────────────────────────────────────────
@@ -934,7 +1120,7 @@ def t_no_time_no_proof():
 if __name__ == "__main__":
     for fn in (t_licence_ends, t_licence_free, t_check_who, t_check_goes_on, t_check_standard, t_check_fills, t_stop_check,
                t_paper_unreadable, lambda: t_paper_unreadable(True), t_last_read, t_never_live, t_readable_again, t_four_days, t_view_counts, t_runs_out,
-               t_left_sells, t_left_buys, t_left_own, t_left_cleared, t_left_restart, t_left_account, t_left_reads, t_left_disk_full, t_left_exits, t_stop_fired,
+               t_left_sells, t_left_buys, t_left_own, t_left_cleared, t_left_restart, t_left_account, t_left_reads, t_left_disk_full, t_left_exits, t_stop_fired, t_left_booked, t_left_fired, t_left_twice,
                t_rest_off, t_rest_stuck, t_rest_runs, t_rest_quiet, t_rest_fired, t_hand_soon, t_still_on_its_way, t_row_speaks, t_soon_untouched,
                t_scala_shared, t_scala_alone, t_scala_unknown, t_relays, t_no_time_no_proof):
         try:

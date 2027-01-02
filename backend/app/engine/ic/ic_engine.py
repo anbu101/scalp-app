@@ -123,6 +123,9 @@ MORNING_ALERT_GRACE_S = 30
 # not at the first poll after midnight. If the app or the machine is down
 # overnight the stops stay armed. Same value as ic_live_eod.PREMARKET_TEARDOWN_HM.
 PREMARKET_TEARDOWN_HM = "09:14"
+# ── OWN_STOP_20270102 ── so long before the entry the condor tries its old stop orders again itself. The broker check, which tries the
+# lists that nobody has tried for a while, leaves Kite alone from 09:15 to 09:18.
+OLD_STOPS_S = 180
 
 # Carry age policy (DA1)
 CARRY_ALARM_GAP_DAYS  = 3    # > this → extra CRITICAL (more than one night)
@@ -159,6 +162,7 @@ def nap(poll_s: float, wake_at: Optional[datetime], now: datetime) -> float:
 class ICEngine:
 
     _wake_at: Optional[datetime] = None        # ── ENTRY_ON_TIME_20270101 ── today's entry, while it is still to come
+    _old_stops: Optional[threading.Thread] = None     # ── OWN_STOP_20270102 ── the try that is under way
 
     def __init__(self, group_manager: ICGroupManager, broker_manager):
         self.gm = group_manager
@@ -670,6 +674,8 @@ class ICEngine:
                 self._wake_at = hm_to_dt(entry_hm, now)
                 if str(cfg.get("trade_execution_mode") or "PAPER").strip().upper() != "OFF":
                     warm_list()
+                if (self._wake_at - now).total_seconds() <= OLD_STOPS_S:
+                    self._old_stops_off()                       # ── OWN_STOP_20270102 ──
             if state == "IN_WINDOW":
                 if self.gm.has_open_group():
                     # carry-morning overrun (D8: block until resolved).
@@ -737,6 +743,19 @@ class ICEngine:
             return OPEN_POLL_S
 
         return IDLE_POLL_S
+
+    # ------------------------------------------------------------------
+    def _old_stops_off(self) -> None:
+        """── OWN_STOP_20270102 ── (DEF-467) The entry goes around an option in which an old stop order of the last condor is still armed. From the
+        close at 09:16 until the entry nobody looked whether it still is: Zerodha's stop-order service can be back, or the user has deleted it in
+        Kite as the message asks. So it is tried again here (GttKillList: at most every 25 seconds), on a thread of its own: neither Zerodha nor
+        Telegram holds up the entry."""
+        try:
+            if len(getattr(self.gm, "_gtt_kill", None) or ()) and not (self._old_stops and self._old_stops.is_alive()):
+                self._old_stops = threading.Thread(target=self.gm._gtt_kill_retry, daemon=True, name=f"{self.sid}-old-stops")
+                self._old_stops.start()
+        except Exception as e:                                  # (the entry goes around them, as it does without this)
+            write_audit_log(f"[IC][{self.sid}][ENGINE] the old stop orders were not tried: {e!r}")
 
     # ------------------------------------------------------------------
     def _missed_mode(self, today: str) -> str:

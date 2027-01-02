@@ -473,9 +473,10 @@ class TMA2TradeManager:
         _sell_cands = cands
         if _live:
             # ── OPEN_GUARD_20261217 ── open_block(): the same rule, plus
-            # same-instant claims; unreadable → no entry. Other books only
-            # (own=False): this strategy's own legs are one spread at a time,
-            # and a stuck weekend kicker is TMA2_KICKER_BLOCK's (at the fill).
+            # same-instant claims; unreadable → no entry. Of the books only the
+            # others' (own=False): this strategy's own legs are one spread at a time,
+            # and a stuck weekend kicker is TMA2_KICKER_BLOCK's (at the fill). An old
+            # stop order that is still armed counts, its own too (OWN_STOP_20270102).
             _og = _BT.open_block("", self._sid, "SELL", own=False)
             if _BT.is_unknown(_og):
                 self.diag["skipped_select"] += 1
@@ -1547,15 +1548,17 @@ class TMA2TradeManager:
         if not g or self._exiting:
             return
         self._exiting = True
+        say: List[dict] = []                     # ── OWN_STOP_20270102 ── (DEF-468) told when the exit is through: no order waits for Telegram
         try:
             self._exit_group_inner(g, res, forced=forced,
                                    sell_already_flat=sell_already_flat,
-                                   seed_working=_seed_working or {})
+                                   seed_working=_seed_working or {}, say=say)
         finally:
             self._exiting = False
+            _NA.page(notify_critical, say)
 
     def _exit_group_inner(self, g: Dict, res: Optional[dict], *, forced: bool,
-                          sell_already_flat: bool, seed_working: dict) -> None:
+                          sell_already_flat: bool, seed_working: dict, say: List[dict]) -> None:
         live = g["mode"] == "LIVE"
         st = g.get("exit_state")
 
@@ -1645,14 +1648,11 @@ class TMA2TradeManager:
                                                 f"adopted, not bought again")
                     except Exception as e:
                         write_audit_log(f"[{self._sid}][EXIT][BLIND_STOP_ERR] gtt={gid} {e!r}")
-                    try:
-                        notify_critical({"message":
-                            f"{self._sid} {reason}: GTT {gid} on "
-                            f"{g['sell']['symbol']} could not be cancelled but "
-                            f"the position is being flattened NOW. DELETE THE "
-                            f"GTT MANUALLY in Kite.", "severity": "error"})
-                    except Exception:
-                        pass
+                    say.append({"message":       # ── OWN_STOP_20270102 ── (DEF-468) after the exit (_exit_group)
+                        f"{self._sid} {reason}: GTT {gid} on "
+                        f"{g['sell']['symbol']} could not be cancelled but "
+                        f"the position is being flattened NOW. DELETE THE "
+                        f"GTT MANUALLY in Kite.", "severity": "error"})
             st = g["exit_state"] = {
                 "reason": reason, "exit_ts": int(res["exit_ts"]),
                 "ambiguous": bool(res.get("ambiguous")),
@@ -1681,10 +1681,10 @@ class TMA2TradeManager:
         st["attempts"] += 1
 
         if not st["sell_done"] and not self._exit_sell_leg(g, st):
-            self._exit_stuck(g, st, "SELL")
+            self._exit_stuck(g, st, "SELL", say)
             return
         if not st["hedge_done"] and not self._exit_hedge_leg(g, st):
-            self._exit_stuck(g, st, "HEDGE")
+            self._exit_stuck(g, st, "HEDGE", say)
             return
 
         if st["attempts"] > 1 or "SELL" in st["alerted"] or "HEDGE" in st["alerted"]:
@@ -2215,7 +2215,7 @@ class TMA2TradeManager:
             st["last_error"] = ONLY_SO_MANY_WHY.format(sum(q for q, _ in st["hedge_fills"]) - got)
         return False
 
-    def _exit_stuck(self, g: Dict, st: dict, leg: str) -> None:
+    def _exit_stuck(self, g: Dict, st: dict, leg: str, say: List[dict]) -> None:
         """A leg could not be closed this attempt. Nothing is booked; the
         group stays open and on_minute retries. Alert once per stage, then
         every _EXIT_REALERT_EVERY attempts."""
@@ -2257,6 +2257,9 @@ class TMA2TradeManager:
         record_alert("TMA_EXIT_STUCK", msg, severity="error",
                      strategy_id=self._sid, mode="live",
                      symbol=(sell if leg.startswith("SELL") else hedge)["symbol"])
+        if say:                                  # ── OWN_STOP_20270102 ── "delete the stop order" still waits to be told: this comes after it, as before
+            say.append({"message": msg, "severity": "error"})
+            return
         try:
             notify_critical({"message": msg, "severity": "error"})
         except Exception:

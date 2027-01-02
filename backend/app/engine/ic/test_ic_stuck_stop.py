@@ -2,8 +2,9 @@
 #
 # ── STUCK_STOP_20270101 ── (TD-452, DEF-462) Icarus and Icefield close a leg although its stop order could not be taken off at
 # Zerodha. That stop order stays armed, and when it fires it closes the trade of whoever is in that option then. So from that
-# moment on no other strategy may open a trade there. The REAL condor manager on the Fleet's one Kite-shaped account (the helpers of
-# test_ic_same_strike.py); the account guard is asked at EVERY step of the close: each log line, alert, order and pause.
+# moment on no other strategy may open a trade there, and since OWN_STOP_20270102 the condor itself may not either. The REAL
+# condor manager on the Fleet's one Kite-shaped account (the helpers of test_ic_same_strike.py); the account guard is asked at
+# EVERY step of the close: each log line, alert, order and pause.
 #   TC-STRK-0363…0368  a forced close during the day
 #   TC-STRK-0369…0375  the morning after, before and during the 09:16 close; a restart
 #   TC-STRK-0376…0380  what stays as it was: the condor's own exit, a stop order that has fired, an ordinary stop, Paper, another account
@@ -348,8 +349,8 @@ def t_as_before():
         elsewhere = BT.leftover_stops(S, "VET_V1")
     finally:
         BT._same_account = real
-    check("TC-STRK-0380 a condor on Paper has no stop order at the broker; a strategy on another account is not concerned; the condor itself is not refused by its own (as before)",
-          paper == {} and elsewhere == [] and BT.leftover_stops(S, "VET_V1") and BT.leftover_stops(S, "IC_V2") == [], (paper, elsewhere, BT.leftover_stops(S, "IC_V2")))
+    check("TC-STRK-0380 a condor on Paper has no stop order at the broker; a strategy on another account is not concerned; the condor itself is, like every other one",      # ── OWN_STOP_20270102 ── (DEF-467) was: not by its own
+          paper == {} and elsewhere == [] and BT.leftover_stops(S, "VET_V1") and BT.leftover_stops(S, "IC_V2") == BT.leftover_stops(S, "VET_V1"), (paper, elsewhere, BT.leftover_stops(S, "IC_V2")))
 
 
 # ── who is asked ────────────────────────────────────────────────────────────
@@ -422,8 +423,8 @@ def t_who():
     half = BT.leftover_stops(S), free(S)
     up(f)
     quiet(two.premarket_cancel_gtts)
-    check("TC-STRK-0384 Icarus and Icefield on one account, neither stop order comes off: both are named, and each condor is refused on account of the other's; one comes off: still refused; both: free for the sellers",
-          all_ == [("IC_V2", g1), ("IC_V4", g2)] and each == ([("IC_V4", g2)], [("IC_V2", g1)]) and half == ([("IC_V4", g2)], []) and free(S) == SELLERS, (all_, each, half, free(S)))
+    check("TC-STRK-0384 Icarus and Icefield on one account, neither stop order comes off: both are named, and each condor is refused on account of both; one comes off: still refused; both: free for the sellers",
+          all_ == [("IC_V2", g1), ("IC_V4", g2)] and each == (all_, all_) and half == ([("IC_V4", g2)], []) and free(S) == SELLERS, (all_, each, half, free(S)))      # ── OWN_STOP_20270102 ── was: of the other's only
 
     f = overnight()
     gid, holds = stop_of(f, "L1"), f.ic

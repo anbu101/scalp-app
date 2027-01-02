@@ -15,7 +15,8 @@
 #                                     ── EXEC_PUBLIC_ONLY_20261217 ── (DEF-207) TC-GATE-0099…0104 (CL-28); 0038/0040 count 28 items
 #                                     ── FLEET_BOOK_GUARD_20261218 ── (DEF-222) TC-GATE-0105…0108 (CL-29); 0038/0040 count 29 items
 #                                     ── VET_TMP_TESTS_20261226 ── (DEF-303) TC-GATE-0109…0110 (CL-30)
-#                                     ── OFF_REST_20261228 ── (DEF-391) TC-GATE-0111…0112 (CL-31); 0038/0040 count 31 items
+#                                     ── OFF_REST_20261228 ── (DEF-391) TC-GATE-0111…0112 (CL-31)
+#                                     ── OWN_STOP_20270102 ── (DEF-468) TC-GATE-0113…0114 (CL-32); 0038/0040 count 32 items
 #
 # Checks of the diff-triggered checklist (scripts/checklist/items.py) and the commit gate
 # (scripts/hooks/reliability_checklist.py) in throw-away git repos — never this repo's index.
@@ -375,8 +376,8 @@ git(d, "commit", "-qm", "c1", "--no-verify")
 rc, out = cli("--range", "HEAD~1..HEAD")
 chk("TC-GATE-0037", "--range A..B replays a past commit", rc == 1 and "CL-02 fail" in out, out)
 rc, out = cli("--list")
-chk("TC-GATE-0038", "--list shows 31 items, each with trigger, check and incidents",
-    "31 items" in out and out.count("incidents:") == 31 and out.count("trigger:") == 31, out[:300])
+chk("TC-GATE-0038", "--list shows 32 items, each with trigger, check and incidents",
+    "32 items" in out and out.count("incidents:") == 32 and out.count("trigger:") == 32, out[:300])
 commit(d, "x")
 rc, out = cli("--report")
 chk("TC-GATE-0039", "--report summarises the log", rc == 0 and "commits logged" in out, out)
@@ -665,12 +666,50 @@ chk("TC-GATE-0112", "CL-31: a contract list or history read directly inside an a
     (fin, fin2, out[-600:], out2[-600:]))
 shutil.rmtree(d, ignore_errors=True)
 
+# ── OWN_STOP_20270102 ── CL-32: the exit order goes out before the message about it (DEF-468) ──
+d = repo()
+SAY = "        try:\n            notify_critical({'message': 'delete it'})\n        except Exception:\n            pass\n"
+CONDOR = ("def _flatten(ex, leg, force):\n    if not ex.cancel(leg):\n        if not force:\n            return 'DEFER'\n" + SAY
+          + "    return BT.drive_exit_order(place=lambda: ex.place_buy_exit(leg))\n")
+WOLF = ("class M:\n    def _exit(self, g):\n        if g.stuck:\n            for a in (1, 2):\n                send_telegram_message('delete it')\n"
+        "        if self._sell_leg(g):\n            return 1\n\n    def _sell_leg(self, g):\n        return self.ex.place_exit(g)\n")
+DEEP = ("class M:\n    def _now(self, leg):\n        return self.ex.place_exit(leg)\n\n    def _live(self, leg):\n        return self._now(leg)\n\n"
+        "    def close(self, leg):\n" + SAY + "        return self._live(leg)\n\n"
+        "    def all(self, legs):\n        for leg in legs:\n            if self.stuck(leg):\n                notify_critical({'message': 'delete it'})\n                continue\n"
+        "            self._live(leg)\n\n"
+        "    def last(self, leg):\n        try:\n            notify_critical({'message': 'delete it'})\n            return 1\n        finally:\n            self._live(leg)\n")
+got = [one(d, p, t) for p, t in (("backend/app/engine/nova/nova_manager.py", CONDOR), ("backend/app/trading/nova_exit.py", WOLF),
+                                 ("backend/app/engine/nova/nova_deep.py", DEEP))]
+outs = [o for _, o, _ in got]
+chk("TC-GATE-0113", "CL-32: a message before an exit order of the same function fails, naming the order's line and DEF-468: the order stands below it, in a "
+    "function of the same file (also through several), in the next round of a loop, or in a finally",
+    [status_of(f, "CL-32") for _, _, f in got] == ["fail"] * 3
+    and "nova_manager.py:6 (_flatten)" in outs[0] and "exit order at line 9" in outs[0] and "DEF-468" in outs[0]
+    and "nova_exit.py:5 (_exit)" in outs[1] and "exit order at line 6" in outs[1]
+    and all(x in outs[2] for x in ("nova_deep.py:10 (close)", "order at line 13", "nova_deep.py:18 (all)", "order at line 20", "nova_deep.py:24 (last)", "order at line 27")),
+    [(f, o[-900:]) for _, o, f in got])
+AFTER = ("def _flatten(ex, leg):\n    say = []\n    if not ex.cancel(leg):\n        say.append({'message': 'delete it'})\n"
+         "    try:\n        return ex.place_buy_exit(leg)\n    finally:\n        NA.page(notify_critical, say)\n")
+OTHERS = ("def leave(ex, leg):\n    if leg.gone:\n        notify_critical({'message': 'gone'})\n        return None\n    for _ in range(3):\n"
+          "        if ex.busy:\n            notify_critical({'message': 'busy'})\n            break\n    else:\n        return ex.place_exit(leg)\n"
+          "    notify_critical({'message': 'not sold'})\n\n\n"
+          "def aside(ex, leg, con):\n    Thread(target=lambda: notify_critical({'message': 'x'})).start()\n    return ex.place_exit(leg)\n\n\n"
+          "def close(ex, leg):\n    return ex.place_exit(leg)\n\n\n"
+          "def report(con):\n    notify_critical({'message': 'x'})\n\n    def again():\n        return close(1, 2)\n    con.close()\n    return again\n")
+got = [one(d, p, t) for p, t in (("backend/app/engine/nova/nova_after.py", AFTER), ("backend/app/engine/nova/nova_others.py", OTHERS),
+                                 ("backend/app/engine/nova/test_nova_exit.py", CONDOR), ("backend/app/api/nova_api.py", CONDOR))]
+chk("TC-GATE-0114", "CL-32: a message that is collected and sent after the exit does not trigger it; one that a return or a break parts from the "
+    "order, that stands below it or is sent by a thread passes, and so does one above another object's close() or above a function that is only defined; "
+    "a test and code that trades nothing are not looked at",
+    [status_of(f, "CL-32") for _, _, f in got] == [None, "pass", None, None], [(f, o[-500:]) for _, o, f in got])
+shutil.rmtree(d, ignore_errors=True)
+
 # ── items.py itself ──────────────────────────────────────────────────
 ns = {}
 exec(compile(open(ITEMS).read(), ITEMS, "exec"), ns)
 ids = [i["id"] for i in ns["ITEMS"]]
-chk("TC-GATE-0040", "items: unique ids CL-01…CL-31, kind auto|ack, every item names its incidents",
-    ids == [f"CL-{n:02d}" for n in range(1, 32)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
+chk("TC-GATE-0040", "items: unique ids CL-01…CL-32, kind auto|ack, every item names its incidents",
+    ids == [f"CL-{n:02d}" for n in range(1, 33)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
                                                          and i["trigger"] and i["check"] for i in ns["ITEMS"]), ids)
 
 print("\n" + ("ALL RELIABILITY CHECKLIST CHECKS PASSED" if F == 0 else f"{F} FAILURES"))

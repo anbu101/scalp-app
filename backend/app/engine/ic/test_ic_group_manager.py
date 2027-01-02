@@ -228,6 +228,8 @@ def clean(tmp_path, monkeypatch):
     if hasattr(_B, "_DB_BOOK"):
         for _k, _v in (("ts", 1e18), ("who", {}), ("bad", []), ("err", "")):
             monkeypatch.setitem(_B._DB_BOOK, _k, _v)
+    if hasattr(_B, "_kill_dir"):       # ── OWN_STOP_20270102 ── (DEF-467) …and no old stop order of the case before: an entry looks at its own ones too
+        monkeypatch.setattr(_B, "_kill_dir", lambda: tmp_path)
     yield
 
 

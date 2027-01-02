@@ -70,6 +70,37 @@ def _start_page(fn: Callable) -> None:          # (Telegram can take seconds: a 
     threading.Thread(target=fn, daemon=True, name="no-answer-page").start()
 
 
+def page(notify: Callable, alerts: list) -> None:
+    """── OWN_STOP_20270102 ── (DEF-468) What an exit has to tell the user, one after the other and on a thread of its own: no order, booking or next leg
+    waits for Telegram. Never raises."""
+    def send():
+        for a in alerts:
+            _bell(a)
+            try:
+                notify(a)
+            except Exception as e:
+                _audit(f"[PAGE_ERR] {e!r}")
+    if not alerts:
+        return
+    try:
+        _start_page(send)
+    except Exception as e:                      # (no thread to be had: the user is told all the same)
+        _audit(f"[PAGE_ERR] {e!r}")
+        send()
+
+
+def _bell(alert: dict) -> None:
+    """notify_critical leaves an alert out of the bell in the app when another critical one came less than three seconds before. These come one right after
+    the other, so the bell gets such a one here."""
+    try:
+        from app.event_bus.inapp_events import recent_alert_within, record_alert
+        sid = str(alert.get("strategy_id") or "")
+        if recent_alert_within(sid, 3.0):
+            record_alert("CRITICAL", str(alert.get("message", "")), severity=str(alert.get("severity") or "error"), strategy_id=sid)
+    except Exception as e:
+        _audit(f"[PAGE_ERR] {e!r}")
+
+
 def _audit(msg: str) -> None:
     try:
         from app.event_bus.audit_logger import write_audit_log

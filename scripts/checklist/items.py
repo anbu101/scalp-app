@@ -16,6 +16,7 @@
 #                              ── FLEET_BOOK_GUARD_20261218 ── CL-29 (DEF-222)
 #                              ── VET_TMP_TESTS_20261226 ── CL-30 (DEF-303)
 #                              ── OFF_REST_20261228 ── CL-31 (DEF-391)
+#                              ── OWN_STOP_20270102 ── CL-32 (DEF-468)
 #
 # The reliability checklist. Each item has
 #   trigger  — something you can read from the staged diff (paths + added lines)
@@ -867,6 +868,113 @@ def cl31(ctx):
     return trig, out, ""
 
 
+# ── CL-32 the exit order goes out before the message about it (DEF-468) ──
+# ── OWN_STOP_20270102 ── notify_critical() sends to Telegram in the same thread and waits up to 10 seconds for each channel: an exit order
+# that comes after it waits too. Read per function: what can still run after the message, until the function is left. On 2 Jan 2027 it reported
+# five places in the whole app, each of them true: Bollinger V1 and V2, Tomahawk, Scalp V1 twice (DEF-479), and the condors' message about a
+# wing above its cap, for which the orders of the entry wait. A message sent through a helper (_alert, _page) is not seen.
+SAY_NOW = re.compile(r"(?<!def )\b(?:notify_critical|send_telegram_message)\(")
+EXIT_CALLS = {"place_buy_exit", "place_market_sell", "place_exit", "drive_exit_order"}
+
+
+def _called(n):
+    """What it calls: functions of this file (name(…), self.name(…)), and the exit orders of any object."""
+    out = set()
+    for c in ast.walk(n):
+        if isinstance(c, ast.Call):
+            f = c.func
+            name = getattr(f, "attr", None) or getattr(f, "id", "")
+            if isinstance(f, ast.Name) or name in EXIT_CALLS or getattr(getattr(f, "value", None), "id", "") in ("self", "cls"):
+                out.add(name)
+    return out
+
+
+def _order_after(fn, line, orders):
+    """The line of an exit order that can still go out after `line` in this function: below it, in the next round of a loop around it, or in a
+    `finally`. None when there is none."""
+    way, block = [], fn                              # from the function inwards to the message
+    while block is not None:
+        here = None
+        for part in ("body", "orelse", "handlers", "finalbody"):
+            rows = getattr(block, part, None)
+            for i, st in enumerate(rows if isinstance(rows, list) else []):
+                if st.lineno <= line <= (st.end_lineno or st.lineno):
+                    here = st
+                    way.append((block, part, rows, i))
+        block = here
+    left = []                                        # how the rows are left: a return or raise, continue, break
+
+    def look(rows):
+        for st in rows:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue                             # (only defined here)
+            if _called(st) & orders:
+                return st.lineno
+            if isinstance(st, (ast.Return, ast.Raise, ast.Continue, ast.Break)):
+                left.append(type(st))
+                return None
+        return None
+    for block, part, rows, i in reversed(way):
+        at = None
+        if not left and part != "handlers":
+            at = look(rows[i + 1:]) or (look(block.orelse) if part == "body" and isinstance(block, ast.Try) and not left else None)
+        if at is None and isinstance(block, ast.Try) and part != "finalbody":
+            at = look(block.finalbody)
+        if at is None and part == "body" and isinstance(block, (ast.For, ast.AsyncFor, ast.While)):
+            if not left or left[0] is ast.Continue:
+                del left[:]
+                at = look([block.test] if isinstance(block, ast.While) else []) or look(rows)
+            if left and left[0] in (ast.Continue, ast.Break):
+                del left[:]
+        if at is not None:
+            return at
+    return None
+
+
+def said_before_exit(src, lines):
+    """Of `lines` (added line numbers that send a message), those after which the same function can still place an exit order, itself or
+    through functions of the same file that lead to one: [(line, function, line of that order)]."""
+    tree = ast.parse(src)
+    funcs = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    calls, orders, n = [(fn.name, _called(fn)) for fn in funcs], set(EXIT_CALLS), 0
+    while n != len(orders):
+        n = len(orders)
+        orders |= {name for name, c in calls if c & orders}
+    later = {c.lineno for lam in ast.walk(tree) if isinstance(lam, ast.Lambda) for c in ast.walk(lam) if isinstance(c, ast.Call)}
+    out = []
+    for line in lines:
+        inner = [fn for fn in funcs if fn.lineno <= line <= (fn.end_lineno or fn.lineno)]
+        if inner and line not in later:              # (a lambda is run later, by somebody else)
+            fn = max(inner, key=lambda x: x.lineno)
+            at = _order_after(fn, line, orders)
+            if at is not None:
+                out.append((line, fn.name, at))
+    return out
+
+
+def cl32(ctx):
+    fs = []
+    for f in ctx.files:
+        if f.status == "D" or not (f.path.startswith(EXEC_DIRS) and f.path.endswith(".py")) or is_test(f.path):
+            continue
+        lines = [n for n, t in f.added if SAY_NOW.search(t) and not t.strip().startswith("#")]
+        if lines:
+            fs.append((f, lines))
+    if not fs:
+        return False, [], ""
+    out = []
+    for f, lines in fs:
+        try:
+            bad = said_before_exit(f.new_text(), lines)
+        except (SyntaxError, ValueError):            # (no Python that can be read)
+            continue
+        for n, name, at in bad:
+            out.append(f"{f.path}:{n} ({name}): this message goes out before the exit order at line {at}, and the order "
+                       f"waits for Telegram, up to 10 seconds for each channel (DEF-468). Collect it and send it when the "
+                       f"exit is through: no_answer.page(notify_critical, [...])")
+    return True, out, f"{len(fs)} file(s) scanned"
+
+
 ITEMS = [
     dict(id="CL-01", kind="auto", title="No hard-coded credentials", fn=cl01,
          trigger="an added line assigns a 16+ character literal to a key / secret / token / password name",
@@ -1046,4 +1154,13 @@ ITEMS = [
          incidents="DEF-391 (28 Dec 2026: Dhivakar's VPS got a licence for every strategy; the ones on OFF were started all the "
                    "same: six price connections on one Kite key instead of three, and a restart of 1 min 40 s, in which the "
                    "LIVE strategies waited for the warm-up of strategies nobody used)"),
+    dict(id="CL-32", kind="auto", title="The exit order goes out before the message about it", fn=cl32,
+         trigger="an added line in backend/app engine, risk, trading or jobs (not tests) calls notify_critical( or "
+                 "send_telegram_message(",
+         check="no exit order (place_buy_exit / place_market_sell / place_exit / drive_exit_order, or a function of the same "
+               "file that leads to one) can still go out after it in the same function: below it, in the next round of a loop, "
+               "in a finally; the message is collected and sent after the exit, on its own thread (no_answer.page)",
+         incidents="DEF-468 (2 Jan 2027: a forced exit of Icarus, Icefield or Timberwolf whose stop order could not be taken "
+                   "off first told the user so, and the exit order waited for Telegram; with Telegram hanging 20 seconds the "
+                   "condor's second short waited a minute)"),
 ]

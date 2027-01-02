@@ -136,8 +136,10 @@ for path in sorted(APP.rglob("*.py")):
     for c in src.calls:
         name, f = called(c), src.inside[c]
         where = (path.name, f.name if f else "")
-        if name == "notify_critical" and c.args:
-            d = c.args[0]
+        # ── OWN_STOP_20270102 ── what an exit has to say is collected (say.append, _tell_in_turn) and sent when it is through: read where the text is made
+        later = name in ("append", "_tell_in_turn") and c.args and isinstance(c.args[-1], ast.Dict) and "message" in [getattr(k, "value", "") for k in c.args[-1].keys]
+        if later or name == "notify_critical" and c.args:
+            d = c.args[-1] if later else c.args[0]
             if isinstance(d, ast.Name):
                 d = next((a.value for a in src.sets.get((f, d.id), []) if isinstance(a.value, ast.Dict)), d)
             m = next((v for k, v in zip(d.keys, d.values) if getattr(k, "value", "") == "message"), None) if isinstance(d, ast.Dict) else None
@@ -389,7 +391,7 @@ def no_answer_texts():
 NO_ANSWER = no_answer_texts()
 found += [("no_answer.py", "_page", "CRITICAL", t) for _, t in NO_ANSWER]
 STATIC = {("no_answer.py", "send"), ("broker_session_watch.py", "_emit"), ("engine_lease.py", "_maybe_page"), ("instance_guard.py", "_maybe_page"), ("trust_job.py", "_notify"),
-          ("ic_group_manager.py", "_page"), ("ic_group_manager.py", "_send_unwind_report"), ("tma2_trade_manager.py", "_page"),
+          ("ic_group_manager.py", "_page"), ("ic_group_manager.py", "_tell_in_turn"), ("ic_group_manager.py", "_send_unwind_report"), ("tma2_trade_manager.py", "_page"),
           ("recon_core.py", "page"), ("gtt_monitor.py", "_page"), ("live_exit.py", "_page"), ("live_exit.py", "_tell"), ("live_exit.py", "_unconfirmed")}      # read at _say, by closing_texts(), and (recon_core.py: old stop orders of closed trades) at _page of broker_truth.py
 
 print("── every alert of the source")

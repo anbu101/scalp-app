@@ -457,6 +457,9 @@ def main():
     goes_on(e, 120, 74.0)
     check("TC-SPH-0396", "the GTT has sold, and both lists of Zerodha are 40 seconds behind while its holdings show it at once: the app sends no sale, and books Zerodha's price when it is listed",
           sent() == [("BUY", 200)] and clean(K, m) and exits() == [(74.0, "SL")], full())
+    free = [who for who in ("SNX_V1", "EMC_V1", "VET_V1") if C.BT.LEDGER.block(SYM, who, "BUY") is None]      # ── OWN_STOP_20270102 ── (DEF-494)
+    check("TC-STRK-0438", "...that stop order was let go of before the lists came, so the app took it for an old one that has fired. Its sale is booked as this trade's: the option is free for the next trade, "
+          "of Sphinx and of the others", "SNX_STOP_LATE" in codes() and len(free) == 3, (free, codes()))
 
     K, m, e, buy = app()
     HOW["GTT"] = C.refused("InputException", 422, 400)

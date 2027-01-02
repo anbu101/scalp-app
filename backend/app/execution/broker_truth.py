@@ -318,6 +318,7 @@ def reset_app_orders() -> None:      # tests: a new fake broker reuses order ids
     with _APP_ORDERS_LOCK:
         _APP_ORDERS.clear()
         _APP_ORDERS_OWNER.clear()
+    LEDGER._fired.clear()            # ── OWN_STOP_20270102 ── (…and has nothing of the last one's in its account)
 
 
 def app_order_ids() -> set:
@@ -355,6 +356,7 @@ class LiveLedger:
         # state showing the leg. It runs out by itself (CLAIM_TTL_S).
         self._claims: Dict[str, Dict[str, tuple]] = {}
         self._stops: Dict[str, list] = {}             # ── STUCK_STOP_20270101 ── sid -> who answers for its stop orders (stuck_stops)
+        self._fired: List[tuple] = []                 # ── OWN_STOP_20270102 ── (strategy, GTT id, contract, its orders, noticed at): see note_fired
         self._clock = time.time
 
     def register(self, sid: str, provider: Callable[[], Dict[str, int]]) -> None:
@@ -384,6 +386,21 @@ class LiveLedger:
                     continue
         return out
     # ── STUCK_STOP_20270101 END ──
+
+    def note_fired(self, sid: str, gtt_id: str, symbol: str, orders=()) -> None:
+        """── OWN_STOP_20270102 ── (DEF-494) An old stop order of `sid` has fired although its trade was closed (GttKillList.retry): the account
+        holds what it bought or sold, and no strategy knows of it. A new trade on the other side would be netted with that, and its strategy
+        would believe in a leg that the account does not have. The app is not told when the user closes it in Kite, so block() keeps the
+        contract shut for FIRED_S (in memory: a restart forgets it).
+        `orders`: what it has sent and what was filled. When the app books all of them as the exit of that trade (claim_orders), it was no old
+        stop order: Zerodha's lists were behind, and it was let go too early. Then this does not count. That can happen before this, or later as
+        long as `sid` still has the trade in its book. Once it has not, only another strategy can take such an order for its own exit: its leg can
+        be smaller, and the rest stays in the account. So this counts then, and also when no number is known."""
+        sid, sym, ids = str(sid), str(symbol), frozenset(map(str, orders))
+        with self._lock:
+            if not ids <= app_order_ids() and not (self._view(sid, True) or {}).get(sym) and not (_db_holders().get(sym) or {}).get(sid):
+                ids = frozenset()
+            self._fired.append((sid, str(gtt_id), sym, ids, self._clock()))
 
     def unregister(self, sid: str) -> None:
         with self._lock:
@@ -576,7 +593,8 @@ class LiveLedger:
         holder could not be read: never open blind (opposite() let such an
         entry through; this does not). own=False: other strategies only,
         for a path whose own legs a rule of the strategy already keeps
-        apart (TMA2's stuck-kicker rule). alone=True: nobody else may have
+        apart (TMA2's stuck-kicker rule); an old stop order of `me` counts
+        all the same (── OWN_STOP_20270102 ──). alone=True: nobody else may have
         anything of it, on whatever side (── ORDER_FAULTS_20270101 ──, DEF-434)."""
         sym, me = str(symbol or ""), str(me)
         buy = str(side).upper() == "BUY"
@@ -594,10 +612,15 @@ class LiveLedger:
                 if (q < 0) if buy else (q > 0):
                     return f"{sid} {'is short' if q < 0 else 'holds'} {sym} ({q:+d})"
             # ── SAME_STRIKE_20270101 ── (DEF-441) a stop order that outlived its trade would close this new position when it fires.
-            # On either side: the list does not say which way that order goes.
+            # On either side: the list does not say which way that order goes. ── OWN_STOP_20270102 ── (DEF-467) `me`'s own count as well.
             for sid, gid in leftover_stops(sym, me):
                 return (f"an old stop order of {sid} (GTT {gid}) in {sym} could not be taken off at Zerodha yet, and it would close "
                         "this trade when it fires. Delete it in Kite (GTT tab)")
+            for sid, gid, s, ids, at in self._fired:          # ── OWN_STOP_20270102 ── …and what one that has fired left in the account (note_fired)
+                if s == sym and self._clock() - at < FIRED_S and _same_account(me, sid) and not (ids and ids <= app_order_ids()):
+                    return (f"an old stop order of {sid} (GTT {gid}) in {sym} has fired although its trade was closed. What it bought or sold "
+                            "belongs to no strategy, and Zerodha would net this trade with it. Look under Positions in Kite. The app opens nothing in this option "
+                            "until the evening, also when you have closed that position")
             if not own:
                 return None
             mine = self._view(me)
@@ -669,6 +692,7 @@ class LiveLedger:
             self._reserved.clear()
             self._claims.clear()                      # ── OPEN_GUARD_20261217 ──
             self._stops.clear()                       # ── STUCK_STOP_20270101 ──
+            self._fired.clear()                       # ── OWN_STOP_20270102 ──
 
 
 # ── holdings of strategies without a registered view (from their DB rows) ──
@@ -734,6 +758,7 @@ def _db_holders() -> Dict[str, Dict[str, int]]:
 # one), and the order layer (StrategyExecutor) as the backstop for all.
 OPEN_UNKNOWN = "UNKNOWN"
 CLAIM_TTL_S = 150.0              # pick → order sequence → own state shows the leg
+FIRED_S = 12 * 3600.0            # ── OWN_STOP_20270102 ── until the evening (LiveLedger.note_fired)
 _LIVE_MODES = ("LIVE", "PAPER_LIVE")
 
 
@@ -1423,9 +1448,11 @@ class GttKillList:
             self._save()
 
     @staticmethod
-    def _settle_fired(executor, gid, _log):
+    def _settle_fired(executor, gid, _log, sent=None):
         """A listed GTT has fired. Cancel whatever its order still has resting.
-        Returns (order ids STILL working, filled quantity or None if unknown)."""
+        Returns (order ids STILL working, filled quantity or None if unknown).
+        ── OWN_STOP_20270102 ── `sent`: a list that gets the ids of its orders that have filled something. An order that Zerodha has refused
+        ("failed", without an id) has filled nothing."""
         try:
             rows = read_gtts(executor)
             row = next((g for g in (rows or []) if str(g.get("id")) == str(gid)), None)
@@ -1433,14 +1460,15 @@ class GttKillList:
             row = None
         if row is None:
             return [], None
-        oids = []
+        oids, refused = [], []
         for o in row.get("orders") or []:
             res = (o.get("result") or {})
             oid = ((res.get("order_result") or {}).get("order_id")) or res.get("order_id")
             if oid:
                 oids.append(str(oid))
+            refused.append(not oid and str((res.get("order_result") or {}).get("status") or "").lower() == "failed")      # ── OWN_STOP_20270102 ──
         if not oids:
-            return [], None
+            return [], 0 if refused and all(refused) else None
         resting, filled = [], 0
         for oid in oids:
             try:
@@ -1458,6 +1486,8 @@ class GttKillList:
                 if st not in ("COMPLETE", "REJECTED", "CANCELLED", "LAPSED"):
                     resting.append(oid)
                 filled += int(info.get("filled_qty") or 0)
+                if sent is not None and int(info.get("filled_qty") or 0):      # ── OWN_STOP_20270102 ──
+                    sent.append(oid)
             except Exception:
                 return [oid], None
         return resting, filled
@@ -1542,7 +1572,8 @@ class GttKillList:
                 # It fired before it could be cancelled. Its order may still be
                 # RESTING (a gap past the limit): cancel that, so it cannot
                 # fill later; whatever already filled is an unintended trade.
-                resting, done_q = self._settle_fired(executor, gid, _log)
+                sent: list = []                       # ── OWN_STOP_20270102 ──
+                resting, done_q = self._settle_fired(executor, gid, _log, sent)
                 if resting:
                     with self._lock:
                         cur = self._items.get(gid)
@@ -1554,6 +1585,12 @@ class GttKillList:
                                   f"cancelled. CANCEL IT IN KITE (Orders → Open) now.")
                     changed = True
                     continue
+                if done_q != 0:
+                    LEDGER.note_fired(self.sid, gid, sym, sent)      # ── OWN_STOP_20270102 ── (first: from here on it is off the list)
+                with self._lock:
+                    if self._items.pop(gid, None) is None:
+                        continue                                     # (another try beside this one has said it)
+                changed = True
                 _log(f"[GTT_KILL][{self.sid}] gtt={gid} on {sym} FIRED before it could be "
                      f"cancelled (filled {done_q if done_q is not None else 'unknown'})")
                 if done_q == 0:
@@ -1566,9 +1603,6 @@ class GttKillList:
                           + (f" and filled {done_q}" if done_q else "")
                           + f". Check Kite Orders and Positions for an "
                             f"unintended trade on {sym} NOW.")
-                with self._lock:
-                    self._items.pop(gid, None)
-                changed = True
                 continue
             ok = False
             try:
@@ -1580,9 +1614,12 @@ class GttKillList:
                         ok = bool(cv(gid))
             except Exception as e:
                 _log(f"[GTT_KILL][{self.sid}] gtt={gid} cancel raised {e!r}")
+            if ok and stop_fired(executor, gid):
+                continue                                      # ── OWN_STOP_20270102 ── it has fired just now: not "cancelled". The next try says so
             with self._lock:
                 if ok:
-                    self._items.pop(gid, None)
+                    if self._items.pop(gid, None) is None:
+                        continue                              # ── OWN_STOP_20270102 ── (another try beside this one has said it)
                     changed = True
                     _log(f"[GTT_KILL][{self.sid}] gtt={gid} on {sym} confirmed cancelled")
                     if meta.get("paged"):
@@ -1614,8 +1651,9 @@ _KILL_READ: set = set()
 
 
 def leftover_stops(symbol: str, me: Optional[str] = None) -> List[tuple]:
-    """[(strategy, GTT id)] of the stop orders in `symbol` that could not be taken off yet, of every other strategy on
-    the account of `me` (me=None: of all). Never raises."""
+    """[(strategy, GTT id)] of the stop orders in `symbol` that could not be taken off yet, of every strategy on the
+    account of `me` (me=None: of all). ── OWN_STOP_20270102 ── (DEF-467) `me` included: when such an order fires, it closes
+    whatever is in that contract, and its own strategy's next trade there as well. Never raises."""
     try:
         home, out = _kill_dir(), []
         # ── STUCK_STOP_20270101 ── (DEF-462) a condor puts its stop orders on its list only when all its legs are closed: until then it is
@@ -1627,10 +1665,10 @@ def leftover_stops(symbol: str, me: Optional[str] = None) -> List[tuple]:
                     GttKillList(f.name[:-len("_gtt_kill.json")])
             _KILL_READ.add(str(home))
         for path, (sid, gtts) in list(_KILL_NOW.items()):
-            if symbol in gtts.values() and sid != me and Path(path).parent == home and (me is None or _same_account(me, sid)):
+            if symbol in gtts.values() and Path(path).parent == home and (me is None or _same_account(me, sid)):      # ── OWN_STOP_20270102 ──
                 out += [(sid, g) for g, sym in gtts.items() if sym == symbol]
         for sid, g, sym in stuck:                         # ── STUCK_STOP_20270101 ──
-            if sym == symbol and sid != me and (me is None or _same_account(me, sid)) and (sid, g) not in out:
+            if sym == symbol and (me is None or _same_account(me, sid)) and (sid, g) not in out:      # ── OWN_STOP_20270102 ──
                 out.append((sid, g))
         return out
     except Exception:

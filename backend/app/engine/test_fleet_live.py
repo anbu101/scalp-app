@@ -38,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 os.environ.setdefault("SCALP_TEST_MODE", "1")
 
 from app.execution import broker_truth as BT                          # noqa: E402
+from app.execution import no_answer as NA                             # noqa: E402
 from app.execution.execution_router import ExecutionRouter            # noqa: E402
 from app.execution.testkit_fake_kite import FakeKite, isolate         # noqa: E402
 from app.config import strategy_loader as SL                          # noqa: E402
@@ -61,6 +62,8 @@ FAILS: list = []
 PASSED = [0]
 EXP = "2026-11-17"
 SPOT = 25100.0
+PAGE_THREAD = NA._start_page
+NA._start_page = lambda fn: fn()      # ── OWN_STOP_20270102 ── (DEF-468) an exit tells the user things on a thread of its own; here at once, so that a check right after the exit sees them
 
 
 def check(name, cond, detail=""):

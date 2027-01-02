@@ -649,7 +649,7 @@ class SphinxOrders(SphinxStop):
                         "back there.", "critical")
             return None
         # ── SAME_STRIKE_20270101 ── (DEF-441) a seller drops its claim when its entry is not confirmed, and that order may still fill: it would be netted with this buy.
-        # (A sale of its own that was given up is looked for, and what it sells counts: _look_for_lost. An old stop order of another strategy in this option is asked for in open_claim.
+        # (A sale of its own that was given up is looked for, and what it sells counts: _look_for_lost. An old stop order in this option, its own too (OWN_STOP_20270102), is asked for in open_claim.
         # The list cannot be read: as before.)
         ours, own = BT.app_order_ids(), {oid for oid, (who, _) in BT.order_owners().items() if who == self.SID} | {str(x.get("tag")) for x in self.lost}
         out = next((o for o in self._listed() or [] if o.get("tradingsymbol") == symbol and str(o.get("transaction_type") or "").upper() == "SELL" and self._works(o) and BT._nrml(o)
