@@ -261,6 +261,8 @@ BY_HAND = [
     ("SNX_NO_PRICES", "Kite gives no option prices of Sensex since 10:31: the range break waits for them. The morning and the evening trade are still tried, option by option.", "opt_silent"),
     ("SNX_SHORT", "SENSEX26D3185000CE: the account is SHORT 200 units of it now, more of it was sold than bought, by the app or in Kite. Look at Positions in Kite and buy them back there.", "short_now"),
     # ── SAME_STRIKE_20270101 ── Timberwolf, where another strategy holds the same contract
+    ("IC_EXIT_STUCK", f"IC_V2 overnight: {SYM} (L2, SHORT x195) — Zerodha has refused its exit until now. It stays open overnight without a stop order. "
+                      "The app closes it at the next open. Check it in Kite", "open_night"),      # ── EXIT_AGAIN_20270102 ──
     ("TMA_EXIT_STUCK", f"TMA_V2 EOD: exit of {SYM} NOT CONFIRMED — {NOTHING_LEFT_WHY}. Hedge NIFTY26N1724300PE is being KEPT (not sold). The app looks again every minute.", "none_left"),
     ("TMA_EXIT_STUCK", f"TMA_V2 EOD: exit of {SYM} NOT CONFIRMED — {ONLY_SO_MANY_WHY.format(65)}. The app looks again every minute.", "none_left"),
     ("TMA2_KICKER_STUCK", f"TMA_V2: weekend kicker {SYM} x65: sale NOT CONFIRMED — {NOTHING_LEFT_WHY}. The app looks again every minute.", "none_left"),

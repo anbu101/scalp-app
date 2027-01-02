@@ -1496,7 +1496,7 @@ class ICGroupManager:
             now = self._clock()
             with self._mutex:
                 rt = self._rt.get(leg.leg_id)
-                if rt is None or rt.get("phantom") or rt.get("_exiting") or leg.state != L_OPEN:
+                if rt is None or rt.get("phantom") or rt.get("_exiting") or rt.get("exit_again") or leg.state != L_OPEN:       # ── EXIT_AGAIN_20270102 ──
                     continue
                 todo = list(rt.get("gtt_retry") or [])
                 if not todo or now - float(rt.get("_gtt_retry_ts") or 0) < self.GTT_RETRY_S:
@@ -1714,6 +1714,7 @@ class ICGroupManager:
                 # the backoff) drives the remembered order / retries.
                 with self._mutex:
                     self._rt[leg.leg_id]["_exiting"] = False
+                self._exit_open(leg, "SL")           # ── EXIT_AGAIN_20270102 ──
                 return
             exit_px = px or self._premium(leg.symbol, ltp_hint) or leg.sl
 
@@ -1770,13 +1771,27 @@ class ICGroupManager:
 
         # ── SAME_STRIKE_20270101 ── (DEF-439) an exit that waits because the account has too few lots (_too_few): its stop order is off, so
         # it is asked again here, also when the price has gone back and no tick asks for it. (Carried legs: morning_square_off.)
+        # ── EXIT_AGAIN_20270102 ── (DEF-493) and so is every exit that Zerodha has refused (exit_again, _exit_open): a stop, a target, a
+        # move to cost that closes at the market.
         for leg in list(core.open_legs()) if core.state == G_OPEN and not self._paper else ():
             rt = self._rt.get(leg.leg_id) or {}
-            again = (rt.get("_few") or {}).get("reason")
-            if not again or leg.carried or now_ts < float(rt.get("exit_retry_at") or 0) or self._wing_held(leg):
+            refused = rt.get("exit_again") or {}
+            again = (rt.get("_few") or {}).get("reason") or refused.get("reason")
+            if not again or leg.carried or now_ts < max(float(rt.get("exit_retry_at") or 0), float(refused.get("at") or 0)) or self._wing_held(leg):
                 continue
+            if refused:
+                refused["at"] = now_ts + _EXIT_RETRY_BACKOFF_S
+                if again != "MTC_MARKET_OUT" and self._guarded(leg):      # its stop order is armed after all and guards it as before (a move to cost goes on: that stop waits at the old level)
+                    rt.pop("exit_again")
+                    self._persist_session()
+                    continue
+                if not rt.get("_few") and not self._can_look(leg):       # the user may have closed it by hand since then (at its stop or target a tick still asks at once)
+                    self._exit_fail(leg, again, "Zerodha has refused its exit, and now Zerodha's lists cannot be read. The app waits for them, so that it does not close what is closed already", backoff=False)
+                    continue
             if leg.is_short and again == "SL":
                 self._short_stop_path(leg, None)
+            elif again == "MTC_MARKET_OUT":
+                self._mtc_market_out(leg, None, force=bool(rt.get("_few") or refused.get("force")))
             elif self._close_leg(leg.leg_id, reason=again, force=again not in ("SL", "TP")):
                 core.finalize_if_done()
                 self._after_close_housekeeping()
@@ -1869,6 +1884,9 @@ class ICGroupManager:
         partner = core.legs.get(partner_id)
         if partner is None:
             return
+        if (self._rt.get(partner_id) or {}).get("exit_again"):       # ── EXIT_AGAIN_20270102 ── it is being closed: no new stop order beside that
+            write_audit_log(f"[IC][{self.strategy_id}][MTC][ACTIVATE] partner={partner_id} its exit goes on — no-op")
+            return
         partner_ltp = self._premium(partner.symbol, None)
         action = core.mtc_activation_decision(partner_id, partner_ltp)
         if action is None:
@@ -1878,15 +1896,51 @@ class ICGroupManager:
         if action["action"] == MTC_MARKET_OUT:
             write_audit_log(f"[IC][{self.strategy_id}][MTC][ACTIVATE] partner={partner_id} "
                             f"ltp={partner_ltp} at/through cost → MARKET_OUT")
-            closes = self._forced                    # ── ADJ_PART_FILL_20270102 ──
-            self._close_leg(partner_id, reason="MTC_MARKET_OUT", ltp_hint=partner_ltp)
-            self._rsi_drop(partner_id, "MTC market-out")     # ── IC4_ICEFIELD_20261211 ──
-            if not self._closed_since(closes):
-                self._maybe_schedule_second(int(time.time()))    # ── IC4_ICEFIELD_20261211 ── H
-                self._closed_since(closes)
-            self._after_close_housekeeping()
+            self._mtc_market_out(partner, partner_ltp)       # ── EXIT_AGAIN_20270102 ── (asked again until it is done)
             return
         self._repin_partner(partner_id, action["cost_stop"])
+
+    def _mtc_market_out(self, partner: LegCore, ltp: Optional[float], force: bool = False):
+        """── EXIT_AGAIN_20270102 ── The move to cost closes the leg at the market, now or when process_due asks again."""
+        closes = self._forced                        # ── ADJ_PART_FILL_20270102 ──
+        self._close_leg(partner.leg_id, reason="MTC_MARKET_OUT", ltp_hint=ltp, force=force)
+        self._rsi_drop(partner.leg_id, "MTC market-out")     # ── IC4_ICEFIELD_20261211 ──
+        if not self._closed_since(closes):
+            self._maybe_schedule_second(int(time.time()))    # ── IC4_ICEFIELD_20261211 ── H
+            self._closed_since(closes)
+        self._after_close_housekeeping()
+
+    def _exit_open(self, leg: LegCore, reason: str, force: bool = False):
+        """── EXIT_AGAIN_20270102 ── (DEF-493) The exit of a leg has failed, and its stop order is off. These three reasons have nothing
+        else that asks again (a close of everything, the wings, 15:28 and 09:16 have): process_due does, also after a restart and when
+        the price has gone back. (Not once the legs are put by for the night: they are `carried` then.)"""
+        if reason not in ("SL", "TP", "MTC_MARKET_OUT") or self._core.state != G_OPEN:
+            return
+        self._rt[leg.leg_id]["exit_again"] = {"reason": reason, "force": bool(force), "at": int(time.time()) + _EXIT_RETRY_BACKOFF_S}
+        self._persist_session()
+
+    def _guarded(self, leg: LegCore) -> bool:
+        """── EXIT_AGAIN_20270102 ── Zerodha shows a stop order armed for every part of the leg."""
+        rt = self._rt[leg.leg_id]
+        try:
+            return bool(rt["gtt_ids"]) and len(rt["gtt_ids"]) >= len(rt["slices"]) and all(self.executor.get_gtt_status(g) == "active" for g in rt["gtt_ids"])
+        except Exception:
+            return False
+
+    def _can_look(self, leg: LegCore) -> bool:
+        """── EXIT_AGAIN_20270102 ── Can it be seen whether the leg was closed outside the app? The positions say it; when another strategy
+        holds the contract too, only the stop orders and the orders do (closed_outside)."""
+        bt, ex = _bt(), self.executor
+        return bt.read_positions(ex) is not None and (not bt.LEDGER.shared(leg.symbol, self.strategy_id)
+                                                      or (bt.read_gtts(ex) is not None and bt.read_orders(ex) is not None))
+
+    def _say_again(self, rt: dict, what: str) -> bool:
+        """── EXIT_AGAIN_20270102 ── False when the same was said about this leg less than five minutes ago."""
+        said, now = rt.setdefault("_said", {}), time.time()
+        if now - said.get(what, 0) < _EXIT_REALERT_S:
+            return False
+        said[what] = now
+        return True
 
     def _repin_partner(self, partner_id: str, cost_stop: float):
         core = self._core
@@ -1946,8 +2000,7 @@ class ICGroupManager:
                 except Exception:
                     pass
                 rt["gtt_ids"].append(gid)     # ── SAME_STRIKE_20270101 ── (DEF-437) fired, or still there: _flatten_live counts what it has closed
-            self._close_leg(partner_id, reason="MTC_MARKET_OUT", ltp_hint=None, force=bool(rt["gtt_ids"]))
-            self._after_close_housekeeping()
+            self._mtc_market_out(partner, None, force=bool(rt["gtt_ids"]))       # ── EXIT_AGAIN_20270102 ──
             return
 
         rt["gtt_ids"] = placed
@@ -2914,6 +2967,8 @@ class ICGroupManager:
                 # _exiting cleared for the next retry iteration.
                 with self._mutex:
                     self._rt[leg_id]["_exiting"] = False
+                if not strict:
+                    self._exit_open(leg, reason, force)      # ── EXIT_AGAIN_20270102 ──
                 return False
             if px is None:
                 px = self._premium(leg.symbol, ltp_hint)
@@ -3028,6 +3083,9 @@ class ICGroupManager:
                             f"pendings never survive the session)")
             self._pending_mtc.clear()
             self._pending_adjust.clear()
+        for leg in core.open_legs():             # ── EXIT_AGAIN_20270102 ──
+            if self._rt[leg.leg_id].pop("exit_again", None) and not self._guarded(leg):
+                self._rt[leg.leg_id]["_bare"] = True
         try:
             leg_dicts = core.carry_snapshot()   # DA5 assert inside
         except RuntimeError as e:
@@ -3055,6 +3113,8 @@ class ICGroupManager:
                 "order_ids": [str(x) for x in (rt.get("order_ids") or [])],
                 "entry_ts": rt.get("entry_ts"),
                 "exit_order_id": rt.get("exit_order_id"),
+                # ── EXIT_AGAIN_20270102 ── what of it is closed already
+                "exit_fills": [list(x) for x in rt.get("exit_fills") or []], "exit_fill_oids": [str(x) for x in rt.get("exit_fill_oids") or []],
             }
         payload = {
             "entry_date": _now_ist().strftime("%Y-%m-%d"),
@@ -3084,6 +3144,10 @@ class ICGroupManager:
             return False
         self._carry_committed = True
         self._carry_entry_date = payload["entry_date"]
+        for leg in core.open_legs():             # ── EXIT_AGAIN_20270102 ──
+            if self._rt[leg.leg_id].pop("_bare", None):
+                self._alert_stuck(leg, "overnight", "Zerodha has refused its exit until now. It stays open overnight without a stop order. "
+                                                    "The app closes it at the next open. Check it in Kite")
         # ── IC_CARRY_FLAG_20260814 BEGIN ────────────────────────────────
         # (D1 root fix, 2026-08-14 incident) Mark the IN-MEMORY legs as
         # carried AT COMMIT TIME. Previously `carried` was set only on the
@@ -3153,6 +3217,7 @@ class ICGroupManager:
                         "phantom": bool(r.get("phantom")),
                         "entry_ts": r.get("entry_ts"),
                         "exit_order_id": r.get("exit_order_id"),
+                        "exit_fills": [(int(q), float(px)) for q, px in r.get("exit_fills") or []], "exit_fill_oids": [str(x) for x in r.get("exit_fill_oids") or []],      # ── EXIT_AGAIN_20270102 ──
                         # ── IC4_ICEFIELD_20261211 ── R
                         "rsi_hold": bool(r.get("rsi_hold")), "rsi_held": bool(r.get("rsi_held")),
                         "rsi_held_min": r.get("rsi_held_min"), "backstop": r.get("backstop"), "trail": r.get("trail"),   # ── IC4_ED2_20261213 ──
@@ -3209,10 +3274,13 @@ class ICGroupManager:
                 "order_ids": [str(x) for x in (rt.get("order_ids") or [])],
                 "entry_ts": rt.get("entry_ts"),
                 "exit_order_id": rt.get("exit_order_id"),
+                # ── EXIT_AGAIN_20270102 ── what of it is closed already
+                "exit_fills": [list(x) for x in rt.get("exit_fills") or []], "exit_fill_oids": [str(x) for x in rt.get("exit_fill_oids") or []],
                 # ── IC4_ICEFIELD_20261211 ── R
                 "rsi_hold": bool(rt.get("rsi_hold")), "rsi_held": bool(rt.get("rsi_held")),
                 "rsi_held_min": rt.get("rsi_held_min"), "backstop": rt.get("backstop"),
                 "trail": rt.get("trail"),   # ── IC4_ED2_20261213 ── T
+                "exit_again": dict(rt.get("exit_again") or {}) or None,      # ── EXIT_AGAIN_20270102 ──
             }
         ic_carry_store.save_session(self.strategy_id, {
             "entry_date": (next((l.entry_date for l in core.legs.values()
@@ -3267,9 +3335,11 @@ class ICGroupManager:
                         "phantom": bool(r.get("phantom")),
                         "entry_ts": r.get("entry_ts"),
                         "exit_order_id": r.get("exit_order_id"),
+                        "exit_fills": [(int(q), float(px)) for q, px in r.get("exit_fills") or []], "exit_fill_oids": [str(x) for x in r.get("exit_fill_oids") or []],      # ── EXIT_AGAIN_20270102 ──
                         # ── IC4_ICEFIELD_20261211 ── R
                         "rsi_hold": bool(r.get("rsi_hold")), "rsi_held": bool(r.get("rsi_held")),
                         "rsi_held_min": r.get("rsi_held_min"), "backstop": r.get("backstop"), "trail": r.get("trail"),   # ── IC4_ED2_20261213 ──
+                        "exit_again": r.get("exit_again"),       # ── EXIT_AGAIN_20270102 ──
                     }
                 self._core = core
                 self._rt = rt
@@ -3727,11 +3797,12 @@ class ICGroupManager:
                     write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][ALREADY_FIRED] "
                                     f"{leg.symbol} gtt={gid} triggered at the broker — "
                                     f"NOT placing app exit; monitor books the real fill")
-                    record_alert("IC_GTT_ALREADY_FIRED",
-                                 f"{self.strategy_id}: SL GTT on {leg.symbol} already "
-                                 f"executed at the broker — app exit suppressed "
-                                 f"(double-fire guard); booking follows the broker fill.",
-                                 severity="warning", strategy_id=self.strategy_id)
+                    if self._say_again(rt, f"fired {gid}"):      # ── EXIT_AGAIN_20270102 ──
+                        record_alert("IC_GTT_ALREADY_FIRED",
+                                     f"{self.strategy_id}: SL GTT on {leg.symbol} already "
+                                     f"executed at the broker — app exit suppressed "
+                                     f"(double-fire guard); booking follows the broker fill.",
+                                     severity="warning", strategy_id=self.strategy_id)
                     rt["_exiting"] = False    # backstop owns the close
                     return ("DEFER", None)
                 write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][SPENT_GTT] "
@@ -3793,6 +3864,7 @@ class ICGroupManager:
                 write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][DEFER] {leg.symbol} gtt={gid} still armed "
                                 f"— deferring to GTT/backstop (no double-fire)")
                 rt["_exiting"] = False    # allow backstop to run the close
+                self._exit_open(leg, reason)         # ── EXIT_AGAIN_20270102 ── (it can be off all the same, when the list could not be read: process_due looks again)
                 return ("DEFER", None)
             self._stuck.add(str(gid))     # ── STUCK_STOP_20270101 ── (DEF-462) a note in memory for the account guard (_stuck_stops), nothing else
             # ── BLIND_STOP_20261115 ── O1: the GTT could not be read, so it may
@@ -3817,6 +3889,8 @@ class ICGroupManager:
                                         f"{len(_w)} working, filled {_q} @{_px}: adopted, not bought again")
                 except Exception as e:
                     write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][BLIND_STOP_ERR] gtt={gid} {e!r}")
+            if not self._say_again(rt, f"{reason} {gid}") and rt.get("exit_again"):       # ── EXIT_AGAIN_20270102 ── (only the tries every 20 seconds are quiet)
+                continue
             say.append({"message":                # ── OWN_STOP_20270102 ── (DEF-468) after the exit (_flatten_live)
                 f"{self.strategy_id} {reason}: GTT {gid} on {leg.symbol} could not be cancelled "
                 f"but position is being flattened NOW. DELETE THE GTT MANUALLY in Kite.",
@@ -3953,6 +4027,8 @@ class ICGroupManager:
                 # placement failed → no order exists → no backoff needed
                 return self._exit_fail(leg, reason, f"exit order {'not confirmed' if rt['no_answer'] else 'rejected'}: {e}",     # ── NO_ANSWER_20261228 ──
                                        backoff=False)
+            if str(oid) in (rt.get("exit_fill_oids") or []):      # ── EXIT_AGAIN_20270102 ── the order noted before a restart, and it is counted already: the next try sends the rest
+                return ("FAIL", None)
             working.append(str(oid))
             rt["no_answer"] = False                      # ── NO_ANSWER_20261228 ──
             r = self._drive_exit(str(oid), leg)

@@ -169,6 +169,9 @@ _k("part_there", "warning", "{N}: partly closed at Zerodha", "A part of {sym} wa
 _k("fired_there", "warning", "{N}: closing at Zerodha", "The waiting order (GTT) for {sym} was triggered first, so the app sent no second order. It takes the result from Zerodha.")
 _k("odd_price", "warning", "{N}: check a result in Kite", "{sym} is closed, but its price looks wrong. Compare it with Orders in Kite.")
 _k("stuck", "error", "{N}: close not confirmed", "{sym} may still be open. The app tries again. Check Orders and Positions in Kite.")
+# ── EXIT_AGAIN_20270102 ── (DEF-493) Icarus, Icefield: Zerodha refused the exit until the market closed
+_k("open_night", "error", "{N}: a position stays open overnight", "{sym} has no stop order tonight, because Zerodha did not accept the order that closes it. The app closes it right after the market opens. Look at Positions in Kite.",
+   std=(None, "Zerodha did not accept the order that closes {sym}. The app closes it right after the market opens. Look at Positions in Kite."))
 # ── SAME_STRIKE_20270101 ── (DEF-437, DEF-439) Timberwolf and another strategy hold the same contract, and a part of it was closed in Kite
 _k("none_left", "error", "{N}: check your position in Kite", "Kite shows nothing of {sym} any more, and the app does not know why. Send no order for it: that could open a new position. The app looks again every minute.")
 _k("stop_unnamed", "error", "{N}: check your orders in Kite", "The stop of {sym} was triggered, but Kite does not show its order, so the app sent its own. Look at Orders in Kite: if it was bought back twice, sell it again once.",
@@ -455,6 +458,7 @@ TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     (r"nobody can say whether the main entry order on ", "unsure"),
     (r"nobody can say yet how the order .* ended", "adj_open"), (r"nobody could say how the order .* ended", "adj_lost"),
     (r"were already sold in Kite, not by the app\. The app does not count them", "adj_hand"), (r"learnt of it only after the option had stopped trading", "expired_kite"),      # ── ADJ_PART_FILL_20270102 ──
+    (r"has refused its exit until now\. It stays open overnight", "open_night"),      # ── EXIT_AGAIN_20270102 ──
     (r"arrived at Zerodha LATE.*has been CANCELLED", "late_gone"), (r"arrived at Zerodha LATE", "late_open"),
     (r"^New LIVE trades are allowed again", "account_go"), (r"^No new LIVE trades today\.", "account_stop"),
     (r"^Close everything", "close_all"), (r"^(The )?[Aa]ccount (loss )?limit", "account"),
