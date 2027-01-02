@@ -776,7 +776,7 @@ MACHINE_COLORS = ("#9B8AFB", "#2DD4BF", "#FB923C", "#94A3B8", "#F472B6")   # the
 C_UP, C_DOWN, C_LINE, C_MUTED, C_PANEL = "#39ff8c", "#ff4d6d", "#3b2a6e", "#a493d6", "#160c3a"
 
 
-def _px(v: Any) -> str:
+def _index_px(v: Any) -> str:   # ── TWICE_NAMED_20270102 ── (DEF-498) was _px too: the prices' _px further down had replaced it
     """An index price as the app's ticker prints it: Indian grouping, two decimals (25,744.68)."""
     x = round(float(v), 2)
     whole, frac = f"{abs(x):.2f}".split(".")
@@ -967,7 +967,7 @@ def hero_html(devs, series, indices, picks, now: float, mtm: float, real: Option
         ticks.append(f'<a class="wh-t{" on" if on else ""}" data-index="{name}" aria-pressed="{"true" if on else "false"}" '
                      f'href="{e(_picks_href(picks["m"], _toggled(picks["ix"], name, list(INDEX_COLOR)), picks.get("x") or []))}" '
                      f'title="{"Take" if on else "Put"} {name} {"off" if on else "on"} the chart"><span class="nm">{_swatch(INDEX_COLOR[name], True)}'
-                     f'<b>{name}</b></span><span class="n">{_px(ltp)}</span><span class="n {"pos" if pct >= 0 else "neg"}">{_pct(pct)}</span></a>')
+                     f'<b>{name}</b></span><span class="n">{_index_px(ltp)}</span><span class="n {"pos" if pct >= 0 else "neg"}">{_pct(pct)}</span></a>')
     chips = ""
     if can_pick:
         cs = []

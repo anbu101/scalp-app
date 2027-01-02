@@ -17,12 +17,14 @@
 #                                     ── VET_TMP_TESTS_20261226 ── (DEF-303) TC-GATE-0109…0110 (CL-30)
 #                                     ── OFF_REST_20261228 ── (DEF-391) TC-GATE-0111…0112 (CL-31)
 #                                     ── OWN_STOP_20270102 ── (DEF-468) TC-GATE-0113…0114 (CL-32); 0038/0040 count 32 items
+#                                     ── TWICE_NAMED_20270102 ── (TD-459) TC-GATE-0115…0118 (CL-33); 0038/0040 take any number of items
 #
 # Checks of the diff-triggered checklist (scripts/checklist/items.py) and the commit gate
 # (scripts/hooks/reliability_checklist.py) in throw-away git repos — never this repo's index.
 #   python3 scripts/test_reliability_checklist.py      (stdlib; exit 1 on a failure)
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -376,8 +378,9 @@ git(d, "commit", "-qm", "c1", "--no-verify")
 rc, out = cli("--range", "HEAD~1..HEAD")
 chk("TC-GATE-0037", "--range A..B replays a past commit", rc == 1 and "CL-02 fail" in out, out)
 rc, out = cli("--list")
-chk("TC-GATE-0038", "--list shows 32 items, each with trigger, check and incidents",
-    "32 items" in out and out.count("incidents:") == 32 and out.count("trigger:") == 32, out[:300])
+N_ITEMS = open(ITEMS, encoding="utf-8").read().count("    dict(id=\"CL-")   # ── TWICE_NAMED_20270102 ── WAS: a number that every new item had to change
+chk("TC-GATE-0038", "--list shows every item, each with trigger, check and incidents",
+    N_ITEMS >= 32 and f"{N_ITEMS} items" in out and out.count("incidents:") == N_ITEMS and out.count("trigger:") == N_ITEMS, out[:300])
 commit(d, "x")
 rc, out = cli("--report")
 chk("TC-GATE-0039", "--report summarises the log", rc == 0 and "commits logged" in out, out)
@@ -666,6 +669,39 @@ chk("TC-GATE-0112", "CL-31: a contract list or history read directly inside an a
     (fin, fin2, out[-600:], out2[-600:]))
 shutil.rmtree(d, ignore_errors=True)
 
+# ── TWICE_NAMED_20270102 ── CL-33: a name is defined once in its scope (TD-459, DEF-498) ──
+d = repo()
+TELL = ("class ICGroupManager:\n    def _tell(self, leg, alert):\n        self.say.append(alert)\n\n    def flat(self, leg):\n        self._tell(leg, {})\n\n"
+        "    def _tell(self, text):\n        notify(text)\n")
+PX = "def _px(v):\n    return inr(v)\n\n\ndef tick(v):\n    return _px(v)\n\n\ndef _px(v):\n    return f'{v:,.2f}'\n"
+DEEP = ("def outer():\n    async def a():\n        pass\n\n    def a():\n        pass\n    return a\n\n\nclass K:\n    pass\n\n\nuse = K()\n\n\nclass K:\n    pass\n\n\n"
+        "if use:\n    def b():\n        pass\n\n    def b():\n        pass\n\n\nK = wrap(K)\n\n\nclass K:\n    pass\n")
+got = [one(d, p, t) for p, t in (("backend/app/engine/ic/ic_group_manager.py", TELL), ("monitor_server/pages.py", PX), ("scripts/deep.py", DEEP))]
+outs = [o for _, o, _ in got]
+chk("TC-GATE-0115", "CL-33: a method, function or class defined twice in the same scope fails, naming it, both lines and DEF-498; also in a function, "
+    "in one branch of an if, when the first one was used in between, and a third time",
+    [status_of(f, "CL-33") for _, _, f in got] == ["fail"] * 3
+    and "ic_group_manager.py:8: ICGroupManager._tell is defined a second time and replaces the one at line 2;" in outs[0] and "DEF-498" in outs[0]
+    and "pages.py:9: _px is" in outs[1] and "at line 1;" in outs[1]
+    and all(x in outs[2] for x in ("deep.py:5: outer.a is", "deep.py:17: K is", "at line 10;", "deep.py:25: b is", "deep.py:32: K is", "at line 17;")),
+    [(f, o[-900:]) for _, o, f in got])
+MEANT = ("from typing import overload\n\n\ndef f(d):\n    return d\n\n\n_f_raw = f\n\n\ndef f(d):\n    return _f_raw(d)\n\n\ndef g():\n    pass\n\n\ndef h():\n    pass\n\n\n"
+         "_g_old, _h_old = g, h\n\n\ndef g():\n    pass\n\n\ndef h():\n    pass\n\n\ndef t():\n    pass\n\n\ndel t\n\n\ndef t():\n    pass\n")
+DECO = ("class A:\n    @property\n    def x(self):\n        return 1\n\n    @x.setter\n    def x(self, v):\n        pass\n\n    @overload\n    def y(self, a): ...\n\n"
+        "    def y(self, a):\n        return a\n\n    def z(self):\n        pass\n\n    @cached(z)\n    def z(self):\n        pass\n\n    def same(self):\n        pass\n\n\nclass B:\n    def same(self):\n        pass\n\n\n"
+        "@router.post('/a')\ndef save():\n    pass\n\n\n@router.post('/b')\ndef save():\n    pass\n")
+BRANCH = ("try:\n    import x\n\n    def p():\n        return x\nexcept ImportError:\n    def p():\n        return None\n\n"
+          "if x:\n    def q():\n        return 1\nelif p:\n    def q():\n        return 2\nelse:\n    def q():\n        return 3\n")
+got = [one(d, p, t) for p, t in (("scripts/meant.py", MEANT), ("scripts/deco.py", DECO), ("scripts/branch.py", BRANCH), ("scripts/broken.py", "def f(:\n"),
+                                 ("docs/names.md", PX))]
+chk("TC-GATE-0116", "CL-33: a replacement that is meant passes (the first is kept under another name, or deleted), and so do definitions with a decorator, "
+    "two branches of an if or a try, the same method in two classes, and a file that is no readable Python; a file of another kind is not looked at",
+    [status_of(f, "CL-33") for _, _, f in got] == ["pass"] * 4 + [None], [(f, o[-500:]) for _, o, f in got])
+git(d, "rm", "-q", "scripts/meant.py")
+rc, out, fin = commit(d)
+chk("TC-GATE-0117", "CL-33: a commit that only takes a file out does not trigger it", status_of(fin, "CL-33") is None, fin)
+shutil.rmtree(d, ignore_errors=True)
+
 # ── OWN_STOP_20270102 ── CL-32: the exit order goes out before the message about it (DEF-468) ──
 d = repo()
 SAY = "        try:\n            notify_critical({'message': 'delete it'})\n        except Exception:\n            pass\n"
@@ -708,8 +744,17 @@ shutil.rmtree(d, ignore_errors=True)
 ns = {}
 exec(compile(open(ITEMS).read(), ITEMS, "exec"), ns)
 ids = [i["id"] for i in ns["ITEMS"]]
-chk("TC-GATE-0040", "items: unique ids CL-01…CL-32, kind auto|ack, every item names its incidents",
-    ids == [f"CL-{n:02d}" for n in range(1, 33)] and all(i["kind"] in ("auto", "ack") and i["incidents"]
+# ── TWICE_NAMED_20270102 ── the commit check only looks at the files of the commit, and in observe mode it stops nothing: this looks at all of them
+twice = []
+for p in subprocess.run(["git", "ls-files", "-z", "--", "*.py", ":!desktop/src-tauri/backend", ":!apply_*.py"], cwd=ROOT,
+                        capture_output=True, text=True).stdout.split("\0"):
+    try:
+        twice += [(p, *t) for t in ns["named_twice"](open(os.path.join(ROOT, p), encoding="utf-8").read())] if p else []
+    except (OSError, SyntaxError, ValueError):
+        continue
+chk("TC-GATE-0118", "no function, method or class of this repo is defined twice in the same scope", not twice, twice)
+chk("TC-GATE-0040", "items: every id once and in order (a number may be missing: another open change has it), kind auto|ack, every item names its incidents",
+    ids == sorted(set(ids)) and all(re.fullmatch(r"CL-\d\d", i) for i in ids) and all(i["kind"] in ("auto", "ack") and i["incidents"]
                                                          and i["trigger"] and i["check"] for i in ns["ITEMS"]), ids)
 
 print("\n" + ("ALL RELIABILITY CHECKLIST CHECKS PASSED" if F == 0 else f"{F} FAILURES"))

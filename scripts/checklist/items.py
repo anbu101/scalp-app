@@ -17,6 +17,7 @@
 #                              ── VET_TMP_TESTS_20261226 ── CL-30 (DEF-303)
 #                              ── OFF_REST_20261228 ── CL-31 (DEF-391)
 #                              ── OWN_STOP_20270102 ── CL-32 (DEF-468)
+#                              ── TWICE_NAMED_20270102 ── CL-33 (TD-459, DEF-498)
 #
 # The reliability checklist. Each item has
 #   trigger  — something you can read from the staged diff (paths + added lines)
@@ -868,6 +869,63 @@ def cl31(ctx):
     return trig, out, ""
 
 
+# ── CL-33 a name is defined once in its scope (TD-459, DEF-498) ──
+# ── TWICE_NAMED_20270102 ── two changes made at the same time can both add a function of the same name; both go in, Python keeps the later
+# one and says nothing. Read per list of statements, so the two branches of an `if` or a `try` are no double. On 2 Jan 2027 it found two
+# in the whole repo (DEF-498 and a test class); the three replacements that are meant keep the first one under another name first.
+DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _let_go(st, name):
+    """`_old = name` (also in a tuple) or `del name`: the next definition of this name is meant."""
+    def is_it(x):
+        return isinstance(x, ast.Name) and x.id == name
+    if isinstance(st, ast.Delete):
+        return any(is_it(t) for t in st.targets)
+    if not isinstance(st, ast.Assign):
+        return False
+    for t in st.targets:
+        both = isinstance(t, ast.Tuple) and isinstance(st.value, ast.Tuple) and len(t.elts) == len(st.value.elts)
+        if any(is_it(v) and not is_it(k) for k, v in (zip(t.elts, st.value.elts) if both else [(t, st.value)])):
+            return True
+    return False
+
+
+def named_twice(src):
+    """[(line, name with its class or function, line of the definition it replaces)]. A definition with a decorator is no double
+    (property and setter, overload, route)."""
+    out, todo = [], [(ast.parse(src), "")]
+    while todo:
+        node, scope = todo.pop()
+        if isinstance(node, DEFS):
+            scope += node.name + "."
+        for part in ("body", "orelse", "finalbody"):
+            rows, last = getattr(node, part, None), {}
+            for i, st in enumerate(rows if isinstance(rows, list) else []):
+                if not isinstance(st, DEFS):
+                    continue
+                j, last[st.name] = last.get(st.name), i
+                if (j is not None and not st.decorator_list and not rows[j].decorator_list
+                        and not any(_let_go(x, st.name) for x in rows[j + 1:i])):
+                    out.append((st.lineno, scope + st.name, rows[j].lineno))
+        todo += [(ch, scope) for ch in ast.iter_child_nodes(node)]
+    return sorted(out)
+
+
+def cl33(ctx):
+    fs = [f for f in ctx.files if f.status != "D" and f.path.endswith(".py")]
+    out = []
+    for f in fs:
+        try:
+            twice = named_twice(f.new_text())
+        except (SyntaxError, ValueError):            # (no Python that can be read)
+            continue
+        out += [f"{f.path}:{n}: {name} is defined a second time and replaces the one at line {first}; Python says nothing, and calls "
+                f"meant for the first get this one (DEF-498). Give one of them its own name. If the replacement is meant, keep the "
+                f"first under another name before it: _old = {name.rsplit('.', 1)[-1]}" for n, name, first in twice]
+    return bool(fs), out, f"{len(fs)} file(s) scanned" if fs else ""
+
+
 # ── CL-32 the exit order goes out before the message about it (DEF-468) ──
 # ── OWN_STOP_20270102 ── notify_critical() sends to Telegram in the same thread and waits up to 10 seconds for each channel: an exit order
 # that comes after it waits too. Read per function: what can still run after the message, until the function is left. On 2 Jan 2027 it reported
@@ -1163,4 +1221,12 @@ ITEMS = [
          incidents="DEF-468 (2 Jan 2027: a forced exit of Icarus, Icefield or Timberwolf whose stop order could not be taken "
                    "off first told the user so, and the exit order waited for Telegram; with Telegram hanging 20 seconds the "
                    "condor's second short waited a minute)"),
+    dict(id="CL-33", kind="auto", title="A name is defined once in its scope", fn=cl33,
+         trigger="a .py file is added or changed",
+         check="no function, method or class is defined twice in the same list of statements of the file. Fine: one of the two "
+               "has a decorator, they stand in two branches of an if / try, or the first is kept under another name before "
+               "the second (_old = name)",
+         incidents="TD-459 (2 Jan 2027: two open changes both added _tell to ICGroupManager, with other arguments; both apply "
+                   "scripts went in, and the calls of the one would have raised a TypeError on the way of real orders), DEF-498 "
+                   "(the website ticker's _px replaced by a later _px, unseen for twelve days)"),
 ]

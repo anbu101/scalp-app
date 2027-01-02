@@ -683,10 +683,10 @@ class _Core:
     mtm_target = 0.0; bank_target = 7000.0; bank_base = 3500.0; bank_max = 2; banks = 1; bank_cutoff = "23:59"; post_sl = False; stopped = False
     def open_ids(self): return ["x"]
     def noon_mtm(self, eff): return -250.0
-class _Mgr:
+class _Tsg2Mgr:   # ── TWICE_NAMED_20270102 ── was _Mgr, the name of the broker watch's stand-in above
     def __init__(self, core): self._core, self._lock = core, _th.RLock()
 _core2 = _Core()
-TR.get_tsg2_manager = lambda: _Mgr(_core2)
+TR.get_tsg2_manager = lambda: _Tsg2Mgr(_core2)
 TR.get_tsg_manager = lambda: None
 snap = snapshot.build()
 _lg = {x["id"]: x for x in snap["legs"]}
@@ -721,7 +721,7 @@ _t_sl = snapshot._target_for("TSG_V2", _tm.time())
 _core2.post_sl, _core2.bank_cutoff = False, "00:00"
 _t_cut = snapshot._target_for("TSG_V2", _tm.time())
 _core2.bank_cutoff = "23:59"
-_held = _Mgr(_core2)
+_held = _Tsg2Mgr(_core2)
 _held._lock = _th.Lock()
 _held._lock.acquire()
 TR.get_tsg2_manager = lambda: _held

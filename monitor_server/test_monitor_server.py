@@ -2291,6 +2291,13 @@ check("TC-MONSRV-0203 a third ticker for the Sensex after NIFTY and BANKNIFTY, w
       "it is picked; from machines on an older app, which send none, the two others stand alone",
       re.findall(r'<a class="wh-t[^"]*" data-index="(\w+)"', _s3) == ["NIFTY", "BANKNIFTY", "SENSEX"] and _txt(_tk(_s3, "SENSEX")) == "SENSEX73,900.50+0.14%"
       and _s3.count('data-overlay="SENSEX"') == 2 and pages.INDEX_COLOR["SENSEX"] in _s3 and 'data-index="SENSEX"' not in _t0, _s3[:900])
+# ── TWICE_NAMED_20270102 ── (TD-459, DEF-498) the ticker's own number format, which a later helper of the same name had replaced
+_s4 = _top(hp(ix={"NIFTY": {"path": [], "ltp": 99999.994, "prev_close": 99000.0}, "BANKNIFTY": {"path": [], "ltp": 100000.0, "prev_close": 100500.0},
+                  "SENSEX": {"path": [], "ltp": 1234567.8, "prev_close": 1230000.0}}))
+check("TC-MONSRV-0206 an index at 1 lakh or more is shown in the ticker with Indian grouping, as the app shows it (1,00,000.00, not 100,000.00); "
+      "just below 1 lakh it is as before",
+      [_txt(_tk(_s4, n)) for n in ("NIFTY", "BANKNIFTY", "SENSEX")] == ["NIFTY99,999.99+1.01%", "BANKNIFTY1,00,000.00−0.50%", "SENSEX12,34,567.80+0.37%"],
+      [_txt(_tk(_s4, n)) for n in ("NIFTY", "BANKNIFTY", "SENSEX")])
 
 with store.conn() as _c:   # today's NIFTY as the machines' reports would have left it at 10:00–10:02
     for _m, _p in ((600, 25600.0), (601, 25650.0), (602, 25744.5)):
