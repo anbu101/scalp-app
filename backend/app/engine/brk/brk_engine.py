@@ -45,7 +45,8 @@ from typing import Dict, Optional
 from app.event_bus.audit_logger import write_audit_log
 from app.services.still_working import beat   # ── STILL_WORKING_20261224 ──
 from app.event_bus.inapp_events import record_alert
-from app.config.strategy_loader import load_strategy_config
+from app.config.strategy_loader import load_strategy_config_ex
+from app.risk.unread_settings import left_out   # ── ONE_READ_MORE_20270102 ──
 from app.engine.brk.brk_live_core import (
     BrkCore, ENTER, NO_TRADE, FROZEN, R_EOD, minute_of_day)
 from app.engine.brk.brk_manager import BrkManager, STRATEGY_ID
@@ -60,6 +61,11 @@ def now_ist() -> datetime:
 
 
 class BrkEngine:
+    # ── ONE_READ_MORE_20270102 ── (DEF-471) the settings cannot be read when the day is to be set up
+    _unset = False                         # the day waits for them
+    _sell_only = False                     # a trade was open: the day is set up on the built-in ones, for its sale only
+    _unread_since = 0
+
     def __init__(self, manager: BrkManager, broker_manager):
         self.gm = manager
         self.broker = broker_manager
@@ -126,10 +132,14 @@ class BrkEngine:
     # ── day setup ──────────────────────────────────────────────────────
     def _roll_day(self, now: datetime):
         day = now.strftime("%Y-%m-%d")
-        if day == self._day:
+        if day == self._day and not (self._sell_only and self.gm.pos is None):
             return
+        cfg, unread = self._read()
+        self._unset = unread and self._day_waits(now)
+        if self._unset:
+            return
+        self._sell_only, self._unread_since = unread, 0
         self._day = day
-        cfg = load_strategy_config(STRATEGY_ID) or {}
         self.core = BrkCore(cfg)
         self._selected = {}
         self._last_eval_min = -1
@@ -147,6 +157,10 @@ class BrkEngine:
                 self._selected[sess.spec.tag] = True
             self._alert("DTE_SKIP", f"today is {_dte}DTE — no BRK trading "
                         f"(dte_lot_mult)", "info")
+        if unread:                                             # ── ONE_READ_MORE_20270102 ──
+            for sess in filter(None, (self.core.s1, self.core.s2)):
+                sess.done = True
+                self._selected[sess.spec.tag] = True
         # RESTART FAIL-CLOSED: windows already elapsed take no late entries.
         for sess in filter(None, (self.core.s1, self.core.s2)):
             if m > sess.spec.last_min and not (
@@ -156,6 +170,27 @@ class BrkEngine:
                 self._selected[sess.spec.tag] = True
         write_audit_log(f"[BRK][DAY] {day} armed (minute {m}); "
                         f"resumed_pos={bool(self.gm.pos)}")
+
+    def _read(self) -> tuple:
+        """-> (the settings, could they NOT be read? Then they are the built-in ones)."""
+        try:
+            cfg, unread = load_strategy_config_ex(STRATEGY_ID)
+            return cfg or {}, bool(unread)
+        except Exception:                                      # what stands in the file is no settings
+            return {}, True
+
+    def _day_waits(self, now: datetime) -> bool:
+        """── ONE_READ_MORE_20270102 ── (DEF-471) The settings cannot be read. True = the day is not set up yet, and they are asked for again in some seconds.
+        WHY: a day on the built-in settings has other times and another premium than the user's. False = a trade of today is open, and it has lasted ten
+        seconds: the day is set up to sell it (its stop and target stand in its row). Nothing is bought then; when the trade is sold, the day is set up
+        anew with the user's settings."""
+        if self.gm.pos is None:                                # (the app was started again: is there a trade?)
+            self.gm.day_results = {}
+            self.gm.resume_from_db()
+        pos, t = self.gm.pos, int(now.timestamp())
+        left_out(STRATEGY_ID, was=pos.mode if pos else None)
+        self._unread_since = self._unread_since or t
+        return pos is None or t - self._unread_since < 10
 
     # ── selection ──────────────────────────────────────────────────────
     def _try_select(self, sess, now_min: int):
@@ -272,6 +307,11 @@ class BrkEngine:
             try:
                 now = now_ist()
                 self._roll_day(now)
+                if self._unset:                                # ── ONE_READ_MORE_20270102 ──
+                    self._tick_exits(now)
+                    beat(STRATEGY_ID, None)
+                    time.sleep(IDLE_POLL_S)
+                    continue
                 m = minute_of_day(int(now.timestamp()))
                 for sess in filter(None, (self.core.s1, self.core.s2)):
                     self._try_select(sess, m)

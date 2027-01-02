@@ -69,6 +69,7 @@ from app.marketdata.ltp_store import LTPStore
 from app.event_bus.audit_logger import write_audit_log
 from app.marketdata.ws_registry import get_ws_engines
 from app.config.strategy_loader import load_strategy_config
+from app.risk.unread_settings import settings_to_trade   # ── ONE_READ_MORE_20270102 ──
 from app.config.global_loader import load_global_config
 from app.core.ha_engine_registry import HA_ENGINE_REGISTRY
 from app.db.ha_candles_repo import (
@@ -796,23 +797,6 @@ class HAOptionsTickEngine:
             self._trade_manager.clear_pending()
             return
 
-        # Re-check session: if the window crossed session end / EOD fired, the
-        # eod hook normally clears us, but guard here too — cancel, no entry.
-        try:
-            cfg = load_strategy_config(self.STRATEGY_ID)
-            s_start = cfg.get("session", {}).get("primary", {}).get("start", "09:15")
-            s_end = cfg.get("session", {}).get("primary", {}).get("end", "15:20")
-            now_str = datetime.now().strftime("%H:%M")
-            if now_str < s_start or now_str >= s_end:
-                write_audit_log(
-                    f"[HA][ARB_CANCEL_EOD] bucket={bucket_ts} — window resolved "
-                    f"outside session ({now_str}); no entry"
-                )
-                self._trade_manager.clear_pending()
-                return
-        except Exception:
-            pass
-
         # Elect: highest entry premium, symbol-string tie-break (== backtest).
         winner = max(candidates, key=lambda c: (c["entry_ltp"], c["symbol"]))
         losers = [c for c in candidates if c is not winner]
@@ -826,6 +810,26 @@ class HAOptionsTickEngine:
 
         side = winner["side"]
         symbol = winner["symbol"]
+
+        # ── ONE_READ_MORE_20270102 ── (DEF-465) the trade goes by ONE reading: session, side, mode, size, target. None = the file cannot be read: no
+        # trade, it uses up none of the day's trades, and settings_to_trade() says it. (The session again: the window may have crossed its end.)
+        cfg = settings_to_trade(self.STRATEGY_ID, symbol)
+        if cfg is None:
+            self._trade_manager.clear_pending()
+            return
+        primary = (cfg.get("session") or {}).get("primary") or {}
+        now_str = datetime.now().strftime("%H:%M")
+        if not primary.get("start", "09:15") <= now_str < primary.get("end", "15:20"):
+            write_audit_log(
+                f"[HA][ARB_CANCEL_EOD] bucket={bucket_ts} — window resolved "
+                f"outside session ({now_str}); no entry"
+            )
+            self._trade_manager.clear_pending()
+            return
+        if cfg.get("trade_side_mode", "BOTH") not in ("BOTH", side):
+            write_audit_log(f"[HA][ARB_CANCEL] {symbol} side={side} — side switched off; no entry")
+            self._trade_manager.clear_pending()
+            return
 
         # Re-check the per-side daily cap at election time (state may have
         # changed during the window). If now blocked, cancel — release gate.
@@ -853,6 +857,7 @@ class HAOptionsTickEngine:
             side=side,
             entry_ltp=winner["entry_ltp"],
             sl_price=winner["sl"],
+            cfg=cfg,
         )
 
         if not success:

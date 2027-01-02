@@ -3,7 +3,7 @@
 import uuid
 from app.marketdata.ltp_store import LTPStore
 from app.event_bus.audit_logger import write_audit_log
-from app.config.strategy_loader import load_strategy_config
+from app.risk.unread_settings import settings_to_trade   # ── ONE_READ_MORE_20270102 ──
 from app.config.global_loader import load_global_config
 from app.db.paper_trades_repo import (
     insert_paper_trade,
@@ -48,13 +48,16 @@ class PaperTradeRecorder:
         tp_price: float,
         candle_ts: int,
         trade_direction: str = "LONG",   # "LONG" | "SHORT"
+        cfg: dict | None = None,         # ── ONE_READ_MORE_20270102 ── the settings this trade goes by; None = they are read here
     ):
         write_audit_log(
             f"[STRATEGY={strategy_id}][PAPER][ENTRY_ATTEMPT] "
             f"symbol={symbol} entry={entry_price} dir={trade_direction}"
         )
 
-        cfg = load_strategy_config(strategy_id)
+        cfg = cfg or settings_to_trade(strategy_id, symbol)
+        if cfg is None:                  # ── ONE_READ_MORE_20270102 ── (DEF-471) never the built-in lots; settings_to_trade() says it
+            return None
 
         if not load_global_config().get("trade_on", False):
             write_audit_log(

@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from datetime import date, timedelta
@@ -102,6 +103,7 @@ class EmberEngine(SphinxEngine):
         self.why: Optional[str] = None                     # why it is that one, when that is worth a word
         self.left: Optional[int] = None                    # sessions left to the end of its contract
         self.size: Optional[dict] = None                   # the lots of the next buy, units a lot, and what made them (dte_lots)
+        self._note_since, self._note_lost = None, False    # ── ONE_READ_MORE_20270102 ── since when today's note cannot be read; the day was set up without it
         self.fixed = False                                 # written down: today's index does not change any more
         self.read_m: Optional[int] = None                  # the last minute that was read
         self._units: Dict[str, dict] = {}                  # the units of the day of every option in the last answer
@@ -322,6 +324,14 @@ class EmberEngine(SphinxEngine):
         if unread and self.gm.day_waits(now_i):            # ── ONE_READ_20270101 ── (the day is set up once, with the user's settings: a second time after 09:15 would mix its option prices up)
             self.boot_at = now_i - BOOT_RETRY_S + 5
             return
+        note = self._day_note()
+        if note is None:                                   # ── ONE_READ_MORE_20270102 ── (DEF-473)
+            self._note_since = self._note_since or now_i
+            nothing = self.gm.late is None and (self.gm.pos is None or self.gm.pos.carried)      # (to be sold today: as day_waits())
+            if nothing or now_i - self._note_since < 10:
+                self.boot_at = now_i - BOOT_RETRY_S + 5
+                return nothing and self._blind(minute_of_day(now_i), "MODE_DEGRADED", "the app cannot read what it wrote down about today", "CFG_REFUSED")
+        self._note_lost = note is None                     # (a trade of today is open: the day's rules have to sell it)
         if not self.saved:
             return self._refuse("CFG_MISSING", "strategy settings empty — the loader path is broken?", "critical")
         self.cfg = dict(core.FLAT_DEFAULTS, **self.saved)
@@ -345,9 +355,9 @@ class EmberEngine(SphinxEngine):
             listed = {}
             write_audit_log(f"[EMC][BOOT] instrument list failed: {e!r}")
         self._load_history()
-        self._choose(now_i, listed)
-        if unread and self.ready and not str(self.refused or "").startswith("DAY_REFUSED"):      # ── ONE_READ_20270101 ── (a day that is given up stays that, also after the next start)
-            self._refuse("CFG_REFUSED", "its settings could not be read when the app started. The open trade is sold by its rules, nothing new is bought. Start the app again to change that", "critical")
+        self._choose(now_i, listed, note or {})
+        if (unread or self._note_lost) and self.ready and not str(self.refused or "").startswith("DAY_REFUSED"):      # ── ONE_READ_20270101 ── (a day that is given up stays that, also after the next start)
+            self._refuse("CFG_REFUSED", f"its {'settings' if unread else 'notes of today'} could not be read when the app started. The open trade is sold by its rules, nothing new is bought. Start the app again to change that", "critical")
 
     def _lacks(self, ix: str, listed: dict) -> Optional[str]:
         """Why this index cannot be traded, in words; None = it can."""
@@ -359,9 +369,9 @@ class EmberEngine(SphinxEngine):
         return None if n >= ENOUGH else (f"the option prices of only {n} of its last {OF_LAST} sessions are stored on this computer, Ember needs {ENOUGH}"
                                          + (" (they are being read)" if self._hist_busy else ""))
 
-    def _choose(self, now_i: int, listed: dict) -> None:
+    def _choose(self, now_i: int, listed: dict, note: dict) -> None:
         """Which index is it today? Whatever is missing is waited for until 09:14; what was fixed today before a restart stays."""
-        at, note, p = minute_of_day(now_i), self._day_note(), self.gm.pos
+        at, p = minute_of_day(now_i), self.gm.pos
         if not note and p is not None and not p.carried:             # (an update in the middle of the day: the version before kept no note)
             ix = "S" if fo_exchange(p.symbol) == "BFO" else "N"
             note = {"index": ix, "why": f"an option of {SAY[ix]} that was bought today is open"}
@@ -459,12 +469,21 @@ class EmberEngine(SphinxEngine):
                 self.gm.alert_once("history", "EMC_NO_HISTORY", f"No new trades: {SAY[self.ix]}: {why}. It starts by itself when they are there.", "error")
 
     # ── today's index on disk: a restart does not choose again ──
-    def _day_note(self) -> dict:
+    def _day_note(self) -> Optional[dict]:
+        """{} = there is none of today. ── ONE_READ_MORE_20270102 ── (DEF-473) None = there is one, and it cannot be read. WAS: that counted as none, so a day
+        that had been given up traded again after a restart, and the index was chosen anew."""
+        f = self.gm._note_file("day")
         try:
-            d = json.loads(self.gm._note_file("day").read_text())
+            d = json.loads(f.read_text())
             return d if d["day"] == self.day.isoformat() and d["index"] in INDEXES else {}
-        except Exception:
+        except FileNotFoundError:
             return {}
+        except Exception as e:
+            write_audit_log(f"[EMC][NOTE] today's index could not be read: {e!r}")
+            try:
+                return {} if f.stat().st_mtime < self.ds else None      # (one of an earlier day says nothing about today)
+            except OSError:
+                return None
 
     def _keep_day(self) -> None:
         self.fixed = True
@@ -472,7 +491,11 @@ class EmberEngine(SphinxEngine):
             f = self.gm._note_file("day")
             f.parent.mkdir(parents=True, exist_ok=True)
             stopped = self.refused if str(self.refused or "").startswith("DAY_REFUSED") else None
-            f.write_text(json.dumps({"day": self.day.isoformat(), "index": self.ix, "why": self.why, "stopped": stopped}))
+            if self._note_lost and not stopped:            # ── ONE_READ_MORE_20270102 ── (what stands there may say that the day is given up)
+                return
+            tmp = f.with_suffix(".tmp")                    # (never half a note)
+            tmp.write_text(json.dumps({"day": self.day.isoformat(), "index": self.ix, "why": self.why, "stopped": stopped}))
+            os.replace(tmp, f)
         except Exception as e:
             write_audit_log(f"[EMC][NOTE] today's index could not be written down: {e!r}")
 

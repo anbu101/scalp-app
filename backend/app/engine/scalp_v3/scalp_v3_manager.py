@@ -57,7 +57,7 @@ from datetime import datetime
 from app.event_bus.audit_logger import write_audit_log
 from app.event_bus.inapp_events import record_alert
 from app.config.strategy_loader import load_strategy_config
-from app.risk import execution_modes as _xm   # ── FLEET_MODES_20260923 ──
+from app.risk.unread_settings import mode_to_trade, settings_to_trade   # ── ONE_READ_MORE_20270102 ──
 from app.config.global_loader import load_global_config
 from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 from app.utils.session_utils import is_within_session
@@ -198,14 +198,11 @@ class ScalpV3Manager:
     def _cfg(self) -> dict:
         return load_strategy_config(STRATEGY_ID)
 
-    def _mode(self) -> str:
-        return _xm.normalize(self._cfg().get("trade_execution_mode", "PAPER"))   # ── FLEET_MODES_20260923 ──
-
     def _max_sl_points(self) -> float:
         return float(self._cfg().get("max_sl_points", 20) or 20)
  
     # ── SCALP_V3_HEDGE_SL BEGIN ──
-    def _hedge_sl_points(self) -> float:
+    def _hedge_sl_points(self, cfg: Optional[dict] = None) -> float:
         """
         Hedge SL-only GTT distance (points below the hedge fill).
  
@@ -214,7 +211,7 @@ class ScalpV3Manager:
         to max_sl_points so existing behaviour is preserved until the user
         sets a hedge value in the UI. Final fallback 20.
         """
-        cfg = self._cfg()
+        cfg = cfg or self._cfg()
         return float(
             cfg.get("hedge_sl_points",
                     cfg.get("max_sl_points", 20))
@@ -223,8 +220,7 @@ class ScalpV3Manager:
     # ── SCALP_V3_HEDGE_SL END ──
 
 
-    def _within_session(self) -> bool:
-        cfg = self._cfg()
+    def _within_session(self, cfg: dict) -> bool:
         primary = (cfg.get("session") or {}).get("primary") or {}
         return is_within_session(
             datetime.now(), primary.get("start"), primary.get("end")
@@ -252,9 +248,6 @@ class ScalpV3Manager:
         if not load_global_config().get("trade_on", False):
             self._skip("GLOBAL_TRADE_OFF", signal_symbol, hedge_symbol)
             return
-        if not self._within_session():
-            self._skip("OUTSIDE_SESSION", signal_symbol, hedge_symbol)
-            return
 
         with self._entry_lock:
             if self._reserved:
@@ -272,16 +265,27 @@ class ScalpV3Manager:
             self._reserved = True
 
         try:
-            cfg       = self._cfg()
+            # ── ONE_READ_MORE_20270102 ── (DEF-465) session, side, mode, size and stop of this trade from ONE reading. None = the file cannot be
+            # read: no trade, settings_to_trade() says it. WAS: four readings; when the one for the lots failed, a real order had the built-in 10 lots.
+            cfg = settings_to_trade(STRATEGY_ID, hedge_symbol)
+            if cfg is None:
+                self._skip("SETTINGS_UNREADABLE", signal_symbol, hedge_symbol)
+                return
+            if not self._within_session(cfg):
+                self._skip("OUTSIDE_SESSION", signal_symbol, hedge_symbol)
+                return
+            if str(cfg.get("trade_side_mode") or "BOTH").upper() not in ("BOTH", signal_side):
+                self._skip("SIDE_BLOCKED", signal_symbol, hedge_symbol)
+                return
             lots      = int(cfg.get("quantity", {}).get("lots", 1))
             lot_size  = int(cfg.get("quantity", {}).get("lot_size", 65))
             qty       = lots * lot_size
-            max_sl    = self._hedge_sl_points()   # SCALP_V3_HEDGE_SL: hedge GTT distance (decoupled from signal max_sl)
-            _m        = self._mode()   # ── FLEET_MODES_20260923 ── OFF: no new entries; PAPER_LIVE: live branch
+            max_sl    = self._hedge_sl_points(cfg)   # SCALP_V3_HEDGE_SL: hedge GTT distance (decoupled from signal max_sl)
+            _m        = mode_to_trade(cfg)   # ── FLEET_MODES_20260923 ── OFF: no new entries; PAPER_LIVE: live branch
             if _m == "OFF":
                 self._skip("MODE_OFF", signal_symbol, hedge_symbol)
                 return
-            paper     = not _xm.wants_live(_m)
+            paper     = _m != "LIVE"
             v3_id     = str(uuid.uuid4())
 
             # Hedge LTP now (REST primary). Provisional entry for both modes.

@@ -22,6 +22,7 @@ from typing import Dict, List, Optional
 
 from app.event_bus.audit_logger import write_audit_log
 from app.services.still_working import beat   # ── STILL_WORKING_20261224 ──
+from app.risk.unread_settings import left_out   # ── ONE_READ_MORE_20270102 ──
 from app.engine.orb.orb_manager import OrbManager, STRATEGY_ID
 from app.engine.orb.orb_live_core import OrbLiveDay
 from app.backtest.orb.orb_v1_engine import OrbBar, SESSION_OPEN_MIN
@@ -35,6 +36,7 @@ from app.engine.ic.ic_selection import snapshot_weekly_chain
 IST = timezone(timedelta(hours=5, minutes=30))
 IDLE_POLL_S = 2.0
 OPEN_POLL_S = 1.0
+UNREAD_POLL_S = 5.0       # ── ONE_READ_MORE_20270102 ──
 SPOT_KEY = "NSE:NIFTY 50"
 
 
@@ -43,6 +45,11 @@ def now_ist() -> datetime:
 
 
 class OrbEngine:
+    # ── ONE_READ_MORE_20270102 ── (DEF-502) the settings cannot be read when the day is to be set up
+    _unset = False                         # the day waits for them
+    _sell_only = False                     # a trade was open: the day is set up on the built-in ones, for its sale only
+    _unread_since = 0
+
     def __init__(self, manager: OrbManager, broker_manager):
         self.gm = manager
         self.broker = broker_manager
@@ -175,11 +182,17 @@ class OrbEngine:
 
     def _roll_day(self, now: datetime):
         key = now.strftime("%Y-%m-%d")
-        if key == self._day_key:
+        if key == self._day_key and not (self._sell_only and self.gm.pos is None):
             return
+        cfg, unread = self.gm.read()
+        waited = self._unset
+        self._unset = unread and self._day_waits(now)
+        if self._unset:
+            return
+        self._sell_only, self._unread_since = unread, 0
         self._day_key = key
         self._spot_bar = None
-        cfg = dict(self.gm.cfg())
+        cfg = dict(cfg)
         if "orb_minutes" not in cfg or "sl_points" not in cfg:
             # ── ORB_SILENTZERO_20260905 (kept by ORB_RECONCILE_20260911) ──
             # an empty/partial config means the loader path is broken; the
@@ -225,10 +238,20 @@ class OrbEngine:
         self._replay_armed_at = None
         self._replay_last_try = 0.0
         self._replay_warned = False
-        if self.gm.pos is not None or _hm > SESSION_OPEN_MIN:
+        if self.gm.pos is not None or _hm > SESSION_OPEN_MIN or waited:
             self._replay_pending = True
             self._replay_armed_at = now
             self._replay_if_pending(now)
+
+    def _day_waits(self, now: datetime) -> bool:
+        """── ONE_READ_MORE_20270102 ── (DEF-502) The settings cannot be read. True = the day is not set up yet, and they are asked for again in some seconds.
+        WHY: a day on the built-in settings has another opening range and other limits than the user's. False = a trade is open, and it has lasted ten
+        seconds: the day is set up to sell it (its stop and target stand in its row). Nothing is bought then; when the trade is sold, the day is set up
+        anew with the user's settings."""
+        pos, t = self.gm.pos, int(now.timestamp())
+        left_out(STRATEGY_ID, was=pos.mode if pos else None)
+        self._unread_since = self._unread_since or t
+        return pos is None or t - self._unread_since < 10
 
     def _replay_if_pending(self, now: datetime) -> bool:
         """── ORB_REPLAY_RETRY_20260911 ── True while the day still waits
@@ -329,9 +352,15 @@ class OrbEngine:
 
     # ── signal → selection → entry ──
     def _on_signal(self, side: str, sig_ts: int, spot_close: float):
+        if self._sell_only:                # ── ONE_READ_MORE_20270102 ──
+            self.gm.day.on_entry_abandoned()
+            return
         self.gm.day_stats["signals"] += 1
-        cfg = self.gm.cfg()
         prints = self._chain_snapshot()
+        trade = cfg, _ = self.gm.to_trade(f"NIFTY {side}")      # ── ONE_READ_MORE_20270102 ── the option and the order by one reading
+        if cfg is None:
+            self.gm.day.on_entry_abandoned()
+            return
         sided = {s: p for s, p in prints.items()
                  if self._chain_meta.get(s, {}).get("instrument_type") == side
                  and p > 0}
@@ -349,7 +378,7 @@ class OrbEngine:
         self.gm.open_trade(symbol=sym,
                            token=int(self._chain_meta[sym].get("token") or 0),
                            side=side, ltp=sided[sym], entry_spot=spot_close,
-                           sig_ts=sig_ts)
+                           sig_ts=sig_ts, trade=trade)
 
     # ── per-completed-minute drive ──
     def _on_completed_bar(self, bar: OrbBar):
@@ -413,6 +442,10 @@ class OrbEngine:
                     time.sleep(10)                              # position open keeps
                     continue                                    # managing it to exit
                 self._roll_day(now)
+                if self._unset:                      # ── ONE_READ_MORE_20270102 ──
+                    beat(STRATEGY_ID, prices_ok=None)
+                    time.sleep(UNREAD_POLL_S)
+                    continue
                 if self._replay_if_pending(now):     # ── ORB_REPLAY_RETRY_20260911 ──
                     time.sleep(IDLE_POLL_S)
                     continue

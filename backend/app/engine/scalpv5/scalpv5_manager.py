@@ -57,7 +57,7 @@ from datetime import datetime
 from app.event_bus.audit_logger import write_audit_log
 from app.event_bus.inapp_events import record_alert
 from app.config.strategy_loader import load_strategy_config
-from app.risk import execution_modes as _xm   # ── FLEET_MODES_20260923 ──
+from app.risk.unread_settings import mode_to_trade, settings_to_trade   # ── ONE_READ_MORE_20270102 ──
 from app.config.global_loader import load_global_config
 from app.services.still_working import job_failed   # ── STILL_WORKING_20261224 ──
 from app.utils.session_utils import is_within_session
@@ -150,9 +150,6 @@ class ScalpV5Manager:
     def _cfg(self) -> dict:
         return load_strategy_config(STRATEGY_ID)
 
-    def _mode(self) -> str:
-        return _xm.normalize(self._cfg().get("trade_execution_mode", "PAPER"))   # ── FLEET_MODES_20260923 ──
-
     def _limits(self):
         """(max_loss, max_profit) as positive magnitudes; 0 = disabled."""
         cfg = self._cfg()
@@ -163,8 +160,7 @@ class ScalpV5Manager:
         except Exception:
             return 0.0, 0.0
 
-    def _within_session(self) -> bool:
-        cfg = self._cfg()
+    def _within_session(self, cfg: dict) -> bool:
         primary = (cfg.get("session") or {}).get("primary") or {}
         return is_within_session(
             datetime.now(), primary.get("start"), primary.get("end")
@@ -237,9 +233,6 @@ class ScalpV5Manager:
         if not load_global_config().get("trade_on", False):
             self._skip("GLOBAL_TRADE_OFF", symbol)
             return
-        if not self._within_session():
-            self._skip("OUTSIDE_SESSION", symbol)
-            return
         if is_v5_day_blocked():
             self._skip("MTM_DAY_BLOCKED", symbol)
             return
@@ -258,15 +251,30 @@ class ScalpV5Manager:
             self._reserved = True
 
         try:
-            cfg          = self._cfg()
+            # ── ONE_READ_MORE_20270102 ── (DEF-465, DEF-503) session, side, mode, size, stop and target of this trade from ONE reading. None = the
+            # file cannot be read: no trade, settings_to_trade() says it. WAS: four readings; when the one for the lots failed, a real order had the
+            # built-in 10 lots, and when the candle's failed, the built-in stop.
+            cfg = settings_to_trade(STRATEGY_ID, symbol)
+            if cfg is None:
+                self._skip("SETTINGS_UNREADABLE", symbol)
+                return
+            if not self._within_session(cfg):
+                self._skip("OUTSIDE_SESSION", symbol)
+                return
+            if str(cfg.get("trade_side_mode") or "BOTH").upper() not in ("BOTH", side):
+                self._skip("SIDE_BLOCKED", symbol)
+                return
+            sl_points, tp_points = (float(cfg.get(k) or 0) for k in ("sl_points", "tp_points"))
+            sl_price     = entry_price - sl_points if sl_points > 0 else None      # (as scalpv5_engine.on_candle reckons them)
+            tp_price     = entry_price + tp_points if tp_points > 0 else None
             lots         = int(cfg.get("quantity", {}).get("lots", 1))
             lot_size     = int(cfg.get("quantity", {}).get("lot_size", 65))
             qty          = lots * lot_size
-            _m           = self._mode()   # ── FLEET_MODES_20260923 ── OFF: no new entries; PAPER_LIVE: live branch
+            _m           = mode_to_trade(cfg)   # ── FLEET_MODES_20260923 ── OFF: no new entries; PAPER_LIVE: live branch
             if _m == "OFF":
                 self._skip("MODE_OFF", symbol)
                 return
-            paper        = not _xm.wants_live(_m)
+            paper        = _m != "LIVE"
             v5_id        = str(uuid.uuid4())
 
             if paper:

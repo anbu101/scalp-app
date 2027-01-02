@@ -554,6 +554,8 @@ class BrkManager:
                 return False
         return True
 
+    _sold: Dict[str, float] = {}                               # ── ONE_READ_MORE_20270102 ── row -> result of what this run has sold
+
     def _close_row(self, pos: BrkPosition, px: float, reason: str) -> None:
         if pos.row_id:
             try:
@@ -564,6 +566,7 @@ class BrkManager:
                 self._alert("CLOSE_ROW_FAIL", f"{pos.row_id}: {e!r}", "error")
         net = (px - pos.entry_px) * pos.qty
         self.day_results[pos.tag] = self.day_results.get(pos.tag, 0.0) + net
+        self._sold = {**self._sold, pos.row_id: net}           # ── ONE_READ_MORE_20270102 ──
         write_audit_log(f"[BRK][EXIT][{pos.mode}] {pos.tag} {pos.symbol} "
                         f"@ {px} reason={reason} gross={net:.0f}")
         fn = {"SL": "notify_sl_exit", "TP": "notify_tp_exit"}.get(
@@ -607,6 +610,11 @@ class BrkManager:
             d = dict(r)
             tag = d.get("group_id") or "BRK"
             if d["state"] == "OPEN":
+                if self.pos is not None and self.pos.row_id == d["paper_trade_id"]:
+                    continue                                   # ── ONE_READ_MORE_20270102 ── (asked a second time)
+                if d["paper_trade_id"] in self._sold:          # sold, only its row could not be closed: not an open trade, and its result counts
+                    self.day_results[tag] = self.day_results.get(tag, 0.0) + self._sold[d["paper_trade_id"]]
+                    continue
                 if self.pos is not None:
                     self._alert("RESUME_DOUBLE", "two OPEN BRK rows — "
                                 "resuming the first, check the second",

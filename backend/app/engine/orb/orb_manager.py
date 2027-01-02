@@ -80,7 +80,7 @@ try:
     # lazy ImportError made cfg() return {} and the whole day died as a
     # swallowed KeyError per bar. load_strategy_config is the real API
     # (defaults merged with the saved file — Settings edits apply live).
-    from app.config.strategy_loader import load_strategy_config
+    from app.config.strategy_loader import load_strategy_config, load_strategy_config_ex
 except ImportError:
     _DEGRADED.append("strategy_loader")
     load_strategy_config = None  # type: ignore
@@ -131,6 +131,27 @@ class OrbManager:
         except Exception:
             return {}
 
+    def read(self) -> tuple:
+        """── ONE_READ_MORE_20270102 ── -> (the settings, could they NOT be read? Then they are the built-in ones: fit to be shown, never to trade by)."""
+        if self.cfg_fn or load_strategy_config is None:
+            return self.cfg(), False
+        try:
+            cfg, unread = load_strategy_config_ex(STRATEGY_ID)
+            return cfg or {}, bool(unread)
+        except Exception:                                      # what stands in the file is no settings
+            from app.config.strategy_loader import DEFAULT_STRATEGY_CONFIGS
+            return dict(DEFAULT_STRATEGY_CONFIGS[STRATEGY_ID]), True
+
+    def to_trade(self, what: str) -> tuple:
+        """── ONE_READ_MORE_20270102 ── (DEF-465) -> (the settings a new trade goes by, LIVE / PAPER / OFF), from one reading. (None, "") = they cannot be read,
+        also not in the next three seconds: no trade, and settings_to_trade() says it. WAS: three readings; when the one for the lots failed, a
+        real order had the built-in size."""
+        if self.cfg_fn:                                        # (tests)
+            return self.cfg(), self.mode()
+        from app.risk.unread_settings import mode_to_trade, settings_to_trade
+        cfg = settings_to_trade(STRATEGY_ID, what, tries=4, pause_s=1.0)
+        return cfg, "" if cfg is None else mode_to_trade(cfg)
+
     def mode(self) -> str:
         m = _xm.normalize(self.cfg().get("trade_execution_mode", "PAPER"))   # ── FLEET_MODES_20260923 ──
         return "LIVE" if m == "PAPER_LIVE" else m       # twin booked by paper_trades_repo
@@ -138,8 +159,7 @@ class OrbManager:
     def attach_executor(self, executor) -> None:
         self.executor = executor
 
-    def _qty(self):
-        cfg = self.cfg()
+    def _qty(self, cfg: dict):
         lots = int(getattr(self, "day_lots", None) or cfg.get("lots") or 1)   # ── DTE_LOT_MULT_LIVE_20260911 ──
         lot_size = int(cfg.get("lot_size") or 0) or 65
         return lots, lot_size, lots * lot_size
@@ -174,7 +194,9 @@ class OrbManager:
 
     # ── entry (engine calls on a core SIGNAL after candidate selection) ──
     def open_trade(self, *, symbol: str, token: int, side: str,
-                   ltp: float, entry_spot: float, sig_ts: int) -> bool:
+                   ltp: float, entry_spot: float, sig_ts: int,
+                   trade: Optional[tuple] = None) -> bool:
+        """trade = what to_trade() gave the engine, so that the option was chosen by the same reading; None = it is read here."""
         if "paper_trades_repo" in _DEGRADED and not self._allow_degraded:
             self._alert("PERSIST_DOWN", "persistence layer degraded "
                         f"({_DEGRADED}) — REFUSING to trade (BRK day-1 "
@@ -188,13 +210,16 @@ class OrbManager:
             if self.day:
                 self.day.on_entry_abandoned()
             return False
-        mode = self.mode()
+        cfg, mode = trade or self.to_trade(symbol)             # ── ONE_READ_MORE_20270102 ──
+        if cfg is None:
+            self.day.on_entry_abandoned()
+            return False
         if mode == "OFF":   # ── FLEET_MODES_20260923 ── OFF = no NEW entries (open position still managed)
             write_audit_log(f"[ORB][MODE_OFF] {symbol} signal ignored — strategy OFF")
             if self.day:
                 self.day.on_entry_abandoned()
             return False
-        lots, lot_size, qty = self._qty()
+        lots, lot_size, qty = self._qty(cfg)
         entry_px, order_id = float(ltp), None
         if mode == "LIVE":
             if self.executor is None:
@@ -287,7 +312,7 @@ class OrbManager:
             "note": (f"Outrider {side} \u00b7 touch of ORB "
                      f"{'high' if side == 'CE' else 'low'} \u00b7 stop is a SPOT "
                      f"level ({core_pos.sl_spot:.2f}, 1m close) \u00b7 TP "
-                     f"+{float(self.cfg().get('target_value') or 50):g}%")})
+                     f"+{float(cfg.get('target_value') or 50):g}%")})
         return True
 
     # ── exits ──

@@ -83,9 +83,9 @@ from typing import Optional, Dict
 from app.risk.strategy_max_loss_guard import evaluate_strategy_risk
 from app.event_bus.audit_logger import write_audit_log
 from app.risk import execution_modes as _xm   # ── FLEET_MODES_20260923 ──
+from app.risk.unread_settings import mode_to_trade, settings_to_trade   # ── ONE_READ_MORE_20270102 ──
 from app.marketdata.ltp_store import LTPStore
 from app.config.strategy_loader import (
-    load_strategy_config,
     load_strategy_config_ex,
 )
 from app.db.trades_repo import insert_trade, close_trade, update_gtt
@@ -257,17 +257,6 @@ class HATradeManager:
         # until the first _mode() call seeds it.
         self._last_effective_mode: Optional[str] = None
 
-        # ── DEGRADED_HOLD BEGIN ───────────────────────────────────
-        # True when the most recent _mode() call hit a degraded config read
-        # (file present but unreadable this instant — e.g. fd exhaustion).
-        # enter() refuses new entries while this is set: a degraded read also
-        # means _rr()/_qty() would silently use DEFAULTS instead of the user's
-        # tuned values, so entering under a degraded read risks a wrong-size
-        # live order. Exits are unaffected (they use the SL/TP stored on the
-        # trade at entry time).
-        self._cfg_read_degraded: bool = False
-        # ── DEGRADED_HOLD END ─────────────────────────────────────
-
         # ── GLOBAL_ARB_GATE BEGIN ─────────────────────────────────
         # Single global "HA is occupied" authority for the one-trade-at-a-time
         # arbitration window (applies to BOTH paper and live). "Occupied" means
@@ -368,7 +357,7 @@ class HATradeManager:
 
     # ── Live config readers ───────────────────────────────────────
 
-    def _mode(self) -> str:
+    def _mode(self, cfg: Optional[dict] = None) -> str:
         """
         Returns the current EFFECTIVE trade mode from live config, honoring a
         runtime switch (Decision: honor immediately). Valid values: "LIVE",
@@ -393,14 +382,15 @@ class HATradeManager:
         processing down the paper path while a live position was open.
 
         NOW: on a degraded read we HOLD the last-known effective mode (or the
-        startup mode if none was ever observed), fire NO transition notice, and
-        set self._cfg_read_degraded so enter() refuses new entries this cycle.
+        startup mode if none was ever observed) and fire NO transition notice.
+        A new trade does not come here with such a reading: enter() hands over
+        the one it goes by (cfg, ONE_READ_MORE_20270102).
         A degraded read is an I/O fault, not a user decision — it must never
         masquerade as a mode switch.
         """
         # ── DEGRADED_HOLD BEGIN ───────────────────────────────────
-        cfg, degraded = load_strategy_config_ex(self.strategy_id)
-        self._cfg_read_degraded = degraded
+        given = cfg is not None
+        cfg, degraded = (cfg, False) if given else load_strategy_config_ex(self.strategy_id)
 
         if degraded:
             held = self._last_effective_mode or self._startup_mode
@@ -409,12 +399,12 @@ class HATradeManager:
             # actually changed.
             write_audit_log(
                 f"[HA][TRADE_MODE][DEGRADED_HOLD] config unreadable this call — "
-                f"holding effective mode {held}; new entries refused this cycle."
+                f"holding effective mode {held}."
             )
             return held
 
-        m = _xm.normalize(cfg.get("trade_execution_mode", self._startup_mode),
-                          default=self._startup_mode)          # ── FLEET_MODES_20260923 ──
+        m = mode_to_trade(cfg) if given else _xm.normalize(cfg.get("trade_execution_mode", self._startup_mode),
+                                                           default=self._startup_mode)          # ── FLEET_MODES_20260923 ──
         m = "LIVE" if m == "PAPER_LIVE" else m                # twin booked by trades_repo
         if m not in ("LIVE", "PAPER", "OFF"):
             m = self._startup_mode
@@ -485,35 +475,32 @@ class HATradeManager:
         """True when the strategy is in OFF mode — new entries suppressed."""
         return self._mode() == "OFF"
 
-    def _rr(self) -> float:
+    def _rr(self, cfg: dict) -> float:
         try:
             return float(
-                load_strategy_config(self.strategy_id).get(
+                cfg.get(
                     "risk_reward_ratio", self._rr_fallback
                 ) or self._rr_fallback
             )
         except Exception:
             return self._rr_fallback
 
-    def _qty(self) -> int:
+    def _qty(self, cfg: dict) -> int:
         try:
-            cfg = load_strategy_config(self.strategy_id)
             lots = int(cfg.get("quantity", {}).get("lots", self._lot_fallback) or self._lot_fallback)
             size = int(cfg.get("quantity", {}).get("lot_size", self._lot_size_fallback) or self._lot_size_fallback)
             return lots * size
         except Exception:
             return self._lot_fallback * self._lot_size_fallback
 
-    def _apply_target_override(self, entry_price: float, rr_tp: float) -> float:
+    def _apply_target_override(self, entry_price: float, rr_tp: float, cfg: dict) -> float:
         """
         Returns the effective TP price.
         If target_override.enabled and points > 0, returns entry_price + points;
         otherwise returns the R:R computed value unchanged.
         """
         try:
-            override = load_strategy_config(self.strategy_id).get(
-                "target_override", {}
-            )
+            override = cfg.get("target_override", {})
             if override.get("enabled") and float(override.get("points", 0)) > 0:
                 fixed_tp = entry_price + float(override["points"])
                 write_audit_log(
@@ -528,7 +515,7 @@ class HATradeManager:
 
     # ── ENTRY ─────────────────────────────────────────────────────
 
-    def enter(self, symbol: str, side: str, entry_ltp: float, sl_price: float) -> bool:
+    def enter(self, symbol: str, side: str, entry_ltp: float, sl_price: float, cfg: Optional[dict] = None) -> bool:
         """
         Place entry order.  Returns True once the order is PLACED and the trade
         is registered for monitoring (Option 1 — the true fill is confirmed in
@@ -541,33 +528,12 @@ class HATradeManager:
           2. R:R ratio (default)
              TP = entry_ltp + (entry_ltp - sl_price) × RR
         """
-        mode = self._mode()
-
-        # ── DEGRADED_HOLD BEGIN ── entry refusal on a degraded config read ──
-        # If the config could not be read cleanly this instant, _rr()/_qty()/
-        # _apply_target_override below would silently use the DEFAULT config
-        # (e.g. lots=1) instead of the user's tuned values — a live order at
-        # the wrong size. Refuse the entry outright; the signal is consumed
-        # (matching every other entry-refusal path) and the fault is loud.
-        if self._cfg_read_degraded:
-            write_audit_log(
-                f"[HA][ENTRY_REFUSED_DEGRADED] {symbol} side={side} — config "
-                f"read degraded this cycle; entry refused (params would fall "
-                f"back to defaults). Fix the machine's I/O/fd issue."
-            )
-            record_alert(
-                code="RECONCILE_NEEDED",
-                message=(
-                    f"{symbol} ({side}): HA_V1 entry refused — strategy config "
-                    f"could not be read cleanly (I/O fault). No order placed."
-                ),
-                severity="warning",
-                strategy_id=self.strategy_id,
-                symbol=symbol,
-                mode=mode.lower(),
-            )
+        # ── ONE_READ_MORE_20270102 ── (DEF-465) mode, size and target from ONE reading (the engine hands over the one it has decided by). None = the
+        # file cannot be read: no trade, settings_to_trade() says it. WAS: the mode asked whether its own reading had failed, the lots did not.
+        cfg = cfg or settings_to_trade(self.strategy_id, symbol)
+        if cfg is None:
             return False
-        # ── DEGRADED_HOLD END ─────────────────────────────────────
+        mode = self._mode(cfg)
 
         if mode == "OFF":
             write_audit_log(
@@ -576,10 +542,10 @@ class HATradeManager:
             )
             return False
 
-        rr   = self._rr()
-        qty  = self._qty()
+        rr   = self._rr(cfg)
+        qty  = self._qty(cfg)
 
-        risk_block = evaluate_strategy_risk(self.strategy_id)
+        risk_block = evaluate_strategy_risk(self.strategy_id, cfg)   # ── ONE_READ_MORE_20270102 ── (the limits from the same reading)
         if risk_block:
             write_audit_log(
                 f"[HA][RISK_BLOCK] {symbol} side={side} reason={risk_block}"
@@ -596,7 +562,7 @@ class HATradeManager:
 
         # TP from SIGNAL entry (fill-independent), then optional override.
         rr_tp    = entry_ltp + risk * rr
-        tp_price = self._apply_target_override(entry_ltp, rr_tp)
+        tp_price = self._apply_target_override(entry_ltp, rr_tp, cfg)
 
         write_audit_log(
             f"[HA][ENTRY] {symbol} side={side} mode={mode} "
@@ -605,7 +571,7 @@ class HATradeManager:
         )
 
         if mode == "PAPER":
-            return self._enter_paper(symbol, side, entry_ltp, sl_price, tp_price)
+            return self._enter_paper(symbol, side, entry_ltp, sl_price, tp_price, cfg)
         else:
             return self._enter_live(symbol, side, entry_ltp, sl_price, tp_price, qty)
 
@@ -613,7 +579,7 @@ class HATradeManager:
 
     def _enter_paper(
         self, symbol: str, side: str,
-        entry_ltp: float, sl_price: float, tp_price: float,
+        entry_ltp: float, sl_price: float, tp_price: float, cfg: dict,
     ) -> bool:
         paper_id = PaperTradeRecorder.record_entry(
             strategy_id=self.strategy_id,
@@ -623,6 +589,7 @@ class HATradeManager:
             sl_price=sl_price,
             tp_price=tp_price,
             candle_ts=int(datetime.now().timestamp()),
+            cfg=cfg,
         )
         if not paper_id:
             write_audit_log(

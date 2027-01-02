@@ -65,6 +65,7 @@ from app.marketdata.ltp_store import LTPStore
 from app.trading.paper_trade_recorder import PaperTradeRecorder
 from app.config.strategy_loader import load_strategy_config
 from app.risk import execution_modes as _xm   # ── FLEET_MODES_20260923 ──
+from app.risk.unread_settings import mode_to_trade, settings_to_trade   # ── ONE_READ_MORE_20270102 ──
 from app.db.paper_trades_repo import (
     get_open_paper_trades_by_side,
     get_paper_trade_by_id,
@@ -170,7 +171,7 @@ class BBTradeManager:
     # ==================================================
 
 
-    def _live_trade_mode(self) -> str:
+    def _live_trade_mode(self, cfg: dict | None = None) -> str:
         """
         Effective trade mode from live config, honoring a mid-session flip.
  
@@ -185,9 +186,12 @@ class BBTradeManager:
         change to avoid spam).
         """
         try:
-            cfg  = load_strategy_config(self.strategy_id)
-            _m4  = _xm.normalize(cfg.get("trade_execution_mode", self._startup_trade_mode),
-                                 default=self._startup_trade_mode)   # ── FLEET_MODES_20260923 ──
+            if cfg is not None:                            # ── ONE_READ_MORE_20270102 ── a new trade: the reading it goes by
+                _m4 = mode_to_trade(cfg)
+            else:
+                cfg  = load_strategy_config(self.strategy_id)
+                _m4  = _xm.normalize(cfg.get("trade_execution_mode", self._startup_trade_mode),
+                                     default=self._startup_trade_mode)   # ── FLEET_MODES_20260923 ──
             self._entries_off = (_m4 == "OFF")             # OFF = no new entries
             mode = _xm.book(_m4)                           # PAPER_LIVE → LIVE branch
             if mode not in ("LIVE", "PAPER"):
@@ -241,58 +245,59 @@ class BBTradeManager:
         except Exception:
             pass
 
-    def _live_sl_pct(self) -> float:
+    # ── ONE_READ_MORE_20270102 ── (DEF-465) cfg = the ONE reading of the settings the new trade goes by. WAS: each of these read the file again.
+    def _live_sl_pct(self, cfg: dict) -> float:
         try:
             return float(
-                load_strategy_config(self.strategy_id).get(
+                cfg.get(
                     "sl_pct", self._sl_percent_fallback
                 ) or 0
             )
         except Exception:
             return self._sl_percent_fallback
 
-    def _live_tp_pct(self) -> float:
+    def _live_tp_pct(self, cfg: dict) -> float:
         """Single-target TP %. Also used as TP1 fallback in multiple-targets mode."""
         try:
             return float(
-                load_strategy_config(self.strategy_id).get(
+                cfg.get(
                     "tp_pct", self._tp_percent_fallback
                 ) or 0
             )
         except Exception:
             return self._tp_percent_fallback
 
-    def _live_tp1_pct(self) -> float:
+    def _live_tp1_pct(self, cfg: dict) -> float:
         try:
             return float(
-                load_strategy_config(self.strategy_id).get(
-                    "tp1_pct", self._live_tp_pct()
+                cfg.get(
+                    "tp1_pct", self._live_tp_pct(cfg)
                 ) or 0
             )
         except Exception:
-            return self._live_tp_pct()
+            return self._live_tp_pct(cfg)
 
-    def _live_tp2_pct(self) -> float:
+    def _live_tp2_pct(self, cfg: dict) -> float:
         try:
             return float(
-                load_strategy_config(self.strategy_id).get(
-                    "tp2_pct", self._live_tp_pct()
+                cfg.get(
+                    "tp2_pct", self._live_tp_pct(cfg)
                 ) or 0
             )
         except Exception:
-            return self._live_tp_pct()
+            return self._live_tp_pct(cfg)
 
-    def _live_max_premium(self) -> float:
+    def _live_max_premium(self, cfg: dict) -> float:
         try:
             return float(
-                load_strategy_config(self.strategy_id).get(
+                cfg.get(
                     "max_premium", self._max_premium_fallback
                 ) or self._max_premium_fallback
             )
         except Exception:
             return self._max_premium_fallback
 
-    def _live_lots(self, side: str | None = None) -> int:
+    def _live_lots(self, cfg: dict, side: str | None = None) -> int:
         """
         Lots for the entering side.
 
@@ -305,7 +310,6 @@ class BBTradeManager:
           - BB_V1 keeps the unified "lots" (legacy ce_lots fallback).
         """
         try:
-            cfg = load_strategy_config(self.strategy_id)
             if self.strategy_id == "BB_V2":
                 if side == "PE":
                     v = cfg.get("pe_lots") or cfg.get("ce_lots")
@@ -318,30 +322,29 @@ class BBTradeManager:
         except Exception:
             return self.default_lot_count
 
-    def _live_multiple_targets(self) -> bool:
+    def _live_multiple_targets(self, cfg: dict) -> bool:
         try:
             return bool(
-                load_strategy_config(self.strategy_id).get("multiple_targets", False)
+                cfg.get("multiple_targets", False)
             )
         except Exception:
             return False
 
-    def _live_trailing_sl(self) -> bool:
+    def _live_trailing_sl(self, cfg: dict) -> bool:
         try:
             return bool(
-                load_strategy_config(self.strategy_id).get("trailing_sl", False)
+                cfg.get("trailing_sl", False)
             )
         except Exception:
             return False
 
-    def _live_leg_lots(self, leg: int) -> int:
+    def _live_leg_lots(self, cfg: dict, leg: int) -> int:
         """
         Returns lots for leg 1 or leg 2 in multiple-targets mode.
         Falls back to half the total lots if not explicitly set.
         """
         try:
-            cfg   = load_strategy_config(self.strategy_id)
-            total = self._live_lots()   # BB_V1-only path (multiple targets)
+            total = self._live_lots(cfg)   # BB_V1-only path (multiple targets)
             key   = "lots_leg1" if leg == 1 else "lots_leg2"
             val   = cfg.get(key)
             if val is not None:
@@ -365,10 +368,17 @@ class BBTradeManager:
         if not signal or not signal.action:
             return
 
-        effective_mode = self._live_trade_mode()
+        # ── ONE_READ_MORE_20270102 ── (DEF-465) a new trade goes by ONE reading, from its mode to its lots. None = the file cannot be read: no
+        # trade, it uses up none of the day's trades, and settings_to_trade() says it. An exit goes on as before, whatever the file does.
+        cfg = None
+        if str(signal.action).startswith("ENTER"):
+            cfg = settings_to_trade(self.strategy_id, f"BANKNIFTY {signal.action[-2:]}")
+            if cfg is None:
+                return
+        effective_mode = self._live_trade_mode(cfg)
 
         now           = datetime.now().strftime("%H:%M")
-        live_cfg      = load_strategy_config(self.strategy_id)
+        live_cfg      = cfg or load_strategy_config(self.strategy_id)
         session_start = live_cfg.get("session_start", "09:15")
         session_end   = live_cfg.get("session_end",   "15:15")
 
@@ -397,7 +407,7 @@ class BBTradeManager:
                 write_audit_log("[BB][SKIP] CE already in trade")
                 return
             self.signal_engine.confirm_entry("CE")
-            if not self._enter("CE", effective_mode=effective_mode):
+            if not self._enter("CE", effective_mode=effective_mode, cfg=cfg):
                 self.signal_engine.notify_exit("CE")
 
         elif signal.action == "ENTER_PE":
@@ -405,14 +415,14 @@ class BBTradeManager:
                 write_audit_log("[BB][SKIP] PE already in trade")
                 return
             self.signal_engine.confirm_entry("PE")
-            if not self._enter("PE", effective_mode=effective_mode):
+            if not self._enter("PE", effective_mode=effective_mode, cfg=cfg):
                 self.signal_engine.notify_exit("PE")
 
     # ==================================================
     # ENTRY
     # ==================================================
 
-    def _enter(self, side: str, effective_mode: str) -> bool:
+    def _enter(self, side: str, effective_mode: str, cfg: dict | None = None) -> bool:
         """
         Returns True if entry was confirmed, False on any abort.
 
@@ -422,12 +432,15 @@ class BBTradeManager:
           - Places TWO GTTs (leg1: sl/tp1, leg2: sl/tp2)
           - Registers both legs in state manager
         """
+        cfg = cfg or settings_to_trade(self.strategy_id, f"BANKNIFTY {side}")      # ── ONE_READ_MORE_20270102 ──
+        if cfg is None:
+            return False
         write_audit_log(
             f"[STRATEGY={self.strategy_id}][{effective_mode}] "
             f"[ENTRY_ATTEMPT] side={side}"
         )
 
-        risk = evaluate_strategy_risk(self.strategy_id)
+        risk = evaluate_strategy_risk(self.strategy_id, cfg)   # ── ONE_READ_MORE_20270102 ── (the limits from the same reading)
         if risk:
                 write_audit_log(
                     f"[STRATEGY={self.strategy_id}][{effective_mode}][RISK_BLOCK] "
@@ -440,23 +453,23 @@ class BBTradeManager:
             write_audit_log("[BB][ENTRY_ABORT] No FUT LTP")
             return False
 
-        live_max_premium   = self._live_max_premium()
-        multiple_targets   = self._live_multiple_targets()
-        total_lots         = self._live_lots(side)   # BB_LOTS_FIX: side-aware
-        live_sl_pct        = self._live_sl_pct()
+        live_max_premium   = self._live_max_premium(cfg)
+        multiple_targets   = self._live_multiple_targets(cfg)
+        total_lots         = self._live_lots(cfg, side)   # BB_LOTS_FIX: side-aware
+        live_sl_pct        = self._live_sl_pct(cfg)
 
         # Resolve TP percentages
         if multiple_targets:
-            tp1_pct    = self._live_tp1_pct()
-            tp2_pct    = self._live_tp2_pct()
-            leg1_lots  = self._live_leg_lots(1)
-            leg2_lots  = self._live_leg_lots(2)
+            tp1_pct    = self._live_tp1_pct(cfg)
+            tp2_pct    = self._live_tp2_pct(cfg)
+            leg1_lots  = self._live_leg_lots(cfg, 1)
+            leg2_lots  = self._live_leg_lots(cfg, 2)
             # Safety guard
             if leg1_lots + leg2_lots != total_lots:
                 leg1_lots = (total_lots + 1) // 2
                 leg2_lots = total_lots // 2
         else:
-            tp1_pct   = self._live_tp_pct()
+            tp1_pct   = self._live_tp_pct(cfg)
             tp2_pct   = 0.0
             leg1_lots = total_lots
             leg2_lots = 0
@@ -506,6 +519,7 @@ class BBTradeManager:
                 sl_price=sl_price,
                 tp_price=tp_price,
                 candle_ts=int(datetime.now().timestamp()),
+                cfg=cfg,
             )
             if not paper_trade_id:
                 write_audit_log(

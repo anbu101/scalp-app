@@ -443,15 +443,16 @@ def others():
             keep, mod.write_audit_log = mod.write_audit_log, log.append
             m._enter("CE", effective_mode="LIVE")
             mod.write_audit_log = keep
-            got[sid, real, bad is always, bad is never] = log[-1].split("reason=")[-1].split("] ")[-1] + ("" if not PHONE and said() in ([], SAID[LOSS]) else " + said")
+            # ── ONE_READ_MORE_20270102 ── the entry takes ONE reading, for the limits too: without it there is no attempt at all, and nothing in the log
+            got[sid, real, bad is always, bad is never] = (log[-1].split("reason=")[-1].split("] ")[-1] if log else UNREAD) + ("" if not PHONE and said() in ([], SAID[LOSS]) else " + said")
     want = {(-12000, False, True): LOSS, (-12000, True, False): UNREAD, (-3000, True, False): UNREAD, (-3000, False, True): "No FUT LTP", (-12000, False, False): LOSS}
     check("TC-KEPT-0064", "Bollinger V1 and V2: the limit reached is no entry, also when a reading fails; the file stays away: no entry, and no message", all(v == want[k[1:]] for k, v in got.items()) and len(got) == 10, got)
     got = {}
     for real, bad in ((-12000, never), (-12000, always), (-3000, always), (-3000, never), (-12000, lambda n: n == 1)):
         day("HA_V1", "LIVE", real, 0, bad, max_loss=10000)
         m = object.__new__(HATradeManager)
-        m.strategy_id, m._cfg_read_degraded = "HA_V1", False                     # (its own reading went well, the one of the limit is the next)
-        m._mode, m._rr, m._qty, m._apply_target_override = (lambda: "LIVE"), (lambda: 2.0), (lambda: 65), (lambda e, tp: tp)
+        m.strategy_id = "HA_V1"                                                  # ── ONE_READ_MORE_20270102 ── (one reading for mode, size and limits)
+        m._mode, m._rr, m._qty, m._apply_target_override = (lambda cfg: "LIVE"), (lambda cfg: 2.0), (lambda cfg: 65), (lambda e, tp, cfg: tp)
         m._enter_live = lambda *a: SOLD.append(a[-1]) or True
         m.enter(SYM, "PE", 100.0, 90.0)
         got[real, bad is always, bad is never] = (SOLD[:], not PHONE and said() in ([], SAID[LOSS]))
