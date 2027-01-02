@@ -24,7 +24,7 @@ router = APIRouter()
 
 # ── UI_SAY_IT_20261225 ── (TD-356) the report's lines are the strategies' own notes (engines, leg ids, names of rules). A licence
 # that is not the admin's gets those that KillSwitch.jsx words for it: what is still open and what to do. `left` stays as it is.
-_SAID = ("GTT ", "watching:", "positions flat", "The strategy is not running")
+_SAID = ("GTT ", "watching:", "positions flat", "The strategy is not running", kill_switch.PAPER_LATER)   # ── SETTINGS_KEPT_20270102 ── the last one
 _CONTRACT, _LEG = re.compile(r"[A-Z]{3,}\w*\d[CP]E\b"), re.compile(r"^\S+ (?=[A-Z]{3,}\w*\d[CP]E\b)")
 
 

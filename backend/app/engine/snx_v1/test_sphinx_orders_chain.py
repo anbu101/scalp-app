@@ -31,6 +31,7 @@ SYM, SYM2 = M.sym("S", D1, _k, 0), M.sym("S", D1, _k + 200, 0)
 AUDIT, EVENTS, HOW, CUR, PHONE = [], [], {}, {}, []
 SAY = lambda m: AUDIT.append(m)                                                  # noqa: E731
 IG.start_poll = lambda *a, **k: None                                             # the app's watch over late orders has its own thread: not on this clock
+REAL_MODE, REAL_FLIP = KS._mode, KS._flip_to_paper                               # ── SETTINGS_KEPT_20270102 ── (kill() puts others in their place)
 
 
 class Zerodha:
@@ -1110,6 +1111,57 @@ def main():
         got.append((one, m.mode(), len(flips)))
     check("TC-SPH-0322", "KILL, and the app is closed within a second, with a trade open or with a buy that has no answer yet: after the start what is held, or what that order still brings, is sold at once, Sphinx goes to "
           "PAPER, and when the user sets it to LIVE again later it stays there", got == [((0, [(200, "CLOSED", "KILL")], ["SNX_V1"], "PAPER", False), "LIVE", 1)] * 2, (got, state()))
+
+    # ── SETTINGS_KEPT_20270102 BEGIN ── (TD-455, DEF-466) KILL's own reading and its switch, on the settings this engine goes by; `blind`: they cannot be read
+    print("KILL, and the settings cannot be read")
+    from app.engine.snx_v1.sphinx_manager import SphinxManager
+    blind, later, note = [False], [], T.OR.SphinxOrders._note_file("kill")
+    chain()
+    kill()                                                                       # (its stand-ins for the clock, the book and the alerts)
+    KS._mode, KS._flip_to_paper, KS._spawn = REAL_MODE, REAL_FLIP, later.append
+    KS.load_strategy_config_ex = lambda sid: (dict(core.FLAT_DEFAULTS), True) if blind[0] else (dict(CUR["e"].flat if sid == "SNX_V1" else {}), False)
+    KS.last_mode, KS.save_strategy_config = lambda sid: "LIVE" if sid == "SNX_V1" else "", lambda sid, cfg: CUR["e"].flat.update(cfg)
+
+    def app(**k):
+        """chain(), and the manager reads its settings the same way."""
+        K, m, e, buy = chain(**k)
+        m.read = lambda: (dict(core.FLAT_DEFAULTS), True) if blind[0] else SphinxManager.read(m)
+        m.read()
+        RT._MANAGER, RT._ENGINE = m, e
+        KS.register_adapter("SNX_V1", m.kill_adapter)
+        KC._ex = lambda sid: m.executor._router(m.executor.broker)
+        KS._HOLD.clear()
+        return K, m, e, buy
+    K, m, e, buy = app()
+    buy()
+    goes_on(e, 2, 100.0)
+    mine, blind[0] = dict(e.flat), True
+    r = KS.kill("SNX_V1")
+    one = (r["ok"], r["closed"], r["mode_flipped"], r.get("mode_waits"), K.account(), m.killed is not None, note.exists(), e.flat == mine, len(later))
+    b2 = buy()
+    goes_on(e, 120, 100.0)
+    blind[0] = False                                                             # readable again, LIVE with the user's lots, and a signal comes before the app has looked
+    b3 = buy()
+    ON.kill_begins("SNX_V1", True), ON.kill_ends("SNX_V1")
+    gate = ON.open_refused("SNX_V1", None, lambda: True)
+    check("TC-KEPT-0030", "a real Sphinx trade is closed while the settings cannot be read: sold once, nothing is saved, Sphinx keeps the KILL in mind; no buy at the next signals, not even in the seconds in which they can be read again "
+          "and still say LIVE", one == (True, 1, False, True, 0, True, True, True, 1) and b2 is None and b3 is None and "not on PAPER yet" in str(gate) and sent() == [("BUY", 200), ("SELL", 200)], (r, one, b2, b3, gate, state()))
+    blind[0] = True
+    K, m, e, _ = app(keep=True, t0="12:10", t1="12:10")                          # the app is closed and started again
+    KS.take_up()
+    goes_on(e, 60, 100.0)
+    _, blind[0] = m.read(), False
+    b4 = m.open_trade(symbol=SYM2, token=TOK[SYM2], side="CE", leg="break", ltp=100.0, sig_ts=(int(CLOCK.t) // 60 - 1) * 60, stop_frac=.25, lot=20)
+    was = (b4, m.killed is not None, e.flat["trade_execution_mode"], K.account())
+    later.pop()()
+    got = (e.flat["trade_execution_mode"], {k for k in e.flat if e.flat[k] != mine.get(k)}, m.killed, note.exists(), KS._HOLD, KS._hold_note("SNX_V1").exists())
+    check("TC-KEPT-0031", "the app is started again meanwhile: no buy either; then Sphinx goes to PAPER with the user's own settings, and both notes of the KILL are gone", was == (None, True, "LIVE", 0)
+          and got == ("PAPER", {"trade_execution_mode"}, None, False, {}, False) and sent() == [("BUY", 200), ("SELL", 200)], (was, got, state()))
+    ON._reset_for_tests()
+    e.flat.update(trade_execution_mode="LIVE")                                   # the user, later
+    b5 = m.open_trade(symbol=SYM2, token=TOK[SYM2], side="CE", leg="break", ltp=100.0, sig_ts=(int(CLOCK.t) // 60 - 1) * 60, stop_frac=.25, lot=20)
+    check("TC-KEPT-0032", "the user sets it to LIVE again after that: it buys as before", b5 is not None and sent()[2:] == [("BUY", 200)], (b5, state()))
+    # ── SETTINGS_KEPT_20270102 END ──
 
     print("units that a given-up sale has sold")
 

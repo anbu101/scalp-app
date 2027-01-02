@@ -95,8 +95,18 @@
 #     has on its way at the broker comes to an end first, and once it is flat (and on
 #     PAPER) the broker says what is left. Something left is "left" in the report, with
 #     ok False, and nothing is ever sent for it.
+#
+# ── SETTINGS_KEPT_20270102 ── (DEF-466; decided by Anbu on 2 Jan 2027) the settings file is there and cannot be read: too many open files, a
+# disk fault, a damaged file. The loader gives the app's built-in settings then (10 lots for most, every switch on).
+#   * Nothing is saved from them. WAS: they went over the user's own, with the mode on PAPER, and the next switch to LIVE began with 10 lots.
+#   * KILL closes all the same when the settings said LIVE at the last reading that came through, or when the app has a real position or
+#     order of the strategy. WAS: refused, "not in LIVE mode". A watch goes on too. WAS: it stopped after one reading that failed.
+#   * Everything closed, and they still cannot be read: the switch to PAPER waits ("mode_waits" in the report, _hold). Until it is done the
+#     strategy opens no new real trade, also after a restart of the app. As soon as they can be read it goes to PAPER, and that is said.
 # ============================================================================
 
+import errno
+import shutil
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -104,7 +114,7 @@ from typing import Callable, Dict, Optional
 
 from app.event_bus.audit_logger import write_audit_log
 from app.event_bus.inapp_events import record_alert
-from app.config.strategy_loader import load_strategy_config, save_strategy_config
+from app.config.strategy_loader import last_mode, load_strategy_config_ex, save_strategy_config   # ── SETTINGS_KEPT_20270102 ──
 
 IST = timezone(timedelta(minutes=330))
 
@@ -128,28 +138,60 @@ _LOCKS: Dict[str, threading.Lock] = {sid: threading.Lock() for sid in KILL_STRAT
 # helpers
 # ============================================================================
 
+UNREAD = "UNREAD"                   # ── SETTINGS_KEPT_20270102 ── no mode: the settings cannot be read at this moment
+FLIP_TRIES, FLIP_PAUSE = 5, 0.5     # they are asked for so often before the switch to PAPER has to wait
+
+
 def _mode(sid: str) -> str:
+    """OFF, PAPER, LIVE … as the settings say it now, or UNREAD."""
     try:
-        cfg = load_strategy_config(sid) or {}
-        return str(cfg.get("trade_execution_mode") or "OFF").upper()
-    except Exception as e:
+        cfg, unread = load_strategy_config_ex(sid)
+        return UNREAD if unread else str((cfg or {}).get("trade_execution_mode") or "OFF").upper()
+    except Exception as e:                          # what stands in the file is no settings
         write_audit_log(f"[KILL][{sid}][CFG_READ_ERR] {e!r}")
-        return "OFF"
+        return UNREAD                               # WAS: "OFF"
 
 
-def _flip_to_paper(sid: str) -> bool:
+def _mode_said(sid: str) -> str:
+    """For a page: the mode now, or the one they said last while they cannot be read."""
+    mode = _mode(sid)
+    return mode if mode != UNREAD else last_mode(sid) or "UNKNOWN"
+
+
+def _flip_to_paper(sid: str, tries: int = FLIP_TRIES) -> Optional[bool]:
     """Atomic mode flip (same tempfile+fsync+replace path Settings uses).
-    Called ONLY after the adapter verified flat."""
-    try:
-        cfg = load_strategy_config(sid) or {}
-        prev = cfg.get("trade_execution_mode")
-        cfg["trade_execution_mode"] = "PAPER"
-        save_strategy_config(sid, cfg)
+    Called ONLY after the adapter verified flat.
+    ── SETTINGS_KEPT_20270102 ── True = on PAPER, False = it could not be saved, None = the settings cannot be read: nothing was saved."""
+    for n in range(tries):
+        if n:
+            _sleep(FLIP_PAUSE)
+        try:
+            cfg, unread = load_strategy_config_ex(sid)
+        except Exception as e:
+            write_audit_log(f"[KILL][{sid}][CFG_READ_ERR] {e!r}")
+            unread = True
+        if unread:
+            if n == 0 and tries > 1:
+                _keep_note(sid, say=False)          # the app may be closed while this waits; a try that works takes it away again
+            continue
+        try:
+            cfg = cfg or {}
+            prev = cfg.get("trade_execution_mode")
+            cfg["trade_execution_mode"] = "PAPER"
+            save_strategy_config(sid, cfg)
+        except Exception as e:
+            if getattr(e, "errno", None) in (errno.EMFILE, errno.ENFILE):
+                continue                            # too many open files, a moment after the reading: the same fault
+            write_audit_log(f"[KILL][{sid}][MODE_FLIP_FAIL] {e!r}")
+            with _HOLD_LOCK:
+                if sid not in _HOLD:
+                    _drop_note(sid)
+            return False
         write_audit_log(f"[KILL][{sid}] mode {prev} → PAPER")
+        _hold_over(sid)
         return True
-    except Exception as e:
-        write_audit_log(f"[KILL][{sid}][MODE_FLIP_FAIL] {e!r}")
-        return False
+    write_audit_log(f"[KILL][{sid}] its settings cannot be read: nothing is saved over them, the switch to PAPER waits")
+    return None
 
 
 def _open_trades_rows(sid: str) -> int:
@@ -235,11 +277,142 @@ def _at_the_broker(sid: str) -> dict:
 
 
 def _notify_critical(msg: str):
+    _phone(msg, "error")
+
+
+def _phone(msg: str, severity: str, sid: Optional[str] = None) -> None:      # ── SETTINGS_KEPT_20270102 ── (what is no emergency gets no siren)
+    """sid: what stands in the bell already is not put there once more. It is on PAPER by then, and goes to the phone all the same."""
     try:
         from app.api.telegram_api import notify_critical
-        notify_critical({"message": msg, "severity": "error"})
+        notify_critical({"message": msg, "severity": severity, **({"strategy_id": sid, "mode": "LIVE"} if sid else {})})
     except Exception:
         pass
+
+
+# ── SETTINGS_KEPT_20270102 BEGIN ── (DEF-466) closed by KILL, and its settings cannot be read: the switch to PAPER waits
+PAPER_LATER = ("Its settings cannot be read now, so nothing was changed in them. It opens no new LIVE trade, and the app sets it to PAPER "
+               "as soon as they can be read.")
+NOT_KEPT = " If the app is restarted before that, set it to PAPER in Settings."
+HOLD_LATER = 30.0                       # they are looked at so often once the switch has waited for WATCH_SECS
+_HOLD: Dict[str, Optional[object]] = {}      # the strategies whose switch waits -> the mark of the thread that will do it, None = there is none
+_HOLD_LOCK = threading.Lock()
+
+
+def _hold_note(sid: str):
+    """For a restart of the app. A folder, not a file: with too many open files no file can be written, and an empty folder can be made."""
+    from app.utils.app_paths import STATE_DIR
+    return STATE_DIR / f"kill_waits_{sid}"
+
+
+def _keep_note(sid: str, say: bool = True) -> bool:
+    try:
+        _hold_note(sid).mkdir(parents=True, exist_ok=True)
+        return True
+    except Exception as e:
+        if say:
+            write_audit_log(f"[KILL][{sid}][HOLD] no note on disk, a restart would forget it: {e!r}")
+        return False
+
+
+def _drop_note(sid: str) -> None:
+    """Without a file slot, like the note itself: one that stayed would take the strategy off LIVE at some later start of the app."""
+    try:
+        note = _hold_note(sid)
+        try:
+            note.rmdir()
+        except FileNotFoundError:
+            pass
+        except OSError:                             # Finder leaves a file of its own in a folder that was looked at
+            gone = note.with_name(f"kill_waited_{sid}_{time.time_ns()}")
+            note.rename(gone)
+            shutil.rmtree(gone, ignore_errors=True)
+    except Exception as e:
+        write_audit_log(f"[KILL][{sid}][HOLD] its note is still on disk: {e!r}")
+
+
+def _hold(sid: str) -> bool:
+    """No new real trade of this strategy before it is on PAPER. → is it on disk too?"""
+    from app.execution import order_notes as ON
+    with _HOLD_LOCK:
+        ON.kill_holds(sid, True)
+        kept = _keep_note(sid)
+        running, me = _HOLD.get(sid), object()
+        _HOLD[sid] = running or me
+    if not running:
+        try:
+            _spawn(lambda: _switch_later(sid, me))
+        except Exception as e:                      # no thread to be had: the next KILL tries again, or the next start of the app
+            _HOLD[sid] = None
+            write_audit_log(f"[KILL][{sid}][HOLD] nobody can switch it later: {e!r}")
+    return kept
+
+
+def _hold_over(sid: str) -> None:
+    """It is on PAPER, or the user has set another mode himself."""
+    with _HOLD_LOCK:
+        if sid in _HOLD:
+            from app.execution import order_notes as ON
+            del _HOLD[sid]
+            ON.kill_holds(sid, False)
+        _drop_note(sid)
+
+
+def _switch_later(sid: str, me: object) -> None:
+    """Background: to PAPER as soon as the settings can be read, however long that takes."""
+    t0, told = _clock(), False
+    try:
+        while True:
+            _sleep(WATCH_POLL if _clock() - t0 < WATCH_SECS else HOLD_LATER)
+            if _HOLD.get(sid) is not me:            # done meanwhile: by the next KILL, or by Sphinx itself after a restart (and a later KILL may wait again)
+                return
+            mode = _mode(sid)
+            if mode == UNREAD:
+                with _HOLD_LOCK:
+                    if _HOLD.get(sid) is me:
+                        _keep_note(sid, say=False)
+                continue
+            if mode not in LIVE_MODES:
+                write_audit_log(f"[KILL][{sid}][HOLD] mode is {mode} already — nothing to switch")
+                _hold_over(sid)
+                return
+            flipped = _flip_to_paper(sid, tries=1)
+            if flipped:
+                if sid in _SNX_LIKE:
+                    _snx(sid, lambda m: m.kill_pressed(False))
+                _say_paper(sid)
+                return
+            if flipped is False and not told:       # they can be read, and not be saved (a full disk): it goes on trying, and opens nothing
+                told = True
+                text = f"{sid} KILL: its settings can be read again, but MODE FLIP FAILED. Set it to PAPER in Settings; it opens no new LIVE trade before that."
+                record_alert("KILL_SWITCH", text, severity="error", strategy_id=sid)
+                _phone(text, "error", sid)
+    except Exception as e:
+        write_audit_log(f"[KILL][{sid}][HOLD] {e!r}")
+    finally:
+        with _HOLD_LOCK:
+            if _HOLD.get(sid) is me:
+                _HOLD[sid] = None
+
+
+def _say_paper(sid: str) -> None:
+    """The whole story once more: with too many open files the first message may never have reached the phone."""
+    text = f"{sid} KILL: it was closed before, but its settings could not be read then. They can be read again: mode → PAPER."
+    record_alert("KILL_SWITCH", text, severity="info", strategy_id=sid)
+    _phone(text, "info", sid)
+
+
+def _paper_later(sid: str) -> str:
+    """KILL got it flat, and its settings cannot be read. → what is to be said about it."""
+    return PAPER_LATER if _hold(sid) else PAPER_LATER + NOT_KEPT
+
+
+def take_up() -> None:
+    """At the start of the app, before any strategy runs: a switch that still had to wait when the app was closed goes on waiting."""
+    for sid in list(KILL_STRATEGIES):
+        if _hold_note(sid).exists():
+            write_audit_log(f"[KILL][{sid}][HOLD] from before the restart: no new LIVE trade before it is on PAPER")
+            _hold(sid)
+# ── SETTINGS_KEPT_20270102 END ──
 
 
 # ── KILL_PAPER_FLIP_20261123 BEGIN ── settle, verifiers, result contract ──
@@ -461,18 +634,29 @@ def _watch_and_flip(sid: str, gen: int) -> None:
 def now_flat(sid: str) -> None:
     """It is flat now: the mode goes to PAPER, and that is said. (── SNX_LIVE_SAFE_20261228 ── a function of its own: Sphinx calls it for a KILL
     that was not through when the app was closed.)"""
+    waited = sid in _HOLD                           # ── SETTINGS_KEPT_20270102 ──
     flipped = _flip_to_paper(sid)
     if flipped and sid in _SNX_LIKE:
         _snx(sid, lambda m: m.kill_pressed(False))
     write_audit_log(f"[KILL][{sid}][WATCH] flat now — "
-                    f"mode_flipped={flipped}")
-    record_alert("KILL_SWITCH",
-                 f"{sid}: now flat — "
-                 + ("mode → PAPER" if flipped else
-                    "MODE FLIP FAILED, set PAPER in Settings"),
-                 severity="info" if flipped else "error",
-                 strategy_id=sid)
-    if not flipped:
+                    f"mode_flipped={bool(flipped)}")
+    if flipped is None:                             # ── SETTINGS_KEPT_20270102 ──
+        text = f"{sid} KILL: now flat. {_paper_later(sid)}"
+        if sid in _SNX_LIKE:                        # after a restart it has just let go of the KILL itself
+            _snx(sid, lambda m: m.kill_pressed())
+        if not waited:                              # else that has been said
+            record_alert("KILL_SWITCH", text, severity="warning", strategy_id=sid)
+            _phone(text, "warning", sid)
+    elif flipped and waited:
+        _say_paper(sid)
+    else:
+        record_alert("KILL_SWITCH",
+                     f"{sid}: now flat — "
+                     + ("mode → PAPER" if flipped else
+                        "MODE FLIP FAILED, set PAPER in Settings"),
+                     severity="info" if flipped else "error",
+                     strategy_id=sid)
+    if flipped is False:
         _notify_critical(f"{sid} KILL: flat, but the PAPER mode "
                          f"flip failed — set it manually.")
     _at_the_broker(sid)                             # ── ACCOUNT_GUARD_20261224 ──
@@ -487,7 +671,7 @@ def _watch(sid: str, gen: int) -> None:
         if _WATCH_GEN.get(sid) != gen:
             return
         mode = _mode(sid)
-        if mode not in LIVE_MODES:
+        if mode not in LIVE_MODES and mode != UNREAD:      # ── SETTINGS_KEPT_20270102 ── WAS: one reading that failed counted as PAPER
             write_audit_log(f"[KILL][{sid}][WATCH] mode is now {mode} — "
                             f"stopped watching")
             return
@@ -729,10 +913,13 @@ def _ic_live_group_open(sid: str) -> bool:
         return False
 
 
-def eligibility() -> Dict[str, dict]:
+def eligibility(only: Optional[str] = None) -> Dict[str, dict]:
     out = {}
-    for sid in KILL_STRATEGIES:
+    for sid in ([only] if only else KILL_STRATEGIES):
         mode = _mode(sid)
+        unread = mode == UNREAD                       # ── SETTINGS_KEPT_20270102 ── (DEF-466) then the mode they said last counts
+        if unread:
+            mode = last_mode(sid) or "UNKNOWN"
         eligible = (mode in ("LIVE", "PAPER_LIVE"))   # ── FLEET_MODES_20260923 ──
         reason = "LIVE mode" if eligible else ""
         if sid in ("IC_V1", "IC_V2", "IC_V4") and not eligible \
@@ -741,6 +928,10 @@ def eligibility() -> Dict[str, dict]:
             reason = f"LIVE group open (mode {mode})"
         elif sid in _SNX_LIKE and not eligible and _snx(sid, lambda m: m.live_left(), say=False):      # ── SNX_LIVE_SAFE_20261228 ── the same for Sphinx's (and Beacon's) real trade or order
             eligible, reason = True, f"LIVE trade or order open (mode {mode})"
+        if unread and not eligible:                   # ── SETTINGS_KEPT_20270102 ──
+            left = _book_left(sid)                    # -1 = the book cannot be read either: KILL may look, but not at one that said PAPER or OFF before
+            if left > 0 or _entry_on_way(sid) or (left < 0 and mode == "UNKNOWN"):
+                eligible, reason = True, "LIVE trade or order open, its settings cannot be read"
         out[sid] = {"eligible": eligible, "mode": mode, "reason": reason,
                     "in_flight": _LOCKS[sid].locked()}
     return out
@@ -759,7 +950,7 @@ def _kill(strategy_id: str) -> dict:
     if sid not in _ADAPTERS:
         return {"ok": False, "error": "UNKNOWN_STRATEGY", "strategy_id": sid}
 
-    elig = eligibility().get(sid) or {}
+    elig = eligibility(sid).get(sid) or {}           # ── SETTINGS_KEPT_20270102 ── WAS: all strategies were asked first
     if not elig.get("eligible"):
         return {"ok": False, "error": "NOT_LIVE", "strategy_id": sid,
                 "mode": elig.get("mode")}
@@ -813,7 +1004,10 @@ def _kill(strategy_id: str) -> dict:
             flipped = _flip_to_paper(sid)
             if flipped and sold is not None:
                 _snx(sid, lambda m: m.kill_pressed(False))      # ── SNX_LIVE_SAFE_20261228 ──
-            if not flipped:
+            if flipped is None:                     # ── SETTINGS_KEPT_20270102 ──
+                later = _paper_later(sid)
+                detail.append(later)
+            elif not flipped:
                 detail.append("positions flat but MODE FLIP FAILED — "
                               "flip to PAPER manually in Settings")
                 _notify_critical(f"{sid} KILL: flat, but the PAPER mode "
@@ -822,13 +1016,15 @@ def _kill(strategy_id: str) -> dict:
                             f"mode_flipped={flipped}")
             record_alert("KILL_SWITCH",
                          f"{sid}: KILL complete — {closed} closed, flat"
-                         + (", mode → PAPER" if flipped else
+                         + (", mode → PAPER" if flipped else f". {later}" if flipped is None else
                             ", MODE FLIP FAILED"),
-                         severity="info" if flipped else "error",
+                         severity="info" if flipped else "warning" if flipped is None else "error",
                          strategy_id=sid)
+            if flipped is None:                     # ── SETTINGS_KEPT_20270102 ──
+                _phone(f"{sid} KILL: flat. {later}", "warning", sid)
             after = _at_the_broker(sid)             # ── ACCOUNT_GUARD_20261224 ──
             return {"ok": not after["left"], "strategy_id": sid, "closed": closed, "held": len(pre["held"]),
-                    "remaining": 0, "mode_flipped": flipped, "detail": detail, **after}
+                    "remaining": 0, "mode_flipped": bool(flipped), **({"mode_waits": True} if flipped is None else {}), "detail": detail, **after}
 
         # stuck (or unverifiable): NO mode flip — never label live as PAPER
         names = _checked("open_text", sid, "")      # ── ACCOUNT_GUARD_20261224 ──
@@ -854,7 +1050,7 @@ def _kill(strategy_id: str) -> dict:
             _notify_critical(f"{sid}: KILL waits for {waits}" + "".join(f" {t}" for t in pre["texts"]))
             record_alert("KILL_SWITCH", f"{sid}: KILL waits for {waits}", severity="error", strategy_id=sid)
             return {"ok": False, "strategy_id": sid, "closed": closed, "held": len(pre["held"]), "remaining": remaining, "mode_flipped": False,
-                    "detail": detail, "watching": watching, "mode": _mode(sid)}
+                    "detail": detail, "watching": watching, "mode": _mode_said(sid)}
         _notify_critical(f"{sid} KILL INCOMPLETE — "
                          f"{'unverified' if remaining < 0 else remaining} "
                          f"position(s) still open. Mode NOT flipped"

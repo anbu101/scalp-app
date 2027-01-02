@@ -585,6 +585,26 @@ TE.load_strategy_config_ex = lambda s: ({}, True)
 w.run("09:30:00")
 check("TC-ONTIME-0088", "…and if it cannot be read at all: no real order, no paper trade with the built-in 10 lots, and the day is said as skipped",
       not w.orders and not w.legs() and w.looks == [] and [c for c, _m in w.alerts] == ["TSG_SKIP"], (w.orders, w.legs(), w.alerts))
+# ── SETTINGS_KEPT_20270102 BEGIN ── (TD-455, DEF-470) the file cannot be read when the daily limits are looked up, the last look before the orders
+for secs, what in ((5.0, "for five seconds"), (999.0, "at all")):
+    for name, limit, hit in (("Tigris 2", TS, None), ("Icarus and Icefield", F.ICM, None), ("Tigris 2", TS, "MAX_LOSS_HIT"), ("Icarus and Icefield", F.ICM, "MAX_LOSS_HIT")):
+        tig = limit is TS
+        w = World(start="09:15:43") if tig else icarus_live()
+        t0 = at("09:16:0") if tig else at("09:18:0")
+        limit.check_strategy_max_loss = lambda sid: "SETTINGS_UNREADABLE" if w.t < t0 + secs else hit or False
+        w.run("09:30:00")
+        codes, lots_ = [a[0] for a in w.alerts], {o[3] for o in w.orders}
+        opened_ = entered_right(w) if tig else len(condor_of(w)) == 4 and lots_ == {195}
+        first_ = min((o[0] for o in w.orders), default=0.0) - (0 if tig else 120)
+        if secs < 99 and not hit:
+            check("TC-KEPT-0067", f"{name}: the daily limits cannot be read {what} at the entry: asked again every two seconds, then the day is opened in the right size, and nothing is said", opened_ and secs <= first_ <= secs + 3 and "SKIP" not in str(codes), (first_, w.orders, w.alerts))
+        elif secs < 99:
+            check("TC-KEPT-0068", f"{name}: …and the limit is reached: no order", not w.orders and not (w.legs() if tig else condor_of(w)), (w.orders, w.alerts))
+        elif not hit:
+            check("TC-KEPT-0069", f"{name}: they cannot be read {what} while the entry window lasts: no order, and the day is said as skipped, once", not w.orders and len([c for c in codes if "SKIP" in c]) == 1, (w.orders, w.alerts))
+        if not tig:
+            icarus_done()
+# ── SETTINGS_KEPT_20270102 END ──
 w = World(start="09:15:43", mode="PAPER_LIVE")
 w.m._cfg = lambda: dict(TS.load_strategy_config("TSG_V2"), trade_execution_mode="PAPER_LIVE")
 w.run("09:16:30")

@@ -22,6 +22,7 @@ from app.config.strategy_display import STRATEGY_DISPLAY     # noqa: E402
 from app.engine.scalp_common.live_exit import NOTHING_LEFT_WHY, ONLY_SO_MANY_WHY   # noqa: E402
 from app.event_bus import alert_words as AW                  # noqa: E402
 from app.event_bus import inapp_events as IE                 # noqa: E402
+from app.execution.kill_switch import NOT_KEPT, PAPER_LATER    # noqa: E402   (── SETTINGS_KEPT_20270102 ──)
 from app.license import license_state as LIC                 # noqa: E402
 
 FAILS = []
@@ -266,6 +267,12 @@ BY_HAND = [
     ("KILL_SWITCH", "SNX_V1: KILL waits for the sale of SENSEX26D3185000CE: Zerodha has not said yet how it ended. The app asks again and sells what is left. Do not sell it in Kite "
                     "meanwhile. You need not press KILL again.", "kill_waits"),
     ("CRITICAL", "SNX_V1: KILL waits for the buy order of SENSEX26D3185000CE: Zerodha has not said yet how it ended. No trade is open. You need not press KILL again.", "kill_waits"),
+    # ── SETTINGS_KEPT_20270102 ── (TD-455, DEF-466) KILL has closed it, and its settings cannot be read
+    ("KILL_SWITCH", f"VET_V1 KILL: now flat. {PAPER_LATER}", "kill_later"),
+    ("CRITICAL", f"SNX_V1 KILL: flat. {PAPER_LATER}{NOT_KEPT}", "kill_later"),
+    ("KILL_SWITCH", "VET_V1 KILL: it was closed before, but its settings could not be read then. They can be read again: mode → PAPER.", "kill_ok"),
+    ("CRITICAL", "VET_V1 KILL: its settings can be read again, but MODE FLIP FAILED. Set it to PAPER in Settings; it opens no new LIVE trade before that.", "kill_mode"),
+    ("ENTRY_FAILED", f"VET_V1: KILL: SELL {SYM} refused — KILL has closed this strategy, and it is not on PAPER yet", "killed_hold"),
     ("NO_EXECUTOR", "SENSEX26D3185000CE cannot be sold: the app has no order connection. Sell it in Kite.", "sell_yourself"),
     ("NO_EXECUTOR", "SENSEX26D3185000CE: Live is on, but the app has no order connection — nothing bought", "cannot"),
     ("EOD_BACKSTOP", "SENSEX26D3185000CE: the 15:23 check could NOT sell it yet, the engine tries again; look at Positions in Kite — the engine's own sale did not run; investigate", "stuck"),

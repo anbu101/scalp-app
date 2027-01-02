@@ -63,6 +63,7 @@ export function useClose({ id, name, admin, m, phone, onDone }) {
   // "… is on PAPER now" goes when the strategy is LIVE again. elig.asked: only an answer from after the KILL counts. What is left at the broker stays until it is dismissed.
   useEffect(() => {
     const p = result?.report;
+    if (p?.mode_waits && !p.left?.length && elig?.asked > result.at && ["PAPER", "OFF"].includes(elig.mode)) { dismiss(id); return; }   // ── SETTINGS_KEPT_20270102 ── it is there now
     if (!p?.mode_flipped || p.left?.length || !elig || !(elig.asked > result.at)) return;
     if (!elig.eligible) markPaper(id); else if (result.paper) dismiss(id);
   }, [id, result, elig]);
@@ -132,7 +133,7 @@ export function CloseOnCard({ id, name, row, twin, compact }) {
     const { row: r, mode: md, done: dn, sig: about, there } = last.current;     // the card may have changed while the app was asked
     if (!there) { ask(CHANGED); return; }
     const whats = choices({ id, eligible: !!e?.eligible && r.book === "LIVE", mode: md, book: r.book, open: true, legs: r.open_legs });
-    if (!whats.length) { ask(cannot(name, !!e && !e.eligible, e?.mode || md)); return; }
+    if (!whats.length) { ask(cannot(name, !!e && !e.eligible && e.mode !== "UNKNOWN", e?.mode || md)); return; }   // ── SETTINGS_KEPT_20270102 ── UNKNOWN: its settings cannot be read
     const a = await askAbout(question(whats, { name, mode: md, book: r.book, done: dn, n: r.open_legs, pnl: r.ltp_missing ? null : r.unrealised ?? null }), about);
     if (!a) return;
     setMine(last.current.row.book); setRead(false);

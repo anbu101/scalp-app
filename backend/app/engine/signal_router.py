@@ -15,7 +15,7 @@ from app.config.strategy_loader import load_strategy_config
 from app.config.global_loader import load_global_config
 from app.risk.strategy_max_loss_guard import check_strategy_max_loss
 from app.utils.session_utils import is_within_session
-from app.risk.unread_settings import mode_to_trade, settings_to_trade   # ── ONE_READ_20270101 ──
+from app.risk.unread_settings import mode_to_trade, settings_now, settings_to_trade   # ── ONE_READ_20270101 ──
 
 
 STATE_DIR = Path.home() / ".scalp-app" / "state"
@@ -186,9 +186,12 @@ class SignalRouter:
     # the final `return True`. Do not indent that return into any branch.
     # ==================================================
 
-    def _common_gates(self, symbol: str, token: int, candle_ts: int, key: tuple) -> bool:
-        cfg = load_strategy_config(self.strategy_id)
+    def _selected(self, symbol: str) -> bool:
+        """Is it a strike the user trades? (the selection filter of _common_gates; files that cannot be read: it may be one)"""
+        ce, pe = self._load_selected_symbols()
+        return not self._sel_read_ok or not (ce or pe) or symbol in ce or symbol in pe
 
+    def _common_gates(self, symbol: str, token: int, candle_ts: int, key: tuple) -> bool:
         if not load_global_config().get("trade_on", False):
             write_audit_log(
                 f"[ROUTER][{self.strategy_id}] trade_on=FALSE → EXIT "
@@ -196,7 +199,16 @@ class SignalRouter:
             )
             return False
 
-        if check_strategy_max_loss(self.strategy_id):
+        # ── SETTINGS_KEPT_20270102 ── (DEF-470) the daily limits and the session window go by one reading, and by none that failed. Only
+        # a strike that is traded waits for a better one (this thread brings the prices), and its lost trade is said.
+        cfg = settings_now(self.strategy_id)
+        if cfg is None and self._selected(symbol):
+            cfg = settings_to_trade(self.strategy_id, symbol)
+        if cfg is None:
+            write_audit_log(f"[ROUTER][{self.strategy_id}] SETTINGS_UNREADABLE → EXIT {symbol} ts={candle_ts}")
+            return False
+
+        if check_strategy_max_loss(self.strategy_id, cfg):
             write_audit_log(
                 f"[ROUTER][{self.strategy_id}] MAX_LOSS_HIT → EXIT "
                 f"{symbol} ts={candle_ts}"

@@ -47,12 +47,15 @@
 #   The entry gate FAILS CLOSED (blocks on uncertainty). The MTM exit FAILS
 #   OPEN (does NOT trigger on uncertainty) — force-closing a live position on a
 #   STALE / PHANTOM price is worse than waiting one more cycle.
+#   ── SETTINGS_KEPT_20270102 ── (DEF-470) Settings that cannot be read are such an uncertainty: nothing is sold by them, and a block
+#   that stands stays. WAS: the built-in settings (PAPER, no limit) counted as the user's: one failed reading deleted a day block, and
+#   a position was weighed against the P&L of the other book. One check goes by ONE reading (cfg); it does not wait for a better one,
+#   because these checks run in the thread that brings the prices, every three seconds.
 # ============================================================================
 
 from typing import Optional, List, Tuple
 
 from app.event_bus.audit_logger import write_audit_log
-from app.config.strategy_loader import load_strategy_config
 from app.marketdata.ltp_store import LTPStore
 from app.event_bus.inapp_events import (
     record_alert_once,
@@ -61,11 +64,14 @@ from app.event_bus.inapp_events import (
 )
 from app.risk.strategy_max_loss_guard import (
     today_realised_pnl,
+    _limits,                  # ── SETTINGS_KEPT_20270102 ── WAS: a copy of it here
     _strategy_mode,
     REASON_OK,
     REASON_MAX_LOSS,
     REASON_MAX_PROFIT,
 )
+from app.config.strategy_loader import last_mode
+from app.risk.unread_settings import settings_now
 
 
 # Result reasons (same vocabulary as the entry gate).
@@ -105,10 +111,11 @@ def clear_day_block(strategy_id: str) -> None:
         pass
 
 
-def is_day_blocked(strategy_id: str) -> bool:
+def is_day_blocked(strategy_id: str, cfg: Optional[dict] = None) -> bool:
     """
     True if this strategy is CURRENTLY blocked from re-entry due to an MTM
     breach today — RE-VALIDATED against the current limits and realised P&L.
+    cfg = the caller's one reading of the settings.
 
     The latch (riskblock:<id>) is necessary but not sufficient:
       - If the latch isn't set → not blocked.
@@ -127,7 +134,10 @@ def is_day_blocked(strategy_id: str) -> bool:
         return False
 
     # Latch is set — re-validate it against the CURRENT config + realised P&L.
-    max_loss, max_profit = _limits(strategy_id)
+    cfg = settings_now(strategy_id) if cfg is None else cfg      # ── SETTINGS_KEPT_20270102 ── limits and book from one reading
+    if cfg is None:
+        return True
+    max_loss, max_profit = _limits(strategy_id, cfg)
 
     # Config read error → be conservative and keep the block (do not un-block
     # on a transient read failure).
@@ -143,7 +153,7 @@ def is_day_blocked(strategy_id: str) -> bool:
         clear_day_block(strategy_id)
         return False
 
-    realised = today_realised_pnl(strategy_id)
+    realised = today_realised_pnl(strategy_id, cfg)
     if realised is None:
         # Can't determine P&L → keep the block (conservative).
         return True
@@ -163,21 +173,6 @@ def is_day_blocked(strategy_id: str) -> bool:
     )
     clear_day_block(strategy_id)
     return False
-
-
-# ---------------------------------------------------------------------------
-# Limits (positive rupee magnitudes; 0 = disabled). Mirrors the entry guard.
-# ---------------------------------------------------------------------------
-
-def _limits(strategy_id: str) -> Tuple[Optional[float], Optional[float]]:
-    try:
-        cfg = load_strategy_config(strategy_id)
-        ml = float(cfg.get("max_loss", 0) or 0)
-        mp = float(cfg.get("max_profit", 0) or 0)
-        return abs(ml), abs(mp)
-    except Exception as e:
-        write_audit_log(f"[MTM][ERROR] limit fetch failed STRATEGY={strategy_id} ERR={e}")
-        return None, None
 
 
 # ---------------------------------------------------------------------------
@@ -328,13 +323,16 @@ def _open_positions_ha_live(trade_manager):
 # PUBLIC: breach check for the generic strategies (SCALP_V1 / BB / HA).
 # ---------------------------------------------------------------------------
 
-def _evaluate(strategy_id: str, positions, executor=None) -> str:
+def _evaluate(strategy_id: str, positions, executor=None, cfg: Optional[dict] = None) -> str:
     """
     Shared breach evaluation. Returns REASON_MTM_MAX_LOSS /
     REASON_MTM_MAX_PROFIT (and latches + day-blocks on the first crossing),
     else REASON_MTM_OK. Never raises a square-off on indeterminate data.
     """
-    max_loss, max_profit = _limits(strategy_id)
+    cfg = settings_now(strategy_id) if cfg is None else cfg      # ── SETTINGS_KEPT_20270102 ── one reading for the whole check
+    if cfg is None:
+        return REASON_MTM_OK
+    max_loss, max_profit = _limits(strategy_id, cfg)
     if max_loss is None:                      # config read error
         return REASON_MTM_OK                  # fail OPEN on the exit path
     if max_loss <= 0 and max_profit <= 0:
@@ -343,10 +341,10 @@ def _evaluate(strategy_id: str, positions, executor=None) -> str:
     # Already squared off today AND still legitimately blocked → nothing to do.
     # is_day_blocked() now self-clears a stale latch (limit disabled/raised), so
     # this no longer pins the strategy forever.
-    if is_day_blocked(strategy_id):
+    if is_day_blocked(strategy_id, cfg):
         return REASON_MTM_OK
 
-    realised = today_realised_pnl(strategy_id)
+    realised = today_realised_pnl(strategy_id, cfg)
     if realised is None:
         # Realised P&L unavailable → indeterminate → fail open (do not close).
         write_audit_log(f"[MTM][INDETERMINATE] {strategy_id} realised P&L unavailable")
@@ -434,7 +432,7 @@ def _has_open(positions) -> bool:
 
 def has_open_positions_scalp_v1() -> bool:
     sid = "SCALP_V1"
-    if _strategy_mode(sid) == "PAPER":
+    if (_strategy_mode(sid) or last_mode(sid)) == "PAPER":      # ── SETTINGS_KEPT_20270102 ── they cannot be read: the mode at the last good reading
         return _has_open(_open_positions_paper(sid))
     return _has_open(_open_positions_scalp_v1_live())
 
@@ -459,11 +457,14 @@ def has_open_positions_ha(trade_mode: str, trade_manager) -> bool:
 def mtm_breach_scalp_v1(executor=None) -> str:
     """SCALP_V1, mode-aware: live slots OR open paper rows."""
     sid = "SCALP_V1"
-    if _strategy_mode(sid) == "PAPER":
+    cfg = settings_now(sid)      # ── SETTINGS_KEPT_20270102 ── which positions, which P&L and which limit: one reading
+    if cfg is None:
+        return REASON_MTM_OK
+    if cfg.get("trade_execution_mode", "PAPER") == "PAPER":
         positions = _open_positions_paper(sid)
     else:
         positions = _open_positions_scalp_v1_live()
-    return _evaluate(sid, positions, executor=executor)
+    return _evaluate(sid, positions, executor=executor, cfg=cfg)
 
 
 def mtm_breach_bb(strategy_id: str, trade_mode: str, ce_state, pe_state,

@@ -838,9 +838,10 @@ def _close_one(job: dict, t: dict, started: float) -> None:
             elif r.get("left"):
                 _row(job, sid, state="still_open", detail=" ".join(r["left"]))
             else:
-                _row(job, sid, state="closed" if had else "nothing_open", unchecked=r.get("checked") is False,
+                _row(job, sid, state="closed" if had else "nothing_open", unchecked=r.get("checked") is False, waits=bool(r.get("mode_waits")),      # ── SETTINGS_KEPT_20270102 ──
                      detail=" ".join(x for x in (
-                         "" if r.get("error") or r.get("mode_flipped") else "Flat, but still in LIVE mode. Switch it to PAPER in Settings.",
+                         "" if r.get("error") or r.get("mode_flipped") else f"Flat. {KS.PAPER_LATER}" if r.get("mode_waits") else      # ── SETTINGS_KEPT_20270102 ──
+                         "Flat, but still in LIVE mode. Switch it to PAPER in Settings.",
                          KC.NOT_CHECKED if r.get("checked") is False else "") if x))
         elif r.get("error"):
             _row(job, sid, state="still_open", detail="Closing failed. Check Kite, then press KILL on this strategy.")
@@ -946,7 +947,7 @@ def _by_now(r: dict) -> dict:
     Neither the mode nor an empty book is the last word: the broker is asked, and what is left there is named."""
     from app.execution import kill_check as KC, kill_switch as KS
     sid, ended = r["id"], r["state"] in ("closed", "nothing_open")
-    if KS._mode(sid) in KS.LIVE_MODES or _held(sid) != 0:
+    if KS._mode(sid) in (*KS.LIVE_MODES, KS.UNREAD) or _held(sid) != 0:      # ── SETTINGS_KEPT_20270102 ── UNREAD: nobody knows it at this moment
         return {}
     # the page asks every few seconds, the broker is not; and Angel One could not say it a second time either
     if time.monotonic() - _look.get(sid, -1e9) < LOOK_EVERY_S or (ended and not KC.can_ask(sid)):
@@ -965,6 +966,11 @@ def _by_now(r: dict) -> dict:
 def _job_view(j: Optional[dict], real: Optional[dict]) -> Optional[dict]:
     """The run as the page shows it (j is a copy of real). Called without the lock: it may read the book."""
     for r in (j or {}).get("rows", []):
+        if r.get("waits"):                          # ── SETTINGS_KEPT_20270102 ── its switch to PAPER waited: done by now?
+            from app.execution import kill_switch as KS
+            if r["id"] not in KS._HOLD:
+                r.update(waits=False, detail=r["detail"].replace(KS.PAPER_LATER, "It is not LIVE any more."))
+                _row(real, r["id"], waits=False, detail=r["detail"])
         if r["state"] in ("still_open", "unknown") or r.get("unchecked"):
             try:
                 new = {k: v for k, v in _by_now(r).items() if r.get(k) != v}

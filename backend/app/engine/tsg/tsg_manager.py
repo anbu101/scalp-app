@@ -266,7 +266,11 @@ class TsgManager:
         except Exception:
             pass
         try:
-            if check_strategy_max_loss(_sid(self)):
+            over = check_strategy_max_loss(_sid(self))
+            if over == "SETTINGS_UNREADABLE":      # ── SETTINGS_KEPT_20270102 ── (DEF-470) no limit was reached, nobody can read it: the day stays open
+                write_audit_log(f"[{_tg(self)}][ENTRY] the daily limits cannot be read at this moment — asked again while the entry window lasts")
+                return False
+            if over:
                 self._alert("TSG_MAX_LOSS",
                             f"{_sid(self)} max-loss guard active — NO ENTRY today",
                             severity="warning", mode=mode.lower())

@@ -60,6 +60,7 @@ _k("too_late", "warning", "{N}: trade skipped", "The app was not ready in time. 
 _k("guard", None, "{N}: trade skipped", "Zerodha already has a position{in_sym}, or the app could not check it. No order was sent.")
 _k("double", "warning", "{N}: trade skipped", "An earlier trade is still open in the app, so no second order was sent.")
 _k("killed_wait", "info", "{N}: waits after KILL", "It does not take this trade. It starts again on its own.")
+_k("killed_hold", "warning", "{N}: no new live trade after KILL", "Its settings could not be read, so it is not on Paper yet. The app sets it to Paper as soon as they can be read.")      # ── SETTINGS_KEPT_20270102 ──
 _k("no_new", "warning", "{N}: trade skipped", "New trades are stopped for today.")
 _k("retry", "warning", "{N}: trying again", "Prices or the connection were not ready. The app tries again.")
 _k("undone", "error", "{N}: trade stopped halfway", "One order was not taken. What was already filled has been closed again. No position is open.")
@@ -183,6 +184,7 @@ _k("carry_done", "info", "{N}: last night's position is closed", "The app closed
 _k("kill_on", "warning", "{N}: KILL pressed", "All its live positions are being closed.")
 _k("kill_ok", "info", "{N}: KILL complete", "The app has no open position of it any more. The mode is now Paper.")
 _k("kill_closed", "info", "{N}: KILL complete", "Its positions are closed.")
+_k("kill_later", "warning", "{N}: closed, Paper follows", "Its settings cannot be read now, so nothing was changed in them. It opens no new live trade, and the app sets it to Paper as soon as they can be read.")      # ── SETTINGS_KEPT_20270102 ──
 _k("kill_mode", "error", "{N}: set the mode to Paper", "The app has no open position of it any more, but the mode could not be changed. Set it to Paper in Settings.", SET)
 _k("kill_left", "error", "{N}: KILL not finished", "Look at Positions in Kite now. If something is still open, press KILL again.")
 _k("kill_waits", "error", "{N}: KILL waits for one order", "Zerodha has not said yet how it ended. The app asks again and closes what is left by itself. Look at Orders in Kite, and close nothing by hand meanwhile. No need to press KILL again.")      # ── SNX_LIVE_SAFE_20261228 ──
@@ -468,6 +470,7 @@ TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     (r"restarted while (BUY|SELL) .*The leg is open and managed", "went_on"), (r"restarted while (BUY|SELL) ", "order_restart"),
     (r"does not know after the restart|orphaned LIVE row|NO owning group|UNTRACKED by the app", "untracked_more"),
     # KILL
+    (r"it is not on PAPER yet", "killed_hold"), (r"KILL.* Its settings cannot be read", "kill_later"),      # ── SETTINGS_KEPT_20270102 ──
     (r"KILL: (BUY|SELL) .*refused|it was killed on that side", "killed_wait"),
     (r"KILL waits for ", "kill_waits"), (r"KILL pressed", "kill_on"), (r"KILL ABORTED|kill aborted", "kill_stop"), (r"MODE FLIP FAILED|mode flip failed", "kill_mode"),
     (r"look in Kite now", "kill_look"), (r"KILL.* is not running", "kill_off"), (r"now flat — mode|KILL.*mode → PAPER", "kill_ok"),

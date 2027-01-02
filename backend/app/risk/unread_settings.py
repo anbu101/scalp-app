@@ -39,6 +39,12 @@ def _read(strategy_id: str) -> Optional[dict]:
         return None
 
 
+def settings_now(strategy_id: str) -> Optional[dict]:
+    """── SETTINGS_KEPT_20270102 ── (DEF-470) One reading, no waiting, nothing said: for whoever asks again by itself, or must not wait (the
+    thread that brings the prices). None = they cannot be read."""
+    return _read(strategy_id)
+
+
 def mode_to_trade(cfg: dict) -> str:
     """LIVE (also for Paper and Live), PAPER or OFF. A word the app does not write itself is never LIVE."""
     raw = str(cfg.get("trade_execution_mode") or PAPER).strip().upper()

@@ -8,7 +8,8 @@
 #
 # Two rules hold for a strategy while its KILL runs and AFTER_KILL_S longer, never at any other time:
 #   * no new entry (open_refused). An entry of several legs that was on its way before KILL is finished first. A KILL
-#     that did not get flat keeps this up until its watch has seen the strategy flat (kill_watched).
+#     that did not get flat keeps this up until its watch has seen the strategy flat (kill_watched). One that got it flat
+#     and could not read its settings keeps this up until the strategy is on PAPER (kill_holds, ── SETTINGS_KEPT_20270102 ──).
 #   * strategies with one leg per trade: one closing order per trade, the first one sent, and never for more than
 #     was filled (close_refused). Their exits do not know of each other, and the strategy's own exit in the same
 #     seconds as KILL sold twice. The order its own stop (GTT) has sent counts as one too, once KILL has seen it.
@@ -38,6 +39,7 @@ _GTTS: Dict[str, List[dict]] = {}           # {"id", "symbol", "router", "t", "g
 _CALLS: Dict[str, List[int]] = {}           # the threads that are inside an order call or a fill poll
 _LAST: Dict[str, float] = {}                # when the last of these calls ended (KILL's own do not count)
 _KILL: Dict[str, dict] = {}
+_HOLD: set = set()                          # ── SETTINGS_KEPT_20270102 ── closed by KILL, and not on PAPER yet: see kill_holds
 _BOOKED: Dict[str, List[dict]] = {}         # ── BB_WATCHER_20261225 ── {"id": closing order, "symbol", "qty", "t"}: see leg_booked
 
 _clock = time.monotonic                     # test seams
@@ -259,6 +261,13 @@ def kill_watched(sid: str, on: bool) -> None:
             _KILL[sid]["watched"] = on
 
 
+def kill_holds(sid: str, on: bool) -> None:
+    """── SETTINGS_KEPT_20270102 ── (DEF-466) KILL has closed it, and its settings cannot be read, so it cannot be set to PAPER yet (on). Off once it
+    is, however long that takes. Also right after a start of the app, without a KILL in this run."""
+    with _LOCK:
+        (_HOLD.add if on else _HOLD.discard)(sid)
+
+
 def _window(sid: str) -> Optional[dict]:
     w = _KILL.get(sid)
     return w if w and (w["ended"] is None or _clock() - w["ended"] < AFTER_KILL_S) else None
@@ -268,6 +277,8 @@ def open_refused(sid: str, reserved_since: Optional[float], live) -> Optional[st
     """Why this strategy may not send an opening order now, or None. reserved_since: when the entry it is in the middle
     of began. live(): is it in LIVE mode? (Asked only after a KILL: switched to LIVE again, it may trade.)"""
     with _LOCK:
+        if sid in _HOLD:                    # ── SETTINGS_KEPT_20270102 ──
+            return "KILL has closed this strategy, and it is not on PAPER yet"
         if (_KILL.get(sid) or {}).get("watched"):
             return "KILL has not got this strategy flat yet"
         w = _window(sid)
@@ -304,5 +315,5 @@ def close_refused(n: Note) -> Optional[str]:
 
 def _reset_for_tests() -> None:
     with _LOCK:
-        for d in (_NOTES, _GTTS, _CALLS, _LAST, _KILL, _BOOKED):
+        for d in (_NOTES, _GTTS, _CALLS, _LAST, _KILL, _BOOKED, _HOLD):
             d.clear()

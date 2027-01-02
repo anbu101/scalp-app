@@ -32,6 +32,7 @@
 # imported). Run: python3 test_kill_switch_adapters.py
 import ast
 import sys
+import tempfile
 import time
 import types
 from pathlib import Path
@@ -66,6 +67,8 @@ MGR = {}                       # SCALP_V3 / SCALP_V5 / TMA_V1 / TMA_V2 / VET_V1 
 IC_GM = {}
 SQ = {"closed": 0, "after": 0, "calls": 0}
 
+_mk("app.utils"), _mk("app.utils.app_paths")      # ── SETTINGS_KEPT_20270102 ── where KILL's note for a restart is: a folder that is not there
+sys.modules["app.utils.app_paths"].STATE_DIR = Path(tempfile.gettempdir()) / "kill_adapters_no_state"
 _mk("app.event_bus.audit_logger").write_audit_log = AUDIT.append
 _mk("app.event_bus.inapp_events").record_alert = \
     lambda code, message, **k: ALERTS.append((code, message, k))
@@ -86,7 +89,8 @@ def _save(sid, cfg):
 
 
 _scl = _mk("app.config.strategy_loader")
-_scl.load_strategy_config = _load
+_scl.load_strategy_config_ex = lambda sid: (_load(sid), False)      # ── SETTINGS_KEPT_20270102 ── (settings, could they not be read?); the faults are in test_kill_unread.py
+_scl.last_mode = lambda sid: ""
 _scl.save_strategy_config = _save
 
 
@@ -1031,7 +1035,7 @@ def test_0275_mode_and_flip_helpers():
     CFG.pop("SCALP_V1")
     assert KS._mode("SCALP_V1") == "OFF"
     CFG_RAISE.add("SCALP_V1")
-    assert KS._mode("SCALP_V1") == "OFF"
+    assert KS._mode("SCALP_V1") == KS.UNREAD                        # ── SETTINGS_KEPT_20270102 ── (DEF-466) WAS: "OFF", and KILL refused to close it
     assert "[KILL][SCALP_V1][CFG_READ_ERR] OSError('cfg unreadable')" in AUDIT
     CFG_RAISE.clear()
     CFG["SCALP_V1"] = {"trade_execution_mode": "LIVE", "lots": 2}

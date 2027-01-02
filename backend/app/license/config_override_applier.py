@@ -29,6 +29,13 @@ Locked decisions (2026-08-03):
       ~/.scalp-app/strategies/.overrides_state.json — an unchanged
       override set is never re-applied, so hand-tuned (Path-B) values in
       non-overridden keys are never re-stomped by the 6h heartbeat.
+  D6  ── SETTINGS_KEPT_20270102 ── (DEF-466) A strategy whose settings cannot
+      be read or saved at this moment: nothing is saved for it, and it is noted
+      as "pending"; the next pass does those, and only those. WAS: the change
+      was made in the built-in settings and saved over the user's own, or it
+      was lost for good, because the set counted as applied.
+      LIVE is not made up for later: a KILL or the user may have set the
+      strategy to PAPER since.
 
 Merge semantics = strategy_loader.deep_update: nested dicts merge
 recursively, EVERYTHING ELSE (including lists) replaces wholesale. To
@@ -109,10 +116,17 @@ def _path_set(obj, dotted, value):
         cur[last] = value
 
 
-def _read_state() -> dict:
+def _read_state():
+    """What was applied last. None = the file is there and cannot be read (── SETTINGS_KEPT_20270102 ── WAS: {}, and the whole set was
+    applied again over what the user had changed since)."""
     try:
         with STATE_FILE.open("r", encoding="utf-8") as f:
-            return json.load(f)
+            state = json.load(f)
+        return state if isinstance(state, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        return None
     except Exception:
         return {}
 
@@ -168,18 +182,24 @@ def apply_config_overrides():
 
     new_hash = _canon_hash(overrides)
     state = _read_state()
-    if state.get("hash") == new_hash:
-        return  # D5 — unchanged set, nothing to do
+    if state is None:
+        write_audit_log("[CFG_OVERRIDE] what was applied last cannot be read — nothing is done, the next pass tries again")
+        return
+    late = state.get("hash") == new_hash
+    if late:
+        overrides = {s: p for s, p in overrides.items() if s in (state.get("pending") or [])}      # ── SETTINGS_KEPT_20270102 ── (D6)
+        if not overrides:
+            return  # D5 — unchanged set, nothing to do
 
     # Import here (not at module top) to keep this module importable even
     # if the loader is mid-refactor; failures are caught by the caller.
     from app.config.strategy_loader import (
-        load_strategy_config,
+        load_strategy_config_ex,
         save_strategy_config,
         deep_update,
     )
 
-    applied = []
+    applied, pending = [], []
     for strategy_id, patch in overrides.items():
         try:
             if not isinstance(patch, dict) or not patch:
@@ -202,13 +222,24 @@ def apply_config_overrides():
                         "live_trading", False):
                     patch[_MODE_KEY] = "PAPER"
 
+            # ── SETTINGS_KEPT_20270102 ── (D6) LIVE is never made up for later: a KILL or the user may have set it to PAPER since
+            if late and patch.get(_MODE_KEY) in ("LIVE", "PAPER_LIVE"):
+                write_audit_log(f"[CFG_OVERRIDE] {strategy_id}: {patch.pop(_MODE_KEY)} left out, its settings could not be read when it came — set it in the app")
+
             # ── EMBER_F_20270101 ── (TD-438) LIVE in an entry from before Ember's new rules does not start the new ones: name their edition in it
             if strategy_id == "EMC_V1" and "edition" not in patch and patch.get(_MODE_KEY) in ("LIVE", "PAPER_LIVE"):
                 write_audit_log(f"[CFG_OVERRIDE] EMC_V1: {patch.pop(_MODE_KEY)} left out, the entry is from before its new rules (it needs \"edition\": \"F\")")
 
             # load (postmortem-safe: seeds default on genuine first run,
             # never clobbers on transient I/O)
-            cfg = load_strategy_config(strategy_id)
+            try:
+                cfg, unread = load_strategy_config_ex(strategy_id)
+            except Exception as e:                        # (what stands in the file is no settings)
+                cfg, unread = None, e
+            if unread:                                    # ── SETTINGS_KEPT_20270102 ── (D6)
+                pending.append(strategy_id)
+                write_audit_log(f"[CFG_OVERRIDE] {strategy_id}: its settings cannot be read — nothing saved, the next pass tries again")
+                continue
             if not isinstance(cfg, dict):
                 cfg = {}
 
@@ -243,6 +274,8 @@ def apply_config_overrides():
                 f"{sorted(patch.keys())} (friend-owned lots preserved)")
         except Exception as e:
             # Fail soft per strategy — one bad patch must not block others.
+            if isinstance(e, OSError) and strategy_id not in applied:      # ── SETTINGS_KEPT_20270102 ── (D6) not saved
+                pending.append(strategy_id)
             write_audit_log(
                 f"[CFG_OVERRIDE][ERROR] {strategy_id}: {e!r}")
 
@@ -250,6 +283,7 @@ def apply_config_overrides():
         "hash": new_hash,
         "applied_strategies": applied,
         "applied_at": __import__("time").time(),
+        **({"pending": pending} if pending else {}),      # ── SETTINGS_KEPT_20270102 ── (D6)
     })
     if applied:
         write_audit_log(

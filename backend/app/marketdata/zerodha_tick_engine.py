@@ -793,7 +793,7 @@ class ZerodhaTickEngine:
                 # ── SCALP_SKEW_QUOTE_20260909 ── PAPER: in-app bell only;
                 # LIVE: in-app + Telegram. Paper never pages the phone.
                 try:
-                    _mode = str(_strategy_mode("SCALP_V1") or "").upper()
+                    _mode = str(_strategy_mode("SCALP_V1") or "LIVE").upper()      # ── SETTINGS_KEPT_20270102 ── "" = cannot be read
                 except Exception:
                     _mode = "LIVE"          # unknown → treat as live (loud)
                 _text = (
@@ -973,6 +973,7 @@ class ZerodhaTickEngine:
                 is_day_blocked,
                 has_open_positions_scalp_v1,
             )
+            from app.config.strategy_loader import last_mode      # ── SETTINGS_KEPT_20270102 ──
             already_blocked = is_day_blocked("SCALP_V1")
 
             # Run the close loop only if EITHER a fresh breach fired this cycle OR
@@ -983,6 +984,11 @@ class ZerodhaTickEngine:
             # Decision B: even while (legitimately) blocked, only act when there is
             # actually something open. A flat, blocked strategy is a no-op — this
             # is what stops the every-3s square-off log spam.
+            # ── SETTINGS_KEPT_20270102 ── which trades: those of the mode in the settings; they cannot be read: of the mode at the last good
+            # reading. A limit of the paper book never closes a real trade that is still open from before the switch to PAPER.
+            mode = _strategy_mode("SCALP_V1") or last_mode("SCALP_V1")
+            if not mode:
+                return
             try:
                 has_open = has_open_positions_scalp_v1()
             except Exception as e:
@@ -997,8 +1003,6 @@ class ZerodhaTickEngine:
                 f"[SCALP_V1][MTM_SQUAREOFF] reason={reason} "
                 f"day_blocked={already_blocked} — closing open position(s)"
             )
-
-            mode = _strategy_mode("SCALP_V1")
 
             if mode == "PAPER":
                 # Close every open paper row at current LTP via the same path EOD uses.

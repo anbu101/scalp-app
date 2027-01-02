@@ -749,8 +749,11 @@ class ICGroupManager:
         except Exception:
             return False
         try:
-            if check_strategy_max_loss(self.strategy_id):
-                write_audit_log(f"[IC][{self.strategy_id}][ENTRY] RISK_LIMIT_HIT → drop")
+            over = check_strategy_max_loss(self.strategy_id)
+            if over:
+                if over == "SETTINGS_UNREADABLE" and not _paper_retry:      # ── SETTINGS_KEPT_20270102 ── (DEF-470) no limit was reached, nobody can read it: as above
+                    self.og_refused = ("UNKNOWN: the daily limits cannot be read at this moment", None)
+                write_audit_log(f"[IC][{self.strategy_id}][ENTRY] RISK_LIMIT_HIT ({over}) → drop")
                 return False
         except Exception:
             return False   # fail closed
@@ -1998,7 +2001,11 @@ class ICGroupManager:
         try:
             if not load_global_config().get("trade_on", False):
                 return _skip("trading is switched off")
-            if check_strategy_max_loss(self.strategy_id):
+            over = check_strategy_max_loss(self.strategy_id)
+            if over == "SETTINGS_UNREADABLE":        # ── SETTINGS_KEPT_20270102 ── (DEF-470) asked again until its time has passed
+                self._second = sec
+                return False
+            if over:
                 return _skip("strategy max-loss reached")
         except Exception as e:
             return _skip(f"risk check failed {e!r}")

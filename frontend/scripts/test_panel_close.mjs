@@ -149,6 +149,7 @@ await tc("TC-UIPAN-0107", "one confirmed press is one call: a second press does 
 });
 
 /* every way a KILL can end: [report, tone, title, words that must be there] */
+const PAPER_LATER = "Its settings cannot be read now, so nothing was changed in them. It opens no new LIVE trade, and the app sets it to PAPER as soon as they can be read.";   // ── SETTINGS_KEPT_20270102 ── kill_switch.PAPER_LATER, word for word
 const K = (o) => ({ ok: true, strategy_id: "VET_V1", closed: 1, held: 2, remaining: 0, mode_flipped: true, detail: [], left: [], checked: true, ...o });
 const STUCK = (o) => K({ ok: false, mode_flipped: false, remaining: 2, watching: true, detail: ["watching: mode switches to PAPER by itself once flat (up to 30 min)"], ...o });
 const KILLS = [
@@ -158,6 +159,12 @@ const KILLS = [
   ["a stop order left", K({ ok: false, left: ["A stop order (GTT) for NIFTY26N2424700PE is still active at the broker, with no position behind it. Delete it in Kite, or it opens a new position when it fires."] }), "bad", "The trades of Velvet are closed and it is on PAPER, but look in Kite now.", ["A stop order for NIFTY26N2424700PE is still active"]],
   ["not checked", K({ checked: false }), "warn", "Closed. Velvet is on PAPER now.", ["could not check at the broker whether anything is left. Look there yourself"]],
   ["not switched", K({ mode_flipped: false, detail: ["positions flat but MODE FLIP FAILED — flip to PAPER manually in Settings"] }), "bad", "Closed, but Velvet is still LIVE.", ["set it to PAPER in Settings"]],
+  // ── SETTINGS_KEPT_20270102 ── (DEF-466) closed, and its settings cannot be read: the app sets it to PAPER later
+  ["paper later", K({ mode_flipped: false, mode_waits: true, detail: [PAPER_LATER] }), "warn", "Closed. Velvet goes to PAPER a little later.", ["Its settings cannot be read at the moment, so nothing was changed in them.", "It opens no new LIVE trade.", "the app sets it to PAPER by itself and tells you"]],
+  ["paper later, nothing was open", K({ closed: 0, held: 0, mode_flipped: false, mode_waits: true, detail: [PAPER_LATER] }), "warn", "Velvet goes to PAPER a little later.", ["Nothing was open. Its settings cannot be read at the moment"]],
+  ["paper later, and a restart would forget it", K({ mode_flipped: false, mode_waits: true, checked: false, detail: [`${PAPER_LATER} If the app is restarted before that, set it to PAPER in Settings.`] }), "warn", "Closed. Velvet goes to PAPER a little later.", ["If the app is restarted before that, set it to PAPER in Settings.", "could not check at the broker whether anything is left"]],
+  ["paper later, left at the broker", K({ ok: false, mode_flipped: false, mode_waits: true, detail: [PAPER_LATER], left: ["Still open at the broker: SELL 195 NIFTY26N2424700PE. Close it in Kite, unless these are your own lots."] }), "bad", "The trades of Velvet are closed, but look in Kite now.", ["Still open at the broker: SELL 195 NIFTY26N2424700PE.", "goes to PAPER as soon as they can be read"]],
+  ["not live, nobody can read its settings", { ok: false, error: "NOT_LIVE", mode: "UNKNOWN" }, "warn", "Nothing was sent: the settings of Velvet cannot be read right now.", ["The app has no open LIVE trade of it. If you see one in Kite (or Angel One), close it there."]],
   ["still open", STUCK({}), "bad", "Not everything is closed, and Velvet is still LIVE.", ["2 positions are still open. Look in Kite (or Angel One), then try again.", "goes to paper by itself"]],
   ["still open, not running", STUCK({ remaining: 1, not_running: true, detail: ["manager not running", "Still open: SELL 195 NIFTY26N2424700PE.", "The strategy is not running, so the app cannot close it: close it in Kite."] }), "bad", "Not everything is closed, and Velvet is still LIVE.", ["1 position is still open. The strategy is not running, so the app cannot close it: close it in Kite (or Angel One), and delete any order for it that still waits there.", "Still open: sold 24,700 PE 24 Nov (195)."]],
   ["not known", STUCK({ remaining: -1 }), "bad", "It is not known whether everything is closed, and Velvet is still LIVE.", ["Look in Kite (or Angel One) before anything else."]],
@@ -493,5 +500,42 @@ await tc("TC-UIPAN-0177", "KILL while one real order of Sphinx has no end yet: i
     });
   }
 });
+
+// ── SETTINGS_KEPT_20270102 BEGIN ── (DEF-466)
+await tc("TC-KEPT-0090", "closed, and the settings of the strategy cannot be read: the panel and the old KILL bar say that PAPER follows by itself, not that the switch failed; the words go when the app says PAPER", async () => {
+  const rep = K({ mode_flipped: false, mode_waits: true, detail: [PAPER_LATER] }), eli = { mode: "LIVE", eligible: true, reason: "LIVE mode", in_flight: false }, r = { "GET /api/kill/eligibility": () => answer({ VET_V1: { ...eli } }), "POST /api/kill/VET_V1": () => answer(rep) };
+  await page("panel", props("VET_V1"), r, async (h) => {
+    await until(() => button("Close it and go to paper"), "the button"); button("Close it and go to paper").click(); await until(dialog, "the question"); inDialog("Close it and go to paper").click();
+    await until(() => result()?.textContent.includes("Closed. Velvet goes to PAPER a little later."), "the words"); ok(result().dataset.tone === "warn" && !/did not work|trades again|still LIVE/.test(text()), text());
+    await sleep(40); ok(result(), "it stays while the app still says LIVE");
+    Object.assign(eli, { mode: "PAPER", eligible: false, reason: "" }); await until(() => !result(), "it goes when the app says PAPER"); same(posts(), ["POST /api/kill/VET_V1"]);
+  }, true);
+  const tap = (t) => [...document.querySelectorAll("#it button")].find((b) => b.textContent.startsWith(t)), box = () => document.querySelector("[data-testid=kill-later]"), press = async () => { await until(() => tap("KILL"), "the bar"); tap("KILL").click(); await until(() => tap("CONFIRM KILL"), "armed"); tap("CONFIRM KILL").click(); };
+  Object.assign(eli, { mode: "LIVE", eligible: true, reason: "LIVE mode" });
+  await page("bar", { id: "VET_V1" }, r, async () => {
+    await press(); await until(box, "the bar's words");
+    ok(box().textContent.includes(PAPER_LATER) && tap("KILL") && !/flip failed|still in LIVE|INCOMPLETE/.test(text()), text());
+    Object.assign(eli, { mode: "PAPER", eligible: false, reason: "" }); await until(() => !box() && /on PAPER now|mode → PAPER/.test(text()), "then it is on PAPER"); same(posts(), ["POST /api/kill/VET_V1"]);
+    Object.assign(eli, { mode: "LIVE", eligible: true, reason: "LIVE mode" }); await until(() => tap("KILL"), "the user sets it to LIVE again"); await sleep(60); ok(!box() && !text().includes("opens no new LIVE trade"), text());
+  }, true);
+  for (const what of ["bar", "panel"]) {
+    Object.assign(eli, { mode: "LIVE", eligible: true, reason: "LIVE mode" });
+    await page(what, what === "bar" ? { id: "VET_V1" } : props("VET_V1"), r, async () => {
+      if (what === "bar") { await press(); await until(box, "the bar's words"); }
+      else { await until(() => button("Close it and go to paper"), "the button"); button("Close it and go to paper").click(); await until(dialog, "the question"); inDialog("Close it and go to paper").click(); await until(result, "the words"); }
+      Object.assign(eli, { mode: "OFF", eligible: false, reason: "" }); await until(() => !box() && !result(), `${what}: the user switches it off, the words go`);
+    }, true);
+  }
+  Object.assign(eli, { mode: "LIVE", eligible: true, reason: "LIVE mode" });
+  await page("bar", { id: "VET_V1" }, { ...r, "POST /api/kill/VET_V1": () => answer({ ...rep, ok: false, left: ["Still open at the broker: SELL 195 NIFTY26N2424700PE."] }) }, async () => {
+    await press(); await until(() => document.querySelector("[data-testid=kill-left]"), "what is left"); const t = document.querySelector("[data-testid=kill-left]").textContent;
+    ok(t.includes("its trades are closed, but look in Kite now") && !t.includes("and it is on PAPER") && t.includes("SELL 195") && t.includes(PAPER_LATER), t);
+  });
+  Object.assign(eli, { mode: "UNKNOWN", eligible: true, reason: "x" });
+  await page("bar", { id: "VET_V1" }, { ...r, "POST /api/kill/VET_V1": () => answer({ ok: false, error: "NOT_LIVE", mode: "UNKNOWN" }) }, async () => {
+    await press(); await until(() => text().includes("its settings cannot be read now, and the app has no open LIVE trade of it"), "the refusal"); ok(!text().includes("mode is UNKNOWN"), text());
+  });
+});
+// ── SETTINGS_KEPT_20270102 END ──
 
 done();

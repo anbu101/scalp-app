@@ -31,6 +31,8 @@
  *     was. The one panel (components/panel) uses the logic, useKill() and runKill(), and says every
  *     answer in the words of killWords(). An app that sends `last` with its answer to the poll (what
  *     the last KILL said, with a number) also brings the result of a KILL whose connection broke off.
+ *   - ── SETTINGS_KEPT_20270102 ── (DEF-466) `mode_waits`: everything is closed, but the strategy's settings could
+ *     not be read, so the switch to PAPER waits. The app does it by itself and opens no new LIVE trade before it.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -64,7 +66,7 @@ function plainLines(detail) {
     if (gtt) return `An order for ${gtt[2]} (GTT ${gtt[1]}) is still active at the broker. Delete it in Kite, then press KILL again.`;
     if (d.startsWith("watching:")) return "It is switched to PAPER by itself once everything is closed.";
     if (d.startsWith("positions flat")) return "Everything is closed, but it is still in LIVE mode. Switch it to PAPER in Settings.";
-    if (d.startsWith("The strategy is not running")) return d;
+    if (d.startsWith("The strategy is not running") || LATER.test(d)) return d;   // ── SETTINGS_KEPT_20270102 ──
     if (UNSETTLED.test(d)) return `Zerodha has not said yet how the order for ${d.match(UNSETTLED)[1]} ended. The app asks again, and sells at once what it still buys.`;   // ── SNX_LIVE_SAFE_20261228 ──
     if (UNSOLD.test(d)) return `The sale of ${d.match(UNSOLD)[1]} is not confirmed yet. The app asks Zerodha again, and sells by itself what is left.`;
     return CONTRACT.test(d) && !d.includes("ERROR") ? d.replace(LEG_ID, "") : null;
@@ -175,6 +177,13 @@ export default function KillSwitch({ strategyId }) {
     return () => { here = false; if (disarmT.current) clearTimeout(disarmT.current); };
   }, [strategyId, setReport]);
 
+  const since = elig?.mode;      // ── SETTINGS_KEPT_20270102 ── the switch has been made since: said once, also when it is LIVE again later
+  useEffect(() => {
+    if (!report?.mode_waits) return;
+    if (since === "PAPER") setReport({ ...report, mode_waits: false, mode_flipped: true });
+    else if (since === "OFF" && !report.left?.length) setReport(null);
+  }, [since, report, setReport]);
+
   const onTap = async () => {
     if (busy) return;
     if (!armed) {
@@ -188,7 +197,10 @@ export default function KillSwitch({ strategyId }) {
   };
 
   // ── ACCOUNT_GUARD_20261224 ── closed and on PAPER, but not everything is gone at the broker
-  const left = report?.mode_flipped && report.left?.length ? report.left : null;
+  // ── SETTINGS_KEPT_20270102 ── later: … and it goes to PAPER as soon as its settings can be read. Once the poll says PAPER, it is there
+  const paper = report?.mode_flipped;
+  const later = report?.mode_waits && !paper ? (report.detail || []).map(String).find((d) => LATER.test(d)) || "It goes to PAPER as soon as its settings can be read." : null;
+  const left = (paper || later) && report.left?.length ? report.left : null;
   const dismiss = (
     <button onClick={() => setReport(null)} style={{
       marginLeft: "auto", fontSize: 10, cursor: "pointer",
@@ -202,8 +214,21 @@ export default function KillSwitch({ strategyId }) {
       display: "flex", alignItems: "flex-start", gap: 8,
     }}>
       <div>
-        <strong>{name}: its trades are closed and it is on PAPER, but look in Kite now.</strong>
-        {left.map((d, i) => <div key={i} style={{ color: C.amber }}>• {d}</div>)}
+        <strong>{name}: its trades are closed{later ? "" : " and it is on PAPER"}, but look in Kite now.</strong>
+        {[...left, ...(later ? [later] : [])].map((d, i) => <div key={i} style={{ color: C.amber }}>• {d}</div>)}
+      </div>
+      {dismiss}
+    </div>
+  );
+  const laterBox = later && !left && (   /* ── SETTINGS_KEPT_20270102 ── */
+    <div data-testid="kill-later" role="status" style={{
+      marginBottom: 8, fontSize: 11, padding: "8px 10px", borderRadius: 6, lineHeight: 1.6,
+      color: C.amber, background: alpha(C.amber, 8), border: `1px solid ${alpha(C.amber, 33)}`,
+      display: "flex", alignItems: "flex-start", gap: 8,
+    }}>
+      <div>
+        <strong>{name}: everything is closed.</strong> {later}
+        {report.checked === false && " The app could not check at the broker whether anything is left. Look there yourself."}
       </div>
       {dismiss}
     </div>
@@ -212,6 +237,7 @@ export default function KillSwitch({ strategyId }) {
   if (!showBar) {
     // keep a dismissible success note briefly visible after a clean kill
     if (left) return leftBox;
+    if (laterBox) return laterBox;
     if (report?.ok) {
       return (
         <div style={{
@@ -222,8 +248,8 @@ export default function KillSwitch({ strategyId }) {
           <span>
             <strong>{name} KILL complete.</strong>{" "}
             {isAdminUi ? <>{report.closed} position(s)/engine(s) closed · flat verified ·
-            mode → {report.mode_flipped ? "PAPER" : "UNCHANGED (flip failed — set PAPER in Settings)"}</>
-              : report.mode_flipped ? "Everything is closed, and it is on PAPER now." : "Everything is closed, but it is still in LIVE mode. Switch it to PAPER in Settings."}
+            mode → {paper ? "PAPER" : "UNCHANGED (flip failed — set PAPER in Settings)"}</>
+              : paper ? "Everything is closed, and it is on PAPER now." : "Everything is closed, but it is still in LIVE mode. Switch it to PAPER in Settings."}
             {report.checked === false && (
               <span style={{ color: C.amber }}> · The app could not check at the broker whether anything is left. Look there yourself.</span>
             )}
@@ -273,6 +299,7 @@ export default function KillSwitch({ strategyId }) {
         </div>
       )}
       {leftBox}
+      {laterBox}
       {report && !report.ok && !left && (
         <div style={{
           fontSize: 11, padding: "8px 10px", borderRadius: 6, lineHeight: 1.6,
@@ -282,6 +309,7 @@ export default function KillSwitch({ strategyId }) {
             {report.refused ? "KILL NOT SENT — nothing was closed."   /* ── LOCAL_API_GUARD_20261224 ── this device may only look */
               : report.lost ? "The app answers again, but it has no result of this KILL."   /* ── ACCOUNT_GUARD_20261224 ── */
               : report.error === "IN_FLIGHT" ? "A kill is already running."
+              : report.error === "NOT_LIVE" && report.mode === "UNKNOWN" ? "Nothing was sent — its settings cannot be read now, and the app has no open LIVE trade of it."   /* ── SETTINGS_KEPT_20270102 ── */
               : report.error === "NOT_LIVE" ? `Not killable — mode is ${report.mode}.`
               : `KILL INCOMPLETE — mode NOT flipped.`}
           </strong>
@@ -318,6 +346,7 @@ const plain = (t) => t.replace(/, then press KILL again/g, ", then try again").r
 const UNSETTLED = /^a buy order is not settled: (\S+)$/;   // ── SNX_LIVE_SAFE_20261228 ── (TD-392) Sphinx: its buy has no clear answer yet
 const UNSOLD = /^its sale is not settled: (\S+)$/;   // ── SNX_LIVE_SAFE_20261228 ── nor has its sale
 const CLOSED_THERE = /^(.*): closed at the broker, and the app has not written that down yet/;
+const LATER = /^Its settings cannot be read now/;   // ── SETTINGS_KEPT_20270102 ── kill_switch.PAPER_LATER
 /* what a line of "detail" means; "" = nothing worth saying (it went well, or the title says it); null = not known here */
 const DETAIL = [
   [/squareoff ok$|^manager (not running|frozen)|^last exit filled|MODE FLIP FAILED|^The strategy is not running|closed \d+$/, ""],
@@ -332,6 +361,7 @@ const DETAIL = [
   [UNSETTLED, (m) => `Zerodha has not said yet how the order for ${strikeWords(m[1])} ended. The app asks again, and sells at once what it still buys.`],
   [UNSOLD, (m) => `The sale of ${strikeWords(m[1])} is not confirmed yet. The app asks Zerodha again, and sells by itself what is left.`],
   [/^watching: /, "The app goes on watching: once everything is closed, it goes to paper by itself (for up to 30 minutes)."],
+  [LATER, (m) => (/ If the app is restarted .*$/.exec(m.input)?.[0] || "").trim()],   // ── SETTINGS_KEPT_20270102 ── (the rest of it says the title)
   [/^The entry order /, (m) => plain(m.input)],
   [/its entry order was on its way/, "An entry order was on its way when the app restarted, and is not checked yet."],
   [/ is open in the trade book | is still at the broker |^the broker cannot be read|^the trade book cannot/, (m) => `${m.input[0].toUpperCase()}${m.input.slice(1)}.`],
@@ -352,11 +382,17 @@ export function killWords(rep, { name, admin = false } = {}) {
   if (rep.lost) return say("bad", "It is not known whether anything was closed.", `The app answers again, but it has no result. Look which positions are open, here and in ${KITE}. If ${name} is still LIVE, close it again.`, []);
   if (rep.refused) return say("bad", "Nothing was sent, and nothing was closed.", String(rep.error || ""), []);
   if (rep.error === "IN_FLIGHT") return say("warn", `${name} is already being closed.`, "This can take up to three minutes while an order is still on its way.");
+  if (rep.error === "NOT_LIVE" && rep.mode === "UNKNOWN") return say("warn", `Nothing was sent: the settings of ${name} cannot be read right now.`, `The app has no open LIVE trade of it. If you see one in ${KITE}, close it there.`);   // ── SETTINGS_KEPT_20270102 ──
   if (rep.error === "NOT_LIVE") return say("warn", `Nothing was sent: ${name} is ${rep.mode === "OFF" ? "off" : "on PAPER"} already.`);
   if (rep.error === "UNKNOWN_STRATEGY") return say("bad", `Nothing was closed: ${name} is not running.`, `The app cannot close it now: ${BY_HAND}.`);
   if (String(rep.error || "").startsWith("ADAPTER_ERROR")) return say("bad", `Closing failed, and ${name} is still LIVE.`, `Look in ${KITE} what is still open, then try again.`, raw);
   if (rep.error) return say("bad", "The app did not answer.", `It may still be closing it. Look here and in ${KITE} before you try again.`, raw);
   if (rep.remaining === 0) {
+    if (rep.mode_waits) {   // ── SETTINGS_KEPT_20270102 ── (DEF-466) the app does it by itself, and trades nothing LIVE before it
+      const none = !rep.closed && !rep.held ? "Nothing was open. " : "", why = `${none}Its settings cannot be read at the moment, so nothing was changed in them. It opens no new LIVE trade`;
+      if (rep.left?.length) return say("bad", `The trades of ${name} are closed, but look in Kite now.`, `${why}, and goes to PAPER as soon as they can be read.`);
+      return say("warn", `${none ? "" : "Closed. "}${name} goes to PAPER a little later.`, [`${why}. As soon as they can be read, the app sets it to PAPER by itself and tells you.`, unsure].filter(Boolean).join(" "));
+    }
     if (!rep.mode_flipped) return say("bad", `Closed, but ${name} is still LIVE.`, ["Switching it to paper did not work: set it to PAPER in Settings, or it trades again.", unsure].filter(Boolean).join(" "));
     if (rep.left?.length) return say("bad", `The trades of ${name} are closed and it is on PAPER, but look in Kite now.`);
     const none = !rep.closed && !rep.held;

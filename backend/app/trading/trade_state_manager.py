@@ -461,7 +461,7 @@ class TradeStateManager:
         if _AG.refuse(self.strategy_id, "this trade"):    # ── ACCOUNT_GUARD_20261224 ── (TD-338)
             return self._skip("NO_NEW_TRADES_TODAY", symbol, entry_price)
 
-        if check_strategy_max_loss(self.strategy_id):
+        if check_strategy_max_loss(self.strategy_id, cfg):      # ── SETTINGS_KEPT_20270102 ── the same reading
             return self._skip("MAX_LOSS_HIT", symbol, entry_price)
 
         if self.in_trade or self.selection_locked:
@@ -592,7 +592,7 @@ class TradeStateManager:
         if _AG.refuse(self.strategy_id, "this trade"):    # ── ACCOUNT_GUARD_20261224 ── (TD-338)
             return self._skip("NO_NEW_TRADES_TODAY", symbol, entry_price)
 
-        if check_strategy_max_loss(self.strategy_id):
+        if check_strategy_max_loss(self.strategy_id, cfg):      # ── SETTINGS_KEPT_20270102 ── the same reading
             return self._skip("MAX_LOSS_HIT", symbol, entry_price)
 
         if self.in_trade or self.selection_locked:

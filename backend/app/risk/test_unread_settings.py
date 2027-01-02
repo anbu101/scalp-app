@@ -66,7 +66,7 @@ REAL_SPAWN = U._spawn
 U._spawn, U._sleep, U._clock, U.time = (lambda fn, name: TELLERS.append(fn)), waits, (lambda: SEC[0]), types.SimpleNamespace(time=lambda: DAY[0])
 TSM.load_global_config = R.load_global_config = lambda: {"trade_on": True}
 TSM.is_within_session = R.is_within_session = lambda *a: True                    # (whatever time it is now)
-TSM.check_strategy_max_loss = R.check_strategy_max_loss = lambda sid: False      # (its own reading of the file is DEF-470)
+TSM.check_strategy_max_loss = R.check_strategy_max_loss = lambda sid, cfg=None: False      # ── SETTINGS_KEPT_20270102 ── (the limits with a file that cannot be read: test_limits_unread.py)
 TSM._AG = types.SimpleNamespace(refuse=lambda *a, **k: False)
 TSM.update_signal = lambda **k: None
 TSM.TradeStateManager._restore_trade_from_db = lambda self: None                 # (there is no trade book here)

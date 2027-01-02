@@ -1379,13 +1379,27 @@ def _load_strategy_config_ex_uncached(strategy_id: str):   # ── SCALP_BT_CFG
 _BT_CFG_CACHE: dict = {}
 
 
+# ── SETTINGS_KEPT_20270102 ── (DEF-466) the mode each strategy's settings said at the last reading that came through, whoever
+# read them: KILL goes by it while the file cannot be read. In memory: nothing is known after a start of the app before they have
+# been read once.
+_LAST_MODE: dict = {}
+
+
+def last_mode(strategy_id: str) -> str:
+    """OFF, PAPER, LIVE …; "" = not known."""
+    return _LAST_MODE.get(strategy_id, "")
+
+
 def load_strategy_config_ex(strategy_id: str):
     """Cached facade over _load_strategy_config_ex_uncached. Public name,
     signature and semantics unchanged for every caller; see the fence
     comment above for the exact cache contract."""
     ov = _BT_CONFIG_OVERRIDE.get()
     if not ov or strategy_id not in ov:
-        return _load_strategy_config_ex_uncached(strategy_id)
+        cfg, degraded = _load_strategy_config_ex_uncached(strategy_id)
+        if not degraded:                                  # ── SETTINGS_KEPT_20270102 ──
+            _LAST_MODE[strategy_id] = str(cfg.get("trade_execution_mode") or "OFF").upper()
+        return cfg, degraded
     hit = _BT_CFG_CACHE.get(strategy_id)
     if hit is not None and hit[0] is ov:
         return deepcopy(hit[1]), False
@@ -1436,6 +1450,7 @@ def save_strategy_config(strategy_id: str, cfg: dict):
                 os.unlink(tmp_path)
             except Exception:
                 pass
+    _LAST_MODE[strategy_id] = str((cfg or {}).get("trade_execution_mode") or "OFF").upper()      # ── SETTINGS_KEPT_20270102 ── saved: known without a reading
     # ── PARITY_CAPTURE_20261029 ── every saved config is also logged (with its
     # time) in the recorder, so the parity ledger replays a day with the config
     # that was live at each minute — not only the 09:14 snapshot. Admin only,

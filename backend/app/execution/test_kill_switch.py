@@ -24,7 +24,8 @@ _mk("app.event_bus.inapp_events").record_alert = \
 CFG = {}
 SAVED = []
 _scl = _mk("app.config.strategy_loader")
-_scl.load_strategy_config = lambda sid: dict(CFG.get(sid) or {})
+_scl.load_strategy_config_ex = lambda sid: (dict(CFG.get(sid) or {}), False)      # ── SETTINGS_KEPT_20270102 ── (settings, could they not be read?)
+_scl.last_mode = lambda sid: ""
 def _save(sid, cfg): SAVED.append((sid, dict(cfg))); CFG[sid] = dict(cfg)
 _scl.save_strategy_config = _save
 

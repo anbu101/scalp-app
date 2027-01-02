@@ -21,6 +21,14 @@
 #
 # Fail-safe: if P&L cannot be determined, block (fail closed).
 #
+# ── SETTINGS_KEPT_20270102 ── (DEF-470) SETTINGS THAT CANNOT BE READ (too many open files, a disk fault):
+#   load_strategy_config() gives the built-in settings then, and raises nothing. Those have no limit and say PAPER: a new trade was let
+#   through although the limit was reached, and today's P&L came from the paper book. Now such a reading says nothing at all:
+#     - _limits() -> (None, None), _strategy_mode() -> "" and today_realised_pnl() -> None. A new trade is not opened
+#       (REASON_UNREAD), and the square-off of risk_mtm_guard sells nothing by it.
+#     - limits, mode and P&L of one check come from ONE reading (cfg). A caller that has read the settings hands them over.
+#     - what is said about it: unread_settings.left_out(), not at every check.
+#
 # MODE RESOLUTION SAFETY (the 2026-06-15 paper→live flip postmortem):
 #   `_strategy_mode` previously returned "LIVE" on ANY config-read exception.
 #   Combined with strategy_loader's old clobber-on-failure, that armed live
@@ -62,6 +70,7 @@ from app.event_bus.inapp_events import (
     reset_alert_keys,
     is_alert_active,
 )
+from app.risk.unread_settings import settings_now, settings_to_trade      # ── SETTINGS_KEPT_20270102 ──
 
 
 # Result reasons
@@ -69,6 +78,7 @@ REASON_OK         = None
 REASON_MAX_LOSS   = "MAX_LOSS_HIT"
 REASON_MAX_PROFIT = "MAX_PROFIT_HIT"
 REASON_ERROR      = "RISK_CHECK_ERROR"
+REASON_UNREAD     = "SETTINGS_UNREADABLE"   # ── SETTINGS_KEPT_20270102 ── no limit was reached: the settings cannot be read at this moment
 
 # The single string that means "place real orders". Anything else → paper.
 _LIVE_MODE = "LIVE"
@@ -147,22 +157,17 @@ def _today_paper_pnl(strategy_id: str) -> Optional[float]:
 def _strategy_mode(strategy_id: str) -> str:
     """
     Raw mode string from config, used by risk/P&L code that compares against
-    "PAPER" (and, for HA elsewhere, "OFF"). On a config-read error this now
-    returns "PAPER" — NEVER "LIVE". Reading the wrong P&L book in paper is
-    harmless; defaulting to LIVE on uncertainty was the original sin.
+    "PAPER" (and, for HA elsewhere, "OFF").
+
+    ── SETTINGS_KEPT_20270102 ── (DEF-470) "" = the settings cannot be read: neither PAPER nor LIVE. WAS: "PAPER", and the paper book
+    was taken for the real one.
 
     NOTE: this is NOT the gate for placing live orders. Code that decides
     whether to punch a real order MUST use resolve_execution_mode() below,
     which fails closed to PAPER and reports degraded reads.
     """
-    try:
-        return load_strategy_config(strategy_id).get("trade_execution_mode", "PAPER")
-    except Exception as e:
-        write_audit_log(
-            f"[RISK][MODE_READ_DEGRADED] {strategy_id}: could not read execution "
-            f"mode ({e!r}) — treating as PAPER"
-        )
-        return "PAPER"
+    cfg = settings_now(strategy_id)
+    return "" if cfg is None else cfg.get("trade_execution_mode", "PAPER")
 
 
 def resolve_execution_mode(strategy_id: str) -> Tuple[str, bool]:
@@ -211,14 +216,18 @@ def resolve_execution_mode(strategy_id: str) -> Tuple[str, bool]:
     return "PAPER", False
 
 
-def today_realised_pnl(strategy_id: str) -> Optional[float]:
-    """Mode-aware today's realised P&L. None on error (caller fails closed).
+def today_realised_pnl(strategy_id: str, cfg: Optional[dict] = None) -> Optional[float]:
+    """Mode-aware today's realised P&L. None on error (caller fails closed), also when the settings cannot be read: nobody knows then
+    which book it is. cfg = the caller's one reading.
 
-    Uses the raw _strategy_mode: OFF and PAPER both mean "no live money", so
+    Uses the raw mode: OFF and PAPER both mean "no live money", so
     the paper book is the correct realised-P&L source for both. Only an
     explicit LIVE reads the live trades table.
     """
-    mode = str(_strategy_mode(strategy_id) or "").strip().upper()
+    cfg = settings_now(strategy_id) if cfg is None else cfg      # ── SETTINGS_KEPT_20270102 ──
+    if cfg is None:
+        return None
+    mode = str(cfg.get("trade_execution_mode", "PAPER") or "").strip().upper()
     if mode in ("LIVE", "PAPER_LIVE"):   # ── FLEET_MODES_20260923 ── real money → live book
         return _today_live_pnl(strategy_id)
     return _today_paper_pnl(strategy_id)
@@ -228,10 +237,13 @@ def today_realised_pnl(strategy_id: str) -> Optional[float]:
 # Limits from config
 # ---------------------------------------------------------------------------
 
-def _limits(strategy_id: str):
-    """Returns (max_loss, max_profit) as positive rupee magnitudes; 0 = disabled."""
+def _limits(strategy_id: str, cfg: Optional[dict] = None) -> Tuple[Optional[float], Optional[float]]:
+    """Returns (max_loss, max_profit) as positive rupee magnitudes; 0 = disabled; (None, None) = nobody knows: the settings cannot be
+    read, or there is no number in them. cfg = the caller's one reading."""
     try:
-        cfg = load_strategy_config(strategy_id)
+        cfg = settings_now(strategy_id) if cfg is None else cfg      # ── SETTINGS_KEPT_20270102 ──
+        if cfg is None:
+            return None, None
         ml = float(cfg.get("max_loss", 0) or 0)
         mp = float(cfg.get("max_profit", 0) or 0)
         return abs(ml), abs(mp)
@@ -245,7 +257,7 @@ def _limits(strategy_id: str):
 # MTM re-entry day-block bridge (set by risk_mtm_guard.py on an MTM breach)
 # ---------------------------------------------------------------------------
 
-def _mtm_day_blocked(strategy_id: str) -> bool:
+def _mtm_day_blocked(strategy_id: str, cfg: Optional[dict] = None) -> bool:
     """
     True if risk_mtm_guard squared this strategy off on live MTM today AND that
     block is STILL valid against the current limits.
@@ -262,7 +274,7 @@ def _mtm_day_blocked(strategy_id: str) -> bool:
     """
     try:
         from app.risk.risk_mtm_guard import is_day_blocked
-        return is_day_blocked(strategy_id)
+        return is_day_blocked(strategy_id, cfg)
     except Exception:
         try:
             return is_alert_active(f"riskblock:{strategy_id}")
@@ -299,12 +311,14 @@ def reset_strategy_risk_alerts() -> None:
 # Public API
 # ---------------------------------------------------------------------------
 
-def evaluate_strategy_risk(strategy_id: str) -> str:
+def evaluate_strategy_risk(strategy_id: str, cfg: Optional[dict] = None) -> str:
     """
     Returns a reason string if NEW ENTRIES should be blocked, else None.
       REASON_MAX_LOSS / REASON_MAX_PROFIT / REASON_ERROR  -> block
+      REASON_UNREAD                                       -> block: the settings cannot be read, so nobody knows the limit
       None (REASON_OK)                                    -> allowed
     Fail-safe: on any inability to determine P&L or limits, blocks (fail closed).
+    cfg = the settings the caller has read for this trade; without them they are read here, with three tries in 0.6 seconds.
 
     NEW: if risk_mtm_guard squared this strategy off on live MTM today, the
     re-entry day-block is honored here (Decision A) — BUT that block now self-
@@ -322,7 +336,12 @@ def evaluate_strategy_risk(strategy_id: str) -> str:
     if not _lic.license_allows_strategy(strategy_id):
         return "LICENSE_NOT_ENTITLED"
 
-    max_loss, max_profit = _limits(strategy_id)
+    # ── SETTINGS_KEPT_20270102 ── (DEF-470) one reading for the limits, the day block and the book of today's P&L
+    cfg = settings_to_trade(strategy_id, "") if cfg is None else cfg
+    if cfg is None:
+        return REASON_UNREAD
+
+    max_loss, max_profit = _limits(strategy_id, cfg)
     if max_loss is None:           # error reading config
         return REASON_ERROR
 
@@ -335,10 +354,10 @@ def evaluate_strategy_risk(strategy_id: str) -> str:
     # Hard re-entry block after an MTM square-off (Decision A). is_day_blocked()
     # re-validates against the current limits and realised P&L and self-clears a
     # stale latch, so this only holds while the block is genuinely live.
-    if _mtm_day_blocked(strategy_id):
+    if _mtm_day_blocked(strategy_id, cfg):
         return REASON_MAX_LOSS   # any non-OK reason blocks; MAX_LOSS is the safe label
 
-    pnl = today_realised_pnl(strategy_id)
+    pnl = today_realised_pnl(strategy_id, cfg)
     if pnl is None:                # P&L unavailable → fail closed
         write_audit_log(f"[RISK][WARN] pnl unavailable STRATEGY={strategy_id} — blocking")
         return REASON_ERROR
@@ -376,11 +395,12 @@ def evaluate_strategy_risk(strategy_id: str) -> str:
 # Back-compat shim
 # ---------------------------------------------------------------------------
 
-def check_strategy_max_loss(strategy_id: str) -> bool:
+def check_strategy_max_loss(strategy_id: str, cfg: Optional[dict] = None):
     """
-    Backward-compatible boolean: True = block (limit hit or error).
+    False = go on, anything else = block (limit hit or error).
     Now also covers Max Profit, is daily + mode-aware, and honors the MTM
-    re-entry day-block. Existing callers (SCALP_V1 on_buy_signal/on_sell_signal)
-    keep working.
+    re-entry day-block.
+    ── SETTINGS_KEPT_20270102 ── WAS: True for every block. Now the word why (true in an `if`, as before): with "SETTINGS_UNREADABLE"
+    no limit was reached, and a strategy with one entry a day asks again instead of giving the day up.
     """
-    return evaluate_strategy_risk(strategy_id) is not REASON_OK
+    return evaluate_strategy_risk(strategy_id, cfg) or False

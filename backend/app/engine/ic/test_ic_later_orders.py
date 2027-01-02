@@ -1,6 +1,6 @@
 # backend/app/engine/ic/test_ic_later_orders.py
 #
-# ── ENTRY_ON_TIME_20270101 ── (TD-298, DEF-444, DEF-459) TC-ONTIME-0110…0116
+# ── ENTRY_ON_TIME_20270101 ── (TD-298, DEF-444, DEF-459) TC-ONTIME-0110…0116   ── SETTINGS_KEPT_20270102 ── (TD-455, DEF-470) TC-KEPT-0070
 # The condor's later orders of the day, the adjustment buy and the second condor: their size comes from the settings, read again
 # at that moment. A file that cannot be read then gives the built-in settings, 10 lots, without a word. And one answer of Zerodha
 # without prices used to cost the order.
@@ -123,6 +123,30 @@ def test_tc_ontime_0113_second_condor_asks_for_the_prices_again(settings, clock)
     clock[0] = due + 4
     m.process_due(due + 4)
     assert g.legs["L1N"].state == L_OPEN and not m.second_pending() and ALERTS.count("IC_SECOND_OPENED") == 1
+
+
+@pytest.mark.parametrize("then", [False, "MAX_LOSS_HIT", "never"])
+def test_tc_kept_0070_second_condor_and_the_daily_limits_cannot_be_read(settings, clock, monkeypatch, then):
+    """── SETTINGS_KEPT_20270102 ── (DEF-470) asked again until its time has passed: then it is opened, or the limit is reached, or it is skipped. Said once."""
+    m, ex, g = _mgr(settings.mine, clock)
+    _both_stopped(m, ex, g, clock)
+    due, says = m._second["due"], ["SETTINGS_UNREADABLE"]
+    monkeypatch.setattr(GM, "check_strategy_max_loss", lambda sid: says[0])
+    for late in (0, 2, 4, 60, 240):
+        clock[0] = due + late
+        m.process_due(due + late)
+        assert "L1N" not in g.legs and m.second_pending() and "IC_SECOND_SKIPPED" not in ALERTS
+    if then == "never":
+        clock[0] = due + m.H_LATE_S + 1
+    else:
+        says[0] = then
+        clock[0] = due + 242
+    for _ in range(3):
+        m.process_due(int(clock[0]))
+    if then is False:
+        assert [g.legs[i].qty for i in ("L1N", "L2N", "L3N", "L4N")] == [3 * _lot(g)] * 4 and ALERTS.count("IC_SECOND_OPENED") == 1
+    else:
+        assert "L1N" not in g.legs and not m.second_pending() and ALERTS.count("IC_SECOND_SKIPPED") == 1
 
 
 def test_tc_ontime_0114_a_user_who_kept_the_built_in_settings(settings, clock):

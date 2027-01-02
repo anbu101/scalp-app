@@ -727,6 +727,12 @@ async def _run_heavy_startup():
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         write_audit_log(f"[SYSTEM] State dir = {STATE_DIR}")
 
+    # ── SETTINGS_KEPT_20270102 ── (DEF-466) before any strategy runs: one that KILL has closed, and that could not be set to PAPER since
+    # because its settings could not be read, opens no new real trade until it is
+    with _boot_guard("kill_holds"):
+        from app.execution import kill_switch
+        kill_switch.take_up()
+
     # --------------------------------------------------
     # STRATEGY INIT  (unchanged order/logic + PHASE 2 license gate)
     # --------------------------------------------------
