@@ -3594,7 +3594,10 @@ class ICGroupManager:
                                     f"({leg.leg_id} closed) not confirmed cancelled — kept for retry")
                 elif status == "triggered":
                     # the leg's own fired stop: make sure it left nothing resting
-                    kl.add(gid, leg.symbol, f"{leg.leg_id} closed over a fired stop", spent=True)
+                    # ── LATE_STOPS_20270102 ── (DEF-506) …but one that a forced close had to leave can have fired into the closed leg: what it bought or
+                    # sold then belongs to nobody. The list looks into the account (here nothing is read: other legs may still have to be closed)
+                    left = str(gid) in self._stuck
+                    kl.add(gid, leg.symbol, f"{leg.leg_id} closed over a fired stop", spent=True, look=left)
             rt["gtt_ids"] = []
         self._gtt_kill_retry()
 
@@ -3687,6 +3690,9 @@ class ICGroupManager:
                             f"position after the group closed → {'CANCELLED' if ok else 'STILL ARMED'}")
             if not ok:
                 left.append(f"{sym} (GTT {gid})")
+                kl = getattr(self, "_gtt_kill", None)
+                if kl is not None:               # ── LATE_STOPS_20270102 ── (DEF-492) the account guard has to know of it
+                    kl.add(gid, sym, "no record of it, found when the condor was closed", told=True)
         if found:
             msg = (f"{self.strategy_id}: {len(found)} GTT(s) were still armed after the position "
                    f"closed — " + ("all cancelled." if not left else
@@ -4218,6 +4224,8 @@ class ICGroupManager:
         if _oids:
             rt["exit_order_id"] = ",".join(_oids)
         rt["exit_fills"], rt["exit_working"] = [], []
+        if len(rt.get("slices") or []) == 1:       # ── LATE_STOPS_20270102 ── (DEF-495) (with more, a fill can be counted twice: DEF-515)
+            self._say_over(leg, q - int(rt["slices"][0]))
         rt.pop("exit_retry_at", None)
         if rt.pop("exit_alerted_at", None):
             self._tell_in_turn(leg, {"message": f"{self.strategy_id}: {leg.symbol} "      # ── OWN_STOP_20270102 ──
@@ -4225,6 +4233,26 @@ class ICGroupManager:
                                                 + (f" @{px:.2f}" if px else "") + ".",
                                      "severity": "warning"})
         return ("FLAT", px if px else self._premium(leg.symbol, None))
+
+    def _say_over(self, leg: LegCore, n: int) -> None:
+        """── LATE_STOPS_20270102 ── (DEF-495) The app's exit had filled a part when the old stop order fired for the whole leg: n units too many. They
+        belong to no strategy: the account guard shuts the option, and the user is told when this exit is through (no order waits for that)."""
+        if n <= 0:
+            return
+        try:
+            _bt().LEDGER.note_over(self.strategy_id, leg.symbol)
+            msg = (f"{self.strategy_id}: {leg.symbol} ({leg.leg_id}): the app's exit and the old stop order (GTT) have both filled. {n} too many were "
+                   f"{'bought' if leg.is_short else 'sold'}, and no strategy knows of them. Look under Positions in Kite and "
+                   f"{'SELL' if leg.is_short else 'BUY'} {n} of it there once.")
+            write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][OVER] {msg}")
+            alert = {"message": msg, "severity": "error"}
+            say = (self._rt.get(leg.leg_id) or {}).get("_say")
+            if say is not None:
+                say.append(alert)
+            else:
+                _NA.page(notify_critical, [alert])
+        except Exception as e:
+            write_audit_log(f"[IC][{self.strategy_id}][FLATTEN][OVER_ERR] {leg.symbol} +{n} {e!r}")
 
     def _exit_fail(self, leg: LegCore, reason: str, why: str, *,
                    backoff: bool = True, by_hand: bool = True):

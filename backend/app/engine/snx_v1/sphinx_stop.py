@@ -537,7 +537,13 @@ class SphinxStop:
         if self._left is None:
             from app.execution import broker_truth as BT
             self._left = BT.GttKillList(self.SID)
+            self._left.trade_open = self._is_its_trade_open      # ── LATE_STOPS_20270102 ── (DEF-501)
         return self._left
+
+    def _is_its_trade_open(self, gid) -> bool:
+        """── LATE_STOPS_20270102 ── (DEF-501) This stop order was given up for a sale of the app, and the trade is still open: what it has sold may be its exit."""
+        s = getattr(self.pos, "let_stop", None) if self.pos is not None else None
+        return bool(s) and str(s.get("id")) == str(gid)
 
     def _leave(self, s: dict, why: str, spent: bool = False, retry: bool = True) -> None:
         """Nobody needs it any more, and it is taken off until it is gone (over a restart too)."""

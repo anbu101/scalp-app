@@ -281,6 +281,7 @@ class TMA2TradeManager:
         # ── GTT_KILL_LIST_20261115 ── GTTs of closed groups still to cancel
         try:
             self._gtt_kill = _BT.GttKillList(self._sid)
+            _BT.LEDGER.register_stops(self._sid, self._stuck_stops)
         except Exception as _e:
             self._gtt_kill = None
             write_audit_log(f"[{self._sid}][GTT_KILL] init failed {_e!r}")
@@ -828,6 +829,16 @@ class TMA2TradeManager:
         return out
 
     # ── BROKER_TRUTH_20261114 END ──
+
+    def _stuck_stops(self) -> Dict[str, str]:
+        """── LATE_STOPS_20270102 ── (DEF-486) {GTT id: contract}: the stop order that a forced close had to leave at the broker. It goes on the list
+        (_gtt_kill) only when the whole trade is finished, and the bought leg may find no buyer for long. The account guard asks here
+        until then. The stop order of a trade that is not being closed is no such order, nor one that has fired as its exit (the monitor
+        takes its number away first). Only reads: no lock, no call to the broker."""
+        g, out = self.group, {}
+        if g and g.get("mode") == "LIVE" and g.get("exit_state") and g["sell"].get("gtt_id"):
+            out[str(g["sell"]["gtt_id"])] = g["sell"]["symbol"]
+        return out
 
     def _enter_live(self, sig, snap, chain, sell_sym, hedge_sym, sell_qty,
                     buy_qty, smeta, hmeta, *, model_sell, model_hedge,
@@ -1683,6 +1694,9 @@ class TMA2TradeManager:
         if not st["sell_done"] and not self._exit_sell_leg(g, st):
             self._exit_stuck(g, st, "SELL", say)
             return
+        if sum(q for q, _ in st["sell_fills"]) > int(g["sell"]["qty"]) and not st.get("_over"):
+            st["_over"] = True                   # ── LATE_STOPS_20270102 ── (DEF-495) the user is told by _recon_tick, the account guard here
+            _BT.LEDGER.note_over(self._sid, g["sell"]["symbol"])
         if not st["hedge_done"] and not self._exit_hedge_leg(g, st):
             self._exit_stuck(g, st, "HEDGE", say)
             return
@@ -1728,6 +1742,9 @@ class TMA2TradeManager:
                 kl.add(gid, g["sell"]["symbol"], "group closed, SL GTT not confirmed cancelled")
                 write_audit_log(f"[{self._sid}][GTT_KILL] gtt={gid} on {g['sell']['symbol']} "
                                 f"not confirmed cancelled at close — kept for retry")
+            elif status == "triggered" and not set(_BT.fired_gtt_orders(self.executor, gid) or [""]) <= _BT.app_order_ids():
+                # ── LATE_STOPS_20270102 ── (DEF-506) it can have fired after the short was bought back, and then what it bought belongs to nobody
+                kl.add(gid, g["sell"]["symbol"], "group closed over its fired stop", spent=True, look=True)
             g["sell"]["gtt_id"] = None
         except Exception as e:
             write_audit_log(f"[{self._sid}][GTT_KILL][ERR] {e!r}")
@@ -2912,6 +2929,22 @@ class TMA2TradeManager:
             return
         self._exit_group(hard_close(g["pos"], "EOD"), forced=True)
 
+    def _note_left_stop(self, sell: dict, net: int) -> None:
+        """── LATE_STOPS_20270102 ── (DEF-486) The app was started again in the middle of a forced close: the short is bought back, all of it or a part,
+        and its stop order may still be at the broker. Nobody runs this trade any more, so the account guard is told. Nothing is taken
+        off: what is left of the short has no other protection. One that has fired or is gone does not count. It goes on the list on disk
+        (watch): the app drops this object after such a start, and its broker check goes through the lists of strategies that do not run."""
+        gid = sell.get("sell_gtt_id")
+        if not gid or net <= -int(sell["qty"]):
+            return
+        try:
+            status = self.executor.get_gtt_status(gid) if self.executor is not None else None
+        except Exception:
+            status = None
+        if status in (None, "active"):
+            if self._gtt_kill is not None:
+                self._gtt_kill.add(gid, sell["tradingsymbol"], "its trade could not be taken up after a restart", watch=True)
+
     # ── RESTART ADOPTION ─────────────────────────────────────────────
     def adopt_rows(self, rows: List[dict], *, kite=None) -> None:
         """Rebuild the open group from OPEN tma2_trades rows (both legs of one
@@ -2969,6 +3002,7 @@ class TMA2TradeManager:
                                     f"trade) — adopting our own quantity only")
                 if not want_ok:
                     self.disabled = True
+                    self._note_left_stop(sell, s_net)        # ── LATE_STOPS_20270102 ──
                     write_audit_log(f"[{self._sid}][RECON] broker positions "
                                     f"do not match tma2_trades rows — manager "
                                     f"DISABLED (fail closed), resolve manually")
@@ -2984,6 +3018,7 @@ class TMA2TradeManager:
                     return
             except Exception as e:
                 self.disabled = True
+                self._note_left_stop(sell, 0)            # ── LATE_STOPS_20270102 ── (nobody knows what is left of the short)
                 write_audit_log(f"[{self._sid}][RECON] positions check failed "
                                 f"({e}) — manager DISABLED (fail closed)")
                 return
@@ -3024,6 +3059,8 @@ class TMA2TradeManager:
                        "fallback": False}),
             "pos": pos,
         }
+        if getattr(self, "_gtt_kill", None) is not None:
+            self._gtt_kill.unwatch(self.group["sell"]["gtt_id"])      # ── LATE_STOPS_20270102 ── (it is the stop order of a trade that runs again)
         self._exiting = False
         self._defer_to_gtt = False
         write_audit_log(f"[{self._sid}][ADOPT] group {gid} adopted "

@@ -459,7 +459,18 @@ def main():
           sent() == [("BUY", 200)] and clean(K, m) and exits() == [(74.0, "SL")], full())
     free = [who for who in ("SNX_V1", "EMC_V1", "VET_V1") if C.BT.LEDGER.block(SYM, who, "BUY") is None]      # ── OWN_STOP_20270102 ── (DEF-494)
     check("TC-STRK-0438", "...that stop order was let go of before the lists came, so the app took it for an old one that has fired. Its sale is booked as this trade's: the option is free for the next trade, "
-          "of Sphinx and of the others", "SNX_STOP_LATE" in codes() and len(free) == 3, (free, codes()))
+          "of Sphinx and of the others, and the user is not told of an unintended trade", "SNX_STOP_LATE" not in codes() and len(free) == 3, (free, codes()))      # ── LATE_STOPS_20270102 ── (DEF-501: was told)
+
+    K, m, e, buy = app()
+    buy()
+    goes_on(e, 60, 100.0)
+    K.gtt_blind = K.blind = True
+    goes_on(e, 90, 74.0)
+    K.gtt_blind = K.blind = False
+    goes_on(e, 260, 100.0)
+    told = [a[1] for a in ALERTS if "has TRIGGERED" in str(a[1])]
+    check("TC-LSTOP-0065", "both lists cannot be read for 90 seconds, and the stop order sells the option in that time: the app sends no sale, the trade is closed once, and the user is not told of an unintended trade",
+          sent() == [("BUY", 200)] and clean(K, m) and len(exits()) == 1 and not told, (told, codes(), full()))
 
     K, m, e, buy = app()
     HOW["GTT"] = C.refused("InputException", 422, 400)

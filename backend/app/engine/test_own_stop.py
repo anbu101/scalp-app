@@ -382,7 +382,7 @@ def t_later_legs():
     for off in (False, True):
         f = K.condor("IC_V4"); k = f.kite
         plain = ICM.load_strategy_config
-        ICM.load_strategy_config = lambda s: dict(plain(s), second_condor={"enabled": True, "delay_min": 30, "cutoff": "14:00"})
+        ICM.load_strategy_config = lambda s: dict(plain(s), second_condor={"enabled": True, "delay_min": 30, "cutoff": "23:59"})      # ── LATE_STOPS_20270102 ──
         f.now = f.now.replace(hour=10, minute=0)
         K.down(f)
         g1, g2 = handed_over(f, "L1"), handed_over(f, "L2")

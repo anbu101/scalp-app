@@ -512,7 +512,7 @@ TEXTS = [(re.compile(_rx), _kind) for _rx, _kind in (
     (r"(is|are) GONE from Kite|NOT at the broker|GTT (FAILED|failed)|TP backstop GTT", "no_stop"),
     (r"reads as gone at the broker", "mismatch"), (r"GTT exit booked at", "odd_price"),
     (r"CANCEL IT IN KITE", "open_order"), (r"No trade resulted|now CANCELLED|all cancelled\.", "old_stop_gone"),
-    (r"was closed — has TRIGGERED|fired as well", "extra_pos"), (r"Then delete its GTT|Its stop is GTT|It has no stop GTT", "close_yourself"),
+    (r"was closed — has TRIGGERED|fired as well|old stop order \(GTT\) have both filled", "extra_pos"), (r"Then delete its GTT|Its stop is GTT|It has no stop GTT", "close_yourself"),      # ── LATE_STOPS_20270102 ──
     (r"MTC: could not cancel", "stop_noleft"),
     (r"DELETE (THIS|THESE|THE|THEM|IT)\b|could (not|NOT) be cancelled( and|\. DELETE| \()", "old_stop"),
     # closing

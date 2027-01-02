@@ -402,6 +402,13 @@ class LiveLedger:
                 ids = frozenset()
             self._fired.append((sid, str(gtt_id), sym, ids, self._clock()))
 
+    def note_over(self, sid: str, symbol: str) -> None:
+        """── LATE_STOPS_20270102 ── (DEF-495) The exit of `sid` and its old stop order have BOTH filled, together more than the leg had. The rest is in
+        the account and belongs to no strategy, so block() keeps the contract shut as after note_fired(). There a note does not count once its
+        orders are booked as the exit; here they are booked, so this one names none."""
+        with self._lock:
+            self._fired.append((str(sid), "", str(symbol), frozenset(), self._clock()))
+
     def unregister(self, sid: str) -> None:
         with self._lock:
             self._providers.pop(str(sid), None)
@@ -618,6 +625,10 @@ class LiveLedger:
                         "this trade when it fires. Delete it in Kite (GTT tab)")
             for sid, gid, s, ids, at in self._fired:          # ── OWN_STOP_20270102 ── …and what one that has fired left in the account (note_fired)
                 if s == sym and self._clock() - at < FIRED_S and _same_account(me, sid) and not (ids and ids <= app_order_ids()):
+                    if not gid:                               # ── LATE_STOPS_20270102 ── (note_over)
+                        return (f"the exit of {sid} and its old stop order in {sym} have both filled. What is too much belongs to no strategy, and Zerodha "
+                                "would net this trade with it. Look under Positions in Kite. The app opens nothing in this option until the evening, also "
+                                "when you have closed that position")
                     return (f"an old stop order of {sid} (GTT {gid}) in {sym} has fired although its trade was closed. What it bought or sold "
                             "belongs to no strategy, and Zerodha would net this trade with it. Look under Positions in Kite. The app opens nothing in this option "
                             "until the evening, also when you have closed that position")
@@ -1058,6 +1069,22 @@ def fired_gtt_orders(executor, gtt_id, *, symbol: Optional[str] = None,
 
 
 # ── SAME_STRIKE_20270101 ── (DEF-437, DEF-438)
+def fired_before_today(executor, gtt_id) -> Optional[str]:
+    """── LATE_STOPS_20270102 ── (DEF-500) The day ("2027-01-04") on which a stop order has fired, when that was before today; else None (also when
+    nobody can say). The order it sent ended that evening: it cannot wait any more, and today's list of orders does not show it."""
+    import time as _t
+    from datetime import datetime
+    row = next((g for g in read_gtts(executor) or [] if str(g.get("id")) == str(gtt_id)), None)
+    if row is None or str(row.get("status") or "").lower() != "triggered":
+        return None
+    when = [str((o.get("result") or {}).get("timestamp") or "")[:10] for o in row.get("orders") or []]
+    day = max([d for d in when if d], default="") or str(row.get("updated_at") or "")[:10]
+    try:
+        return day if datetime.strptime(day, "%Y-%m-%d").date() < datetime.fromtimestamp(_t.time(), _IST).date() else None
+    except ValueError:
+        return None
+
+
 def stop_fired(executor, gtt_id) -> bool:
     """cancel_gtt_verified() answers True also for a stop order that has FIRED while it was being taken off. True = the last
     look of that call found it triggered: its own order closes the leg, and another one would close somebody else's lots."""
@@ -1371,6 +1398,7 @@ def send_exit_once(sid: str, key: str, executor, *, symbol: str, txn: str, qty: 
 class GttKillList:
     RETRY_GAP_S = 25.0
     REPAGE_S = 600.0
+    WAIT_S, AGREE_S = 600.0, 50.0             # ── LATE_STOPS_20270102 ── (_look, _was_exit, _twice)
 
     def __init__(self, sid: str, path=None):
         self.sid = str(sid)
@@ -1378,6 +1406,7 @@ class GttKillList:
         self._path = path
         self._items: Dict[str, dict] = {}
         self._last = 0.0
+        self.trade_open: Optional[Callable] = None     # ── LATE_STOPS_20270102 ── (_was_exit)
         self._load()
 
     def _file(self):
@@ -1397,7 +1426,7 @@ class GttKillList:
     def _note(self) -> None:
         """── SAME_STRIKE_20270101 ── (DEF-441) The same list for leftover_stops(), in memory: also when the disk is full."""
         try:
-            _KILL_NOW[str(self._file())] = (self.sid, {g: str(v.get("symbol")) for g, v in self._items.items() if not v.get("spent")})
+            _KILL_NOW[str(self._file())] = (self.sid, {g: str(v.get("symbol")) for g, v in self._items.items() if not v.get("spent") or v.get("look")})
         except Exception:
             pass
 
@@ -1431,21 +1460,109 @@ class GttKillList:
             if self._items.pop(str(gtt_id), None) is not None:
                 self._save()
 
+    def unwatch(self, gtt_id) -> None:
+        """── LATE_STOPS_20270102 ── (DEF-486) Its trade runs again. Only for one that was watched; any other stays on the list."""
+        with self._lock:
+            if (self._items.get(str(gtt_id)) or {}).get("watch"):
+                self.drop(gtt_id)
+
     SPENT_MAX_TRIES = 20
 
-    def add(self, gtt_id, symbol: str, why: str = "", *, spent: bool = False) -> None:
+    def add(self, gtt_id, symbol: str, why: str = "", *, spent: bool = False, told: bool = False, look: bool = False, watch: bool = False) -> None:
         """spent=True: the leg's OWN stop GTT that has already triggered. It
         is listed only so that an order it may have left RESTING (gap past
         the limit, id not listed at close time) is cancelled; a normal filled
-        stop is dropped silently."""
+        stop is dropped silently.
+        ── LATE_STOPS_20270102 ── told=True: the user has just been asked to delete it; the list says so again only after REPAGE_S.
+        look=True (with spent): was that the exit of its leg, or did it come on top of it? Asked once its order is finished (_look).
+        watch=True: never taken off and never told, its strategy has stopped and it may still protect a part. Its option stays shut until it is gone."""
         import time as _t
         with self._lock:
+            if look and str(gtt_id) in self._items:        # ── LATE_STOPS_20270102 ── (on the list as a fired one already)
+                if self._items[str(gtt_id)].get("spent"):
+                    self._items[str(gtt_id)]["look"] = True; self._save()
+                return
             if not gtt_id or str(gtt_id) in self._items:
                 return
             self._items[str(gtt_id)] = {"symbol": str(symbol), "why": str(why)[:120],
-                                        "since": _t.time(), "paged": 0.0, "tries": 0,
+                                        "since": _t.time(), "paged": _t.time() if told else 0.0, "tries": 0, **({"look": True} if look else {}), **({"watch": True} if watch else {}),
                                         "spent": bool(spent)}
             self._save()
+
+    # ── LATE_STOPS_20270102 BEGIN ──
+    @staticmethod
+    def _over(executor, gid, _log) -> Optional[str]:
+        """(DEF-500) Asked only when its order seems to wait: the day on which the stop order fired, when that was not today."""
+        try:
+            return fired_before_today(executor, gid)
+        except Exception as e:
+            _log(f"[GTT_KILL] the day of fired GTT {gid} could not be read: {e!r}")
+            return None
+
+    def _nobodys(self, executor, sym) -> Optional[int]:
+        """How many units of this option are in the account that no strategy has in its books? None = nobody can say."""
+        try:
+            n = lots_left(executor, sym, self.sid, False)
+            with LEDGER._lock:
+                mine = LEDGER._view(self.sid)
+            return None if n is None or mine is None else n - int(mine.get(sym, 0))
+        except Exception:
+            return None
+
+    def _unintended(self, gid, sym, filled, day=None) -> str:
+        if day:                                            # (DEF-500)
+            return (f"{self.sid}: GTT {gid} on {sym} — left armed after its position was "
+                    f"closed — has TRIGGERED on {day}, when the app did not look any more. It may have "
+                    f"opened a position that no strategy knows of. Check Positions in Kite for {sym} NOW.")
+        return (f"{self.sid}: GTT {gid} on {sym} — left armed after its position was "
+                f"closed — has TRIGGERED"
+                + (f" and filled {filled}" if filled else "")
+                + f". Check Kite Orders and Positions for an "
+                  f"unintended trade on {sym} NOW.")
+
+    def _expired(self, meta, now: float) -> bool:
+        """WAIT_S is over, and it was looked at all the while: after a night without the app the wait begins again."""
+        if now - float(meta.get("last") or 0) > self.WAIT_S:
+            meta["wait"] = now
+        meta["last"] = now
+        return now - meta["wait"] >= self.WAIT_S
+
+    def _twice(self, meta, n, now: float) -> bool:
+        """Zerodha's positions can be some seconds behind its orders: `n` counts only when it was the same AGREE_S ago."""
+        seen = meta.get("seen")
+        if n is not None and (not seen or seen[0] != n):
+            meta["seen"] = [n, now]
+            return False
+        return n is not None and now - seen[1] >= self.AGREE_S
+
+    def _look(self, executor, sym, sent, meta, now: float) -> str:
+        """A stop order has fired, its order is finished and nothing of it waits; `sent`: the orders that filled something. Was it the "exit" of its leg,
+        does what it filled belong to "nobody", or can that not be said yet ("wait", WAIT_S at most)?"""
+        if sent and set(sent) <= app_order_ids():
+            return "exit"                                  # (the app has booked it; when that was too much, the exit has said so: note_over)
+        n = self._nobodys(executor, sym)
+        if self._twice(meta, n, now):
+            return "nobody" if n else "exit"
+        return "nobody" if self._expired(meta, now) else "wait"
+
+    def _was_exit(self, executor, sym, sent, meta, now: float) -> str:
+        """(DEF-501) An old stop order that stayed armed has sold: "exit" when the app has booked all its orders as the exit of a trade. Sphinx, Ember and Beacon
+        write down whose it was. The others do not: then the account has to show as well that nothing is left over (another strategy can have taken them
+        for its own exit, and that leg can be smaller). "wait": not yet, WAIT_S at most; its option stays shut meanwhile."""
+        owners = order_owners()
+        if set(sent) <= app_order_ids():
+            if all(owners.get(str(o)) == (self.sid, False) for o in sent):
+                return "exit"
+            n = self._nobodys(executor, sym)
+            if n == 0:
+                return "exit" if self._twice(meta, n, now) else "wait"
+        try:                                               # (its trade is still open, says its strategy, and may book that sale in a moment)
+            if self.trade_open is not None and self.trade_open(meta["gid"]):
+                return "nobody" if self._expired(meta, now) else "wait"
+        except Exception:
+            pass
+        return "nobody"
+    # ── LATE_STOPS_20270102 END ──
 
     @staticmethod
     def _settle_fired(executor, gid, _log, sent=None):
@@ -1529,6 +1646,14 @@ class GttKillList:
                 status = fn(gid) if callable(fn) else None
             except Exception:
                 status = None
+            if meta.get("watch"):                 # ── LATE_STOPS_20270102 ── (DEF-486) only: is it still there?
+                if status not in (None, "active"):
+                    if status == "triggered":      # (what it filled belongs to nobody)
+                        LEDGER.note_fired(self.sid, gid, sym)
+                    with self._lock:
+                        changed = self._items.pop(gid, None) is not None or changed
+                    _log(f"[GTT_KILL][{self.sid}] gtt={gid} on {sym}: the stop order of a trade that could not be taken up is {status}")
+                continue
             if meta.get("spent"):
                 # the leg's own fired stop: only a RESTING order matters
                 n_before = None
@@ -1539,7 +1664,22 @@ class GttKillList:
                                 not in ("COMPLETE", "REJECTED", "CANCELLED", "LAPSED", "")]
                 except Exception:
                     ids, n_before = None, None
-                resting, _dq = self._settle_fired(executor, gid, _log) if ids else ([], None)
+                sent: list = []
+                resting, _dq = self._settle_fired(executor, gid, _log, sent) if ids else ([], None)
+                # ── LATE_STOPS_20270102 BEGIN ── (no lock here: an exit that adds to this list must not wait for Zerodha's answer or a message)
+                day = self._over(executor, gid, _log) if resting else None       # (DEF-500)
+                if day:
+                    resting, n_before = [], []
+                was, tell = None, False
+                if meta.get("look") and not resting:                             # (DEF-506) its order is finished now. Was it the exit?
+                    if ids and (_dq or day):
+                        meta["fired"] = [sent, _dq, day]
+                    if meta.get("fired") or ids and _dq is None or not ids and int(meta.get("tries") or 0) + 1 >= self.SPENT_MAX_TRIES:
+                        sent, _dq, day = meta.get("fired") or [[], None, None]
+                        was = self._look(executor, sym, sent, meta, now)
+                        if was == "nobody":
+                            LEDGER.note_fired(self.sid, gid, sym, sent)          # (first: from here on it is off the list)
+                # ── LATE_STOPS_20270102 END ──
                 with self._lock:
                     cur = self._items.get(gid)
                     if cur is None:
@@ -1553,27 +1693,49 @@ class GttKillList:
                                   f"was closed, and could not be cancelled. CANCEL IT IN KITE "
                                   f"(Orders → Open) now.")
                         continue
-                    if ids:
-                        self._items.pop(gid, None)
+                    if ids or was:
+                        if was != "wait":                                        # ── LATE_STOPS_20270102 ──
+                            tell = self._items.pop(gid, None) is not None and was == "nobody"
                         if n_before:
                             _log(f"[GTT_KILL][{self.sid}] gtt={gid} on {sym}: resting order(s) "
                                  f"{n_before} of the fired stop cancelled after the close")
                             _page(f"{self.sid}: a resting order of the fired stop GTT on {sym} "
                                   f"was still open after the position closed — it is now "
                                   f"CANCELLED. Verify in Kite.", "warning")
-                        continue
-                    cur["tries"] = int(cur.get("tries") or 0) + 1
-                    if cur["tries"] >= self.SPENT_MAX_TRIES:
-                        self._items.pop(gid, None)
-                        _log(f"[GTT_KILL][{self.sid}] gtt={gid} on {sym}: fired stop never "
-                             f"listed its order — dropped")
+                    else:
+                        cur["tries"] = int(cur.get("tries") or 0) + 1
+                        if cur["tries"] >= self.SPENT_MAX_TRIES:
+                            self._items.pop(gid, None)
+                            _log(f"[GTT_KILL][{self.sid}] gtt={gid} on {sym}: fired stop never "
+                                 f"listed its order — dropped")
+                if tell:                                                         # ── LATE_STOPS_20270102 ──
+                    _page(self._unintended(gid, sym, _dq, day))
                 continue
-            if status == "triggered":
+            if status == "triggered" or meta.get("fired"):
                 # It fired before it could be cancelled. Its order may still be
                 # RESTING (a gap past the limit): cancel that, so it cannot
                 # fill later; whatever already filled is an unintended trade.
                 sent: list = []                       # ── OWN_STOP_20270102 ──
                 resting, done_q = self._settle_fired(executor, gid, _log, sent)
+                # ── LATE_STOPS_20270102 BEGIN ──
+                before = self._over(executor, gid, _log) if resting else None      # (DEF-500) it fired on an earlier day: nothing waits any more
+                if before:
+                    resting, done_q = [], None
+                    if self._nobodys(executor, sym) == 0:        # (and nothing is left of it in the account: its option stays open)
+                        done_q = 0
+                if not resting and done_q is None and meta.get("fired"):           # (it has gone from Zerodha's list while the message waited)
+                    sent, done_q = meta["fired"][:2]
+                if sent and done_q and not resting:                                # (DEF-501)
+                    meta.update(fired=[sent, done_q, None], gid=gid)
+                    was = self._was_exit(executor, sym, sent, meta, now)
+                    if was == "exit":
+                        with self._lock:
+                            self._items.pop(gid, None)
+                        _log(f"[GTT_KILL][{self.sid}] gtt={gid} on {sym} has fired, and that was the exit of the trade (its order(s): {sent})")
+                    changed = True
+                    if was != "nobody":
+                        continue
+                # ── LATE_STOPS_20270102 END ──
                 if resting:
                     with self._lock:
                         cur = self._items.get(gid)
@@ -1593,16 +1755,12 @@ class GttKillList:
                 changed = True
                 _log(f"[GTT_KILL][{self.sid}] gtt={gid} on {sym} FIRED before it could be "
                      f"cancelled (filled {done_q if done_q is not None else 'unknown'})")
-                if done_q == 0:
+                if done_q == 0 and not before:
                     _page(f"{self.sid}: GTT {gid} on {sym} — left armed after its position "
                           f"was closed — TRIGGERED, but its order did not fill and is now "
                           f"cancelled. No trade resulted; verify in Kite.", "warning")
                 else:
-                    _page(f"{self.sid}: GTT {gid} on {sym} — left armed after its position was "
-                          f"closed — has TRIGGERED"
-                          + (f" and filled {done_q}" if done_q else "")
-                          + f". Check Kite Orders and Positions for an "
-                            f"unintended trade on {sym} NOW.")
+                    _page(self._unintended(gid, sym, done_q, before))
                 continue
             ok = False
             try:
